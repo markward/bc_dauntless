@@ -17,6 +17,7 @@ CONTACT, RUN_PYTHON, SYSTEM_STOP and BANK_STOP records). A session is one
 - a pulse's damage writes are applied in one batch after the walk, with
   the DONE record (§3.2).
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -75,11 +76,11 @@ def _bank(name, cls=PhaserBank):
     b._max_charge = 5.0
     b._charge_level = 5.0
     b._min_firing_charge = 3.0
-    b._max_damage = 100.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_damage=100.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -113,9 +114,9 @@ class Scene:
 
     def arm(self, shooter, bank_cls=PhaserBank):
         sys_ = PhaserSystem("Phasers")
-        sys_._max_condition = 100.0
-        sys_._condition = 100.0
-        sys_._disabled_percentage = 0.75
+        _sm.put(sys_, _max_condition=100.0)
+        _sm.put(sys_, _condition=100.0)
+        _sm.put(sys_, _disabled_percentage=0.75)
         sys_.TurnOn()
         bank = _bank("Bank0", bank_cls)
         sys_.AddChildSubsystem(bank)

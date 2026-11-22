@@ -56,6 +56,7 @@ poses and detached parts, and the world mount position of every subsystem
 of every posed ship (Python's, by .hex() -- the native arm also asks the kernel's own
 `mount_position` for each and requires the same bits).
 """
+from tests.helpers import sub_members as _sm
 import math
 import random
 
@@ -308,7 +309,7 @@ class PosedFight:
                 self.shared = (p.x, p.y, p.z)
         assert physical_parents.property_of(phasers).GetPhysicalParent() \
             is None
-        phasers._position = TGPoint3(*self.shared)
+        _sm.put(phasers, _position=TGPoint3(*self.shared))
         # The parent is Python's first match at the point, and the parts
         # differ: the child's mount moves with the hinge, the parent's not.
         bank = next(w for w in ws_weapons(phasers)

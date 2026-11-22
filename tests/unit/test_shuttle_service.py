@@ -2,6 +2,7 @@
 the world (a docked shuttle is in no set), and the Starbase 12 legs (undock,
 depart, warp out; approach, enter the bay, dock) and the Dry Docks legs
 (to a random dock, two circles, out to the lane, warp back)."""
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc import collision_state
 import random
@@ -1330,7 +1331,7 @@ def test_lane_points_without_the_anchor_station():
     from engine.systems import home_stations as hs
     _fresh_world()
     ss.reset()
-    hs._destroyed.add(("Starbase12", "Starbase 12"))
+    _sm.get(hs, '_destroyed').add(("Starbase12", "Starbase 12"))
     try:
         import Systems.Starbase12.Starbase12 as sb
         sb.Initialize()

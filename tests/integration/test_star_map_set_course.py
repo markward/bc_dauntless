@@ -7,6 +7,7 @@ The map drawing is driven through the engine.host_io façade, so the tests
 install a recording stand-in for the native module (host_io._h) and read the
 calls the real wrappers make.
 """
+from tests.helpers import sub_members as _sm
 import json
 
 import pytest
@@ -177,7 +178,7 @@ def test_scene_buffers_match_the_binding_tuple_shapes(rec):
     course_menu = SortedRegionMenu_CreateW("Set Course")
     course_menu.AddChild(
         SortedRegionMenu_CreateW("Vesuvi", "Systems.Vesuvi.Vesuvi6"), 0, 0, 0)
-    course_menu._children[0].SetMissionName("Maelstrom.Episode3.E3M2.E3M2")
+    _sm.get(course_menu, '_children')[0].SetMissionName("Maelstrom.Episode3.E3M2.E3M2")
 
     panel = StarMapPanel()
     panel.open(set_name="Vesuvi6", course_menu=course_menu)

@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.subsystems import ShipSubsystem
@@ -126,8 +127,8 @@ def _identified_world():
     player = ShipClass_Create("Galaxy")
     player.SetTranslateXYZ(0.0, -205.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     game = Game()

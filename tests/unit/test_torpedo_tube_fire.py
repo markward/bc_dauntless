@@ -1,6 +1,7 @@
 """TorpedoTube.Fire — discrete shot. Decrements _num_ready, stamps
 _last_fire_time, auto-stops _firing.  Gated on (parent on AND _num_ready > 0).
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import TorpedoTube, TorpedoSystem
 
@@ -128,7 +129,7 @@ def _galaxy_tube_with_photon_script():
     parent.SetProperty(parent_prop)
     ship._torpedo_system = parent
     # Wire parent_ship back-reference so _climb_to_ship works.
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
     tube._max_ready = 1
@@ -161,7 +162,7 @@ def _sovereign_tube_photon_and_quantum():
         "Quantum", launch_speed=22.0, power_cost=30.0, max_torpedoes=60,
         script="Tactical.Projectiles.QuantumTorpedo"))
     ship._torpedo_system = parent
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
     tube._max_ready = 1

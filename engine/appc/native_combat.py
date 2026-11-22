@@ -7176,11 +7176,10 @@ def _slot_subsystems(ship) -> list:
             continue
         seen.add(id(sub))
         out.append(sub)
-        # A subsystem's `_children` through its descriptor: owned (Stage
-        # 7b), it is not in the instance dict while the row lives. Anything
-        # else (a test's stand-in) by its dict, as before.
+        # A subsystem's children are its native record's (C runtime phase 2
+        # Task 9). Anything else (a test's stand-in) by its dict, as before.
         if isinstance(sub, _ship_subsystem_class()):
-            children = getattr(sub, "_children", None)    # never set: none
+            children = _h.subsystem_children(sub)
         else:
             children = sub.__dict__.get("_children") if hasattr(
                 sub, "__dict__") else None
@@ -7678,6 +7677,11 @@ def _push_all(obj, h, owned: bool = True) -> None:
             # that every pending row exists (Sets first), as the deleted
             # OwnedRef's push resolved it.
             _h.object_refresh_containing_set(obj)
+        elif (h >> _KIND_SHIFT) == _kind("Subsystem"):
+            # A subsystem's references (C runtime phase 2 Task 9,
+            # subsystems_native.h): their handles re-derived from the kept
+            # referents, as the deleted OwnedRef / OwnedRefList pushes did.
+            _h.subsystem_refresh_refs(obj)
     # A pulse cannon's projectile module, read through its `_property`
     # (row-owned since Stage 7b Task 2: the row holds it only from its own
     # push above, so this runs after the fields, never in _push_extras).
@@ -11760,14 +11764,17 @@ def _dmg_class_of(cls) -> int:
 # bindings' damage_append_entries).
 #
 # REFUSED CALLS, COUNTED (Stage 3d spec §4.4; our design). A refused call
-# keeps its Python body, so an SDK call never becomes a silent no-op, and is
-# counted by reason in damage_python_calls(): `class` (a class the chain has
-# no port for),
-# `unrepresentable` (a value or reference the chain cannot hold, a chain
-# fallback), `reentrant` (the fast entry's
-# "decide in Python" None: the reused context in use; counted once, whatever those steps then decide). A call
-# made before configure() raises (_require_live; configure() runs before
-# the first load, Stage 7a). Every reason reads 0 in stock play.
+# is counted by reason in damage_python_calls(): `class` (a class the chain
+# has no port for: a hit on a non-ship, a DamageSystem on a subsystem that
+# is no ShipSubsystem -- their callers' Python bodies, Task 12's) and
+# `unrepresentable` (a value or reference the chain cannot hold). A
+# condition write or SetMaxCondition has no Python body (C runtime phase 2
+# Task 9: the condition-setter fallbacks are deleted): its C caller raises
+# the value's float() error. The fast entry's None (the reused context
+# already installed by an enclosing call) retries with a fresh context
+# (_dmg_fresh_context), as the deleted Python steps did. A call made
+# before configure() raises (_require_live; configure() runs before the
+# first load, Stage 7a). Every reason reads 0 in stock play.
 #
 # A ROW-LESS TARGET (the ship or subsystem has no row of its kind: only a
 # test's forget_rows or an unregistered fake since _drop went) is a
@@ -11796,24 +11803,22 @@ def _dmg_class_of(cls) -> int:
 # is dropped, as is everything pending at forget_rows), counted `off_main`,
 # and answers True: the caller's Python body does NOT run on the thread.
 # It could not run there correctly: its owned writes queue while its owned
-# reads see the row, so _condition_changed would compute the threshold
-# from the old condition and the state machine would fall out of step. The
-# drain replays the caller (the class's method, never an instance's) on
-# the main thread: the native path, or its refusal and the Python body.
+# reads see the row, so the threshold state machine would fall out of
+# step. The drain replays the caller (its C function, never a patch) on the
+# main thread.
 
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
-_dmg_python = {"class": 0, "unrepresentable": 0, "reentrant": 0,
-               "off_main": 0, "by_design": 0}
+_dmg_python = {"class": 0, "unrepresentable": 0, "off_main": 0,
+               "by_design": 0}
 _dmg_refusals = {"no_row": 0}
 
 
 def damage_python_calls() -> dict:
     """Since the last reset(): the non-kernel damage calls that did not take
     the native chain directly, by reason (REFUSED CALLS, COUNTED). A
-    `class` or `unrepresentable` call ran its Python body; a
-    `reentrant` one went to the Python steps (_set_condition_py,
-    _damage_system_py), which may still finish natively; an `off_main` one
+    `class` or `unrepresentable` call was refused (its caller's Python body
+    or float() error); an `off_main` one
     was deferred to the drain (OFF THE MAIN THREAD), and its Python body
     did not run on the thread; a `by_design` one ran its Python body on a
     target whose type has no row (ROW-LESS BY DESIGN: a severed hull
@@ -11890,10 +11895,9 @@ def _replay_apply_hit(_ship, arg) -> None:
 
 
 def _replay_set_condition(sub, arg) -> None:
-    """The drain's replay of an off-main condition write: the caller's body,
-    ShipSubsystem._set_condition (the class's, never an instance's)."""
-    from engine.appc.subsystems import ShipSubsystem
-    ShipSubsystem._set_condition(sub, *arg)
+    """The drain's replay of an off-main condition write: the condition
+    write's C function (C runtime phase 2 Task 9; never a patch)."""
+    _h.subsystem_set_condition(sub, *arg)
 
 
 def _replay_damage_system(sub, arg) -> None:
@@ -11905,10 +11909,9 @@ def _replay_damage_system(sub, arg) -> None:
 
 
 def _replay_set_max_condition(sub, value) -> None:
-    """The drain's replay of an off-main SetMaxCondition: the caller,
-    ShipSubsystem.SetMaxCondition (the class's)."""
-    from engine.appc.subsystems import ShipSubsystem
-    ShipSubsystem.SetMaxCondition(sub, value)
+    """The drain's replay of an off-main SetMaxCondition: its C function
+    (C runtime phase 2 Task 9; never a patch)."""
+    _h.subsystem_set_max_condition(sub, value)
 
 
 def damage_counts() -> dict:
@@ -12088,53 +12091,40 @@ def _ship_subsystem_class():
     return cls
 
 
+def _dmg_fresh_context() -> tuple:
+    """A fresh applier context for a damage call made while the reused one
+    is installed (an enclosing native call's: the entry's resolution ran
+    Python that made another condition write), as _dmg_call makes one."""
+    return _applier_context(_K1Walk())
+
+
 def set_condition(sub, value, killer=None, ship=None) -> bool:
-    """ShipSubsystem._set_condition natively (True: done): the binding's
+    """THE condition write natively (True: done): ShipSubsystem.
+    SetCondition's C function and objects.write_condition call it (C runtime
+    phase 2 Task 9: there is no Python body behind it). The binding's
     one-call path (THE FAST DAMAGE ENTRIES), its refusal counted by the
-    reason it answers; else -- None: a case it does not decide, counted
-    `reentrant` -- _set_condition_py, the same steps in Python. Raises
-    before configure() (apply_hit); deferred off the main thread (OFF THE
-    MAIN THREAD)."""
+    reason it answers (False: `unrepresentable`, a value float() refuses --
+    the caller raises float()'s error); a call made while the reused
+    context is installed takes a fresh one. Raises before configure()
+    (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
     if _off_main():
         return _dmg_defer(sub, _replay_set_condition, (value, killer, ship))
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
                                        _dmg_context())
+    if done is None:
+        done = _h.combat_dmg_set_condition(sub, value, killer, ship,
+                                           _dmg_fresh_context())
     if done is True:
         _dmg_counts["conditions"] += 1
         return True
-    if done is None:
-        _dmg_python["reentrant"] += 1
-        return _set_condition_py(sub, value, killer, ship)
     return _dmg_refused(done, "condition write", ship)
-
-
-def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
-    """set_condition's steps in Python (the call is counted `reentrant`
-    already: a refusal here adds to `fallbacks` only; a row-less target
-    is A ROW-LESS TARGET)."""
-    sub_h = _dmg_handle(sub, "Subsystem")
-    ship_h = _dmg_handle(ship, "Object")
-    try:
-        v = float(value)
-    except (TypeError, ValueError, OverflowError):
-        _dmg_counts["fallbacks"] += 1
-        return False                # the reference raises it
-    if sub_h is None or ship_h is None:
-        return _dmg_no_row("condition write", ship)
-    if sub_h == REF_NONE:
-        _dmg_counts["fallbacks"] += 1
-        return False
-    done = _dmg_call(_h.combat_set_condition, sub_h, v, _dmg_held(killer),
-                     ship_h, killer)
-    _dmg_counts["conditions" if done else "fallbacks"] += 1
-    return done
 
 
 def damage_system(ship, sub, amount: float, source=None) -> bool:
     """DamageableObject.DamageSystem natively, past its None and `amt <= 0`
     returns (`amount` already float()); True: done. The binding's one-call
-    path, else (None) _damage_system_py. Raises before configure()
+    path, else (None: the reused context in use) a fresh context. Raises before configure()
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
     if _off_main():
@@ -12142,53 +12132,35 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     cls = _ship_subsystem_class()
     done = _h.combat_dmg_damage_system(ship, sub, amount, source,
                                        _dmg_context(), cls)
+    if done is None:
+        done = _h.combat_dmg_damage_system(ship, sub, amount, source,
+                                           _dmg_fresh_context(), cls)
     if done is True:
         _dmg_counts["damage_systems"] += 1
         return True
-    if done is None:
-        _dmg_python["reentrant"] += 1
-        return _damage_system_py(ship, sub, amount, source)
     return _dmg_refused(done, "DamageSystem", ship)
-
-
-def _damage_system_py(ship, sub, amount: float, source=None) -> bool:
-    """damage_system's steps in Python (counted `reentrant` already, as
-    _set_condition_py)."""
-    from engine.appc.subsystems import ShipSubsystem
-    if not isinstance(sub, ShipSubsystem):
-        _dmg_counts["fallbacks"] += 1
-        return False
-    ship_h = _dmg_handle(ship, "Object")
-    sub_h = _dmg_handle(sub, "Subsystem")
-    if ship_h is None or sub_h is None:
-        return _dmg_no_row("DamageSystem", ship)
-    if ship_h == REF_NONE:
-        _dmg_counts["fallbacks"] += 1
-        return False
-    done = _dmg_call(_h.combat_damage_system, ship_h, sub_h, amount,
-                     _dmg_held(source), source)
-    _dmg_counts["damage_systems" if done else "fallbacks"] += 1
-    return done
 
 
 def set_max_condition(sub, value) -> bool:
     """ShipSubsystem.SetMaxCondition natively (Stage 3d spec §3.4; True:
     done): the condition seeded when at max, the max written, then the
-    condition chain's _condition_changed (its COND_WATCH / SUBSYS_EVENT
-    queued), in one binding call (THE FAST DAMAGE ENTRIES). A refusal is
-    counted by its reason; None (a case the binding does not decide) is
-    counted `reentrant`; either way the caller runs its Python body (A
-    ROW-LESS TARGET excepted: nothing runs). Not
+    condition chain's watchers and threshold state (its COND_WATCH /
+    SUBSYS_EVENT queued), in one binding call (THE FAST DAMAGE ENTRIES). A
+    refusal is counted by its reason (False: the C caller raises float()'s
+    error; A ROW-LESS TARGET: nothing runs); the reused context already
+    installed takes a fresh one. Not
     counted in damage_counts(). Raises before configure() (apply_hit);
     deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
     if _off_main():
         return _dmg_defer(sub, _replay_set_max_condition, value)
     done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
+    if done is None:
+        done = _h.combat_dmg_set_max_condition(sub, value,
+                                               _dmg_fresh_context())
     if done is True:
         return True
-    return _dmg_refused("reentrant" if done is None else done,
-                        "SetMaxCondition")
+    return _dmg_refused(done, "SetMaxCondition")
 
 
 # ── Native damage in the kernels (spec 2026-11-02-native-damage §3 goal 2;

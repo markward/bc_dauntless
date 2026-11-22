@@ -99,7 +99,7 @@ def test_motion_fields_never_in_dict():
     assert present == []
     row = _h.combat_dump(_slot(ship))
     assert ship._current_speed == row["_current_speed"] > 0.0
-    v = ship._velocity
+    v = ship.GetVelocityTG()        # the object's record (Task 8)
     assert (v.x, v.y, v.z) == tuple(row["_velocity"])
     assert ship._motion_vel == tuple(row["_motion_vel"])
     assert ship._acceleration == tuple(row["_acceleration"])

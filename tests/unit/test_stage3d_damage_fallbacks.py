@@ -1,8 +1,11 @@
 """Native App layer Stage 3d Task 4 (spec 2026-11-14 §3.4, §4.4; our
-design): a non-kernel damage call the native chain refuses keeps its Python
-body and is counted by reason in native_combat.damage_python_calls(); a
-call made before configure() raises (Stage 7a); SetMaxCondition gains a
-native one-call path."""
+design): a non-kernel damage call the native chain refuses is counted by
+reason in native_combat.damage_python_calls(); a call made before
+configure() raises (Stage 7a); SetMaxCondition has a native one-call path.
+C runtime phase 2 Task 9 deleted the condition-setter fallbacks: a
+condition write or SetMaxCondition has no Python body (a call made while
+the reused context is installed takes a fresh one, counted nowhere)."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -29,8 +32,7 @@ pytestmark = pytest.mark.skipif(
 
 # Stage 3e Task 6 moved `no_row` out: a row-less target is a refusal
 # (damage_refusals()), not a Python body.
-REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0,
-           "by_design": 0}
+REASONS = {"class": 0, "unrepresentable": 0, "off_main": 0, "by_design": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +61,7 @@ def _moved(key):
     return want
 
 
-def test_damage_python_calls_has_exactly_the_five_reasons():
+def test_damage_python_calls_has_exactly_the_four_reasons():
     assert nc.damage_python_calls() == REASONS
     assert nc.damage_refusals() == {"no_row": 0}
 
@@ -117,7 +119,7 @@ def test_a_foreign_watcher_raises_and_the_write_stays_native():
     assert nc.damage_python_calls() == REASONS
 
 
-def test_a_call_while_the_context_is_in_use_counts_reentrant():
+def test_a_call_while_the_context_is_in_use_takes_a_fresh_one():
     _ship_, sensor = _ship()
     nc.configure({})
     ctx = nc._dmg_context()
@@ -128,7 +130,8 @@ def test_a_call_while_the_context_is_in_use_counts_reentrant():
         _h.combat_set_applier(prev)
     ctx[0].clear()
     assert sensor.GetCondition() == 30.0
-    assert nc.damage_python_calls() == _moved("reentrant")
+    assert nc.damage_counts()["conditions"] == 1
+    assert nc.damage_python_calls() == REASONS
 
 
 def test_unconfigured_call_raises_with_no_python_body():
@@ -160,15 +163,13 @@ def test_damage_python_calls_reset_with_the_mission_counts():
 # ── Native SetMaxCondition (spec §3.4) ──────────────────────────────────────
 
 def _row(sub, name):
-    field = ShipSubsystem.__dict__[name]
-    return _h.combat_get_scalar(handle_of(sub), nc._fid(field._key),
-                                nc._push_code("PUSH_FLOAT"))
+    return _h.combat_dump(handle_of(sub))[name]
 
 
-def _set_max_arm(monkeypatch, native):
-    """One arm: a fresh sensor with both watchers handed out (a range check
-    on the condition one), SetMaxCondition(500.0) after configure; returns
-    the row's values (float.hex) and the delivered entries."""
+def _set_max_arm(monkeypatch):
+    """A fresh sensor with both watchers handed out (a range check on the
+    condition one), SetMaxCondition(500.0) after configure; returns the
+    row's values (float.hex) and the delivered entries."""
     nc.reset()
     eq.reset()
     ship, sensor = _ship("SetMax")
@@ -177,17 +178,8 @@ def _set_max_arm(monkeypatch, native):
     w = sensor.GetConditionWatcher()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, None)
     sensor.GetCombinedPercentageWatcher()
-    calls = []
-    real = ShipSubsystem._condition_changed
-
-    def spy(self):
-        calls.append(self)
-        return real(self)
     entries = []
     with monkeypatch.context() as mp:
-        if not native:
-            mp.setattr(nc, "set_max_condition", lambda *a, **k: False)
-        mp.setattr(ShipSubsystem, "_condition_changed", spy)
         mp.setattr(eq, "_DELIVER", tuple(
             (lambda fn, k: (lambda *ops: entries.append(
                 (eq.KIND_NAMES[k], tuple(
@@ -202,21 +194,22 @@ def _set_max_arm(monkeypatch, native):
         state = (_row(sensor, "_condition").hex(),
                  _row(sensor, "_max_condition").hex(),
                  sensor.GetCondition().hex(), sensor.GetMaxCondition().hex(),
-                 sensor._threshold_state,
+                 _sm.get(sensor, '_threshold_state'),
                  sensor.GetConditionWatcher()._value.hex(),
                  sensor.GetCombinedPercentageWatcher()._value.hex())
         eq.boundary()
-    return state, entries, calls, nc.damage_python_calls()
+    return state, entries, nc.damage_python_calls()
 
 
 def test_set_max_condition_native(monkeypatch):
-    ref, ref_entries, ref_calls, _ = _set_max_arm(monkeypatch, False)
-    nat, nat_entries, nat_calls, nat_reasons = _set_max_arm(monkeypatch, True)
-    assert ref_calls, "the reference ran the Python body"
-    assert nat_calls == [], "the native path ran no Python body"
-    assert nat == ref
-    assert nat_entries == ref_entries
-    assert any(k == "COND_WATCH" for k, _ops in ref_entries), ref_entries
+    """The native chain alone (its Python reference, ShipSubsystem.
+    _condition_changed, is deleted since C runtime phase 2 Task 9): the
+    condition below max stays, the percentage moves, the watcher crosses."""
+    nat, nat_entries, nat_reasons = _set_max_arm(monkeypatch)
+    assert nat[0] == nat[2] == (60.0).hex()
+    assert nat[1] == nat[3] == (500.0).hex()
+    assert nat[5] == (60.0 / 500.0).hex() == nat[6]
+    assert any(k == "COND_WATCH" for k, _ops in nat_entries), nat_entries
     assert nat_reasons == REASONS
 
 
@@ -312,7 +305,7 @@ def _off_main_arm(monkeypatch, call, on_thread):
         return (_row(sensor, "_condition").hex(),
                 _row(sensor, "_max_condition").hex(),
                 _row(hull, "_condition").hex(),
-                sensor._threshold_state, hull._threshold_state,
+                _sm.get(sensor, '_threshold_state'), _sm.get(hull, '_threshold_state'),
                 sensor.IsDisabled(),
                 sensor.GetConditionWatcher()._value.hex(),
                 sensor.GetCombinedPercentageWatcher()._value.hex())

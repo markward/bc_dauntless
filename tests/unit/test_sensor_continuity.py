@@ -15,6 +15,7 @@ Bridge.HelmMenuHandlers.ExitedSet is reached through the
 recorder; the real SDK call is proven in
 tests/integration/test_sensor_continuity_science.py.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -66,8 +67,8 @@ def _world(base_range=2000.0):
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -206,7 +207,7 @@ def test_boosted_player_concealment_counts_beyond_range(helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 9000.0)
     make_major_rock(s, "Rock", at=(250.0, 0.0, 0.0), radius_gu=3.0)
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sensor_contacts.is_concealed(player, bird) is True
 
 

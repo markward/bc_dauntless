@@ -5,6 +5,7 @@ float compares by ``.hex()``, never a tolerance. Real engine objects are
 built through their real setters so the mirror sees every change as it would
 in play.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -49,10 +50,10 @@ def _hexes(pair):
 
 def _pod(ies, cond, mx, dis, destroyed=False, prop_max=None):
     pod = ShipSubsystem("Pod")
-    pod._max_condition = mx
-    pod._condition = cond
-    pod._disabled_percentage = dis
-    pod._destroyed = destroyed
+    _sm.put(pod, _max_condition=mx)
+    _sm.put(pod, _condition=cond)
+    _sm.put(pod, _disabled_percentage=dis)
+    _sm.put(pod, _destroyed=destroyed)
     if prop_max is not None:
         prop = SensorProperty("Pod")
         prop.SetMaxCondition(prop_max)
@@ -65,11 +66,11 @@ def _engine(rng):
     ship = App.ShipClass_Create("Galaxy")
     ies = ImpulseEngineSubsystem("Impulse")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = rng.choice([0.0, 100.0, 250.0])
-    ies._condition = rng.choice([0.0, ies._max_condition,
-                                 ies._max_condition * 0.3])
-    ies._disabled_percentage = rng.choice([0.0, 0.25, 0.5])
-    ies._destroyed = rng.random() < 0.1
+    _sm.put(ies, _max_condition=rng.choice([0.0, 100.0, 250.0]))
+    _sm.put(ies, _condition=rng.choice([0.0, _sm.get(ies, '_max_condition'),
+                                 _sm.get(ies, '_max_condition') * 0.3]))
+    _sm.put(ies, _disabled_percentage=rng.choice([0.0, 0.25, 0.5]))
+    _sm.put(ies, _destroyed=rng.random() < 0.1)
     if rng.random() < 0.5:
         ies.TurnOn()
     else:

@@ -54,16 +54,11 @@
 // `PyObject_CallMethod*` on the name, or by calling the name outright;
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
-//   getters_rows.cc  GetConditionPercentage's `self.GetMaxCondition()`
-//                    (:1013-1025; reaches_fixed, else the call)        T9
-//   getters_rows.cc  ShipClass.IsCloaked's `cloak.IsCloaked()` (:315)   T9
 //   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
 //   getters_relpos.cc  GetRelativePositionInfo's GetWorldLocation /
 //                    GetWorldRotation (:348, :382)                     T13
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
 //                    (:96, :127)                                       T19
-//   subsystem_match.cc  GetCombinedConditionPercentage's
-//                    `self.GetConditionPercentage()` (:189)            T9
 //   host_bindings.cc  the native target rating calls
 //                    StartGetSubsystemMatch / GetNextSubsystemMatch /
 //                    GetCombinedConditionPercentage by attribute       T18
@@ -85,6 +80,15 @@
 // template's value is read by its C function, properties_native.h
 // max_condition_value; only a `_property` that is no property template --
 // a test double -- is still asked by attribute.)
+// (Task 9 removed GetConditionPercentage's `self.GetMaxCondition()`,
+// ShipClass.IsCloaked's `cloak.IsCloaked()` and
+// GetCombinedConditionPercentage's `self.GetConditionPercentage()`: a
+// subsystem's methods are its C functions over its native record,
+// subsystems_native.h; a property's getters a subsystem asks for -- its
+// SetProperty copy, the power plant's limits, the repair bay's values --
+// are the C method its class's MRO declares (prop_call). Only an object
+// that is no ShipSubsystem / CloakingSubsystem / property template, a test
+// double, is asked by attribute.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):

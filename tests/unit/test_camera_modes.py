@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.camera_modes import CameraMode, LockedMode, SWEEP_TAU_S
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -8,7 +9,7 @@ class _FakeTarget:
     def __init__(self, loc, rot=None, radius=1.0):
         self._loc = TGPoint3(*loc)
         self._rot = rot if rot is not None else TGMatrix3()  # identity
-        self._radius = radius
+        _sm.put(self, _radius=radius)
 
     def GetWorldLocation(self):
         return TGPoint3(self._loc.x, self._loc.y, self._loc.z)
@@ -17,7 +18,7 @@ class _FakeTarget:
         return self._rot
 
     def GetRadius(self):
-        return self._radius
+        return _sm.get(self, '_radius')
 
 
 def test_locked_mode_snap_identity_rotation():

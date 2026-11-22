@@ -12,6 +12,7 @@ the publish, a freed and reused slot) reads live inside the window too.
 combat_stress with 2 ships, GameLoop(owns_boundary=False), and the host's
 whole-tick body (host_loop._run_frame_sim's _whole_tick) called by hand.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -326,8 +327,8 @@ def test_mid_combat_teleport_can_detect_reads_published(synthetic):
         s = App.ShipClass_Create("Galaxy")
         s.SetTranslateXYZ(x, 0.0, 0.0)
         sensors = SensorSubsystem("Sensors")
-        sensors._max_condition = 100.0
-        sensors._condition = 100.0
+        _sm.put(sensors, _max_condition=100.0)
+        _sm.put(sensors, _condition=100.0)
         sensors.SetBaseSensorRange(2000.0)
         s.SetSensorSubsystem(sensors)
         pSet.AddObjectToSet(s, name)

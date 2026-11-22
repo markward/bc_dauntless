@@ -3,6 +3,7 @@ combat subtree drives observable ship behaviour across multiple ticks
 (speed setpoints, weapon dispatch). Pre-D2 this was xfail-marked but
 xpassing (activation only); now it's a clean pass with multi-tick
 kinematic assertions."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -60,8 +61,8 @@ def test_non_fed_attack_create_ai_smoke(game_context):
     # a SensorSubsystem the NoSensorsEvasive branch latches ACTIVE and
     # starves the SelectTarget combat subtree.
     ours._sensor_subsystem = SensorSubsystem("Sensors")
-    ours._phaser = PhaserSystem("P"); ours._phaser._parent_ship = ours
-    ours._torpedo_system = TorpedoSystem("T"); ours._torpedo_system._parent_ship = ours
+    ours._phaser = PhaserSystem("P"); _sm.put(ours._phaser, _parent_ship=ours)
+    ours._torpedo_system = TorpedoSystem("T"); _sm.put(ours._torpedo_system, _parent_ship=ours)
     ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
     pSet.AddObjectToSet(ours, "Attacker")
     target = ShipClass(); target.SetTranslateXYZ(0, 500, 0)

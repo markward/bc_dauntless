@@ -3,6 +3,7 @@
 A probe is a ShipClass with its own SensorSubsystem (SDK Hardpoints/probe.py:
 1000 GU). The launching ship's sensors hold its object ID (BC AddProbe); its
 sensors see for the launcher. Fixtures reuse test_sensor_reach's helpers."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -26,8 +27,8 @@ def _probe_at(s, owner_sensors, x, base_range=1000.0):
     probe = ShipClass_Create("Probe")
     probe.SetTranslateXYZ(float(x), 0.0, 0.0)
     ps = SensorSubsystem("Sensor Array")
-    ps._max_condition = 100.0
-    ps._condition = 100.0
+    _sm.put(ps, _max_condition=100.0)
+    _sm.put(ps, _condition=100.0)
     ps.SetBaseSensorRange(base_range)
     probe.SetSensorSubsystem(ps)
     s.AddObjectToSet(probe, "Probe %d" % probe.GetObjID())
@@ -116,8 +117,8 @@ def test_probe_in_another_set_does_not_reach():
     probe = ShipClass_Create("Probe")
     probe.SetTranslateXYZ(4400.0, 0.0, 0.0)
     ps = SensorSubsystem("Sensor Array")
-    ps._max_condition = 100.0
-    ps._condition = 100.0
+    _sm.put(ps, _max_condition=100.0)
+    _sm.put(ps, _condition=100.0)
     ps.SetBaseSensorRange(1000.0)
     probe.SetSensorSubsystem(ps)
     other.AddObjectToSet(probe, "Probe 1")
@@ -129,7 +130,7 @@ def test_probe_with_offline_sensors_does_not_reach():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     probe = _probe_at(s, sensors, 4000.0)
-    probe.GetSensorSubsystem()._condition = 0.0
+    _sm.put(probe.GetSensorSubsystem(), _condition=0.0)
     assert sd.can_detect(obs, far) is False
 
 
@@ -137,7 +138,7 @@ def test_dead_observer_sensors_ignore_probes():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    sensors._condition = 10.0                         # below the disabled threshold
+    _sm.put(sensors, _condition=10.0)                         # below the disabled threshold
     assert sd.can_detect(obs, far) is False
 
 
@@ -263,7 +264,7 @@ def test_in_reach_via_probe_needs_live_observer_sensors():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 4500.0)
     _probe_at(s, sensors, 4000.0)
-    sensors._condition = 10.0
+    _sm.put(sensors, _condition=10.0)
     assert sd.in_reach(obs, far) is False
 
 
@@ -382,7 +383,7 @@ def test_sweep_posts_nothing_via_probe_when_player_sensors_dead(_no_game, monkey
     s, player, sensors = _player_world()
     bird = _ship_at(s, "Bird", 4400.0)
     _probe_at(s, sensors, 4000.0)
-    sensors._condition = 10.0
+    _sm.put(sensors, _condition=10.0)
     sensor_contacts.tick(player, 0.0)
     assert [p for p in posted if p[1] is bird] == []
 

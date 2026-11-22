@@ -12,6 +12,7 @@ the pushed `mount_order` with the same test
 name reached before a match, or a target that is not a ShipClass: its
 mount order is never pushed). Seeded random.Random(20261101), 2,000 cases.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -111,7 +112,7 @@ def _mounts(ship):
 
 
 def _set_pos(sub, p):
-    sub._position = TGPoint3(*p)
+    _sm.put(sub, _position=TGPoint3(*p))
 
 
 # ── The differential ─────────────────────────────────────────────────────────
@@ -226,7 +227,7 @@ def test_authored_mount_matches_python(scene):
 def _system_with_children(ship):
     for sub in ship.GetSubsystems():
         if sub is not None and sub is not ship.GetHull() \
-                and getattr(sub, "_children", None):
+                and _sm.get(sub, '_children', None):
             return sub
     raise AssertionError("no subsystem with children")
 
@@ -236,7 +237,7 @@ def test_parent_child_same_point_picks_parent(scene):
     articulation.force_pose(bop, "cruise")
     assert nc._posed_flag(bop) == 1
     parent = _system_with_children(bop)
-    child = parent._children[-1]
+    child = _sm.get(parent, '_children')[-1]
     shared = tuple(c for c in _mounts(bop)
                    if c[0] is parent)[0][1]
     _set_pos(child, shared)
@@ -321,7 +322,7 @@ def test_unnamed_subsystem_before_a_match_asks(scene):
     assert _mounts(galaxy)[0][0] is first
     ghost_at = (31.5, 32.5, 33.5)
     ghost = _Unnamed(ghost_at)
-    first._children = [ghost] + list(first._children)    # a whole write
+    _sm.put(first, _children=[ghost] + list(_sm.get(first, '_children')))    # a whole write
     nc.push_mount_order(galaxy)
     order = _row(galaxy)["mount_order"]
     assert order[0] == _slot(first) and order[1] == ASK

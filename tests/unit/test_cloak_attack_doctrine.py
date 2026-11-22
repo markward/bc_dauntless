@@ -18,6 +18,7 @@ engages the cloak once the ~15 s approach timer expires and the sequence reaches
 `NeedPower_OrTimeShort`(DONE, power full) → `Cloak`/`CloakShip(1)`. This drives
 the real `GameLoop` (timers + proximity + cloak transitions) to pin both halves.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.ships import ShipClass_Create
@@ -33,22 +34,22 @@ import AI.Compound.BasicAttack as BA
 def _bank(name):
     b = PhaserBank(name)
     b._max_charge = 5.0; b._charge_level = 5.0; b._min_firing_charge = 3.0
-    b._max_damage = 1.0; b._max_damage_distance = 5000.0
-    b._max_condition = 100.0; b._condition = 100.0; b._disabled_percentage = 0.25
+    _sm.put(b, _max_damage=1.0); _sm.put(b, _max_damage_distance=5000.0)
+    _sm.put(b, _max_condition=100.0); _sm.put(b, _condition=100.0); _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
 def _equip(s):
     sen = SensorSubsystem("Sensors")
-    sen._max_condition = 100.0; sen._condition = 100.0
-    sen._disabled_percentage = 0.5; sen.SetBaseSensorRange(5000.0)
+    _sm.put(sen, _max_condition=100.0); _sm.put(sen, _condition=100.0)
+    _sm.put(sen, _disabled_percentage=0.5); sen.SetBaseSensorRange(5000.0)
     s.SetSensorSubsystem(sen)
     imp = ImpulseEngineSubsystem("Impulse")
-    imp._max_condition = 100.0; imp._condition = 100.0
+    _sm.put(imp, _max_condition=100.0); _sm.put(imp, _condition=100.0)
     imp.SetMaxSpeed(6.0)
     s.SetImpulseEngineSubsystem(imp)
     ph = PhaserSystem("Phasers")
-    ph._max_condition = 100.0; ph._condition = 100.0; ph._disabled_percentage = 0.75
+    _sm.put(ph, _max_condition=100.0); _sm.put(ph, _condition=100.0); _sm.put(ph, _disabled_percentage=0.75)
     ph.TurnOn()
     for i in range(4):
         ph.AddChildSubsystem(_bank(f"B{i}"))
@@ -57,7 +58,7 @@ def _equip(s):
     # "need power → flee" branch; with full batteries it reports not-low so the
     # sequence advances past it to the Cloak branch.
     pw = PowerSubsystem("Power")
-    pw._max_condition = 100.0; pw._condition = 100.0
+    _sm.put(pw, _max_condition=100.0); _sm.put(pw, _condition=100.0)
     pw.GetMainBatteryPower = lambda: 100.0
     pw.GetMainBatteryLimit = lambda: 100.0
     pw.GetBackupBatteryPower = lambda: 100.0

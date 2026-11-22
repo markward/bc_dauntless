@@ -7,6 +7,7 @@ so SelectTarget's `if self.bSetShipTarget and self.pCodeAI.HasFocus()` gate
 (AI/Preprocessors.py:1257) never calls pShip.SetTarget. The AI ship's
 GetTarget() stays None and every torpedo dumbfires.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -51,8 +52,8 @@ def test_ai_sets_ship_target_for_torpedo_homing(game_context):
     ours._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
     ours._impulse_engine_subsystem.SetMaxSpeed(120.0)
     ours._sensor_subsystem = SensorSubsystem("Sensors")
-    ours._phaser = PhaserSystem("P"); ours._phaser._parent_ship = ours
-    ours._torpedo_system = TorpedoSystem("T"); ours._torpedo_system._parent_ship = ours
+    ours._phaser = PhaserSystem("P"); _sm.put(ours._phaser, _parent_ship=ours)
+    ours._torpedo_system = TorpedoSystem("T"); _sm.put(ours._torpedo_system, _parent_ship=ours)
     ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
     pSet.AddObjectToSet(ours, "Attacker")
 
@@ -89,8 +90,8 @@ def test_select_target_node_gains_focus_when_dispatched(game_context):
     ours._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
     ours._impulse_engine_subsystem.SetMaxSpeed(120.0)
     ours._sensor_subsystem = SensorSubsystem("Sensors")
-    ours._phaser = PhaserSystem("P"); ours._phaser._parent_ship = ours
-    ours._torpedo_system = TorpedoSystem("T"); ours._torpedo_system._parent_ship = ours
+    ours._phaser = PhaserSystem("P"); _sm.put(ours._phaser, _parent_ship=ours)
+    ours._torpedo_system = TorpedoSystem("T"); _sm.put(ours._torpedo_system, _parent_ship=ours)
     ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
     pSet.AddObjectToSet(ours, "Attacker")
     target = ShipClass(); target.SetTranslateXYZ(0, 150, 0)

@@ -10,6 +10,7 @@ cone, the pulse lead, the emitter forward) were deleted with its Python copy
 (fire control native only, M3): they are compared with the frozen reference
 of them, tests/helpers/k1_reference.py.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -90,10 +91,10 @@ def world():
         w.set.AddObjectToSet(ship, ship.GetName())
     w.other_set.AddObjectToSet(w.far, w.far.GetName())
     w.setless = _ship("Setless1", "warbird")
-    w.phasers = list(w.galaxy._phaser_system._children)
-    w.tubes = list(w.galaxy._torpedo_system._children)
-    w.tractors = list(w.galaxy._tractor_beam_system._children)
-    w.cannons = list(w.vorcha._pulse_weapon_system._children)
+    w.phasers = list(_sm.get(w.galaxy._phaser_system, '_children'))
+    w.tubes = list(_sm.get(w.galaxy._torpedo_system, '_children'))
+    w.tractors = list(_sm.get(w.galaxy._tractor_beam_system, '_children'))
+    w.cannons = list(_sm.get(w.vorcha._pulse_weapon_system, '_children'))
     assert w.phasers and w.tubes and w.cannons
     try:
         yield w
@@ -139,10 +140,10 @@ def _rand_vec(rng, scale=1.0):
 
 
 def _mount_random(rng, sub):
-    sub._position = _rand_vec(rng, 3.0)
-    sub._direction = _rand_vec(rng, 1.0)
-    sub._up = _rand_vec(rng, 1.0)
-    sub._right = _rand_vec(rng, 1.0)
+    _sm.put(sub, _position=_rand_vec(rng, 3.0))
+    _sm.put(sub, _direction=_rand_vec(rng, 1.0))
+    _sm.put(sub, _up=_rand_vec(rng, 1.0))
+    _sm.put(sub, _right=_rand_vec(rng, 1.0))
 
 
 def _leaves(w):
@@ -170,26 +171,26 @@ def test_mount_position_climbs_the_parent_chain(world):
     w, rng = world, random.Random(SEED + 1)
     for bank in w.phasers:
         _place(rng, w.galaxy)
-        saved = bank._parent_ship
-        bank._parent_ship = None             # reached through the system
+        saved = _sm.get(bank, '_parent_ship')
+        _sm.put(bank, _parent_ship=None)             # reached through the system
         try:
             want = ss.subsystem_world_position(bank)
             got = _h.combat_test_subsystem_world_position(
                 _slot(bank), -1, False)
             assert _hx(got) == _hx(want)
         finally:
-            bank._parent_ship = saved
+            _sm.put(bank, _parent_ship=saved)
     # No ship at all: the origin.
     bank = w.phasers[0]
-    saved_ship, saved_parent = bank._parent_ship, bank._parent_subsystem
-    bank._parent_ship = None
-    bank._parent_subsystem = None
+    saved_ship, saved_parent = _sm.get(bank, '_parent_ship'), _sm.get(bank, '_parent_subsystem')
+    _sm.put(bank, _parent_ship=None)
+    _sm.put(bank, _parent_subsystem=None)
     try:
         assert _hx(ss.subsystem_world_position(bank)) == _hx((0.0, 0.0, 0.0))
         assert _hx(_h.combat_test_subsystem_world_position(
             _slot(bank), -1, False)) == _hx((0.0, 0.0, 0.0))
     finally:
-        bank._parent_ship, bank._parent_subsystem = saved_ship, saved_parent
+        _tv = saved_ship, saved_parent; _sm.put(bank, _parent_ship=_tv[0]); _sm.put(bank, _parent_subsystem=_tv[1])
 
 
 def test_mount_memo_matches_python_staleness(world):
@@ -317,7 +318,7 @@ def test_emitter_in_arc_matches(world):
         _place(rng, w.galaxy)
         em = rng.choice(emitters)
         _mount_random(rng, em)
-        em._arc_set = bool(rng.getrandbits(1))
+        _sm.put(em, _arc_set=bool(rng.getrandbits(1)))
         a = rng.uniform(-3.2, 3.2)
         b = rng.uniform(-3.2, 3.2)
         c = rng.uniform(-1.7, 1.7)
@@ -328,14 +329,14 @@ def test_emitter_in_arc_matches(world):
         if i % 11 == 0:
             a, b = -math.pi, math.pi
             c, d = -math.pi / 2, math.pi / 2
-        em._arc_width_lo, em._arc_width_hi = a, b
-        em._arc_height_lo, em._arc_height_hi = c, d
+        _tv = a, b; _sm.put(em, _arc_width_lo=_tv[0]); _sm.put(em, _arc_width_hi=_tv[1])
+        _tv = c, d; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         ship = w.galaxy if i % 13 else None
         aim = _aim(rng, i)
         want = ws._emitter_in_arc(em, ship, aim)
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(ship), (aim.x, aim.y, aim.z))
-        assert got is want, (i, em._arc_set)
+        assert got is want, (i, _sm.get(em, '_arc_set'))
         seen[want] += 1
     assert seen[True] > 100 and seen[False] > 100
 
@@ -346,12 +347,12 @@ def test_emitter_in_arc_nan_up_dot_reads_pitch_half_pi(world):
     w = world
     em = w.phasers[0]
     w.galaxy.SetMatrixRotation(TGMatrix3())
-    em._arc_set = True
-    em._direction = TGPoint3(0.0, 1.0, 0.0)
-    em._up = TGPoint3(0.0, 0.0, NAN)
-    em._arc_width_lo, em._arc_width_hi = -math.pi, math.pi
+    _sm.put(em, _arc_set=True)
+    _sm.put(em, _direction=TGPoint3(0.0, 1.0, 0.0))
+    _sm.put(em, _up=TGPoint3(0.0, 0.0, NAN))
+    _tv = -math.pi, math.pi; _sm.put(em, _arc_width_lo=_tv[0]); _sm.put(em, _arc_width_hi=_tv[1])
     for lo, hi in ((0.0, math.pi / 2), (0.0, 1.0), (math.pi, 0.0)):
-        em._arc_height_lo, em._arc_height_hi = lo, hi
+        _tv = lo, hi; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         aim = TGPoint3(0.0, 1.0, 0.0)
         want = ws._emitter_in_arc(em, w.galaxy, aim)
         got = _h.combat_test_emitter_in_arc(
@@ -371,8 +372,8 @@ def test_torpedo_cone_matches(world):
         ship = w.galaxy if i % 9 else None
         mount = ss.subsystem_world_position(tube)
         if i % 5 == 0:                       # aim inside or near the cone
-            d = tube._direction
-            r = tube._right
+            d = _sm.get(tube, '_direction')
+            r = _sm.get(tube, '_right')
             k = rng.uniform(0.0, 1.0)
             aim = TGPoint3(mount.x + 10 * (d.x + k * r.x),
                            mount.y + 10 * (d.y + k * r.y),
@@ -396,9 +397,9 @@ def test_torpedo_cone_boundary_at_exactly_the_literal(world):
     tube = w.tubes[0]
     w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.galaxy.SetMatrixRotation(TGMatrix3())
-    tube._position = TGPoint3(0.0, 0.0, 0.0)
-    tube._direction = TGPoint3(0.0, 1.0, 0.0)
-    tube._right = TGPoint3(1.0, 0.0, 0.0)
+    _sm.put(tube, _position=TGPoint3(0.0, 0.0, 0.0))
+    _sm.put(tube, _direction=TGPoint3(0.0, 1.0, 0.0))
+    _sm.put(tube, _right=TGPoint3(1.0, 0.0, 0.0))
     c = ws._TORPEDO_CONE_HALF_ANGLE
     x = math.tan(c)
     outcomes = {"yaw": set(), "pitch": set()}
@@ -428,7 +429,7 @@ def test_torpedo_aim_point_matches(world):
         if i % 4 == 0:
             tube._target_offset = None
         elif i % 4 == 1:                    # a subsystem mount of the target
-            hull = rng.choice(list(w.warbird._phaser_system._children))
+            hull = rng.choice(list(_sm.get(w.warbird._phaser_system, '_children')))
             tube._target_offset = hull.GetPosition()
         else:
             tube._target_offset = _rand_vec(rng, 4.0)
@@ -449,7 +450,7 @@ def test_target_offset_world_matches(world):
         _place(rng, w.warbird)
         w.warbird.SetScale(rng.choice((1.0, 3.0, rng.uniform(0.0, 6.0))))
         if i % 3 == 0:
-            sub = rng.choice(list(w.warbird._phaser_system._children))
+            sub = rng.choice(list(_sm.get(w.warbird._phaser_system, '_children')))
             offset = sub.GetPosition()
         else:
             offset = _rand_vec(rng, 5.0)
@@ -507,7 +508,7 @@ def test_pulse_launch_edges(world):
     w.vorcha.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.vorcha.SetMatrixRotation(TGMatrix3())
     w.vorcha.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    cannon._position = TGPoint3(0.0, 0.0, 0.0)
+    _sm.put(cannon, _position=TGPoint3(0.0, 0.0, 0.0))
     cannon._target_offset = None
     w.warbird.SetScale(1.0)
     w.warbird.SetTranslateXYZ(0.0, 100.0, 0.0)
@@ -685,7 +686,7 @@ def test_pulse_launch_n_below_epsilon_is_none(world):
     w.vorcha.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.vorcha.SetMatrixRotation(TGMatrix3())
     w.vorcha.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    cannon._position = TGPoint3(0.0, 0.0, 0.0)
+    _sm.put(cannon, _position=TGPoint3(0.0, 0.0, 0.0))
     cannon._target_offset = None
     w.warbird.SetScale(1.0)
     w.warbird.SetTranslateXYZ(0.0, 10.0, 0.0)

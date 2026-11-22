@@ -11,6 +11,7 @@ These guard the geometry against regressing to the old left-handed derivation
 (which lit the opposite-side bank and raked the beam through the firing ship's
 own hull). See docs/superpowers/plans/2026-06-18-render-handedness-unmirror.md.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -67,7 +68,7 @@ def _bank(name, forward, arc_height, ship, arc_width=(-1.396263, 1.396263)):
     p.SetArcWidthAngles(*arc_width)
     p.SetArcHeightAngles(*arc_height)
     b.SetProperty(p)
-    b._parent_ship = ship
+    _sm.put(b, _parent_ship=ship)
     return b
 
 

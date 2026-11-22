@@ -6,6 +6,7 @@ Phasers/Torpedoes/Tractors/Engineering SetTargetable(0)
 (ships/Hardpoints/galaxy.py:774-995). GetChildTargets is defined nowhere
 in the SDK: it was a method of BC's NATIVE FireScript. Reproduced 2026-09-19
 as an AttributeError out of tick_ai after ~0.8 s."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -53,7 +54,7 @@ def _scene():
     # The galaxy.py shape: a non-targetable aggregator with targetable children.
     phasers = PhaserSystem("Phasers")
     phasers.SetTargetable(0)
-    bank = PhaserBank("Fwd Bank"); bank._parent_ship = target
+    bank = PhaserBank("Fwd Bank"); _sm.put(bank, _parent_ship=target)
     bank.SetMaxCondition(100.0); bank.SetCondition(100.0); bank.SetTargetable(1)
     phasers.AddChildSubsystem(bank)  # wires bank._parent_subsystem = phasers
     target.SetPhaserSystem(phasers)

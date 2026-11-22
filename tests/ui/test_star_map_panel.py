@@ -3,6 +3,7 @@
 Satisfies the SAME contract as SettingCoursePanel: produce a destination
 set-module, call on_course_set, close.
 """
+from tests.helpers import sub_members as _sm
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from engine.ui.star_map_panel import StarMapPanel
 class _FakeMenu:
     def __init__(self, label, children=None, mission_name=""):
         self._label = label
-        self._children = children or []
+        _sm.put(self, _children=children or [])
         self._mission_name = mission_name
     def GetLabel(self):
         return self._label
@@ -660,7 +661,7 @@ def test_an_arrow_on_a_system_with_regions_marks_its_default_region(no_arrows):
     reaches (Systems/Utils.py:24) — so that row, Haven, is the objective."""
     from engine.ui import ui_attention
     menu = _e3m2_course_menu()
-    vesuvi = menu._children[0]
+    vesuvi = _sm.get(menu, '_children')[0]
     ui_attention.show_pointer_arrow(None, vesuvi)
     p = StarMapPanel()
     p.open(set_name="Starbase12", course_menu=menu)
@@ -795,7 +796,7 @@ def test_elimination_needs_the_offer_to_be_unambiguous():
 def test_a_named_system_still_wins_over_elimination():
     from engine.appc.tg_ui.st_widgets import SortedRegionMenu_CreateW
     menu = _e3m2_course_menu()
-    menu._children[0].SetMissionName("Maelstrom.Episode3.E3M2.E3M2")
+    _sm.get(menu, '_children')[0].SetMissionName("Maelstrom.Episode3.E3M2.E3M2")
     p = StarMapPanel()
     p.open(set_name="Vesuvi6", course_menu=menu)
     assert _payload(p.render_payload())["mission_systems"] == ["vesuvi"]
@@ -969,7 +970,7 @@ def test_the_outermost_module_follows_a_missions_set_region_name():
     where a click on the Set Course system row would — the live menu, not
     the offline bake."""
     menu = _e3m2_course_menu()
-    menu._children[0].SetRegionName("Systems.Vesuvi.Vesuvi4")
+    _sm.get(menu, '_children')[0].SetRegionName("Systems.Vesuvi.Vesuvi4")
     p = StarMapPanel()
     p.open(set_name="Starbase12", course_menu=menu)
     assert p._outermost_module("vesuvi") == "Systems.Vesuvi.Vesuvi4"

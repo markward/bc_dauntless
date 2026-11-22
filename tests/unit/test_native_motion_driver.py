@@ -24,6 +24,7 @@ Review Focus:
      a row-less ship (Stage 3e Task 6) is refused and holds still; the
      audit stays clean.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pathlib
 
@@ -98,8 +99,8 @@ def _engine(ship, ies_cls=ImpulseEngineSubsystem, pod_cls=ShipSubsystem,
             pods=3):
     ies = ies_cls("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)

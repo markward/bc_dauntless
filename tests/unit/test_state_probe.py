@@ -223,7 +223,25 @@ RECORD_READS = frozenset((
     "_dead", "_life_time", "_dying", "_delete_me"))
 
 
+def _sub_old_read(obj, name):
+    """A subsystem's native record member (C runtime phase 2 Task 9): the
+    old code's `sub.<name>` read the row's value, which is the record's
+    (tests/helpers/sub_members.py). AttributeError when `obj` is no
+    ShipSubsystem or `name` is no member."""
+    import _dauntless_host as _h
+    from engine.appc.subsystems import ShipSubsystem
+    if not isinstance(obj, ShipSubsystem) or \
+            name not in _h.subsystem_member_names():
+        raise AttributeError(name)
+    from tests.helpers import sub_members
+    return sub_members.get(obj, name)
+
+
 def _old_read(obj, name):
+    try:
+        return _sub_old_read(obj, name)
+    except AttributeError:
+        pass
     if name in RECORD_READS:
         from engine.appc.objects import ObjectClass
         if isinstance(obj, ObjectClass) and not (

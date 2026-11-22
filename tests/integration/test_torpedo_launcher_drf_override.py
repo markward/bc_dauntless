@@ -13,6 +13,7 @@ Scenario:
   - After spawn the torpedo's _damage_radius_factor must be 0.20 (launcher),
     not 0.13 (payload).
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -29,7 +30,7 @@ def _find_torpedo_tube(ship):
     for sub in ship.GetSubsystems():
         if isinstance(sub, TorpedoTube):
             return sub
-        for child in getattr(sub, "_children", []) or []:
+        for child in _sm.get(sub, '_children', []) or []:
             if isinstance(child, TorpedoTube):
                 return child
     return None
@@ -78,9 +79,9 @@ def test_launcher_drf_overrides_payload_drf_on_spawn(galaxy_red):
     )
     torp = projectiles._active[0]
 
-    assert torp._damage_radius_factor == pytest.approx(0.20), (
+    assert _sm.get(torp, '_damage_radius_factor') == pytest.approx(0.20), (
         f"torpedo._damage_radius_factor should be launcher DRF 0.20, "
-        f"not payload DRF 0.13; got {torp._damage_radius_factor}"
+        f"not payload DRF 0.13; got {_sm.get(torp, '_damage_radius_factor')}"
     )
 
 
@@ -121,7 +122,7 @@ def test_payload_drf_used_when_launcher_drf_is_zero(galaxy_red):
     torp = projectiles._active[0]
 
     # Payload DRF from PhotonTorpedo.py:48 is 0.13.
-    assert torp._damage_radius_factor == pytest.approx(0.13), (
+    assert _sm.get(torp, '_damage_radius_factor') == pytest.approx(0.13), (
         f"when launcher DRF is 0, torpedo should keep payload DRF 0.13; "
-        f"got {torp._damage_radius_factor}"
+        f"got {_sm.get(torp, '_damage_radius_factor')}"
     )

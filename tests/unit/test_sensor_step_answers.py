@@ -12,6 +12,7 @@ Exact only because a repeat of the rule with unchanged inputs returns the
 same answer and leaves the lock-break latch where the first call put it;
 test_a_repeat_is_idempotent_across_the_latch pins that.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import combat, sensor_detection as sd
@@ -112,7 +113,7 @@ def test_a_repeat_is_idempotent_across_the_latch(latched, offset):
     from engine.appc.subsystems import SensorSubsystem
     obs = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = sensors._condition = 100.0
+    _tv = 100.0; _sm.put(sensors, _max_condition=_tv); _sm.put(sensors, _condition=_tv)
     sensors.SetBaseSensorRange(2000.0)
     obs.SetSensorSubsystem(sensors)
     tgt = ShipClass_Create("Galaxy")

@@ -1,6 +1,7 @@
 """Player sensors disabled → UI blanks target rows / forces UNKNOWN
 affiliation / drops the target-role panel. Player-role panel is
 unaffected; you always know who you are."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -22,9 +23,9 @@ def _setup(enemy_in_group=True):
     player = ShipClass_Create("Galaxy")
     player.SetName("Player")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
-    sensors._disabled_percentage = 0.5
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _disabled_percentage=0.5)
     player.SetSensorSubsystem(sensors)
     game.SetPlayer(player)
     _set_current_game(game)

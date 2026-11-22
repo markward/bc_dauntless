@@ -1,4 +1,5 @@
 """Player-only contact manager (sensor-tiers spec §1)."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -28,8 +29,8 @@ def _world(base_range=2000.0):
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -121,7 +122,7 @@ def test_sensors_lost_mid_dwell_aborts():
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     sensor_contacts.tick(player, 0.0)
-    sensors._power_factor = 0.0
+    _sm.put(sensors, _power_factor=0.0)
     sensor_contacts.tick(player, 4.0)
     assert sensors.IsObjectKnown(bird) == 0
 
@@ -173,8 +174,8 @@ def test_a_new_player_starts_with_a_clean_manager():
     sensor_contacts.tick(player, 0.0)
     other = ShipClass_Create("Galaxy")
     sensors2 = SensorSubsystem("Sensors")
-    sensors2._max_condition = 100.0
-    sensors2._condition = 100.0
+    _sm.put(sensors2, _max_condition=100.0)
+    _sm.put(sensors2, _condition=100.0)
     sensors2.SetBaseSensorRange(2000.0)
     other.SetSensorSubsystem(sensors2)
     s.AddObjectToSet(other, "other")
@@ -202,8 +203,8 @@ def test_a_dead_player_ref_triggers_a_wipe_like_a_live_swap():
 
     other = ShipClass_Create("Galaxy")
     sensors2 = SensorSubsystem("Sensors")
-    sensors2._max_condition = 100.0
-    sensors2._condition = 100.0
+    _sm.put(sensors2, _max_condition=100.0)
+    _sm.put(sensors2, _condition=100.0)
     sensors2.SetBaseSensorRange(2000.0)
     other.SetSensorSubsystem(sensors2)
     s.AddObjectToSet(other, "other")

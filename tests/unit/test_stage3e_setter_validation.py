@@ -4,6 +4,7 @@ hold raises TypeError before any write, with or without a row, and changes
 nothing: the object keeps its row (the handle), the old value reads back and
 the row's dump is byte-identical. Before 3e the same write dropped the
 object's row (native_combat._drop, deleted in Stage 3e Task 5)."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
 
@@ -49,9 +50,10 @@ def _nebula():
 
 # (id, factory, attribute, a value the row holds, a value it cannot hold)
 CASES = [
-    # Scalar NativeFields.
-    ("float", lambda: ShipSubsystem("V"), "_radius", 1.5, "abc"),
-    ("float-object", lambda: ShipSubsystem("V"), "_radius", 1.5, object()),
+    # Scalar NativeFields. (A subsystem's own -- `_radius`, the mount axes,
+    # `_children`, the shield faces and ramp, the cadence carry -- are its
+    # native record's since C runtime phase 2 Task 9: no descriptor; their
+    # setters convert, test_subsystems_native.)
     ("int", _ship, "_alert_level", 1, "x"),
     ("int64", _ship, "_alert_level", 1, 2 ** 63),
     ("bool", _ship, "_use_target_offset", True, _NoTruth()),
@@ -69,36 +71,17 @@ CASES = [
     ("index-int64", lambda: PhaserSystem("V"), "_power_level", 1, 2 ** 63),
     ("class-default-index", lambda: PoweredSubsystem("V"), "POWER_MODE", 1,
      "x"),
-    ("vec3", lambda: ShipSubsystem("V"), "_direction",
-     TGPoint3(0.0, 1.0, 0.0), 5),
-    ("vec3-short", lambda: ShipSubsystem("V"), "_direction",
-     TGPoint3(0.0, 1.0, 0.0), (1.0, 2.0)),
     ("spheres", _nebula, "_spheres", [(0.0, 0.0, 0.0, 1.0)], [(1.0, 2.0)]),
     ("ids-list", lambda: SensorSubsystem("V"), "_probe_ids", [1, 2], ["a"]),
     ("ids-set", lambda: SensorSubsystem("V"), "_known_objects", set(),
      {object()}),
     ("ids-int64", lambda: SensorSubsystem("V"), "_probe_ids", [1], [2 ** 63]),
     # Ref lists and the slot map.
-    ("ref-list", lambda: ShipSubsystem("V"), "_children", [], 5),
     ("slot-map-not-dict", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
      [1, 2]),
     ("slot-map-bad-slot", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
      {"x": None}),
-    # Float lists: a list or tuple of numbers (owned since Stage 7b, so a
-    # read is a tuple and a tuple writes back; anything else is refused).
-    ("float-list-set", lambda: ShieldSubsystem("V"), "_charge_per_second",
-     [1.0] * 6, {1.0}),
-    ("float-list-str", lambda: ShieldSubsystem("V"), "_charge_per_second",
-     [1.0] * 6, ["x"] * 6),
-    ("has-shields-set", lambda: ShieldSubsystem("V"), "_max_shields",
-     [1.0] * 6, {1.0}),
     # Each _OwnedAggregate subclass.
-    ("owned-float-list", lambda: ShieldSubsystem("V"), "_current_shields",
-     [1.0] * 6, ["x"] * 6),
-    ("owned-float-list-scalar", lambda: ShieldSubsystem("V"),
-     "_current_shields", [1.0] * 6, 5),
-    ("owned-ramp", lambda: ShieldSubsystem("V"), "_ramp_fraction",
-     [None] * 6, ["x"] * 6),
     ("owned-notified-set", lambda: RepairSubsystem("V"),
      "_cannot_complete_notified", set(), 5),
     ("owned-ref-list", lambda: WeaponSystem("V"), "_target_list", [], 5),
@@ -109,8 +92,6 @@ CASES = [
     ("owned-opt-tuple", _ship, "_motion_vel", None, "x"),
     ("owned-pose-map", _ship, "_articulation_poses", {}, 5),
     # The 37 former OwnedFields, one of each kind.
-    ("owned-scalar-float", lambda: ShieldSubsystem("V"), "_charge_accum",
-     1.0, "1.0"),
     ("owned-scalar-bool", lambda: Weapon("V"), "_firing", True, _NoTruth()),
     ("owned-scalar-int", lambda: TorpedoAmmoType("V"), "_available", 3, 2.5),
 ]
@@ -164,38 +145,6 @@ def test_bad_write_raises_and_changes_nothing(case, row):
         assert repr(_h.combat_dump(h)) == dump
 
 
-@pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
-@pytest.mark.parametrize("field", ["_current_shields", "_ramp_fraction"])
-def test_set_at_rejects_a_non_number(field, row):
-    """Both `set_at`s convert BEFORE their try: "x" raises TypeError and
-    changes nothing (before 3e float("x") inside it dropped the row)."""
-    sub = ShieldSubsystem("V")
-    setattr(sub, field, [0.5] * 6)
-    _maybe_forget(row)
-    h = handle_of(sub)
-    before = _snap(getattr(sub, field))
-    desc = ShieldSubsystem.__dict__[field]
-    with pytest.raises(TypeError):
-        desc.set_at(sub, 0, "x")
-    assert handle_of(sub) == h
-    assert _snap(getattr(sub, field)) == before
-
-
-@pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
-def test_set_at_keeps_accepting_what_float_takes(row):
-    """Today's accepted inputs stay accepted: an int, a numeric string (as
-    float() takes it), and None for the ramp."""
-    sub = ShieldSubsystem("V")
-    sub._current_shields = [0.0] * 6
-    sub._ramp_fraction = [None] * 6
-    _maybe_forget(row)
-    ShieldSubsystem._current_shields.set_at(sub, 0, 3)
-    ShieldSubsystem._ramp_fraction.set_at(sub, 1, 0.25)
-    ShieldSubsystem._ramp_fraction.set_at(sub, 1, None)
-    assert float(sub._current_shields[0]) == 3.0
-    assert sub._ramp_fraction[1] is None
-
-
 class _BadPoint(TGPoint3):
     """A TGPoint3 whose x float() refuses (a component written raw)."""
 
@@ -207,11 +156,9 @@ class _BadPoint(TGPoint3):
 
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
 @pytest.mark.parametrize("factory,name,good,bad", [
-    (lambda: ShipSubsystem("V"), "_outer_shell_color", (1.0, 0.5, 0.0, 1.0),
-     (1.0, 0.5, 0.0, 10 ** 400)),
     (lambda: WeaponSystem("V"), "_target_offset", TGPoint3(1.0, 2.0, 3.0),
      _BadPoint()),
-], ids=["rgba-int-past-float", "offset-bad-component"])
+], ids=["offset-bad-component"])
 def test_a_total_encoding_validates_before_any_write(factory, name, good,
                                                       bad, row):
     """Final fix wave (Task 1 minor): RGBA and OFFSET map a value of the
@@ -230,36 +177,12 @@ def test_a_total_encoding_validates_before_any_write(factory, name, good,
     assert (handle_of(obj) is not None) is row
 
 
-def test_set_at_without_a_row_stores_what_the_row_would_hold():
-    """Final fix wave (Task 1 minor): set_at with no row stores float() of
-    the value (what the row would hold), not the raw value, so a numeric
-    string it accepted cannot make a later register raise half-way through
-    its push."""
-    sub = ShieldSubsystem("V")
-    sub._current_shields = [0.0] * 6
-    sub._ramp_fraction = [None] * 6
-    nc.forget_rows()
-    ShieldSubsystem._current_shields.set_at(sub, 0, "2.5")
-    ShieldSubsystem._ramp_fraction.set_at(sub, 1, "0.25")
-    # Row-less, the owned getter reads the stored list itself.
-    assert handle_of(sub) is None
-    assert sub._current_shields[0] == 2.5
-    assert type(sub._current_shields[0]) is float
-    assert sub._ramp_fraction[1] == 0.25
-    assert type(sub._ramp_fraction[1]) is float
-    nc.register(sub, "Subsystem")
-    assert handle_of(sub) is not None
-    assert sub._current_shields[0] == 2.5
-    assert sub._ramp_fraction[1] == 0.25
-
-
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
 @pytest.mark.parametrize("factory,name,value", [
     (lambda: WeaponSystem("V"), "_target", 5),
     (lambda: WeaponSystem("V"), "_target_offset", "x"),
     (_ship, "_target_subsystem", 5),
-    (lambda: ShipSubsystem("V"), "_parent_ship", 5),
-], ids=["owned-ref", "owned-offset", "ref", "parent-ref"])
+], ids=["owned-ref", "owned-offset", "ref"])
 def test_total_encoders_accept_every_value(factory, name, value, row):
     """Descriptors whose encoding is total (an unnameable referent is -2, a
     non-point offset is unset) have no bad value: the write keeps the row
@@ -275,7 +198,8 @@ def test_total_encoders_accept_every_value(factory, name, value, row):
     assert handle_of(obj) == h
 
 
-# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar.
+# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar (20
+# left: the subsystems' 17 are native since C runtime phase 2 Task 9).
 FORMER_OWNED_FIELDS = {
     weapon_subsystems._EnergyWeaponFireMixin: {
         "_charge_level": float, "_firing": bool, "_depleted": bool,
@@ -292,19 +216,9 @@ FORMER_OWNED_FIELDS = {
     weapon_subsystems.PulseWeapon: {"_cooldown_remaining": float},
     weapon_subsystems.TorpedoTube: {
         "_num_ready": int, "_last_fire_time": float},
-    subsystems.PoweredSubsystem: {
-        "_power_wanted": float, "_power_received": float,
-        "_efficiency": float, "_power_factor": float},
-    subsystems.ShieldSubsystem: {"_charge_accum": float},
-    subsystems.PowerSubsystem: {
-        "_available_power": float, "_main_battery_power": float,
-        "_backup_battery_power": float, "_main_conduit_current": float,
-        "_backup_conduit_current": float, "_interval_elapsed": float,
-        "_power_dispensed": float, "_power_wanted_total": float,
-        "_breach_fired": bool},
-    subsystems.CloakingSubsystem: {
-        "_cloak_state": int, "_transition_elapsed": float,
-        "_backup_reserve": float},
+    # The subsystems' (PoweredSubsystem 4, ShieldSubsystem 1,
+    # PowerSubsystem 9, CloakingSubsystem 3) are their native record's since
+    # C runtime phase 2 Task 9: no descriptor.
 }
 
 
@@ -316,7 +230,7 @@ def test_every_former_owned_field_is_an_owned_scalar():
             assert type(f) is nc.OwnedScalar, (cls.__name__, name)
             assert f._type is kind, (cls.__name__, name)
             n += 1
-    assert n == 37
+    assert n == 20
 
 
 def test_no_engine_class_declares_a_plain_owned_field():

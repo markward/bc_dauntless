@@ -11,6 +11,7 @@ of them still used by the native rating path (programme §3.2: the native
 rating reaches them by attribute), the frozen Python bodies' results
 (``float.hex()``), and what the held table cannot see.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -184,23 +185,27 @@ def test_combined_condition_equals_the_python_body_hex():
         sub = HullSubsystem("Hull")
         mx = rng.choice([0.0, -3.0, 1.0, 300.0, 1000.0, 7.25, 1e-300])
         sub.SetMaxCondition(mx)
-        sub._condition = mx * rng.choice([0.0, 0.1, 0.3333333333333333, 1.0,
-                                          1.7])
+        _sm.put(sub, _condition=mx * rng.choice([0.0, 0.1, 0.3333333333333333, 1.0,
+                                          1.7]))
         want = sub.GetConditionPercentage()
         got = sub.GetCombinedConditionPercentage()
         assert type(got) is type(want)
         assert got.hex() == want.hex()
 
 
-def test_combined_condition_asks_the_percentage_by_attribute():
+def test_combined_condition_calls_the_percentages_c_function():
+    """C runtime phase 2 Task 9 (programme spec §3.2): native code calls
+    GetConditionPercentage's C function; a subclass override or an instance
+    attribute changes Python callers only."""
     class Fixed(HullSubsystem):
         def GetConditionPercentage(self):
             return 0.125
     sub = Fixed("Hull")
-    assert sub.GetCombinedConditionPercentage() == 0.125
+    assert sub.GetConditionPercentage() == 0.125
+    assert sub.GetCombinedConditionPercentage() == 1.0
     sub = HullSubsystem("Hull")
     sub.GetConditionPercentage = lambda: 0.5
-    assert sub.GetCombinedConditionPercentage() == 0.5
+    assert sub.GetCombinedConditionPercentage() == 1.0
 
 
 def test_a_subclass_overriding_combined_condition_is_used_by_the_rating():

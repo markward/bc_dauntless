@@ -15,6 +15,7 @@ docs/superpowers/specs/2026-11-17-native-app-stage7a-configure-first-design.md
 * `_unconfigure()` is the test-only way back to the unconfigured state: it
   forgets every row first.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
@@ -122,7 +123,7 @@ def test_unconfigure_forgets_every_row():
     assert not nc._enabled and not nc.audit_enabled()
     assert handle_of(sub) is None
     assert _rows_but_templates() == []
-    assert sub._base_sensor_range == 321.5      # its value, handed back
+    assert _sm.get(sub, '_base_sensor_range') == 321.5      # its value, handed back
 
 
 def test_an_object_built_unconfigured_has_no_row_until_configure():
@@ -335,14 +336,14 @@ def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
     subs = [SensorSubsystem("Pending %d" % i) for i in range(3)]
     for i, s in enumerate(subs):
         s.SetBaseSensorRange(100.0 + i)
-        s._condition = 0.25 * (i + 1)          # owned: the dict, no row
+        _sm.put(s, _condition=0.25 * (i + 1))          # owned: the dict, no row
     _fail_once(monkeypatch, fn_name, after)
     with pytest.raises(_Boom):
         nc.configure({})
     assert not nc._enabled
     _assert_no_unpushed_row(subs)
     for i, s in enumerate(subs):
-        assert s._condition == 0.25 * (i + 1)   # the dict, unchanged
+        assert _sm.get(s, '_condition') == 0.25 * (i + 1)   # the dict, unchanged
     monkeypatch.undo()
     nc.configure({})
     assert nc._enabled and not nc._pending_rows

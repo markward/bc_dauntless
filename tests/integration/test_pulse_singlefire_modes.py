@@ -8,6 +8,7 @@ by update_weapons (host_loop._pump_held_weapons). See
 sdk/Build/scripts/ships/Hardpoints/birdofprey.py (SetSingleFire(0)) and
 warbird.py (SetSingleFire(1)).
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App  # noqa: F401  (installs the SDK import finder via conftest)
@@ -75,7 +76,7 @@ def _build(single_fire):
     parent_prop = WeaponSystemProperty("Disruptor Cannons")
     parent.SetProperty(parent_prop)
     parent.SetSingleFire(single_fire)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._pulse_weapon_system = parent
 
     parent.AddChildSubsystem(_make_cannon("Port Cannon"))

@@ -10,6 +10,7 @@ float.hex() against `subsystems._subsystem_world_position` and
 `subsystems.target_offset_world`, seeded random.Random(20261101), 2,000
 cases each: no tolerance anywhere.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -111,7 +112,7 @@ def _walk(ship):
             return
         seen.add(id(sub))
         out.append(sub)
-        for c in getattr(sub, "_children", None) or ():
+        for c in _sm.get(sub, '_children', None) or ():
             visit(c)
     for s in ship.GetSubsystems():
         visit(s)
@@ -248,7 +249,7 @@ def test_identity_mount_keeps_negative_zero(scene):
                is not None and s is not bop.GetHull())
     physical_parents.set_preview(
         LEAF, {physical_parents.property_of(sub).GetName(): WINGS[0]})
-    sub._position = TGPoint3(-0.0, -0.0, -0.0)
+    _sm.put(sub, _position=TGPoint3(-0.0, -0.0, -0.0))
     bop.SetTranslateXYZ(-0.0, -0.0, -0.0)
     bop.SetMatrixRotation(TGMatrix3())
     for ident in (part_pose.IDENTITY,

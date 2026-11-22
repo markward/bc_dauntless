@@ -1,4 +1,5 @@
 """Sensor range scales by GetNormalPowerPercentage (power factor); shield regen does not."""
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import ShieldSubsystem, SensorSubsystem
 from tests.helpers.subsystem_stage import tick_subsystem
 
@@ -13,10 +14,10 @@ def test_shield_regen_ignores_power_factor():
     ss.SetMaxShields(ss.FRONT_SHIELDS, 100.0)
     ss.SetCurShields(ss.FRONT_SHIELDS, 0.0)
     ss.SetShieldChargePerSecond(ss.FRONT_SHIELDS, 10.0)
-    ss._power_factor = 0.5
+    _sm.put(ss, _power_factor=0.5)
     tick_subsystem(ss, 1.0)
     assert abs(ss.GetCurShields(ss.FRONT_SHIELDS) - 10.0) < 1e-9
-    ss._power_factor = 1.25
+    _sm.put(ss, _power_factor=1.25)
     tick_subsystem(ss, 1.0)
     assert abs(ss.GetCurShields(ss.FRONT_SHIELDS) - 20.0) < 1e-9
 
@@ -25,7 +26,7 @@ def test_sensor_range_scales_with_power_factor():
     from engine.appc import sensor_detection
     sen = SensorSubsystem("Sensor Array")
     sen.SetBaseSensorRange(100.0)
-    sen._power_factor = 1.25
+    _sm.put(sen, _power_factor=1.25)
 
     class _Ship:
         def GetSensorSubsystem(self):

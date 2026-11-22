@@ -6,6 +6,7 @@ itself reads the ships' rows and traces the REAL mesh, so it runs on real
 ships with real headless instances (tests/helpers/damage_queue_rig.py). The
 exact rows, the cap's evicted end and the swallowed part check are R7's
 (tests/unit/test_damage_queue_vectors.py "internal_blast")."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import internal_blast as ib
@@ -27,13 +28,13 @@ class _Ship:
 class _Sub:
     def __init__(self, ship, radius=0.5):
         self._ship = ship
-        self._radius = radius
+        _sm.put(self, _radius=radius)
 
     def _climb_to_ship(self):
         return self._ship
 
     def GetRadius(self):
-        return self._radius
+        return _sm.get(self, '_radius')
 
 
 @pytest.fixture(autouse=True)

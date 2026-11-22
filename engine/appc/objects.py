@@ -237,14 +237,14 @@ def write_condition(ship, subsystem, value: float, killer=None) -> None:
     """THE condition write with the critical-at-0 path (rulings M3, M5):
     write `value`, then note the write for the boundary death check, which
     routes a zero crossing and begins a death there. A real ShipSubsystem
-    does both in its own _set_condition (so SetCondition from a script is the
-    same write); a subsystem without one (a fake) is written through its
+    does both in its condition chain (so SetCondition from a script is the
+    same write; C runtime phase 2 Task 9: the C function, never a patch);
+    a subsystem that is no ShipSubsystem (a fake) is written through its
     SetCondition and noted here. `ship` is who the write is charged to (the
     DamageSystem receiver), `killer` the firing ship."""
-    # Looked up on the TYPE: a TGObject answers any instance attribute with a
-    # truthy _Stub, which would swallow the write.
-    if callable(getattr(type(subsystem), "_set_condition", None)):
-        subsystem._set_condition(value, killer=killer, ship=ship)
+    from engine.appc.subsystems import ShipSubsystem
+    if isinstance(subsystem, ShipSubsystem):
+        _host_mod.subsystem_set_condition(subsystem, value, killer, ship)
         return
     from engine.appc import death_check
     before = subsystem.GetCondition()
@@ -675,11 +675,10 @@ def _release_attached_ids(objs) -> None:
         d = getattr(o, "__dict__", None)
         if d is None:
             continue
-        # A subsystem's `_parent_ship` is row-owned (Stage 7b Task 2): not
-        # in the dict while the row lives, so read through the descriptor
-        # (None when never set). Anything else that names a ship there
-        # (ObjectEmitterProperty) keeps a plain attribute.
-        owner = (getattr(o, "_parent_ship", None)
+        # A subsystem's `_parent_ship` is its native record's (C runtime
+        # phase 2 Task 9): the raw field, no climb. Anything else that names
+        # a ship there (ObjectEmitterProperty) keeps a plain attribute.
+        owner = (_host_mod.subsystem_parent_ship(o)
                  if isinstance(o, ShipSubsystem) else d.get("_parent_ship"))
         if id(owner) in gone or id(d.get("_anchor_obj")) in gone:
             unregister(oid)

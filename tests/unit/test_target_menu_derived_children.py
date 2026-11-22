@@ -1,4 +1,5 @@
 """STTargetMenu children are a projection of the row cache over pushed contacts."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass
 from engine.appc.perception import Contact
@@ -121,11 +122,11 @@ def test_rebuild_ship_menu_populates_subsystem_rows():
     menu.set_contacts(_listed(ship))
     row = menu.GetObjectEntry(ship)
     row.KillChildren()
-    assert row._children == []
+    assert _sm.get(row, '_children') == []
 
     menu.RebuildShipMenu(ship)
 
-    assert len(row._children) > 0
+    assert len(_sm.get(row, '_children')) > 0
 
 
 def test_get_submenu_w_resolves_a_row_by_display_name():
@@ -187,4 +188,4 @@ def test_children_attribute_reflects_the_projection():
     ship = _ship("Galor")
     menu.set_contacts(_listed(ship))
 
-    assert [c.GetShip() for c in menu._children] == [ship]
+    assert [c.GetShip() for c in _sm.get(menu, '_children')] == [ship]

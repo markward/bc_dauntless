@@ -5,6 +5,7 @@ GetCurrentAmmoType() returns.  The default (no selection) must stay
 byte-identical to the pre-existing "lowest populated slot" behaviour so older
 tests remain green.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
@@ -268,7 +269,7 @@ def _firing_system_with_reserve(max_torpedoes):
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._torpedo_system = parent
     parent.AddAmmoType(TorpedoAmmoType(
         "Photon", power_cost=20.0, max_torpedoes=max_torpedoes, script="Tactical.Projectiles.PhotonTorpedo"))
@@ -332,7 +333,7 @@ def test_fire_uses_selected_ammo_slot():
     parent.TurnOn()
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent.SetProperty(parent_prop)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._torpedo_system = parent
     parent.SetCurrentAmmoSlot(1)  # Quantum, cost 30
 

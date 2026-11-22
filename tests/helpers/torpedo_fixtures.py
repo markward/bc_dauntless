@@ -9,6 +9,7 @@ Task 7 adds the fire-gate helpers (``make_ship_with_two_tubes``,
 ``LiveTarget``-position helpers, and the game-clock drivers) used by
 tests/unit/test_torpedo_fire_gates.py.
 """
+from tests.helpers import sub_members as _sm
 import math as _math
 
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -48,7 +49,7 @@ def system_with_tubes(num_tubes, *, target=None, rot=None):
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._torpedo_system = parent
 
     for i in range(num_tubes):
@@ -124,6 +125,6 @@ def arm(system, ship=None, script="Tactical.Projectiles.PhotonTorpedo"):
         prop = WeaponSystemProperty(system.GetName())
         prop.SetTorpedoScript(0, script)
         system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     ship._torpedo_system = system
     return ship

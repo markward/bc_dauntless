@@ -8,6 +8,7 @@ TacWeaponsCtrl → StartFiring/StopFiring on the player's WG_TRACTOR system.
 
 Pins both the engine-side handler in isolation and the full SDK chain.
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 
@@ -64,7 +65,7 @@ def _player_with_tractor(with_tractor=True):
         parent.TurnOn()
         parent.SetProperty(WeaponSystemProperty("Tractors"))
         parent.SetSingleFire(1)
-        parent._parent_ship = ship
+        _sm.put(parent, _parent_ship=ship)
         ship._tractor_beam_system = parent
         parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship

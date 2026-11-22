@@ -8,6 +8,7 @@ k1_fight.install_oracles, there being no switch since native App layer
 Stage 3b; the mesh trace is faked (``host_io.ray_trace_mesh``) so each test
 says what is hit.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -39,11 +40,11 @@ def _bank(name):
     b._max_charge = 5.0
     b._charge_level = 5.0
     b._min_firing_charge = 3.0
-    b._max_damage = DAMAGE
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_damage=DAMAGE)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -92,9 +93,9 @@ def scene(monkeypatch):
     s.target = add("Target", (0.0, 100.0, 0.0))
     s.hits[s.instances[s.blocker]] = 48.0
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     s.banks = [_bank("Bank0")]
     sys_.AddChildSubsystem(s.banks[0])

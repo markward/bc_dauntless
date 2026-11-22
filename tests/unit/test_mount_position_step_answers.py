@@ -8,6 +8,7 @@ engine.core.step_memo block (the combat step) each mount is computed once;
 step_memo.forget() -- every hit, deaths, subsystem damage, tractors moving
 ships -- drops the answers. Every call still returns its own TGPoint3.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import articulation
@@ -25,7 +26,7 @@ def mount(monkeypatch):
     rot.MakeZRotation(0.7)
     ship.SetMatrixRotation(rot)
     sub = ShipSubsystem("Phaser Bank")
-    sub._position = TGPoint3(1.25, 3.0, -0.5)
+    _sm.put(sub, _position=TGPoint3(1.25, 3.0, -0.5))
     sub.SetParentShip(ship)
     computed = []
     real = articulation.part_transform_point

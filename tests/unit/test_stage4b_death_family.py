@@ -24,6 +24,7 @@ tests/helpers/oracle_app_getters.py (``DEATH_GETTERS``) and the differential
 compares them in the four modes of spec §2.2 (configured; pre-configure;
 row-less; deferred: built before configure(), then configured).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
@@ -157,8 +158,8 @@ def test_fire_gates_ship_dead_sees_each_write():
     sys.modules[mod].LoadPropertySet(ship.GetPropertySet())
     ship.SetupProperties()
     try:
-        bank = ship._phaser_system._children[0]
-        bank._parent_subsystem.TurnOn()
+        bank = _sm.get(ship._phaser_system, '_children')[0]
+        _sm.get(bank, '_parent_subsystem').TurnOn()
         bank._max_charge = 10.0
         bank._min_firing_charge = 1.0
         bank.SetChargeLevel(5.0)
@@ -299,15 +300,8 @@ def test_every_owned_kind_with_a_stale_handle():
     s.__dict__["_acceleration"] = (4.0, 5.0, 6.0)  # owned-guard: fixture
     for e in ("drift", "acceleration"):
         _same_read(s, e, "stale, dict")
-    b = SubProbe.__new__(SubProbe)
-    native_set_handle(b, _stale_handle())
-    for e in ("condition", "destroyed"):
-        assert _same_read(b, e, "stale, empty")[:2] == \
-            ("raise", AttributeError)
-    b.__dict__["_condition"] = 7  # owned-guard: fixture
-    b.__dict__["_destroyed"] = 0  # owned-guard: fixture
-    for e in ("condition", "destroyed"):
-        assert _same_read(b, e, "stale, dict")[0] == "value"
+    # (A subsystem's condition family is its native record's since C
+    # runtime phase 2 Task 9: no descriptor, no stale-dict read.)
 
 
 # ── patching still steers Python callers ────────────────────────────────────

@@ -11,6 +11,7 @@ checked for a Python override or patch (spec 2026-11-15 §2.5).
 Pinned here: the native list against the real SDK loop on random scenes, a
 patched NeedToAvoid (SDK code) sending the whole call back to the SDK, and
 lDontAvoidTypes read from the instance on every call."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 import sys
@@ -566,7 +567,7 @@ def test_the_scan_radius_memo_re_decides_when_the_type_changes():
         before = _h._test_radius_row_reads()
         assert _h._test_read_radius(obj).hex() == obj.GetRadius().hex()
         assert _h._test_radius_row_reads() == before + 1
-    _Shadowing._radius = property(lambda self: 0.3)     # the tag moves
+    _sm.put(_Shadowing, _radius=property(lambda self: 0.3))     # the tag moves
     try:
         # C runtime phase 2 Task 8: the radius is the native record's, so a
         # class attribute of that name is read by neither (the record again).

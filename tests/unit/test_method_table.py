@@ -120,7 +120,7 @@ BASE = (
     ('engine.appc.ships', 'ShipClass', 'IsCloaked', 'fixed', 'ShipClass.IsCloaked',
      'ship_is_cloaked', 'METH_NOARGS', '6748c9df08c9'),
     ('engine.appc.subsystems', 'CloakingSubsystem', 'IsCloaked', 'fixed', 'CloakingSubsystem.IsCloaked',
-     'cloak_is_cloaked', 'METH_NOARGS', 'd469ba52484c'),
+     'subsystems::cl_is_cloaked', 'METH_NOARGS', 'd469ba52484c'),
     ('engine.appc.objects', 'DamageableObject', 'IsDead', 'fixed', 'DamageableObject.IsDead',
      'is_dead', 'METH_NOARGS', '26cbf9089b07'),
     ('engine.appc.objects', 'DamageableObject', 'IsDying', 'fixed', 'DamageableObject.IsDying',
@@ -128,11 +128,11 @@ BASE = (
     ('engine.appc.objects', 'DamageableObject', 'GetLifeTime', 'fixed', 'DamageableObject.GetLifeTime',
      'get_life_time', 'METH_NOARGS', 'adac5b3bfb83'),
     ('engine.appc.subsystems', 'ShipSubsystem', 'GetMaxCondition', 'fixed', 'ShipSubsystem.GetMaxCondition',
-     'get_max_condition', 'METH_NOARGS', '66f0b54b4f01'),
+     'subsystems::get_max_condition', 'METH_NOARGS', 'dba44a2f2906'),
     ('engine.appc.subsystems', 'ShipSubsystem', 'GetConditionPercentage', 'fixed', 'ShipSubsystem.GetConditionPercentage',
-     'get_condition_percentage', 'METH_NOARGS', 'caf36ec111a3'),
+     'subsystems::get_condition_percentage', 'METH_NOARGS', 'd04dc2825953'),
     ('engine.appc.subsystems', 'ShipSubsystem', 'IsDisabled', 'fixed', 'ShipSubsystem.IsDisabled',
-     'is_disabled', 'METH_NOARGS', 'd6224e72f81d'),
+     'subsystems::is_disabled', 'METH_NOARGS', '3921a99f685a'),
     ('engine.appc.ships', 'ShipClass', 'GetRelativePositionInfo', 'fixed', 'ShipClass.GetRelativePositionInfo',
      'get_relative_position_info', 'METH_O', '96c73f884c79'),
     ('engine.appc.events', 'TGEventHandlerObject', 'ProcessEvent', 'fixed', 'TGEventHandlerObject.ProcessEvent',
@@ -196,11 +196,11 @@ BASE = (
     ('engine.appc.sets', 'SetClass', 'GetNextObject', 'fixed', 'SetClass.GetNextObject',
      'set_iteration::get_next_object', 'METH_O', '3cffa576b305'),
     ('engine.appc.subsystems', 'ShipSubsystem', 'GetNumChildSubsystems', 'fixed', 'ShipSubsystem.GetNumChildSubsystems',
-     'get_num_child_subsystems', 'METH_NOARGS', 'c9de2c4eaa75'),
+     'subsystems::get_num_child_subsystems', 'METH_NOARGS', '352aa6c63e9e'),
     ('engine.appc.subsystems', 'ShipSubsystem', 'GetChildSubsystem', 'fixed', 'ShipSubsystem.GetChildSubsystem',
-     'get_child_subsystem', 'METH_FASTCALL | METH_KEYWORDS', 'ddffd95a0ef7'),
+     'subsystems::get_child_subsystem', 'METH_FASTCALL | METH_KEYWORDS', '91ebc0c0b8d4'),
     ('engine.appc.subsystems', 'ShipSubsystem', 'GetCombinedConditionPercentage', 'fixed', 'ShipSubsystem.GetCombinedConditionPercentage',
-     'subsystem_match::get_combined_condition_percentage', 'METH_NOARGS', '495c7060f0d4'),
+     'subsystem_match::get_combined_condition_percentage', 'METH_NOARGS', '3a03a634f9d0'),
     ('engine.appc.ships', 'ShipClass', 'StartGetSubsystemMatch', 'fixed', 'ShipClass.StartGetSubsystemMatch',
      'subsystem_match::start', 'METH_FASTCALL | METH_KEYWORDS', '0736d5ecbc91'),
     ('engine.appc.ships', 'ShipClass', 'GetNextSubsystemMatch', 'fixed', 'ShipClass.GetNextSubsystemMatch',
@@ -358,6 +358,7 @@ ENGINE = {
         "RemoveBroadcastHandlerForInstance", "GetBroadcastHandlers",
         "GetBroadcastMethodHandlers", "GetBroadcastMethodIndex",
         "RemoveAllBroadcastHandlers", "RemoveBroadcastHandlersIf")},
+    ("CloakingSubsystem", "_set_transition_duration"): "T13",
     ("TGTimerManager", "tick"): "T20",
     ("TGTimerManager", "get_time"): "T20",
     **{("TimeSliceProcessManager", n): "T20" for n in (
@@ -371,8 +372,9 @@ ENGINE = {
 #: The entries the tasks after Task 6 added, per family (C runtime phase 2
 #: Task 7: every App method of the 29 property classes; Task 8: every App
 #: method of ObjectClass, PhysicsObjectClass, DamageableObject, ObjectGroup
-#: and ObjectGroupWithInfo).
-ADDED = {"property": 233, "object": 101}
+#: and ObjectGroupWithInfo; Task 9: the moved subsystem classes' and
+#: WeaponSystem's three aggregate predicates).
+ADDED = {"property": 233, "object": 101, "subsystem": 177, "weapon": 3}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -410,6 +412,45 @@ EXTENSIONS = {
     *{("WeaponSystemProperty", n) for n in (
         "GetAimedWeapon", "SetTorpedoScript", "GetTorpedoScript",
         "GetFiringChains")},
+    # C runtime phase 2 Task 9: the subsystem family's engine-facing names,
+    # where the deleted Python methods sat.
+    *{("CloakingSubsystem", n) for n in (
+        "GetTransitionFraction", "_force_decloak",)},
+    *{("ImpulseEngineSubsystem", n) for n in (
+        "GetAuthoredMaxAccel", "GetAuthoredMaxAngularAccel",
+        "GetAuthoredMaxAngularVelocity", "GetAuthoredMaxSpeed", "SetMaxAccel",
+        "SetMaxAngularAccel", "SetMaxAngularVelocity", "SetMaxSpeed",)},
+    *{("PoweredSubsystem", n) for n in (
+        "GetNormalPowerPerSecond", "GetPowerPerSecond",
+        "SetNormalPowerPerSecond", "SetPowerPerSecond",)},
+    *{("RepairSubsystem", n) for n in (
+        "GetMaxRepairPoints", "GetNumRepairTeams",)},
+    *{("SensorSubsystem", n) for n in (
+        "GetMaxProbes", "SetBaseSensorRange", "SetMaxProbes",)},
+    *{("ShieldSubsystem", n) for n in (
+        "ApplyDamage", "GetCurrentShields", "HasShields", "SetCurrentShields",
+        "SetMaxShields", "SetShieldChargePerSecond",)},
+    *{("ShipSubsystem", n) for n in (
+        "GetArcHeightAngles", "GetArcWidthAngles", "GetCoreScale",
+        "GetCritical", "GetDamageRadiusFactor", "GetDirection", "GetIconNum",
+        "GetIconPositionX", "GetIconPositionY", "GetIndicatorIconNum",
+        "GetIndicatorIconPositionX", "GetIndicatorIconPositionY",
+        "GetInnerCoreColor", "GetInnerShellColor", "GetLength",
+        "GetLengthTextureTilePerUnit", "GetMainRadius", "GetMaxDamage",
+        "GetMaxDamageDistance", "GetNumSides", "GetOrientationForward",
+        "GetOrientationRight", "GetOrientationUp", "GetOuterCoreColor",
+        "GetOuterShellColor", "GetPerimeterTile", "GetPhaserWidth",
+        "GetPosition2D", "GetPrimary", "GetRight", "GetTaperMaxLength",
+        "GetTaperMinLength", "GetTaperRadius", "GetTaperRatio",
+        "GetTargetable", "GetTextureName", "GetTextureSpeed", "GetUp",
+        "GetWidth", "IsDamaged", "IsDestroyed", "IsIconAboveShip",
+        "SetCritical", "SetDamageRadiusFactor", "SetDamaged", "SetDestroyed",
+        "SetDirection", "SetDisabledPercentage", "SetMaxCondition", "SetName",
+        "SetPrimary", "SetRadius", "SetRepairComplexity", "SetRight",
+        "SetTargetable", "SetUp", "_climb_to_ship", "_has_arc",
+        "_owning_ship",)},
+    *{("WeaponSystem", n) for n in (
+        "IsDamaged", "IsDestroyed",)},
 }
 
 

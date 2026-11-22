@@ -16,6 +16,7 @@ the clock Python's tube CanFire reads twice; the tests pin the game clock
 itself (tests/helpers/game_clock.py, plan P2: the K1 session reads it in C)
 so both arms read the same value.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -89,10 +90,10 @@ def world(monkeypatch):
     w.vorcha = _ship("Vorcha1", "vorcha")
     for ship in (w.galaxy, w.vorcha):
         w.set.AddObjectToSet(ship, ship.GetName())
-    w.phasers = list(w.galaxy._phaser_system._children)
-    w.tubes = list(w.galaxy._torpedo_system._children)
-    w.tractors = list(w.galaxy._tractor_beam_system._children)
-    w.cannons = list(w.vorcha._pulse_weapon_system._children)
+    w.phasers = list(_sm.get(w.galaxy._phaser_system, '_children'))
+    w.tubes = list(_sm.get(w.galaxy._torpedo_system, '_children'))
+    w.tractors = list(_sm.get(w.galaxy._tractor_beam_system, '_children'))
+    w.cannons = list(_sm.get(w.vorcha._pulse_weapon_system, '_children'))
     assert w.phasers and w.tubes and w.tractors and w.cannons
     w.systems = [w.galaxy._phaser_system, w.galaxy._torpedo_system,
                  w.galaxy._tractor_beam_system, w.vorcha._pulse_weapon_system]
@@ -138,7 +139,7 @@ def _heal(*subs):
     """Full health by GetMaxCondition (the property max wins over
     _max_condition), so the percentages are exactly 1.0."""
     for sub in subs:
-        sub._condition = sub.GetMaxCondition()
+        _sm.put(sub, _condition=sub.GetMaxCondition())
 
 
 def _rand_charge(rng, hi):
@@ -164,15 +165,15 @@ def _rand_cond(rng, mx):
 
 
 def _randomize_common(rng, w, leaf):
-    parent = leaf._parent_subsystem
+    parent = _sm.get(leaf, '_parent_subsystem')
     ship = _ship_of(w, leaf)
     obj_members.put(ship, _dead=rng.random() < 0.08)
     if rng.random() < 0.8:
         parent.TurnOn()
     else:
         parent.TurnOff()
-    leaf._condition = _rand_cond(rng, leaf._max_condition)
-    parent._condition = _rand_cond(rng, parent._max_condition)
+    _sm.put(leaf, _condition=_rand_cond(rng, _sm.get(leaf, '_max_condition')))
+    _sm.put(parent, _condition=_rand_cond(rng, _sm.get(parent, '_max_condition')))
     leaf.SetDisabledPercentage(rng.choice((0.0, 0.25, 0.5, 0.9, 1.0,
                                            rng.random())))
     return parent
@@ -226,11 +227,11 @@ def test_charge_gate_depleted_latch(world):
 def test_depleted_latch_exact_boundaries(world):
     w = world
     bank = w.phasers[0]
-    parent = bank._parent_subsystem
+    parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
-    bank._condition = bank._max_condition
-    parent._condition = parent._max_condition
+    _sm.put(bank, _condition=_sm.get(bank, '_max_condition'))
+    _sm.put(parent, _condition=_sm.get(parent, '_max_condition'))
     bank.SetDisabledPercentage(0.0)
     bank._max_charge = 10.0
     bank._min_firing_charge = 3.0
@@ -257,7 +258,7 @@ def test_latch_is_untouched_when_an_earlier_gate_refuses(world):
     stays set and the native answer must not report a clear."""
     w = world
     bank = w.phasers[0]
-    parent = bank._parent_subsystem
+    parent = _sm.get(bank, '_parent_subsystem')
     bank._max_charge = 10.0
     bank._min_firing_charge = 1.0
     bank.SetChargeLevel(5.0)
@@ -278,14 +279,14 @@ def test_latch_clears_even_if_a_later_gate_refuses(world):
     `_depleted` when it returns 0."""
     w = world
     bank = w.phasers[0]
-    parent = bank._parent_subsystem
+    parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
     bank._max_charge = 10.0
     bank._min_firing_charge = 1.0
     bank.SetChargeLevel(5.0)
     bank._depleted = True
-    bank._condition = 0.0
+    _sm.put(bank, _condition=0.0)
     assert tuple(_native(bank, 1.0)) == (False, True)
     _same(w, bank, 1.0)
 
@@ -298,7 +299,7 @@ def test_condition_product_nan_passes(world):
     threshold a condition of 0 does not."""
     w, rng = world, random.Random(SEED + 1)
     bank = w.phasers[0]
-    parent = bank._parent_subsystem
+    parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
     bank._max_charge = 10.0
@@ -306,43 +307,43 @@ def test_condition_product_nan_passes(world):
     bank._depleted = False
     bank.SetDisabledPercentage(0.5)
     for field in ("bank_cond", "parent_cond", "bank_max", "parent_max"):
-        bank._max_condition = parent._max_condition = 100.0
+        _tv = 100.0; _sm.put(bank, _max_condition=_tv); _sm.put(parent, _max_condition=_tv)
         _heal(bank, parent)
         target = bank if field.startswith("bank") else parent
         if field.endswith("cond"):
-            target._condition = NAN
+            _sm.put(target, _condition=NAN)
         else:
-            target._max_condition = NAN
+            _sm.put(target, _max_condition=NAN)
         assert _same(w, bank, 1.0, field) == (True, False), field
         # ... where a real zero blocks (0 * 1.0 <= 0.5).
         if field.endswith("cond"):
-            target._condition = 0.0
+            _sm.put(target, _condition=0.0)
             assert _same(w, bank, 1.0, field + " zero") == (False, False)
     # Without the property template, _max_condition is the max; negative or
     # zero gives 0.0 (`mx <= 0`) and NaN reads as full health.
-    saved = (bank._property, parent._property)
-    bank._property = parent._property = None
+    saved = (_sm.get(bank, '_property'), _sm.get(parent, '_property'))
+    _tv = None; _sm.put(bank, _property=_tv); _sm.put(parent, _property=_tv)
     try:
         for bmax, pmax in ((100.0, -1.0), (0.0, 100.0), (NAN, 100.0),
                            (100.0, NAN), (100.0, 100.0)):
-            bank._max_condition, parent._max_condition = bmax, pmax
-            bank._condition = parent._condition = 100.0
+            _tv = bmax, pmax; _sm.put(bank, _max_condition=_tv[0]); _sm.put(parent, _max_condition=_tv[1])
+            _tv = 100.0; _sm.put(bank, _condition=_tv); _sm.put(parent, _condition=_tv)
             _same(w, bank, 1.0, ("noprop", bmax, pmax))
         # The clamp above 1.0 and every NaN mix, with and without the template.
         for _ in range(CASES):
-            bank._max_condition = rng.choice((0.0, 100.0, NAN, -3.0))
-            parent._max_condition = rng.choice((0.0, 100.0, 300.0, NAN))
-            bank._condition = rng.choice((0.0, 50.0, 100.0, 400.0, NAN))
-            parent._condition = rng.choice((0.0, 50.0, 300.0, 1000.0, NAN))
+            _sm.put(bank, _max_condition=rng.choice((0.0, 100.0, NAN, -3.0)))
+            _sm.put(parent, _max_condition=rng.choice((0.0, 100.0, 300.0, NAN)))
+            _sm.put(bank, _condition=rng.choice((0.0, 50.0, 100.0, 400.0, NAN)))
+            _sm.put(parent, _condition=rng.choice((0.0, 50.0, 300.0, 1000.0, NAN)))
             bank.SetDisabledPercentage(rng.choice((0.0, 0.25, 0.5, 1.0, 2.0)))
             _same(w, bank, 1.0)
     finally:
-        bank._property, parent._property = saved
+        _tv = saved; _sm.put(bank, _property=_tv[0]); _sm.put(parent, _property=_tv[1])
     for _ in range(CASES):
-        bank._max_condition = rng.choice((0.0, 100.0, NAN, -3.0))
-        parent._max_condition = rng.choice((0.0, 100.0, 300.0, NAN))
-        bank._condition = rng.choice((0.0, 50.0, 100.0, 400.0, NAN))
-        parent._condition = rng.choice((0.0, 50.0, 300.0, 1000.0, NAN))
+        _sm.put(bank, _max_condition=rng.choice((0.0, 100.0, NAN, -3.0)))
+        _sm.put(parent, _max_condition=rng.choice((0.0, 100.0, 300.0, NAN)))
+        _sm.put(bank, _condition=rng.choice((0.0, 50.0, 100.0, 400.0, NAN)))
+        _sm.put(parent, _condition=rng.choice((0.0, 50.0, 300.0, 1000.0, NAN)))
         bank.SetDisabledPercentage(rng.choice((0.0, 0.25, 0.5, 1.0, 2.0)))
         _same(w, bank, 1.0)
 
@@ -351,14 +352,14 @@ def test_condition_product_equal_threshold_blocks(world):
     """`disabled >= combined` is inclusive."""
     w = world
     bank = w.phasers[0]
-    parent = bank._parent_subsystem
+    parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
     bank._max_charge = 10.0
     bank.SetChargeLevel(5.0)
     bank._depleted = False
     _heal(bank, parent)
-    parent._condition = parent.GetMaxCondition() * 0.5   # combined = 1.0 * 0.5
+    _sm.put(parent, _condition=parent.GetMaxCondition() * 0.5)   # combined = 1.0 * 0.5
     bank.SetDisabledPercentage(0.5)
     assert tuple(_native(bank, 1.0)) == (False, False)
     _same(w, bank, 1.0)
@@ -372,11 +373,11 @@ def test_condition_product_equal_threshold_blocks(world):
 def test_pulse_affordability_1e9_boundary(world):
     w, rng = world, random.Random(SEED + 2)
     cannon = w.cannons[0]
-    parent = cannon._parent_subsystem
+    parent = _sm.get(cannon, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.vorcha, _dead=False)
-    cannon._condition = cannon._max_condition
-    parent._condition = parent._max_condition
+    _sm.put(cannon, _condition=_sm.get(cannon, '_max_condition'))
+    _sm.put(parent, _condition=_sm.get(parent, '_max_condition'))
     cannon.SetDisabledPercentage(0.0)
     cannon._max_charge = 100.0
     cannon._cooldown_remaining = 0.0
@@ -421,10 +422,10 @@ def test_pulse_random_states_match(world):
 def test_tube_stagger_exclusive_boundary(world):
     w = world
     tube = w.tubes[0]
-    parent = tube._parent_subsystem
+    parent = _sm.get(tube, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
-    tube._condition = tube._max_condition
+    _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
     tube.SetDisabledPercentage(0.0)
     tube._num_ready = 1
     tube._last_fire_time = -1000.0
@@ -466,10 +467,10 @@ def test_tube_stagger_exclusive_boundary(world):
 def test_tube_immediate_delay_boundary_and_ammo(world):
     w = world
     tube = w.tubes[0]
-    parent = tube._parent_subsystem
+    parent = _sm.get(tube, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
-    tube._condition = tube._max_condition
+    _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
     tube.SetDisabledPercentage(0.0)
     tube._num_ready = 1
     tube._skew_fire = True
@@ -499,20 +500,20 @@ def test_tube_immediate_delay_boundary_and_ammo(world):
     tube._num_ready = 0
     _same(w, tube, 30.0, "none ready")
     tube._num_ready = 1
-    tube._condition = 0.0
+    _sm.put(tube, _condition=0.0)
     _same(w, tube, 30.0, "disabled")
 
 
 def test_tube_with_no_ammo_types_is_not_gated(world):
     w = world
     tube = w.tubes[0]
-    parent = tube._parent_subsystem
+    parent = _sm.get(tube, '_parent_subsystem')
     saved = dict(parent._ammo_by_slot)
     parent._ammo_by_slot = {}           # owned (Stage 7b): a whole write
     try:
         parent.TurnOn()
         obj_members.put(w.galaxy, _dead=False)
-        tube._condition = tube._max_condition
+        _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
         tube._num_ready = 1
         tube._skew_fire = True
         tube._immediate_delay = 0.0
@@ -529,14 +530,14 @@ def test_tube_with_a_none_ammo_slot_is_not_gated(world):
     falling back."""
     w = world
     tube = w.tubes[0]
-    parent = tube._parent_subsystem
+    parent = _sm.get(tube, '_parent_subsystem')
     saved = dict(parent._ammo_by_slot)
     parent._ammo_by_slot = {0: None}    # owned (Stage 7b): a whole write
     try:
         assert _h.combat_dump(_slot(parent))["_ammo_by_slot"] == [0, -1]
         parent.TurnOn()
         obj_members.put(w.galaxy, _dead=False)
-        tube._condition = tube._max_condition
+        _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
         tube._num_ready = 1
         tube._skew_fire = True
         tube._immediate_delay = 0.0
@@ -574,7 +575,7 @@ def test_tractor_random_states_match(world):
 def test_stub_is_dead_ship_falls_back(world):
     w = world
     bank = w.phasers[0]
-    parent = bank._parent_subsystem
+    parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     _h.combat_set_i(_slot(w.galaxy), nc._fid("is_damageable"), 0)
     with pytest.raises(ValueError):
@@ -609,16 +610,16 @@ def test_weapon_system_offline_matches(world):
         obj_members.put(ship, _dead=rng.random() < 0.1)
         obj_members.put(ship, _dying=rng.random() < 0.1)
         obj_members.put(ship, _life_time=rng.choice((1e9, 1e9, 1e9, 0.5, 1e6 - 1.0, 1e6)))
-        for obj in [syst] + list(syst._children):
-            obj._condition = rng.choice((obj._max_condition, 0.0, NAN,
-                                         obj._max_condition * 0.1,
-                                         obj._max_condition * 0.3))
-            obj._destroyed = rng.random() < 0.1
+        for obj in [syst] + list(_sm.get(syst, '_children')):
+            _sm.put(obj, _condition=rng.choice((_sm.get(obj, '_max_condition'), 0.0, NAN,
+                                         _sm.get(obj, '_max_condition') * 0.1,
+                                         _sm.get(obj, '_max_condition') * 0.3)))
+            _sm.put(obj, _destroyed=rng.random() < 0.1)
             obj._radiation_out = rng.choice((False, False, False, True, 1))
             obj.SetDisabledPercentage(rng.choice((0.0, 0.25, 0.5, 1.0)))
         if rng.random() < 0.3:                    # mostly all-children cases
-            for c in syst._children:
-                c._condition = 0.0 if rng.random() < 0.7 else c._condition
+            for c in _sm.get(syst, '_children'):
+                _sm.put(c, _condition=0.0 if rng.random() < 0.7 else _sm.get(c, '_condition'))
         syst._radiation_out = rng.choice((False, True, 1, False))
         subject = rng.choice(subjects) if i % 3 == 0 else syst
         want = bool(ss._is_offline(subject))
@@ -636,23 +637,23 @@ def test_weapon_system_offline_aggregate_rules(world):
     obj_members.put(ship, _dead=_v)
     obj_members.put(ship, _dying=_v)
     obj_members.put(ship, _life_time=1e9)
-    for obj in [syst] + list(syst._children):
-        obj._condition = obj._max_condition
-        obj._destroyed = False
+    for obj in [syst] + list(_sm.get(syst, '_children')):
+        _sm.put(obj, _condition=_sm.get(obj, '_max_condition'))
+        _sm.put(obj, _destroyed=False)
         obj._radiation_out = False
         obj.SetDisabledPercentage(0.25)
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is False
     # One child healthy keeps the system online even with the others disabled.
-    for c in syst._children[:-1]:
-        c._condition = 0.0
+    for c in _sm.get(syst, '_children')[:-1]:
+        _sm.put(c, _condition=0.0)
     assert bool(ss._is_offline(syst)) is False
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is False
-    syst._children[-1]._condition = 0.0
+    _sm.put(_sm.get(syst, '_children')[-1], _condition=0.0)
     assert bool(ss._is_offline(syst)) is True
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is True
     # A destroyed ship is out of action whatever the children say.
-    for c in syst._children:
-        c._condition = c._max_condition
+    for c in _sm.get(syst, '_children'):
+        _sm.put(c, _condition=_sm.get(c, '_max_condition'))
     obj_members.put(ship, _dying=True)
     assert bool(ss._is_offline(syst)) is True
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is True
@@ -665,7 +666,7 @@ def test_weapon_system_offline_aggregate_rules(world):
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is True
     syst._radiation_out = False
     # A bank is offline through its parent system's radiation outage.
-    bank = syst._children[0]
+    bank = _sm.get(syst, '_children')[0]
     syst._radiation_out = True
     assert _h.combat_test_weapon_system_offline(_slot(bank)) is True
     assert bool(ss._is_offline(bank)) is True

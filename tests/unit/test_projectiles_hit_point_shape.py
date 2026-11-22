@@ -5,6 +5,7 @@ as hit_point and crashed downstream on `.x` attribute access.
 Since pick_target_subsystem was removed (splash attribution), update_all
 now returns 3-tuples: (torpedo, ship, hit_point).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for
@@ -39,7 +40,7 @@ class _FakeShip(InSet):
         self._r = radius
         self._dead = dead
         self._hull = None
-        self._children = []
+        _sm.put(self, _children=[])
         self._shields = None
 
     def GetWorldLocation(self): return self._loc
@@ -47,8 +48,8 @@ class _FakeShip(InSet):
     def IsDead(self): return 1 if self._dead else 0
     def GetHull(self): return self._hull
     def GetShields(self): return self._shields
-    def GetNumChildSubsystems(self): return len(self._children)
-    def GetChildSubsystem(self, i): return self._children[i]
+    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
+    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
 
 
 def test_update_all_hit_point_is_tgpoint_not_tuple():

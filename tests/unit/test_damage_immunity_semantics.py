@@ -13,6 +13,7 @@ M5, R2, R4, R5).
 * R5: the zero crossings (hull cascade, breach arm) follow the same rule.
 * R4: clearing invincibility does not kill retroactively.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import effect_queue, ship_death, subsystem_cascade, warp_core_breach
@@ -127,7 +128,7 @@ def test_invincible_ship_destroyed_reactor_does_not_breach_on_update(monkeypatch
     core.SetMaxCondition(500.0)
     ship.SetPowerSubsystem(core)
     ship.SetInvincible(1)
-    core._condition = 0.0                 # destroyed, by whatever path
+    _sm.put(core, _condition=0.0)                 # destroyed, by whatever path
     tick_subsystem(core, 1.0 / 60.0)
     effect_queue.boundary()
     assert armed == []
@@ -139,7 +140,7 @@ def test_invincible_subsystem_takes_nothing():
     sensor = SensorSubsystem("Sensor Array")
     sensor.SetMaxCondition(400.0)
     sensor.SetRadius(5.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     sensor.SetInvincible(1)
     apply_hit(ship, 300.0, TGPoint3(0, 10, 0), source=None,

@@ -35,6 +35,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import sub_members as _sm  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -133,8 +134,9 @@ IES_FLOATS = ("_power_percentage_wanted", "_max_speed", "_max_accel",
 
 
 def _ies_expect(ies):
-    # Through the descriptors: owned by the row since Stage 7b Task 4.
-    return {n: float(getattr(ies, n)).hex() for n in IES_FLOATS}
+    # The subsystem's native record (C runtime phase 2 Task 9; owned by the
+    # row since Stage 7b Task 4).
+    return {n: float(_sm.get(ies, n)).hex() for n in IES_FLOATS}
 
 
 def _ies_got(ies):

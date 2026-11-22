@@ -3,6 +3,7 @@ Homing: when target_ship is set and age < guidance_lifetime, velocity
 turns toward the target up to max_angular_accel × dt.
 Collision: sphere_hit against any ship except source; first hit wins.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for, share_one_set
@@ -28,7 +29,7 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     R = TGMatrix3(); R.MakeIdentity()
     ship = _RotShip(TGPoint3(0.0, 0.0, 0.0), R)
     sub = ShipSubsystem("Port Nacelle")
-    sub._position = TGPoint3(0.0, 50.0, 0.0)   # +50 in ship local Y
+    _sm.put(sub, _position=TGPoint3(0.0, 50.0, 0.0))   # +50 in ship local Y
     sub.SetParentShip(ship)
 
     t = Torpedo()
@@ -36,7 +37,7 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     # bearing to the subsystem (0,50,0) diverge.
     t.SetTranslateXYZ(100.0, -50.0, 0.0)
     obj_members.put(t, _velocity=TGPoint3(-10.0, 0.0, 0.0))
-    t._max_angular_accel = 1000.0              # ample turn authority
+    _sm.put(t, _max_angular_accel=1000.0)              # ample turn authority
     t._target_ship = ship
     share_one_set(t, ship)                     # homing is same-set only
 
@@ -73,7 +74,7 @@ class _FakeShip(InSet):
         self._r = radius
         self._dead = dead
         self._hull = None
-        self._children = []
+        _sm.put(self, _children=[])
         self._shields = None
 
     def GetWorldLocation(self): return self._loc
@@ -81,11 +82,11 @@ class _FakeShip(InSet):
     def IsDead(self): return 1 if self._dead else 0
     def GetHull(self): return self._hull
     def GetShields(self): return self._shields
-    def GetNumChildSubsystems(self): return len(self._children)
-    def GetChildSubsystem(self, i): return self._children[i]
+    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
+    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
     # combat damage attribution (reached via _advance_combat ->
     # pump) walks ship.GetSubsystems()/GetObjID(); mirror ShipClass.
-    def GetSubsystems(self): return list(self._children)
+    def GetSubsystems(self): return list(_sm.get(self, '_children'))
     def GetObjID(self): return id(self)
 
 
@@ -144,7 +145,7 @@ def test_homing_torpedo_steers_toward_target():
     t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
     t._target_ship = target
     t._guidance_lifetime = 10.0
-    t._max_angular_accel = 1.0
+    _sm.put(t, _max_angular_accel=1.0)
     update_all(dt=0.1, all_ships=[src, target])
     assert t._velocity.y > 0.5
     assert t._velocity.x < 10.0
@@ -167,7 +168,7 @@ def test_homing_past_guidance_lifetime_stops_steering():
     t = _torp_at(0, 0, 0, 10, 0, 0, age=5.0, src=src)
     t._target_ship = target
     t._guidance_lifetime = 3.0
-    t._max_angular_accel = 1.0
+    _sm.put(t, _max_angular_accel=1.0)
     initial_vx = t._velocity.x
     update_all(dt=0.1, all_ships=[src, target])
     assert t._velocity.x == initial_vx

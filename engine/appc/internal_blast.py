@@ -2,8 +2,8 @@
 
 A destroyed subsystem blows out from INSIDE the hull, but only where its blast
 reaches the hull (Mark, 2026-10-20: a subsystem buried too deep shows
-nothing). subsystems._condition_changed queues every DESTROYED transition
-here; the host loop drains the queue per tick, because the emitters need the
+nothing). The native condition chain (damage.cc condition_changed) queues
+every DESTROYED transition here; the host loop drains the queue per tick, because the emitters need the
 ship -> render-instance map that only exists there. For each blast:
 
 1. The sphere: the subsystem's world mount, radius = GetRadius() *

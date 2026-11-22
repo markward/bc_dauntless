@@ -19,6 +19,7 @@ OrientationForward (slot +0x80).  Every stock pulse module authors
 GuidanceLifetime 0.0, so whatever direction the bolt leaves with is final —
 this launch solve IS the disruptor's whole targeting.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -66,18 +67,18 @@ def _cannon_ship(forward=(0.0, 1.0, 0.0)):
     prop.SetModuleName("Tactical.Projectiles.PulseDisruptor")
 
     sys_ = PulseWeaponSystem("Pulse")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     cannon = PulseWeapon("Port Cannon")
     cannon.SetProperty(prop)
     cannon._max_charge = 3.8
     cannon._charge_level = 3.8
     cannon._min_firing_charge = 3.6
-    cannon._max_condition = 600.0
-    cannon._condition = 600.0
-    cannon._disabled_percentage = 0.75
+    _sm.put(cannon, _max_condition=600.0)
+    _sm.put(cannon, _condition=600.0)
+    _sm.put(cannon, _disabled_percentage=0.75)
     sys_.AddChildSubsystem(cannon)
     ship.SetPulseWeaponSystem(sys_)
     return ship, sys_, cannon
@@ -275,7 +276,7 @@ def test_ship_target_offset_is_the_locked_subsystems_local_position():
     ship = ShipClass()
     sub = ShipSubsystem("Warp Core")
     sub.SetPosition(0.5, -2.0, 1.5) if hasattr(sub, "SetPosition") else None
-    sub._position = TGPoint3(0.5, -2.0, 1.5)
+    _sm.put(sub, _position=TGPoint3(0.5, -2.0, 1.5))
     ship.SetTargetSubsystem(sub)
 
     o = ship.GetTargetOffsetTG()

@@ -38,6 +38,7 @@ native: a shield crossing's count moves with the test order), so
 ``_stage_trace``'s digest leaves the entry counts out. A test-isolation
 smell older than Stage 3e, not caused by it; not chased here.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -113,8 +114,8 @@ def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
                 gen = ship.GetShields()
                 if gen is None:
                     continue
-                gen._current_shields = [0.0] * 6
-                gen._ramp_fraction = [None] * 6
+                _sm.put(gen, _current_shields=[0.0] * 6)
+                _sm.put(gen, _ramp_fraction=[None] * 6)
                 gens.append(gen)
             assert gens
             for _ in range(60):
@@ -124,8 +125,8 @@ def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
                 effect_queue.boundary()
                 nc.drain(boundary=True)
             for gen in gens:
-                assert all(isinstance(r, float) for r in gen._ramp_fraction), \
-                    gen._ramp_fraction
+                assert all(isinstance(r, float) for r in _sm.get(gen, '_ramp_fraction')), \
+                    _sm.get(gen, '_ramp_fraction')
             nc._failures.clear()
             nc.audit_mirror()
             assert list(nc._failures) == [], nc._failures

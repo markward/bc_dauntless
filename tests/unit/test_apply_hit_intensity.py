@@ -10,12 +10,13 @@ We model that with apply_hit(damage_hull=False):
   but the structural plating wear is suppressed (per user: scorching is
   fine, a breach hole is not).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 # Their targets are duck-typed fakes with no mirror row: since native App
 # layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
 # no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# combat._apply_hit (kept: the class / unrepresentable /
 # pre-configure path).
 from engine.appc.combat import _apply_hit as apply_hit
 from engine.appc import hit_feedback
@@ -30,15 +31,15 @@ class _FakeSub:
     def __init__(self, name, pos, radius, max_condition=1000.0):
         self.name = name
         self._pos = pos
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._max = max_condition
-        self._condition = max_condition
+        _sm.put(self, _condition=max_condition)
 
     def GetPosition(self):     return self._pos
-    def GetRadius(self):       return self._radius
-    def GetCondition(self):    return self._condition
+    def GetRadius(self):       return _sm.get(self, '_radius')
+    def GetCondition(self):    return _sm.get(self, '_condition')
     def GetMaxCondition(self): return self._max
-    def IsDamaged(self):       return self._condition < self._max
+    def IsDamaged(self):       return _sm.get(self, '_condition') < self._max
     def IsDisabled(self):      return False
     def IsDestroyed(self):     return False
 
@@ -60,7 +61,7 @@ class _FakeShip(App.TGEventHandlerObject):
 
     def DamageSystem(self, sub, amount, source=None):
         self.damage_log.append((sub.name, amount))
-        sub._condition = max(0.0, sub._condition - amount)
+        _sm.put(sub, _condition=max(0.0, _sm.get(sub, '_condition') - amount))
 
 
 @pytest.fixture

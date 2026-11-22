@@ -53,6 +53,7 @@ is pinned by the unit test ``tests/unit/test_render_reconcile.py``, not by
 a vector.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import contextlib
 
@@ -333,7 +334,7 @@ def add_ship(w, pSet, name, pos, *, cloak=False, power=True, lights=(),
     s = ShipClass_Create(name)
     if cloak:
         c = CloakingSubsystem("Cloak")
-        c._transition_duration = 0.5
+        _sm.put(c, _transition_duration=0.5)
         s.SetCloakingSubsystem(c)
     if power:
         p = PowerSubsystem("Power Plant")
@@ -388,11 +389,11 @@ def advance_cloak(ship):
     at the end of a transition."""
     c = ship.GetCloakingSubsystem()
     if c.IsCloaking() or c.IsDecloaking():
-        c._transition_elapsed = c._transition_elapsed + DT
-        if c._transition_elapsed >= c._transition_duration:
-            c._cloak_state = (c.CLOAK_CLOAKED if c.IsCloaking()
+        _sm.put(c, _transition_elapsed=_sm.get(c, '_transition_elapsed') + DT)
+        if _sm.get(c, '_transition_elapsed') >= _sm.get(c, '_transition_duration'):
+            _sm.put(c, _cloak_state=c.CLOAK_CLOAKED if c.IsCloaking()
                               else c.CLOAK_DECLOAKED)
-            c._transition_elapsed = 0.0
+            _sm.put(c, _transition_elapsed=0.0)
 
 
 def make_set(name):

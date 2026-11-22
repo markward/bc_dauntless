@@ -9,6 +9,7 @@ native roster (Stage 3e Task 8): patching a Python roster changes nothing
 (tests/unit/test_subsystem_stage_events.py THE ROSTER), where it raised
 before (ruling R8-5, retired with the patch gate: the Appc contract).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -104,7 +105,7 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
         bay._queue = tuple(bay._queue) + (sub,)  # owned: a whole write
         cloak.StartCloaking()
         game_loop._update_ship_subsystems()
-        before = (cloak._transition_elapsed, sub._condition)
+        before = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
 
         def detach(ship):
             if ship is ships[0]:
@@ -112,9 +113,9 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
                 victim._repair_subsystem = None
         _after_walk_hook(mp, detach)
         game_loop._update_ship_subsystems()
-        during = (cloak._transition_elapsed, sub._condition)
+        during = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
         game_loop._update_ship_subsystems()
-        after = (cloak._transition_elapsed, sub._condition)
+        after = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
     assert before[0] > 0.0          # the cloak was moving
     assert during[0] > before[0]    # the walk ran before the detach
     assert during[1] > before[1]

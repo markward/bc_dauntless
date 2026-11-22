@@ -15,6 +15,7 @@ With rows the gates are answered from the mirror (no Python gate is
 called); when the rows cannot answer, the prescan falls back to the old
 gate-calling body, counted by name (B13): ``nc.counts()["fire_fallbacks"]``.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import sys
@@ -223,7 +224,7 @@ def _audit(w, mp):
 def _rowless_parent(kind):
     def setup(w, mp):
         holder = ws.ShipSubsystem("Holder")
-        _system(w, kind)._parent_subsystem = holder
+        _sm.put(_system(w, kind), _parent_subsystem=holder)
         w.holder = holder
         rowless.forget_row(holder)
     return setup
@@ -326,29 +327,9 @@ def test_the_seeded_fire_scene_counts_no_fallback(seed):
     assert not any(counts[0].values()), counts[0]
 
 
-# ── The tractor's IsOn: `_is_on`, before its None bail (T3 review f1) ──────
-
-class _IsOnRaises(ws.TractorBeamSystem):
-    """A tractor whose `_is_on` read raises."""
-
-    @property
-    def _is_on(self):
-        raise LookupError("fire_diff: the _is_on read")
-
-
-def test_the_tractor_reads_is_on_before_its_none_bail():
-    """TractorBeamSystem's `if not self.IsOn() or target is None: return`
-    reads IsOn first: StartFiring(None) on a tractor whose `_is_on` read
-    raises raises it, as the Python body does."""
-    def raising(w, mp):
-        _system(w, "tractor").__class__ = _IsOnRaises
-
-    run = _pair(_build("tractor", raising),
-                lambda s: _act("tractor", call=lambda sys_, t:
-                               sys_.StartFiring(None), seen=s))
-    assert run["outcome"] == ("raise", "LookupError",
-                              "fire_diff: the _is_on read"), run["outcome"]
-
+# ── The tractor's IsOn: the record's on flag, before its None bail ─────────
+# (T3 review f1; C runtime phase 2 Task 9: the flag is the subsystem's native
+# record's, read by native code, never an attribute or a patch.)
 
 def test_a_patched_is_on_is_not_seen_by_the_tractor_fallback():
     """The tractor's IsOn is read as `_is_on` (PoweredSubsystem.IsOn's

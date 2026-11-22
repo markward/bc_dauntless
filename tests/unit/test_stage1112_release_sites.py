@@ -21,6 +21,7 @@ the apply stay outside it) is tests/unit/test_native_k1_holds_gil.py; the
 library's warp-state loop is native/tests/combat/warp_in_step_test.cc
 (WarpInStepAll).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -111,7 +112,7 @@ def _cloak_scene(_mp):
 
     def state():
         return (_h.combat_defensive_cloak_state(_slot(s)),
-                cloak._cloak_state, float(cloak._transition_elapsed).hex())
+                _sm.get(cloak, '_cloak_state'), float(_sm.get(cloak, '_transition_elapsed')).hex())
 
     def drive():
         from engine.appc import defensive_cloak

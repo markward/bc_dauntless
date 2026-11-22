@@ -20,6 +20,8 @@
 #include "objects_native.h"       // the ObjectClass family
 #include "set_iteration.h"        // SetClass iteration and lookup
 #include "subsystem_match.h"      // the rating's match callbacks
+#include "subsystems_native.h"    // the subsystem family
+#include "subsystems_native_fns.h"  // its member accessors
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
 #include "timer_bindings.h"       // the timers
 

@@ -20,6 +20,7 @@ test `articulation.part_transform_point` uses to skip the transform
   pose writer: tick_ship's in-place writes, force_pose, force_part_pose,
   force_state_poses; the mirror audit clean after each.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import random
@@ -181,7 +182,7 @@ def test_identity_mounts_are_exact(scene):
         sub = rng.choice(leaves)
         if sub is zero and i % 2:
             p = sub.GetPosition()
-            sub._position = TGPoint3(-0.0, p.y, -0.0)
+            _sm.put(sub, _position=TGPoint3(-0.0, p.y, -0.0))
         point = _hx_point(sub)
         assert articulation.part_transform_point(
             bop, point, prop=None) is point

@@ -18,6 +18,7 @@ run must also show that K1 actually ran (its record count), that nothing
 failed to fire for want of the mirror (k1_no_fire all zero), and its mirror
 must still equal the Python at the end (audit_mirror).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gzip
 import importlib
@@ -990,7 +991,7 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         hulk = DamageableObject()
         assert handle_of(hulk) is not None
         system = ws.TorpedoSystem("hulk torps")
-        system._parent_ship = hulk
+        _sm.put(system, _parent_ship=hulk)
         assert system.GetParentShip() is hulk
         hh = handle_of(hulk)
         _h.combat_set_i(hh, nc._fid("_use_target_offset"), 1)
@@ -1554,14 +1555,13 @@ def test_a_launcher_freed_before_the_boundary_still_spawns(monkeypatch):
                         torps = w.ships["Galaxy"].GetTorpedoSystem()
                         for tube in _weapons(torps):
                             freed.append(tube)
-                            # Its owned values back first (forget_rows'
-                            # rule): since Stage 7b its `_parent_ship` too
-                            # is row-owned, and the AMMO_CONSUMED delivery
-                            # climbs to the ship through it.
-                            nc.hand_back_owned(tube)
-                            _popped = handle_of(tube)
-                            native_set_handle(tube, -1)
-                            nc.unregister_handle(_popped)
+                            # The row taken back as forget_rows takes it:
+                            # the owned values handed back and the native
+                            # record parked (C runtime phase 2 Task 9: its
+                            # `_parent_ship`, which the AMMO_CONSUMED
+                            # delivery climbs to the ship through, is the
+                            # record's), the row freed at the drain.
+                            nc._take_back_rows([handle_of(tube)])
                 if freed:
                     break
             launched = nc.counts()["k1_logged"]["tube_launch"]

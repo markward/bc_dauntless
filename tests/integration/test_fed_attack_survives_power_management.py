@@ -13,6 +13,7 @@ Without the swap, this ship's AI collapses to US_DONE within one 3 s
 ManagePower cadence and stops driving the combat subtree entirely. A unit test
 with fakes cannot reproduce that: the failure mode lives in the real tree.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -63,9 +64,9 @@ def _build_ship(name, y):
     ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
     ship._sensor_subsystem = SensorSubsystem("Sensors")
     ship._phaser = PhaserSystem("P")
-    ship._phaser._parent_ship = ship
+    _sm.put(ship._phaser, _parent_ship=ship)
     ship._torpedo_system = TorpedoSystem("T")
-    ship._torpedo_system._parent_ship = ship
+    _sm.put(ship._torpedo_system, _parent_ship=ship)
     ship._torpedo_system._ammo_by_slot = {
         0: TorpedoAmmoType("Photon", launch_speed=19.0)
     }

@@ -14,6 +14,7 @@ the renderer natively and the flush pushes the hull natively: both are read
 back here (`_h.cloak_last_push`, `_h.hide_last_flush`), the same values the
 fake renderer used to receive.
 """
+from tests.helpers import sub_members as _sm
 import _dauntless_host as _h
 
 import App  # noqa: F401  (loads the engine shim)
@@ -79,7 +80,7 @@ def _decloaked():
 def _cloaking_half():
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     return c
 
 

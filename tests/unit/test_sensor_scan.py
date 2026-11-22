@@ -15,6 +15,7 @@ so they never double-fire against the passive dwell. Both are deferred by BC's
 identification dwell (default 4.0 s) — tests tick the contact manager forward
 to settle them.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -45,8 +46,8 @@ def _player_in_set(base_range=2000.0, at=(0.0, 0.0, 0.0)):
     player = ShipClass_Create("Galaxy")
     player.SetTranslateXYZ(*at)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")

@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.characters import (
     CharacterClass, CharacterClass_Create, CharacterClass_Cast, CharacterClass_GetObject,
@@ -745,7 +746,7 @@ def test_remove_item_w_drops_the_button_from_children():
     menu.AddChild(keep)
     menu.AddChild(drop)
     menu.RemoveItemW("Vagabond")
-    assert menu._children == [keep]
+    assert _sm.get(menu, '_children') == [keep]
 
 
 def test_remove_item_w_drops_the_button_from_lookup():
@@ -764,7 +765,7 @@ def test_remove_item_w_on_a_missing_label_is_a_no_op():
     keep = STButton_CreateW("Kessok Cruiser")
     menu.AddChild(keep)
     menu.RemoveItemW("Never Added")
-    assert menu._children == [keep]
+    assert _sm.get(menu, '_children') == [keep]
 
 
 def test_remove_item_is_the_narrow_string_twin():
@@ -773,7 +774,7 @@ def test_remove_item_is_the_narrow_string_twin():
     menu = STMenu("Scan Object")
     menu.AddChild(STButton_CreateW("Vagabond"))
     menu.RemoveItem("Vagabond")
-    assert menu._children == []
+    assert _sm.get(menu, '_children') == []
 
 
 def test_remove_then_re_add_does_not_duplicate_the_row():
@@ -784,4 +785,4 @@ def test_remove_then_re_add_does_not_duplicate_the_row():
     menu.AddChild(STButton_CreateW("Vagabond"))
     menu.RemoveItemW("Vagabond")
     menu.AddChild(STButton_CreateW("Vagabond"))
-    assert [b.GetLabel() for b in menu._children] == ["Vagabond"]
+    assert [b.GetLabel() for b in _sm.get(menu, '_children')] == ["Vagabond"]

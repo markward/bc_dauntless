@@ -15,6 +15,7 @@ mirror tables while it computes. So:
   mission swap drain; `forget_rows()` (the test wipe, just before a
   combat_clear rebuilds the mirror) applies none of the pending row frees.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import sys
@@ -307,7 +308,7 @@ def test_an_off_main_condition_watch_push_is_queued():
 def test_a_queued_push_for_a_collected_object_is_skipped():
     nc.configure({})
     obj = _object()
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
+    _in_thread(lambda: _sm.put(obj, _radius=3.5))
     _forget(obj)
     del obj
     gc.collect()
@@ -417,7 +418,7 @@ def test_reset_drains_the_pending_lists():
     obj = _object()
     h = handle_of(obj)
     keep = _object()
-    _in_thread(lambda: setattr(keep, "_radius", 2.0))
+    _in_thread(lambda: _sm.put(keep, _radius=2.0))
     _forget(obj)
     del obj
     gc.collect()
@@ -432,7 +433,7 @@ def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     nc.configure({})
     obj = _object()
     keep = _object()
-    _in_thread(lambda: setattr(keep, "_radius", 2.0))
+    _in_thread(lambda: _sm.put(keep, _radius=2.0))
     _forget(obj)
     del obj
     gc.collect()
@@ -562,7 +563,7 @@ def test_the_audit_runs_after_the_drain():
     nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})   # (GameLoop configures)
     assert nc.audit_enabled()
     obj = _object()
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
+    _in_thread(lambda: _sm.put(obj, _radius=3.5))
     loop.tick()
     assert ("ObjectClass", "_radius") not in nc.audit_failures(), \
         nc.audit_failures()

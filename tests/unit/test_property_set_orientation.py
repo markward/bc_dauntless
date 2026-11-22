@@ -12,6 +12,7 @@ three-arg form used by Viewscreen* / FirstPersonCamera mounts.
 See ``docs/reference/instrumented_experiments/hardpoint_handling_research.md``
 section "Bug B" for the full investigation.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.math import TGPoint3
 from engine.appc.properties import (
     PhaserProperty,
@@ -131,12 +132,12 @@ class _FakeEmitter:
     """Minimal stand-in for ShipSubsystem matching _emitter_in_arc's reads."""
     _arc_set = True
     def __init__(self, d, r, aw, ah):
-        self._direction = d
-        self._right     = r
+        _sm.put(self, _direction=d)
+        _sm.put(self, _right=r)
         self._arc_w     = aw
         self._arc_h     = ah
-    def GetDirection(self):       return self._direction
-    def GetRight(self):           return self._right
+    def GetDirection(self):       return _sm.get(self, '_direction')
+    def GetRight(self):           return _sm.get(self, '_right')
     def GetArcWidthAngles(self):  return self._arc_w
     def GetArcHeightAngles(self): return self._arc_h
 

@@ -6,6 +6,7 @@ layer Stage 3a, spec 2026-11-13-native-app-stage3a-power-shields-design.md
 with no Python call, the events it reports are queued in walk order, and
 ``step_all`` delivers them once, after every set and its articulation
 (the walk's last piece, and its after-walk Python)."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 import sys
@@ -456,11 +457,11 @@ def test_handler_change_does_not_reach_a_later_ship_this_stage():
             if fired:
                 break
         assert fired == ["crossed"]
-        got_then = sensors._power_received
+        got_then = _sm.get(sensors, '_power_received')
         _tick(1)
-        got_next = sensors._power_received
+        got_next = _sm.get(sensors, '_power_received')
         dt = game_loop.TICK_DELTA
-        normal = sensors._normal_power
+        normal = _sm.get(sensors, '_normal_power')
     assert normal > 0.0
     assert got_then == (normal * dt) * old
     assert got_next == (normal * dt) * new
@@ -505,8 +506,8 @@ def test_flush_is_once_per_stage_not_per_set():
             if fired:
                 break
         assert fired == ["crossed"]
-        got_then = sensors._power_received
-        normal = sensors._normal_power
+        got_then = _sm.get(sensors, '_power_received')
+        normal = _sm.get(sensors, '_normal_power')
     assert log[-2:] == [_handles([a]), _handles([b] + ships[2:])], log[-2:]
     assert normal > 0.0
     assert got_then == (normal * game_loop.TICK_DELTA) * old
@@ -557,8 +558,8 @@ def test_forced_decloak_state_is_native():
         # _run took its walks' compute timer (final review M10).
         assert nc._h.combat_compute_take(
             native_subsystems._KERNEL_SUBSYSTEMS)[1] == 0
-        assert cloak._cloak_state == cloak.CLOAK_DECLOAKED
-        assert cloak._transition_elapsed == 0.0
+        assert _sm.get(cloak, '_cloak_state') == cloak.CLOAK_DECLOAKED
+        assert _sm.get(cloak, '_transition_elapsed') == 0.0
         assert log == []                # queued, not yet delivered
         effect_queue.flush(boundary=False)
         assert log == ["decloaked"]
@@ -588,10 +589,10 @@ def test_unfinishable_repair_item_is_skipped():
         effect_queue.boundary()
         bay._queue = (a, b, c)          # owned (Stage 7b): a whole write
         bay.GetProperty().SetNumRepairTeams(3)
-        before = [s._condition for s in (a, b, c)]
+        before = [_sm.get(s, '_condition') for s in (a, b, c)]
         native_subsystems.reset()
         _tick(1)
-        after = [s._condition for s in (a, b, c)]
+        after = [_sm.get(s, '_condition') for s in (a, b, c)]
         skips = native_subsystems.skip_counts()
     assert skips == {("REPAIR", "REPAIR_ITEM"): 1}, skips
     assert after[1] == before[1]
@@ -652,7 +653,7 @@ def test_breach_event_queued_once():
     # Delivered after the walk that queued it returned.
     at = log.index(breaches[0])
     assert log[at - 1] == "walked", log
-    assert plant._breach_fired is True
+    assert _sm.get(plant, '_breach_fired') is True
 
 
 # ── THE ROSTER (Stage 3e Task 8): the native one, whatever Python patches ──

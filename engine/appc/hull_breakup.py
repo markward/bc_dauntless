@@ -209,9 +209,9 @@ def _destroy_subsystems_inside(ship, lo, hi, iid=None, parts=None):
     piece. An unlabelled mount (-1: off the voxels, parts not ready) falls
     back to the bounds.
 
-    Destruction goes straight through SetCondition(0.0) (subsystems.py:571),
-    the single state-change hook that fires _condition_changed() -- the
-    destroyed-event source -- rather than through ship.DamageSystem."""
+    Destruction goes straight through SetCondition(0.0), the native
+    condition chain (damage.cc condition_changed) -- the destroyed-event
+    source -- rather than through ship.DamageSystem."""
     it = getattr(ship, "_iter_subsystems", None)
     if it is None:
         from engine.appc.combat import _iter_subsystems as it_fn

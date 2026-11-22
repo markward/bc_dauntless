@@ -1,0 +1,226 @@
+// native/src/host/subsystems_native.h
+//
+// SUBSYSTEMS ARE NATIVE (C runtime phase 2 Task 9, Track 2; spec
+// docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-
+// design.md §5.1, §5.2, §5.3, §10; recon r2-subsystems-weapons.md §1).
+//
+// engine/appc/subsystems.py's ShipSubsystem, PoweredSubsystem,
+// HullSubsystem, SensorSubsystem, ImpulseEngineSubsystem, ShieldSubsystem,
+// PowerSubsystem and CloakingSubsystem (and the warp engine's and repair
+// bay's power state) are shadows over native state:
+//
+//   THE NATIVE SUBSYSTEM RECORD. A subsystem's state is its combat-mirror
+//   Subsystem row (dauntless/combat/mirror.h SubsystemRow): the values a
+//   kernel reads are the row's own fields (the condition family, the mount
+//   and arcs, the beam visuals, the power consumer's demand and receipt,
+//   the impulse limits, the shield faces, the plant's pools, the cloak's
+//   clock, ...), the per-kind rest its `members` (dauntless/combat/
+//   subsystem_members.h). The family's C methods (methods/subsystem.def)
+//   read and write them; no Python descriptor or instance attribute holds
+//   them, so a write is what the kernels see at once (no push), and a
+//   native reader reads the record, never a patched or overridden Python
+//   method (programme spec §3.2).
+//
+//   THE PARKED RECORD (Task 8's rule, our design). A subsystem has a row
+//   only while the mirror is live: built before configure() it waits; a
+//   test's forget_rows / a taken-back row leaves it row-less. Its record
+//   then lives in the same struct parked on its native base
+//   (native_base::Object::sub_parked): drop_handle moves it out of the row
+//   (park), bind moves it into the new row (unpark). A reference's handle
+//   cannot outlive the rows (a reset frees them), so a parked reference is
+//   -1 (None) or -2 (its kept referent answers), and unpark re-derives the
+//   handle from the kept referent.
+//
+//   PYTHON-OBJECT SLOTS (spec §10 "Native base type"): what is held as a
+//   Python object stays in the instance dict, read and written there by
+//   the C methods: `_name`, `_inner_shell_color`, `_outer_core_color`,
+//   `_texture_name`, `_power_source`, and each reference's referent
+//   (`_parent_subsystem_keep`, `_parent_ship_keep`, `_property_keep`,
+//   `_children_keep`: the row holds the handles, -2 for a referent with no
+//   row of the field's kind, which the keep then answers). The watchers
+//   (`_condition_watcher`, ..., FloatRangeWatcher objects handed to SDK
+//   handlers) keep their adopting fields (native_combat's watcher fields,
+//   Task 10's deliveries).
+//
+// SDK-forced and engine Python called out, each by name at call time as the
+// deleted body made it: the event posts (`self._fire(...)`, the cloak's
+// begin effects: Task 10's deliveries), the condition chain's driver
+// (native_combat.set_condition / set_max_condition: the damage queue's
+// off-main deferral and the applier context), FloatRangeWatcher, the mount
+// helper (subsystems.subsystem_world_position), impulse_output_fraction,
+// subsystem_types.ct_for_subsystem, native_combat.push_mount_order.
+//
+// THREADS. Every record write is refused off the main thread, FIRST, before
+// anything is converted or written (RuntimeError naming the method; the
+// Stage 11+12 A2-1 / AB-2 pattern, as the property templates' since Task 7's
+// fix): nothing is written. A row write also refuses while a released
+// compute runs (THE COMPUTE TRIPWIRE, mirror.h). The condition chain's
+// SetCondition / SetConditionPercentage / Repair / SetMaxCondition keep the
+// damage queue's contract instead: deferred to the main thread's drain
+// (native_combat._dmg_defer; Stage 3d). Reads are any thread's (the GIL).
+#pragma once
+
+#include <Python.h>
+
+#include <cstdint>
+
+#include "dauntless/combat/mirror.h"
+
+namespace dauntless::host::subsystems {
+
+// Interns names and adds the module surface (subsystem_install,
+// subsystem_init, subsystem_set_condition, subsystem_children, the test-only
+// subsystem_members / subsystem_set_members). 0, or -1 with a Python error.
+int install(PyObject* module);
+
+// THE PARKED RECORD's moves (native_base.cc, combat_write_apply.cc rowobj),
+// as objects::park / unpark. No-ops for a handle of another kind or an
+// object that is no ShipSubsystem. Neither runs Python code.
+void park(PyObject* o, std::int64_t h) noexcept;
+void unpark(PyObject* o, std::int64_t h) noexcept;
+
+// `o`'s record for a native reader (its row, else its parked record), or
+// nullptr: `o` is no ShipSubsystem, or has neither. No error set.
+const dauntless::combat::SubsystemRow* record_of(PyObject* o);
+
+// `o` is a ShipSubsystem / a CloakingSubsystem (a type check against the
+// installed class): 1, 0.
+int is_subsystem(PyObject* o);
+int is_cloaking_subsystem(PyObject* o);
+
+// The reference fields as their C methods answer them, NEW references (None
+// for none), or nullptr with an error: `sub._parent_ship`,
+// `sub._parent_subsystem` (the raw fields, no climb). For an object that is
+// no ShipSubsystem (a test double), its attribute (None when it has none).
+PyObject* parent_ship_of(PyObject* sub);
+PyObject* parent_subsystem_of(PyObject* sub);
+
+// ── The method table's C functions (methods/subsystem.def) ─────────────────
+// Calling conventions: METH_NOARGS (self, nullptr), METH_O (self, value),
+// METH_FASTCALL | METH_KEYWORDS (self, args, nargs, kwnames). The member
+// accessors are templates (subsystems_native_fns.h).
+
+// ShipSubsystem
+PyObject* get_name(PyObject* self, PyObject*);
+PyObject* set_name(PyObject* self, PyObject* name);
+PyObject* get_property(PyObject* self, PyObject*);
+PyObject* set_property(PyObject* self, PyObject* prop);
+PyObject* is_type_of(PyObject* self, PyObject* cls);
+PyObject* get_obj_type(PyObject* self, PyObject*);
+PyObject* get_parent_ship(PyObject* self, PyObject*);
+PyObject* set_parent_ship(PyObject* self, PyObject* ship);
+PyObject* get_parent_subsystem(PyObject* self, PyObject*);
+PyObject* climb_to_ship(PyObject* self, PyObject*);
+PyObject* owning_ship(PyObject* self, PyObject*);
+PyObject* get_condition(PyObject* self, PyObject*);
+PyObject* set_condition(PyObject* self, PyObject* value);
+PyObject* set_condition_percentage(PyObject* self, PyObject* fraction);
+PyObject* set_max_condition(PyObject* self, PyObject* value);
+PyObject* get_max_condition(PyObject* self, PyObject*);
+PyObject* get_condition_percentage(PyObject* self, PyObject*);
+PyObject* is_disabled(PyObject* self, PyObject*);
+PyObject* get_damage(PyObject* self, PyObject*);
+PyObject* get_repair_points_needed(PyObject* self, PyObject*);
+PyObject* repair(PyObject* self, PyObject* points);
+PyObject* get_position(PyObject* self, PyObject*);
+PyObject* get_direction(PyObject* self, PyObject*);
+PyObject* set_direction(PyObject* self, PyObject* v);
+PyObject* get_right(PyObject* self, PyObject*);
+PyObject* set_right(PyObject* self, PyObject* v);
+PyObject* get_up(PyObject* self, PyObject*);
+PyObject* set_up(PyObject* self, PyObject* v);
+PyObject* get_arc_width_angles(PyObject* self, PyObject*);
+PyObject* get_arc_height_angles(PyObject* self, PyObject*);
+PyObject* get_position_2d(PyObject* self, PyObject*);
+PyObject* get_outer_shell_color(PyObject* self, PyObject*);
+PyObject* get_inner_shell_color(PyObject* self, PyObject*);
+PyObject* get_outer_core_color(PyObject* self, PyObject*);
+PyObject* get_inner_core_color(PyObject* self, PyObject*);
+PyObject* get_texture_name(PyObject* self, PyObject*);
+PyObject* get_world_location(PyObject* self, PyObject*);
+PyObject* none_(PyObject* self, PyObject*);
+PyObject* get_condition_watcher(PyObject* self, PyObject*);
+PyObject* get_combined_percentage_watcher(PyObject* self, PyObject*);
+PyObject* add_child_subsystem(PyObject* self, PyObject* sub);
+PyObject* get_num_child_subsystems(PyObject* self, PyObject*);
+PyObject* get_child_subsystem(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                              PyObject* kwnames);
+PyObject* get_critical(PyObject* self, PyObject*);
+PyObject* set_critical(PyObject* self, PyObject* v);
+PyObject* is_targetable(PyObject* self, PyObject*);
+PyObject* set_repair_complexity(PyObject* self, PyObject* v);
+PyObject* is_damaged(PyObject* self, PyObject*);
+PyObject* is_destroyed(PyObject* self, PyObject*);
+PyObject* is_hittable_from_location(PyObject* self, PyObject* loc);
+PyObject* has_arc(PyObject* self, PyObject*);
+
+// WeaponSystem (its aggregate predicates over the children)
+PyObject* ws_is_damaged(PyObject* self, PyObject*);
+PyObject* ws_is_disabled(PyObject* self, PyObject*);
+PyObject* ws_is_destroyed(PyObject* self, PyObject*);
+
+// PoweredSubsystem
+PyObject* turn_on(PyObject* self, PyObject*);
+PyObject* turn_off(PyObject* self, PyObject*);
+PyObject* turn(PyObject* self, PyObject* on);
+PyObject* set_power_percentage_wanted(PyObject* self, PyObject* pct);
+PyObject* set_power_source(PyObject* self, PyObject* src);
+
+// ImpulseEngineSubsystem
+PyObject* ie_get_max_speed(PyObject* self, PyObject*);
+PyObject* ie_get_max_accel(PyObject* self, PyObject*);
+PyObject* ie_get_max_angular_velocity(PyObject* self, PyObject*);
+PyObject* ie_get_max_angular_accel(PyObject* self, PyObject*);
+
+// ShieldSubsystem
+PyObject* sh_get_shield_watcher(PyObject* self, PyObject* face);
+PyObject* sh_get_combined_percentage_watcher(PyObject* self, PyObject*);
+PyObject* sh_has_shields(PyObject* self, PyObject*);
+PyObject* sh_get_max_shields(PyObject* self, PyObject* face);
+PyObject* sh_set_max_shields(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                             PyObject* kwnames);
+PyObject* sh_get_current_shields(PyObject* self, PyObject* face);
+PyObject* sh_set_current_shields(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                 PyObject* kwnames);
+PyObject* sh_get_num_shields(PyObject* self, PyObject*);
+PyObject* sh_get_single_shield_percentage(PyObject* self, PyObject* face);
+PyObject* sh_get_shield_percentage(PyObject* self, PyObject*);
+PyObject* sh_get_charge_per_second(PyObject* self, PyObject* face);
+PyObject* sh_set_charge_per_second(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                   PyObject* kwnames);
+PyObject* sh_apply_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames);
+
+// PowerSubsystem
+PyObject* pw_set_property(PyObject* self, PyObject* prop);
+PyObject* pw_get_main_battery_limit(PyObject* self, PyObject*);
+PyObject* pw_get_backup_battery_limit(PyObject* self, PyObject*);
+PyObject* pw_get_power_output(PyObject* self, PyObject*);
+PyObject* pw_get_max_main_conduit_capacity(PyObject* self, PyObject*);
+PyObject* pw_get_main_conduit_capacity(PyObject* self, PyObject*);
+PyObject* pw_get_backup_conduit_capacity(PyObject* self, PyObject*);
+PyObject* pw_get_main_battery_watcher(PyObject* self, PyObject*);
+PyObject* pw_get_backup_battery_watcher(PyObject* self, PyObject*);
+PyObject* pw_add_power(PyObject* self, PyObject* amount);
+PyObject* pw_deduct_power(PyObject* self, PyObject* amount);
+PyObject* pw_steal_power(PyObject* self, PyObject* amount);
+PyObject* pw_steal_power_from_reserve(PyObject* self, PyObject* amount);
+
+// RepairSubsystem (the property readers; the queue is Task 10's)
+PyObject* rp_get_max_repair_points(PyObject* self, PyObject*);
+PyObject* rp_get_num_repair_teams(PyObject* self, PyObject*);
+
+// CloakingSubsystem
+PyObject* cl_start_cloaking(PyObject* self, PyObject*);
+PyObject* cl_stop_cloaking(PyObject* self, PyObject*);
+PyObject* cl_instant_cloak(PyObject* self, PyObject*);
+PyObject* cl_instant_decloak(PyObject* self, PyObject*);
+PyObject* cl_is_cloaked(PyObject* self, PyObject*);
+PyObject* cl_is_cloaking(PyObject* self, PyObject*);
+PyObject* cl_is_decloaking(PyObject* self, PyObject*);
+PyObject* cl_is_trying_to_cloak(PyObject* self, PyObject*);
+PyObject* cl_get_transition_fraction(PyObject* self, PyObject*);
+PyObject* cl_force_decloak(PyObject* self, PyObject*);
+PyObject* cl_set_transition_duration(PyObject* self, PyObject* v);
+
+}  // namespace dauntless::host::subsystems

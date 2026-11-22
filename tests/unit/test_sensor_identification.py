@@ -12,6 +12,7 @@ sensor_detection.can_detect. ``tests.helpers.sensor_time.settle_identification``
 drives the manager through one sweep plus one full dwell, which is all any of
 these tests need.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -41,8 +42,8 @@ def _player_in_set(base_range=2000.0, at=(0.0, 0.0, 0.0)):
     player = ShipClass_Create("Galaxy")
     player.SetTranslateXYZ(*at)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")

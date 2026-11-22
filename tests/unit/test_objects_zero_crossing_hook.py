@@ -2,6 +2,7 @@
 breach + cascade (engine/appc/objects.py), at the tick boundary
 (engine/appc/death_check.py, ruling M5): each write is followed by
 effect_queue.boundary(), the boundary a test stands in for."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.objects import DamageableObject
@@ -14,16 +15,16 @@ class _Sub:
         self._c = cond
         self._max = cond
         self._crit = critical
-        self._targetable = targetable
-        self._destroyed = False
+        _sm.put(self, _targetable=targetable)
+        _sm.put(self, _destroyed=False)
 
     def GetCondition(self):    return self._c
     def SetCondition(self, v): self._c = v
     def GetMaxCondition(self): return self._max
     def IsCritical(self):      return 1 if self._crit else 0
-    def IsTargetable(self):    return 1 if self._targetable else 0
-    def SetDestroyed(self, v): self._destroyed = bool(v)
-    def IsDestroyed(self):     return self._destroyed
+    def IsTargetable(self):    return 1 if _sm.get(self, '_targetable') else 0
+    def SetDestroyed(self, v): _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):     return _sm.get(self, '_destroyed')
 
 
 class _Ship(DamageableObject):

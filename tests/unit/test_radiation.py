@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import sys
 import types
 
@@ -299,7 +300,7 @@ def test_reset_clears_all_outages():
 def test_child_of_an_out_subsystem_is_offline():
     parent = SensorSubsystem("Parent")
     child = SensorSubsystem("Child")
-    child._parent_subsystem = parent
+    _sm.put(child, _parent_subsystem=parent)
     parent._radiation_out = True
     assert _is_offline(child)
 

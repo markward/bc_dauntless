@@ -10,6 +10,7 @@ not articulated, its AI tree is not walked, it does not collide, the render
 feed draws nothing new for it, and a hit or condition write on it does
 nothing.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
@@ -76,8 +77,8 @@ def _ship(name, pSet, pos):
     ship.SetSensorSubsystem(sensors)
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)

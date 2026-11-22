@@ -1,5 +1,6 @@
 """ST stylized widgets used by Bridge/*MenuHandlers.CreateMenus().
 Call shapes from sdk/Build/scripts/Bridge/HelmMenuHandlers.py:136-260."""
+from tests.helpers import sub_members as _sm
 from engine.appc.characters import STButton, STMenu
 from engine.appc.tg_ui.st_widgets import (
     STCharacterMenu, STCharacterMenu_CreateW,
@@ -50,7 +51,7 @@ def test_character_menu_sibling_traversal_terminates():
     # Full CallFuncOnMenuAndChildren-shaped walk must terminate.
     seen = []
     child = m.GetFirstChild()
-    for _ in range(len(m._children)):
+    for _ in range(len(_sm.get(m, '_children'))):
         seen.append(child)
         child = m.GetNextChild(child)
     assert seen == [b1, b2, b3]

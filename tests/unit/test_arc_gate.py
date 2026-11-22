@@ -8,6 +8,7 @@ A target at body-space vector v passes when:
     yaw_lo  <= atan2(Right · v, Direction · v) <= yaw_hi    AND
     pitch_lo <= asin((Up · v) / |v|)            <= pitch_hi
 """
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import _emitter_in_arc
@@ -18,12 +19,12 @@ class _FakeEmitter:
     def __init__(self, direction=(0,1,0), right=(1,0,0),
                  arc_width=(-math.pi/4, math.pi/4),
                  arc_height=(-math.pi/8, math.pi/8)):
-        self._direction = TGPoint3(*direction)
-        self._right     = TGPoint3(*right)
+        _sm.put(self, _direction=TGPoint3(*direction))
+        _sm.put(self, _right=TGPoint3(*right))
         self._arc_w     = arc_width
         self._arc_h     = arc_height
-    def GetDirection(self):       return self._direction
-    def GetRight(self):           return self._right
+    def GetDirection(self):       return _sm.get(self, '_direction')
+    def GetRight(self):           return _sm.get(self, '_right')
     def GetArcWidthAngles(self):  return self._arc_w
     def GetArcHeightAngles(self): return self._arc_h
 
@@ -72,8 +73,8 @@ def test_emitter_without_arc_setters_uses_90deg_cone():
     """A bare emitter (no GetArcWidthAngles) — fallback to dot > 0."""
     class _BareEmitter:
         def __init__(self):
-            self._direction = TGPoint3(0.0, 1.0, 0.0)
-        def GetDirection(self): return self._direction
+            _sm.put(self, _direction=TGPoint3(0.0, 1.0, 0.0))
+        def GetDirection(self): return _sm.get(self, '_direction')
     bare = _BareEmitter()
     assert _emitter_in_arc(bare, None, TGPoint3(0.0,  1.0, 0.0)) is True
     assert _emitter_in_arc(bare, None, TGPoint3(0.0, -1.0, 0.0)) is False

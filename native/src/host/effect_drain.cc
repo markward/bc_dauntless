@@ -3,6 +3,7 @@
 // Python floats as they were queued.
 #include "effect_drain.h"
 #include "objects_native.h"
+#include "subsystems_native.h"
 
 #include <cstdint>
 #include <utility>
@@ -73,8 +74,6 @@ struct Names {
     PyObject* add_note;
     PyObject* name;
     PyObject* owning_ship;
-    PyObject* parent_ship;
-    PyObject* parent_subsystem;
     PyObject* deleted;
     PyObject* log_format;
 };
@@ -93,8 +92,6 @@ int intern_all() {
                  {&g_n.add_note, "add_note"},
                  {&g_n.name, "__name__"},
                  {&g_n.owning_ship, "_owning_ship"},
-                 {&g_n.parent_ship, "_parent_ship"},
-                 {&g_n.parent_subsystem, "_parent_subsystem"},
                  {&g_n.deleted, "_deleted"},
                  {&g_n.log_format, "combat effect queue: %s delivery raised %r"}};
     for (auto& n : names) {
@@ -198,11 +195,13 @@ PyObject* getattr_or_none(PyObject* o, PyObject* name) {
 PyObject* owning_ship(PyObject* sub) {
     Owned obj(Py_NewRef(sub));
     for (int hops = 0; obj.get() != Py_None && hops < 16; ++hops) {
-        PyObject* ship = getattr_or_none(obj.get(), g_n.parent_ship);
+        // A ShipSubsystem's references are its record's (C runtime phase 2
+        // Task 9, subsystems_native.h); anything else's, its attribute.
+        PyObject* ship = subsystems::parent_ship_of(obj.get());
         if (ship == nullptr) return nullptr;
         if (ship != Py_None) return ship;
         Py_DECREF(ship);
-        PyObject* up = getattr_or_none(obj.get(), g_n.parent_subsystem);
+        PyObject* up = subsystems::parent_subsystem_of(obj.get());
         if (up == nullptr) return nullptr;
         obj = Owned(up);
     }

@@ -6,6 +6,7 @@ and dots it against the wanted direction. A stub dots to 0, `0 >= 0.66` is
 False, every weapon is excluded, lpCachedWeapons stays empty and the
 condition reads FALSE forever — so every NonFedAttack ship
 (NonFedAttack.py:272,545) never took its pulse-ready branch."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -61,7 +62,7 @@ def test_condition_pulse_ready_sees_a_charged_forward_cannon():
     # AddChildSubsystem only wires _parent_subsystem, not _parent_ship
     # (subsystems.py:984) — set it explicitly, same as
     # tests/unit/test_phaser_bank_cast.py::_ship_with_forward_bank.
-    cannon._parent_ship = ship
+    _sm.put(cannon, _parent_ship=ship)
     system.AddChildSubsystem(cannon)
     # Real registration path: ShipClass.SetPulseWeaponSystem (ships.py:989),
     # which also attaches the parent ship — not a raw

@@ -16,6 +16,7 @@ entries kind by kind, in order, so the entries must encode natively:
 * ONE gone-object rule: an entry whose subject (its ship, a subsystem's
   ship) is gone at delivery is skipped the same way in both arms.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import App
 import pytest
@@ -99,7 +100,7 @@ def _ship(name="Keldon"):
     sensor = SensorSubsystem("Sensor Array")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(1.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
     ss = ShieldSubsystem("Shield Generator")
@@ -165,8 +166,11 @@ def test_the_code_operands_are_the_native_constants():
 def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
                                                            monkeypatch):
     # PYTHON's entries: the Python damage arm -- the path a call the native
-    # chain refuses takes -- with every native entry refusing (a native
-    # entry carries mirror handles, not objects).
+    # chain refuses takes -- with the native hit and DamageSystem refusing
+    # (a native entry carries mirror handles, not objects). The condition
+    # write has no Python body since C runtime phase 2 Task 9: its entries
+    # (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS) are the native
+    # chain's, re-posted as such.
     from tests.helpers.k1_fight import refuse_native_damage
     refuse_native_damage(monkeypatch)
     ship = _ship()
@@ -177,11 +181,16 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
     # An int damage, int coordinates: the entries still carry doubles.
     apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
               weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
-    entries = _taken()
-    kinds = {k for k, _ in entries}
+    taken = _h.combat_effect_take()
+    kinds = {k for k, _n, _ops in taken}
     assert kinds == {eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD,
                      eq.ZERO_CROSS, eq.HIT_PRESENT, eq.WEAPON_HIT}
-    for kind, ops in entries:
+    assert {k for k, native, _ops in taken if native} == {
+        eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD, eq.ZERO_CROSS}
+    for kind, native, ops in taken:
+        if native:
+            _as_native(kind, ops)
+            continue
         _assert_fits(kind, ops)
         eq.post(kind, *ops)
     taken_splash = []

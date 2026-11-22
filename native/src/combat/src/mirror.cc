@@ -1930,6 +1930,9 @@ PropertyRecord* Mirror::property_mut(int64_t h) {
 ObjectRow* Mirror::object_mut(int64_t h) {
     return const_cast<ObjectRow*>(find(objects_, h, Kind::Object));
 }
+SubsystemRow* Mirror::subsystem_mut(int64_t h) {
+    return const_cast<SubsystemRow*>(find(subsystems_, h, Kind::Subsystem));
+}
 const SetRow* Mirror::set(int64_t h) const { return find(sets_, h, Kind::Set); }
 const ProfileRowSet* Mirror::profile(int64_t h) const { return find(profiles_, h, Kind::Profile); }
 const AmmoRow* Mirror::ammo(int64_t h) const { return find(ammo_, h, Kind::Ammo); }

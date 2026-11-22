@@ -8,6 +8,7 @@ cover:
 - shield-only hit (no bleed-through) leaves hull and subsystems untouched
 - WeaponHitEvent carries the radius and normal
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 
@@ -27,15 +28,15 @@ class _FakeSub:
     def __init__(self, name, pos, radius, max_condition=1000.0):
         self.name = name
         self._pos = pos
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._max = max_condition
-        self._condition = max_condition
+        _sm.put(self, _condition=max_condition)
 
     def GetPosition(self):  return self._pos
-    def GetRadius(self):    return self._radius
-    def GetCondition(self): return self._condition
+    def GetRadius(self):    return _sm.get(self, '_radius')
+    def GetCondition(self): return _sm.get(self, '_condition')
     def GetMaxCondition(self): return self._max
-    def IsDamaged(self):    return self._condition < self._max
+    def IsDamaged(self):    return _sm.get(self, '_condition') < self._max
     def IsDisabled(self):   return False
     def IsDestroyed(self):  return False
 
@@ -61,7 +62,7 @@ class _FakeShip(App.TGEventHandlerObject):
 
     def DamageSystem(self, sub, amount, source=None):
         self.damage_log.append((sub.name, amount))
-        sub._condition = max(0.0, sub._condition - amount)
+        _sm.put(sub, _condition=max(0.0, _sm.get(sub, '_condition') - amount))
 
 
 def _captured_event(holder):

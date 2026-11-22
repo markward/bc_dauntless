@@ -34,22 +34,26 @@ ALLOWED = {
            "AttributeError names (an unset velocity) and the "
            "read_velocity_field attribute read of an object that is no "
            "ObjectClass (a torpedo's own `_velocity`, its descriptor runs)"),
-    ("objects_native.cc", "_radius"): (
-        2, "object_members' / object_set_members' key names for the native "
-           "record's base radius (TEST reads/writes; no instance dict)"),
+    ("subsystems_native.cc", "_damage_radius_factor"): (
+        1, "subsystem_members' / subsystem_set_members' key name for the "
+           "subsystem's native record member (C runtime phase 2 Task 9; "
+           "TEST reads/writes, no instance dict); the owned name is the "
+           "torpedo's"),
+    ("subsystems_native.cc", "_invincible"): (
+        1, "subsystem_members' / subsystem_set_members' key name for the "
+           "subsystem's native record member (Task 9; TEST reads/writes); "
+           "the owned name is the ship's"),
+    ("subsystems_native.cc", "_max_angular_accel"): (
+        1, "subsystem_members' / subsystem_set_members' key name for the "
+           "impulse engine's native record member (Task 9; TEST "
+           "reads/writes); the owned name is the torpedo's"),
     ("objects_native.cc", "_velocity"): (
         2, "object_members' / object_set_members' key names for the native "
            "record's velocity (TEST reads/writes; no instance dict)"),
     ("getters_rows.cc", "_acceleration"): (1, _KEY),
-    ("getters_rows.cc", "_cloak_state"): (1, _KEY),
-    ("getters_rows.cc", "_max_condition"): (1, _KEY),
-    ("getters_rows.cc", "_condition"): (1, _KEY),
-    ("getters_rows.cc", "_disabled_percentage"): (1, _KEY),
     ("method_getters.cc", "_drift_velocity"): (1, _KEY + " (test entry)"),
     ("method_getters.cc", "_current_angular_velocity"):
         (1, _KEY + " (test entry)"),
-    ("method_getters.cc", "_condition"): (1, _KEY + " (test entry)"),
-    ("method_getters.cc", "_destroyed"): (1, _KEY + " (test entry)"),
     ("method_getters.cc", "_held_target"): (1, _KEY + " (kRef test entry)"),
     ("host_bindings.cc", "_target_list"): (
         2, "namespace owned (the tractor start's owned writes, which "
@@ -83,32 +87,6 @@ ALLOWED = {
         1, "the K3 guide result's field names, written back through the "
            "torpedo's descriptors"),
     # Stage 7b Task 2 (B1 + B2).
-    ("getters_rows.cc", "_children"): (
-        1, "FieldRef g_children (kRefList): the child getters read the "
-           "OwnedRefList's ROW through owned_fast (the stock descriptor's "
-           "identity checked); every other case calls the Python body"),
-    ("getters_rows.cc", "_property"): (
-        1, _KEY + " (kRef: GetMaxCondition's property read)"),
-    ("host_bindings.cc", "_radius"): (
-        1, "ObjectClass's `_radius` (owned since 7b Task 3): avoid's one "
-           "interned name; avoid::type_reads_row_radius (shared by "
-           "read_radius and prox_near's fast_radius since Task 4) checks "
-           "the type resolves to ObjectClass's own OwnedScalar, then "
-           "row_radius_dict reads the Object row through the handle (a "
-           "row-less dict's floats); read_radius's fallback float_attr is "
-           "PyObject_GetAttr"),
-    ("host_bindings.cc", "_position"): (
-        1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
-           "OwnedPoint's C get runs"),
-    ("host_bindings.cc", "_direction"): (
-        1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
-           "OwnedPoint's C get runs"),
-    ("host_bindings.cc", "_parent_ship"): (
-        1, "startfire's climb_to_ship: attr() / lookup() (PyObject_GetAttr, "
-           "lookup_attr), the OwnedRef's C get runs"),
-    ("host_bindings.cc", "_parent_subsystem"): (
-        1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
-           "OwnedRef's C get runs"),
     # Stage 7b Task 3 (B3 + B4).
     ("getters_rows.cc", "_cloaking_subsystem"): (
         1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),
@@ -133,10 +111,6 @@ ALLOWED = {
                     "_shield_subsystem", "_torpedo_system",
                     "_tractor_beam_system", "_warp_engine_subsystem")},
     # Stage 7b Task 4 (B5 + B6).
-    ("host_bindings.cc", "_is_on"): (
-        1, "startfire's attr(sys, s_is_on): a type's own attribute WITH a "
-           "__get__ takes the generic read (PyObject_GetAttr), the "
-           "OwnedScalar's C get runs"),
     ("host_bindings.cc", "_unlimited"): (
         1, "startfire's lookup_attr(ammo, s_unlimited): "
            "_PyObject_LookupAttr, the OwnedScalar's C get runs"),
@@ -273,13 +247,8 @@ ALLOWED = {
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),
-    # Stage 9+10 Task D4 (the combat effect drain in C).
-    **{("effect_drain.cc", name): (
-        1, "Names: the gone rule's port of ShipSubsystem._owning_ship, "
-           "`getattr(obj, name, None)` through PyObject_GetAttr (the "
-           "OwnedRef descriptor runs: the row, else the keep); never a dict "
-           "key")
-       for name in ("_parent_ship", "_parent_subsystem")},
+    # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
+    # their C functions since C runtime phase 2 Task 9: no literal left.)
 }
 
 

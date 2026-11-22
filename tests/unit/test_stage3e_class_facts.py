@@ -8,6 +8,7 @@ making a row the native chain cannot stand in for.
 The facts must reproduce, for every stock class, what the deleted
 `implements()` flags answered (recon §2's class scan): the scan below
 re-computes the old formulas independently and compares."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -178,17 +179,17 @@ def test_has_shields_follows_max_shields_writes():
     for face in range(s.NUM_SHIELDS):
         s.SetMaxShields(face, 0.0)
     assert _dump(s)["has_shields"] == s.HasShields() == 0
-    s._max_shields = [0.0, 0.0, 0.0, 0.0, 0.0, 2.5]
+    _sm.put(s, _max_shields=[0.0, 0.0, 0.0, 0.0, 0.0, 2.5])
     assert _dump(s)["has_shields"] == s.HasShields() == 1
-    s._max_shields = [0.0] * s.NUM_SHIELDS
+    _sm.put(s, _max_shields=[0.0] * s.NUM_SHIELDS)
     assert _dump(s)["has_shields"] == s.HasShields() == 0
     # sum > 0, not any > 0: a negative face cancels.
-    s._max_shields = [5.0, -5.0, 0.0, 0.0, 0.0, 0.0]
+    _sm.put(s, _max_shields=[5.0, -5.0, 0.0, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 0
-    s._max_shields = [5.0, -4.0, 0.0, 0.0, 0.0, 0.0]
+    _sm.put(s, _max_shields=[5.0, -4.0, 0.0, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 1
     # Python's own in-order float sum: 1e16 + 1.0 rounds back to 1e16.
-    s._max_shields = [1e16, 1.0, -1e16, 0.0, 0.0, 0.0]
+    _sm.put(s, _max_shields=[1e16, 1.0, -1e16, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 0
 
 
@@ -202,7 +203,7 @@ def test_has_shields_is_a_left_to_right_loop_not_sum(monkeypatch):
     from engine.appc import subsystems
     monkeypatch.setattr(subsystems, "sum", math.fsum, raising=False)
     s = _shields()
-    s._max_shields = [1e16, 1.0, -1e16, 0.0, 0.0, 0.0]
+    _sm.put(s, _max_shields=[1e16, 1.0, -1e16, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 0
 
 
@@ -236,10 +237,11 @@ def test_has_shields_is_not_writable_from_python():
 def test_a_bad_max_shields_write_still_raises_and_changes_nothing():
     s = _shields()
     s.SetMaxShields(1, 3.0)
-    with pytest.raises(TypeError):
-        s._max_shields = ["x"] * s.NUM_SHIELDS
+    with pytest.raises(ValueError):     # float("x"), before any write
+        s.SetMaxShields(2, "x")
     assert _dump(s)["has_shields"] == 1
-    assert s._max_shields[1] == 3.0
+    assert _sm.get(s, '_max_shields')[1] == 3.0
+    assert _sm.get(s, '_max_shields')[2] == 0.0
 
 
 # ── Condition watchers: plain FloatRangeWatcher or None (spec §2.7) ─────────

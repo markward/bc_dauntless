@@ -3,6 +3,7 @@
 Without this method the SDK call resolves to a truthy _Stub and every target
 reads as 'in arc', so FedAttack fires with no arc discipline at all.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -32,7 +33,7 @@ def _forward_bank(max_range=100.0):
     prop.SetArcHeightAngles(-0.052360, 1.047198)
     prop.SetMaxDamageDistance(max_range)
     bank.SetProperty(prop)
-    bank._parent_ship = _StubShip()
+    _sm.put(bank, _parent_ship=_StubShip())
     return bank
 
 

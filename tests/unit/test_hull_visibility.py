@@ -9,6 +9,7 @@ pushed once, so a later writer (the cloak push, formerly) can no longer
 re-show a hull an earlier one hid. The flush pushes natively: what it pushed
 is read back through `_h.hide_last_flush()` (the renderer's own flag through
 `_h.instance_visible`)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import _dauntless_host as _h
@@ -177,7 +178,7 @@ def test_cloaking_ship_is_hidden_by_the_cloak_reason():
     from tests.helpers.subsystem_stage import ship_for, tick_subsystem
     ship = ship_for(c)
     s = _Session({ship: 4})
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     hull_visibility.begin_frame()
     host_loop._push_cloak_refraction(r, s, None)
     assert hull_visibility.hidden_iids() == frozenset({4})
@@ -363,7 +364,7 @@ def test_running_lights_of_a_cloaking_ship_follow_the_fraction():
     from tests.helpers.subsystem_stage import tick_subsystem
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     frac = c.GetTransitionFraction()
     r = _R()
     ship = _LitShip(2, cloak=c)

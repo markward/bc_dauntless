@@ -8,6 +8,7 @@ Every assertion compares against the MOD MODULE'S OWN getters, never a
 literal: no value derived from mod content may be committed to this repo.
 Spec: docs/superpowers/specs/2026-10-15-pyc-only-mod-modules-design.md §7 T5.
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import sys
 
@@ -55,7 +56,7 @@ def _armed_tube(script) -> TorpedoTube:
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")
@@ -101,5 +102,5 @@ def test_a_fired_torpedo_carries_the_mod_modules_values(name):
     mod = importlib.import_module(name)
     assert torp._damage == float(mod.GetDamage())
     assert torp._guidance_lifetime == float(mod.GetGuidanceLifetime())
-    assert torp._max_angular_accel == float(mod.GetMaxAngularAccel())
+    assert _sm.get(torp, '_max_angular_accel') == float(mod.GetMaxAngularAccel())
     assert torp._ttl == float(mod.GetLifetime())

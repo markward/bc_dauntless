@@ -20,6 +20,7 @@ FIRER (every weapon system it has), so the table serves every weapon kind.
 A TEST helper. Our design throughout.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import contextlib
@@ -219,8 +220,8 @@ def _off(w, mp):
 
 def _disabled(w, mp):
     for system in w.weapon_systems():
-        for c in system._children:
-            c._condition = c._disabled_percentage * c._max_condition
+        for c in _sm.get(system, '_children'):
+            _sm.put(c, _condition=_sm.get(c, '_disabled_percentage') * _sm.get(c, '_max_condition'))
 
 
 def _destroyed(w, mp):
@@ -242,7 +243,7 @@ def _parent_radiation(w, mp):
     holder = ws.ShipSubsystem("Holder")
     holder._radiation_out = True
     for system in w.weapon_systems():
-        system._parent_subsystem = holder
+        _sm.put(system, _parent_subsystem=holder)
 
 
 def _dying(w, mp):
@@ -255,13 +256,13 @@ def _dead(w, mp):
 
 def _cloaked(w, mp):
     cloak = CloakingSubsystem("Cloak")
-    cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+    _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
     w.firer._cloaking_subsystem = cloak
 
 
 def _decloaking(w, mp):
     cloak = CloakingSubsystem("Cloak")
-    cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKING
+    _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_DECLOAKING)
     w.firer._cloaking_subsystem = cloak
 
 
@@ -414,6 +415,10 @@ class EventLog:
 _NATIVE_REF_KEYS = {
     "mount_order": "Subsystem", "_powered_consumers": "Subsystem",
     "_containing_set": "Set", "_hull": "Subsystem",
+    # A subsystem's references are its native record's (C runtime phase 2
+    # Task 9): no descriptor names them.
+    "_parent_subsystem": "Subsystem", "_parent_ship": "Object",
+    "_property": "Property", "_children": "Subsystem",
 }
 #: Row fields holding object ids.
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
@@ -788,9 +793,9 @@ def _perturb(w, mp, rng):
     w.vorcha.SetMatrixRotation(m)
     r = rng.random()
     if r < 0.15:
-        w.cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+        _sm.put(w.cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
     elif r < 0.5:
-        w.cloak._cloak_state = CloakingSubsystem.CLOAK_DECLOAKED
+        _sm.put(w.cloak, _cloak_state=CloakingSubsystem.CLOAK_DECLOAKED)
     if rng.random() < 0.3:
         subs = [s for s in _all_subsystems(w.vorcha) if not s.IsCritical()]
         sub = rng.choice(subs)

@@ -6,6 +6,7 @@ walk run the Python `_py_*` rule, which stays. Each branch is counted so
 "0 / not 0" is measurable (`sensor queries:` profiler line). The answers
 never change: every counted call is compared with the `_py_*` rule.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -43,8 +44,8 @@ def _ship(pSet, name, x):
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(float(x), 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, name)

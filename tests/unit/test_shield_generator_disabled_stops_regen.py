@@ -3,6 +3,7 @@ regenerates nothing, without mutating _charge_per_second. Repair restores
 regen at the original rates, refilling from zero. Measured on the original
 exe (stbc-oracle bible §5.3 S6, `regen_gen{50,20}_face50`): below the
 generator's DisabledPercentage all six faces read 0 immediately."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.subsystems import ShieldSubsystem
@@ -18,9 +19,9 @@ def _generator(condition=100.0, max_condition=100.0, disabled_percentage=0.75):
     """
     s = ShieldSubsystem("ShieldGen")
     s.TurnOn()
-    s._max_condition = max_condition
-    s._condition = condition
-    s._disabled_percentage = disabled_percentage
+    _sm.put(s, _max_condition=max_condition)
+    _sm.put(s, _condition=condition)
+    _sm.put(s, _disabled_percentage=disabled_percentage)
     for f in range(s.NUM_SHIELDS):
         s.SetMaxShields(f, 1000.0)
         s.SetShieldChargePerSecond(f, 50.0)

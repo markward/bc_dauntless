@@ -219,7 +219,8 @@ int64_t owning_ship(const Mirror& m, int64_t h) {
 }
 
 // FloatRangeWatcher._update_queued for the subsystem's watcher `which`
-// (ShipSubsystem._condition_changed: combined, then condition).
+// (the deleted ShipSubsystem._condition_changed's order: combined, then
+// condition).
 void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
     const SubsystemRow& s = sub(S.m(), h);
     const bool combined = which == kWatchCombined;
@@ -235,7 +236,8 @@ void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
                {handle_op(h), int_op(which), num_op(old), num_op(pct)});
 }
 
-// ShipSubsystem._condition_changed.
+// The deleted ShipSubsystem._condition_changed (C runtime phase 2 Task 9:
+// this is the only body).
 void condition_changed(Session& S, int64_t h) {
     Mirror& m = S.m();
     {

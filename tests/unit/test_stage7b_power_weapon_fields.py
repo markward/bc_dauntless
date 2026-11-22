@@ -4,7 +4,7 @@ Stage 7b, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 §2, §4, §5, §8, traps §6.3, §6.4, §6.10; our design).
 
-Pinned here: the 38 fields are owned kinds on their declaring classes; no
+Pinned here: the 27 fields (38 before C runtime phase 2 Task 9) are owned kinds on their declaring classes; no
 owned name sits in the instance dict while the row lives; every §5.4
 in-place site is a whole write the row shows (AddProbe, Add/
 RemoveKnownObject, the exited-set clear, SetMaxShields,
@@ -38,25 +38,18 @@ from engine.appc.weapon_subsystems import (
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
 _S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), all 38.
+#: name -> (declaring class, owned kind, scalar type or None), all 27.
 KINDS = {
-    # B5
+    # B5 (C runtime phase 2 Task 9: B5's scalars and float lists --
+    # _is_on, _normal_power, _power_percentage_wanted, _base_sensor_range,
+    # the impulse limits, _max_shields, _charge_per_second,
+    # _transition_duration -- are subsystem native record members, no
+    # owned kind; tests/unit/test_subsystems_native.py pins them.)
     ("POWER_MODE", PoweredSubsystem): (nc.OwnedClassDefault, int),
     ("DRAWS_DIRECT_FROM_MAIN", PoweredSubsystem): (nc.OwnedClassDefault, bool),
-    ("_is_on", PoweredSubsystem): (_S, bool),
-    ("_normal_power", PoweredSubsystem): (_S, float),
-    ("_power_percentage_wanted", PoweredSubsystem): (_S, float),
-    ("_base_sensor_range", SensorSubsystem): (_S, float),
     ("_probe_ids", SensorSubsystem): (nc.OwnedIds, list),
     ("_known_objects", SensorSubsystem): (nc.OwnedIds, set),
-    ("_max_speed", ImpulseEngineSubsystem): (_S, float),
-    ("_max_accel", ImpulseEngineSubsystem): (_S, float),
-    ("_max_angular_velocity", ImpulseEngineSubsystem): (_S, float),
-    ("_max_angular_accel", ImpulseEngineSubsystem): (_S, float),
-    ("_max_shields", ShieldSubsystem): (nc.OwnedFloatList, list),
-    ("_charge_per_second", ShieldSubsystem): (nc.OwnedFloatList, list),
     ("_queue", RepairSubsystem): (nc.OwnedRefList, list),
-    ("_transition_duration", CloakingSubsystem): (_S, float),
     ("POWER_MODE", CloakingSubsystem): (nc.OwnedClassDefault, int),
     ("CLOAK_RESERVE_DRAIN_PER_SECOND", CloakingSubsystem):
         (nc.OwnedClassDefault, float),
@@ -138,8 +131,8 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_38_fields_are_owned_kinds():
-    assert len(KINDS) == 38
+def test_the_27_fields_are_owned_kinds():
+    assert len(KINDS) == 27
     for (name, owner), (kind, t) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind or (kind is nc.OwnedRefList

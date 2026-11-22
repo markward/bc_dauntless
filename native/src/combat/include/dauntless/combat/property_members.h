@@ -48,6 +48,23 @@ struct Point3 {
     double x = 0.0, y = 0.0, z = 0.0;
 };
 
+// A BC bag name's value (SetMaxCondition(v), SetGenus(v), ...; C runtime
+// phase 2 Task 9, ruling T7-3): the TYPED value the setter was given, with
+// its Python type, so the read answers the same value of the same type. A
+// value of any other type (a str or float subclass, an int past int64, an
+// object) is held, exact, in the template's instance-dict mapping (`kept`),
+// as every bag value was before.
+struct NamedValue {
+    enum Tag : uint8_t { kUnset = 0, kNone, kFloat, kInt, kBool, kStr, kKept };
+    Tag tag = kUnset;  // kUnset reads None, as a never-set bag name
+    double f = 0.0;
+    int64_t i = 0;     // kInt's value, kBool's truth
+    std::string s;     // kStr's UTF-8
+};
+
+// The 46 BC bag names, in properties_native_fns.h's Named order.
+constexpr int kPropertyNamedCount = 46;
+
 struct PropertyMembers {
     // ── TGModelProperty ──────────────────────────────────────────────────
     bool name_set = false;  // a subclass __init__ that never called ours
@@ -138,6 +155,9 @@ struct PropertyMembers {
     // The integer members whose value is a wide Python int, held in the
     // mapping (a bit per member: properties_native.cc's Wide).
     uint32_t wide = 0;
+
+    // ── The BC bag names (every class's; Named order) ────────────────────
+    NamedValue named[kPropertyNamedCount];
 };
 
 }  // namespace dauntless::combat

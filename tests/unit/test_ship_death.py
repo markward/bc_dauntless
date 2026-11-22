@@ -1,5 +1,6 @@
 # tests/unit/test_ship_death.py
 """Unit tests for the ship death sequence (engine/appc/ship_death.py)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import death_cascade, effect_queue, ship_death
@@ -18,12 +19,12 @@ class FakeShip:
     def __init__(self, name="Enemy1", containing_set=None, radius=1.0):
         self._name = name
         self._set = containing_set if containing_set is not None else FakeSet()
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._dying = False
         self._dead = False
     def GetName(self):           return self._name
     def GetContainingSet(self):  return self._set
-    def GetRadius(self):         return self._radius
+    def GetRadius(self):         return _sm.get(self, '_radius')
     def IsDying(self):           return 1 if self._dying else 0
     def IsDead(self):            return 1 if self._dead else 0
     def SetDying(self, v):       self._dying = bool(v)
@@ -217,14 +218,14 @@ class FakeSub:
     def __init__(self, max_condition=100.0, critical=0):
         self._cond = float(max_condition)
         self._max = float(max_condition)
-        self._critical = int(critical)
-        self._destroyed = False
+        _sm.put(self, _critical=int(critical))
+        _sm.put(self, _destroyed=False)
     def GetCondition(self):      return self._cond
     def SetCondition(self, v):   self._cond = max(0.0, float(v))
     def GetMaxCondition(self):   return self._max
-    def IsCritical(self):        return self._critical
-    def SetDestroyed(self, v):   self._destroyed = bool(v)
-    def IsDestroyed(self):       return 1 if self._destroyed else 0
+    def IsCritical(self):        return _sm.get(self, '_critical')
+    def SetDestroyed(self, v):   _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):       return 1 if _sm.get(self, '_destroyed') else 0
 
 
 class FakeDamageable(DamageableObject):

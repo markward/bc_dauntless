@@ -13,6 +13,7 @@ own name is a key of the object's `__dict__` while its row lives (OwnedRef
 -2 and the side lists included). Also: OwnedRef's `lazy=`, the `_children`
 generation hook, `_row_state` dropping `*_unnamed`, and the three read
 bindings. Boots nothing."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import threading
 
@@ -723,8 +724,8 @@ def test_slot_subsystems_reads_owned_children():
     is not in the instance dict while the row lives (the guard does not
     scan native_combat.py, its authority)."""
     top, kid = _sub(_SubKids), _sub(_SubKids)
-    kid._children = []
-    top._children = [kid]
+    _sm.put(kid, _children=[])
+    _sm.put(top, _children=[kid])
 
     class _Ship:
         def GetSubsystems(self):
@@ -809,46 +810,60 @@ def _on_thread(fn):
     return v
 
 
+# The vehicles are a weapon's owned fields (C runtime phase 2 Task 9: a
+# subsystem's own -- `_radius`, `_parent_ship`, `_direction`, `_children`
+# -- are its native record's, and an off-main write to it is refused).
+
+def _bank():
+    from engine.appc.weapon_subsystems import PhaserBank
+    return PhaserBank("S")
+
+
+def _system():
+    from engine.appc.weapon_subsystems import WeaponSystem
+    return WeaponSystem("S")
+
+
 def test_an_off_main_scalar_read_sees_its_queued_write():
-    o = ShipSubsystem("S")
-    obj_members.put(o, _radius=1.5)
+    o = _bank()
+    o._charge_level = 1.5
 
     def write_then_read():
-        obj_members.put(o, _radius=2.5)
-        return o._radius
+        o._charge_level = 2.5
+        return o._charge_level
     assert _on_thread(write_then_read) == 2.5
-    assert o._radius == 1.5                 # the main thread: the row
-    assert _on_thread(lambda: o._radius) == 2.5
+    assert o._charge_level == 1.5                 # the main thread: the row
+    assert _on_thread(lambda: o._charge_level) == 2.5
     nc.drain()
-    assert o._radius == 2.5
-    assert _on_thread(lambda: o._radius) == 2.5
+    assert o._charge_level == 2.5
+    assert _on_thread(lambda: o._charge_level) == 2.5
 
 
 def test_an_off_main_ref_read_sees_its_queued_write():
-    o = ShipSubsystem("S")
+    o = _system()
     ship = _ship()
     nc.register(ship, "Object")
 
     def write_then_read():
-        o._parent_ship = ship
-        return o._parent_ship
+        o._held_target = ship
+        return o._held_target
     assert _on_thread(write_then_read) is ship
-    assert o._parent_ship is None
+    assert o._held_target is None
     nc.drain()
-    assert o._parent_ship is ship
+    assert o._held_target is ship
 
 
 def test_an_off_main_point_read_sees_its_queued_write():
-    o = ShipSubsystem("S")
+    o = _bank()
 
     def write_then_read():
-        o._direction = TGPoint3(0.0, 0.0, 1.0)
-        d = o._direction
+        o._target_offset = TGPoint3(0.0, 0.0, 1.0)
+        d = o._target_offset
         return (d.x, d.y, d.z)
     assert _on_thread(write_then_read) == (0.0, 0.0, 1.0)
-    assert (o._direction.y, o._direction.z) == (1.0, 0.0)
+    assert o._target_offset is None
     nc.drain()
-    assert o._direction.z == 1.0
+    assert o._target_offset.z == 1.0
 
 
 def test_off_main_set_at_and_del_compose_over_the_row():
@@ -872,13 +887,11 @@ def test_off_main_set_at_and_del_compose_over_the_row():
 
 
 def test_an_off_main_read_with_nothing_queued_for_it_reads_the_row():
-    a, b = ShipSubsystem("A"), ShipSubsystem("B")
-    _v = 1.0, 2.0
-    obj_members.put(a, _radius=_v[0])
-    obj_members.put(b, _radius=_v[1])
-    _on_thread(lambda: setattr(a, "_radius", 9.0))
-    assert _on_thread(lambda: b._radius) == 2.0     # another object
-    assert _on_thread(lambda: a._length) == 0.0     # another field
+    a, b = _bank(), _bank()
+    a._charge_level, b._charge_level = 1.0, 2.0
+    _on_thread(lambda: setattr(a, "_charge_level", 9.0))
+    assert _on_thread(lambda: b._charge_level) == 2.0     # another object
+    assert _on_thread(lambda: a._max_charge) == 0.0       # another field
     nc.drain()
 
 
@@ -886,10 +899,10 @@ def test_the_pending_flag_follows_the_queue():
     """The C get and the Python bodies test one flag before anything else:
     clear (every main-thread read's state but between an off-main owned
     write and the drain), the read is exactly the old one."""
-    o = ShipSubsystem("S")
+    o = _bank()
     nc.drain()
     assert not nc._owned_pending and not _h.owned_pending()
-    _on_thread(lambda: setattr(o, "_radius", 3.0))
+    _on_thread(lambda: setattr(o, "_charge_level", 3.0))
     assert nc._owned_pending and _h.owned_pending()
     nc.drain()
     assert not nc._owned_pending and not _h.owned_pending()
@@ -901,46 +914,52 @@ def test_a_worker_read_during_the_drain_sees_the_in_flight_entry(monkeypatch):
     """R1: the drain applies an entry before it leaves the queue, so a
     worker read overlapping it sees the entry (in the queue or the row):
     the second child is never built without the first."""
-    parent, a, b = ShipSubsystem("P"), ShipSubsystem("A"), ShipSubsystem("B")
+    parent = _system()
+    a, b = _ship(), _ship()
+    nc.register(a, "Object")
+    nc.register(b, "Object")
     real = nc._push_owned_queued
     seen = []
+
+    def add(t):
+        parent._target_list = list(parent._target_list) + [t]
 
     def wrapper(obj, arg):
         if not seen and obj is parent:
             def worker():
-                parent.AddChildSubsystem(b)
-                return tuple(parent._children)
+                add(b)
+                return tuple(parent._target_list)
             seen.append(_on_thread(worker))   # mid-entry, before its write
         return real(obj, arg)
     monkeypatch.setattr(nc, "_push_owned_queued", wrapper)
-    _on_thread(lambda: parent.AddChildSubsystem(a))
+    _on_thread(lambda: add(a))
     nc.drain()
     nc.drain()
     assert seen == [(a, b)]
-    assert parent._children == (a, b)
+    assert tuple(parent._target_list) == (a, b)
 
 
 def test_a_write_queued_while_the_flag_clears_keeps_it_set(monkeypatch):
     """R2: the clearer re-checks the queue after clearing, so a worker
     write appended in between keeps both flags set."""
-    o = ShipSubsystem("S")
-    obj_members.put(o, _radius=1.0)
+    o = _bank()
+    o._charge_level = 1.0
     real = nc._clear_owned_pending
     fired = []
 
     def wrapper():
         if not fired:
             fired.append(1)
-            _on_thread(lambda: setattr(o, "_radius", 7.0))
+            _on_thread(lambda: setattr(o, "_charge_level", 7.0))
         return real()
     monkeypatch.setattr(nc, "_clear_owned_pending", wrapper)
-    _on_thread(lambda: setattr(o, "_radius", 3.0))
+    _on_thread(lambda: setattr(o, "_charge_level", 3.0))
     nc.drain()
     assert nc._owned_pending and _h.owned_pending()
     assert len(nc._pending_pushes) == 1
-    assert _on_thread(lambda: o._radius) == 7.0
+    assert _on_thread(lambda: o._charge_level) == 7.0
     nc.drain()
-    assert o._radius == 7.0
+    assert o._charge_level == 7.0
     assert not nc._owned_pending and not _h.owned_pending()
 
 
@@ -965,14 +984,14 @@ def test_the_overlay_never_hands_out_or_edits_a_queued_value():
 
 def test_an_off_main_point_read_is_a_copy():
     """R3: editing the point an off-main read returned changes nothing."""
-    o = ShipSubsystem("S")
+    o = _bank()
     p = TGPoint3(0.0, 0.0, 1.0)
 
     def work():
-        o._direction = p
-        got = o._direction
+        o._target_offset = p
+        got = o._target_offset
         got.x = 5.0
-        return got is p, o._direction.x
+        return got is p, o._target_offset.x
     alias, x = _on_thread(work)
     assert not alias and x == 0.0 and p.x == 0.0
 

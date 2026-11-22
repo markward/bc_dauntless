@@ -7,6 +7,7 @@ PreprocessingAI(FireScript) with phaser+torpedo. SelectTarget propagates
 the chosen target name to FireScript via the existing
 CallExternalFunction(SetTarget) dispatch (Slice B Task 8).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -47,8 +48,8 @@ def _kitted_attacker_with_weapons():
     """
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
     ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
-    phaser = PhaserSystem("P"); phaser._parent_ship = ours; phaser.TurnOn()
-    torp   = TorpedoSystem("T"); torp._parent_ship = ours;   torp.TurnOn()
+    phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=ours); phaser.TurnOn()
+    torp   = TorpedoSystem("T"); _sm.put(torp, _parent_ship=ours);   torp.TurnOn()
     # FireScript.GetWeaponInfo reads GetCurrentAmmoType().GetLaunchSpeed();
     # seed slot 0 with photon ammo (matches Task 2 TorpedoRun fixture).
     torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}

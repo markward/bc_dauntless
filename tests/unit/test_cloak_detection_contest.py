@@ -3,6 +3,7 @@
 Every assertion here pins a deliberate gameplay change. If one of these starts
 failing, the question is "was the change reverted?", not "what broke?".
 """
+from tests.helpers import sub_members as _sm
 from engine.appc import sensor_detection as sd
 from engine.appc import sensor_dials as _sd_dials
 from engine.appc.sensor_detection import can_detect
@@ -24,10 +25,10 @@ def _observer(base_range=2000.0, condition=100.0, power=1.0):
     ship.SetName("player")
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = condition
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=condition)
     sensors.SetBaseSensorRange(base_range)
-    sensors._power_factor = power
+    _sm.put(sensors, _power_factor=power)
     ship.SetSensorSubsystem(sensors)
     return ship
 

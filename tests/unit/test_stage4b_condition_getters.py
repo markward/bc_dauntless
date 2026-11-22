@@ -17,10 +17,13 @@ native code -- reads its value through the template's own C function (the
 data bag's exact value), never by attribute: a patch or subclass override of
 the PROPERTY's GetMaxCondition changes Python callers only (programme spec
 §3.2). A `_property` that is no template (a test double) is asked by
-attribute. GetConditionPercentage asks ``self.GetMaxCondition()`` through
-the method (a subsystem subclass may override it; Task 9 moves that).
-WeaponSystem.IsDisabled stays a Python override and keeps winning.
+attribute. Since C runtime phase 2 Task 9 the subsystem is a native object
+too: GetConditionPercentage reads GetMaxCondition's C function (a patch or
+a subclass override of it changes Python callers only), every value is the
+record's (no dict path), and WeaponSystem.IsDisabled is a C method (its
+aggregate over the children, methods/weapon.def).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
@@ -82,7 +85,7 @@ def test_each_is_a_fixed_c_descriptor_and_its_body_is_gone(name):
     assert d.__doc__
 
 
-def test_only_weapon_system_overrides_one_and_it_stays_python():
+def test_only_weapon_system_overrides_one_and_it_is_c_too():
     _import_engine()
     from engine.appc.weapon_subsystems import WeaponSystem
     seen = set()
@@ -97,7 +100,8 @@ def test_only_weapon_system_overrides_one_and_it_stays_python():
                 continue
             assert getattr(cls, name) is installed, (cls, name)
     assert seen == {(WeaponSystem, "IsDisabled")}
-    assert type(WeaponSystem.__dict__["IsDisabled"]).__name__ == "function"
+    assert type(WeaponSystem.__dict__["IsDisabled"]).__name__ == \
+        "method_descriptor"
 
 
 # ── the differential, in the four modes ─────────────────────────────────────
@@ -121,7 +125,7 @@ _CLASSES = (ShipSubsystem, PoweredSubsystem, SensorSubsystem)
 
 def _subsystem(cls, prop, state):
     s = cls("Sub")
-    s._max_condition, s._condition, s._disabled_percentage = state
+    _tv = state; _sm.put(s, _max_condition=_tv[0]); _sm.put(s, _condition=_tv[1]); _sm.put(s, _disabled_percentage=_tv[2])
     if prop is not None:
         s.SetProperty(prop)
     return s
@@ -145,10 +149,8 @@ def test_every_mode_and_property_max(mode, pm, monkeypatch):
         return out
     objs = _build(mode, monkeypatch, make)
     for o in objs:
-        if mode in ("configured", "deferred"):
-            assert "_condition" not in vars(o)  # owned-guard: the row owns it
-        if mode in ("preconfigure", "rowless"):
-            assert "_condition" in vars(o)  # owned-guard: the dict holds it
+        # The record holds it in every mode (a row, else the parked record).
+        assert "_condition" not in vars(o)  # owned-guard: the record owns it
         _assert_all(o, (mode, pm, type(o).__name__))
 
 
@@ -158,7 +160,7 @@ def test_no_property(mode, monkeypatch):
         return [_subsystem(_CLASSES[i % 3], None, st)
                 for i, st in enumerate(_SUB_STATES)]
     for o in _build(mode, monkeypatch, make):
-        assert o._property is None
+        assert _sm.get(o, '_property') is None
         _assert_all(o, (mode, "no property"))
 
 
@@ -229,14 +231,14 @@ def test_a_fake_property_is_called(mode, fn, monkeypatch):
     def make():
         return [_subsystem(ShipSubsystem, None, st) for st in _SUB_STATES[:6]]
     for o in _build(mode, monkeypatch, make):
-        o._property = _fake(fn)  # a fake template: -2, kept
+        _sm.put(o, _property=_fake(fn))  # a fake template: -2, kept
         _assert_all(o, (mode, fn))
 
 
 def test_a_base_exception_from_the_property_propagates():
     """`except Exception` does not catch a BaseException-only type."""
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s._property = _fake(_raise(_Halt("stop")))
+    _sm.put(s, _property=_fake(_raise(_Halt("stop"))))
     for fn in (oracle.ShipSubsystem_GetMaxCondition,
                oracle.ShipSubsystem_GetConditionPercentage,
                ShipSubsystem.GetMaxCondition,
@@ -249,7 +251,7 @@ def test_a_base_exception_from_the_property_propagates():
 
 def test_the_exception_is_cleared_after_it_is_caught():
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s._property = _fake(_raise(KeyError("k")))
+    _sm.put(s, _property=_fake(_raise(KeyError("k"))))
     assert s.GetMaxCondition() == 100.0
     import sys
     assert sys.exc_info() == (None, None, None)
@@ -327,7 +329,7 @@ def test_float_runs_python_where_the_body_ran_it():
                    ShipSubsystem.GetMaxCondition):
             calls.clear()
             s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-            s._property = _fake(lambda: F(v))
+            _sm.put(s, _property=_fake(lambda: F(v)))
             r = fn(s)
             assert len(calls) == n, (fn, v, calls)
             assert float.hex(r) == float.hex(v if n == 2 else 100.0)
@@ -337,37 +339,43 @@ def test_an_exact_float_max_is_returned_as_is():
     """`float(pm)` of an exact float is pm itself: the same object."""
     pm = 1234.5
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s._property = _fake(lambda: pm)
+    _sm.put(s, _property=_fake(lambda: pm))
     assert oracle.ShipSubsystem_GetMaxCondition(s) is pm
     assert s.GetMaxCondition() is pm
 
 
-# ── GetConditionPercentage asks GetMaxCondition through the method ──────────
+# ── GetConditionPercentage reads GetMaxCondition's C function ──────────────
 
 @pytest.mark.parametrize("mx", [500.0, 50, 0, -0.0, -5.0, _NAN, _INF, True,
                                 "x", None, 2 ** 70])
-def test_a_subclass_overriding_get_max_condition_is_used(mx, monkeypatch):
+def test_a_subclass_overriding_get_max_condition_is_not_used(mx, monkeypatch):
+    """C runtime phase 2 Task 9 (programme spec §3.2): the percentage is
+    native code; an override of GetMaxCondition changes Python callers
+    only."""
     class Own(ShipSubsystem):
         def GetMaxCondition(self):
             return mx
     for mode in ("configured", "rowless"):
         s = Own("Own")
-        s._condition = 75.0
+        _sm.put(s, _max_condition=100.0, _condition=75.0)
         if mode == "rowless":
             forget_row(s)
         _assert_same(s, "GetConditionPercentage", (mx, mode))
+        assert s.GetConditionPercentage() == 0.75
     s = ShipSubsystem("Inst")
-    s._condition = 75.0
+    _sm.put(s, _max_condition=100.0, _condition=75.0)
     s.GetMaxCondition = lambda: mx
     _assert_same(s, "GetConditionPercentage", ("instance", mx))
+    assert s.GetConditionPercentage() == 0.75
 
 
-def test_a_class_patch_of_get_max_condition_steers_the_percentage(
+def test_a_class_patch_of_get_max_condition_reaches_python_callers_only(
         monkeypatch):
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
     assert s.GetConditionPercentage() == 0.5
     monkeypatch.setattr(ShipSubsystem, "GetMaxCondition", lambda self: 200.0)
-    assert s.GetConditionPercentage() == 0.25
+    assert s.GetMaxCondition() == 200.0
+    assert s.GetConditionPercentage() == 0.5
     monkeypatch.undo()
     assert s.GetConditionPercentage() == 0.5
 
@@ -379,54 +387,20 @@ def test_the_nan_clamp_is_pythons():
     want = oracle.ShipSubsystem_GetConditionPercentage(s)
     assert float.hex(want) == float.hex(1.0)
     assert float.hex(s.GetConditionPercentage()) == float.hex(want)
-    s._condition = -0.0
+    _sm.put(s, _condition=-0.0)
     assert float.hex(s.GetConditionPercentage()) == float.hex(0.0)
-    s._condition = 150.0
+    _sm.put(s, _condition=150.0)
     assert float.hex(s.GetConditionPercentage()) == float.hex(1.0)
-    s._condition = 12.5
+    _sm.put(s, _condition=12.5)
     assert float.hex(s.GetConditionPercentage()) == float.hex(0.125)
-
-
-def test_python_operators_on_dict_held_values():
-    """Values the dict may hold pre-configure (as given): Python's own
-    comparison, division and multiplication run, in the body's order."""
-    class Cmp(float):
-        def __le__(self, other):
-            return [] if other == 0 else [1]
-
-    class Div(float):
-        def __truediv__(self, other):
-            return half
-
-        def __lt__(self, other):
-            return True
-    half = Div(0.5)
-
-    class Bad:
-        def __le__(self, other):
-            raise ZeroDivisionError("le")
-
-    class Mul(float):
-        def __mul__(self, other):
-            return 1e9
-    for mx, cond, dp in ((Cmp(10.0), 5.0, 0.5), (10.0, Div(5.0), 0.5),
-                         (Bad(), 1.0, 0.5), (10.0, 1.0, Mul(0.5)),
-                         (10 ** 400, 1.0, 0.5), (10.0, 10 ** 400, 0.5),
-                         (3, 2, 1), (True, False, True), (0, 1, 1),
-                         (10.0, "x", 0.5), (10.0, 1.0, "x")):
-        o = ShipSubsystem.__new__(ShipSubsystem)
-        o.__dict__.update(_property=None, _max_condition=mx,  # owned-guard: a row-less fixture
-                          _condition=cond, _disabled_percentage=dp)
-        _assert_all(o, (mx, cond, dp))
 
 
 # ── bare and stale instances ────────────────────────────────────────────────
 
 def test_every_inheriting_class_agrees_on_a_bare_instance():
-    """`cls.__new__(cls)`: no row and an empty dict. `_property` reads as
-    its descriptor (a NativeField has no __get__), whose GetMaxCondition
-    lookup raises AttributeError, caught: then `_max_condition`'s
-    AttributeError."""
+    """`cls.__new__(cls)`: no row, never initialised. The C getters and the
+    oracle read the record's defaults (C runtime phase 2 Task 9: a read
+    allocates nothing and raises nothing)."""
     _import_engine()
     n = 0
     for cls in _engine_classes(ShipSubsystem):
@@ -435,21 +409,26 @@ def test_every_inheriting_class_agrees_on_a_bare_instance():
             if _definer(cls, name) is not ShipSubsystem:
                 continue
             out = _assert_same(o, name, cls.__qualname__)
-            assert out[:2] == ("raise", AttributeError), out
+            assert out[0] == "value", out
             n += 1
     assert n >= 30, n
 
 
-@pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_handle_falls_back_to_the_dict(dict_value):
+def test_a_stale_handle_raises_with_no_dict_fallback():
+    """A row freed behind a live subsystem (tests only): every getter
+    refuses with ValueError, as the record's other readers do (C runtime
+    phase 2 Task 9: there is no dict path to fall back to)."""
     o = ShipSubsystem.__new__(ShipSubsystem)
+    stale = (nc._kind("Subsystem") << nc._KIND_SHIFT) | (1 << 40)
+    native_set_handle(o, stale)
+    for name in _NAMES:
+        with pytest.raises(ValueError):
+            getattr(o, name)()
+    # A handle of another kind names no Subsystem row: the subsystem reads
+    # its record's defaults, as a row-less one does.
+    native_set_handle(o, -1)
     native_set_handle(o, _stale_handle())
-    o.__dict__["_property"] = None  # owned-guard: a stale-row fixture
-    if dict_value:
-        o.__dict__.update(_max_condition=10.0, _condition=2.0,  # owned-guard: a stale-row fixture
-                          _disabled_percentage=0.5)
-    for got in _assert_all(o, dict_value):
-        assert got[0] == ("value" if dict_value else "raise"), got
+    _assert_all(o, "foreign")
 
 
 # A malformed handle cannot exist since the handle is the native base's
@@ -473,19 +452,19 @@ def test_weapon_system_is_disabled_is_the_python_override():
     # No children: its own condition, through ShipSubsystem.IsDisabled(self)
     # (an unbound call of the C descriptor).
     for state in _SUB_STATES:
-        system._max_condition, system._condition, \
-            system._disabled_percentage = state
+        _sm.put(system, _max_condition=state[0], _condition=state[1],
+                _disabled_percentage=state[2])
         assert system.IsDisabled() == \
             oracle.ShipSubsystem_IsDisabled(system), state
     # Children: every child disabled, whatever its own condition.
     a, b = PhaserBank("A"), PhaserBank("B")
-    system._children = [a, b]
-    system._max_condition, system._condition = 100.0, 0.0
+    _sm.put(system, _children=[a, b])
+    _tv = 100.0, 0.0; _sm.put(system, _max_condition=_tv[0]); _sm.put(system, _condition=_tv[1])
     for ca, cb_, want in ((100.0, 100.0, 0), (0.0, 100.0, 0),
                           (0.0, 0.0, 1)):
-        a._condition, b._condition = ca, cb_
+        _tv = ca, cb_; _sm.put(a, _condition=_tv[0]); _sm.put(b, _condition=_tv[1])
         assert system.IsDisabled() == want
-    system._children = []
+    _sm.put(system, _children=[])
 
 
 # ── patching still steers Python callers ────────────────────────────────────

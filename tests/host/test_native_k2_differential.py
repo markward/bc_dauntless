@@ -71,6 +71,7 @@ Task 4: no BANK_STOP / SYSTEM_STOP record), a lock on another ship, Manual Aim o
 target and a posed ship (walked natively, and a lock on it aimed natively:
 posed parts, Task 4) -- and end with a clean mirror audit.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import os
@@ -325,7 +326,7 @@ class _Tally:
             lock = getattr(ship, "_target_subsystem", None)
             if lock is not None and lock.GetParentShip() is not target:
                 self.bump("lock_other_ship")
-        if bank._arc_width_lo > bank._arc_width_hi:
+        if _sm.get(bank, '_arc_width_lo') > _sm.get(bank, '_arc_width_hi'):
             self.bump("reversed_arc")
         if (RIG_FROM <= self.scene.tick < RIG_TO
                 and ship.GetName() == RIG_SHIP
@@ -435,7 +436,7 @@ class _Scene:
             # are all idle is stopped with logged writes and no call (round
             # trips Task 3); its effect is in the per-tick record.
             if any(getattr(b, "_firing", None)
-                   for b in getattr(sys_, "_children", ())) \
+                   for b in _sm.get(sys_, '_children', ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.tick,
                                    self.label(sys_)))
@@ -691,8 +692,8 @@ class _Scene:
             bank = next(system.GetWeapon(i)
                         for i in range(system.GetNumWeapons())
                         if system.GetWeapon(i).GetName() == bank_name)
-            assert bank._arc_width_lo > bank._arc_width_hi
-            f, u = TGPoint3(*_xyz(bank._direction)), TGPoint3(*_xyz(bank._up))
+            assert _sm.get(bank, '_arc_width_lo') > _sm.get(bank, '_arc_width_hi')
+            f, u = TGPoint3(*_xyz(_sm.get(bank, '_direction'))), TGPoint3(*_xyz(_sm.get(bank, '_up')))
             f.MultMatrixLeft(R)
             u.MultMatrixLeft(R)
             r = (f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z,
@@ -934,8 +935,8 @@ def _compare(ref, nat):
         assert arm.scopes.opened > 0, arm.scopes.opened
     assert nat.audit == [], nat.audit
     assert ref.counts.get("k2_records", 0) == 0, ref.counts
-    # The reference's damage was Python's: the native chain did nothing
-    # there (install_oracles makes its entries refuse).
+    # The reference's damage was Python's: the native hit and DamageSystem
+    # did nothing there (install_oracles makes their entries refuse).
     assert native_damage_done(ref.damage_counts) == 0, ref.damage_counts
     assert nat.counts["k2_records"] > 0, nat.counts
     assert not any(nat.counts["k2_refusals"].values()), nat.counts

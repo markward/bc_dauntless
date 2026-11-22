@@ -326,6 +326,20 @@ PyObject* bag_get(PyObject* self, PyObject* key) {
     return v;
 }
 
+// `del mapping[key]` when present (no mapping, or no such key: nothing).
+// 0, or -1.
+int bag_del(PyObject* self, PyObject* key) {
+    PyObject* b;
+    const int rc = bag_of(self, false, &b);
+    if (rc <= 0) return rc;
+    int out = 0;
+    PyObject* v = PyDict_GetItemWithError(b, key);
+    if (v != nullptr) out = PyDict_DelItem(b, key);
+    else if (PyErr_Occurred()) out = -1;
+    Py_DECREF(b);
+    return out;
+}
+
 // mapping[key] = value: 0, or -1.
 int bag_set(PyObject* self, PyObject* key, PyObject* value) {
     PyObject* b;
@@ -333,6 +347,91 @@ int bag_set(PyObject* self, PyObject* key, PyObject* value) {
     const int rc = PyDict_SetItem(b, key, value);
     Py_DECREF(b);
     return rc;
+}
+
+// ── THE BC BAG NAMES' TYPED MEMBERS (C runtime phase 2 Task 9, T7-3) ──────
+// SetMaxCondition(v), SetGenus(v), ... (the 46 kNamedFields names, one
+// argument) store v in the record's NamedValue (property_members.h) with its
+// Python type: an exact float, an int that fits int64, a bool, an exact str
+// (valid UTF-8), None. Any other value is held, exact, in the mapping under
+// (Name, ()) as every bag value was, so the read answers the same value of
+// the same type either way. An indexed form (SetMaxCondition(i, v)) and every
+// other name stay the data bag's.
+
+static_assert(kNamedCount == cb::kPropertyNamedCount, "the BC bag names' count");
+
+// The named field `field` is (by name: the catch-all's own Set<field> / Get
+// <field>), or -1.
+int named_of(PyObject* field) {
+    for (int i = 0; i < kNamedCount; ++i)
+        if (PyUnicode_CompareWithASCIIString(field, kNamedFields[i].field) == 0) return i;
+    return -1;
+}
+
+// The named member's value, a NEW reference: the typed value rebuilt, the
+// mapping's held one, None unset (or nullptr with an error).
+PyObject* named_obj(PyObject* self, int k) {
+    const cb::PropertyRecord* r = record(self);
+    if (r == nullptr) return nullptr;
+    const cb::NamedValue& v = r->members.named[k];
+    switch (v.tag) {
+        case cb::NamedValue::kUnset:
+        case cb::NamedValue::kNone: Py_RETURN_NONE;
+        case cb::NamedValue::kFloat: return PyFloat_FromDouble(v.f);
+        case cb::NamedValue::kInt: return PyLong_FromLongLong(v.i);
+        case cb::NamedValue::kBool: return PyBool_FromLong(v.i != 0);
+        case cb::NamedValue::kStr:
+            return PyUnicode_DecodeUTF8(v.s.data(), static_cast<Py_ssize_t>(v.s.size()),
+                                        "strict");
+        case cb::NamedValue::kKept: break;
+    }
+    return bag_get(self, k_named[k]);
+}
+
+// `value` as the named member `k` (after the main-thread check): its typed
+// form, else held in the mapping. 0, or -1.
+int named_put(PyObject* self, int k, PyObject* value) {
+    cb::NamedValue nv;
+    if (value == Py_None) {
+        nv.tag = cb::NamedValue::kNone;
+    } else if (PyBool_Check(value)) {
+        nv.tag = cb::NamedValue::kBool;
+        nv.i = value == Py_True ? 1 : 0;
+    } else if (PyFloat_CheckExact(value)) {
+        nv.tag = cb::NamedValue::kFloat;
+        nv.f = PyFloat_AS_DOUBLE(value);
+    } else if (PyLong_CheckExact(value)) {
+        int overflow = 0;
+        const long long x = PyLong_AsLongLongAndOverflow(value, &overflow);
+        if (x == -1 && PyErr_Occurred()) return -1;
+        if (overflow == 0) {
+            nv.tag = cb::NamedValue::kInt;
+            nv.i = x;
+        } else {
+            nv.tag = cb::NamedValue::kKept;
+        }
+    } else if (PyUnicode_CheckExact(value)) {
+        Py_ssize_t n = 0;
+        const char* u = PyUnicode_AsUTF8AndSize(value, &n);
+        if (u == nullptr) {
+            if (!PyErr_ExceptionMatches(PyExc_UnicodeEncodeError)) return -1;
+            PyErr_Clear();  // a lone surrogate: held as given
+            nv.tag = cb::NamedValue::kKept;
+        } else {
+            nv.tag = cb::NamedValue::kStr;
+            nv.s.assign(u, static_cast<std::size_t>(n));
+        }
+    } else {
+        nv.tag = cb::NamedValue::kKept;
+    }
+    // The mapping holds the value only while it is the kept form.
+    const int rc = nv.tag == cb::NamedValue::kKept ? bag_set(self, k_named[k], value)
+                                                   : bag_del(self, k_named[k]);
+    if (rc < 0) return -1;
+    cb::PropertyRecord* r = record(self);
+    if (r == nullptr) return -1;
+    r->members.named[k] = std::move(nv);
+    return 0;
 }
 
 // ── The record's kernel values, from the mapping ───────────────────────────
@@ -347,7 +446,7 @@ bool unheld() {
 // a value float() refuses (TypeError / ValueError / OverflowError) ->
 // (0.0, 0, 0). 0, or -1 (another error: propagated, as the push raised).
 int refresh_max(PyObject* self) {
-    PyObject* pm = bag_get(self, k_named[kMaxCondition]);
+    PyObject* pm = named_obj(self, kMaxCondition);
     if (pm == nullptr) return -1;
     double v = 0.0;
     std::int64_t set = 0, ok = 1;
@@ -381,7 +480,7 @@ int refresh_power(PyObject* self) {
     double v[5] = {};
     std::int64_t ok = 1;
     for (int i = 0; i < 5; ++i) {
-        PyObject* x = bag_get(self, k_named[kPowerFields[i]]);
+        PyObject* x = named_obj(self, kPowerFields[i]);
         if (x == nullptr) return -1;
         const int t = PyObject_IsTrue(x);
         PyObject* f = t < 0 ? nullptr : (t == 0 ? PyFloat_FromDouble(0.0) : PyNumber_Float(x));
@@ -413,9 +512,9 @@ int refresh_power(PyObject* self) {
 int refresh_repair(PyObject* self) {
     double points = 0.0;
     std::int64_t teams = 0, ok = 1;
-    PyObject* p = bag_get(self, k_named[kMaxRepairPoints]);
+    PyObject* p = named_obj(self, kMaxRepairPoints);
     if (p == nullptr) return -1;
-    PyObject* t = bag_get(self, k_named[kNumRepairTeams]);
+    PyObject* t = named_obj(self, kNumRepairTeams);
     if (t == nullptr) {
         Py_DECREF(p);
         return -1;
@@ -548,15 +647,21 @@ PyObject* store(PyObject* self, PyObject* field, Group group, bool by_name,
         return nullptr;
     }
     if (by_name) group = group_of(field);
-    if (group != kNone && nargs == 1) {
-        // A kernel-read value: the record is written too. First, before the
-        // bag: off the main thread nothing is written.
+    const int named = nargs == 1 ? named_of(field) : -1;
+    if (named >= 0) {
+        // A BC bag name: its typed record member (THE MAIN-THREAD RULE
+        // first: off the main thread nothing is written), then a kernel-read
+        // value's record fields.
         const char* name = PyUnicode_AsUTF8(field);
         if (name == nullptr) return nullptr;
         const std::string method = std::string("Set") + name;
         if (main_only(self, method.c_str()) < 0 ||
-            tripwire("a property template's write") < 0)
+            (group != kNone && tripwire("a property template's write") < 0))
             return nullptr;
+        if (named_put(self, named, args[0]) < 0) return nullptr;
+        if (group != kNone && refresh(self, group) < 0) return nullptr;
+        if (track_args(self, field, args, nargs) < 0) return nullptr;
+        Py_RETURN_NONE;
     }
     PyObject* key = bag_key(field, args, nargs - 1);
     if (key == nullptr) return nullptr;
@@ -568,8 +673,13 @@ PyObject* store(PyObject* self, PyObject* field, Group group, bool by_name,
     Py_RETURN_NONE;
 }
 
-// Get<field>(*args): mapping.get((field, key(args)), None).
+// Get<field>(*args): a BC bag name's typed member (no argument), else
+// mapping.get((field, key(args)), None).
 PyObject* lookup(PyObject* self, PyObject* field, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs == 0) {
+        const int named = named_of(field);
+        if (named >= 0) return named_obj(self, named);
+    }
     PyObject* key = bag_key(field, args, nargs);
     if (key == nullptr) return nullptr;
     PyObject* v = bag_get(self, key);
@@ -1099,7 +1209,7 @@ PyObject* named_store(PyObject* self, int named, PyObject* const* args, Py_ssize
 }
 
 PyObject* named_lookup(PyObject* self, int named, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs == 0) return bag_get(self, k_named[named]);
+    if (nargs == 0) return named_obj(self, named);
     return lookup(self, n_named[named], args, nargs);
 }
 
@@ -1571,7 +1681,7 @@ int max_condition_value(PyObject* prop, PyObject** out) {
     if (g_tgmp == nullptr ||
         !PyObject_TypeCheck(prop, reinterpret_cast<PyTypeObject*>(g_tgmp)))
         return 0;
-    *out = bag_get(prop, k_named[kMaxCondition]);
+    *out = named_obj(prop, kMaxCondition);
     return *out == nullptr ? -1 : 1;
 }
 

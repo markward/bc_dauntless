@@ -15,6 +15,7 @@ the tube, and launched nothing — with no ET_TORPEDO_FIRED and no log line.
 
 Stock content never hits this: every SDK projectile is a `.py`.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (SDK shim import order)
@@ -58,7 +59,7 @@ def _armed_tube(script) -> TorpedoTube:
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")

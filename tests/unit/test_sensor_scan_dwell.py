@@ -1,6 +1,7 @@
 """Scans take BC's dwell: IdentifyObject is deferred, Scan Area spaces its
 identifications one dwell apart (RE'd: ScanAllObjects spaces actions by
 GetIdentificationTime). ForceObjectIdentified stays immediate."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -22,8 +23,8 @@ def _world():
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")

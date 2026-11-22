@@ -13,6 +13,7 @@ The scene here is placed directly: the player 450,000 GU from its set's
 origin, the camera 30 GU behind it, every effect within a few hundred GU. In
 render space all of it must sit within a few thousand GU of zero.
 """
+from tests.helpers import sub_members as _sm
 import ast
 import inspect
 import textwrap
@@ -172,7 +173,7 @@ def _arm(gunner, target):
         bank._firing = True
         sys_ = sys_cls(name + "s")
         sys_.SetProperty(WeaponSystemProperty(name + "s"))
-        sys_._parent_ship = gunner
+        _sm.put(sys_, _parent_ship=gunner)
         setattr(gunner, attr, sys_)
         sys_.AddChildSubsystem(bank)
 

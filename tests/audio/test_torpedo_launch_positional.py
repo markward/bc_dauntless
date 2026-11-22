@@ -22,6 +22,7 @@ launch position, and a later attached_sources.pump() follows the torpedo as
 it moves -- proving AttachToNode (not a one-shot position snapshot) is what's
 wired up.
 """
+from tests.helpers import sub_members as _sm
 import os
 import struct
 
@@ -71,7 +72,7 @@ def _tube_on_ship_away_from_origin():
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._torpedo_system = parent
     tube = TorpedoTube("Forward Torpedo 1")
     tube._max_ready = 1

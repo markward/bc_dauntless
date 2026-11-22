@@ -27,6 +27,7 @@ Python at the end (audit_mirror). Scenarios whose arms legitimately differ
 since Stage 3b (a refusal's outcome: the torpedo flies on, or a repeat is
 stepped once) run native only (_native_only).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
@@ -1212,11 +1213,11 @@ def test_unattributed_steer_is_native(monkeypatch):
             # order (the child) is the attribution.
             tops = [s for s in v.GetSubsystems()
                     if s is not None and s is not v.GetHull()]
-            parent = next(s for s in tops if getattr(s, "_children", None))
-            child = parent._children[-1]
+            parent = next(s for s in tops if _sm.get(s, '_children', None))
+            child = _sm.get(parent, '_children')[-1]
             later = tops[tops.index(parent) + 1]
             at = later.GetPosition()
-            child._position = TGPoint3(at.x, at.y, at.z)
+            _sm.put(child, _position=TGPoint3(at.x, at.y, at.z))
             seen["shared"] = (child, later)
             w.fire(g, (0.25, 4.0, -0.25), (1.0, 59.5, 2.0), target=v,
                    offset=later.GetPosition())
@@ -1275,8 +1276,8 @@ def test_an_unknown_mount_is_refused_steer_point(monkeypatch):
         if t == 0:
             first = next(s for s in v.GetSubsystems()
                          if s is not None and s is not v.GetHull())
-            first._children = [_Unnamed((31.5, 32.5, 33.5))] + list(
-                first._children)
+            _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
+                _sm.get(first, '_children')))
             nc.push_mount_order(v)
             w.fire(g, (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0), target=v,
                    offset=v.GetShields().GetPosition())

@@ -5,6 +5,7 @@ queued and delivered after the stage's walks (Stage 3a, spec §2). The
 goldens pin it bit for bit; these pin the pieces of the contract one at a
 time.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -70,7 +71,7 @@ def _state(ships):
         for c in ship._powered_consumers:
             rows.append([type(c).__name__]
                         + [_hex(getattr(c, n)) for n in _CONSUMER]
-                        + [_hex(getattr(c, "_backup_reserve", None))])
+                        + [_hex(_sm.get(c, '_backup_reserve', None))])
     return rows
 
 
@@ -91,7 +92,7 @@ def test_sdk_set_main_battery_power_reaches_the_native_step():
         # The SDK's own call (DockWithStarbase.py: pPower.Set...).
         plant.SetMainBatteryPower(123.0)
         _tick(1)
-        after_one = plant._main_battery_power
+        after_one = _sm.get(plant, '_main_battery_power')
         row = nc._h.combat_dump(handle_of(plant))
         _tick(79)           # past the next interval
         counts = native_subsystems.counts()
@@ -115,7 +116,7 @@ def test_template_set_power_output_pushes_to_every_ship_using_it():
         for plant in (a, b):
             plant.SetMainBatteryPower(0.0)
             plant.SetBackupBatteryPower(0.0)
-            plant._interval_elapsed = 0.0
+            _sm.put(plant, _interval_elapsed=0.0)
         native_subsystems.reset_counts()
         prop.SetPowerOutput(7.0)        # the template, once
         _tick(61)                       # one interval (61 x 1/60 >= 1.0)
@@ -126,7 +127,7 @@ def test_template_set_power_output_pushes_to_every_ship_using_it():
             if elapsed >= 1.0:
                 break
         dispensed = [p.GetPowerDispensed() for p in (a, b)]
-        batteries = [p._main_battery_power + p._backup_battery_power
+        batteries = [_sm.get(p, '_main_battery_power') + _sm.get(p, '_backup_battery_power')
                      for p in (a, b)]
     assert row["PowerOutput"] == 7.0 and row["power_props_ok"] == 1
     # Each plant recharged 7/s x its condition x the interval (full health
@@ -161,7 +162,7 @@ def test_a_battery_crossing_is_delivered_after_the_walk():
                 fired.append(e.GetFloat())
                 # A handler's write to the NEXT ship's plant.
                 nxt.SetMainBatteryPower(1000.0)
-                seen.append(nxt._main_battery_power)
+                seen.append(_sm.get(nxt, '_main_battery_power'))
             return _orig(e)
         mp.setattr(mgr, "AddEvent", add_event)
         native_subsystems.reset_counts()
@@ -195,7 +196,7 @@ def test_a_breach_runs_trigger_breach_once():
         plant.SetCondition(0.0)
         _tick(5)
     assert noted == [(ships[2].GetName(), plant.GetName())]
-    assert plant._breach_fired is True
+    assert _sm.get(plant, '_breach_fired') is True
     _no_skips()
 
 
@@ -232,14 +233,14 @@ def test_an_instance_power_mode_reaches_the_native_step():
     row = nc._h.combat_dump(handle_of(sensors))
     assert row["POWER_MODE"] == PSM_BACKUP_ONLY
     tick_subsystems([ship], game_loop.TICK_DELTA, ticks=60)   # budgets seeded
-    main0, main_conduit0 = (plant._main_battery_power,
-                            plant._main_conduit_current)
-    backup0 = plant._backup_battery_power
+    main0, main_conduit0 = (_sm.get(plant, '_main_battery_power'),
+                            _sm.get(plant, '_main_conduit_current'))
+    backup0 = _sm.get(plant, '_backup_battery_power')
     for _ in range(70):
         tick_subsystems([ship], game_loop.TICK_DELTA)
-        assert plant._main_battery_power == main0
-        assert plant._main_conduit_current == main_conduit0
-    assert plant._backup_battery_power < backup0     # it drew from backup
+        assert _sm.get(plant, '_main_battery_power') == main0
+        assert _sm.get(plant, '_main_conduit_current') == main_conduit0
+    assert _sm.get(plant, '_backup_battery_power') < backup0     # it drew from backup
     assert sensors.GetPowerPercentage() > 0.0
     _no_skips()
 

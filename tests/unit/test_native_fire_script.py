@@ -232,6 +232,11 @@ class _Recorder:
         # C method getter, Stage 4b: GetConditionPercentage, IsDisabled, ...):
         # seen, never compared (a native caller makes no such event).
         self.c_calls = set()
+        # Every recorded name, Python call or C call, in call order (seen,
+        # never compared: a fact that reads a C method's place in the SDK's
+        # sequence -- GetDisabledPercentage is C since C runtime phase 2
+        # Task 9 -- reads it here).
+        self.order = []
 
     def __call__(self, frame, event, arg):
         if event == "c_call":
@@ -239,12 +244,14 @@ class _Recorder:
             name = _C_NAMES.get(name, name)
             if name in _RECORDED:
                 self.c_calls.add(name)
+                self.order.append(name)
             return
         if event != "call":
             return
         code = frame.f_code
         if code.co_name not in _RECORDED:
             return
+        self.order.append(code.co_name)
         loc = frame.f_locals
         names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
         receiver = loc.get("self", "<fn>") if names and names[0] == "self" \
@@ -669,8 +676,8 @@ def _effects(scene, log, counts_before):
 def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
     """One Update of each build under the same world change (made here
     unless `perturb` is False: the caller made it); returns the two
-    (outcome, calls, state, rng, digest, c_calls) records (c_calls: seen
-    only, never compared)."""
+    (outcome, calls, state, rng, digest, c_calls, order) records (c_calls
+    and order: seen only, never compared)."""
     out = []
     rng0 = _rng_state()
     for scene, native in ((sdk, False), (nat, True)):
@@ -692,7 +699,7 @@ def _step_both(sdk, nat, step_rng_seed, monkeypatch, perturb=True):
         out.append((result, rec.calls, _state(scene.inst),
                     _rng_state(), (scene.digest(),
                                    _effects(scene, log, counts)),
-                    rec.c_calls))
+                    rec.c_calls, rec.order))
     monkeypatch.setattr(ai_native, "_force_python", False)
     return out
 
@@ -955,9 +962,10 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
             facts.add("weapons emptied")
         # WeaponTooDangerous' verdict: configuring goes on (the tractor
         # cast is next) only when it was not too dangerous.
-        for i, n in enumerate(names):
+        order = a[6]
+        for i, n in enumerate(order):
             if n == "GetDisabledPercentage":
-                nxt = names[i + 1] if i + 1 < len(names) else None
+                nxt = order[i + 1] if i + 1 < len(order) else None
                 too_dangerous[nxt == "TractorBeamSystem_Cast"] += 1
     stats = ai_native.stats()["fire"]
     # Every native-side step ran the native Update; the SDK side never did.

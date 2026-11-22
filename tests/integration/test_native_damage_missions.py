@@ -21,9 +21,10 @@ the native hit and condition chain. The reference (native App layer Stage
 3b, Task 5: no longer ``DAUNTLESS_NATIVE_COMBAT=0``) runs the kernels' frozen
 oracles (tests/helpers/oracle_k*.py) in place of K0, K2, K3 and K4, and the
 engine's live Python damage path in place of the native chain: its entries
-(``native_combat.apply_hit``, ``set_condition``, ``damage_system``) refuse
-every call, so the body a refused call takes answers it (spec
-2026-11-13-native-app-stage3b-weapons-design.md §4.5).
+(``native_combat.apply_hit``, ``damage_system``) refuse every call, so the
+body a refused call takes answers it (spec
+2026-11-13-native-app-stage3b-weapons-design.md §4.5); a condition write has
+no Python body since C runtime phase 2 Task 9 and is native in both arms.
 """
 import sys
 
@@ -64,7 +65,9 @@ def arm(request, monkeypatch):
     counts = nc.damage_counts()
     done = native_damage_done(counts)
     if native:
-        assert done > 0, counts
+        # A condition write is the native chain's in both arms (C runtime
+        # phase 2 Task 9): a beat of scripted condition writes alone counts.
+        assert done + counts["conditions"] > 0, counts
     else:
         assert done == 0, counts
     nc.reset()

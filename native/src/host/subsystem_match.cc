@@ -1,5 +1,6 @@
 // native/src/host/subsystem_match.cc -- see subsystem_match.h.
 #include "subsystem_match.h"
+#include "subsystems_native.h"
 
 #include <cstddef>
 #include <vector>
@@ -185,8 +186,10 @@ PyObject* class_for(PyObject* ct) {
 // ── GetCombinedConditionPercentage ──────────────────────────────────────────
 
 PyObject* get_combined_condition_percentage(PyObject* self, PyObject*) {
-    if (!init_names()) return nullptr;
-    return PyObject_CallMethodNoArgs(self, g_condition_percentage);
+    // GetConditionPercentage's C function (C runtime phase 2 Task 9: native
+    // code never calls a patch or a subclass override; the descriptor's
+    // receiver is always a ShipSubsystem).
+    return subsystems::get_condition_percentage(self, nullptr);
 }
 
 // ── The match ───────────────────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 """Identity-hiding media (spec: 'Unknown by medium')."""
+from tests.helpers import sub_members as _sm
 from engine.appc import sensor_media, sensor_dials
 from engine.appc import sensor_detection as sd
 import engine.rocks.far_tier as far_tier
@@ -79,8 +80,8 @@ def test_perception_hides_subsystems_for_known_contact_in_a_field(monkeypatch):
     player.SetName("player")
     player.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(player, "player")
@@ -122,8 +123,8 @@ def test_perceived_by_samples_concealment_once_per_contact(monkeypatch):
     player.SetName("player")
     player.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(player, "player")

@@ -21,6 +21,7 @@ checked bit-exact against the formula worked out here from the oracle's
 contact inputs. Unit tests have no renderer: the shield pass is absent, so
 the drain pushes nothing and only the capture shows it (Review Focus 5).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -300,7 +301,7 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     def setup(w, mp):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
         bank = g.GetPhaserSystem().GetWeapon(0)
-        bank._length = 0.0
+        _sm.put(bank, _length=0.0)
         mount = bank.GetWorldLocation()
         v.SetTranslateXYZ(mount.x, mount.y, mount.z)
         v._shield_subsystem = Shields()
@@ -397,7 +398,7 @@ def test_patched_radius_factor_is_not_seen(monkeypatch, instance):
     radii = [item[7] for item in nat.captured]
     want = []
     for bank in nat.w.lit:
-        drf = bank._damage_radius_factor
+        drf = _sm.get(bank, '_damage_radius_factor')
         want.append(drf if drf > 0.0
                     else combat.PHASER_DEFAULT_DAMAGE_RADIUS)
     assert radii and [r.hex() for r in radii] == [

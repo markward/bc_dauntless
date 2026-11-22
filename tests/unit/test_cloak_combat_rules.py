@@ -10,6 +10,7 @@ checks them), so Dauntless authors them here:
   * the hull stays physically present — a collision still fires
     ET_CLOAKED_COLLISION.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.ships import ShipClass, ShipClass_Create
@@ -31,11 +32,11 @@ def _bank(name):
     b._max_charge = 5.0
     b._charge_level = 5.0
     b._min_firing_charge = 3.0
-    b._max_damage = 1.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_damage=1.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -45,9 +46,9 @@ def _cloak_ship():
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     obj_members.set_containing_set(ship, _SHARED_SET)
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     for i in range(4):
         sys_.AddChildSubsystem(_bank(f"Bank{i}"))
@@ -191,9 +192,9 @@ def _sensor_ship():
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
-    sensors._disabled_percentage = 0.5
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _disabled_percentage=0.5)
     sensors.SetBaseSensorRange(5000.0)
     ship.SetSensorSubsystem(sensors)
     return ship

@@ -20,6 +20,7 @@ set(HOST_BINDINGS_SOURCES
     native_base.cc
     properties_native.cc
     objects_native.cc
+    subsystems_native.cc
     set_members.cc
     owned_descr.cc
     tick_queues.cc
@@ -99,6 +100,10 @@ set(HOST_BINDINGS_SOURCES
 #   objects_native.cc    the ObjectClass family (C runtime phase 2 Task 8):
 #                        AlignToVectors, RandomOrientation, LineCollides and
 #                        GetRandomPointOnModel, the deleted Python's maths
+#   subsystems_native.cc the subsystem family (C runtime phase 2 Task 9):
+#                        the condition percentages, the power rescale, the
+#                        shield ramp and the conduit capacities, the deleted
+#                        Python's arithmetic
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -201,6 +206,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     subsystem_match.cc
     properties_native.cc
     objects_native.cc
+    subsystems_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

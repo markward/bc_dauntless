@@ -18,6 +18,7 @@
 #include "dauntless/combat/profile_eval.h"
 #include "dauntless/combat/property_members.h"
 #include "dauntless/combat/sensor_state.h"
+#include "dauntless/combat/subsystem_members.h"
 #include "dauntless/combat/torpedo_table.h"
 #include "dauntless/transform_store.h"
 
@@ -882,6 +883,12 @@ struct ObjectRow {
     ObjectMembers members;
 };
 
+// THE NATIVE SUBSYSTEM RECORD (C runtime phase 2 Task 9; subsystem_members.h,
+// native/src/host/subsystems_native.h). A ShipSubsystem's state is this row:
+// its own C methods (the method table's subsystem family) write the fields
+// below at the call (no push), so a write is what the kernels see at once.
+// The fields are the values a kernel reads, each named after its Field;
+// `members` holds the per-kind values no kernel reads.
 struct SubsystemRow {
     double _condition = 0.0, _max_condition = 0.0, _disabled_percentage = 0.0;
     int64_t _destroyed = 0, _radiation_out = 0;
@@ -1008,6 +1015,9 @@ struct SubsystemRow {
     int64_t is_repair_bay = 0;
     int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
     int64_t def_sub_roles = 0;     // Stage 4d Task 3 (Field comment)
+    // The per-kind members no kernel reads (subsystem_members.h). Not
+    // Fields: the subsystem family's C methods read and write them.
+    SubsystemMembers members;
 };
 
 // THE NATIVE PROPERTY OBJECT (C runtime phase 2 Task 7; property_members.h).
@@ -1456,6 +1466,10 @@ public:
     // or nullptr; a write of a field a kernel reads is followed by
     // bump_epoch(), as every generic setter bumps it.
     ObjectRow* object_mut(int64_t h);
+    // A ShipSubsystem's record for its C methods to write
+    // (subsystems_native.cc), or nullptr; a write of a field a kernel reads
+    // is followed by bump_epoch(), as every generic setter bumps it.
+    SubsystemRow* subsystem_mut(int64_t h);
     void bump_epoch() { ++epoch_; }
     const SetRow* set(int64_t h) const;
     const ProfileRowSet* profile(int64_t h) const;

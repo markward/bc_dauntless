@@ -21,6 +21,7 @@ last PUSHED them, and the viewed set read in place. These pin:
 A TEST of our design throughout; the Python bodies are the reference.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import importlib
 import math
@@ -265,7 +266,7 @@ def _scene(name, sets, mp):
         return [v, w.galaxy], True
     if name == "cloaked_target":
         cloak = CloakingSubsystem("Cloak")
-        cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+        _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
         v._cloaking_subsystem = cloak
         _push_tiles([])
         return [v, w.galaxy], True

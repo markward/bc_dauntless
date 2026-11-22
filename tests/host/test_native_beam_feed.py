@@ -5,6 +5,7 @@ pushed, so it is compared bit for bit against the render goldens recorded
 from the Python builders before they were deleted (tests/helpers/
 render_golden.py). There is no Python copy of the feed any more.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.native_render_feeds import (
@@ -147,7 +148,7 @@ def _foe_shield_states(scene):
 
 def _firing(system):
     """The banks of `system` that are firing, in bank order."""
-    return [b for b in system._children if getattr(b, "_firing", None)]
+    return [b for b in _sm.get(system, '_children') if getattr(b, "_firing", None)]
 
 
 def _phaser_targets_by_shield(bs):

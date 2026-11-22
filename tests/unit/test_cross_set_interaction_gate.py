@@ -19,6 +19,7 @@ scenario is paired with its same-set control so a test cannot pass by
 excluding everything. (The retired predicate's own identity/no-set-frame
 coverage now lives in tests/unit/test_system_frames.py.)
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -206,7 +207,7 @@ def _homing_torpedo(target_set):
     t = _torpedo_from(src, 10.0, 0.0, 0.0)
     t._target_ship = target
     t._guidance_lifetime = 10.0
-    t._max_angular_accel = 1.0
+    _sm.put(t, _max_angular_accel=1.0)
     update_all(0.1, [src, target])
     return t
 
@@ -514,7 +515,7 @@ def test_torpedo_homes_on_a_target_in_another_region_of_its_system():
     t = _torpedo_from(src, 0.0, 10.0, 0.0)          # heading +y
     t._target_ship = target
     t._guidance_lifetime = 10.0
-    t._max_angular_accel = 1.0
+    _sm.put(t, _max_angular_accel=1.0)
     oracle_k3._guide(t, 0.1)
     assert t._velocity.x > 0.5
 

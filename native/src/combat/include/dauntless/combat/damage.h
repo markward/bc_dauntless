@@ -199,8 +199,9 @@ void set_condition(Mirror& m, int64_t subsystem, double value,
 
 // ShipSubsystem.SetMaxCondition(value) past its float(): the condition
 // seeded to `value` when it equals the max, the max written, then
-// _condition_changed (COND_WATCH, SUBSYS_EVENT), in the Python's order
-// (Stage 3d spec §3.4).
+// condition_changed (COND_WATCH, SUBSYS_EVENT), in the order the deleted
+// Python body had (Stage 3d spec §3.4; it is the only body since C runtime
+// phase 2 Task 9).
 void set_max_condition(Mirror& m, int64_t subsystem, double value,
                        DamageOut& out);
 

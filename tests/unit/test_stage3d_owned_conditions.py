@@ -1,6 +1,7 @@
 """Native App layer Stage 3d Task 1 (our design): the condition scalars
 Python alone writes are OWNED by the C++ mirror row, through 3c's validating
 OwnedScalar, plus the int kind OwnedScalar gained for it."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -21,13 +22,11 @@ from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 # (class, attribute, kind, a representable value)
+# (The subsystem's condition family -- `_max_condition`, `_condition`,
+# `_disabled_percentage`, `_repair_complexity`, `_destroyed`, `_invincible`,
+# `_critical`, `_threshold_state` -- is its native record's since C runtime
+# phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py.)
 FIELDS = [
-    (ShipSubsystem, "_max_condition", float, 750.0),
-    (ShipSubsystem, "_disabled_percentage", float, 0.25),
-    (ShipSubsystem, "_repair_complexity", float, 3.0),
-    (ShipSubsystem, "_destroyed", bool, True),
-    (ShipSubsystem, "_invincible", bool, True),
-    (ShipSubsystem, "_critical", bool, True),
     (ShipSubsystem, "_in_repair_queue", bool, True),
     (ShipSubsystem, "_radiation_out", bool, True),
     (ShipClass, "_hurtable", bool, False),
@@ -68,24 +67,6 @@ def test_owned_int_accepts_bool_and_integral_float():
         with pytest.raises(TypeError, match="x"):
             c.x = bad
         assert c.x == 2
-
-
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"),
-                                 2 ** 63, -2 ** 63 - 1, 2.0 ** 63],
-                         ids=["nan", "inf", "-inf", "int64+1", "int64-1",
-                              "float2^63"])
-def test_owned_int_rejects_what_the_int64_row_cannot_hold(bad):
-    """The int kind raises TypeError (OverflowError and ValueError are
-    re-raised as it) and keeps the value, with and without a row."""
-    sub = ShipSubsystem("IntBad")
-    for registered in (True, False):
-        if not registered:
-            forget_row(sub)
-            assert handle_of(sub) is None
-        sub._threshold_state = 2
-        with pytest.raises(TypeError, match="_threshold_state"):
-            sub._threshold_state = bad
-        assert sub._threshold_state == 2
 
 
 @pytest.mark.parametrize("value,out", [(True, True), (1, False),
@@ -145,23 +126,17 @@ def test_get_critical_reads_an_int_as_before_3d(configured):
 
 def test_preconfigure_value_moves_into_row():
     """A subsystem built before the first configure() has no row (Stage
-    7a D1): its owned values sit in its dict until configure() gives it the
-    row and moves them in."""
+    7a D1): its values sit in its parked record (C runtime phase 2 Task 9)
+    until configure() gives it the row and moves them in."""
     nc._unconfigure()
     sub = ShipSubsystem("Early")
-    sub._max_condition = 750.0
-    sub._condition = 75.0                           # Task 2
-    sub._threshold_state = 1
-    assert sub.__dict__["_max_condition"] == 750.0  # owned-guard: no row
-    assert sub.__dict__["_condition"] == 75.0       # owned-guard: no row
-    assert sub.__dict__["_threshold_state"] == 1    # owned-guard: no row
+    _sm.put(sub, _max_condition=750.0, _condition=75.0, _threshold_state=1)
+    for name in ("_max_condition", "_condition", "_threshold_state"):
+        assert name not in sub.__dict__     # owned-guard: the record's
     nc.configure({})
-    assert "_max_condition" not in sub.__dict__     # owned-guard: dynamic
-    assert "_condition" not in sub.__dict__         # owned-guard: dynamic
-    assert "_threshold_state" not in sub.__dict__   # owned-guard: dynamic
-    assert _row_value(sub, ShipSubsystem, "_max_condition", float) == 750.0
-    assert _chain_row(sub, "_condition", "PUSH_FLOAT") == 75.0
-    assert _chain_row(sub, "_threshold_state", "PUSH_INT") == 1
+    row = _h.combat_dump(handle_of(sub))
+    assert (row["_max_condition"], row["_condition"],
+            row["_threshold_state"]) == (750.0, 75.0, 1)
 
 
 def test_hand_back_at_drop():
@@ -177,48 +152,6 @@ def test_hand_back_at_drop():
         for c, name, _k, value in FIELDS:
             if c is cls:
                 assert obj.__dict__[name] == value
-
-
-# ── Task 2: the two fields the damage chain writes ──────────────────────────
-
-# (attribute, kind, a representable value, its row encoding's push code)
-CHAIN_FIELDS = [
-    ("_condition", float, 42.5, "PUSH_FLOAT"),
-    ("_threshold_state", int, 2, "PUSH_INT"),
-]
-
-
-def _chain_row(sub, name, code):
-    field = ShipSubsystem.__dict__[name]
-    return _h.combat_get_scalar(handle_of(sub),
-                                nc._fid(field._key), nc._push_code(code))
-
-
-@pytest.mark.parametrize("name,kind,value,code", CHAIN_FIELDS,
-                         ids=[f[0] for f in CHAIN_FIELDS])
-def test_condition_and_threshold_are_owned(name, kind, value, code):
-    assert isinstance(ShipSubsystem.__dict__[name], nc.OwnedScalar)
-    assert ShipSubsystem.__dict__[name]._type is kind
-    sub = ShipSubsystem("Own")
-    assert handle_of(sub) is not None
-    setattr(sub, name, value)
-    assert name not in sub.__dict__     # owned-guard: dynamic name
-    assert _chain_row(sub, name, code) == value
-    assert getattr(sub, name) == value
-    assert type(getattr(sub, name)) is kind
-
-
-@pytest.mark.parametrize("name,kind,value,code", CHAIN_FIELDS,
-                         ids=[f[0] for f in CHAIN_FIELDS])
-def test_bad_chain_write_raises_and_keeps_row(name, kind, value, code):
-    sub = ShipSubsystem("Bad")
-    setattr(sub, name, value)
-    slot = handle_of(sub)
-    for bad in ("not a number", 2.5 if kind is int else object()):
-        with pytest.raises(TypeError):
-            setattr(sub, name, bad)
-    assert handle_of(sub) == slot
-    assert getattr(sub, name) == value
 
 
 def test_native_damage_writes_no_condition_into_dict():
@@ -239,7 +172,7 @@ def test_native_damage_writes_no_condition_into_dict():
         assert "_condition" not in sensor.__dict__   # owned-guard: no copy
         assert "_threshold_state" not in sensor.__dict__  # owned-guard: same
         assert sensor.GetCondition() == 10.0
-        assert sensor._threshold_state == 1               # disabled
+        assert _sm.get(sensor, '_threshold_state') == 1               # disabled
         taken = [(eq.KIND_NAMES[k], ops[:2])
                  for k, _native, ops in _h.combat_effect_take()]
         assert ("SUBSYS_EVENT", (sensor, eq.SUBSYS_DISABLED)) in taken
@@ -300,12 +233,8 @@ def test_condition_watcher_reads_row_after_native_damage(monkeypatch):
         assert "_value" not in w.__dict__
         assert nc.set_condition(sensor, 5.0) is True
         assert "_value" not in w.__dict__       # nothing copied back
-        _twin_ship, twin = _sensor_on_ship("TwinWatch")
-        tw = twin.GetConditionWatcher()
-        with monkeypatch.context() as mp:
-            mp.setattr(nc, "set_condition", lambda *a, **k: False)
-            twin.SetCondition(5.0)              # the Python body
-        assert w._value.hex() == tw._value.hex()
+        # (The Python body this was compared with is deleted, C runtime
+        # phase 2 Task 9: the native chain is the one condition write.)
         assert w._value == 5.0 / 200.0
     finally:
         eq.reset()

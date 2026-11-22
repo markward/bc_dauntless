@@ -31,6 +31,7 @@ and how many were skipped as gone. All of it is defined in ONE function,
 (the presentation observer), producing the same rows.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import math
 
@@ -136,7 +137,7 @@ class World:
         if case.get("max_damage"):
             g = self.ships["Galaxy"].GetPhaserSystem()
             for i in range(g.GetNumWeapons()):
-                g.GetWeapon(i)._max_damage = float(case["max_damage"])
+                _sm.put(g.GetWeapon(i), _max_damage=float(case["max_damage"]))
         target = self.ships[case.get("target", "Vorcha")]
         self.target = target
         self.lit = _banks_in_arc(self.ships["Galaxy"], target)

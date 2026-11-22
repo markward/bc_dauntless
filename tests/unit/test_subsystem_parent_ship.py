@@ -27,6 +27,7 @@ Recorded in the stbc-oracle ledger before this session as a known gap:
 ShipClass_Cast(pEvent.GetSource()) is None — our charge-toggled event has the
 wrong source."
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.ships import ShipClass
@@ -101,6 +102,6 @@ def test_the_climb_terminates_on_a_cycle():
     """
     a = PhaserBank("A")
     b = PhaserBank("B")
-    a._parent_subsystem = b
-    b._parent_subsystem = a
+    _sm.put(a, _parent_subsystem=b)
+    _sm.put(b, _parent_subsystem=a)
     assert a.GetParentShip() is None

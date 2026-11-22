@@ -1,4 +1,5 @@
 """RepairSubsystem queue/tick + ShipSubsystem repair surface."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc import effect_queue
 from engine.appc.subsystems import ShipSubsystem
@@ -308,7 +309,7 @@ def test_destroyed_while_queued_skipped_notified_once(monkeypatch):
     other  = _sub(name="other",  condition=500.0, complexity=1.0)
     bay.AddToRepairList(doomed)
     bay.AddToRepairList(other)
-    doomed._condition = 0.0                     # destroyed in place, bypass hooks
+    _sm.put(doomed, _condition=0.0)                     # destroyed in place, bypass hooks
     tick_subsystem(bay, 1.0)
     tick_subsystem(bay, 1.0)
     cannot = [e for e in fired
@@ -330,7 +331,7 @@ def test_destroyed_head_holds_no_team():
     other = _sub(name="other", condition=500.0, complexity=1.0)
     bay.AddToRepairList(doomed)
     bay.AddToRepairList(other)
-    doomed._condition = 0.0                     # destroyed in place, bypass hooks
+    _sm.put(doomed, _condition=0.0)                     # destroyed in place, bypass hooks
     assert bay.IsBeingRepaired(doomed) == 0
     assert bay.IsBeingRepaired(other) == 1
     tick_subsystem(bay, 1.0)
@@ -346,7 +347,7 @@ def test_toggle_counts_teams_past_destroyed_items():
     waiting = _sub(name="waiting", condition=100.0)
     for s in (doomed, working, waiting):
         bay.AddToRepairList(s)
-    doomed._condition = 0.0
+    _sm.put(doomed, _condition=0.0)
     bay.HandleIncreasePriority(working)
     assert bay._queue[-1] is working
     assert bay.IsBeingRepaired(waiting) == 1

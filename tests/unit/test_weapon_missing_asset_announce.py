@@ -12,6 +12,7 @@ Each case now prints ONE `[weapons]` line naming the missing thing, the first
 time it bites. Behaviour is otherwise unchanged: the cannon still does not
 fire, the torpedo still launches the stock photon, the phaser still fires.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (installs the SDK import finder via conftest)
@@ -39,9 +40,19 @@ def _fresh():
     projectiles._active.clear()
 
 
+#: What this file's weapons are named by: a line about anything else is an
+#: earlier test's leftover. (A property template is a native object that
+#: outlives a test's reset, C runtime phase 2 Task 7; a fire's projectile
+#: cache re-read, native_combat.refresh_pulse_params, re-resolves every live
+#: template's slot-0 script, and _fresh clears the once-set, so an earlier
+#: test's missing torpedo script can be announced again here.)
+_OURS = ("_Dauntless", "PulseDisruptor", "Galaxy Phaser", "(null)",
+         "(NULL)", "''")
+
+
 def _weapon_lines(capsys):
     return [l for l in capsys.readouterr().out.splitlines()
-            if l.startswith("[weapons]")]
+            if l.startswith("[weapons]") and any(n in l for n in _OURS)]
 
 
 # ── pulse cannon with no module ─────────────────────────────────────────────
@@ -52,7 +63,7 @@ def _pulse_cannon(module_name):
     parent = PulseWeaponSystem("Pulse")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._pulse_weapon_system = parent
 
     cannon = PulseWeapon("Port Cannon")
@@ -102,7 +113,7 @@ def _armed_tube(script):
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")

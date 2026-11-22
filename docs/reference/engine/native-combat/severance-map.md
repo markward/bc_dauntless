@@ -1,3 +1,5 @@
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 9):** a subsystem's state is its native record (`native/src/host/subsystems_native.{h,cc}`, `SubsystemRow::members`), and its App surface is C (`methods/subsystem.def`). The condition write has ONE body, the native chain (`native/src/combat/src/damage.cc` `set_condition` / `condition_changed`): `ShipSubsystem._set_condition`'s Python body, `_condition_changed` and `native_combat._set_condition_py` / `_damage_system_py` are deleted. Rows below that name them describe the code before that task.
+
 # Severance map: making part severance a sim decision
 
 Worktree read: `.claude/worktrees/native-combat-k3` (branch `ws/combat-launch-cache`, HEAD `5163932f4`). Read only: nothing built, run or edited.

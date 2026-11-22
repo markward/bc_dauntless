@@ -11,6 +11,7 @@ more.
 
 Packing and each feed's field order: tests/helpers/native_render_feeds.py.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.native_render_feeds import (
@@ -764,7 +765,7 @@ def edge_scene_audit(monkeypatch, host):
 
 
 def _lit_at(system, target):
-    return [b for b in system._children
+    return [b for b in _sm.get(system, '_children')
             if getattr(b, "_firing", None) and b._target is target]
 
 

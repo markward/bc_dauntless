@@ -3,6 +3,7 @@ damage (BC m_splashDamage) to a neighbour, and the warp-core breach that a
 hull-death cascade arms is VFX-only. Exercises objects.py routing +
 subsystem_cascade + ship_death + splash_damage + warp_core_breach together,
 with combat.apply_hit captured."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.objects import DamageableObject
@@ -22,15 +23,15 @@ class _Sub:
         self._max = max_condition if max_condition is not None else cond
         self._crit = critical
         self._pos = pos or TGPoint3(0.0, 0.0, 0.0)
-        self._destroyed = False
+        _sm.put(self, _destroyed=False)
 
     def GetCondition(self):    return self._c
     def SetCondition(self, v): self._c = v
     def GetMaxCondition(self): return self._max
     def IsCritical(self):      return 1 if self._crit else 0
     def GetPosition(self):     return self._pos
-    def SetDestroyed(self, v): self._destroyed = bool(v)
-    def IsDestroyed(self):     return self._destroyed
+    def SetDestroyed(self, v): _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):     return _sm.get(self, '_destroyed')
 
 
 class _Ship(DamageableObject):
@@ -38,7 +39,7 @@ class _Ship(DamageableObject):
         super().__init__()
         self._name = name
         self._loc = loc
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._hull = hull
         self._power = power
         self._others = list(others)
@@ -46,7 +47,7 @@ class _Ship(DamageableObject):
     def GetName(self):           return self._name
     def GetWorldLocation(self):  return self._loc
     def GetWorldRotation(self):  return TGMatrix3()
-    def GetRadius(self):         return self._radius
+    def GetRadius(self):         return _sm.get(self, '_radius')
     def GetHull(self):           return self._hull
     def GetPowerSubsystem(self): return self._power
     def GetSubsystems(self):     return [self._hull, self._power, *self._others]

@@ -17,6 +17,7 @@ name and so sees such a patch. StartFiring's own surface (IsOn, _add_target,
 SetForceUpdate) is the engine's state since Stage 4b (spec 2026-11-15
 §2.5): a patch of one of those App methods is never called. A class or
 instance patch of StartFiring itself is seen by every attribute caller."""
+from tests.helpers import sub_members as _sm
 import ast
 import pathlib
 import sys
@@ -254,7 +255,7 @@ def test_unusual_attribute_reads_match(cls, fallback):
     K1 session reads its target list in Python (session_target_list)."""
     def swap(w, mp):
         ph = w.galaxy.GetPhaserSystem()
-        on = ph._is_on      # owned by the row (Stage 7b): the descriptor
+        on = _sm.get(ph, '_is_on')      # owned by the row (Stage 7b): the descriptor
         ph.__class__ = cls
         if cls is _OnProperty:
             ph.__dict__["_is_on_raw"] = on
@@ -373,7 +374,7 @@ def _patch(patch, seen):
             mp.setattr(ws.WeaponSystem, "IsDisabled",
                        lambda s: rec("IsDisabled") or 1)
         elif patch == "child_is_disabled_instance":
-            for c in ph._children:
+            for c in _sm.get(ph, '_children'):
                 _instance_patch(w, c, "IsDisabled", lambda: rec("child") or 1)
         elif patch == "get_parent_ship_class":
             real = ws.ShipSubsystem.GetParentShip
@@ -417,9 +418,12 @@ def _rowless(what):
 _FALLBACK_OF = {"descriptor_set": "system"}
 
 
+# (child_is_disabled_instance left with C runtime phase 2 Task 9: the
+# WeaponSystem aggregate is C, so a child's instance patch of IsDisabled is
+# reached by no native caller and no frozen body -- programme spec §3.2.)
 @pytest.mark.parametrize("patch", [
     "gate_fn", "is_disabled_class",
-    "child_is_disabled_instance", "get_parent_ship_class", "implements",
+    "get_parent_ship_class", "implements",
     "out_of_action", "can_engage_instance", "range_fn", "descriptor_set",
 ])
 def test_a_patch_is_called(patch):

@@ -1,4 +1,5 @@
 """EngRepairPane snapshot + click routing."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.tg_ui.widgets import ensure_widget_id
 from engine.ui import ui_attention
@@ -60,7 +61,7 @@ def test_destroyed_queue_entries_hidden_from_repair_and_waiting():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(4000.0)                          # queued
     effect_queue.boundary()             # the tick boundary
-    sensors._condition = 0.0                              # dies while queued
+    _sm.put(sensors, _condition=0.0)                              # dies while queued
     snap = repair_pane_snapshot(ship, lambda *_: None)
     labels = [r["label"] for r in snap["repair"] + snap["waiting"]]
     assert sensors.GetName() not in labels
