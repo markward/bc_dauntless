@@ -6642,10 +6642,10 @@ def _push_slot0_row(prop) -> None:
     # The module a kernel SPAWN of this launch carries, set before the
     # state that lets the kernel launch.
     _h.combat_set_launch_module(h, mod)
-    _call(prop, _h.combat_set_i, h, _fid("slot0_launch_state"), state)
-    if _h.handle_of(prop) is not None:
-        _call(prop, _h.combat_set_f, h, _fid("slot0_launch_speed"),
-              float(speed))
+    # The template's own record (C runtime phase 2 Task 7 fix round 2):
+    # written through its property binding, never the mirror's generic
+    # setters -- the mirror's push channel, silent while it is off.
+    _h.property_set_slot0(prop, state, float(speed))
 
 
 def _refresh_stale_launches() -> None:

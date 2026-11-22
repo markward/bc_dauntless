@@ -401,3 +401,15 @@ def test_keep_puts_a_native_member_back_on_undo():
         p.SetPhysicalParent("nacelle")
         assert state_probe.read(p, "_physical_parent") == "nacelle"
     assert p.GetPhysicalParent() == "hull"
+
+
+def test_restore_on_undo_writes_a_native_name_back():
+    """state_probe.restore_on_undo (Task 7 fix round 2): a template's name
+    is a native member; the undo writes it back through SetName."""
+    from engine.appc.properties import HullProperty
+    p = HullProperty("Hull")
+    with pytest.MonkeyPatch.context() as mp:
+        state_probe.restore_on_undo(mp, str(p.GetName()), p.SetName)
+        assert str(p.GetName()) == "Hull"           # arming wrote nothing
+        p.SetName("Renamed")
+    assert str(p.GetName()) == "Hull"

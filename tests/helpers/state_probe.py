@@ -105,13 +105,19 @@ class _Restore:
         self._armed = True
 
 
+def restore_on_undo(mp, old, write):
+    """Call `write(old)` when monkeypatch `mp` is undone (a native member
+    has no instance attribute to patch)."""
+    r = _Restore(old, write)
+    mp.setattr(r, "value", None)
+
+
 def keep(mp, obj, name):
     """Put `obj`'s field `name` back as it is now when monkeypatch `mp` is
     undone (a native member has no instance attribute to patch: its C
     setter writes it back, WRITERS)."""
     write = WRITERS[name]
-    r = _Restore(read(obj, name), lambda v: write(obj, v))
-    mp.setattr(r, "value", None)
+    restore_on_undo(mp, read(obj, name), lambda v: write(obj, v))
 
 
 def _register(names, make=_attr):

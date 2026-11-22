@@ -345,9 +345,18 @@ def _subsystem_property(bop, sub, monkeypatch):
     assert (q.x, q.y, q.z) == (p.x, p.y, p.z)
 
 
+def _keep_name(prop, monkeypatch):
+    """Put the template's name back when the test ends (C runtime phase 2
+    Task 7: the name is a member of its native record, no `_name`
+    attribute to patch): SetName at the undo."""
+    from tests.helpers import state_probe
+    state_probe.restore_on_undo(monkeypatch, str(prop.GetName()),
+                                prop.SetName)
+
+
 def _property_rename(bop, sub, monkeypatch):
     prop = physical_parents.property_of(sub)
-    monkeypatch.setattr(prop, "_name", prop._name)    # restored after
+    _keep_name(prop, monkeypatch)                   # restored after
     prop.SetName(str(prop.GetName()) + " renamed")
 
 
@@ -431,7 +440,7 @@ def test_property_rename_under_preview_reads_stale(scene, monkeypatch):
     nc.resolve_stale_part_slots([bop])
     previewed = _row(sub)["part_slot"]
     assert previewed == names.index(other) == _expected_slot(bop, sub)
-    monkeypatch.setattr(prop, "_name", prop._name)    # restored after
+    _keep_name(prop, monkeypatch)                   # restored after
     prop.SetName(str(prop.GetName()) + " renamed")
     assert _expected_slot(bop, sub) != previewed      # Python's answer moved
     row = _row(sub)

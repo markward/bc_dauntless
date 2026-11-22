@@ -837,6 +837,40 @@ PyObject* property_torpedo_script(PyObject*, PyObject* const* args, Py_ssize_t n
     return ws_get_torpedo_script(args[0], args[1]);
 }
 
+// property_set_slot0(prop, state, speed): the template's slot-0 launch, as
+// native_combat.push_slot0_launch resolved it (Task 7 fix round 2): a
+// member of the template's own record, written here like every other --
+// never through the mirror's generic setters (combat_set_i / _f), which
+// are the mirror's push channel and must stay silent while the mirror is
+// off (test_native_k0_mirror.test_mirror_off_never_pushes). The main-thread
+// rule first (the caller is @_main_or_queue, so off the main thread it never
+// gets here).
+PyObject* property_set_slot0(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "property_set_slot0(prop, state, speed)");
+        return nullptr;
+    }
+    PyObject* prop = args[0];
+    if (g_tgmp == nullptr ||
+        !PyObject_TypeCheck(prop, reinterpret_cast<PyTypeObject*>(g_tgmp))) {
+        PyErr_Format(PyExc_TypeError, "property_set_slot0: a %.200s is no property template",
+                     Py_TYPE(prop)->tp_name);
+        return nullptr;
+    }
+    if (main_only(prop, "(the slot-0 launch)") < 0) return nullptr;
+    const long long state = PyLong_AsLongLong(args[1]);
+    if (state == -1 && PyErr_Occurred()) return nullptr;
+    double speed;
+    if (to_double(args[2], &speed) < 0) return nullptr;
+    if (tripwire("a property template's write") < 0) return nullptr;
+    cb::PropertyRecord* r = record(prop);
+    if (r == nullptr) return nullptr;
+    r->slot0_launch_state = state;
+    r->slot0_launch_speed = speed;
+    mirror().bump_epoch();
+    Py_RETURN_NONE;
+}
+
 // property_color_tracking(on): App._color_consumer_tracker's enable state
 // (its enable / disable call this), so a setter tests a C bool.
 PyObject* property_color_tracking(PyObject*, PyObject* on) {
@@ -862,6 +896,9 @@ PyMethodDef kDefs[] = {
     {"property_torpedo_script", fast<property_torpedo_script>(), METH_FASTCALL,
      "property_torpedo_script(prop, slot) -> str | None: the slot's script, "
      "read from the record."},
+    {"property_set_slot0", fast<property_set_slot0>(), METH_FASTCALL,
+     "property_set_slot0(prop, state, speed): the template's slot-0 launch "
+     "(native_combat.push_slot0_launch's resolve), written into its record."},
     {"property_color_tracking", property_color_tracking, METH_O,
      "property_color_tracking(on): the dev colour tracker's state."},
     {nullptr, nullptr, 0, nullptr},
