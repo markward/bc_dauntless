@@ -25,7 +25,6 @@ from engine.appc.weapon_subsystems import TractorBeam, _HeldFireWeaponSystem
 from engine.core import app_surface, stub_telemetry
 from engine.core.game import Game
 from engine.core.ids import TGObject, _Stub, implements
-from engine.rocks.rock import RockClass
 
 
 @pytest.fixture
@@ -135,7 +134,7 @@ def test_explicit_map_entries():
 
 
 def test_engine_only_classes_inherit_their_base_surface():
-    for cls in (RockClass, _NullSet, _HeldFireWeaponSystem, App.Debris,
+    for cls in (_NullSet, _HeldFireWeaponSystem, App.Debris,
                 App.AsteroidTile, App.Placement):
         assert app_surface.bc_classes_of(cls) == ()
         assert not any(app_surface.is_stub(v) for v in vars(cls).values())

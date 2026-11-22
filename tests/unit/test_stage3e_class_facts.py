@@ -85,8 +85,8 @@ def _stock_objects():
     from engine.rocks.rock import RockClass_Create
     return {
         "ShipClass": (App.ShipClass_Create("Facts Ship"), 1, 1, 0),
-        "RockClass": (RockClass_Create(2.0, seed="facts", name="Facts Rock"),
-                      1, 1, 1),
+        "rock": (RockClass_Create(2.0, seed="facts", name="Facts Rock"),
+                 1, 1, 1),
         "DamageableObject": (DamageableObject(), 0, 1, 0),
         "Planet": (Planet_Create(100.0, ""), 0, 0, 0),
         "Sun": (Sun_Create(500.0, 50.0, 10.0), 0, 0, 0),
@@ -98,7 +98,8 @@ def _stock_objects():
 
 def test_object_rows_carry_the_isinstance_facts():
     for name, (obj, ship, damageable, rock) in _stock_objects().items():
-        assert type(obj).__name__ == name
+        assert type(obj).__name__ == ("ShipClass" if name == "rock"
+                                      else name)
         row = _dump(obj)
         assert row["is_ship_class"] == ship, name
         assert row["is_damageable"] == damageable, name

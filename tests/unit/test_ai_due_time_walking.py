@@ -220,7 +220,7 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     from engine.appc import ai_teardown, native_combat, ship_death
     from engine.appc.ai import PlainAI
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import become_rock
     ship = ShipClass()
     assert _has_ai(ship) == 0
     ship.SetAI(PlainAI())
@@ -239,8 +239,7 @@ def test_the_has_ai_row_flag_follows_every_ai_writer():
     assert _has_ai(ship) == 1
     rock = ShipClass()
     rock.SetAI(PlainAI())
-    rock.__class__ = RockClass
-    rock._become_rock()
+    become_rock(rock)
     assert _has_ai(rock) == 0
 
 

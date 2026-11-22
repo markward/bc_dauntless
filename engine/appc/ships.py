@@ -451,8 +451,8 @@ _STOCK_DEFENSIVE_SHIP = tuple(
 # Stage 4d Task 5; our design): the methods its slide's guards and hold
 # stand in for, as ShipClass resolves them at import (IsDead, IsDying and
 # GetContainingSet are C descriptors, c_getters), and PhysicsObjectClass's
-# SetAngularVelocity (RockClass's own is rock._STOCK_ROCK_SET_ANGULAR_
-# VELOCITY); native_combat._warp_hold_stock.
+# SetAngularVelocity (a rock's too: rock-ness is a flag, C runtime phase 2
+# Task 12); native_combat._warp_hold_stock.
 _STOCK_WARP_HOLD = tuple(
     (name, getattr(ShipClass, name))
     for name in ("IsDead", "IsDying", "GetContainingSet", "SetTranslate",

@@ -258,7 +258,7 @@ def test_property_max_condition_shared_template():
         assert sub.GetMaxCondition() == 300.0
 
 
-def test_rock_reclassify_pushes():
+def test_the_rock_flag_reaches_the_row():
     nc.configure({})
     from engine.rocks.rock import maybe_become_rock, RockClass_Create
     ship = App.ShipClass_Create("Rock 1")

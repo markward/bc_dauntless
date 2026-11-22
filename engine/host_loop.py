@@ -5076,7 +5076,7 @@ def _pump_scenery_contact(player, session) -> None:
 
 def _pump_rock_promotion(player, session) -> None:
     """Rock promotion (rock-promotion spec §2): the nearest big field rocks
-    become real RockClass objects. Sim side -- it adds and removes set
+    become real rocks (the rock flag). Sim side -- it adds and removes set
     objects -- beside the scenery contacts; a raise never breaks the frame."""
     try:
         import App

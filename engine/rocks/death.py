@@ -3,7 +3,7 @@
 At 0 HP: death script, ET_OBJECT_EXPLODING at once, pieces out, no splash,
 no fireball; ET_OBJECT_DESTROYED fires after kRockDeathLife (or the lifetime a
 death script set -- E1M2 sets 0.5 s) and the rock then leaves its set.
-Pieces that are majors are real RockClass objects added to the parent's set
+Pieces that are majors are real rocks (ShipClass, the rock flag) added to the parent's set
 here; the death VFX is queued for the host (render-side), and every smaller
 piece plus seeded gravel becomes the debris of the rock's free minor cloud
 (engine.rocks.minors, minor-rocks spec §4): its halo detaches and drifts on.

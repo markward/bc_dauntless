@@ -1,75 +1,26 @@
-"""RockClass: a BC asteroid as a lean body, not a ship.
+"""Rocks: a BC asteroid as a lean body, not a ship.
 
 Spec: docs/superpowers/specs/2026-09-30-rock-class-design.md.
 
-A RockClass IS a ShipClass (missions ShipClass_Cast rocks: E1M2.py:1257/1314,
-E2M1.py:649/1079), but the AI, motion and subsystem loops skip it
-(ship_iter.iter_non_rock_ships). A ship becomes a rock when its properties
-land with genus GENUS_ASTEROID -- ShipClass_Create only ever sees a name.
+A rock IS a ShipClass (missions ShipClass_Cast rocks: E1M2.py:1257/1314,
+E2M1.py:649/1079) whose record carries the rock flag (C runtime phase 2
+Task 12; native/src/host/rocks_native.h): the AI, motion and subsystem loops
+skip it (ship_iter.iter_non_rock_ships), its SetAI installs nothing and its
+ClearAI only detaches. A ship becomes a rock when its properties land with
+genus GENUS_ASTEROID (SetupProperties' C MAYBE BECOME) -- ShipClass_Create
+only ever sees a name. The deleted RockClass shadow and its `__class__`
+swap are rocks_native.h's specification.
 """
-import engine.dev_mode as dev_mode
-from engine.appc import native_combat
-from engine.appc.objects import PhysicsObjectClass
-from engine.appc.ships import ShipClass
-
-
 import _dauntless_host as _h  # noqa: E402
 
 
-class RockClass(ShipClass):
-    """No __slots__, no __init__: instances are made by reassigning the
-    __class__ of a live ShipClass, so the layout must stay identical."""
-
-    def _become_rock(self) -> None:
-        d = self.__dict__
-        d.setdefault("_model_override", None)
-        d.setdefault("_rock_family", "silicate")
-        # The spin's frame, DIRECTION_WORLD_SPACE unless one was set: a member
-        # of the native record (objects_native.h; C runtime phase 2 Task 8).
-        _h.object_init(self, "rock")
-        d.setdefault("_rock_generation", 0)
-        # The AI root cleared through the ship's C detach (no retirement, no
-        # ET_AI_DONE; C runtime phase 2 Task 13 fix round 1).
-        _h.ship_detach_ai(self)
-        # Spec §1: "Shield maxima are zeroed so shields_block is false" --
-        # unconditionally, whatever the hardpoint authored. Stock asteroid
-        # hardpoints already declare every face at MaxShields 0, but a
-        # genus-3 hardpoint is not guaranteed to (a modded rock could reuse
-        # a shielded template), so zero every face here rather than trust
-        # the source. Idempotent: re-zeroing an already-zero face is a
-        # no-op. GetShields() is None until a hardpoint declares a
-        # ShieldProperty at all (SetupProperties Pass 3 scrubs the
-        # default-constructed slot when none was claimed).
-        shields = self.GetShields()
-        if shields is not None:
-            for face in range(shields.NUM_SHIELDS):
-                shields.SetMaxShields(face, 0.0)
-                shields.SetCurrentShields(face, 0.0)
-
-    def SetAngularVelocity(self, v, space=PhysicsObjectClass.DIRECTION_WORLD_SPACE) -> None:
-        # The base's writes (the spin, int(space) its frame): a rock's own
-        # method only for the R5 identity below.
-        super().SetAngularVelocity(v, space)
-
-    def SetAI(self, ai, *_extra) -> None:
-        if ai is not None:
-            dev_mode.log_swallowed(
-                "SetAI on a rock ignored",
-                RuntimeError(str(self.GetName())))
-
-    def ClearAI(self, *_extra) -> None:
-        _h.ship_detach_ai(self)
-
-
-# R5 (native App layer Stage 4d Task 5; our design): RockClass's own
-# SetAngularVelocity, captured at import. It makes the same writes as
-# PhysicsObjectClass's, so the native warp-state step's hold stands in for
-# it too (native_combat._warp_hold_stock).
-_STOCK_ROCK_SET_ANGULAR_VELOCITY = RockClass.__dict__["SetAngularVelocity"]
-
-
-def is_rock(obj) -> bool:
-    return isinstance(obj, RockClass)
+#: The rock flag of `obj`'s record (rocks_native.h THE FLAG): False for an
+#: object with none.
+is_rock = _h.object_is_rock
+#: SetupProperties' MAYBE BECOME: True when `ship` is (now) a rock.
+maybe_become_rock = _h.ship_maybe_become_rock
+#: The flag, then BECOME (the deleted RockClass._become_rock).
+become_rock = _h.ship_become_rock
 
 
 def effective_radius(rock) -> float:
@@ -84,26 +35,6 @@ def effective_radius(rock) -> float:
         hull = rock.GetHull()
         base = float(hull.GetRadius()) if hull is not None else 0.0
     return base * float(rock.GetScale())
-
-
-def maybe_become_rock(ship) -> bool:
-    """Switch `ship` to RockClass if its genus says asteroid. Idempotent."""
-    import App
-    if isinstance(ship, RockClass):
-        ship._become_rock()
-        return True
-    if type(ship) is not ShipClass:
-        return False          # a ShipClass subclass we don't own: leave it
-    try:
-        genus = int(ship.GetGenus())
-    except Exception:
-        return False
-    if genus != App.GENUS_ASTEROID:
-        return False
-    ship.__class__ = RockClass
-    native_combat.reclassify(ship)
-    ship._become_rock()
-    return True
 
 
 # ── Script-less rocks (spec §1 "Other constructors", "Hull and mass") ──
@@ -202,9 +133,7 @@ def RockClass_Create(radius_gu, *, family="silicate", seed="", name="",
     from engine.appc.ships import ShipClass_Create
     from engine.rocks import stats
     ship = ShipClass_Create(name)
-    ship.__class__ = RockClass
-    native_combat.reclassify(ship)
-    ship._become_rock()
+    become_rock(ship)
     ship.SetGenus(App.GENUS_ASTEROID)
     ship.SetSpecies(App.SPECIES_ASTEROID)
     # Rendered, collided and damage-volume sizes share the quantised radius;
@@ -243,7 +172,7 @@ def _render_load_scale(r_gu: float, rock) -> float:
 
 def DamageableObject_Create(model_name):
     """BC's lightweight rock constructor (Multi1.py:103, Multi6_S.py). A model
-    name that resolves to a stock asteroid LOD becomes a RockClass sized from
+    name that resolves to a stock asteroid LOD becomes a rock sized from
     that NIF; anything else is a plain DamageableObject (out of scope beyond
     not crashing)."""
     import App

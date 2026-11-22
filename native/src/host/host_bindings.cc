@@ -37,6 +37,7 @@
 #include "subsystem_deliveries.h"
 #include "death_native.h"
 #include "breakup_native.h"
+#include "rocks_native.h"
 #include "weapons_native.h"
 #include "torpedoes_native.h"
 #include "ammo_native.h"
@@ -23033,6 +23034,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("obj"), py::arg("delete_me"),
           "ObjectClass.SetDeleteMe wrote obj's flag: the delete_me roster's "
           "(a no-op when no set holds obj; the door reads it at add).");
+    m.def("set_index_set_rock",
+          [](py::handle obj, bool is_rock) {
+              si::host().ix.set_is_rock(si::key_of(obj), is_rock);
+          },
+          py::arg("obj"), py::arg("is_rock"),
+          "The rock flag of obj's record was written (rocks_native.h THE "
+          "FLAG): the index's copy (a no-op when no set holds obj; the door "
+          "reads it at add).");
     // THE ROSTERS' HANDLES (native App layer Stage 3e Task 7, spec
     // 2026-11-14-native-app-stage3e-close section 5; our design): one per
     // object in the index, read by the native rosters instead of the dict.
@@ -23292,6 +23301,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::death::install(m.ptr()) < 0) throw py::error_already_set();
     // The breakup and the severance (breakup_native.h; Task 12 slice 3d).
     if (dauntless::host::breakup::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::rocks::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();
     // The ship family's non-motion surface (ships_native.h; C runtime phase 2
     // Task 13).

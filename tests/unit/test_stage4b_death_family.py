@@ -105,7 +105,9 @@ def test_no_engine_class_overrides_them():
     for name in _NAMES:
         installed = DamageableObject.__dict__[name]
         classes = _engine_classes(DamageableObject)
-        assert len(classes) >= 3, classes
+        # DamageableObject and ShipClass (a rock is a ShipClass with the
+        # rock flag since C runtime phase 2 Task 12: RockClass is gone).
+        assert len(classes) >= 2, classes
         for cls in classes:
             assert _definer(cls, name) is DamageableObject, (cls, name)
             assert getattr(cls, name) is installed
@@ -242,8 +244,10 @@ def test_the_render_feed_sees_each_dying_write():
 # ── the differential, in the four modes ─────────────────────────────────────
 
 def _damageables():
-    from engine.rocks.rock import RockClass
-    return [DamageableObject(), _ship(), RockClass()]
+    from engine.appc.ships import ShipClass
+    rock = ShipClass()
+    _h._test_set_rock(rock, True)
+    return [DamageableObject(), _ship(), rock]
 
 
 @pytest.mark.parametrize("mode", _MODES)

@@ -606,13 +606,11 @@ def test_a_parent_class_overriding_set_velocity_still_slides():
 
 
 def test_a_rock_keeps_its_own_stock_set_angular_velocity():
-    """RockClass's SetAngularVelocity is the engine's own (the same
-    writes): a sliding rock is stepped, not refused."""
-    from engine.rocks.rock import RockClass
+    """A rock's SetAngularVelocity is the engine's own (rock-ness is a
+    flag, C runtime phase 2 Task 12): a sliding rock is stepped, not
+    refused."""
     s, sub, p = _slide()
-    s.__class__ = RockClass
-    from engine.appc import native_combat as nc
-    nc.reclassify(s)
+    _h._test_set_rock(s, True)
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
     assert _refusals()["not_stock"] == n

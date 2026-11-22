@@ -742,7 +742,7 @@ def test_generation_one_rock_breaks_into_chunks_and_dust_only():
 
 def test_generation_zero_rock_spawns_remnant_then_small_majors():
     """Remnant + capped small rocks: the remnant is "<name> - Remnant"; every
-    small rock >= kMajorMinRadiusGU is a RockClass "<name>-N" numbered in
+    small rock >= kMajorMinRadiusGU is a rock "<name>-N" numbered in
     plan order counting only the smalls; the smaller ones are debris minors
     in the rock's free cloud."""
     from engine.rocks import breakup, death

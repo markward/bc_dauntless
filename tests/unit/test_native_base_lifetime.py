@@ -136,14 +136,17 @@ def test_handle_of_answers_none_for_anything_without_a_row():
 
 
 def test_class_assignment_between_app_classes_keeps_the_records():
-    """RockClass's __class__ reassignment (engine/rocks/rock.py) still
-    works: the two classes share the base's layout."""
+    """A test's __class__ reassignment between two App classes sharing the
+    base's layout still works (the engine's own, RockClass's, went with
+    C runtime phase 2 Task 12: rock-ness is a flag)."""
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
+
+    class Swapped(ShipClass):
+        pass
     ship = ShipClass()
     h = _h.handle_of(ship)
     xform = _h.native_xform_of(ship)
-    ship.__class__ = RockClass
+    ship.__class__ = Swapped
     assert _h.handle_of(ship) == h and _h.native_xform_of(ship) == xform
 
 

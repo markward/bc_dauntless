@@ -28,7 +28,6 @@ from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
-from engine.rocks.rock import RockClass
 from tests.helpers import ai_fields
 
 try:
@@ -90,7 +89,7 @@ def _pool():
     """One of every kind of object a near query can hand AvoidObstacles."""
     out = [_ship() for _ in range(18)]
     rock = _ship()
-    rock.__class__ = RockClass
+    _h._test_set_rock(rock, True)
     out.append(rock)
     out.append(Planet_Create(6.0, ""))
     out.append(Sun_Create(9.0, 1.0, 0.0, "", ""))
@@ -471,18 +470,19 @@ def _python_calls(fn, *codes):
 
 def test_a_rock_is_read_natively_and_a_patched_getradius_is_not_seen(
         monkeypatch):
-    """RockClass has no GetRadius of its own: the scan reads its radius as
-    for any ship. A patch of RockClass.GetRadius (an App method) is not seen
-    by the native scan (the Appc contract), though the SDK loop sees it."""
+    """A rock (the flag; a ShipClass) has no GetRadius of its own: the scan
+    reads its radius as for any ship. A patch of ShipClass.GetRadius (an
+    App method) is not seen by the native scan (the Appc contract), though
+    the SDK loop sees it."""
     ship = _ship(1.0)
     inst = _inst(ship)
     rock = _ship(0.5)
-    rock.__class__ = RockClass
+    _h._test_set_rock(rock, True)
     rock.SetTranslateXYZ(0.0, 8.0, 0.0)
     psr = ship.GetRadius() * inst.fPersonalSpace
     assert _scan_both(inst, ship, [rock]) == []
-    monkeypatch.setattr(RockClass, "GetRadius", lambda self: 10.0,
-                        raising=False)
+    monkeypatch.setattr(ShipClass, "GetRadius",
+                        lambda self: 10.0 if self is rock else 1.0)
     assert _sdk_loop(inst, ship, psr, _ProximityIteration([rock])) == [rock]
     got, calls = _python_calls(
         lambda: _h.combat_ai_avoid_scan(inst, ship, psr,

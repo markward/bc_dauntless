@@ -123,16 +123,15 @@ def test_severed_part_spawns_once_and_kills_its_subsystems(monkeypatch, spawns):
 
 def test_small_ships_and_rocks_never_sever(monkeypatch, spawns):
     from engine.appc import hull_breakup
-    from engine.rocks.rock import RockClass
+    from engine.appc.ships import ShipClass
     asked = []
     monkeypatch.setattr(host_io, "hull_split_parts",
                         lambda iid: asked.append(iid) or
                         [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
 
-    class _Rock(RockClass):
-        def GetRadius(self): return 3.5      # well above the size gate
-
-    rock = _Rock.__new__(_Rock)
+    rock = ShipClass()
+    rock.SetRadius(3.5)                      # well above the size gate
+    _h._test_set_rock(rock, True)
     assert hull_breakup.after_wear(_Ship(radius=0.141), 11, now=10.0) == []   # Shuttle
     assert hull_breakup.after_wear(rock, 12, now=10.0) == []
     assert hull_breakup.after_wear(_Ship(radius=3.5), None, now=10.0) == []

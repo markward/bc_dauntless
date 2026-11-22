@@ -21,6 +21,7 @@ import random
 import pytest
 
 import App
+from engine.rocks.rock import is_rock
 
 try:
     import _dauntless_host as _h
@@ -263,7 +264,7 @@ def test_the_scenes_reach_every_case():
         for o in made:
             if isinstance(o, App._NamedStub):
                 continue
-            tag = type(o).__name__
+            tag = "rock" if is_rock(o) else type(o).__name__
             if any(m is o for m in members):
                 kinds.add((tag, "in"))
             elif any(m is o for m in listed):
@@ -273,7 +274,7 @@ def test_the_scenes_reach_every_case():
         if debris_chunk.live():
             kinds.add(("chunk", "in"))
     for need in (("ShipClass", "in"), ("ShipClass", "out"),
-                 ("RockClass", "in"), ("RockClass", "out"),
+                 ("rock", "in"), ("rock", "out"),
                  ("Planet", "in"), ("Planet", "out"),
                  ("Sun", "in"), ("Sun", "out"),
                  ("_OwnRadius", "in"), ("_OwnRadius", "out"),

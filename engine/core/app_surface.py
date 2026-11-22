@@ -94,7 +94,6 @@ CLASS_MAP: dict[str, tuple[str, ...]] = {
     "App:_UtopiaModule": ("UtopiaModule",),
     "App:_SystemWrapper": ("TGSystemWrapperClass",),
     # Engine-only: no BC class of their own.
-    "engine.rocks.rock:RockClass": (),
     "engine.appc.sets:_NullSet": (),
     "engine.appc.characters:_NullMenuClass": (),
     "engine.appc.weapon_subsystems:_HeldFireWeaponSystem": (),

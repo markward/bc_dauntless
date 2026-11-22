@@ -1,0 +1,69 @@
+// native/src/host/rocks_native.h
+//
+// A ROCK IS A FLAG (C runtime phase 2 Task 12 slice 4; spec docs/superpowers/
+// specs/2026-11-21-c-runtime-phase2-native-objects-design.md §5.1 "Engine-
+// defined subclasses become native kinds"). The deleted RockClass shadow and
+// its `__class__` swap (engine/rocks/rock.py) are the specification,
+// statement for statement, in its order:
+//
+//   THE FLAG: the Object record's `is_rock` (its row, else its parked record:
+//     copy_family carries it), the one copy the kernels, the set index and
+//     every engine reader read. A rock stays a ShipClass (the SDK's
+//     ShipClass_Cast passes; the SDK never names RockClass). is_rock(o) is 0
+//     for an object with no record (no ObjectClass: a debris chunk, a test
+//     double). set_rock(o, flag) writes it as the deleted `__class__` swap +
+//     native_combat.reclassify did for a flag change: the record (THE
+//     MAIN-THREAD RULE; a row's write bumps the mirror's epoch), the set
+//     index's flag (set_index_set_rock), proximity_cache.bump().
+//   BECOME (the deleted RockClass._become_rock, run on every rock-making):
+//     `_model_override` None, `_rock_family` "silicate" (instance-dict
+//     setdefaults: a re-run keeps them), the spin's frame (object_init
+//     "rock": DIRECTION_WORLD_SPACE unless one was set), `_rock_generation`
+//     0, the AI root detached (ships_native.h detach_ai: no retirement, no
+//     ET_AI_DONE), every shield face's max and current zeroed (GetShields()
+//     None: no faces).
+//   MAYBE BECOME (the deleted maybe_become_rock, from SetupProperties): a
+//     rock already becomes again (1); a ship whose type is not exactly
+//     ShipClass never does (0); a GetGenus() that raises an Exception is 0
+//     (swallowed, as the deleted body); genus App.GENUS_ASTEROID: the flag,
+//     then BECOME (1).
+//   THE ROCK METHODS (the deleted RockClass.SetAI / ClearAI, branched in
+//     ships_native.cc's C SetAI / ClearAI on the flag): SetAI of a rock
+//     installs nothing and, for a non-None AI, logs
+//     dev_mode.log_swallowed("SetAI on a rock ignored",
+//     RuntimeError(str(GetName()))); ClearAI of a rock only detaches the
+//     root (no retirement, no ET_AI_DONE, no warp end); both take any
+//     positional arguments and, as the deleted Python, run before THE
+//     MAIN-THREAD RULE's check (a rock's SetAI writes nothing). The
+//     deleted RockClass.SetAngularVelocity made PhysicsObjectClass's own
+//     writes: a rock's is now that method.
+//
+// THE RULE (method_table.h): GetGenus, GetShields, GetName, SetMaxShields
+// and SetCurrentShields are the C functions the method table installed.
+// Python called out by name: proximity_cache.bump, dev_mode.log_swallowed,
+// App.GENUS_ASTEROID (read at use), engine.appc.ships.ShipClass.
+//
+// Main thread, the GIL held.
+#pragma once
+
+#include <Python.h>
+
+namespace dauntless::host::rocks {
+
+// Adds the module functions (object_is_rock, ship_become_rock,
+// ship_maybe_become_rock, _test_set_rock). 0, or -1.
+int install(PyObject* module);
+
+// THE FLAG: true when `o`'s record carries it. No error, no Python.
+bool is_rock(PyObject* o);
+// THE FLAG written. 0, or -1 with the error (TypeError for an object with no
+// record; off the main thread).
+int set_rock(PyObject* o, bool flag);
+// The flag, then BECOME. 0, or -1.
+int become_rock(PyObject* ship);
+// MAYBE BECOME: 1 / 0, or -1.
+int maybe_become_rock(PyObject* ship);
+// THE ROCK METHODS' log (SetAI of a rock with a non-None AI). 0, or -1.
+int log_set_ai_ignored(PyObject* rock);
+
+}  // namespace dauntless::host::rocks

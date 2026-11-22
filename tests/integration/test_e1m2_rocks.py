@@ -301,7 +301,7 @@ def test_largest_asteroid_breaks_into_one_target_small_rocks_and_debris():
     """Remnant + capped small rocks (live test 2026-10-01, third): E1M2's
     largest moving asteroid breaks into one remnant -- the only target, when
     built at >= 2 GU -- at most 12 untargetable small rocks (the >= 1 GU
-    ones as RockClass, the rest debris minors in its free cloud)."""
+    ones as rocks, the rest debris minors in its free cloud)."""
     from engine.appc.ship_iter import iter_rocks, iter_ships
     import zlib
     from engine.rocks import breakup, minors

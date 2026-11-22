@@ -212,10 +212,9 @@ def test_hidden_planet_never_blocks(world):
 
 
 def test_rock_blocks(world):
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import become_rock
     rk = world.add("Rock", (0.0, 50.0, 0.0))
-    rk.__class__ = RockClass
-    rk._become_rock()
+    become_rock(rk)
     world.hit(rk, 47.0)
     r = world.run()
     assert r.kind == "ship" and r.obj is rk

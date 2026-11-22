@@ -306,7 +306,7 @@ def _listed(obj) -> bool:
 def _contacts(player):
     """Ships and planets in the player's set, minus the player — exactly the
     filter the old passive sweep used (contact_index buckets ships only, and
-    planets must still be identifiable). RockClass asteroids are ShipClass and
+    planets must still be identifiable). Rock asteroids (the rock flag) are ShipClass and
     are included, as they were before; rock-field scenery rocks are not set
     objects and never appear here."""
     from engine.appc.ships import ShipClass

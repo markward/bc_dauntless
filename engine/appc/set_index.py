@@ -23,11 +23,12 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   ConditionIncomingTorps reads CT_TORPEDO there).
 - **Class test.** `isinstance`, when a bucket is created, when a member is
   added, and again for every bucket holding an object whose `__class__`
-  changed (`on_reclassified`, from `native_combat.reclassify`: the rock
-  conversion in engine/rocks/rock.py is the only `__class__` swap). The
-  same two points push each object's ship, ROCK and TORPEDO flags, which the
+  changed (`on_reclassified`, from `native_combat.reclassify`: a test's
+  swap; the engine makes none since rock-ness became a flag). The same two
+  points push each object's ship, ROCK and TORPEDO flags, which the
   native rosters (and the add door's `_non_torpedo` rebuild, Stage 7d) read
-  (native App layer Stage 3c).
+  (native App layer Stage 3c). The rock flag is the object record's
+  (rocks_native.h THE FLAG); its writer pushes it too (set_index_set_rock).
 - **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
   write of that dict (`push_set_order`, from sets._SetDict): the native
   rosters walk the sets in it.
@@ -123,7 +124,7 @@ def record_args(obj) -> tuple:
     delete_me = _delete_me(obj)
     if isinstance(obj, _ShipClass):
         is_ship, target = True, target_id(_GET_TARGET(obj))
-        is_rock = isinstance(obj, _rock_class())
+        is_rock = bool(_h.object_is_rock(obj))
     else:
         is_ship, target, is_rock = False, -1, False
     return (is_contact, is_ship, target, own_id, is_rock, handle, is_planet,
@@ -178,7 +179,7 @@ def on_reclassified(obj) -> None:
     the add door read them)."""
     is_planet = isinstance(obj, _Planet)
     _h.set_index_reclassified(obj, isinstance(obj, _ShipClass),
-                              isinstance(obj, _rock_class()), is_planet,
+                              bool(_h.object_is_rock(obj)), is_planet,
                               is_planet and isinstance(obj, _Sun),
                               isinstance(obj, _torpedo_class()))
 
@@ -202,21 +203,12 @@ def push_set_order(sets: list) -> None:
     _h.set_index_set_order(sets)
 
 
-_ROCK = []
 _TORPEDO = []
 
 
-def _rock_class():
-    """RockClass, imported on first use (engine.rocks.rock imports the ship
-    classes, which import the sets)."""
-    if not _ROCK:
-        from engine.rocks.rock import RockClass
-        _ROCK.append(RockClass)
-    return _ROCK[0]
-
-
 def _torpedo_class():
-    """Torpedo, imported on first use, as `_rock_class`."""
+    """Torpedo, imported on first use (engine.appc.projectiles imports the
+    ship classes, which import the sets)."""
     if not _TORPEDO:
         from engine.appc.projectiles import Torpedo
         _TORPEDO.append(Torpedo)

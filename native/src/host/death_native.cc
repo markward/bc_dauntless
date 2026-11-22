@@ -1,5 +1,6 @@
 // native/src/host/death_native.cc -- see death_native.h.
 #include "death_native.h"
+#include "rocks_native.h"
 
 #include "combat_effect_queue.h"
 #include "countdown_walks.h"
@@ -193,10 +194,7 @@ int is_breached_plant(PyObject* ship, PyObject* sub) {
 
 // The deleted objects._begin_death: the one death entry.
 int begin_death(PyObject* ship, PyObject* killer) {
-    Ref rock(call_mod("engine.rocks.rock", "is_rock", {ship}));
-    if (!rock) return -1;
-    const int is_rock = PyObject_IsTrue(rock.get());
-    if (is_rock < 0) return -1;
+    const bool is_rock = rocks::is_rock(ship);
     Ref kw(Py_BuildValue("{s:O}", "killer", killer));
     if (!kw) return -1;
     if (!is_rock) return ship_begin(ship, killer);
@@ -880,10 +878,7 @@ int remove(PyObject* ship) {
 
 // ── splash_damage ──────────────────────────────────────────────────────────
 
-int is_rock(PyObject* obj) {
-    Ref r(call_mod("engine.rocks.rock", "is_rock", {obj}));
-    return r ? PyObject_IsTrue(r.get()) : -1;
-}
+int is_rock(PyObject* obj) { return rocks::is_rock(obj) ? 1 : 0; }
 
 // `world_radius(obj) if hasattr(obj, "GetRadius") else 0.0`.
 int drawn_radius(PyObject* obj, double* out) {

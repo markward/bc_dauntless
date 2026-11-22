@@ -160,8 +160,9 @@ def _kinds():
     from engine.appc.planet import Planet, Sun
     from engine.appc.projectiles import Torpedo
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
-    return [ShipClass(), Planet(90.0), Sun(400.0), RockClass(),
+    rock = ShipClass()
+    _h._test_set_rock(rock, True)
+    return [ShipClass(), Planet(90.0), Sun(400.0), rock,
             ProximityCheck(), Waypoint(), PlacementObject(), Torpedo(),
             App.Placement(), ObjectClass()]
 

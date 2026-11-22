@@ -3,7 +3,7 @@
 Python owns the cloud LIST; native (renderer.minors_*) owns the instances.
 Every frame `reconcile` derives the desired clouds from the viewed set --
 
-  halo:<set>:<rock>    one per realised RockClass, anchored to its instance
+  halo:<set>:<rock>    one per realised rock, anchored to its instance
   free:<set>:<rock>    a dead rock's halo + breakup debris, drifting freely
                        (queued by rocks/death.py through register_free_cloud)
 

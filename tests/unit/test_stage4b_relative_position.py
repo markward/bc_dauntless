@@ -245,7 +245,9 @@ def test_every_engine_class_inherits_the_descriptor():
     _import_engine()
     installed = ShipClass.__dict__[_NAME]
     classes = _engine_classes(ShipClass)
-    assert ShipClass in classes and len(classes) >= 2  # RockClass
+    # ShipClass alone today: RockClass went with C runtime phase 2 Task 12
+    # (rock-ness is a flag); a new engine subclass is checked below.
+    assert ShipClass in classes
     for cls in classes:
         assert _definer(cls, _NAME) is ShipClass, cls
         assert getattr(cls, _NAME) is installed

@@ -67,13 +67,13 @@ def test_the_player_is_immune_to_the_clouds_damage():
 
 
 def test_no_ships_but_the_player_and_the_sets_own_rocks():
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     pSet, player = _run()
     others = [o for o in pSet.GetClassObjectList(App.CT_SHIP)
               if o.GetName() != "player"]
     assert others, "premise: Vesuvi4_S places its stock asteroids"
-    assert all(isinstance(o, RockClass) for o in others), \
-        [o.GetName() for o in others if not isinstance(o, RockClass)]
+    assert all(is_rock(o) for o in others), \
+        [o.GetName() for o in others if not is_rock(o)]
 
 
 def test_the_run_settles_then_measures_for_a_fixed_time():

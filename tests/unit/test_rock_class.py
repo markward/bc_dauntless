@@ -50,9 +50,10 @@ def _make_with_shields(genus, max_shield=100.0):
 
 
 def test_genus_asteroid_becomes_rock():
-    from engine.rocks.rock import RockClass, is_rock
+    from engine.appc.ships import ShipClass
+    from engine.rocks.rock import is_rock
     rock = _make(App.GENUS_ASTEROID)
-    assert isinstance(rock, RockClass)
+    assert type(rock) is ShipClass          # a flag, never a class swap
     assert is_rock(rock)
     assert rock.GetGenus() == App.GENUS_ASTEROID
 
@@ -64,12 +65,12 @@ def test_other_genus_stays_ship():
 
 
 def test_setup_properties_twice_is_idempotent():
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     rock = _make(App.GENUS_ASTEROID)
     rock._rock_family = "icy"
     rock.SetupProperties()
-    assert type(rock) is RockClass
-    assert rock._rock_family == "icy"      # _become_rock must not reset state
+    assert is_rock(rock)
+    assert rock._rock_family == "icy"      # BECOME must not reset state
 
 
 def test_rock_passes_sdk_casts():

@@ -1,5 +1,5 @@
 """Rock promotion (rock-promotion plan Task 4, spec 2026-10-05 §2-§3): the
-nearest big near-band rocks around the player become real RockClass
+nearest big near-band rocks around the player become real rocks (the rock flag)
 objects, go back to scenery when the player leaves, and a session record
 brings damaged rocks back damaged and never regrows destroyed ones.
 

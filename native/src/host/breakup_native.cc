@@ -6,6 +6,7 @@
 #endif
 
 #include "breakup_native.h"
+#include "rocks_native.h"
 
 #include "articulation_native.h"
 #include "death_native.h"
@@ -1119,10 +1120,7 @@ PyObject* after_wear(PyObject* ship, PyObject* iid, PyObject* ship_instances, Py
     const int allowed = ok ? PyObject_IsTrue(ok.get()) : -1;
     if (allowed < 0) return nullptr;
     if (!allowed) return PyList_New(0);
-    Ref rock(call_mod("engine.rocks.rock", "is_rock", {ship}));
-    const int is_rock = rock ? PyObject_IsTrue(rock.get()) : -1;
-    if (is_rock < 0) return nullptr;
-    if (is_rock) return PyList_New(0);
+    if (rocks::is_rock(ship)) return PyList_New(0);
     // A rigged ship's parts leave through THE SEVERANCE: at rest it carries
     // no node overrides, so the native articulation gate cannot see the rig.
     Ref leaf(articulation::leaf_of(ship));

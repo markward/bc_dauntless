@@ -458,12 +458,12 @@ def test_the_walk_reads_iter_ships_in_set(hl):
     """The walk's per-set ships come from the set index
     (``render_reconcile_ships``), equal to ``_iter_ships_in_set``'s list:
     ``_objects`` slot order, a ship under two names twice, rocks (a ship
-    reclassified to RockClass after it joined) in, planets and plain
+    made a rock by SetupProperties after it joined) in, planets and plain
     objects out; a ship removed is gone."""
     from engine.appc.objects import ObjectClass
     from engine.appc.planet import Planet_Create
     from engine.appc.properties import HullProperty, ShipProperty
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     s = _make_set("S")
     a = _add_ship(s, "Alpha")
     s.AddObjectToSet(Planet_Create(10.0, ""), "Haven")
@@ -481,7 +481,7 @@ def test_the_walk_reads_iter_ships_in_set(hl):
     hp.SetPrimary(1)
     ps.AddToSet("Scene Root", hp)
     rock.SetupProperties()
-    assert type(rock) is RockClass
+    assert is_rock(rock)
 
     def same():
         want = list(hl._iter_ships_in_set(s))

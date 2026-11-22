@@ -36,7 +36,7 @@ from engine.appc.objects import ObjectClass
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.ships import ShipClass
 from engine.appc.transform_store import NativeTransformStore, get_store
-from engine.rocks.rock import RockClass
+import _dauntless_host as _rock_h
 from tests.helpers import obj_members  # noqa: E402
 
 
@@ -178,7 +178,7 @@ class _Scene:
         elif kind == 4:
             o = ShipClass()
             o.SetRadius(rng.choice([0.0, 4.0]))
-            o.__class__ = RockClass
+            _rock_h._test_set_rock(o, True)
         elif kind == 5:
             o = App.Debris()
             o.SetRadius(rng.choice([0.0, 1.5]))

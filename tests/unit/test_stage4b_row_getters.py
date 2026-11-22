@@ -331,7 +331,12 @@ _SCALES = (2.0, 1.0, 0.0, -0.0, -3.0, _NAN, math.inf, -math.inf, 5e-324, 3,
 @pytest.mark.parametrize("mode", _MODES)
 def test_radius_in_every_mode(mode, monkeypatch):
     from engine.appc.planet import Planet
-    from engine.rocks.rock import RockClass
+    from engine.appc.ships import ShipClass
+
+    def rock():
+        r = ShipClass()
+        _h._test_set_rock(r, True)
+        return r
 
     def make():
         out = []
@@ -343,7 +348,7 @@ def test_radius_in_every_mode(mode, monkeypatch):
                     obj_members.put(o, _radius=_v[0])
                     obj_members.put(o, _scale=_v[1])
                     out.append(o)
-        out += [_ship(), Planet(90.0), RockClass()]
+        out += [_ship(), Planet(90.0), rock()]
         return out
     for o in _build(mode, monkeypatch, make):
         r = _h.object_members(o)["_radius"]

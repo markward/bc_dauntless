@@ -495,8 +495,7 @@ def test_handler_reclassifies_a_later_ship_mid_stage(_warp_handler):
     """The handler turns a later ship of the same set into a rock: Python's
     re-scan of the set's tail leaves it out from that row on, and so does
     the native walk (Stage 3c Task 7: the set index's rock flag, pushed by
-    native_combat.reclassify, read again when the tail is re-scanned)."""
-    from engine.rocks.rock import RockClass
+    the rock flag's writer, read again when the tail is re-scanned)."""
 
     def build():
         pSet = _set("S")
@@ -509,8 +508,7 @@ def test_handler_reclassifies_a_later_ship_mid_stage(_warp_handler):
         _warp(w, 13.0)
 
         def act():
-            l1.__class__ = RockClass
-            nc.reclassify(l1)
+            _h._test_set_rock(l1, True)
         del _handler_actions[:]
         _handler_actions.append(act)
         return [a, w, l1, l2]
@@ -712,7 +710,7 @@ def _roster_scene():
     saw them; a ship under two identifiers of one set and in a second set; a
     rock made before its set held it, a ship reclassified to a rock while
     held; a member that is not a ship."""
-    from engine.rocks.rock import RockClass, RockClass_Create
+    from engine.rocks.rock import RockClass_Create
     s3 = _set("S3")                     # first in _sets, filled last
     s1, s2 = _set("S1"), _set("S2")
     a = _ship("A", s1, (0.0, 0.0, 0.0))
@@ -726,8 +724,7 @@ def _roster_scene():
     s3.AddObjectToSet(thing, "Thing")
     d = _ship("D", s3, (3.0, 0.0, 0.0))
     turned = _ship("Turned", s2, (4.0, 0.0, 0.0))
-    turned.__class__ = RockClass
-    nc.reclassify(turned)
+    _h._test_set_rock(turned, True)
     # S1 popped and re-added: last in _sets; S2 overwritten: keeps its slot.
     App.g_kSetManager._sets.pop("S1")
     App.g_kSetManager._sets["S1"] = s1

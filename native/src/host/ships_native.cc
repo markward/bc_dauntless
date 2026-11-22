@@ -1,5 +1,6 @@
 // native/src/host/ships_native.cc -- see ships_native.h.
 #include "ships_native.h"
+#include "rocks_native.h"
 
 #include "aitree.h"
 #include "app_rows.h"
@@ -1474,8 +1475,13 @@ PyObject* set_ai(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObje
         PyErr_SetString(PyExc_TypeError, "SetAI() missing 1 required positional argument: 'ai'");
         return nullptr;
     }
-    if (objects::main_only(self, "SetAI") < 0) return nullptr;
     PyObject* ai = args[0];
+    // A rock takes no AI (rocks_native.h THE ROCK METHODS).
+    if (rocks::is_rock(self)) {
+        if (ai != Py_None && rocks::log_set_ai_ignored(self) < 0) return nullptr;
+        Py_RETURN_NONE;
+    }
+    if (objects::main_only(self, "SetAI") < 0) return nullptr;
     Ref old(get_ai(self, nullptr));
     if (!old) return nullptr;
     if (ai_write(self, ai, "SetAI") < 0) return nullptr;
@@ -1490,6 +1496,11 @@ PyObject* clear_ai(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyOb
     if (kwnames != nullptr && PyTuple_GET_SIZE(kwnames)) {
         PyErr_SetString(PyExc_TypeError, "ClearAI() takes no keyword arguments");
         return nullptr;
+    }
+    // A rock's root is only detached (rocks_native.h THE ROCK METHODS).
+    if (rocks::is_rock(self)) {
+        if (detach_ai(self) < 0) return nullptr;
+        Py_RETURN_NONE;
     }
     if (objects::main_only(self, "ClearAI") < 0) return nullptr;
     Ref old(get_ai(self, nullptr));
@@ -2562,9 +2573,9 @@ PyObject* setup_properties(PyObject* self, PyObject*) {
     if (!level) return nullptr;
     Ref r(set_alert_level(self, level.get()));
     if (!r) return nullptr;
-    // Genus GENUS_ASTEROID -> a rock (Task 12's); then whether the hull has
-    // posed parts (the bridge's push).
-    if (call_mod_void("engine.rocks.rock", "maybe_become_rock", {self}) < 0 ||
+    // Genus GENUS_ASTEROID -> a rock (rocks_native.h MAYBE BECOME); then
+    // whether the hull has posed parts (the bridge's push).
+    if (rocks::maybe_become_rock(self) < 0 ||
         call_mod_void("engine.appc.native_combat", "push_posed_parts", {self}) < 0)
         return nullptr;
     Py_RETURN_NONE;

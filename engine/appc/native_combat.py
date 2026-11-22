@@ -4487,7 +4487,6 @@ def _flags(obj, h) -> dict:
         from engine.appc.nebula import MetaNebula
         from engine.appc.objects import DamageableObject
         from engine.appc.ships import ShipClass
-        from engine.rocks.rock import RockClass
         # Class facts, by what the class IS (Stage 3e spec §3; the Appc
         # contract: no override and no patch is obeyed, and nothing here
         # calls Python). They stand in for the old implements() flags,
@@ -4495,8 +4494,9 @@ def _flags(obj, h) -> dict:
         # tests/unit/test_stage3e_class_facts.py): GetSensorSubsystem,
         # GetCloakingSubsystem and GetShields are ShipClass's alone, and
         # IsDead is DamageableObject's.
+        # The rock flag is no class fact: the record's own (rocks_native.h
+        # THE FLAG; C runtime phase 2 Task 12), written by C, never here.
         return {
-            "is_rock": int(isinstance(obj, RockClass)),
             "is_meta_nebula": int(isinstance(obj, MetaNebula)),
             # The native nebula tracker visits a MetaNebula whose class
             # keeps the stock predicates it stands in for (R5, per type).
@@ -4651,20 +4651,18 @@ def _warp_hold_stock(cls) -> int:
     Task 5, ruling R5; our design), per type: 1 for a ShipClass keeping the
     methods the slide's guards and hold stand in for (IsDead, IsDying,
     GetContainingSet, SetTranslate, SetMatrixRotation, _publish_velocity, as
-    ships._STOCK_WARP_HOLD captured them at import, and SetAngularVelocity,
-    PhysicsObjectClass's or RockClass's own: the same writes), else 0. A
+    ships._STOCK_WARP_HOLD captured them at import, and PhysicsObjectClass's
+    SetAngularVelocity), else 0. A
     slide whose parent's flag is 0 is REFUSED (counted, logged once)."""
     k = _warp_hold_by_type.get(cls)
     if k is None:
         from engine.appc import ships
-        from engine.rocks import rock
         k = 0
         if issubclass(cls, ships.ShipClass):
             sav = getattr(cls, "SetAngularVelocity", None)
             k = int(all(getattr(cls, n, None) is f
                         for n, f in ships._STOCK_WARP_HOLD)
-                    and (sav is ships._STOCK_SET_ANGULAR_VELOCITY
-                         or sav is rock._STOCK_ROCK_SET_ANGULAR_VELOCITY))
+                    and sav is ships._STOCK_SET_ANGULAR_VELOCITY)
         _warp_hold_by_type[cls] = k
     return k
 
@@ -5587,8 +5585,10 @@ def _push_all(obj, h, owned: bool = True) -> None:
 
 @_main_or_queue("reclassify")
 def reclassify(ship) -> None:
-    """`ship.__class__` changed (engine.rocks.rock): re-push its class flags,
-    and re-file it in the set index's class buckets."""
+    """`ship.__class__` changed: re-push its class flags, and re-file it in
+    the set index's class buckets. No engine caller since rock-ness became
+    a flag (C runtime phase 2 Task 12): a test's class swap; Task 20 deletes
+    it with the bridge."""
     from engine.appc import set_index
     set_index.on_reclassified(ship)
     proximity_cache.bump()

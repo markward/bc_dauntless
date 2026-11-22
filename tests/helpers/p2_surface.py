@@ -308,7 +308,6 @@ BC_CHAIN = {
     "TorpedoTubeProperty": _WPROP + ("TorpedoTubeProperty",),
     "ShipProperty": _PROP + ("ShipProperty",),
     "ShipClass": ("Ship",),
-    "RockClass": ("Ship",),
     "DamageableObject": ("Ship",),
     "DebrisChunk": ("DebrisChunk",),
     # Ours (articulated parts, engine/appc/articulated_part.py): a name only.

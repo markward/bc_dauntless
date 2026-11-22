@@ -172,15 +172,15 @@ def test_configure_pushes_values_written_before_it():
 
 @pytest.mark.parametrize("preset", [None, MODEL])
 def test_becoming_a_rock_defaults_the_space_through_the_descriptor(preset):
-    """RockClass._become_rock's default (WORLD when never set) goes through
-    the descriptor: a value set before stays, and no dict copy appears."""
-    from engine.rocks.rock import RockClass, maybe_become_rock
+    """BECOME's default (WORLD when never set; rocks_native.h) goes through
+    the record: a value set before stays, and no dict copy appears."""
+    from engine.rocks.rock import is_rock, maybe_become_rock
     ship = _ship("Rocky")
     if preset is not None:
         ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1), preset)
     ship.SetGenus(App.GENUS_ASTEROID)
     assert maybe_become_rock(ship)
-    assert isinstance(ship, RockClass)
+    assert is_rock(ship)
     assert "_angular_space" not in vars(ship)
     want = WORLD if preset is None else preset
     assert obj_members.get(ship, "_angular_space") == want

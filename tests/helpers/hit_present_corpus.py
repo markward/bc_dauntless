@@ -175,13 +175,10 @@ class World:
         ship = _equipped_ship(20.0 * n, -3.0 * n)
         ship.SetName(label)
         if rock:
-            from engine.appc import native_combat
-            from engine.rocks.rock import RockClass
-            ship.__class__ = RockClass
-            # As engine.rocks.rock's own class switches do: the row's class
-            # facts (is_rock, which D5's body reads) follow the new class.
-            native_combat.reclassify(ship)
-            ship._become_rock()
+            from engine.rocks.rock import become_rock
+            # The rock flag (is_rock, which D5's body reads), then BECOME,
+            # as RockClass_Create does.
+            become_rock(ship)
         self.labels._by_id[id(ship)] = label
         self.labels._held.append(ship)
         self.ships[label] = ship

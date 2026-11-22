@@ -28,6 +28,7 @@ set(HOST_BINDINGS_SOURCES
     subsystem_deliveries.cc
     death_native.cc
     breakup_native.cc
+    rocks_native.cc
     radiation_chunk.cc
     weapons_native.cc
     torpedoes_native.cc
@@ -258,6 +259,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     ships_native.cc
     death_native.cc
     breakup_native.cc
+    rocks_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

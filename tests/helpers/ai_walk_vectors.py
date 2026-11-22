@@ -176,6 +176,15 @@ class identities:
         return False
 
 
+def _kind_name(v) -> str:
+    """An object's kind as the vectors name it: its class name, except a
+    rock's, which is "RockClass" -- the recorded name of the deleted shadow
+    class (rock-ness is the record's flag since C runtime phase 2 Task 12;
+    rocks_native.h), so the vectors keep their text."""
+    import _dauntless_host as h
+    return "RockClass" if h.object_is_rock(v) else type(v).__name__
+
+
 def _norm(v, depth=0):
     """A value as a comparable, repr-stable tuple/scalar: floats by hex, AI
     nodes and conditions by id offset (:data:`_BASES`), ships by name, points
@@ -222,7 +231,7 @@ def _norm(v, depth=0):
     get_name = getattr(type(v), "GetName", None)
     if get_name is not None:
         try:
-            return ("obj", type(v).__name__, v.GetName())
+            return ("obj", _kind_name(v), v.GetName())
         except Exception:                                   # noqa: BLE001
             pass
     k = _IDENT[0].token(v)

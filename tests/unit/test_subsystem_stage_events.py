@@ -699,11 +699,11 @@ def _bare_ship(name, pSet, ident=None):
 def _python_roster_handles():
     """The roster the stage walked before Stage 3e Task 8 (a copy of the
     deleted ship_iter.iter_non_rock_ship_sets), as handles per set."""
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     out = []
     for _name, pSet in list(App.g_kSetManager._sets.items()):
         ships = [o for o in list(pSet._objects.values())
-                 if isinstance(o, ShipClass) and not isinstance(o, RockClass)]
+                 if isinstance(o, ShipClass) and not is_rock(o)]
         if ships:
             out.append(_handles(ships))
     return out

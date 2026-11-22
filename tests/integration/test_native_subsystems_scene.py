@@ -142,11 +142,11 @@ def _python_roster():
     ``g_kSetManager._sets`` order, each set's ``_objects`` in slot order with
     multiplicity, its ships that are not rocks; sets with none passed)."""
     from engine.appc.ships import ShipClass
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     out = []
     for _name, pSet in list(App.g_kSetManager._sets.items()):
         ships = [o for o in list(getattr(pSet, "_objects", {}).values())
-                 if isinstance(o, ShipClass) and not isinstance(o, RockClass)]
+                 if isinstance(o, ShipClass) and not is_rock(o)]
         if ships:
             out.append(ships)
     return out

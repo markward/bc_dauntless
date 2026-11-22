@@ -135,18 +135,19 @@ def test_exit_handlers_still_see_the_leaving_object(monkeypatch):
     assert set_index.ships_in(s) == (other,)
 
 
-def test_rock_conversion_moves_buckets():
-    from engine.rocks.rock import RockClass, maybe_become_rock
+def test_rock_conversion_keeps_the_ship_bucket():
+    """A rock is a flag (C runtime phase 2 Task 12): the conversion moves no
+    class bucket; the rock stays a CT_SHIP member."""
+    from engine.rocks.rock import is_rock, maybe_become_rock
     s = SetClass()
     ship = _ship("Asteroid 1")
     s.AddObjectToSet(ship, "Asteroid 1")
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
-    assert s.GetClassObjectList(RockClass) == []
 
     ship.SetGenus(App.GENUS_ASTEROID)
     assert maybe_become_rock(ship) is True
 
-    assert s.GetClassObjectList(RockClass) == [ship]
+    assert is_rock(ship) and type(ship) is ShipClass
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
 
 
@@ -1045,10 +1046,8 @@ def test_set_order_follows_every_write_of_the_managers_dict(monkeypatch):
 
 def test_rock_flag_at_add_and_reclassify():
     """The index's rock flag (the native rosters' rock test) is
-    isinstance(obj, RockClass) at add, and after native_combat.reclassify;
-    the ship flag likewise."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass, RockClass_Create
+    the object record's rock flag at add, and after the flag's writer."""
+    from engine.rocks.rock import RockClass_Create
     sets = App.g_kSetManager._sets
     saved = dict(sets)
     try:
@@ -1061,11 +1060,9 @@ def test_rock_flag_at_add_and_reclassify():
         s.AddObjectToSet(ship, "Turned")
         assert [o for o, _h_ in _h.combat_roster("ships")] == [rock, ship]
         assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
-        ship.__class__ = RockClass
-        native_combat.reclassify(ship)
+        _h._test_set_rock(ship, True)
         assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == []
-        ship.__class__ = ShipClass
-        native_combat.reclassify(ship)
+        _h._test_set_rock(ship, False)
         assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
     finally:
         sets.clear()
@@ -1154,13 +1151,13 @@ _SHIP_KINDS = ("ships", "non_rock_ships", "rocks")
 def _admits(kind, obj):
     """The class filter of the Python scan `kind` stands for, read now."""
     from engine.appc.planet import Planet, Sun
-    from engine.rocks.rock import RockClass
+    from engine.rocks.rock import is_rock
     if kind == "ships":
         return isinstance(obj, ShipClass)
     if kind == "non_rock_ships":
-        return isinstance(obj, ShipClass) and not isinstance(obj, RockClass)
+        return isinstance(obj, ShipClass) and not is_rock(obj)
     if kind == "rocks":
-        return isinstance(obj, ShipClass) and isinstance(obj, RockClass)
+        return isinstance(obj, ShipClass) and is_rock(obj)
     if kind == "planets":
         return isinstance(obj, Planet)
     if kind == "planets_no_sun":
@@ -1307,8 +1304,7 @@ class _World:
 
     def op(self, exclude_reclassify=()):
         """One random door op; returns its name (for failure messages)."""
-        from engine.appc import native_combat
-        from engine.rocks.rock import RockClass
+        from engine.rocks.rock import is_rock
         rng = self.rng
         held = self.held()
         name = rng.choice(("add", "add", "add", "overwrite", "readd", "remove",
@@ -1339,15 +1335,15 @@ class _World:
                 rng.choice(self.sets).AddObjectToSet(rng.choice(members),
                                                      self.fresh("alias"))
         elif name == "reclassify":
-            # The rock conversion (engine/rocks/rock.py) is the only
-            # __class__ swap; both directions, as the existing flag test.
+            # The rock flag (rocks_native.h THE FLAG; the deleted
+            # RockClass swap's stand-in), both directions, as the existing
+            # flag test.
             cands = [o for o in self.pool
-                     if type(o) in (ShipClass, RockClass) and self.holders(o)
+                     if type(o) is ShipClass and self.holders(o)
                      and id(o) not in exclude_reclassify]
             if cands:
                 o = rng.choice(cands)
-                o.__class__ = RockClass if type(o) is ShipClass else ShipClass
-                native_combat.reclassify(o)
+                _h._test_set_rock(o, not is_rock(o))
         elif name == "order":
             sets = App.g_kSetManager._sets
             how = rng.choice(("move_last", "alias", "drop", "new", "back"))
@@ -1477,11 +1473,9 @@ def test_review_focus_1_two_identifiers_list_twice_in_every_roster(_own_sets):
 
 
 def test_review_focus_2_a_reclassified_rock_moves_between_rosters(_own_sets):
-    """A rock reclassified (``__class__`` swap + native_combat.reclassify)
-    mid-session moves between the ships / non-rock / rock rosters and stays
-    a collidable, in its slot."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass
+    """A ship made a rock (the rock flag's writer) mid-session moves
+    between the ships / non-rock / rock rosters and stays a collidable, in
+    its slot."""
     s = SetClass()
     _own_sets["S"] = s
     first, turned, last = _ship("First"), _ship("Turned"), _ship("Last")
@@ -1492,15 +1486,13 @@ def test_review_focus_2_a_reclassified_rock_moves_between_rosters(_own_sets):
         return [o.GetName() for o, _ in _h.combat_roster_objects(kind)]
 
     assert names("non_rock_ships") == ["First", "Turned", "Last"]
-    turned.__class__ = RockClass
-    native_combat.reclassify(turned)
+    _h._test_set_rock(turned, True)
     _assert_all_rosters()
     assert names("non_rock_ships") == ["First", "Last"]
     assert names("rocks") == ["Turned"]
     assert names("ships") == ["First", "Turned", "Last"]
     assert names("collidables") == ["First", "Turned", "Last"]
-    turned.__class__ = ShipClass
-    native_combat.reclassify(turned)
+    _h._test_set_rock(turned, False)
     _assert_all_rosters()
     assert names("rocks") == []
     assert names("non_rock_ships") == ["First", "Turned", "Last"]
@@ -1564,8 +1556,6 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
     reached yet is not, a later one removed from the set being walked still
     is (the snapshot); a later member reclassified to a rock is tested when
     reached."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass
     s1, s2 = SetClass(), SetClass()
     _own_sets["S1"] = s1
     _own_sets["S2"] = s2
@@ -1591,8 +1581,7 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
                 s2.AddObjectToSet(ahead, "Ahead")
                 s2.RemoveObjectFromSet("D")       # not reached: gone
                 s1.RemoveObjectFromSet("C")       # snapshot: still seen
-                b.__class__ = RockClass           # reached later: tested then
-                native_combat.reclassify(b)
+                _h._test_set_rock(b, True)        # reached later: tested then
         return out
 
     def restore():
@@ -1600,8 +1589,7 @@ def test_review_focus_3_named_mid_walk_cases(_own_sets):
         s2.RemoveObjectFromSet("Ahead")
         s2.AddObjectToSet(d, "D")
         s1.AddObjectToSet(c, "C")
-        b.__class__ = ShipClass
-        native_combat.reclassify(b)
+        _h._test_set_rock(b, False)
         s2.RemoveObjectFromSet("E")   # D was re-added last: E after it again
         s2.AddObjectToSet(e, "E")
 

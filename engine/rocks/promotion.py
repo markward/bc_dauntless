@@ -1,7 +1,7 @@
 """Rock promotion (docs/superpowers/specs/2026-10-05-rock-promotion-design.md §2-§3).
 
-The nearest big near-band rocks around the player become real RockClass
-objects -- the generator's exact rock -- so they can be targeted, scanned
+The nearest big near-band rocks around the player become real rocks
+(the rock flag) -- the generator's exact rock -- so they can be targeted, scanned
 and broken, and block torpedoes. Sim side (host_loop's rock_breakup scope),
 never render side. Native draws nothing for a promoted or destroyed key
 (rockfield_set_promoted). Session record: damaged keys come back damaged,
@@ -13,7 +13,7 @@ import math
 
 import engine.dev_mode as dev_mode
 
-_promoted: dict = {}      # key -> RockClass
+_promoted: dict = {}      # key -> rock
 _damaged: dict = {}       # key -> hull fraction (0, 1)
 _destroyed: set = set()   # keys whose promoted rock died
 _last = None              # game time of the last acting tick

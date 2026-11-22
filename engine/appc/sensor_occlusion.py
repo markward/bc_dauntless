@@ -1,7 +1,7 @@
 """Does a major rock block the line of sight from A to B?
 (sensor continuity/occlusion spec, roadmap decision 7)
 
-A major rock is a RockClass in A's set whose SCALED radius
+A major rock is a rock (the rock flag) in A's set whose SCALED radius
 (rocks.rock.effective_radius, which also falls back to the hull radius
 when a headless rock's base radius is 0) is at least the `min_blocker_radius_gu` dial. The test is the
 segment between the two centres against each rock's sphere; A and B are never
@@ -115,7 +115,7 @@ def _major_rocks(pset, now):
     per bucket size."""
     from engine.appc import contact_index
     from engine.appc.subsystems import _get_xyz
-    from engine.rocks.rock import RockClass, effective_radius
+    from engine.rocks.rock import effective_radius, is_rock
     ships = contact_index.ships_in(pset)
     min_r = sensor_dials.get("min_blocker_radius_gu")
     sig = (now, _tick_time, len(ships), min_r)
@@ -124,7 +124,7 @@ def _major_rocks(pset, now):
         return hit[1]
     rocks = []
     for s in ships:
-        if isinstance(s, RockClass):
+        if is_rock(s):
             r = effective_radius(s)
             if r >= min_r:
                 x, y, z = _get_xyz(s)

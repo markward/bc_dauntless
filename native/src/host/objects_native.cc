@@ -265,6 +265,8 @@ int is_object(PyObject* o) {
 // The family's fields a kernel reads (the row's) and the members, copied.
 void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     t._hidden = f._hidden;
+    // The rock flag (rocks_native.h THE FLAG; C runtime phase 2 Task 12).
+    t.is_rock = f.is_rock;
     t._radius = f._radius;
     t._scale = f._scale;
     t._containing_set = f._containing_set;

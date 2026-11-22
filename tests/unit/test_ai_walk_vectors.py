@@ -1143,8 +1143,6 @@ def _reclassify_mid_set_scene(mp):
     generator's isinstance was: A's Update on its third walk (tick 2) turns
     R, later in A's own (already snapshotted) set, into a rock with its AI
     still installed, so R is not ticked from that tick on; B after it is."""
-    from engine.appc import native_combat
-    from engine.rocks.rock import RockClass
     from tests.helpers.ai_rows import roster_sets
     a, r, b = _ship("A"), _ship("R"), _ship("B")
     for s in (r, b):
@@ -1153,8 +1151,7 @@ def _reclassify_mid_set_scene(mp):
 
     def on_update(n):
         if n == 3:
-            r.__class__ = RockClass
-            native_combat.reclassify(r)
+            _h._test_set_rock(r, True)      # the rock flag alone
     _install(a, _plist(a, "ARoot", (1, _leaf(a, "AL", on_update=on_update))))
     roster_sets(mp, [("S1", [a, r, b])])
     return awv.Scene([a, r, b])
