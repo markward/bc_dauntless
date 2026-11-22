@@ -189,26 +189,12 @@ def _subsystem_world_position(ship, subsystem):
     return subsystem_world_position(subsystem, ship)
 
 
-def _splash_weight(r_sub: float, r_hit: float, d: float) -> float:
-    """Linear falloff weight for splash damage attribution.
-
-    `r_sub`  — subsystem catchment radius
-    `r_hit`  — weapon splash radius
-    `d`      — distance from impact point to subsystem world position
-
-    Returns 1.0 when the impact is inside (or on the surface of) the
-    subsystem sphere, decays linearly to 0 at the combined-sphere edge,
-    and is exactly 0 at or beyond. A zero `r_hit` degenerate weapon
-    returns 0.0 with no division by zero.
-    """
-    if r_hit <= 0.0:
-        return 0.0
-    raw = (r_sub + r_hit - d) / r_hit
-    if raw <= 0.0:
-        return 0.0
-    if raw >= 1.0:
-        return 1.0
-    return raw
+#: _splash_weight(r_sub, r_hit, d): the linear splash falloff -- 1.0 inside
+#: (or on) the subsystem sphere, linear to 0 at the combined edge, 0 at or
+#: beyond, 0.0 for a zero r_hit (no division). C (dauntless/combat/damage.h
+#: splash_falloff, the damage kernel's own; C runtime phase 2 Task 12
+#: slice 3).
+_splash_weight = _host.death_splash_weight
 
 
 #: THE SUBSYSTEM WALK: every leaf subsystem of a ship, the hull excluded --

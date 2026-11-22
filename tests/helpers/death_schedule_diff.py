@@ -30,10 +30,12 @@ WHAT IS STUBBED (presentation, not schedule): a blast's
 final barrage ``_fire_final`` (any signature: a cascade state or a ship),
 ``rocks.death._break_up``; ``splash_damage.apply``; a ``("plan",
 times)`` op scripts ``death_cascade.plan``'s next answer; each ship's
-``AddDamage`` (instance level) and the hull cascade's ``DestroySystem``
-(the C death bodies' TEST seam, ``_dauntless_host._test_death_spy``, since
-C runtime phase 2 Task 12 slice 3 made the method C). Each records a row
-and then runs the actions armed on it.
+the blast's ``AddDamage``, the hull cascade's ``DestroySystem``, the SPLASH
+body's splash and begin's plan (the C death bodies' TEST seam,
+``_dauntless_host._test_death_spy``, since C runtime phase 2 Task 12 slice
+3 made them C; ``splash_damage.apply`` stays patched for the lifetime
+path's Python call). Each records a row and then runs the actions armed on
+it.
 
 THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
 
@@ -219,6 +221,7 @@ class World:
         self.stock = []
         self.plans = []
         self.destroy = {}       # label -> the cascade's DestroySystem spy
+        self.add_damage = {}    # label -> the blast's AddDamage spy
 
     # labels
     def label(self, obj):
@@ -293,10 +296,11 @@ class World:
             w.fire("SetTargetSubsystem", label)
             return set_sub(sub)
 
-        ship.AddDamage = add_damage
-        # The cascade's DestroySystem is the C method since C runtime phase
-        # 2 Task 12 slice 3 (a ship attribute is never called): the spy is
-        # reached through the death bodies' seam (install below).
+        # The blast's AddDamage and the cascade's DestroySystem are C since
+        # C runtime phase 2 Task 12 slice 3 (a ship attribute is never
+        # called): the spies are reached through the death bodies' seam
+        # (install below).
+        w.add_damage[label] = add_damage
         w.destroy[label] = destroy_system
         ship.SetDead = set_dead_w
         ship.SetTarget = set_target_w
@@ -335,13 +339,11 @@ def install(w):
         w.fire("final", label)
     mp.setattr(death_cascade, "_fire_final", final)
 
-    plan = death_cascade.plan
-
-    def plan_w(duration, rand=None):
+    def plan_w(duration):
+        # ship_death.begin's plan (C): a scripted one, else drawn.
         if w.plans:
             return list(w.plans.pop(0))
-        return plan(duration, rand)
-    mp.setattr(death_cascade, "plan", plan_w)
+        return NotImplemented
 
     def breakup(rock, pSet, name, killer=None):
         w.row("breakup", w.label(rock), name)
@@ -417,9 +419,17 @@ def install(w):
     # cleared by run()'s finally.
     import _dauntless_host as _hd
 
-    def death_spy(kind, ship, *args):
-        assert kind == "DestroySystem", kind
-        return w.destroy[w.label(ship)](*args)
+    def death_spy(kind, *args):
+        if kind == "DestroySystem":
+            return w.destroy[w.label(args[0])](*args[1:])
+        if kind == "AddDamage":
+            return w.add_damage[w.label(args[0])](*args[1:])
+        if kind == "splash":
+            return splash(*args)
+        if kind == "duration":
+            return NotImplemented
+        assert kind == "plan", kind
+        return plan_w(*args)
     _hd._test_death_spy(death_spy)
 
 

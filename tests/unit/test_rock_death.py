@@ -55,38 +55,37 @@ def _events(monkeypatch):
 def test_hull_zero_routes_to_rock_death_not_ship_death(monkeypatch):
     from engine.appc import ship_death
     from engine.rocks import death
-    called = []
-    monkeypatch.setattr(ship_death, "begin", lambda *a, **k: called.append(a))
+    # The death check begins the death in C (Task 12 slice 3): read off the
+    # ship death table, not a ship_death.begin spy.
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     rock.DamageSystem(rock.GetHull(), 1e9)
     effect_queue.boundary()                 # the tick boundary (ruling M5)
-    assert called == []
+    assert ship_death.entries() == []
     assert death.is_dying_rock(rock)
 
 
 def test_destroy_system_routes_to_rock_death(monkeypatch):
     from engine.appc import ship_death
     from engine.rocks import death
-    called = []
-    monkeypatch.setattr(ship_death, "begin", lambda *a, **k: called.append(a))
+    # The death check begins the death in C (Task 12 slice 3): read off the
+    # ship death table, not a ship_death.begin spy.
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     rock.DestroySystem(rock.GetHull())
     effect_queue.boundary()                 # the tick boundary (ruling M5)
-    assert called == []
+    assert ship_death.entries() == []
     assert death.is_dying_rock(rock)
 
 
 def test_ship_hull_zero_still_uses_ship_death(monkeypatch):
     from engine.appc import ship_death
-    called = []
-    monkeypatch.setattr(ship_death, "begin", lambda *a, **k: called.append(a))
     ship = _make(App.GENUS_SHIP)
     _in_set(ship, "Ship")
     ship.DamageSystem(ship.GetHull(), 1e9)
     effect_queue.boundary()                 # the tick boundary (ruling M5)
-    assert len(called) == 1
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
+    ship_death.reset()
 
 
 def test_event_order_and_lifetime(monkeypatch):
@@ -274,13 +273,17 @@ def test_small_rock_queues_debris_not_objects():
 def test_rock_death_clears_target_locks(monkeypatch):
     from engine.appc import ship_death
     from engine.rocks import death
-    cleared = []
-    monkeypatch.setattr(ship_death, "_clear_target_locks", lambda s: cleared.append(s))
+    # The removal's lock scan is C (ship_death._remove, Task 12 slice 3):
+    # a real lock on the rock is released.
     rock = _make(App.GENUS_ASTEROID)
-    _in_set(rock, "Asteroid 5b")
+    pset = _in_set(rock, "Asteroid 5b")
+    shooter = _make(App.GENUS_SHIP)
+    pset.AddObjectToSet(shooter, "Shooter")
+    shooter.SetTarget(rock)
+    assert shooter.GetTarget() is rock
     death.begin(rock)
     death.advance(1.0)
-    assert rock in cleared
+    assert shooter.GetTarget() is None
 
 
 def test_reset_drops_pending_and_removed_rock_is_skipped(monkeypatch):

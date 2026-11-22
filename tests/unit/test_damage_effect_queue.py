@@ -453,8 +453,11 @@ def test_the_splash_is_delivered_after_the_exploding_handlers(monkeypatch):
         return _orig(evt)
 
     monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
-    monkeypatch.setattr(splash_damage, "apply",
-                        lambda s, ship_instances=None: order.append("splash"))
+    # The SPLASH body's splash is C (Task 12 slice 3): seen through the
+    # death bodies' seam.
+    import _dauntless_host as _hd
+    _hd._test_death_spy(lambda kind, *a: order.append("splash")
+                        if kind == "splash" else NotImplemented)
     ship.DestroySystem(ship.GetHull())
     eq.boundary()
     assert order == ["exploding", "splash"]

@@ -297,8 +297,14 @@ def do(w, op):
     elif kind == "vd_world":
         _, label, pt, r, dmg = op[:5]
         if len(op) > 5:
-            with vd.hole_scale(op[5]):
+            # The blast's hole scale (C state since C runtime phase 2 Task
+            # 12 slice 3: death_native.h; visible_damage.hole_scale is gone).
+            import _dauntless_host as _hd
+            prev = _hd.death_hole_scale(op[5])
+            try:
                 vd.queue_world_hole(w.obj(label), TGPoint3(*pt), r, dmg)
+            finally:
+                _hd.death_hole_scale(prev)
         else:
             vd.queue_world_hole(w.obj(label), TGPoint3(*pt), r, dmg)
     elif kind == "vd_body":

@@ -79,9 +79,18 @@
 
 #include <pybind11/pybind11.h>
 
+#include <vector>
+
 namespace dauntless::host::death_walk {
 
 // Add the bindings to `m`. Throws (pybind) on failure.
 void install(pybind11::module_& m);
+
+// For native callers (death_native.h's ship_death.begin, retire, _remove):
+// death_begin's entry (`rand` None: S1), _mark_dead's sequence and the lock
+// scan. Each 0, or -1 with a Python error. The GIL held.
+int begin_entry(PyObject* ship, double duration, std::vector<double> blasts, PyObject* rand);
+int mark_dead_ship(PyObject* ship);
+int clear_ship_locks(PyObject* ship);
 
 }  // namespace dauntless::host::death_walk

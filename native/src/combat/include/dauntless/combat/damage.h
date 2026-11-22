@@ -233,4 +233,9 @@ bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship);
 // Exposed for the tests (damage_test.cc).
 int shield_face(const Mirror& m, int64_t ship, const Vec3& point);
 
+// combat._splash_weight (DM H3): the linear falloff, 1 inside the
+// subsystem sphere, 0 at or past the combined edge, 0 for r_hit <= 0. Also
+// the death splash's weight (host death_native.h).
+double splash_falloff(double r_sub, double r_hit, double d);
+
 }  // namespace dauntless::combat

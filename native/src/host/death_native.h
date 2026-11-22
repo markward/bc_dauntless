@@ -49,6 +49,34 @@
 //     / push_art_detached); a ship refusing the write answers a fresh set.
 //     articulation_native.cc asks is_detached directly (no lookup by name).
 //
+//   THE THROES (the deleted ship_death.begin / deliver_splash / _remove /
+//     retire / _out_of_action / _broadcast_exploding / _broadcast_destroyed,
+//     death_cascade.roll_duration / roll_blast_scale / plan / begin /
+//     _fire_blast, splash_damage.apply / _impact_point, combat._splash_weight
+//     (dauntless/combat/damage.h splash_falloff), visible_damage.queue_* and
+//     its hole scale, DamageableObject.AddDamage and AddObjectDamageVolume).
+//     begin: nothing for None or a ship out of action; SetDying(True); the
+//     window (roll_duration on BC's stream: a set lifetime <= 1e6 honoured,
+//     else rand(100) / 10 + 5) and the plan against it (rand(4) x 0.15
+//     spacing, <= 200 blasts) into the death walk's entry (death_walk.h
+//     begin_entry); the death script (RunDeathScript) in the presentation
+//     scope, swallowed; ET_OBJECT_EXPLODING with the killer's id; SPLASH
+//     queued. A blast (the walk's _fire_blast, raise-safe): the damage roll
+//     rand(10) < 3 FIRST; the point on the model (in the presentation scope
+//     when it only shows); the size multiplier from the dial's tiers
+//     (death_cascade.BLAST_SIZE_TIERS, read at use) on the blast's stream if
+//     it damages, else P; a damaging blast's AddDamage(point, radius / 4,
+//     600) under that hole scale; then the presentation callouts
+//     death_cascade._debris_explosion / _light / _death_sound (SDK Effects
+//     and sounds in the presentation scope: Python, by name at each call).
+//     The splash: every other non-rock ship (ship_iter.iter_ships) in the
+//     source's frame (frames.containing_set / offset_between) within the
+//     authored radius takes `amount x splash_falloff(world_radius, radius,
+//     d)` at its traced hull point (combat._resolve_hit_point), shields
+//     bypassed, through combat.apply_hit (the bridge's glue, by name); each
+//     hit's Exception swallowed. The frame profiler's casc.* sub-scopes are
+//     gone (a C body opens no Python scope); their time is the walk's.
+//
 // THE RULE (method_table.h): an App method these bodies ask is the C
 // function the method table installed (a patch or an instance attribute is
 // never called: programme spec §3.2); a test double is asked by attribute.
@@ -58,10 +86,18 @@
 //
 // THE RECORDER'S SEAM (TEST ONLY): `_test_death_spy(fn)` (None clears):
 // while set, the hull cascade's fire calls `fn("DestroySystem", ship, sub)`
-// in place of the ship's DestroySystem -- the death-schedule recorder
+// in place of the ship's DestroySystem, a damaging blast `fn("AddDamage",
+// ship, point, radius, strength)` in place of AddDamage, the SPLASH body
+// `fn("splash", ship)` in place of the splash, and begin `fn("duration",
+// ship)` / `fn("plan", duration)` (the answer is the window / the plan);
+// an answer of NotImplemented runs the real call -- the death-schedule
+// recorder
 // (tests/helpers/death_schedule_diff.py) records the cascade's walk there,
-// as its per-ship wrap of the deleted Python method did. One global null
-// check on the production path.
+// as its per-ship wrap of the deleted Python method did.
+// `_test_death_stream(fn)`: while set, BC's stream in these bodies (the
+// window, the plan, a blast with no stream of its own) is `fn(n)`: the
+// deleted `death_cascade._rand` a test patched. One global null check each
+// on the production path.
 //
 // Main thread, the GIL held.
 #pragma once
@@ -92,7 +128,16 @@ int is_detached(PyObject* ship, PyObject* part_name);
 // -> 1, else bool(sub.IsTargetable()). 1 / 0 / -1.
 int is_targetable(PyObject* sub);
 
+// THE THROES. ship_death.begin(ship, killer): 0, or -1. SPLASH's body
+// (ship_death.deliver_splash, raise-safe): 0, or -1 (a BaseException).
+int ship_begin(PyObject* ship, PyObject* killer);
+int deliver_splash(PyObject* ship);
+
 // The methods (methods/object.def).
+PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames);
+PyObject* add_object_damage_volume(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                   PyObject* kwnames);
 PyObject* damage_system(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                         PyObject* kwnames);
 PyObject* destroy_system(PyObject* self, PyObject* sub);

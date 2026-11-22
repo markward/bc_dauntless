@@ -45,11 +45,11 @@ GAMEPLAY_FUNCTIONS = {
 }
 
 # The presentation functions of modules that also hold gameplay draws.
-# roll_blast_scale names no stream itself: its caller (_fire_blast) passes S1 for a
-# damaging blast and P for one that only shows, and the cascade's S1 pin
-# (test_death_cascade) checks that choice.
+# (death_cascade's roll_blast_scale is C since C runtime phase 2 Task 12
+# slice 3: its stream choice -- S1 for a damaging blast, P for one that only
+# shows -- is pinned by test_native_death_throes and test_death_cascade.)
 PRESENTATION_FUNCTIONS = {
-    "engine/appc/death_cascade.py": ("roll_blast_scale", "_fire_final",
+    "engine/appc/death_cascade.py": ("_fire_final",
                                      "_debris_explosion", "_death_sound",
                                      "_light", "_tune"),
     "engine/appc/hit_feedback.py": ("_play_audio", "_pick_sound"),

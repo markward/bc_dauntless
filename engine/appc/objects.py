@@ -180,9 +180,8 @@ class DamageableObject(PhysicsObjectClass):
     phase 2 Task 8, objects_native.h). Owns a ``TGModelPropertySet``
     populated by hardpoint scripts via ``mod.LoadPropertySet(
     pShip.GetPropertySet())`` (SDK loadspacehelper.py:87); ``SetupProperties``
-    then walks it. DamageSystem and DestroySystem are C (Task 12 slice 3,
-    native/src/host/death_native.h); AddDamage stays Python until slice
-    3's visible-damage part."""
+    then walks it. AddDamage, DamageSystem and DestroySystem are C (Task 12
+    slice 3, native/src/host/death_native.h)."""
 
     def __init__(self):
         super().__init__()
@@ -190,29 +189,6 @@ class DamageableObject(PhysicsObjectClass):
         self._property_set = TGModelPropertySet()
         _host_mod.object_init(self, "damageable")
 
-    def AddDamage(self, pEmitPos, fRadius, fDamage) -> None:
-        """SDK ``DamageableObject_AddDamage(pEmitPos, fRadius, fDamage)`` — the
-        explosion / collision damage primitive (Effects.DeathExplosionDamage,
-        mission ``*.AddDamage(...)``). Two faithful effects:
-
-        1. Leaves the visible hole: an Internal hull-damage record at
-           `pEmitPos` (a world-space point, e.g. GetRandomPointOnModel).
-        2. Deals GAMEPLAY damage to hull/subsystems BYPASSING shields —
-           verified by dev-console probe q02 (hull dropped, faces untouched),
-           unlike normal weapon fire which strict-cascades through shields.
-
-        The gameplay half runs only for full ships (``ShipClass`` carries the
-        hull/shield/subsystem surface ``apply_hit`` needs); bare damageable
-        props (wrecks, debris) just take the visible hole.
-        """
-        from engine.appc import visible_damage
-        visible_damage.queue_world_hole(self, pEmitPos, fRadius, fDamage)
-        from engine.appc.ships import ShipClass
-        if isinstance(self, ShipClass) and all(
-                hasattr(pEmitPos, ax) for ax in ("x", "y", "z")):
-            from engine.appc import combat
-            combat.apply_hit(self, float(fDamage), pEmitPos, source=None,
-                             splash_radius=float(fRadius), bypass_shields=True)
 
 
 _c_getters.install(DamageableObject)

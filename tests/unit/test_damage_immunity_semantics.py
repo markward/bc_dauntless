@@ -16,6 +16,8 @@ M5, R2, R4, R5).
 from tests.helpers import sub_members as _sm
 import pytest
 
+import App
+
 from engine.appc import effect_queue, ship_death, subsystem_cascade, warp_core_breach
 from engine.appc.combat import apply_hit
 from engine.appc.math import TGPoint3
@@ -248,30 +250,40 @@ def test_clearing_invincibility_does_not_kill_retroactively():
     assert ship.IsDying() == 1
 
 
+def _exploding(monkeypatch):
+    """(source, firing player id) per ET_OBJECT_EXPLODING: the death check
+    begins the death in C (Task 12 slice 3), so the death is read off its
+    event and the death table, not a ship_death.begin spy."""
+    seen = []
+    add = App.g_kEventManager.AddEvent
+
+    def spy(evt):
+        if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
+            seen.append((evt.GetSource(), evt.GetFiringPlayerID()))
+        return add(evt)
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    return seen
+
+
 def test_the_death_carries_the_killer(monkeypatch):
-    begun = []
-    monkeypatch.setattr(ship_death, "begin",
-                        lambda s, killer=None: begun.append((s, killer)))
+    seen = _exploding(monkeypatch)
     ship = _ship()
     shooter = _ship("Shooter")
     ship.DamageSystem(ship.GetHull(), 5000.0, shooter)
     effect_queue.boundary()
-    assert begun == [(ship, shooter)]
+    assert seen == [(ship, shooter.GetObjID())]
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
+    ship_death.reset()
 
 
 def test_two_fatal_writes_begin_one_death(monkeypatch):
-    begun = []
-    real = ship_death.begin
-
-    def spy(s, killer=None):
-        begun.append(s)
-        real(s, killer=killer)
-    monkeypatch.setattr(ship_death, "begin", spy)
+    seen = _exploding(monkeypatch)
     ship = _ship()
     ship.DamageSystem(ship.GetHull(), 5000.0)
     ship.DamageSystem(ship.GetHull(), 5000.0)
     effect_queue.boundary()
-    assert begun == [ship]
+    assert [s for s, _id in seen] == [ship]
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
     ship_death.reset()
 
 

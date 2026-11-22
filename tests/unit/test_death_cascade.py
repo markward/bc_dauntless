@@ -277,11 +277,13 @@ def test_the_tier_table_is_a_dial():
 
 def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
     """m scales the debris explosion and the light, and reaches the VISIBLE
-    hole through visible_damage.hole_scale. AddDamage also deals gameplay
+    hole through the hole scale (death_native.h). AddDamage also deals gameplay
     damage (combat.apply_hit), so its own arguments stay BC's."""
-    from engine.appc import visible_damage
+    import _dauntless_host as _hd
     seen = {}
-    monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand: 2.2)
+    # m = 2.2 from the dial's table (read at use by the C roll; Task 12
+    # slice 3: the roll is C, never a patched attribute).
+    monkeypatch.setattr(death_cascade, "BLAST_SIZE_TIERS", ((1.0, 2.2, 2.2),))
     monkeypatch.setattr(death_cascade, "_debris_explosion",
                         lambda ship, pt, size, rand=None: seen.setdefault("fire", size))
     monkeypatch.setattr(death_cascade, "_light",
@@ -290,7 +292,7 @@ def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
     class Ship(FakeShip):
         def AddDamage(self, pEmitPos, fRadius, fDamage):
             super().AddDamage(pEmitPos, fRadius, fDamage)
-            seen["scale"] = visible_damage.current_hole_scale()
+            seen["scale"] = _hd.death_hole_scale()
 
     ship = Ship(radius=4.0)
     death_cascade._fire_blast(ship, False, lambda n: 0)
@@ -301,7 +303,7 @@ def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
     (_pt, r, s), = ship.damage_calls
     assert r == pytest.approx(4.0 * death_cascade.DAMAGE_RADIUS_FRACTION)
     assert s == pytest.approx(death_cascade.DAMAGE_STRENGTH)
-    assert visible_damage.current_hole_scale() == 1.0, "scale ends with the call"
+    assert _hd.death_hole_scale() == 1.0, "scale ends with the call"
 
 
 # ── Presentation never moves a gameplay roll (presentation RNG; map

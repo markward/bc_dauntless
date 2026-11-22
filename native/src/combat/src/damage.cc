@@ -673,4 +673,8 @@ void apply_hit_rowless(Mirror& m, const HitInput& in,
     });
 }
 
+double splash_falloff(double r_sub, double r_hit, double d) {
+    return splash_weight(r_sub, r_hit, d);
+}
+
 }  // namespace dauntless::combat

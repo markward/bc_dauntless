@@ -58,6 +58,12 @@ IN_FLIGHT_RESETS = (
     # test that sets it without a finally would leak a Python callback into
     # every later native record and mesh query (C3 review m-2).
     ("_dauntless_host", "dq_set_observer"),
+    # The death bodies' TEST-ONLY seams (C runtime phase 2 Task 12 slice 3,
+    # death_native.h; no argument: off): left set, a finished test's spy
+    # would replace every later cascade's DestroySystem / blast AddDamage /
+    # splash / plan, its stream every later death's rolls.
+    ("_dauntless_host", "_test_death_spy"),
+    ("_dauntless_host", "_test_death_stream"),
     # The TEST-ONLY presentation observer (Stage 9+10 Task E1,
     # `presentation_set_observer()`, no argument: off): the same leak.
     ("_dauntless_host", "presentation_set_observer"),

@@ -253,8 +253,6 @@ PyObject* set_collisions_on(PyObject* self, PyObject* v);
 PyObject* can_collide(PyObject* self, PyObject*);
 PyObject* enable_collisions_with(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                  PyObject* kwnames);
-PyObject* add_object_damage_volume(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
-                                   PyObject* kwnames);
 PyObject* disable_glow_alpha_maps(PyObject* self, PyObject*);
 PyObject* remove_visible_damage(PyObject* self, PyObject*);
 PyObject* set_vis_radius_mod(PyObject* self, PyObject* v);

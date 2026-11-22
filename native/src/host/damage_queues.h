@@ -78,6 +78,8 @@
 
 #include <pybind11/pybind11.h>
 
+#include <vector>
+
 namespace dauntless::host::damage_queues {
 
 // Add the bindings to `m`. Throws (pybind) on failure.
@@ -87,6 +89,13 @@ void install(pybind11::module_& m);
 // its RADIUS_SCALE (pushed by dq_ib_configure): the queue's checks are
 // death_native.h's (C runtime phase 2 Task 12 slice 3). The GIL held.
 void ib_push(PyObject* ship, PyObject* sub, double radius);
+// visible_damage's appends (the queue_* checks and conversions are
+// death_native.h's since Task 12 slice 3): `kind` 0 a body volume, 1 a world
+// hole; a scuff. The GIL held.
+void vd_queue(int kind, PyObject* ship, double x, double y, double z, double influ,
+              double strength);
+void vd_queue_scuff(PyObject* ship, double x, double y, double z, double radius,
+                    double intensity, std::vector<double> tangent, double dent);
 double ib_radius_scale();
 
 // warp_core_breach.arm(ship) for native callers (the death check, C

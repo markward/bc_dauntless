@@ -134,6 +134,10 @@ set(HOST_BINDINGS_SOURCES
 #   ships_native.cc      the ship family (C runtime phase 2 Task 13):
 #                        SetupProperties' CloakStrength scaling, the
 #                        deleted Python's arithmetic
+#   death_native.cc      the death and damage bodies (C runtime phase 2
+#                        Task 12 slice 3): the cascade's plan and blast
+#                        rolls, the splash distances and weights, the
+#                        deleted Python's arithmetic
 #   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
 #                        dwell sums, the charge percentages, CanHit's
 #                        distance and aim, the deleted Python's arithmetic
@@ -247,6 +251,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     radiation_chunk.cc
     weapons_native.cc
     ships_native.cc
+    death_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

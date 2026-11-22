@@ -12,9 +12,8 @@
 // (native/src/host/objects_native.h). An entry sits on the class the deleted
 // Python method sat on (the surface is unchanged): a name not on BC's
 // surface there is an EXTENSION (ours, pinned). DamageableObject's
-// DamageSystem and DestroySystem are C since Task 12 slice 3
-// (death_native.h); AddDamage stays Python until slice 3's visible-damage
-// part.
+// AddDamage, DamageSystem and DestroySystem are C since Task 12 slice 3
+// (death_native.h).
 
 // ── TGObject ────────────────────────────────────────────────────────────────
 METHOD(TGObject, GetObjID, SLOT(_obj_id), METH_NOARGS)
@@ -326,10 +325,15 @@ METHOD(DamageableObject, EnableCollisionsWith, objects::enable_collisions_with, 
 DOC(DamageableObject, EnableCollisionsWith,
     "EnableCollisionsWith(other, on): collisions between this object and one other, "
     "by its ObjID (symmetric skip).")
-METHOD(DamageableObject, AddObjectDamageVolume, objects::add_object_damage_volume, METH_FASTCALL | METH_KEYWORDS)
+METHOD(DamageableObject, AddObjectDamageVolume, death::add_object_damage_volume, METH_FASTCALL | METH_KEYWORDS)
 DOC(DamageableObject, AddObjectDamageVolume,
     "AddObjectDamageVolume(x, y, z, radius, strength): an authored body-frame damage "
     "sphere (engine.appc.visible_damage).")
+METHOD(DamageableObject, AddDamage, death::add_damage_method, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, AddDamage,
+    "AddDamage(pEmitPos, fRadius, fDamage): the explosion primitive -- the visible "
+    "hole at the world point (visible_damage), then, for a ShipClass and a point "
+    "with x / y / z, the gameplay hit bypassing shields (combat.apply_hit).")
 METHOD(DamageableObject, DamageSystem, death::damage_system, METH_FASTCALL | METH_KEYWORDS)
 DOC(DamageableObject, DamageSystem,
     "DamageSystem(subsystem, amount, source=None): the subsystem's condition less "

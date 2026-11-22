@@ -415,12 +415,20 @@ def _run(mp, ships):
     # The death window: a short fixed death (DEATH_THROES_S, DEATH_PLAN) for
     # every ship that dies here, and the hook that kills DEATH_SHIPS on the
     # traced window's first tick (armed after the warm-up).
-    from engine.appc import death_cascade, ship_death
-    mp.setattr(death_cascade, "roll_duration",
-               lambda ship, rand=None: DEATH_THROES_S)
-    mp.setattr(death_cascade, "plan",
-               lambda duration, rand=None: list(DEATH_PLAN))
-    mp.setattr(death_cascade, "_rand", lambda n: 0)
+    from engine.appc import ship_death
+    # The window, the plan and BC's stream in the death bodies, scripted
+    # through their C seams (C runtime phase 2 Task 12 slice 3 made them C;
+    # cleared between tests by tests/helpers/in_flight.py).
+    import _dauntless_host as _hd
+
+    def death_spy(kind, *args):
+        if kind == "duration":
+            return DEATH_THROES_S
+        if kind == "plan":
+            return list(DEATH_PLAN)
+        return NotImplemented
+    _hd._test_death_spy(death_spy)
+    _hd._test_death_stream(lambda n: 0)
     doomed = [player.GetContainingSet().GetObject(n) for n in DEATH_SHIPS]
     assert all(s is not None for s in doomed), DEATH_SHIPS
     kill = {"armed": False}
@@ -603,16 +611,18 @@ def test_the_scene_reaches_every_stage(runs):
     "delivery" native context (Stage 9+10 Task D4) -- the 1 Hz sweep
     runs, and the death window ran whole in both runs (Stage 9+10 Task D6):
     exactly DEATH_SHIPS died, each is dead and a hulk at the window's end,
-    and the death's Python bodies (the begin, the native walk's blast and
-    final-barrage callouts) ran in it."""
+    and the death's Python bodies (the blast's fireball and the native
+    walk's final-barrage callouts) ran in it."""
     small, large = runs
     assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
     for probe in runs:
         seen = {k for _o, k in probe.calls}
         for key in (("engine/appc/nebula_runtime.py", "deliver_env"),
                     ("engine/appc/sensor_contacts.py", "_sweep"),
-                    ("engine/appc/ship_death.py", "begin"),
-                    ("engine/appc/death_cascade.py", "_fire_blast"),
+                    # The begin and the blast are C since C runtime phase
+                    # 2 Task 12 slice 3 (death_native.h): the blast's
+                    # presentation callout is the Python it reaches.
+                    ("engine/appc/death_cascade.py", "_debris_explosion"),
                     ("engine/appc/death_cascade.py", "_fire_final")):
             assert key in seen, key
         assert probe.deaths == sorted((n, "hulk") for n in DEATH_SHIPS), (

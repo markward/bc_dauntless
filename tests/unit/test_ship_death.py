@@ -58,10 +58,11 @@ def test_begin_applies_death_splash(monkeypatch):
     objects (BC m_splashDamage). ship_death.begin is the single fire point;
     the splash is queued after its ET_OBJECT_EXPLODING and delivered at the
     tick boundary (native damage M2)."""
-    from engine.appc import splash_damage
+    import _dauntless_host as _hd
     hit = []
-    monkeypatch.setattr(splash_damage, "apply",
-                        lambda ship, ship_instances=None: hit.append(ship))
+    # The SPLASH body's splash (C), seen through the death bodies' seam.
+    _hd._test_death_spy(lambda kind, *a: hit.append(a[0]) if kind == "splash"
+                        else NotImplemented)
     ship = FakeShip()
     ship_death.begin(ship)
     effect_queue.boundary()             # the tick boundary
@@ -230,22 +231,19 @@ class FakeSub:
 
 
 class FakeDamageable(DamageableObject):
-    """DamageableObject with a hull + lifecycle flags, for trigger tests."""
+    """DamageableObject with a hull, for trigger tests. Its lifecycle flags
+    are the native record's (IsDying / SetDying / IsDead / SetDead are C
+    methods the death bodies call directly since C runtime phase 2 Task 12
+    slice 3: a Python override would be seen by Python callers only)."""
     def __init__(self):
         super().__init__()
         self._hull = FakeSub(critical=1)
-        self._dying = False
-        self._dead = False
         self._name = "Subject"
         self._set = FakeSet()
     def GetHull(self):           return self._hull
     def GetName(self):           return self._name
     def GetContainingSet(self):  return self._set
     def GetRadius(self):         return 1.0
-    def IsDying(self):           return 1 if self._dying else 0
-    def IsDead(self):            return 1 if self._dead else 0
-    def SetDying(self, v):       self._dying = bool(v)
-    def SetDead(self, v=True):   self._dead = bool(v) if v is not True else True
 
 
 def test_damaging_critical_subsystem_to_zero_triggers_death():
@@ -788,7 +786,8 @@ def test_death_explosion_tuning_matches_bc(monkeypatch):
     and a missing multiply would pass unnoticed. The blast size tier (Ruling
     5, test_death_cascade.py) is pinned to 1 so this reads BC's base size.
     """
-    monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand=None: 1.0)
+    # Every blast at size 1 (the dial's table, read at use by the C roll).
+    monkeypatch.setattr(death_cascade, "BLAST_SIZE_TIERS", ((1.0, 1.0, 1.0),))
     from engine.appc import particles
     particles.reset()
     radius = 8.0
@@ -935,7 +934,8 @@ def test_explosion_light_radius_follows_the_fireball_size(monkeypatch):
     """The light must be sized off the SAME formula the sprite uses, not a
     second copy of it — ship_death passes its computed size through. The
     blast size tier is pinned to 1 (BC's base size)."""
-    monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand=None: 1.0)
+    # Every blast at size 1 (the dial's table, read at use by the C roll).
+    monkeypatch.setattr(death_cascade, "BLAST_SIZE_TIERS", ((1.0, 1.0, 1.0),))
     from engine.appc import explosion_lights
     ship = _lit_ship(20.0)
 
@@ -1054,7 +1054,11 @@ def _run_full_death(ship, seconds=None):
 # for pure-timing tests, cannot be reused here -- rand(10) -> 5 fails `< 3`,
 # so it would carve NOTHING, ever.
 def _pin_cascade_rand(monkeypatch):
-    monkeypatch.setattr(death_cascade, "_rand", lambda n: n // 4)
+    """BC's stream in the death bodies, scripted (the C seam that replaced
+    patching the deleted death_cascade._rand; cleared between tests by
+    tests/helpers/in_flight.py)."""
+    import _dauntless_host as _hd
+    _hd._test_death_stream(lambda n: n // 4)
 
 
 def test_throes_duration_varies_per_ship():

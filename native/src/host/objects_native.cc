@@ -1870,15 +1870,6 @@ PyObject* enable_collisions_with(PyObject* self, PyObject* const* args, Py_ssize
     return out;
 }
 
-PyObject* add_object_damage_volume(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
-                                   PyObject* kwnames) {
-    if (!no_kwargs("DamageableObject.AddObjectDamageVolume", kwnames) ||
-        !nargs_is("DamageableObject.AddObjectDamageVolume", nargs, 5, 5))
-        return nullptr;
-    return call_mod_none("engine.appc.visible_damage", "queue_body_volume",
-                         {self, args[0], args[1], args[2], args[3], args[4]});
-}
-
 PyObject* disable_glow_alpha_maps(PyObject* self, PyObject*) {
     return call_mod_none("engine.appc.glow_maps", "disable_object", {self});
 }

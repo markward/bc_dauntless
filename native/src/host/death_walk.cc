@@ -264,6 +264,15 @@ py::dict cascade_dict(const dw::Cascade<Obj>& c) {
 
 }  // namespace
 
+int begin_entry(PyObject* ship, double duration, std::vector<double> blasts, PyObject* rand) {
+    dw::begin(table(), py::reinterpret_borrow<Obj>(ship), duration, std::move(blasts),
+              py::reinterpret_borrow<Obj>(rand));
+    return 0;
+}
+
+int mark_dead_ship(PyObject* ship) { return mark_dead(ship); }
+int clear_ship_locks(PyObject* ship) { return clear_locks(ship); }
+
 void install(py::module_& m) {
     g_names = Names{intern("SetDead"),
                     intern("_ai"),

@@ -378,17 +378,22 @@ def test_the_hole_cap_scales_with_strength(rig):
 
 
 def test_hole_scale_sizes_only_the_visible_entry():
-    """visible_damage.hole_scale(m) (the death cascade's blast size) scales
-    the queued visible radius and strength while it is active, never after."""
+    """The hole scale (the death cascade's blast size; C state since C
+    runtime phase 2 Task 12 slice 3, death_native.h) scales the queued
+    visible radius and strength while it is set, never after."""
+    import _dauntless_host as _hd
     ship = object()
-    with visible_damage.hole_scale(2.0):
-        assert visible_damage.current_hole_scale() == 2.0
+    prev = _hd.death_hole_scale(2.0)
+    try:
+        assert _hd.death_hole_scale() == 2.0
         visible_damage.queue_world_hole(ship, TGPoint3(1.0, 0.0, 0.0), 0.5, 600.0)
+    finally:
+        _hd.death_hole_scale(prev)
     visible_damage.queue_world_hole(ship, TGPoint3(1.0, 0.0, 0.0), 0.5, 600.0)
     scaled, plain = visible_damage.entries()
     assert (scaled["influ"], scaled["strength"]) == pytest.approx((1.0, 1200.0))
     assert (plain["influ"], plain["strength"]) == pytest.approx((0.5, 600.0))
-    assert visible_damage.current_hole_scale() == 1.0
+    assert _hd.death_hole_scale() == 1.0
 
 
 def test_add_damage_asks_for_severed_parts(rig, monkeypatch):

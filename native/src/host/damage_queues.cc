@@ -945,6 +945,25 @@ void vd_push(VdKind kind, const Obj& ship, double x, double y, double z) {
 
 }  // namespace
 
+void vd_queue(int kind, PyObject* ship_p, double x, double y, double z, double influ,
+              double strength) {
+    const Obj ship = py::reinterpret_borrow<Obj>(ship_p);
+    vd_push(kind == 0 ? VdKind::kBody : VdKind::kWorld, ship, x, y, z);
+    st().vis.pending.back()->influ = influ;
+    st().vis.pending.back()->strength = strength;
+}
+
+void vd_queue_scuff(PyObject* ship_p, double x, double y, double z, double radius,
+                    double intensity, std::vector<double> tangent, double dent) {
+    const Obj ship = py::reinterpret_borrow<Obj>(ship_p);
+    vd_push(VdKind::kScuff, ship, x, y, z);
+    auto& e = *st().vis.pending.back();
+    e.radius = radius;
+    e.intensity = intensity;
+    e.tangent = std::move(tangent);
+    e.dent = dent;
+}
+
 void ib_push(PyObject* ship, PyObject* sub, double radius) {
     dq::ib_queue(st().blast, py::reinterpret_borrow<Obj>(ship), py::reinterpret_borrow<Obj>(sub),
                  radius, static_cast<std::size_t>(st().p.ib_max_pending));

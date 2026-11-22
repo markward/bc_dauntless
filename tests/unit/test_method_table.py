@@ -406,8 +406,8 @@ ENGINE = {
 #: where Stage 7b had 2, and TorpedoAmmoType's 10 (weapon 168); Task 12:
 #: ShieldSubsystem.ApplyDamage deleted with combat._apply_hit (subsystem 191;
 #: the hit's absorption ramp is damage.h's); Task 12 slice 3:
-#: DamageableObject.DamageSystem / DestroySystem (object 103).
-ADDED = {"property": 233, "object": 103, "subsystem": 191, "weapon": 168,
+#: DamageableObject.AddDamage / DamageSystem / DestroySystem (object 104).
+ADDED = {"property": 233, "object": 104, "subsystem": 191, "weapon": 168,
          "ai": 80, "articulation": 12, "ship": 99, "projectile": 14}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each

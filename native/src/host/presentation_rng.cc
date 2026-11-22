@@ -371,6 +371,11 @@ PyMethodDef kDefs[] = {
 
 int scope_depth() { return t_scope_depth; }
 
+void scope_enter() { ++t_scope_depth; }
+void scope_exit() {
+    if (t_scope_depth > 0) --t_scope_depth;
+}
+
 PyObject* rand_object(PyObject* n) { return rand_fn(nullptr, n); }
 
 int draw_rand(std::int64_t n, std::int64_t* out) {

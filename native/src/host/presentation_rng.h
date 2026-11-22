@@ -66,6 +66,16 @@ int draw_rand(std::int64_t n, std::int64_t* out);
 
 // The presentation scope's depth on the calling thread (0: no scope open).
 int scope_depth();
+// presentation_rng.scope() for native callers (the death cascade's blast,
+// death_native.h): enter, then exit on every path (a guard).
+void scope_enter();
+void scope_exit();
+struct Scope {
+    Scope() { scope_enter(); }
+    ~Scope() { scope_exit(); }
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+};
 
 // presrng_rand(n) itself (log, main-thread check and all): what
 // GetRandomNumber answers inside a scope. A new reference, or null with a
