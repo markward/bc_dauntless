@@ -130,6 +130,12 @@ _OWN_SELF = _SCENE_FILES + ("nebula_radiation_oracle.py",)
 #: Private names the guard lets through, by (file, source): none is an
 #: engine object's state.
 _ALLOWED = {
+    # The frozen copies of the deleted CloakingSubsystem effect bodies,
+    # verbatim (C runtime phase 2 Task 10; review Minor 6): their own
+    # guards, not field reads.
+    ("cloak_warp_oracle.py", "getattr(App, event_attr)"),
+    ("cloak_warp_oracle.py", "getattr(ship, getter, None)"),
+    ("cloak_warp_oracle.py", "hasattr(cloak, '_climb_to_ship')"),
     # The scene recorder's own object (golden_extra rides on it).
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.

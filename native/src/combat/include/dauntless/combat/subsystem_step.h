@@ -55,8 +55,8 @@
 //                 crossing (the pre-3a synchronous walk would not).
 //   BATTERY_CROSS (plant, 0 main / 1 backup, old, new): the same, on a
 //                 battery watcher.
-//   BREACH        (plant): _breach_fired latched; delivery runs
-//                 _trigger_breach.
+//   BREACH        (plant): _breach_fired latched; delivery (C,
+//                 subsystem_deliveries.h) takes the one death path.
 //   DECLOAK       (cloak, was cloaked): a forced decloak. The piece snaps
 //                 _cloak_state to DECLOAKED and resets _transition_elapsed
 //                 itself (CloakingSubsystem._force_decloak's two writes);
@@ -88,8 +88,8 @@
 // writes the mirror and nothing else: every field it writes (the ones the
 // former Python piece, deleted in phase 6 Task 8, wrote) is OWNED by the
 // row -- Python reads it back from the row (engine/appc/native_combat.py
-// OwnedField, OwnedFloatList, OwnedRampField, OwnedNotifiedSet, and an
-// adopted watcher's `_value`), with no copy back. Since Stage 3d the row
+// OwnedField, OwnedFloatList, OwnedRampField, or the subsystem's native
+// record, an adopted watcher's `_value` included), with no copy back. Since Stage 3d the row
 // owns the repair piece's `_condition`, `_threshold_state` and condition
 // watcher values too: nothing is copied back.
 //

@@ -88,7 +88,8 @@ const char* defensive_refusal_name(DefensiveRefusal r);
 
 enum class DefensiveEffect : int32_t { CLOAK_BEGIN = 0, DECLOAK_BEGIN, LOG };
 
-// LOG's code: which dev trace line (defensive_cloak.deliver_log).
+// LOG's code: which dev trace line (DEF_LOG's C body,
+// subsystem_deliveries.cc b_def_log).
 enum class DefensiveLog : int32_t {
     FORCED_OUT = 0, REPAIRED, TIMEOUT, HIDE
 };

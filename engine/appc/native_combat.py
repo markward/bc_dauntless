@@ -1595,7 +1595,8 @@ def hand_back_owned(obj) -> None:
             field._hand_back(obj, h)
         except ValueError:
             pass            # a stale handle: nothing left to read
-    _hand_back_watchers(obj, h)
+    if "_charge_watcher" in d:      # a pulse weapon's (Task 11)
+        _hand_back_charge_value(obj)
 
 
 class _OwnedAggregate(OwnedField):
@@ -1630,7 +1631,7 @@ class _OwnedAggregate(OwnedField):
     # The Python read. The kinds the C base serves take its read back
     # (`__get__ = _h.OwnedDescr.__get__` with a `_c_shape` of their own):
     # OwnedPoint and OwnedRef (Stage 7b Task 1), and since Task 6b the
-    # container kinds (OwnedFloatList, OwnedRampField, OwnedNotifiedSet,
+    # container kinds (OwnedFloatList, OwnedRampField,
     # OwnedRefList, OwnedOffset, OwnedOptTuple, OwnedVecTuple, OwnedIds,
     # OwnedSlotMap, OwnedHullBox, OwnedSpheres), whose row path builds the
     # container in C (owned_descr.cc aggregate_read). The memos, the root
@@ -1858,53 +1859,6 @@ class OwnedRampField(_OwnedAggregate):
         vals, sets = self._encode(value)
         _h.combat_set_floats(h, _fid("_ramp_fraction"), vals)
         _h.combat_set_floats(h, _fid("_ramp_set"), sets)
-
-
-def _notify_ids(value):
-    """subsystems._notify_key keys as the sorted Subsystem handles among
-    them: a key the mirror has no row for (the id() of a member without
-    one) is not kept."""
-    sub = _kind("Subsystem")
-    return sorted({k for k in value
-                   if type(k) is int and k >= 0
-                   and (k >> _KIND_SHIFT) == sub})
-
-
-class OwnedNotifiedSet(_OwnedAggregate):
-    """RepairSubsystem._cannot_complete_notified, owned: reads a frozenset
-    of Subsystem handles (`_notify_ids`' encoding: a key the mirror has
-    no row for is not kept, so forget_rows hands back the handles only). A
-    write must be iterable: anything else raises TypeError at the setter
-    (Stage 3e)."""
-
-    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
-
-    def __init__(self, key=None) -> None:
-        super().__init__(set, key)
-
-    def _c_shape(self) -> tuple:
-        cls = type(self)
-        if cls._get_slow is _OwnedAggregate._get_slow \
-                and cls._read_view is OwnedNotifiedSet._read_view:
-            return _C_IDS, 1
-        return _C_NEVER, 0
-
-    def _validate(self, value):
-        try:
-            iter(value)
-        except TypeError as e:
-            raise _cannot_hold(self, value, e) from None
-        return value
-
-    def _read(self, h):
-        return set(_h.combat_get_ids(h, _fid(self._key)))
-
-    def _read_view(self, h):
-        return frozenset(_h.combat_get_ids(h, _fid(self._key)))
-
-    def _write(self, obj, h, value) -> None:
-        _h.combat_set_ids(h, _fid(self._key),
-                          _notify_ids(value))
 
 
 # What owned ref lists could not match (OwnedRefList._members): a row
@@ -3710,184 +3664,10 @@ class ChargeWatcherField:
 #: WeaponSystem's aggregate ones (every Subsystem row is a ShipSubsystem's:
 #: register raises for any other class, Stage 3e).
 DMG_LEAF, DMG_AGGREGATE = 0, 1
-#: cond_watch_checks / comb_watch_checks: no watcher in the slot. Otherwise
-#: the watcher's check count: a slot holds only a plain FloatRangeWatcher
-#: this subsystem adopted (CondWatcherField raises for anything else, Stage
-#: 3e spec §2.7).
-COND_WATCH_NONE = -2
-#: which (effect_queue.WATCH_*) -> (slot attribute, checks field, value
-#: field).
-_COND_WATCH_SLOTS = {
-    _effect_queue.WATCH_CONDITION: ("_condition_watcher",
-                                    "cond_watch_checks", "cond_watch_value"),
-    _effect_queue.WATCH_COMBINED: ("_combined_watcher",
-                                   "comb_watch_checks", "comb_watch_value"),
-}
-
-
-def _cond_watch_state(sub, which) -> tuple:
-    """(checks, value) the row holds for `sub`'s watcher `which`: the slot
-    holds None or the plain FloatRangeWatcher `sub` adopted there
-    (CondWatcherField). Its value is its own copy, or the row's once the row
-    owns it (FloatRangeWatcher._value). A watcher whose `_checks` or
-    `_value` was replaced behind its methods (no engine code does) raises
-    TypeError, as an unencodable value written past a setter does (Stage 3e
-    Task 1)."""
-    w = sub.__dict__.get(_COND_WATCH_SLOTS[which][0])
-    if w is None:
-        return COND_WATCH_NONE, 0.0
-    checks = w.__dict__.get("_checks")
-    value = w._value
-    if type(checks) is not dict or type(value) is not float:
-        raise TypeError(
-            "%s: condition watcher state not representable (_checks %s, "
-            "_value %s)" % (type(sub).__name__, type(checks).__name__,
-                            type(value).__name__))
-    return len(checks), value
-
-
-def push_cond_watch(sub, which) -> None:
-    """`sub`'s condition watcher `which` changed: assigned, or a check
-    added or removed (FloatRangeWatcher, `_cond_owner`). Once the row holds
-    an adopted watcher's value it OWNS it (native App layer Stage 3d, spec
-    §3.3; our design, as 3a's shield and battery watchers): the watcher's
-    own copy goes, and FloatRangeWatcher._value reads and writes the row
-    (cond_watch_row_value), so the native chain's write is what Python
-    reads, with no copy back."""
-    h = _h.handle_of(sub)
-    if h is None:
-        return
-    if _off_main():
-        _queue_push(sub, push_cond_watch, which, "cond_watch")
-        return
-    n, v = _cond_watch_state(sub, which)
-    slot, checks_field, value_field = _COND_WATCH_SLOTS[which]
-    _call(sub, _h.combat_set_i, h, _fid(checks_field), n)
-    if _h.handle_of(sub) is not None:
-        _call(sub, _h.combat_set_f, h, _fid(value_field), v)
-        if n >= 0 and _h.handle_of(sub) is not None:
-            sub.__dict__[slot].__dict__.pop("_value", None)
-
-
-def _cond_row(w):
-    """(row handle, value field) of the subsystem whose adopted condition
-    watcher `w` is, or None (not adopted, not in its slot, no row)."""
-    sub = w._cond_owner
-    if sub is None:
-        return None
-    slot, _checks, value_field = _COND_WATCH_SLOTS[w._cond_which]
-    d = sub.__dict__
-    if d.get(slot) is not w:
-        return None
-    h = _h.handle_of(sub)
-    if h is None:
-        return None
-    return h, value_field
-
-
-def cond_watch_row_value(w) -> float:
-    """An adopted condition watcher's `_value` as its subsystem's row holds
-    it (`cond_watch_value` / `comb_watch_value` by `_cond_which`).
-    AttributeError where there is none to read (not adopted, no row, a
-    stale handle): what a missing `_value` is."""
-    hv = _cond_row(w)
-    if hv is None:
-        raise AttributeError("_value")
-    try:
-        return _h.combat_get_scalar(hv[0], _fid(hv[1]),
-                                    _push_code("PUSH_FLOAT"))
-    except ValueError:
-        raise AttributeError("_value") from None
-
-
-def set_cond_watch_row_value(w, value: float) -> bool:
-    """Write an adopted condition watcher's `_value` into its subsystem's
-    row: True when the row took it, False when the watcher keeps it in its
-    own dict (not adopted, off the main thread, no row, a value float()
-    refuses)."""
-    if _off_main():
-        return False
-    hv = _cond_row(w)
-    if hv is None:
-        return False
-    try:
-        _h.combat_set_f(hv[0], _fid(hv[1]), float(value))
-    except (ValueError, TypeError, OverflowError):
-        return False
-    return True
-
-
-def _hand_back_cond_value(w) -> None:
-    """Move an adopted condition watcher's value out of the row into its
-    own dict, before the row goes or the watcher is released. A value
-    already in the dict is the newer one and stays."""
-    wd = w.__dict__
-    if "_value" in wd:
-        return
-    try:
-        wd["_value"] = cond_watch_row_value(w)
-    except AttributeError:
-        pass
-
-
-def push_cond_watch_value(sub, which, value) -> None:
-    """An owned condition watcher committed `value` (_update_queued)."""
-    h = _h.handle_of(sub)
-    if h is not None:
-        if _off_main():     # the watcher's state at the drain
-            _queue_push(sub, push_cond_watch, which, "cond_watch")
-            return
-        _call(sub, _h.combat_set_f, h,
-              _fid(_COND_WATCH_SLOTS[which][2]), value)
-
-
-class CondWatcherField:
-    """ShipSubsystem._condition_watcher / _combined_watcher: a plain
-    FloatRangeWatcher assigned here is ADOPTED (its `_cond_owner` is the
-    subsystem, `_cond_which` the slot), so each check it adds or removes
-    pushes the row, and the row owns its value once pushed (push_cond_watch;
-    Stage 3d). Anything else -- not exactly a FloatRangeWatcher (an override
-    of its methods would not be obeyed: the Appc contract), or another
-    subsystem's or slot's adopted watcher -- raises TypeError and changes
-    nothing (Stage 3e spec §2.7; our design: before it the native chain
-    handed such a subsystem's writes to Python). Stock only adopts watchers
-    it creates (GetConditionWatcher); the SDK has no setter. A watcher
-    replaced is released, taking its value back out of the row. No
-    __get__."""
-
-    def __init__(self, which) -> None:
-        self._which = which
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __set__(self, obj, value) -> None:
-        from engine.appc.float_range_watcher import FloatRangeWatcher
-        if value is not None:
-            if type(value) is not FloatRangeWatcher:
-                raise TypeError(
-                    "%s.%s takes a FloatRangeWatcher or None, not %s"
-                    % (type(obj).__name__, self._name, type(value).__name__))
-            owner = value.__dict__.get("_cond_owner")
-            if owner is not None and (
-                    owner is not obj
-                    or value.__dict__.get("_cond_which") != self._which):
-                raise TypeError(
-                    "%s.%s: the watcher is another condition watcher slot's"
-                    % (type(obj).__name__, self._name))
-        d = obj.__dict__
-        old = d.get(self._name)
-        if old is not None and old is not value:
-            od = getattr(old, "__dict__", None)
-            if od is not None and od.get("_cond_owner") is obj:
-                _hand_back_cond_value(old)     # still in its slot here
-                del od["_cond_owner"]
-                del od["_cond_which"]
-        d[self._name] = value
-        if value is not None and value.__dict__.get("_cond_owner") is None:
-            value._cond_owner = obj
-            value._cond_which = self._which
-        push_cond_watch(obj, self._which)
+# (A subsystem's condition watchers -- their check counts and values, the
+# deleted CondWatcherField and push_cond_watch -- are its native record's
+# since C runtime phase 2 Task 10 fix round 1: native/src/host/
+# subsystems_native.cc THE WATCHERS.)
 
 
 # ── The articulation pose state (C runtime phase 2 Task 16) ─────────────────
@@ -4001,383 +3781,13 @@ class OwnedMaxReady(OwnedScalar):
             obj._resize_slots(n)
 
 
-# ── Owned watchers: the generator's seven, the plant's two (phase 6 A1) ────
-# The native shield and power pieces (subsystem_step.h THE SHIELD PIECE,
-# THE POWER PIECE) decide each watcher's crossing themselves, so they need
-# every watcher's committed `_value` and its checks. An owning subsystem
-# ADOPTS each plain FloatRangeWatcher it holds (the watcher's `_watch_owner`
-# is the subsystem, `_watch_index` its place: a generator's
-# `_shield_watchers[i]` through ShieldWatchersField, a plant's main (0) and
-# backup (1) battery watcher through PowerWatcherField), and an adopted
-# watcher pushes its owner's row on every value it commits (`_update`) and
-# every check it adds or removes (push_owned_watch). The owner's "ok" flag
-# is 1 only when every watcher is a FloatRangeWatcher adopted by it at its
-# index, with no owner of another kind; anything else is 0 and the piece is
-# Python's. A script patching the watcher's methods is not honoured (spec §3
-# "Mods and patches (Part A)").
-
-_SHIELD_WATCHERS = 7
-_NOT_READY = (0, [], [])
-
-
-def _shield_watch_state(sub):
-    """(ok, values, checks) as the mirror holds them (mirror.h
-    shield_watch_*): each watcher's `_value`, and per watcher its check
-    count then (threshold, direction code) per check -- 2 for FRW_BELOW,
-    1 for FRW_ABOVE, 3 for anything else, in FloatRangeWatcher._crossed's
-    order of tests."""
-    ws = sub.__dict__.get("_shield_watchers")
-    if type(ws) is not list or len(ws) != _SHIELD_WATCHERS:
-        return _NOT_READY
-    return _owned_watch_state(sub, ws)
-
-
-def _owned_watch_state(sub, ws):
-    """(ok, values, checks) of the watchers `ws` (a list, in index order)
-    that `sub` owns: the shield generator's and the plant's encoding."""
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    below, above = FloatRangeWatcher.FRW_BELOW, FloatRangeWatcher.FRW_ABOVE
-    values, checks = [], []
-    for i, w in enumerate(ws):
-        if type(w) is not FloatRangeWatcher:
-            return _NOT_READY
-        wd = w.__dict__
-        if (wd.get("_watch_owner") is not sub
-                or wd.get("_watch_index") != i
-                or wd.get("_owner") is not None
-                or wd.get("_cond_owner") is not None):
-            return _NOT_READY
-        try:
-            v = w._value        # its own, or the owner row's
-        except AttributeError:
-            return _NOT_READY
-        cd = wd.get("_checks")
-        if type(v) is not float or type(cd) is not dict:
-            return _NOT_READY
-        values.append(v)
-        checks.append(float(len(cd)))
-        for entry in cd.values():
-            if type(entry) is not tuple or len(entry) != 3:
-                return _NOT_READY
-            t, d = entry[0], entry[1]
-            if type(t) is not float or type(d) is not int:
-                return _NOT_READY
-            checks.append(t)
-            checks.append(2.0 if d == below else 1.0 if d == above else 3.0)
-    return 1, values, checks
-
-
-def push_shield_watch(sub) -> None:
-    """The generator's whole watcher state (_shield_watch_state): a watcher
-    adopted or released, a check added or removed."""
-    h = _h.handle_of(sub)
-    if h is None:
-        return
-    if _off_main():
-        _queue_push(sub, _push_shield_watch_arg, None, "shield_watch")
-        return
-    ok, values, checks = _shield_watch_state(sub)
-    _call(sub, _h.combat_set_i, h, _fid("shield_watch_ok"), ok)
-    if ok and _h.handle_of(sub) is not None:
-        _call(sub, _h.combat_set_floats, h, _fid("shield_watch_values"),
-              values)
-        if _h.handle_of(sub) is not None:
-            _call(sub, _h.combat_set_floats, h, _fid("shield_watch_checks"),
-                  checks)
-            _own_watch_values(sub, sub.__dict__["_shield_watchers"])
-
-
-def _push_shield_watch_arg(sub, _arg) -> None:
-    push_shield_watch(sub)
-
-
-def push_shield_watch_values(sub) -> None:
-    """An adopted watcher committed a value (FloatRangeWatcher._update):
-    the seven values. Anything unexpected takes the whole push."""
-    d = sub.__dict__
-    h = _h.handle_of(sub)
-    if h is None:
-        return
-    if _off_main():
-        _queue_push(sub, _push_shield_watch_arg, None, "shield_watch")
-        return
-    try:
-        ws = d["_shield_watchers"]
-        values = [float(w._value) for w in ws]
-    except Exception:       # noqa: BLE001 -- the whole push decides
-        push_shield_watch(sub)
-        return
-    if len(values) != _SHIELD_WATCHERS:
-        push_shield_watch(sub)
-        return
-    _call(sub, _h.combat_set_floats, h, _fid("shield_watch_values"), values)
-    _own_watch_values(sub, ws)
-
-
-def _watch_values_key(owner) -> str:
-    """The row field holding `owner`'s watcher values: a shield generator's
-    seven or a plant's two (the same test as push_owned_watch)."""
-    return ("shield_watch_values" if "_shield_watchers" in owner.__dict__
-            else "power_watch_values")
-
-
-def watcher_row_value(w):
-    """An adopted watcher's `_value` as its owner's row holds it (the row
-    owns the value once the owner's whole push succeeded: native App layer
-    Stage 3a, our design). AttributeError where there is none to read (not
-    adopted, no row, a stale handle, the row's list not pushed yet), which
-    is what a missing `_value` is."""
-    owner = w._watch_owner
-    if owner is None:
-        raise AttributeError("_value")
-    h = _h.handle_of(owner)
-    if h is None:
-        raise AttributeError("_value")
-    try:
-        return _h.combat_get_floats(h, _fid(_watch_values_key(owner)))[
-            w._watch_index]
-    except (ValueError, IndexError, TypeError):
-        raise AttributeError("_value") from None
-
-
-def set_watcher_row_value(w, value: float) -> bool:
-    """Write an adopted watcher's `_value` into its owner's row: True when
-    the row took it, False when the watcher keeps it in its own dict (not
-    adopted, off the main thread, no row, list not pushed)."""
-    owner = w._watch_owner
-    if owner is None or _off_main():
-        return False
-    h = _h.handle_of(owner)
-    if h is None:
-        return False
-    try:
-        _h.combat_push_float_at(h, _fid(_watch_values_key(owner)),
-                                w._watch_index, value)
-    except (ValueError, IndexError):
-        return False
-    return True
-
-
-def _hand_back_value(w) -> None:
-    """Move an adopted watcher's value out of the row into its own dict,
-    before it leaves the row or changes index. A name already in the dict
-    is the newer value and stays."""
-    wd = w.__dict__
-    if "_value" in wd:
-        return
-    try:
-        wd["_value"] = watcher_row_value(w)
-    except AttributeError:
-        pass
-
-
-def _watchers_of(owner) -> list:
-    d = owner.__dict__
-    ws = d.get("_shield_watchers")
-    if ws is None:
-        ws = [d.get(name) for name in _BATTERY_WATCHERS]
-    return ws if type(ws) is list else []
-
-
-def _hand_back_watchers(owner, h) -> None:
-    """hand_back_owned's tail: each watcher `owner` adopted takes its value
-    out of the row about to be freed (a subsystem's condition watchers and
-    a pulse weapon's charge watcher too)."""
-    d = owner.__dict__
-    for slot, _checks, _value in _COND_WATCH_SLOTS.values():
-        w = d.get(slot)
-        wd = getattr(w, "__dict__", None)
-        if wd is not None and wd.get("_cond_owner") is owner:
-            _hand_back_cond_value(w)
-    if "_charge_watcher" in owner.__dict__:
-        _hand_back_charge_value(owner)
-        return
-    for w in _watchers_of(owner):
-        wd = getattr(w, "__dict__", None)
-        if wd is not None and wd.get("_watch_owner") is owner:
-            _hand_back_value(w)
-
-
-def _own_watch_values(owner, ws) -> None:
-    """The owner's whole watcher push succeeded: the row owns each adopted
-    watcher's value now, so the watcher's own copy goes."""
-    if _h.handle_of(owner) is None:
-        return
-    for w in ws:
-        wd = getattr(w, "__dict__", None)
-        if wd is not None and wd.get("_watch_owner") is owner:
-            wd.pop("_value", None)
-
-
-def _adopt_one(sub, w, i) -> None:
-    """`w` becomes `sub`'s watcher at index `i` unless another owner has it.
-    An adopted watcher that moved takes its value out of the row first (the
-    row's list is by index)."""
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    if type(w) is not FloatRangeWatcher:
-        return
-    wd = w.__dict__
-    owner = wd.get("_watch_owner")
-    if owner is None or owner is sub:
-        if owner is sub and wd.get("_watch_index") != i:
-            _hand_back_value(w)
-        wd["_watch_owner"] = sub
-        wd["_watch_index"] = i
-
-
-def _adopt_watchers(sub, ws) -> None:
-    """Each plain FloatRangeWatcher of `ws` nobody adopted: `sub`'s, at its
-    index (an adopted one moved in the list takes its new index)."""
-    if type(ws) is not list:
-        return
-    for i, w in enumerate(ws):
-        _adopt_one(sub, w, i)
-
-
-def _release_one(sub, w) -> None:
-    wd = getattr(w, "__dict__", None)
-    if wd is not None and wd.get("_watch_owner") is sub:
-        _hand_back_value(w)
-        del wd["_watch_owner"]
-        wd.pop("_watch_index", None)
-
-
-def _release_watchers(sub, old, new) -> None:
-    """The watchers of the `old` list that `sub` adopted and `new` no longer
-    holds: released (their value comes out of the row first)."""
-    if type(old) is not list:
-        return
-    keep = {id(w) for w in new} if type(new) is list else set()
-    for w in old:
-        if id(w) not in keep:
-            _release_one(sub, w)
-
-
-# The plant's two (THE POWER PIECE): `_main_battery_watcher` is index 0,
-# `_backup_battery_watcher` index 1, encoded as power_watch_*.
-_BATTERY_WATCHERS = ("_main_battery_watcher", "_backup_battery_watcher")
-
-
-def _power_watch_state(plant):
-    """(ok, values, checks) of the plant's battery watchers (mirror.h
-    power_watch_*), as _shield_watch_state's."""
-    d = plant.__dict__
-    ws = [d.get(name) for name in _BATTERY_WATCHERS]
-    return _owned_watch_state(plant, ws)
-
-
-def push_power_watch(plant) -> None:
-    """The plant's whole battery-watcher state: a watcher adopted or
-    released, a check added or removed, a value committed."""
-    h = _h.handle_of(plant)
-    if h is None:
-        return
-    if _off_main():
-        _queue_push(plant, _push_power_watch_arg, None, "power_watch")
-        return
-    ok, values, checks = _power_watch_state(plant)
-    _call(plant, _h.combat_set_i, h, _fid("power_watch_ok"), ok)
-    if ok and _h.handle_of(plant) is not None:
-        _call(plant, _h.combat_set_floats, h, _fid("power_watch_values"),
-              values)
-        if _h.handle_of(plant) is not None:
-            _call(plant, _h.combat_set_floats, h, _fid("power_watch_checks"),
-                  checks)
-            _own_watch_values(plant, _watchers_of(plant))
-
-
-def _push_power_watch_arg(plant, _arg) -> None:
-    push_power_watch(plant)
-
-
-def push_owned_watch(owner, values_only: bool) -> None:
-    """An adopted watcher's owner (FloatRangeWatcher._watch_owner): it
-    committed a value (`values_only`) or its checks changed. A shield
-    generator's seven or a plant's two."""
-    if "_shield_watchers" in owner.__dict__:
-        if values_only:
-            push_shield_watch_values(owner)
-        else:
-            push_shield_watch(owner)
-    else:
-        push_power_watch(owner)
-
-
-class PowerWatcherField(NativeField):
-    """``PowerSubsystem._main_battery_watcher`` (index 0) /
-    ``_backup_battery_watcher`` (1): adopts the watcher (releasing the one it
-    replaces) and pushes the plant's battery-watcher state."""
-
-    def __init__(self, index: int) -> None:
-        super().__init__(list, key="power_watch_ok")
-        self._index = index
-
-    def __set__(self, obj, value) -> None:
-        d = obj.__dict__
-        old = d.get(self._name)
-        d[self._name] = value
-        if old is not value:
-            _release_one(obj, old)
-        self._adopt(obj, value)
-        push_power_watch(obj)
-
-    def _adopt(self, obj, w) -> None:
-        _adopt_one(obj, w, self._index)
-
-    def _push(self, obj, h, value) -> None:      # _push_all
-        self._adopt(obj, value)
-        push_power_watch(obj)
-
-    def audit(self, value, row) -> bool:
-        return True     # _audit_power_watch, which needs the plant
-
-
-def _audit_power_watch(plant, row, name) -> None:
-    """The battery-watcher state as the watchers hold it NOW. Their values
-    are not compared: an adopted watcher's `_value` IS the row's (owned,
-    Stage 3a), so there is no second copy to disagree."""
-    ok, _values, checks = _power_watch_state(plant)
-    if row["power_watch_ok"] != ok:
-        _failures.append((name, "power_watch_ok"))
-    elif ok:
-        if _hexes(checks) != _hexes(row["power_watch_checks"]):
-            _failures.append((name, "power_watch_checks"))
-
-
-class ShieldWatchersField(NativeField):
-    """``ShieldSubsystem._shield_watchers``: adopts its watchers and pushes
-    the generator's watcher state (the section comment above). An in-place
-    ``_shield_watchers[i] = w`` is invisible to it; nothing writes one."""
-
-    def __init__(self) -> None:
-        super().__init__(list, key="shield_watch_ok")
-
-    def __set__(self, obj, value) -> None:
-        d = obj.__dict__
-        old = d.get(self._name)
-        d[self._name] = value
-        _release_watchers(obj, old, value)
-        _adopt_watchers(obj, value)
-        push_shield_watch(obj)
-
-    def _push(self, obj, h, value) -> None:      # _push_all
-        _adopt_watchers(obj, value)
-        push_shield_watch(obj)
-
-    def audit(self, value, row) -> bool:
-        return True     # _audit_shield_watch, which needs the generator
-
-
-def _audit_shield_watch(sub, row, name) -> None:
-    """The watcher state as the watchers hold it NOW (a check added behind
-    their methods is caught, not only a missed push). Values are not
-    compared: they are owned by the row (Stage 3a), as the plant's."""
-    ok, _values, checks = _shield_watch_state(sub)
-    if row["shield_watch_ok"] != ok:
-        _failures.append((name, "shield_watch_ok"))
-    elif ok:
-        if _hexes(checks) != _hexes(row["shield_watch_checks"]):
-            _failures.append((name, "shield_watch_checks"))
+# ── Owned watchers: the generator's seven, the plant's two ─────────────────
+# Their state (the ok flag, values and encoded checks the native shield and
+# power pieces read) is the subsystem's native record's since C runtime
+# phase 2 Task 10 fix round 1: the adoption, the pushes and the value
+# reads and writes are C (native/src/host/subsystems_native.cc THE
+# WATCHERS). The deleted ShieldWatchersField / PowerWatcherField and their
+# adopt / release / hand-back machinery were here.
 
 
 def _fields_of(cls) -> tuple:
@@ -6328,9 +5738,6 @@ def _push_extras(obj, h) -> None:
         # row-owned, which reads its row's None until its own push.
         if _h.handle_of(obj) is not None and _weapon_kind(obj) == 6:
             _push_watch_value_of(obj)
-        for which in _COND_WATCH_SLOTS:
-            if _h.handle_of(obj) is not None:
-                push_cond_watch(obj, which)
     elif k == _kind("Set"):
         push_set_members(obj)
         push_set_frame(obj)
@@ -8098,11 +7505,6 @@ def audit_mirror() -> None:
             # in the dict), its mirrored charge watcher slot is.
             if "_charge_watcher" in d:
                 _audit_watch_checks(obj, row, name)
-            _audit_cond_watch(obj, row, name)
-            if "_shield_watchers" in d:
-                _audit_shield_watch(obj, row, name)
-            if "_main_battery_watcher" in d:
-                _audit_power_watch(obj, row, name)
     _audit_torpedoes()
     _audit_globals()
     # The rigs are the rig store's own pushes (C runtime phase 2 Task 16:
@@ -8185,18 +7587,6 @@ def _audit_watch_checks(weapon, row, name) -> None:
     # Its value, K0's WATCH old value (an unowned watcher's is never read).
     if owned and "_value" in watcher.__dict__:
         _failures.append((name, "_watch_value"))
-
-
-def _audit_cond_watch(sub, row, name) -> None:
-    """Each condition watcher's check count as the watcher holds it NOW: a
-    check added behind its methods is caught, not only a missed push. An
-    adopted watcher's value is not compared: the row owns it (Stage 3d
-    spec §5, the owned fields leave the audit), so the watcher's read IS
-    the row's."""
-    for which, (_slot, cf, _vf) in _COND_WATCH_SLOTS.items():
-        n, _v = _cond_watch_state(sub, which)
-        if row[cf] != n:
-            _failures.append((name, cf))
 
 
 def _audit_set(pSet, row, name) -> None:

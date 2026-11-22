@@ -92,9 +92,9 @@ constexpr int64_t kTransitionNone = 0, kTransitionDisabled = 1,
 // (native_combat.register raises for any other class, Stage 3e), so a row
 // is one or the other.
 constexpr int64_t kDmgLeaf = 0, kDmgAggregate = 1;
-// cond_watch_checks / comb_watch_checks for no watcher (otherwise the plain
-// adopted watcher's check count: a foreign one raises at its assignment,
-// native_combat.CondWatcherField, Stage 3e).
+// cond_watch_checks / comb_watch_checks for no watcher (otherwise the
+// adopted watcher's check count: the subsystem's record, written by its C
+// watcher code, subsystems_native.cc THE WATCHERS).
 constexpr int64_t kWatchNone = -2;
 
 struct DamageOperand {

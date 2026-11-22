@@ -62,13 +62,6 @@ class _Sub(ShipSubsystem):
         pass
 
 
-class _SubRepair(ShipSubsystem):
-    ns = nc.OwnedNotifiedSet(key="_cannot_complete_notified")
-
-    def __init__(self) -> None:
-        pass
-
-
 class _SubSensors(ShipSubsystem):
     known = nc.OwnedIds(set, key="_known_objects")
     probes = nc.OwnedIds(list, key="_probe_ids")
@@ -97,17 +90,17 @@ class _Ammo(NativeBase):
 
 SUB_NAMES = ("fl", "ramp", "kids", "tl", "off", "col", "ammo")
 #: The other kinds' stand-ins and their fields.
-KIND_SUBS = ((_SubRepair, ("ns",)), (_SubSensors, ("known", "probes")),
+KIND_SUBS = ((_SubSensors, ("known", "probes")),
              (_SubWarp, ("trem",)))
 KIND_NAMES = tuple(n for _c, names in KIND_SUBS for n in names)
 OBJ_NAMES = ("acc", "spheres", "hull", "fbm")
 #: The kinds this ruling gives the C read.
-C_AGGREGATES = (nc.OwnedFloatList, nc.OwnedRampField, nc.OwnedNotifiedSet,
+C_AGGREGATES = (nc.OwnedFloatList, nc.OwnedRampField,
                 nc.OwnedRefList, nc.OwnedOffset, nc.OwnedVecTuple,
                 nc.OwnedIds, nc.OwnedSlotMap, nc.OwnedOptTuple,
                 nc.OwnedSpheres, nc.OwnedHullBox)
 #: Field name -> the kind it must be ARMED as (not "never").
-ARMED = ("fl", "ramp", "ns", "kids", "tl", "off", "col", "known", "probes",
+ARMED = ("fl", "ramp", "kids", "tl", "off", "col", "known", "probes",
          "ammo", "acc", "spheres", "hull", "fbm")
 
 
@@ -225,9 +218,7 @@ def _fill(o, s, kid, kinds=()):
     o.off = TGPoint3(1.0, 2.0, 3.0)
     o.col = (1.0, 0.5, 0.25, 1.0)
     for k, _names in kinds:
-        if isinstance(k, _SubRepair):
-            k.ns = {7 if handle_of(kid) is None else handle_of(kid)}  # 7: row-less, any key
-        elif isinstance(k, _SubSensors):
+        if isinstance(k, _SubSensors):
             k.known = {3, 1, 2}
             k.probes = [5, 4]
         else:
@@ -262,7 +253,7 @@ def test_the_raw_bindings_answer_as_before():
     kinds = _kinds()
     _fill(o, s, kid, kinds)
     h = _row(o)
-    hk = _row(kinds[1][0])                  # the sensors stand-in
+    hk = _row(kinds[0][0])                  # the sensors stand-in
     assert _h.combat_get_floats(h, nc._fid("_reload_timers")) == (1.0, -0.0,
                                                                   2.5)
     assert _h.combat_get_ids(hk, nc._fid("_probe_ids")) == (5, 4)
@@ -330,7 +321,7 @@ def test_row_never_set():
     _check(b, OBJ_NAMES)
     _check_kinds(kinds)
     assert o.fl == () and o.kids == () and o.ammo == {}
-    sensors = kinds[1][0]
+    sensors = kinds[0][0]
     assert sensors.known == frozenset() and sensors.probes == ()
     assert b.acc is None and b.hull is None and b.fbm is None
 
@@ -444,7 +435,7 @@ def test_off_main_with_a_write_queued_is_the_slow_body_s():
     nc.register(s, "Object")
     kinds = _kinds()
     _fill(o, s, kid, kinds)
-    sensors = kinds[1][0]
+    sensors = kinds[0][0]
     got, err = {}, []
 
     def work():

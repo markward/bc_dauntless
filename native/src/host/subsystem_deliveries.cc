@@ -269,6 +269,20 @@ int is_code(PyObject* x, long k) {
     return v ? PyObject_RichCompareBool(x, v.get(), Py_EQ) : -1;
 }
 
+// `sub.<slot>`: a subsystem's watcher Python-object slot, read from its
+// instance dict (the record-held slot, never an attribute; C runtime phase
+// 2 Task 10 fix round 1). NEW; AttributeError when absent.
+PyObject* watcher_slot(PyObject* sub, const char* slot) {
+    PyObject** dp = _PyObject_GetDictPtr(sub);
+    PyObject* d = dp != nullptr ? *dp : nullptr;
+    PyObject* w = d != nullptr ? PyDict_GetItemString(d, slot) : nullptr;  // borrowed
+    if (w == nullptr) {
+        PyErr_SetString(PyExc_AttributeError, slot);
+        return nullptr;
+    }
+    return Py_NewRef(w);
+}
+
 // `watcher._fire_crossed(old, new)`.
 int crossed(PyObject* watcher, PyObject* old_v, PyObject* new_v) {
     Ref r(PyObject_CallMethod(watcher, "_fire_crossed", "OO", old_v, new_v));
@@ -290,7 +304,7 @@ int b_tractor_stopped(PyObject* ops) {
 // [index]` -- its checks as registered now (ruling E3).
 int b_shield_cross(PyObject* ops) {
     if (need(ops, 4, "SHIELD_CROSS") < 0) return -1;
-    Ref ws(PyObject_GetAttrString(op(ops, 0), "_shield_watchers"));
+    Ref ws(watcher_slot(op(ops, 0), "_shield_watchers"));
     Ref w(ws ? PyObject_GetItem(ws.get(), op(ops, 1)) : nullptr);
     return w ? crossed(w.get(), op(ops, 2), op(ops, 3)) : -1;
 }
@@ -300,8 +314,7 @@ int b_battery_cross(PyObject* ops) {
     if (need(ops, 4, "BATTERY_CROSS") < 0) return -1;
     const int main = is_code(op(ops, 1), 0);
     if (main < 0) return -1;
-    Ref w(PyObject_GetAttrString(op(ops, 0), main ? "_main_battery_watcher"
-                                                  : "_backup_battery_watcher"));
+    Ref w(watcher_slot(op(ops, 0), main ? "_main_battery_watcher" : "_backup_battery_watcher"));
     return w ? crossed(w.get(), op(ops, 2), op(ops, 3)) : -1;
 }
 
@@ -413,7 +426,7 @@ int b_cond_watch(PyObject* ops) {
     if (need(ops, 4, "COND_WATCH") < 0) return -1;
     const int cond = is_code(op(ops, 1), 0);
     if (cond < 0) return -1;
-    Ref w(PyObject_GetAttrString(op(ops, 0), cond ? "_condition_watcher" : "_combined_watcher"));
+    Ref w(watcher_slot(op(ops, 0), cond ? "_condition_watcher" : "_combined_watcher"));
     if (!w) return -1;
     return w.get() == Py_None ? 0 : crossed(w.get(), op(ops, 2), op(ops, 3));
 }

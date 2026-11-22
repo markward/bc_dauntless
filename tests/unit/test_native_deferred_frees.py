@@ -292,18 +292,28 @@ def test_an_off_main_owned_write_beats_a_later_main_write():
     assert nc.pending_pushes() == []
 
 
-def test_an_off_main_condition_watch_push_is_queued():
+def test_an_off_main_condition_watch_write_is_refused():
+    """C runtime phase 2 Task 10 fix round 1: a subsystem's watcher state is
+    its record's, so an off-main AddRangeCheck is refused first (nothing
+    written: the deleted push was queued for the drain)."""
     nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Watched")
     h = handle_of(sub)
     w = sub.GetConditionWatcher()
     assert _h.combat_dump(h)["cond_watch_checks"] == 0
-    _in_thread(lambda: w.AddRangeCheck(0.5, w.FRW_BOTH, None))
-    assert _h.combat_dump(h)["cond_watch_checks"] == 0
-    nc.drain()
-    assert _h.combat_dump(h)["cond_watch_checks"] == 1
+    errors = []
 
+    def add():
+        try:
+            w.AddRangeCheck(0.5, w.FRW_BOTH, None)
+        except RuntimeError as e:
+            errors.append(str(e))
+    _in_thread(add)
+    assert len(errors) == 1 and "nothing was written" in errors[0]
+    assert w.__dict__["_checks"] == {}
+    nc.drain()
+    assert _h.combat_dump(h)["cond_watch_checks"] == 0
 
 def test_a_queued_push_for_a_collected_object_is_skipped():
     nc.configure({})

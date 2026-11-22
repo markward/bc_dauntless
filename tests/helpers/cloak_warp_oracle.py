@@ -136,7 +136,7 @@ def _fire(cloak, event_attr: str) -> None:
         ship = cloak.GetParentShip() if hasattr(cloak, "GetParentShip") else None
         owner = ship if ship is not None else cloak
         evt = App.TGEvent_Create()
-        evt.SetEventType(vars(App)[event_attr])
+        evt.SetEventType(getattr(App, event_attr))
         evt.SetSource(owner)
         evt.SetDestination(owner)
         App.g_kEventManager.AddEvent(evt)
@@ -146,12 +146,13 @@ def _fire(cloak, event_attr: str) -> None:
 
 def _stop_weapons(cloak) -> None:
     try:
-        ship = cloak._climb_to_ship()
+        ship = cloak._climb_to_ship() if hasattr(cloak, "_climb_to_ship") else None
         if ship is None:
             return
-        for getter in (ship.GetPhaserSystem, ship.GetPulseWeaponSystem,
-                       ship.GetTorpedoSystem):
-            system = getter()
+        for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
+                       "GetTorpedoSystem"):
+            fn = getattr(ship, getter, None)
+            system = fn() if callable(fn) else None
             if system is not None and hasattr(system, "StopFiring"):
                 system.StopFiring()
     except Exception as _e:
@@ -167,7 +168,7 @@ def _play_cloak_sfx(cloak, name: str) -> None:
         snd = mgr.GetSound(name)
         if snd is None:
             return
-        ship = cloak._climb_to_ship()
+        ship = cloak._climb_to_ship() if hasattr(cloak, "_climb_to_ship") else None
         if ship is not None and hasattr(ship, "GetWorldLocation"):
             loc = ship.GetWorldLocation()
             snd.Play(position=(loc.x, loc.y, loc.z))

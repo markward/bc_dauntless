@@ -144,7 +144,7 @@ C_KINDS = (nc.OwnedField, nc.OwnedScalar,
            # The aggregates (Stage 7b Task 6b; their exactness:
            # test_owned_aggregate_c_reads.py). OwnedOptFloat inherits the
            # slot and is never armed (its own `_read`): the slow body reads.
-           nc.OwnedFloatList, nc.OwnedRampField, nc.OwnedNotifiedSet,
+           nc.OwnedFloatList, nc.OwnedRampField,
            nc.OwnedRefList, nc.OwnedOffset, nc.OwnedOptTuple,
            nc.OwnedOptFloat, nc.OwnedVecTuple, nc.OwnedIds, nc.OwnedSlotMap,
            nc.OwnedHullBox, nc.OwnedSpheres)

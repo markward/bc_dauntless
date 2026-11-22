@@ -44,35 +44,15 @@ def _push_value(owner, value: float) -> None:
     _native_combat.push_watch_value(owner, value)
 
 
-def _push_cond(sub, which) -> None:
-    """An adopted condition watcher's check count changed: the subsystem's
-    mirror row (native damage Task 3). Nothing for a row-less subsystem."""
-    global _native_combat
-    if _native_combat is None:
-        from engine.appc import native_combat
-        _native_combat = native_combat
-    _native_combat.push_cond_watch(sub, which)
+import _dauntless_host as _h  # noqa: E402 (the subsystem watchers' C)
 
 
-def _push_cond_value(sub, which, value: float) -> None:
-    """An adopted condition watcher committed `value`."""
-    global _native_combat
-    if _native_combat is None:
-        from engine.appc import native_combat
-        _native_combat = native_combat
-    _native_combat.push_cond_watch_value(sub, which, value)
-
-
-def _push_owner(sub, values_only: bool) -> None:
-    """An adopted watcher's owner (a shield generator through native_combat.
-    ShieldWatchersField, a power plant through PowerWatcherField): its
-    committed value (`values_only`) or its checks changed, so the owner's
-    row is pushed. Nothing for a row-less owner."""
-    global _native_combat
-    if _native_combat is None:
-        from engine.appc import native_combat
-        _native_combat = native_combat
-    _native_combat.push_owned_watch(sub, values_only)
+def _guard(w) -> None:
+    """THE MAIN-THREAD RULE for a subsystem's watcher (C runtime phase 2
+    Task 10 fix round 1): every write of an adopted one checks the thread
+    FIRST, before anything changes (RuntimeError off it)."""
+    if w._cond_owner is not None or w._watch_owner is not None:
+        _h.subsystem_watcher_guard(w)
 
 
 class _WatchedValue:
@@ -80,18 +60,15 @@ class _WatchedValue:
     (our design, native App layer Stage 3a): the watcher's own copy lives in
     `__dict__["_value"]`; once its owner's row owns the value (native_combat.
     _own_watch_values pops the copy) a read comes from the row and a write
-    goes to it. A pulse weapon's adopted charge watcher (`_owner`) likewise,
-    its value the weapon row's `_watch_value` (Stage 3b; native_combat.
-    charge_watcher_row_value). A subsystem's adopted condition watcher
-    (`_cond_owner`) likewise, its value the subsystem row's
-    `cond_watch_value` / `comb_watch_value` by `_cond_which` (Stage 3d;
-    native_combat.cond_watch_row_value): the native damage chain writes it
-    there, with no copy back. An unadopted watcher never leaves its
-    dict. A write made off the main thread (the row setters refuse it)
-    lands in the dict, and that shadow then wins over the row on every
-    read until a main-thread write pops it; no engine code makes one
-    (Stage 3d: an off-main damage call is deferred to the main thread's
-    drain, native_combat OFF THE MAIN THREAD)."""
+    goes to it. A subsystem's adopted watcher (`_watch_owner`: a shield
+    generator's seven, a plant's two; `_cond_owner`: a condition watcher)
+    reads and writes its subsystem's NATIVE RECORD (C runtime phase 2 Task
+    10 fix round 1, subsystem_watcher_value / _set_value: the native pieces
+    and the damage chain write the value there, with no copy back); off the
+    main thread such a write raises, nothing written. A pulse weapon's
+    adopted charge watcher (`_owner`) reads its weapon row's `_watch_value`
+    (Stage 3b; native_combat.charge_watcher_row_value; Task 11's). An
+    unadopted watcher never leaves its dict."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
@@ -100,23 +77,18 @@ class _WatchedValue:
             return obj.__dict__["_value"]
         except KeyError:
             pass
-        if obj._watch_owner is not None:
-            return _native().watcher_row_value(obj)
+        if obj._watch_owner is not None or obj._cond_owner is not None:
+            return _h.subsystem_watcher_value(obj)     # the record's
         if obj._owner is not None:          # a pulse weapon's (Stage 3b)
             return _native().charge_watcher_row_value(obj)
-        if obj._cond_owner is not None:     # a subsystem's (Stage 3d)
-            return _native().cond_watch_row_value(obj)
         raise AttributeError("_value")
 
     def __set__(self, obj, value) -> None:
-        if obj._watch_owner is not None and _native().set_watcher_row_value(
-                obj, value):
-            obj.__dict__.pop("_value", None)
+        if (obj._watch_owner is not None or obj._cond_owner is not None) \
+                and _h.subsystem_watcher_set_value(obj, value):
+            pass                            # the record took it
         elif obj._owner is not None \
                 and _native().set_charge_watcher_row_value(obj, value):
-            obj.__dict__.pop("_value", None)
-        elif obj._cond_owner is not None \
-                and _native().set_cond_watch_row_value(obj, value):
             obj.__dict__.pop("_value", None)
         else:
             obj.__dict__["_value"] = value
@@ -158,20 +130,21 @@ class FloatRangeWatcher:
     # unowned watcher's instance dict is unchanged.
     _owner = None
     # The subsystem whose condition watcher this is, and which one
-    # (effect_queue.WATCH_*), when it adopted it (native_combat.
-    # CondWatcherField): each check added or removed and each value
-    # committed (_update_queued) pushes its mirror row. None: nobody. Class
-    # defaults, so an unowned watcher's instance dict is unchanged.
+    # (effect_queue.WATCH_*), set when it made and adopted it (its C
+    # GetConditionWatcher / GetCombinedPercentageWatcher: subsystems_native
+    # THE WATCHERS): each check added or removed re-encodes its record, and
+    # its value is the record's. None: nobody. Class defaults, so an
+    # unowned watcher's instance dict is unchanged.
     _cond_owner = None
     _cond_which = None
-    # The subsystem that adopted this watcher, and its place there: a
-    # ShieldSubsystem's `_shield_watchers[_watch_index]` (native_combat.
-    # ShieldWatchersField), a PowerSubsystem's main (0) or backup (1)
-    # battery watcher (PowerWatcherField). Each value committed and each
-    # check added or removed pushes the owner's row, so the native shield
-    # and power pieces (subsystem_step.h) decide this watcher's crossings
-    # from the values and checks Python holds. None: nobody. Class
-    # defaults, so an unowned watcher's instance dict is unchanged.
+    # The subsystem that made and adopted this watcher, and its place
+    # there: a ShieldSubsystem's `_shield_watchers[_watch_index]`, a
+    # PowerSubsystem's main (0) or backup (1) battery watcher (their C
+    # __init__: subsystems_native THE WATCHERS). Its value is the owner's
+    # record's and each check added or removed re-encodes it, so the native
+    # shield and power pieces (subsystem_step.h) decide this watcher's
+    # crossings from the record. None: nobody. Class defaults, so an
+    # unowned watcher's instance dict is unchanged.
     _watch_owner = None
     _watch_index = None
     # Read from / written to the owner's row once it owns the value (above).
@@ -195,26 +168,24 @@ class FloatRangeWatcher:
         ``pEvent`` is broadcast (with the crossing value stamped via SetFloat)
         whenever the watched value crosses ``threshold`` in ``direction``.
         """
+        _guard(self)
         check_id = self._next_id
         self._next_id += 1
         self._checks[check_id] = (float(threshold), int(direction), pEvent)
         if self._owner is not None:
             self._owner._watch_checks = len(self._checks)
-        if self._cond_owner is not None:
-            _push_cond(self._cond_owner, self._cond_which)
-        if self._watch_owner is not None:
-            _push_owner(self._watch_owner, False)
+        if self._cond_owner is not None or self._watch_owner is not None:
+            _h.subsystem_watcher_changed(self)
         return check_id
 
     def RemoveRangeCheck(self, check_id: int) -> None:
         """Stop firing the check with the given id (no-op if already gone)."""
+        _guard(self)
         self._checks.pop(check_id, None)
         if self._owner is not None:
             self._owner._watch_checks = len(self._checks)
-        if self._cond_owner is not None:
-            _push_cond(self._cond_owner, self._cond_which)
-        if self._watch_owner is not None:
-            _push_owner(self._watch_owner, False)
+        if self._cond_owner is not None or self._watch_owner is not None:
+            _h.subsystem_watcher_changed(self)
 
     def GetWatchedVariable(self) -> float:
         """Return the latest watched value."""
@@ -244,14 +215,13 @@ class FloatRangeWatcher:
         queued as SHIELD_CROSS / BATTERY_CROSS and delivered through
         _fire_crossed, not through here): change both.
         """
+        _guard(self)
         new_value = float(new_value)
         owner = self._owner
         if not self._checks:
-            self._value = new_value
+            self._value = new_value         # an adopted one: the record's
             if owner is not None:
                 _push_value(owner, new_value)
-            if self._watch_owner is not None:
-                _push_owner(self._watch_owner, True)
             return
         old_value = self._value
         if owner is not None:
@@ -266,8 +236,6 @@ class FloatRangeWatcher:
         self._value = new_value
         if owner is not None:
             _push_value(owner, new_value)
-        if self._watch_owner is not None:
-            _push_owner(self._watch_owner, True)
 
     def _update_queued(self, new_value: float, subsystem, which: int) -> None:
         """A subsystem's condition watcher's _update (native damage M2): it
@@ -277,11 +245,10 @@ class FloatRangeWatcher:
         crossed, as registered THEN (engine/appc/effect_queue.py, ruling
         E3). `which` names this watcher on `subsystem`
         (effect_queue.WATCH_CONDITION / WATCH_COMBINED)."""
+        _guard(self)
         new_value = float(new_value)
         old_value = self._value
-        self._value = new_value
-        if self._cond_owner is subsystem:
-            _push_cond_value(subsystem, which, new_value)
+        self._value = new_value             # an adopted one: the record's
         if self._checks:
             from engine.appc import effect_queue
             effect_queue.emit(effect_queue.COND_WATCH, subsystem, which,

@@ -632,7 +632,7 @@ PyMethodDef kDefs[] = {
     {"effect_drain_set_delivery_log",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_delivery_log)),
      METH_FASTCALL,
-     "TEST-ONLY: effect_drain_set_delivery_log([list]) appends (kind name, operands) for "
+     "TEST-ONLY: effect_drain_set_delivery_log([list or fn]) appends (kind name, operands) for "
      "every entry about to be delivered, native bodies included; no argument: off."},
     {"effect_drain_stub_deliveries",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_stub_deliveries)),

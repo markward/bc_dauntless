@@ -20,7 +20,8 @@ left with no field); 7c Task 2 removes its 9 control inputs (34 -> 25 at
 fields: 25 -> 8); 7c Task 4 deleted the mirrored descriptor classes 7c
 left with no field; 7 after 7d Task 5 (ObjectClass `_containing_set`
 owned by the set index); 6 after C runtime phase 2 Task 16 (the
-articulation leaf is the ship's native record member). Boots nothing."""
+articulation leaf is the ship's native record member); 1 after Task 10
+fix round 1 (the subsystem watchers are native record state). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -31,16 +32,13 @@ from engine.appc import native_combat as nc
 
 #: Every mirrored field declared in engine.appc.
 LEDGER = frozenset([
-    "subsystems PowerSubsystem._backup_battery_watcher PowerWatcherField",
-    "subsystems PowerSubsystem._main_battery_watcher PowerWatcherField",
-    "subsystems ShieldSubsystem._shield_watchers ShieldWatchersField",
-    "subsystems ShipSubsystem._combined_watcher CondWatcherField",
-    "subsystems ShipSubsystem._condition_watcher CondWatcherField",
+    # (C runtime phase 2 Task 10 fix round 1: a subsystem's watchers are its
+    # native record's state; their five descriptors are deleted.)
     "weapon_subsystems PulseWeapon._charge_watcher ChargeWatcherField",
 ])
 
 #: The mirrored descriptor classes that are no NativeField.
-_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField)
+_NOT_NATIVE = (nc.ChargeWatcherField,)
 
 
 def _declared() -> set:

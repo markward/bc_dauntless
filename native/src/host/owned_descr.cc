@@ -59,7 +59,7 @@
 //   * kFloats: a FloatList as a tuple of floats (OwnedFloatList; sub 1: an
 //     empty list reads None, OwnedOptTuple);
 //   * kIds: an id list as a tuple of ints (sub 0: OwnedIds(list)) or a
-//     frozenset (sub 1: OwnedIds(set), OwnedNotifiedSet);
+//     frozenset (sub 1: OwnedIds(set));
 //   * kVec: a Vec3 / Vec4 as a tuple of floats (OwnedVecTuple; an unset row
 //     reads None when sub is 1, else the slow body raises);
 //   * kRefList: an ordered ref list as a tuple of row objects, a collected

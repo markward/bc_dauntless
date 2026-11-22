@@ -217,21 +217,6 @@ def test_a_foreign_subsystem_class_is_not_honoured():
     assert nc.damage_counts()["fallbacks"] == 0
 
 
-def test_a_foreign_watcher_raises_and_the_condition_write_stays_native():
-    """Stage 3e spec §2.7: before it, a foreign watcher made the condition
-    write run the reference; now its assignment raises (nothing changed)."""
-    class Loud(FloatRangeWatcher):
-        pass
-    sensor = _ship().GetSensorSubsystem()
-    nc.configure({})
-    with pytest.raises(TypeError):
-        sensor._condition_watcher = Loud(1.0)
-    w = sensor.GetConditionWatcher()
-    sensor.SetCondition(30.0)
-    assert w._value == 0.3
-    assert nc.damage_counts()["conditions"] == 1
-
-
 def test_a_fallback_changes_nothing_natively(monkeypatch):
     """A native call that hands back part-way (here the hull is written,
     then the walk meets a subsystem the mirror cannot name) leaves the

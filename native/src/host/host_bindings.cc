@@ -4542,9 +4542,9 @@ private:
 //   [x] owned/native field, point and watcher pushes (OwnedScalar,
 //       NativeField, the owned aggregates' set_at, the
 //       torpedo fields -- the owned _OwnedTorp ones --,
-//       the watcher pushes push_watch_value, push_cond_watch(_value),
-//       push_shield_watch(_values), push_power_watch and the watcher row
-//       values, obj_id_findable, bump_part_gen, and the articulation
+//       the charge watcher's push_watch_value (a subsystem's watchers are
+//       its native record's since C runtime phase 2 Task 10 fix round 1:
+//       their writes refuse off the main thread), obj_id_findable, bump_part_gen, and the articulation
 //       inputs push_player, push_art_detached): made off the main thread they
 //       are queued for the drain ("Deferred frees and off-main pushes");
 //   [x] the module-level pushes (push_mount_order, push_arriving,
@@ -23205,7 +23205,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "A FloatList field (a tube's _reload_timers / "
               "_reload_advanced_at): the whole list, every bit kept.");
         // The read twins for a C++-owned list or set (OwnedFloatList,
-        // OwnedNotifiedSet; native App layer Stage 3a). Tuples, so an
+        // OwnedIds; native App layer Stage 3a). Tuples, so an
         // in-place write on the result raises. A stale handle raises
         // ValueError; an index past the list raises IndexError.
         // combat_get_floats, combat_get_ids, combat_ids_contains,

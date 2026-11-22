@@ -14,11 +14,10 @@
 //     lifetime_advance(dt)     the walk (below)
 //     lifetime_reset()         `_timed.clear()`
 //     lifetime_entries()       the readback: the objects, in table order
-//   engine.appc.subsystem_cascade (advance, reset, entries; schedule keeps
-//   its gate in Python and calls):
-//     subsys_cascade_install((holder, name))  the callout, `_fire`
-//     subsys_cascade_schedule(ship)  identity dedupe, append with
-//                              SUBSYS_CASCADE_DELAY
+//   engine.appc.subsystem_cascade (schedule, advance, reset, entries; the
+//   gate and the fire are C, subsystem_deliveries.h):
+//     subsys_cascade_schedule(ship)  the gate, then identity dedupe and
+//                              append with SUBSYS_CASCADE_DELAY
 //     subsys_cascade_advance(dt), subsys_cascade_reset()
 //     subsys_cascade_entries() [{"ship", "time_left"}], fresh dicts
 //     SUBSYS_CASCADE_DELAY     1.5 (CASCADE_DELAY)

@@ -104,21 +104,6 @@ def test_a_hit_with_no_hit_point_counts_unrepresentable():
     assert nc.damage_python_calls() == _moved("unrepresentable")
 
 
-def test_a_foreign_watcher_raises_and_the_write_stays_native():
-    """Stage 3e spec §2.7: a foreign watcher no longer maps to
-    `unrepresentable` (and its Python body): its assignment raises, and
-    the subsystem's writes stay native and uncounted."""
-    class Loud(FloatRangeWatcher):
-        pass
-    _ship_, sensor = _ship()
-    nc.configure({})
-    with pytest.raises(TypeError):
-        sensor._condition_watcher = Loud(1.0)
-    sensor.SetCondition(30.0)
-    assert sensor.GetCondition() == 30.0
-    assert nc.damage_python_calls() == REASONS
-
-
 def test_a_call_while_the_context_is_in_use_takes_a_fresh_one():
     _ship_, sensor = _ship()
     nc.configure({})

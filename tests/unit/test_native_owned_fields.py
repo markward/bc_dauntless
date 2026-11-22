@@ -129,7 +129,6 @@ def test_get_scalar_is_a_required_binding():
 class _OwnedLists(ShipSubsystem):
     faces = nc.OwnedFloatList(key="_reload_timers")
     ramp = nc.OwnedRampField(key="_ramp_fraction")
-    seen = nc.OwnedNotifiedSet(key="_cannot_complete_notified")
 
     def __init__(self) -> None:     # no self-registration: the tests do it
         pass
@@ -219,19 +218,6 @@ def test_ramp_reads_floats_and_nones_and_hands_back():
     assert o.__dict__["ramp"] == [0.5, None, 1.0]
 
 
-def test_notified_set_reads_a_frozenset():
-    a, b, c = _OwnedLists(), _OwnedLists(), _OwnedLists()
-    for x in (a, b, c):
-        nc.register(x, "Subsystem")
-    a.seen = {_row(b), _row(c)}
-    assert isinstance(a.seen, frozenset)
-    assert a.seen == frozenset({_row(b), _row(c)})
-    assert "seen" not in a.__dict__
-    hb, hc = _row(b), _row(c)
-    nc.forget_rows()
-    assert a.__dict__["seen"] == {hb, hc}
-
-
 def test_new_bindings_are_required():
     for name in ("combat_get_floats", "combat_push_float_at",
                  "combat_get_ids"):
@@ -277,14 +263,15 @@ def test_adopted_watcher_write_goes_to_the_owner_row():
     assert w.GetWatchedVariable() == 0.25
 
 
-def test_adopted_watcher_value_handed_back_by_forget_rows():
+def test_adopted_watcher_value_survives_forget_rows():
+    """The parked record keeps an adopted watcher's value (C runtime phase 2
+    Task 10 fix round 1: nothing is handed back into its dict)."""
     s = _shield()
     w = s.GetShieldWatcher(3)
-    _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 3, 0.5)
+    w._update(0.5)
     nc.forget_rows()
-    assert w.__dict__["_value"] == 0.5
+    assert "_value" not in w.__dict__
     assert w.GetWatchedVariable() == 0.5
-
 
 def test_released_watcher_keeps_its_value():
     s = _shield()
@@ -303,21 +290,6 @@ def test_unadopted_watcher_keeps_its_own_value():
     w._update(0.3)
     assert w.GetWatchedVariable() == 0.3
     assert w.__dict__["_value"] == 0.3
-
-
-def test_watcher_shared_by_two_owners_reads_the_first():
-    s1, s2 = _shield(), _shield()
-    shared = s1.GetShieldWatcher(0)
-    s2._shield_watchers = [shared] + [type(shared)() for _ in range(6)]
-    assert shared._watch_owner is s1
-    ok2 = _h.combat_get_scalar(_row(s2), _fl("shield_watch_ok"),
-                               nc._push_code("PUSH_INT"))
-    assert ok2 == 0
-    ok1 = _h.combat_get_scalar(_row(s1), _fl("shield_watch_ok"),
-                               nc._push_code("PUSH_INT"))
-    assert ok1 == 1
-    _h.combat_push_float_at(_row(s1), _fl("shield_watch_values"), 0, 0.75)
-    assert shared.GetWatchedVariable() == 0.75
 
 
 def test_power_battery_watcher_reads_owner_row():

@@ -366,12 +366,11 @@ class ShipSubsystem(TGEventHandlerObject):
     # True: a truthy non-True write (1) still reads as not out (IS_TRUE).
     # Radiation's outage flag (engine/appc/radiation.py writes it): Task 19.
     _radiation_out = native_combat.OwnedScalar(native_combat.IS_TRUE)
-    # Each condition watcher (adopted by CondWatcherField: its check count
-    # and committed value), a Python-object slot handed to SDK handlers.
-    _combined_watcher = native_combat.CondWatcherField(
-        _effect_queue.WATCH_COMBINED)
-    _condition_watcher = native_combat.CondWatcherField(
-        _effect_queue.WATCH_CONDITION)
+    # Each watcher is a Python-object slot handed to SDK handlers (its
+    # instance dict), made and adopted by C, its state the native record's
+    # (C runtime phase 2 Task 10 fix round 1: subsystems_native.cc THE
+    # WATCHERS): the lazily made condition watchers here, a generator's
+    # seven and a plant's two in their own kinds.
 
     def __init__(self, name: str = ""):
         super().__init__()
@@ -380,11 +379,9 @@ class ShipSubsystem(TGEventHandlerObject):
         native_combat.register(self, "Subsystem")
         _host_mod.subsystem_init(self, _INIT_BASE, name)
         self._radiation_out = False
-        # Lazily-created FloatRangeWatchers (GetConditionWatcher /
-        # GetCombinedPercentageWatcher): SEPARATE, each consumer registers
-        # and removes range checks BY INDEX.
-        self._combined_watcher = None
-        self._condition_watcher = None
+        # (The lazily made condition watchers, GetConditionWatcher /
+        # GetCombinedPercentageWatcher -- SEPARATE, each consumer registers
+        # and removes range checks BY INDEX -- start as None: subsystem_init.)
 
     def _emitter_world_position(self) -> TGPoint3:
         """World position of this emitter mount: ship_loc + R · local.
@@ -1133,9 +1130,8 @@ class ShieldSubsystem(PoweredSubsystem):
     # the native shield piece (subsystem_step.h THE SHIELD PIECE) and the
     # native hit write; the record re-derives has_shields (HasShields'
     # expression) on every write of a face limit. The seven watchers are
-    # adopted (so each value and check they take reaches the row; their
-    # values live in the row), Python-object slots handed to SDK consumers.
-    _shield_watchers = native_combat.ShieldWatchersField()
+    # Python-object slots handed to SDK consumers, made and adopted by the
+    # C init (their state the record's).
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -1147,17 +1143,15 @@ class ShieldSubsystem(PoweredSubsystem):
         # regen 0, the ramp unset (None: no charge tick yet -- BC refreshes
         # the fraction the absorption ramp reads on the charge tick,
         # ShieldFacingDamage.md §7.2) and the 0.5 s cadence's carry 0.
-        _host_mod.subsystem_init(self, _INIT_SHIELD)
-        # FloatRangeWatchers handed to SDK consumers. Indices 0..5 are the
+        # ... and the seven FloatRangeWatchers handed to SDK consumers,
+        # made and adopted (`_shield_watchers`). Indices 0..5 are the
         # per-face watchers (Conditions/ConditionSingleShieldBelow.py:110,
         # GetShieldWatcher(side)), each watching its face FRACTION
         # (current / max). Index 6 (NUM_SHIELDS) is BC's COMBINED/overall
         # shields watcher (Bridge/Characters/Brex.py:107 GetShieldWatcher(6)),
         # watching GetShieldPercentage(). All driven from SetCurrentShields
         # and the native shield piece.
-        self._shield_watchers: list = [
-            FloatRangeWatcher() for _ in range(self.NUM_SHIELDS + 1)
-        ]
+        _host_mod.subsystem_init(self, _INIT_SHIELD)
 
     # ── TurnOff / TurnOn (PoweredSubsystem's C methods) ─────────────────────
     # Powering the generator down and back up PRESERVES every face's charge.
@@ -1222,21 +1216,19 @@ class PowerSubsystem(ShipSubsystem):
     # The pools, the conduit currents, the interval clock, the dispensed and
     # wanted totals and the breach guard are the plant's record (C methods,
     # methods/subsystem.def), which the native power piece (subsystem_step.h
-    # THE POWER PIECE) writes. The two watchers are adopted, pushing the
-    # plant's watcher state (native_combat); their values live in the row.
-    _main_battery_watcher = native_combat.PowerWatcherField(0)
-    _backup_battery_watcher = native_combat.PowerWatcherField(1)
+    # THE POWER PIECE) writes. Its two watchers are Python-object slots,
+    # made and adopted by the C init, their state the record's.
 
     def __init__(self, name: str = ""):
         super().__init__(name)
         # Every pool and current 0, the breach guard (it fires exactly once
         # when the reactor is destroyed) clear. TODO(save): persist the
         # breach guard -- reload mid-breach re-arms on a dying ship.
+        # ... and the two FloatRangeWatchers handed to
+        # Conditions/ConditionPowerBelow.py:44-46 (`_main_battery_watcher`,
+        # `_backup_battery_watcher`), each watching its battery FRACTION
+        # (power / limit), driven by the native power piece.
         _host_mod.subsystem_init(self, _INIT_POWER)
-        # FloatRangeWatchers handed to Conditions/ConditionPowerBelow.py:44-46;
-        # each watches its battery FRACTION (power / limit), driven from Update.
-        self._main_battery_watcher = FloatRangeWatcher()
-        self._backup_battery_watcher = FloatRangeWatcher()
 
 
     # Two views of conduit capacity (q10; the C methods):

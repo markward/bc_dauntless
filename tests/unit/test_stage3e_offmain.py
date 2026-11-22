@@ -108,18 +108,6 @@ def test_stale_owned_scalar_raises_and_keeps_the_handle():
     _assert_kept(sub, h)
 
 
-def test_stale_call_site_raises_and_keeps_the_handle():
-    """`_call`, the funnel of the module-level pushes: push_cond_watch here
-    (push_ids, this test's site until Stage 7b, is deleted: its containers
-    are owned)."""
-    from engine.appc import effect_queue
-    sub = _sensors()
-    h = _stale(sub)
-    with pytest.raises(ValueError):
-        nc.push_cond_watch(sub, effect_queue.WATCH_CONDITION)
-    _assert_kept(sub, h)
-
-
 def test_stale_holder_of_a_native_ref_raises():
     sub, other = _sensors("A"), _sensors("B")
     h = _stale(sub)

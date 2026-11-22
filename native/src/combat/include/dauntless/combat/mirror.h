@@ -218,7 +218,7 @@ enum class Field : int32_t {
     // ShipSubsystem's, native_combat.register), and each condition watcher's
     // check count (cond_watch_checks for GetConditionWatcher's,
     // comb_watch_checks for GetCombinedPercentageWatcher's: -2 no watcher;
-    // a slot holds only a plain adopted FloatRangeWatcher, CondWatcherField)
+    // the slot holds the watcher its C GetConditionWatcher made and adopted)
     // and committed `_value`. A ShieldSubsystem's faces:
     // _current_shields and _max_shields (written IN PLACE by Python, each
     // writer pushes the whole list) and the ramp fractions (_ramp_fraction,
@@ -306,9 +306,10 @@ enum class Field : int32_t {
     // Shields native (phase 6 A1, Task 3; subsystem_step.h THE SHIELD
     // PIECE). Subsystem: ShieldSubsystem._charge_per_second (written IN
     // PLACE by SetShieldChargePerSecond, which pushes the whole list) and
-    // _charge_accum; its seven FloatRangeWatchers (_shield_watchers, pushed
-    // by native_combat.ShieldWatchersField and by every watcher it adopted:
-    // each value committed, each check added or removed) as shield_watch_ok
+    // _charge_accum; its seven FloatRangeWatchers (_shield_watchers, made
+    // and adopted by its C __init__; each check added or removed re-encodes
+    // them, each value is the record's: subsystems_native.cc THE WATCHERS)
+    // as shield_watch_ok
     // (1: seven stock watchers, each adopted by this generator at its index;
     // 0: anything else, the piece is Python's), shield_watch_values (each
     // watcher's `_value`) and shield_watch_checks (per watcher in order: its

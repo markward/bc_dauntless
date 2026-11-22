@@ -253,48 +253,17 @@ def _sensor():
     return s
 
 
-def test_a_foreign_watcher_class_raises_and_changes_nothing():
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-
-    class Loud(FloatRangeWatcher):
-        pass
-    s = _sensor()
-    w = s.GetConditionWatcher()
-    with pytest.raises(TypeError):
-        s._condition_watcher = Loud(1.0)
-    assert s._condition_watcher is w
-    with pytest.raises(TypeError):
-        s._combined_watcher = object()
-    assert s.__dict__["_combined_watcher"] is None
-
-
-def test_another_subsystems_watcher_raises():
-    a, b = _sensor(), _sensor()
-    w = a.GetConditionWatcher()
-    with pytest.raises(TypeError):
-        b._condition_watcher = w
-    assert b.__dict__["_condition_watcher"] is None
-    assert w._cond_owner is a
-    # The same subsystem's other slot is another slot's watcher too.
-    with pytest.raises(TypeError):
-        a._combined_watcher = w
-    assert a.__dict__["_combined_watcher"] is None
-
-
 def test_plain_watchers_and_none_are_accepted():
-    from engine.appc import effect_queue as eq
-    from engine.appc.float_range_watcher import FloatRangeWatcher
+    """A fresh subsystem's condition watcher slot is None (the record's
+    -2); the one GetConditionWatcher makes is adopted, its check count the
+    record's (C runtime phase 2 Task 10 fix round 1)."""
+    import _dauntless_host as _hh
     s = _sensor()
-    w = FloatRangeWatcher(0.5)
-    s._condition_watcher = w
+    assert s.__dict__["_condition_watcher"] is None
+    assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == -2
+    w = s.GetConditionWatcher()
     assert w._cond_owner is s
-    s._condition_watcher = w                # re-assigning its own: fine
-    checks = nc._cond_watch_state(s, eq.WATCH_CONDITION)[0]
-    assert checks == 0
-    s._condition_watcher = None
-    assert nc._cond_watch_state(s, eq.WATCH_CONDITION)[0] \
-        == nc.COND_WATCH_NONE
-
+    assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == 0
 
 # ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
 # Retargeted at C runtime phase 2 Task 8 to ShipClass's own owned fields:

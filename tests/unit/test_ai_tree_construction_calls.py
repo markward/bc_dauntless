@@ -495,16 +495,19 @@ def test_an_ai_record_looks_up_no_kind(monkeypatch, cls):
 # (combat_row_bind, render_roster_rehandle) that pin used to strip first.
 # Stable across runs and after tests/integration/test_ai_driver_
 # preprocess_arg.py (the method-name table no longer reaches the sequence).
+# Re-pinned at C runtime phase 2 Task 10 fix round 1: a subsystem's watcher
+# state is its native record's, made and written by C, so the Python
+# watcher pushes and row reads are gone -- combat_set_i 61 -> 50 (each
+# generator's and plant's watch_ok, each subsystem's two condition-watcher
+# check counts), combat_set_f 2 -> 0 (the condition-watcher values),
+# combat_get_scalar 2 -> 0, combat_get_floats 72 -> 0 (watcher_row_value)
+# and combat_set_floats 18 -> 0 (the watch values and encoded checks).
 EXPECTED_COUNTS = {
     'combat_register': 5,
     'combat_row_bind': 5,
     'set_index_set_handle': 5,
     'render_roster_rehandle': 5,
-    'combat_set_i': 61,
-    'combat_set_f': 2,
-    'combat_get_scalar': 2,
-    'combat_get_floats': 72,
-    'combat_set_floats': 18,
+    'combat_set_i': 50,
     'art_leaf': 5,
     'combat_set_art_detached': 5,
     'object_refresh_containing_set': 5,
@@ -528,9 +531,11 @@ FAMILY_FIELDS = {
 #: The whole normalised sequence (195 calls) and its read-free form (121
 #: calls: no combat_get_*, handles renumbered by first appearance), each as
 #: the sha256 of its repr: the order of the ship side's calls.
-EXPECTED_SEQUENCE_CALLS = 195
+#: Task 10 fix round 1: 195 -> 90 calls (the watcher pushes and reads
+#: above); with no combat_get_* left, the read-free form is the sequence.
+EXPECTED_SEQUENCE_CALLS = 90
 EXPECTED_SEQUENCE_SHA256 = (
-    "bde46c71d8f90c3efdcdf811a72a7eef58007740668de1d66fcd89b7dd04d992")
-EXPECTED_READ_FREE_CALLS = 121
+    "db09d168b4ca811e02033bb6c4333d334ef0ce3427bd6300917cd8c9f8f6755a")
+EXPECTED_READ_FREE_CALLS = 90
 EXPECTED_READ_FREE_SHA256 = (
-    "d23b85a3ad98b2a8bc287f7e20fa5489ce915543d655ce6442be93d3fea8c578")
+    "db09d168b4ca811e02033bb6c4333d334ef0ce3427bd6300917cd8c9f8f6755a")
