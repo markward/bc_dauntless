@@ -49,14 +49,17 @@ class _Sub(ShipSubsystem):
     """The row fields every subsystem has, and one kind's (the shields'
     ramp): a subsystem row is one kind (C runtime phase 2 Task 9 fix round
     1, dauntless/combat/subsystem_members.h), so each other kind's field
-    is on its own stand-in below (KIND_SUBS)."""
-    fl = nc.OwnedFloatList(key="_reload_timers")
+    is on its own stand-in below (KIND_SUBS). Since Task 11 a tube's
+    `_reload_timers` and a torpedo system's `_ammo_by_slot` are those kinds'
+    too: the float list is the shields' `_charge_per_second` and the slot
+    map is on the torpedo-system stand-in (`_SubTorps`). The target list and
+    the held offset are the weapon-system part, which any row may carry."""
+    fl = nc.OwnedFloatList(key="_charge_per_second")
     ramp = nc.OwnedRampField(key="_ramp_fraction")
     kids = nc.OwnedRefList("Subsystem", key="_children")
     tl = nc.OwnedRefList("Object", key="_target_list")
     off = nc.OwnedOffset(key="_held_offset")
     col = nc.OwnedVecTuple(4, key="_outer_shell_color")
-    ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
 
     def __init__(self) -> None:     # no self-registration: the tests do it
         pass
@@ -72,6 +75,13 @@ class _SubRepair(ShipSubsystem):
 class _SubSensors(ShipSubsystem):
     known = nc.OwnedIds(set, key="_known_objects")
     probes = nc.OwnedIds(list, key="_probe_ids")
+
+    def __init__(self) -> None:
+        pass
+
+
+class _SubTorps(ShipSubsystem):
+    ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
 
     def __init__(self) -> None:
         pass
@@ -95,10 +105,10 @@ class _Ammo(NativeBase):
     pass
 
 
-SUB_NAMES = ("fl", "ramp", "kids", "tl", "off", "col", "ammo")
+SUB_NAMES = ("fl", "ramp", "kids", "tl", "off", "col")
 #: The other kinds' stand-ins and their fields.
 KIND_SUBS = ((_SubRepair, ("ns",)), (_SubSensors, ("known", "probes")),
-             (_SubWarp, ("trem",)))
+             (_SubWarp, ("trem",)), (_SubTorps, ("ammo",)))
 KIND_NAMES = tuple(n for _c, names in KIND_SUBS for n in names)
 OBJ_NAMES = ("acc", "spheres", "hull", "fbm")
 #: The kinds this ruling gives the C read.
@@ -230,6 +240,8 @@ def _fill(o, s, kid, kinds=()):
         elif isinstance(k, _SubSensors):
             k.known = {3, 1, 2}
             k.probes = [5, 4]
+        elif isinstance(k, _SubTorps):
+            k.ammo = {0: None, 2: None}
         else:
             k.trem = 2.0
 
@@ -263,8 +275,8 @@ def test_the_raw_bindings_answer_as_before():
     _fill(o, s, kid, kinds)
     h = _row(o)
     hk = _row(kinds[1][0])                  # the sensors stand-in
-    assert _h.combat_get_floats(h, nc._fid("_reload_timers")) == (1.0, -0.0,
-                                                                  2.5)
+    assert _h.combat_get_floats(h, nc._fid("_charge_per_second")) == (
+        1.0, -0.0, 2.5)
     assert _h.combat_get_ids(hk, nc._fid("_probe_ids")) == (5, 4)
     assert _h.combat_ids_contains(hk, nc._fid("_known_objects"), 2) is True
     assert _h.combat_ids_contains(hk, nc._fid("_known_objects"), 9) is False
@@ -276,8 +288,8 @@ def test_the_raw_bindings_answer_as_before():
     assert _h.combat_get_spheres(_row(b)) == ((0.0, 1.0, 2.0, 3.0),
                                               (4.0, 5.0, 6.0, 7.0))
     for fn, args in ((_h.combat_get_floats, (hk, nc._fid("_probe_ids"))),
-                     (_h.combat_get_ids, (h, nc._fid("_reload_timers"))),
-                     (_h.combat_get_vec, (h, nc._fid("_reload_timers")))):
+                     (_h.combat_get_ids, (h, nc._fid("_charge_per_second"))),
+                     (_h.combat_get_vec, (h, nc._fid("_charge_per_second")))):
         with pytest.raises(ValueError):
             fn(*args)       # a field of another storage type
     with pytest.raises(ValueError):
@@ -329,7 +341,7 @@ def test_row_never_set():
     _check(o, SUB_NAMES)
     _check(b, OBJ_NAMES)
     _check_kinds(kinds)
-    assert o.fl == () and o.kids == () and o.ammo == {}
+    assert o.fl == () and o.kids == () and kinds[3][0].ammo == {}
     sensors = kinds[1][0]
     assert sensors.known == frozenset() and sensors.probes == ()
     assert b.acc is None and b.hull is None and b.fbm is None
@@ -387,31 +399,33 @@ def test_a_cpp_write_is_what_the_c_read_reads():
     assert o.tl == ()                       # the slow body tidies the keep
     assert "tl_keep" not in o.__dict__
     _check(o, SUB_NAMES)                    # then the C read answers
-    _h.combat_set_floats(h, nc._fid("_reload_timers"), [9.0])
+    _h.combat_set_floats(h, nc._fid("_charge_per_second"), [9.0])
     assert o.fl == (9.0,)
     _check(o, SUB_NAMES)
 
 
 def test_unnamed_members_are_the_slow_body_s():
     o, plain, kid = _sub(), _Plain(), _sub()
+    t = _sub(cls=_SubTorps)
     o.kids = [kid, plain]                   # -2: the side list
     ammo, gone = _Ammo(), _Ammo()
-    o.ammo = {0: ammo, 1: None, 2: gone}    # unregistered ammo: -2
+    t.ammo = {0: ammo, 1: None, 2: gone}    # unregistered ammo: -2
     _check(o, SUB_NAMES)
+    _check(t, ("ammo",))
     assert o.kids == (kid, plain)
-    assert o.ammo == {0: ammo, 1: None, 2: gone}
+    assert t.ammo == {0: ammo, 1: None, 2: gone}
     assert _slow_calls(lambda: o.kids, ("kids",), _Sub) != []
-    assert _slow_calls(lambda: o.ammo, ("ammo",), _Sub) != []
+    assert _slow_calls(lambda: t.ammo, ("ammo",), _SubTorps) != []
 
 
 def test_named_ammo_is_the_c_read_s():
-    o, ammo = _sub(), _Ammo()
+    o, ammo = _sub(cls=_SubTorps), _Ammo()
     nc.register(ammo, "Ammo")
     o.ammo = {0: ammo, 3: None}
     _check(o, ("ammo",))
     assert o.ammo == {0: ammo, 3: None} and o.ammo[0] is ammo
     getattr(o, "ammo")
-    assert _slow_calls(lambda: o.ammo, ("ammo",), _Sub) == []
+    assert _slow_calls(lambda: o.ammo, ("ammo",), _SubTorps) == []
 
 
 def test_a_freed_member_is_left_out_as_the_slow_body_does():

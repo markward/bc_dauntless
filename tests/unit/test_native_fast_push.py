@@ -48,10 +48,12 @@ _ROWS: list = []
 
 class Probe(NativeBase):
     """One scalar NativeField per push code, keyed onto real Subsystem
-    mirror fields of the right storage type."""
+    mirror fields of the right storage type, all of ONE kind (a row is one
+    kind, C runtime phase 2 Task 9): the row's own fields and the torpedo
+    system's `_selected_slot`."""
 
     _f = nc.NativeField(float, key="_condition")
-    _i = nc.NativeField(int, key="_cloak_state")
+    _i = nc.NativeField(int, key="_arc_set")
     _b = nc.NativeField(bool, key="_destroyed")
     _t = nc.NativeField(nc.IS_TRUE, key="_radiation_out")
     _o = nc.NativeField(nc.OPT_INT, key="_selected_slot")
@@ -62,7 +64,7 @@ class Probe(NativeBase):
         native_set_handle(self, h)
         # A sentinel in every field, so a push that did not happen shows.
         _h.combat_set_f(h, nc._fid("_condition"), 0.125)
-        for key in ("_cloak_state", "_destroyed", "_radiation_out",
+        for key in ("_arc_set", "_destroyed", "_radiation_out",
                     "_selected_slot"):
             _h.combat_set_i(h, nc._fid(key), 12345)
 
@@ -230,7 +232,7 @@ def test_int_beyond_int64_raises_and_keeps_the_row():
     """Stage 3e: refused at the setter (TypeError), the row untouched (before
     it the row dropped)."""
     nc.configure({})
-    for attr, key in (("_i", "_cloak_state"), ("_o", "_selected_slot")):
+    for attr, key in (("_i", "_arc_set"), ("_o", "_selected_slot")):
         for value in (1 << 63, -(1 << 63) - 1, 10 ** 400):
             p = Probe()
             h = handle_of(p)

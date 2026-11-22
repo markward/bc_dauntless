@@ -63,7 +63,10 @@ def _sensors(name="S"):
 
 
 class _Lists(ShipSubsystem):
-    faces = nc.OwnedFloatList(key="_reload_timers")
+    # A row is one kind (C runtime phase 2 Task 9): the float list is the
+    # shields' `_charge_per_second` beside the shields' ramp (a tube's
+    # `_reload_timers` is the tube's since Task 11).
+    faces = nc.OwnedFloatList(key="_charge_per_second")
     ramp = nc.OwnedRampField(key="_ramp_fraction")
     tgt = nc.OwnedRef("Object", key="_target")
 
@@ -288,7 +291,10 @@ def _ship_scene():
     tsys = TorpedoSystem("Queued tubes")
     tsys.SetProperty(tprop)
     tprop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
-    return ship, sub, prop, pSet, ammo, tprop
+    # A pulse cannon: push_pulse_params writes a pulse weapon's record.
+    from engine.appc.weapon_subsystems import PulseWeapon
+    cannon = PulseWeapon("Queued cannon")
+    return ship, sub, prop, pSet, ammo, tprop, cannon
 
 
 # (function name = the label it queues under, its args from the scene)
@@ -310,7 +316,7 @@ _PUSHES = [
     # `_containing_set` (7d Task 5).
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
-    ("push_pulse_params", lambda s: (s[1],)),
+    ("push_pulse_params", lambda s: (s[6],)),
     ("resolve_part_slots", lambda s: (s[0],)),
     ("push_globals", lambda s: ()),
     ("push_ammo_launch", lambda s: (s[4],)),
