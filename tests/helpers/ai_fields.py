@@ -98,6 +98,6 @@ def set(obj, name: str, value) -> None:  # noqa: A001 (the setattr twin)
 def live_handlers(cond) -> list:
     """A condition's live handlers in registration order (its `_handlers`
     slot: weak references, a handler that cannot be weakly referenced held
-    strongly), as ai.py's deleted `_live_handlers()` listed them."""
-    from engine.appc import ai_teardown
-    return ai_teardown._live_handlers(cond) or []
+    strongly), as ai.py's deleted `_live_handlers()` listed them: the C list
+    (`_dauntless_host.condition_live_handlers`)."""
+    return _h.condition_live_handlers(cond) or []

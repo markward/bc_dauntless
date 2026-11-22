@@ -429,7 +429,7 @@ _REQUIRED_BINDINGS = (
     "ai_objects_install", "ai_rebuild", "ai_node_field", "ai_node_set_field",
     "ai_node_fields", "ai_fire_ai_done", "ai_ensure_select_target_initialized",
     # The AI node and condition id lookups (Stage 9+10 Task B6, ai_ids.h).
-    "ai_ids_install", "ai_id_init", "condition_script_id_bind", "ai_ids_bind_deferred",
+    "ai_ids_install", "ai_id_init", "condition_script_id_bind",
     "ai_by_id", "condition_script_by_id",
     "condition_by_obj_id", "condition_obj_id_forget",
     "condition_obj_ids_clear",
@@ -564,7 +564,6 @@ def _go_live() -> None:
         _take_back_rows([h for h, _ in row_objects() if h not in before])
         raise
     _pending_rows.clear()
-    _pending_id_binds.clear()
 
 
 def _push_mirror_state() -> None:
@@ -4853,22 +4852,6 @@ def _register_row(obj, kind: str) -> int:
 # forget_rows (every object row-less from there).
 _pending_rows: dict = {}
 
-# The id entries (native/src/host/ai_ids.h) a pending object's constructor
-# could not make with no row (A+B review M-2; our design): (the pending
-# entry's weakref, map, key), in call order. _register_pending makes them
-# once the rows exist; emptied with _pending_rows.
-_pending_id_binds: list = []
-
-
-def _defer_id_bind(obj, which: int, key) -> None:
-    """ai_ids.cc's `defer`: an id entry for row-less `obj`, kept for
-    configure() when `obj` waits for its deferred row (else nothing: a
-    row-less object after forget_rows enters no id, as before)."""
-    ent = _pending_rows.get(id(obj))
-    if ent is not None and ent[0]() is obj:
-        _pending_id_binds.append((ent[0], which, key))
-
-
 def _defer(obj, kind: str) -> None:
     key = id(obj)
     ent = _pending_rows.get(key)
@@ -4889,22 +4872,16 @@ def _register_pending() -> list:
     """configure(): a row for every object recorded before it, in
     registration order, nothing pushed yet (every handle exists before any
     push: a reference to an object recorded later resolves), each bound to
-    its object's native base. Then the id entries the constructors
-    deferred (_pending_id_binds, A+B review M-2), in call order, as
-    construction made them once configured: an AI node or condition built
-    before configure() is found by GetAIByID / ConditionScript_GetByID /
-    TGObject_GetTGObjectPtr from here. A failed go-live takes the rows back
-    (_take_back_rows: their entries go with them) and keeps the list for
-    the next. Returns [(handle, object)] for _push_pending."""
+    its object's native base. (An AI node's or condition's id entries are
+    never deferred: its C __init__ makes its record first, C runtime phase
+    2 Task 17.) A failed go-live takes the rows back (_take_back_rows) and
+    keeps the list for the next. Returns [(handle, object)] for
+    _push_pending."""
     rows = []
     for ref, kind in list(_pending_rows.values()):
         obj = ref()
         if obj is not None and _h.handle_of(obj) is None:
             rows.append((_register_row(obj, kind), obj))
-    for ref, which, key in list(_pending_id_binds):
-        obj = ref()
-        if obj is not None:
-            _h.ai_ids_bind_deferred(obj, which, key)
     return rows
 
 
@@ -4972,7 +4949,6 @@ def forget_rows() -> None:
     # (its native base: row-less from here, so its death frees no row).
     _h.combat_rows_clear()
     _pending_rows.clear()           # row-less from here too
-    _pending_id_binds.clear()
     # The Profile rows go with the clear too: no set row is left to name
     # one, and the next set push registers its system's row afresh.
     _profiles.clear()
@@ -6632,8 +6608,11 @@ def refresh_stale_pulse_params() -> None:
 
 def refresh_pulse_params() -> None:
     """Every pulse bank, ammo type and torpedo property already built
-    re-reads its module."""
-    for h, obj in row_objects():
+    re-reads its module -- a property template only while the game can
+    still reach it (_reachable_templates)."""
+    rows = row_objects()
+    reachable = _reachable_templates(rows)
+    for h, obj in rows:
         if _h.handle_of(obj) != h:
             continue
         k = h >> _KIND_SHIFT
@@ -6641,8 +6620,38 @@ def refresh_pulse_params() -> None:
             push_pulse_params(obj)
         elif k == _kind("Ammo"):
             push_ammo_launch(obj)
-        elif k == _kind("Property"):
+        elif k == _kind("Property") and h in reachable:
             push_slot0_launch(obj)
+
+
+def _reachable_templates(rows) -> set:
+    """The handles of the property templates the game can still reach: the
+    `_property` of every live subsystem row, and every template the property
+    manager holds (local and global). C runtime phase 2 Task 7 fix round 3:
+    a template is a native object that lives as long as Python holds it,
+    and the SDK holds the last load's templates of every hardpoint script in
+    that script's cached module (loadspacehelper.CreateShip reload()s it
+    after ClearLocalTemplates) -- an orphan nothing can launch from. Its
+    slot-0 script is not re-resolved (a re-import, and a missing-module
+    announcement, for an earlier mission's ship); a reachable template
+    always is. A template that becomes reachable again only through the
+    manager (a later FindByName) is in the manager's set, so it is covered."""
+    out = set()
+    sub = _kind("Subsystem")
+    fid = _fid("_property")
+    for h, obj in rows:
+        if (h >> _KIND_SHIFT) == sub and _h.handle_of(obj) == h:
+            t = _h.combat_get_ref(h, fid)
+            if t >= 0:
+                out.add(t)
+    import App
+    mgr = getattr(App, "g_kModelPropertyManager", None)
+    for store in (getattr(mgr, "_local", None), getattr(mgr, "_global", None)):
+        for prop in (store or {}).values():
+            t = _h.handle_of(prop)
+            if t is not None:
+                out.add(t)
+    return out
 
 
 def _push_extras(obj, h) -> None:

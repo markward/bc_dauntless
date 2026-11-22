@@ -303,3 +303,72 @@ def test_an_off_main_construction_is_refused_every_time():
     assert how == "raise" and isinstance(err, RuntimeError), (how, err)
     assert (str(p.GetName()), p.GetPhaserWidth()) == ("Kept", 0.5)
     assert _h.handle_of(P.HullProperty("On main")) is not None
+
+
+# ── A template's lifetime across missions (Task 7 fix round 3) ──────────────
+# A local template held only by the manager dies with ClearLocalTemplates:
+# nothing native holds it (the row object table's entry is a callback-less
+# weakref, the record holds no Python object, the bag is its own dict, the
+# slot-0 launch module is keyed by its handle and released with it). What
+# keeps a stock template alive past a mission is the SDK itself:
+# loadspacehelper.CreateShip imports ships.Hardpoints.<x>, ClearLocalTemplates
+# and reload()s it, and the cached module's globals bind the last load's
+# templates (one generation per hardpoint script, as before Task 7). Such an
+# orphan is unreachable by the game, so refresh_pulse_params (a cache reset's
+# re-read) skips it.
+
+_PHOTON = "Tactical.Projectiles.PhotonTorpedo"
+
+
+def test_a_local_template_held_only_by_the_manager_is_freed():
+    import weakref
+    mgr = App.g_kModelPropertyManager
+    p = P.TorpedoSystemProperty("Local Torpedoes")
+    p.SetTorpedoScript(0, _PHOTON)
+    mgr.RegisterLocalTemplate(p)
+    h = _h.handle_of(p)
+    ref = weakref.ref(p)
+    del p
+    gc.collect()
+    assert ref() is not None                   # the manager holds it
+    mgr.ClearLocalTemplates()                  # the next load / a new mission
+    gc.collect()
+    nc.drain()
+    assert ref() is None
+    assert _h.combat_row_object(h) is None
+    assert all(rh != h for rh, _o in nc.row_objects())
+    with pytest.raises(ValueError):
+        _h.combat_dump(h)
+
+
+def test_a_cache_reset_rereads_only_the_templates_the_game_can_reach(
+        monkeypatch):
+    """An orphan (a cached hardpoint module's last template, here a list) is
+    not re-resolved; a template a live subsystem names, and one the manager
+    holds (local or global), are."""
+    from engine.appc import weapon_subsystems as ws
+    from engine.appc.weapon_subsystems import TorpedoSystem
+    mgr = App.g_kModelPropertyManager
+    module_globals = [P.TorpedoSystemProperty("Orphan")]
+    module_globals[0].SetTorpedoScript(0, "Tactical.Projectiles._Orphan")
+    used = P.TorpedoSystemProperty("Used")
+    used.SetTorpedoScript(0, "Tactical.Projectiles._Used")
+    system = TorpedoSystem("Torpedoes")
+    system.SetProperty(used)
+    local = P.TorpedoSystemProperty("Local")
+    local.SetTorpedoScript(0, "Tactical.Projectiles._Local")
+    mgr.RegisterLocalTemplate(local)
+    glob = P.TorpedoSystemProperty("Global")
+    glob.SetTorpedoScript(0, "Tactical.Projectiles._Global")
+    mgr.RegisterGlobalTemplate(glob)
+    seen = []
+    monkeypatch.setattr(nc, "_cache_tube_launch", seen.append)
+    try:
+        ws._reset_projectile_module_cache()
+        nc.refresh_stale_pulse_params()
+        assert "Tactical.Projectiles._Orphan" not in seen
+        assert {"Tactical.Projectiles._Used", "Tactical.Projectiles._Local",
+                "Tactical.Projectiles._Global"} <= set(seen)
+    finally:
+        mgr.RemoveTemplate(glob)
+        mgr.ClearLocalTemplates()

@@ -1102,6 +1102,14 @@ def _reset_leakable_engine_globals_body():
     # reset that raises must fail loudly, or the leak returns silently.
     import engine.host_loop as _hl_mission
     _hl_mission.reset_mission_state(None)
+    # Named waypoints (engine.appc.placement._waypoint_registry): the mission
+    # swap clears them in reset_sdk_globals, which no test reset runs. A
+    # waypoint holds its containing set (the object record's keep, phase 2
+    # Task 8), so a leaked one pinned that set's ships and their AI trees
+    # into every later test (Task 17 fix round 1;
+    # test_conftest_leak_resets g8/h8). NOT swallowed.
+    from engine.appc import placement as _placement
+    _placement._waypoint_registry.clear()
     # SDK MissionLib.CallFunctionWhenConditionChanges keeps (trigger, module,
     # function) per mission id until the SDK's MissionDeleted handler sees the
     # mission object deleted -- which a test's mission never is, so the

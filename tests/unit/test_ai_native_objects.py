@@ -320,6 +320,100 @@ def test_an_off_main_write_is_refused_first():
     assert c.GetStatus() == 0 and c.IsActive() == 0
 
 
+def _slot_state(cec, cond, node, builder):
+    """Every Python-object slot the slot writers below write, as values."""
+    return (tuple(cec.GetConditions()), cec.GetEvent(),
+            tuple(ai_fields.live_handlers(cond)), cond.IsActive(),
+            {k: tuple(v) for k, v in node.GetExternalFunctions().items()},
+            builder.GetAIBlock("blk"), tuple(builder.GetDependencies()),
+            tuple(builder.GetDependencyObjects()))
+
+
+def test_an_off_main_slot_write_is_refused_first_every_time():
+    """Task 17 review I2: the methods that write a Python-object slot (a
+    ConditionEventCreator's conditions and event, a condition's handler
+    list, a node's external-function map, a BuilderAI's blocks and
+    dependencies) are main-thread only like the record writes: off it each
+    raises RuntimeError naming itself BEFORE any effect (AddCondition used
+    to append and register its handler, then raise in the activation),
+    every time; on the main thread each lands."""
+    cec = ConditionEventCreator()
+    cond = TGCondition()
+    other = TGCondition()
+    node = PlainAI(None, "n")
+    builder = BuilderAI(None, "b", "No.Such.Module")
+    watcher = TGConditionHandler()
+    fn = ("Mod", "Fn")
+    writes = {
+        "AddCondition": lambda: cec.AddCondition(cond),
+        "RemoveCondition": lambda: cec.RemoveCondition(other),
+        "SetEvent": lambda: cec.SetEvent(App.TGEvent_Create()),
+        "ConditionChanged": lambda: cec.ConditionChanged(cond),
+        "AddHandler": lambda: other.AddHandler(watcher),
+        "RemoveHandler": lambda: other.RemoveHandler(watcher),
+        "RegisterExternalFunction":
+            lambda: node.RegisterExternalFunction("F", {"CodeID": 1}),
+        "UnregisterExternalFunction":
+            lambda: node.UnregisterExternalFunction("G"),
+        "AddAIBlock": lambda: builder.AddAIBlock("blk", fn),
+        "AddDependency": lambda: builder.AddDependency("blk", "dep"),
+        "AddDependencyObject":
+            lambda: builder.AddDependencyObject("blk", "obj", cond),
+        "__init__": lambda: ConditionEventCreator(),
+    }
+    # The state each refusal must leave: one that RemoveCondition /
+    # RemoveHandler / UnregisterExternalFunction would change.
+    cec.AddCondition(other)
+    other.AddHandler(watcher)
+    node.RegisterExternalFunction("G", {"CodeID": 2})
+    before = _slot_state(cec, cond, node, builder)
+    refused = {}
+
+    def run():
+        for _ in range(3):
+            for name, w in writes.items():
+                try:
+                    w()
+                except RuntimeError as e:
+                    refused.setdefault(name, []).append(str(e))
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    assert set(refused) == set(writes), set(writes) - set(refused)
+    for name, msgs in refused.items():
+        assert len(msgs) == 3, name
+        assert all("main thread" in m and name in m for m in msgs), msgs
+    assert _slot_state(cec, cond, node, builder) == before
+    assert not nc._pending_pushes
+    # The main-thread control: each lands.
+    for name, w in writes.items():
+        w()
+    after = _slot_state(cec, cond, node, builder)
+    assert after[0] == (cond,) and after[1] is not None
+    assert ai_fields.live_handlers(other) == [] and cond.IsActive() == 1
+    assert set(after[4]) == {"F"}
+    assert after[5] == fn and after[6] == (("blk", "dep"),)
+    assert after[7] == (("blk", "obj", cond),)
+
+
+def test_the_live_handlers_are_read_in_c():
+    """Task 17 review Minor 1: a condition's live handlers (its `_handlers`
+    slot: weak references, a handler that cannot be weakly referenced held
+    strongly), in registration order, are the C list the native SetStatus
+    fans out over (`_h.condition_live_handlers`); an object with no
+    handler list answers None. ai_teardown has no Python copy."""
+    from engine.appc import ai_teardown
+    assert not hasattr(ai_teardown, "_live_handlers")
+    c = TGCondition()
+    a, b = TGConditionHandler(), TGConditionHandler()
+    c.AddHandler(a)
+    c.AddHandler(b)
+    assert _h.condition_live_handlers(c) == [a, b]
+    del a
+    assert _h.condition_live_handlers(c) == [b]
+    assert _h.condition_live_handlers(object()) is None
+
+
 def test_a_second_init_resets_the_record():
     n = PlainAI(None, "first")
     h = _h.handle_of(n)

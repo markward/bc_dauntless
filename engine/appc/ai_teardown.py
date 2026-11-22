@@ -21,7 +21,6 @@ do anything.
 """
 from __future__ import annotations
 
-import weakref
 
 # The native node and condition releases (native/src/host/ai_native_objects.h;
 # C runtime phase 2 Task 17: a node's instances and memos are its record's
@@ -181,29 +180,15 @@ def _release_condition(cond) -> None:
         cond._instance = None
 
 
-def _live_handlers(cond):
-    """`cond`'s live handlers in registration order (its `_handlers` slot:
-    weak references, a handler that cannot be weakly referenced held
-    strongly), or None for an object with no handler list."""
-    entries = getattr(cond, "_handlers", None)
-    if entries is None:
-        return None
-    out = []
-    for e in entries:
-        h = e() if type(e) is weakref.ref else e
-        if h is not None:
-            out.append(h)
-    return out
-
-
 def _watched_outside(cond, *released) -> bool:
     """Whether a live handler of `cond` is in none of the `released` id
-    collections. A condition with no handler list (no _live_handlers; every
+    collections. A condition with no handler list (condition_live_handlers
+    answers None; every
     TGCondition has one) counts as watched: release_tree cannot see who
     watches it, and keeping it only leaves it to the cyclic GC, as before
     the release existed, where releasing it could silence a watcher that is
     still alive (our design)."""
-    live = _live_handlers(cond)
+    live = _h.condition_live_handlers(cond)
     if live is None:
         return True
     return any(all(id(h) not in ids for ids in released) for h in live)

@@ -247,8 +247,7 @@ PyObject* post_group(PyObject*, PyObject* group) {
 }
 
 PyObject* post_condition(PyObject*, PyObject* evt) {
-    DAUNTLESS_REQUIRE_GIL("tick_queues post_condition");
-    store().conditions.push_back(Py_NewRef(evt));
+    if (post_condition_event(evt) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
