@@ -1,5 +1,6 @@
 // native/src/host/subsystem_match.cc -- see subsystem_match.h.
 #include "subsystem_match.h"
+#include "ships_native.h"
 #include "subsystems_native.h"
 
 #include <cstddef>
@@ -19,23 +20,13 @@ std::vector<Row> g_table;
 PyObject* g_class_for_ct = nullptr;  // owned
 bool g_registered = false;
 
-// StartGetSubsystemMatch's candidate slots, in the deleted body's order.
-constexpr const char* kSlotNames[] = {
-    "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
-    "_torpedo_system",   "_phaser_system",            "_pulse_weapon_system",
-    "_tractor_beam_system", "_shield_subsystem",      "_power_subsystem",
-    "_repair_subsystem", "_cloaking_subsystem",       "_hull",
-};
-constexpr std::size_t kSlots = sizeof(kSlotNames) / sizeof(kSlotNames[0]);
-PyObject* g_slot_names[kSlots] = {};
+// StartGetSubsystemMatch's candidate slots: ships_native.h slot_of, in
+// GetSubsystems' order (C runtime phase 2 Task 13 fix round 1).
+constexpr std::size_t kSlots = dauntless::host::ships::kNumSlots;
 PyObject* g_condition_percentage = nullptr;
 
 bool init_names() {
     if (g_condition_percentage != nullptr) return true;
-    for (std::size_t i = 0; i < kSlots; ++i) {
-        g_slot_names[i] = PyUnicode_InternFromString(kSlotNames[i]);
-        if (g_slot_names[i] == nullptr) return false;
-    }
     g_condition_percentage = PyUnicode_InternFromString("GetConditionPercentage");
     return g_condition_percentage != nullptr;
 }
@@ -206,7 +197,9 @@ PyObject* start(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObjec
         for (PyObject* s : slots) Py_DECREF(s);
     };
     for (std::size_t i = 0; i < kSlots; ++i) {
-        PyObject* s = PyObject_GetAttr(self, g_slot_names[i]);
+        // The slot's C getter (ships_native.h; C runtime phase 2 Task 13
+        // fix round 1), never the bridge's owned descriptor.
+        PyObject* s = dauntless::host::ships::slot_of(self, static_cast<int>(i));
         if (s == nullptr) {
             drop();
             return nullptr;

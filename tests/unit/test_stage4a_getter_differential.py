@@ -322,11 +322,11 @@ def test_a_missing_attribute_raises_the_bodys_error():
     # AttributeError("_obj_id")); the same in both, and the same name.
     assert str(c_err.value) == str(py_err.value)
     assert c_err.value.name == py_err.value.name == "_obj_id"
-    # A ship no __init__ ran on has no native record: GetAI refuses (C
-    # runtime phase 2 Task 13, ruling T14-1), it reads no attribute.
+    # A ship no __init__ ran on reads its record's defaults (THE PARKED
+    # RECORD, made with every family default: C runtime phase 2 Task 13 fix
+    # round 1), never an attribute: no AI.
     s = ShipClass.__new__(ShipClass)
-    with pytest.raises(RuntimeError, match="the ship has no native record"):
-        ShipClass.GetAI(s)
+    assert ShipClass.GetAI(s) is None
     # The App.py event shim lost its catch-all __getattr__ (Stage 4d): the
     # missing slot raises in both, as the body always would on a TGObject.
     e = App._TGIntEvent.__new__(App._TGIntEvent)

@@ -33,15 +33,15 @@ from tests.helpers.rowless import forget_row
 
 #: name -> the owned kind it is declared as.
 KINDS = {
-    "_target_subsystem": nc.OwnedRef,
-    "_use_target_offset": nc.OwnedScalar,
-    "_manual_target_offset": nc.OwnedOffset,
     "_speed_setpoint": nc.OwnedSpeedSetpoint,
     "_turn_goal": nc.OwnedTurnGoal,
-    "_stationary": nc.OwnedScalar,
-    "_target": nc.OwnedTargetRef,
-    "_alert_level": nc.OwnedScalar,
 }
+#: The control fields whose App methods are C since C runtime phase 2 Task
+#: 13 (ships_native.h): the ship's native record (row, else parked), read
+#: and written by tests through the test-only pass-through (ships.
+#: _ShipField; ruling T13-1, Task 20 deletes it).
+C_FIELDS = ("_target_subsystem", "_use_target_offset",
+            "_manual_target_offset", "_stationary", "_target", "_alert_level")
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +85,7 @@ def _hex(values):
 
 def _no_owned_name_in_dict(o):
     assert handle_of(o) is not None
-    leaked = set(KINDS) & set(o.__dict__)
+    leaked = (set(KINDS) | set(C_FIELDS)) & set(o.__dict__)
     assert not leaked, sorted(leaked)
 
 
@@ -124,17 +124,13 @@ def _refused(o, name, bad):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_9_fields_are_owned_kinds():
+def test_the_fields_are_owned_kinds_or_the_c_pass_through():
+    from engine.appc import ships
     d = vars(ShipClass)
     for name, kind in KINDS.items():
         assert type(d[name]) is kind, (name, type(d[name]))
-    assert d["_use_target_offset"]._type is bool
-    assert d["_stationary"]._type is int
-    assert d["_alert_level"]._type is int
-    assert d["_alert_level"]._key == "alert_level"
-    assert d["_target"]._key == "ship_target"
-    assert d["_target"]._target == "Object"
-    assert d["_target_subsystem"]._target == "Subsystem"
+    for name in C_FIELDS:
+        assert type(d[name]) is ships._ShipField, name
 
 
 def test_no_owned_name_in_the_dict_while_the_row_lives():
@@ -296,7 +292,8 @@ def test_a_target_with_no_truth_value_is_refused():
             raise ValueError("no truth")
     ship, target = _ship(), _ship("Target")
     ship._target = target
-    _refused(ship, "_target", Bad())
+    with pytest.raises(ValueError, match="no truth"):
+        ship._target = Bad()        # the truth is taken first: nothing written
     assert ship._target is target
     assert _dump(ship)["ship_target"] == _row(target)
     assert _dump(ship)["has_target"] == 1
@@ -359,12 +356,19 @@ def test_a_turn_goal_the_row_cannot_hold_is_refused(i):
     assert ship._turn_goal_owns_setpoint is True     # a refusal clears nothing
 
 
-@pytest.mark.parametrize("name, bad", [
-    ("_stationary", "x"), ("_stationary", 1.5), ("_stationary", 2 ** 63),
-    ("_alert_level", "x"), ("_alert_level", 0.5), ("_alert_level", None),
+@pytest.mark.parametrize("name, bad, err", [
+    ("_stationary", "x", ValueError), ("_stationary", 2 ** 63, OverflowError),
+    ("_alert_level", "x", ValueError), ("_alert_level", None, TypeError),
 ])
-def test_an_int_field_refuses_what_int_would_lose(name, bad):
-    _refused(_ship(), name, bad)
+def test_an_int_field_refuses_what_int_refuses(name, bad, err):
+    """The record's int64: int()'s error, or OverflowError past it
+    (C runtime phase 2 Task 13: the App setters' rule); nothing written."""
+    ship = _ship()
+    was, row = getattr(ship, name), _dump(ship)
+    with pytest.raises(err):
+        setattr(ship, name, bad)
+    assert getattr(ship, name) == was
+    assert repr(_dump(ship)) == repr(row)
 
 
 def test_the_use_flag_holds_any_truth_as_a_bool():
@@ -380,7 +384,10 @@ def test_an_offset_whose_components_float_refuses_is_refused():
     ship.set_manual_target_offset(TGPoint3(1.0, 2.0, 3.0))
     bad = TGPoint3(0.0, 0.0, 0.0)
     bad.x = "not a number"
-    _refused(ship, "_manual_target_offset", bad)
+    with pytest.raises(ValueError):
+        ship._manual_target_offset = bad
+    m = ship._manual_target_offset
+    assert (m.x, m.y, m.z) == (1.0, 2.0, 3.0)
 
 
 def test_the_engine_writers_never_refuse():
@@ -513,9 +520,12 @@ def test_hand_back_and_re_registration_round_trip():
     assert handle_of(ship) is None
     for name in KINDS:
         assert name in d, name                 # handed back into the dict
+    # The C fields park with the record (Task 13 fix round 1): nothing in
+    # the dict but their keeps.
+    for name in C_FIELDS:
+        assert name not in d, name
     for keep in ("_target_keep", "_target_subsystem_keep"):
-        assert keep not in d, keep
-    assert d["_target"] is target                 # owned-guard: handed back
+        assert keep in d, keep
     assert values() == before
     nc.register(ship, "Object")
     _no_owned_name_in_dict(ship)
@@ -529,7 +539,7 @@ def test_an_unnameable_target_round_trips():
     ship, plain = _ship(), _Falsy()
     ship.SetTarget(plain)
     forget_row(ship)
-    assert ship.__dict__["_target"] is plain      # owned-guard: handed back
+    assert ship.GetTarget() is plain              # the parked record's keep
     nc.register(ship, "Object")
     assert ship.GetTarget() is plain
     assert _dump(ship)["ship_target"] == -2
@@ -543,25 +553,25 @@ def test_an_off_main_write_is_queued_with_its_value():
     ship, target = _ship(), _ship("Target")
 
     def write():
-        ship._target = target
         ship._speed_setpoint = (2.0, TGPoint3(0.0, 1.0, 0.0), 0)
         ship._turn_goal = [("loc", TGPoint3(1.0, 2.0, 3.0)), None]
-        ship._stationary = 1
-        ship._alert_level = 0
     _off_main(write)
     # Not in the row until the drain (the main thread reads the row).
-    assert ship._target is None
     assert ship._speed_setpoint is None
     assert ship._turn_goal is None
-    assert _dump(ship)["has_target"] == 0
     nc.drain()
-    assert ship._target is target
-    assert _dump(ship)["ship_target"] == _row(target)
-    assert _dump(ship)["has_target"] == 1
     assert ship._speed_setpoint[0] == 2.0
     assert ship._turn_goal[0][0] == "loc"
-    assert ship._stationary == 1 and ship._alert_level == 0
     _no_owned_name_in_dict(ship)
+    # The C fields refuse off the main thread, nothing queued (Task 13).
+    err = []
+    t = threading.Thread(target=lambda: err.append(
+        pytest.raises(RuntimeError, setattr, ship, "_target", target)))
+    t.start()
+    t.join()
+    assert len(err) == 1 and "main thread only" in str(err[0].value)
+    nc.drain()
+    assert ship._target is None and _dump(ship)["has_target"] == 0
 
 
 def test_an_off_main_read_sees_its_own_queued_write():

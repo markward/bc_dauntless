@@ -145,15 +145,25 @@ int has_attr(PyObject* obj, const char* name) {
 
 // THE WEAPON JOIN (ships_native.h): 1 when `o` is a weapon or a weapon system
 // (its family is Python until Task 11), 0, -1.
+// The two classes are held from the first call (engine classes, alive for
+// the session; review M7: no import per call). TASK 11 DELETES THIS BRANCH.
 int weapon_family(PyObject* o) {
     if (o == Py_None) return 0;
-    Ref w(mod_attr("engine.appc.weapon_subsystems", "Weapon"));
-    if (!w) return -1;
-    Ref ws(mod_attr("engine.appc.weapon_subsystems", "WeaponSystem"));
-    if (!ws) return -1;
-    const int a = PyObject_IsInstance(o, w.get());
-    if (a != 0) return a;
-    return PyObject_IsInstance(o, ws.get());
+    static PyObject* w = nullptr;
+    static PyObject* ws = nullptr;
+    if (ws == nullptr) {
+        PyObject* a = mod_attr("engine.appc.weapon_subsystems", "Weapon");
+        PyObject* b = a ? mod_attr("engine.appc.weapon_subsystems", "WeaponSystem") : nullptr;
+        if (b == nullptr) {
+            Py_XDECREF(a);
+            return -1;
+        }
+        w = a;
+        ws = b;
+    }
+    const int is = PyObject_IsInstance(o, w);
+    if (is != 0) return is;
+    return PyObject_IsInstance(o, ws);
 }
 
 // A method-table entry's C function called with `args` (NEW).
@@ -270,13 +280,23 @@ void* no_record(PyObject* self, const char* method) {
     return nullptr;
 }
 
-// The ship's live Object row for a reader, or nullptr with RuntimeError
-// (ruling T14-1: no record, no answer; never the attribute).
+// The ship's native record for a reader: its Object row, else THE PARKED
+// RECORD (objects_native.h; Task 13 fix round 1: the row-backed state parks
+// with it, its references as their keeps); never an attribute (ruling
+// T14-1). nullptr with RuntimeError for a stale handle (a row freed behind a
+// live ship).
 const Row* rrow(PyObject* self, const char* method) {
     const std::int64_t h = handle(self);
-    const Row* r = h >= 0 ? mirror().object(h) : nullptr;
+    if (h < 0) return objects::member_record_read(self);
+    const Row* r = mirror().object(h);
     if (r == nullptr) return static_cast<const Row*>(no_record(self, method));
     return r;
+}
+
+// The record now (a writer that already passed wrow), or nullptr.
+Row* rec_now(PyObject* self) {
+    const std::int64_t h = handle(self);
+    return h >= 0 ? mirror().object_mut(h) : objects::member_record_read(self);
 }
 
 // For a writer: THE MAIN-THREAD RULE first, then the record, then THE
@@ -285,7 +305,8 @@ const Row* rrow(PyObject* self, const char* method) {
 Row* wrow(PyObject* self, const char* method) {
     if (objects::main_only(self, method) < 0) return nullptr;
     const std::int64_t h = handle(self);
-    Row* r = h >= 0 ? mirror().object_mut(h) : nullptr;
+    if (h < 0) return objects::member_record_read(self);  // parked: no kernel reads it
+    Row* r = mirror().object_mut(h);
     if (r == nullptr) return static_cast<Row*>(no_record(self, method));
     try {
         cb::refuse_during_compute(method);
@@ -341,6 +362,17 @@ PyObject* ref_read(PyObject* self, std::int64_t h, PyObject* keep) {
     Py_RETURN_NONE;
 }
 
+std::int64_t ref_handle(PyObject* value, cb::Kind kind);
+
+// The handle a ref field of `self`'s record holds for `value`: -1 None; in a
+// parked record -2 (the keep answers: the referent's handle can go stale
+// while the ship has no row); else ref_handle.
+std::int64_t enc_ref(PyObject* self, PyObject* value, cb::Kind kind) {
+    if (value == Py_None) return -1;
+    if (handle(self) < 0) return cb::kRefUnrepresentable;
+    return ref_handle(value, kind);
+}
+
 std::int64_t ref_handle(PyObject* value, cb::Kind kind) {
     if (value == Py_None) return -1;
     const std::int64_t h = native_base::handle_of(value, kind);
@@ -352,6 +384,7 @@ bool ref_live(std::int64_t h, cb::Kind kind) {
     switch (kind) {
         case cb::Kind::Object: return mirror().object(h) != nullptr;
         case cb::Kind::Subsystem: return mirror().subsystem(h) != nullptr;
+        case cb::Kind::AiNode: return mirror().ai_node(h) != nullptr;
         default: return true;
     }
 }
@@ -382,9 +415,10 @@ int slot_write(PyObject* self, Slot s, PyObject* value, const char* method) {
     if (r == nullptr) return -1;
     Ref old(ref_read(self, r->*kSlots[s].field, n.slot_keep[s]));
     if (!old) return -1;
-    const std::int64_t h = ref_handle(value, cb::Kind::Subsystem);
+    const std::int64_t h = enc_ref(self, value, cb::Kind::Subsystem);
     if (!ref_live(h, cb::Kind::Subsystem)) return stale_referent(self, method, h);
-    r = mirror().object_mut(handle(self));
+    r = rec_now(self);
+    if (r == nullptr) return -1;
     r->*kSlots[s].field = h;
     bump();
     if (ref_keep(self, n.slot_name[s], n.slot_keep[s], value) < 0) return -1;
@@ -440,7 +474,8 @@ int consumers_write(PyObject* self, PyObject* values, const char* method) {
     if (!unnamed) return -1;
     for (Py_ssize_t i = 0; i < count; ++i) {
         PyObject* v = PySequence_Fast_GET_ITEM(seq.get(), i);
-        const std::int64_t h = native_base::handle_of(v, cb::Kind::Subsystem);
+        const std::int64_t h =
+            handle(self) < 0 ? -1 : native_base::handle_of(v, cb::Kind::Subsystem);
         ids.push_back(h >= 0 ? h : cb::kRefUnrepresentable);
         if (h < 0 && PyList_Append(unnamed.get(), v) < 0) return -1;
     }
@@ -492,7 +527,10 @@ PyObject* set_str_slot(PyObject* self, PyObject* name, PyObject* v, const char* 
 int ai_write(PyObject* self, PyObject* ai, const char* method) {
     Row* r = wrow(self, method);
     if (r == nullptr) return -1;
-    const std::int64_t h = ref_handle(ai, cb::Kind::AiNode);
+    const std::int64_t h = enc_ref(self, ai, cb::Kind::AiNode);
+    // A stale root raises, nothing written (the deleted OwnedAiRoot's
+    // combat_set_ref rule; review M11).
+    if (!ref_live(h, cb::Kind::AiNode)) return stale_referent(self, method, h);
     r->ai_root = h;
     r->has_ai = ai == Py_None ? 0 : 1;
     bump();
@@ -681,6 +719,370 @@ PyMethodDef kModuleMethods[] = {
 
 }  // namespace
 
+namespace {
+
+constexpr const char* kSlotGetters[kSlotCount] = {
+    "GetSensorSubsystem", "GetImpulseEngineSubsystem", "GetWarpEngineSubsystem",
+    "GetTorpedoSystem", "GetPhaserSystem", "GetPulseWeaponSystem", "GetTractorBeamSystem",
+    "GetShieldSubsystem", "GetPowerSubsystem", "GetRepairSubsystem", "GetCloakingSubsystem",
+    "GetHull"};
+
+bool slot_index_ok(int i) {
+    if (i >= 0 && i < kSlotCount) return true;
+    PyErr_Format(PyExc_IndexError, "ship slot %d (0..11)", i);
+    return false;
+}
+
+// ship_detach_ai(ship), ship_set_slot(ship, i, value),
+// ship_powered_consumers(ship): the C writers and reader the engine Python
+// that does not move here (ai_teardown, rocks, native_subsystems) calls
+// instead of the bridge's owned descriptors.
+PyObject* py_detach_ai(PyObject*, PyObject* ship) {
+    if (detach_ai(ship) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_set_slot(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3 || !PyLong_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "ship_set_slot(ship, slot_index, value)");
+        return nullptr;
+    }
+    const long i = PyLong_AsLong(args[1]);
+    if (i == -1 && PyErr_Occurred()) return nullptr;
+    if (write_slot(args[0], static_cast<int>(i), args[2]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_consumers(PyObject*, PyObject* ship) { return powered_consumers_of(ship); }
+
+PyMethodDef kExportMethods[] = {
+    {"ship_detach_ai", reinterpret_cast<PyCFunction>(&py_detach_ai), METH_O,
+     "ship_detach_ai(ship): the AI root cleared, no retirement, no ET_AI_DONE "
+     "(ai_teardown.tear_down's and a rock's detach)."},
+    {"ship_set_slot",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_slot)),
+     METH_FASTCALL,
+     "ship_set_slot(ship, i, value): slot i (GetSubsystems' order) written, no attach "
+     "(a rock's hull)."},
+    {"ship_powered_consumers", reinterpret_cast<PyCFunction>(&py_consumers), METH_O,
+     "ship_powered_consumers(ship): the power pump's consumers, a tuple in attach order."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+// ── THE PARKED RECORD's references (Task 13 fix round 1) ──────────────────
+
+namespace {
+
+struct RefDef {
+    std::int64_t Row::*field;
+    PyObject** keep;
+    cb::Kind kind;
+};
+
+// Every single-referent field of the row-backed state, with its keep.
+std::vector<RefDef> ref_defs() {
+    std::vector<RefDef> v;
+    for (int i = 0; i < kSlotCount; ++i)
+        v.push_back({kSlots[i].field, &n.slot_keep[i], cb::Kind::Subsystem});
+    v.push_back({&Row::ship_target, &n.target_keep, cb::Kind::Object});
+    v.push_back({&Row::_target_subsystem, &n.target_subsystem_keep, cb::Kind::Subsystem});
+    v.push_back({&Row::ai_root, &n.ai_keep, cb::Kind::AiNode});
+    return v;
+}
+
+PyObject* exact_dict(PyObject* o) {
+    PyObject** dp = _PyObject_GetDictPtr(o);
+    PyObject* d = dp != nullptr ? *dp : nullptr;
+    return d != nullptr && PyDict_CheckExact(d) ? d : nullptr;
+}
+
+}  // namespace
+
+void park_refs(PyObject* o, const Row& row, Row& parked) noexcept {
+    if (n.ai_keep == nullptr) return;  // install() never ran
+    PyObject *et, *ev, *tb;
+    PyErr_Fetch(&et, &ev, &tb);
+    PyObject* d = exact_dict(o);
+    for (const RefDef& r : ref_defs()) {
+        const std::int64_t h = row.*r.field;
+        std::int64_t p = h;
+        if (h >= 0) {
+            // A kernel-written referent (a K1 lock) has no keep yet: the
+            // keep now holds it, so the parked read answers it.
+            // A referent whose row went first (a reset drops every row) is
+            // answered by the keep its write left.
+            PyObject* obj = rowobj::borrowed(h);
+            p = -1;
+            if (obj != nullptr && d != nullptr && PyDict_SetItem(d, *r.keep, obj) == 0)
+                p = -2;
+            else if (d != nullptr && PyDict_GetItemWithError(d, *r.keep) != nullptr)
+                p = -2;
+        }
+        parked.*r.field = p;
+    }
+    parked.has_target = row.has_target;
+    parked.has_ai = row.has_ai;
+    // The consumers: every member unnamed (-2), in order. Their keep holds
+    // every member its last write wrote (a member's row may go first).
+    const std::vector<std::int64_t> ids = row._powered_consumers;
+    PyObject* side = d != nullptr ? PyDict_GetItemWithError(d, n.consumers_unnamed) : nullptr;
+    PyObject* kept = d != nullptr ? PyDict_GetItemWithError(d, n.consumers_keep) : nullptr;
+    PyObject* members = kept != nullptr && PyTuple_Check(kept) &&
+                                PyTuple_GET_SIZE(kept) == static_cast<Py_ssize_t>(ids.size())
+                            ? PySequence_List(kept)
+                            : PyList_New(0);
+    if (members != nullptr && PyList_GET_SIZE(members) > 0) side = nullptr;  // taken whole
+    Py_ssize_t next = 0;
+    const bool whole = members != nullptr && PyList_GET_SIZE(members) > 0;
+    for (std::int64_t t : ids) {
+        if (members == nullptr || whole) break;
+        PyObject* x = nullptr;
+        if (t == cb::kRefUnrepresentable) {
+            if (side != nullptr && PyList_Check(side) && next < PyList_GET_SIZE(side))
+                x = PyList_GET_ITEM(side, next++);
+        } else {
+            x = rowobj::borrowed(t);
+        }
+        if (x != nullptr && PyList_Append(members, x) < 0) Py_CLEAR(members);
+    }
+    parked._powered_consumers.assign(
+        members != nullptr ? static_cast<size_t>(PyList_GET_SIZE(members)) : 0,
+        cb::kRefUnrepresentable);
+    if (d != nullptr && members != nullptr && PyList_GET_SIZE(members) > 0) {
+        PyDict_SetItem(d, n.consumers_unnamed, members);
+        PyObject* t = PyList_AsTuple(members);
+        if (t != nullptr) PyDict_SetItem(d, n.consumers_keep, t);
+        Py_XDECREF(t);
+    }
+    Py_XDECREF(members);
+    PyErr_Clear();
+    PyErr_Restore(et, ev, tb);
+}
+
+void unpark_refs(PyObject* o, Row& row) noexcept {
+    if (n.ai_keep == nullptr) return;
+    PyObject *et, *ev, *tb;
+    PyErr_Fetch(&et, &ev, &tb);
+    PyObject* d = exact_dict(o);
+    for (const RefDef& r : ref_defs()) {
+        PyObject* keep = d != nullptr ? PyDict_GetItemWithError(d, *r.keep) : nullptr;
+        row.*r.field = keep != nullptr ? ref_handle(keep, r.kind) : -1;
+        if (r.field == &Row::ship_target) {
+            const int t = keep != nullptr ? PyObject_IsTrue(keep) : 0;
+            row.has_target = t > 0 ? 1 : 0;
+        } else if (r.field == &Row::ai_root) {
+            row.has_ai = keep != nullptr ? 1 : 0;
+        }
+    }
+    // The consumers from their keep (every member, in order; the side list
+    // holds only the unnamed ones, and a second refresh finds it dropped).
+    PyObject* kept = d != nullptr ? PyDict_GetItemWithError(d, n.consumers_keep) : nullptr;
+    PyObject* all = kept != nullptr && PyTuple_Check(kept) ? PySequence_List(kept) : nullptr;
+    if (all == nullptr) PyErr_Clear();
+    row._powered_consumers.clear();
+    PyObject* side = all;
+    if (side != nullptr && PyList_Check(side)) {
+        PyObject* still = PyList_New(0);
+        for (Py_ssize_t i = 0; still != nullptr && i < PyList_GET_SIZE(side); ++i) {
+            PyObject* x = PyList_GET_ITEM(side, i);
+            const std::int64_t h = native_base::handle_of(x, cb::Kind::Subsystem);
+            row._powered_consumers.push_back(h >= 0 ? h : cb::kRefUnrepresentable);
+            if (h < 0 && PyList_Append(still, x) < 0) Py_CLEAR(still);
+        }
+        if (still != nullptr) {
+            if (PyList_GET_SIZE(still) > 0)
+                PyDict_SetItem(d, n.consumers_unnamed, still);
+            else if (PyDict_GetItemWithError(d, n.consumers_unnamed) != nullptr)
+                PyDict_DelItem(d, n.consumers_unnamed);
+        }
+        Py_XDECREF(still);
+    }
+    Py_XDECREF(all);
+    PyErr_Clear();
+    PyErr_Restore(et, ev, tb);
+}
+
+// ── The test-only bridge's pass-through (ruling T13-1) ─────────────────────
+
+namespace {
+
+int field_slot(PyObject* name) {
+    for (int i = 0; i < kSlotCount; ++i)
+        if (name == n.slot_name[i]) return i;
+    return -1;
+}
+
+PyObject* unknown_field(PyObject* name) {
+    PyErr_Format(PyExc_AttributeError, "no row-backed ship field %R", name);
+    return nullptr;
+}
+
+PyObject* field_get(PyObject* ship, PyObject* name) {
+    const int i = field_slot(name);
+    if (i >= 0) return slot_value(ship, static_cast<Slot>(i), "ship_field");
+    if (name == n.consumers) return consumers_read(ship, "ship_field");
+    if (name == n.target) return get_target(ship, nullptr);
+    if (name == n.target_subsystem) return get_target_subsystem(ship, nullptr);
+    if (name == n.ai) return get_ai(ship, nullptr);
+    const Row* r = rrow(ship, "ship_field");
+    if (r == nullptr) return nullptr;
+    if (name == n.use_offset) return PyBool_FromLong(r->_use_target_offset != 0);
+    if (name == n.manual_offset) {
+        if (!r->manual_offset_set) Py_RETURN_NONE;
+        return new_point(r->_manual_target_offset[0], r->_manual_target_offset[1],
+                         r->_manual_target_offset[2]);
+    }
+    if (name == n.hurtable) return PyBool_FromLong(r->_hurtable != 0);
+    if (name == n.invincible) return PyBool_FromLong(r->_invincible != 0);
+    if (name == n.stationary) return PyLong_FromLongLong(r->_stationary);
+    if (name == n.alert_level) return PyLong_FromLongLong(r->alert_level);
+    return unknown_field(name);
+}
+
+int field_set(PyObject* ship, PyObject* name, PyObject* v) {
+    if (objects::main_only(ship, "ship_field") < 0) return -1;
+    const int i = field_slot(name);
+    if (i >= 0) return slot_write(ship, static_cast<Slot>(i), v, "ship_field");
+    if (name == n.consumers) return consumers_write(ship, v, "ship_field");
+    if (name == n.ai) return ai_write(ship, v, "ship_field");
+    if (name == n.target_subsystem) {
+        Ref r(set_target_subsystem(ship, v));
+        return r ? 0 : -1;
+    }
+    if (name == n.target) {
+        const int truth = PyObject_IsTrue(v);
+        if (truth < 0) return -1;
+        const std::int64_t h = enc_ref(ship, v, cb::Kind::Object);
+        if (!ref_live(h, cb::Kind::Object)) return stale_referent(ship, "ship_field", h);
+        Row* r = wrow(ship, "ship_field");
+        if (r == nullptr) return -1;
+        r->ship_target = h;
+        r->has_target = truth;
+        bump();
+        return ref_keep(ship, n.target, n.target_keep, v);
+    }
+    if (name == n.manual_offset) {
+        double x = 0, y = 0, z = 0;
+        PyTypeObject* pt = registered_point_type();
+        const int is_point =
+            v != Py_None && pt != nullptr ? PyObject_IsInstance(v, reinterpret_cast<PyObject*>(pt)) : 0;
+        if (is_point < 0) return -1;
+        if (is_point) {
+            Ref px(PyObject_GetAttrString(v, "x"));
+            Ref py(px ? PyObject_GetAttrString(v, "y") : nullptr);
+            Ref pz(py ? PyObject_GetAttrString(v, "z") : nullptr);
+            if (!pz || as_float(px.get(), &x) < 0 || as_float(py.get(), &y) < 0 ||
+                as_float(pz.get(), &z) < 0)
+                return -1;
+        }
+        Row* r = wrow(ship, "ship_field");
+        if (r == nullptr) return -1;
+        r->manual_offset_set = is_point != 0;
+        r->_manual_target_offset = cb::Vec3{x, y, z};
+        bump();
+        return 0;
+    }
+    std::int64_t iv = 0;
+    int truth = 0;
+    const bool is_bool = name == n.use_offset || name == n.hurtable || name == n.invincible;
+    if (is_bool) {
+        truth = PyObject_IsTrue(v);
+        if (truth < 0) return -1;
+    } else if (name == n.stationary || name == n.alert_level) {
+        if (as_int(v, &iv) < 0) return -1;
+    } else {
+        return unknown_field(name), -1;
+    }
+    Row* r = wrow(ship, "ship_field");
+    if (r == nullptr) return -1;
+    if (name == n.use_offset) r->_use_target_offset = truth;
+    else if (name == n.hurtable) r->_hurtable = truth;
+    else if (name == n.invincible) r->_invincible = truth;
+    else if (name == n.stationary) r->_stationary = iv;
+    else r->alert_level = iv;
+    bump();
+    return 0;
+}
+
+PyObject* py_field(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "ship_field(ship, name)");
+        return nullptr;
+    }
+    PyObject* name = args[1];
+    Py_INCREF(name);
+    PyUnicode_InternInPlace(&name);
+    PyObject* r = field_get(args[0], name);
+    Py_DECREF(name);
+    return r;
+}
+
+PyObject* py_field_set(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3 || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "ship_field_set(ship, name, value)");
+        return nullptr;
+    }
+    PyObject* name = args[1];
+    Py_INCREF(name);
+    PyUnicode_InternInPlace(&name);
+    const int rc = field_set(args[0], name, args[2]);
+    Py_DECREF(name);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// ship_refresh_refs(obj): the ship's references re-derived from their keeps
+// on its live row, once every pending row exists (native_combat._push_all,
+// as object_refresh_containing_set / subsystem_refresh_refs): a row bound
+// before its referents' read -2. A non-ship or row-less object: nothing.
+PyObject* py_refresh_refs(PyObject*, PyObject* o) {
+    if (!native_base::check(o)) Py_RETURN_NONE;
+    const std::int64_t h = handle(o);
+    Row* r = h >= 0 ? mirror().object_mut(h) : nullptr;
+    if (r == nullptr) Py_RETURN_NONE;
+    unpark_refs(o, *r);
+    bump();
+    Py_RETURN_NONE;
+}
+
+PyMethodDef kFieldMethods[] = {
+    {"ship_refresh_refs", reinterpret_cast<PyCFunction>(&py_refresh_refs), METH_O,
+     "ship_refresh_refs(obj): the ship's row references from their keeps (the push)."},
+    {"ship_field", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_field)),
+     METH_FASTCALL,
+     "ship_field(ship, name): a row-backed ship field from the native record (TEST-ONLY "
+     "bridge, ships.py _ShipField; Task 20 deletes it)."},
+    {"ship_field_set",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_field_set)), METH_FASTCALL,
+     "ship_field_set(ship, name, value): its raw write (no attach, no event; off the main "
+     "thread refused) (TEST-ONLY bridge)."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+PyObject* slot_of(PyObject* ship, int i) {
+    if (!slot_index_ok(i)) return nullptr;
+    return slot_value(ship, static_cast<Slot>(i), kSlotGetters[i]);
+}
+
+PyObject* powered_consumers_of(PyObject* ship) {
+    return consumers_read(ship, "_powered_consumers");
+}
+
+int detach_ai(PyObject* ship) {
+    if (objects::main_only(ship, "ClearAI") < 0) return -1;
+    return ai_write(ship, Py_None, "ClearAI");
+}
+
+int write_slot(PyObject* ship, int i, PyObject* value) {
+    if (!slot_index_ok(i)) return -1;
+    if (objects::main_only(ship, kSlotGetters[i]) < 0) return -1;
+    return slot_write(ship, static_cast<Slot>(i), value, kSlotGetters[i]);
+}
+
 int install(PyObject* module) {
     for (int s = 0; s < kSlotCount; ++s) {
         if ((n.slot_name[s] = intern(kSlots[s].attr)) == nullptr) return -1;
@@ -719,7 +1121,9 @@ int install(PyObject* module) {
     };
     for (auto& e : names)
         if ((*e.slot = intern(e.s)) == nullptr) return -1;
-    return PyModule_AddFunctions(module, kModuleMethods);
+    if (PyModule_AddFunctions(module, kModuleMethods) < 0) return -1;
+    if (PyModule_AddFunctions(module, kFieldMethods) < 0) return -1;
+    return PyModule_AddFunctions(module, kExportMethods);
 }
 
 // ── Identity and flags (the member record: row, else parked) ───────────────
@@ -1153,7 +1557,7 @@ PyObject* set_target(PyObject* self, PyObject* target) {
     // ONE write: ship_target, has_target (the truth first), the keep.
     const int truth = PyObject_IsTrue(resolved.get());
     if (truth < 0) return nullptr;
-    const std::int64_t h = ref_handle(resolved.get(), cb::Kind::Object);
+    const std::int64_t h = enc_ref(self, resolved.get(), cb::Kind::Object);
     if (!ref_live(h, cb::Kind::Object)) return stale_referent(self, "SetTarget", h), nullptr;
     Row* r = wrow(self, "SetTarget");
     if (r == nullptr) return nullptr;
@@ -1187,7 +1591,7 @@ PyObject* get_target_subsystem(PyObject* self, PyObject*) {
 
 PyObject* set_target_subsystem(PyObject* self, PyObject* s) {
     if (objects::main_only(self, "SetTargetSubsystem") < 0) return nullptr;
-    const std::int64_t h = ref_handle(s, cb::Kind::Subsystem);
+    const std::int64_t h = enc_ref(self, s, cb::Kind::Subsystem);
     if (!ref_live(h, cb::Kind::Subsystem))
         return stale_referent(self, "SetTargetSubsystem", h), nullptr;
     Row* r = wrow(self, "SetTargetSubsystem");

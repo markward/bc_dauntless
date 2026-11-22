@@ -118,17 +118,9 @@ def arm(system, ship=None, script="Tactical.Projectiles.PhotonTorpedo"):
     launch with no firing ship or no module -- a counted no-fire): a parent
     ship, and a torpedo property with a slot-0 script when it has none.
     Returns the ship."""
-    from engine.appc import native_combat as _nc
-    from engine.appc.ships import ShipClass, ShipClass_Create
+    from engine.appc.ships import ShipClass_Create
     if ship is None:
-        if _nc._enabled:
-            ship = ShipClass_Create("Test")
-        else:
-            # Before the first configure() a ship has no native record and
-            # its slot setters refuse (C runtime phase 2 Task 13, ruling
-            # T14-1): a bare ship, the tube's parent only.
-            ship = ShipClass()
-            ship.SetName("Test")
+        ship = ShipClass_Create("Test")
     if system.GetProperty() is None:
         prop = WeaponSystemProperty(system.GetName())
         prop.SetTorpedoScript(0, script)

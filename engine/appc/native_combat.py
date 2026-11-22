@@ -5638,11 +5638,10 @@ def _arriving_flag(ship) -> int:
     from engine.appc.subsystems import WarpEngineSubsystem
     if not isinstance(ship, ShipClass):
         return 0
-    # Read through the slot's descriptor (Stage 7b: an OwnedMountRef reads
-    # its row; a mirrored one its dict, a never-set one the descriptor,
-    # which is no WarpEngineSubsystem). The slide is owned by the sub's row
-    # (Stage 4d Task 5): read through its descriptor too.
-    sub = getattr(ship, "_warp_engine_subsystem", None)
+    # The slot's C getter (ships_native.h; C runtime phase 2 Task 13 fix
+    # round 1: never the bridge's owned descriptor). The slide is owned by
+    # the sub's row (Stage 4d Task 5): read through its descriptor.
+    sub = ship.GetWarpEngineSubsystem()
     return int(isinstance(sub, WarpEngineSubsystem)
                and getattr(sub, "_dewarp_drive", None) is not None)
 
@@ -5770,6 +5769,9 @@ def _push_all(obj, h, owned: bool = True) -> None:
             # that every pending row exists (Sets first), as the deleted
             # OwnedRef's push resolved it.
             _h.object_refresh_containing_set(obj)
+            # The ship's row-backed references likewise (C runtime phase 2
+            # Task 13 fix round 1, ships_native.h): from their keeps.
+            _h.ship_refresh_refs(obj)
         elif (h >> _KIND_SHIFT) == _kind("Subsystem"):
             # A subsystem's references (C runtime phase 2 Task 9,
             # subsystems_native.h): their handles re-derived from the kept

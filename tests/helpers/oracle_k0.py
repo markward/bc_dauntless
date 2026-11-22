@@ -38,8 +38,9 @@ def _groups(ship):
     read them."""
     import _dauntless_host as _h
     if _h.handle_of(ship) is None:
-        return (ship._phaser_system, ship._pulse_weapon_system,
-                ship._tractor_beam_system, ship._torpedo_system)
+        return tuple(state_probe.read(ship, n) for n in (
+            "_phaser_system", "_pulse_weapon_system", "_tractor_beam_system",
+            "_torpedo_system"))
     return (ship.GetPhaserSystem(), ship.GetPulseWeaponSystem(),
             ship.GetTractorBeamSystem(), ship.GetTorpedoSystem())
 

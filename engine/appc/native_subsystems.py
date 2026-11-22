@@ -375,13 +375,12 @@ def _resync(handles) -> None:
         ship = _ship_of(h)
         if ship is None:
             continue
-        # Read through the descriptors: the slots and the consumers are
-        # owned by the ship's row (Stage 7b Task 3), never in its __dict__.
-        objs = [getattr(ship, "_shield_subsystem", None),
-                getattr(ship, "_power_subsystem", None),
-                getattr(ship, "_cloaking_subsystem", None),
-                getattr(ship, "_repair_subsystem", None)]
-        objs += list(getattr(ship, "_powered_consumers", None) or ())
+        # The slots' C getters and the consumers' C read (ships_native.h;
+        # C runtime phase 2 Task 13 fix round 1): never the bridge's owned
+        # descriptors.
+        objs = [ship.GetShieldSubsystem(), ship.GetPowerSubsystem(),
+                ship.GetCloakingSubsystem(), ship.GetRepairSubsystem()]
+        objs += list(_h.ship_powered_consumers(ship))
         bay = objs[3]
         if bay is not None:
             # The queue is the bay's record (C runtime phase 2 Task 10).

@@ -28,13 +28,19 @@
 //   methods read and write them there, in the rows' encodings with the
 //   deleted Python bodies' side effects (a slot's mount-order push, the warp
 //   slot's arriving push, has_target, has_ai, the `<name>_keep` liveness
-//   keep and its -2 answer). A ship with no live Object row raises
-//   RuntimeError "<Class>.<method>: the ship has no native record" after
-//   the thread check (ruling T14-1: never an attribute fallback). The owned
-//   descriptors over these fields (native_combat.Owned*) are the bridge's,
-//   kept for the Python that still reads or writes the attribute
-//   (ai_teardown, rocks, tests) until Task 20 deletes them; they read the
-//   same row, so both answer alike.
+//   keep and its -2 answer). Fix round 1 (ruling T13-1): while the ship has
+//   no row they live in THE PARKED RECORD with the identity members
+//   (objects_native.h): park keeps every referent in its keep and stores -2
+//   (a handle can go stale while the ship has no row), unpark and the push's
+//   ship_refresh_refs re-derive each handle from its keep. Never an
+//   attribute (ruling T14-1). object_init("ship") writes their defaults. The
+//   class attributes of those names (ships._ShipField) are a TEST-ONLY
+//   pass-through to the same record (ship_field / ship_field_set: raw, no
+//   attach, no event, refused off the main thread) that Task 20 deletes; no
+//   engine module touches them (tests/unit/test_ship_owned_fields_engine_
+//   guard.py). The engine's native readers call slot_of / get_ai /
+//   get_target (subsystem_match, death_walk, damage_queues, travel_native,
+//   the firesync glue, IsCloaked).
 //
 //   NATIVE CALLS (THE RULE, method_table.h). A method of another App object
 //   (a subsystem's SetMaxCondition, a property's GetMass, the cloak's
@@ -71,10 +77,41 @@
 
 #include <Python.h>
 
+#include "dauntless/combat/mirror.h"
+
 namespace dauntless::host::ships {
 
-// Adds the module surface (ship_resolve_torpedo_ammo). 0, or -1.
+// Adds the module surface (ship_resolve_torpedo_ammo, ship_detach_ai,
+// ship_set_slot, ship_powered_consumers). 0, or -1.
 int install(PyObject* module);
+
+// ── For native callers (C runtime phase 2 Task 13 fix round 1) ─────────────
+// The twelve subsystem slots, in GetSubsystems' order: sensor, impulse,
+// warp, torpedo, phaser, pulse, tractor, shield, power, repair, cloak, hull.
+constexpr int kNumSlots = 12;
+enum SlotIndex : int { kSlotImpulse = 1, kSlotPower = 8, kSlotCloak = 10, kSlotHull = 11 };
+// Slot `i`'s referent as its C getter answers it, NEW; nullptr with
+// RuntimeError for a ship with no native record (ruling T14-1).
+PyObject* slot_of(PyObject* ship, int i);
+// The powered consumers in attach order, a NEW tuple (or nullptr).
+PyObject* powered_consumers_of(PyObject* ship);
+// `ship`'s AI root cleared with no retirement and no ET_AI_DONE (the death
+// walk's and ai_teardown's detach; a rock's): the row's ai_root / has_ai and
+// the keep. THE MAIN-THREAD RULE first. 0, or -1 with the error.
+int detach_ai(PyObject* ship);
+// `ship.<slot i> = value` with the slot write's own side effects (the mount
+// order push, the warp slot's arriving flag) and no attach (a rock's hull,
+// SetupProperties' pass 3). 0, or -1.
+int write_slot(PyObject* ship, int i, PyObject* value);
+
+// THE PARKED RECORD's references (objects_native.cc park / unpark): the
+// row's referents kept in their `<name>_keep` and the parked fields -2 (a
+// keep answers; a handle can go stale while the ship has no row); at a new
+// row, each handle re-derived from its keep. No Python code runs beyond an
+// exact dict's item writes; any error is cleared.
+void park_refs(PyObject* o, const dauntless::combat::ObjectRow& row,
+               dauntless::combat::ObjectRow& parked) noexcept;
+void unpark_refs(PyObject* o, dauntless::combat::ObjectRow& row) noexcept;
 
 // ── The method table's C functions (methods/ship.def) ──────────────────────
 using Fast = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);

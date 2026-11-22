@@ -9,7 +9,9 @@
 #endif
 
 #include "damage_queues.h"
+#include "method_table.h"
 #include "objects_native.h"
+#include "ships_native.h"
 
 #include <Python.h>
 
@@ -246,11 +248,16 @@ Obj containing_set(py::handle ship) {
 }
 
 // `ship.GetPowerSubsystem() if hasattr(ship, "GetPowerSubsystem") else
-// None`: the slot GetPowerSubsystem returns, read through its descriptor.
+// None`: a ShipClass's C getter (ships_native.h; C runtime phase 2 Task 13
+// fix round 1: never the bridge's owned descriptor), else the method.
 Obj power_subsystem(py::handle ship) {
     const int has = PyObject_HasAttrString(ship.ptr(), "GetPowerSubsystem");
     if (!has) return py::none();
-    return ship.attr("_power_subsystem");
+    if (dauntless::host::method_table::resolve_fixed(ship.ptr(), "GetPowerSubsystem") == nullptr)
+        return ship.attr("GetPowerSubsystem")();
+    PyObject* p = dauntless::host::ships::slot_of(ship.ptr(), dauntless::host::ships::kSlotPower);
+    if (p == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<Obj>(p);
 }
 
 // ship.GetRadius(): ObjectClass.GetRadius's C body (a state read).

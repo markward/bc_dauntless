@@ -551,9 +551,7 @@ def test_before_configure_pushes_nothing(monkeypatch):
         _subsystem_property(bop, sub, monkeypatch)
         _rig_restore(bop, sub, monkeypatch)
         phasers.AddChildSubsystem(extra)
-        # A slot write on a ship with no record refuses, nothing pushed.
-        with pytest.raises(RuntimeError, match="no native record"):
-            galaxy.SetCloakingSubsystem(cloak)
+        galaxy.SetCloakingSubsystem(cloak)     # its parked record, no push
         part_severance.sever(bop, None, "left wing01")
         part_severance.reset_ship(bop)
         # The collision piece mirror has no switch (our design: the native

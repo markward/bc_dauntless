@@ -63,6 +63,14 @@
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
+//   tick_queues.cc   the alert drain's `ship.SetAlertLevel(level)` (the
+//                    queued ET_SET_ALERT_LEVEL step; tick_queue_vectors
+//                    record it)                                        T20
+//   aitree.cc        the root-done op's `ship.ClearAI()` (getattr, then
+//                    the call; the AI walk vectors record it)          T20
+//   ships_native.cc  SetTarget's App.g_kEventManager.AddEvent and the
+//                    target menu fallback's GetName (the event post and
+//                    a UI walk, as objects_native.cc's posts)          T20
 //   getters_rosters.cc  THE BLOCKER's planet rows: a planet class's own
 //                    GetRadius / GetWorldLocation / GetContainingSet /
 //                    IsHidden (objects::is_stock_method, else the call).

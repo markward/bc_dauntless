@@ -10,6 +10,23 @@ import engine.dev_mode as dev_mode
 import _dauntless_host as _h
 
 
+class _ShipField:
+    """A row-backed ship field, read and written on the ship's native record
+    by C (TEST-ONLY bridge; see ShipClass's class body)."""
+    __slots__ = ("_name",)
+
+    def __set_name__(self, owner, name) -> None:
+        self._name = name
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        return _h.ship_field(obj, self._name)
+
+    def __set__(self, obj, value) -> None:
+        _h.ship_field_set(obj, self._name, value)
+
+
 class ShipClass(DamageableObject):
     WG_INVALID = 0
     WG_PRIMARY = 1
@@ -27,45 +44,26 @@ class ShipClass(DamageableObject):
     # identity changes, and the warp slot the ship's `arriving` flag on
     # every write (Weapon.FireDumb's warp-in hold reads the slot's slide).
     # _hull is the reference rocks.rock.effective_radius reads via GetHull().
-    _sensor_subsystem = native_combat.OwnedMountRef("Subsystem")
-    _cloaking_subsystem = native_combat.OwnedMountRef("Subsystem")
-    _hull = native_combat.OwnedMountRef("Subsystem")
     # The weapon systems K1 reads (set by SetupProperties / Set*System).
-    _phaser_system = native_combat.OwnedMountRef("Subsystem")
-    _pulse_weapon_system = native_combat.OwnedMountRef("Subsystem")
-    _tractor_beam_system = native_combat.OwnedMountRef("Subsystem")
-    _torpedo_system = native_combat.OwnedMountRef("Subsystem")
     # What the motion kernel reads.
-    _impulse_engine_subsystem = native_combat.OwnedMountRef("Subsystem")
-    _warp_engine_subsystem = native_combat.OwnedMountRef("Subsystem",
-                                                         arriving=True)
     # The native power piece's plant and its pump's consumers, in attach
     # order (subsystem_step.h THE POWER PIECE). _powered_consumers reads a
     # tuple: _attach_subsystem writes it whole.
-    _power_subsystem = native_combat.OwnedMountRef("Subsystem")
-    _powered_consumers = native_combat.OwnedRefList("Subsystem")
     # The native repair piece's bay (subsystem_step.h THE REPAIR PIECE).
-    _repair_subsystem = native_combat.OwnedMountRef("Subsystem")
     # What the K2 beam kernel reads: the lock, the Manual Aim offset, the
     # shield generator and the cached hull box (all rebound, never mutated).
     # The lock and the Manual Aim pair are OWNED by the row (native App
     # layer Stage 7c Task 2, spec 2026-11-18 §2; our design): the offset
     # reads a fresh TGPoint3 (or None), the flag a bool.
-    _target_subsystem = native_combat.OwnedRef("Subsystem")
-    _use_target_offset = native_combat.OwnedScalar(bool)
-    _manual_target_offset = native_combat.OwnedOffset()
-    _shield_subsystem = native_combat.OwnedMountRef("Subsystem")
     # None, or ((cx, cy, cz), (hx, hy, hz)): reads None when unset, `del`
     # writes None (OwnedHullBox; spec 2026-11-18 §8.4).
     _shield_hull_box = native_combat.OwnedHullBox()
     # SetHurtable(0) makes the ship immune (IsImmuneToDamage): the native
     # hit reads it (native damage Task 3).
-    _hurtable = native_combat.OwnedScalar(bool)
     # SetInvincible(1): the ship cannot die (ruling M1). Mirrored with the
     # hit's other inputs (native damage Task 4); the death check reads it at
     # delivery, in Python. A Subsystem field has the name, so the key is
     # qualified.
-    _invincible = native_combat.OwnedScalar(bool, key="Object._invincible")
     # The articulation state (poses and in-flight transitions) and the
     # hardpoint leaf are the ship's native record's members, written by the
     # native articulation step and articulation's C queries
@@ -110,7 +108,6 @@ class ShipClass(DamageableObject):
     # int (IsStationary returns it; the kernels test its truth).
     _speed_setpoint = native_combat.OwnedSpeedSetpoint()
     _turn_goal = native_combat.OwnedTurnGoal()
-    _stationary = native_combat.OwnedScalar(int)
     # The AI roster's due stamp (an absolute game time), OWNED by the row
     # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
     # reads and writes it, the row is the only copy while the ship has one.
@@ -140,7 +137,6 @@ class ShipClass(DamageableObject):
     # __dict__ while the row lives, a -2 root kept in `_ai_keep`): read and
     # write the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks
     # do), never __dict__.
-    _ai = native_combat.OwnedAiRoot()
     # What the articulation state rule reads (articulation_step.cc; native
     # App layer Stage 3c Task 11, spec 6.2; our design): the NPC rule's "has
     # a target" as the row's has_target (`_target`'s truthiness, GetTarget()
@@ -150,8 +146,38 @@ class ShipClass(DamageableObject):
     # every write of it also writes has_target
     # (native_combat.OwnedTargetRef; a referent the mirror cannot name is
     # kept and reads back as itself); `_alert_level` an int.
-    _target = native_combat.OwnedTargetRef()
-    _alert_level = native_combat.OwnedScalar(int, key="alert_level")
+
+    # ShipClass's row-backed state (slots, consumers, target, lock, manual
+    # offset, AI root, hurtable / invincible / stationary, alert level): its
+    # App methods are C over the ship's native record (ships_native.h; C
+    # runtime phase 2 Task 13). These attributes are the TEST-ONLY bridge
+    # (ruling T13-1; Task 20 deletes them): a pass-through to the same
+    # record (_dauntless_host.ship_field / ship_field_set: a raw read or
+    # write, no attach, no event, refused off the main thread). No engine
+    # module reads or writes them (tests/unit/test_ship_owned_fields_engine_
+    # guard.py).
+    _sensor_subsystem = _ShipField()
+    _impulse_engine_subsystem = _ShipField()
+    _warp_engine_subsystem = _ShipField()
+    _torpedo_system = _ShipField()
+    _phaser_system = _ShipField()
+    _pulse_weapon_system = _ShipField()
+    _tractor_beam_system = _ShipField()
+    _shield_subsystem = _ShipField()
+    _power_subsystem = _ShipField()
+    _repair_subsystem = _ShipField()
+    _cloaking_subsystem = _ShipField()
+    _hull = _ShipField()
+    _powered_consumers = _ShipField()
+    _target = _ShipField()
+    _target_subsystem = _ShipField()
+    _use_target_offset = _ShipField()
+    _manual_target_offset = _ShipField()
+    _hurtable = _ShipField()
+    _invincible = _ShipField()
+    _stationary = _ShipField()
+    _alert_level = _ShipField()
+    _ai = _ShipField()
 
     def __init__(self):
         super().__init__()
@@ -171,65 +197,12 @@ class ShipClass(DamageableObject):
         # below are the bridge's owned descriptors' (Task 20 deletes them);
         # their App methods are C over the same row.
         _h.object_init(self, "ship")
-        self._ai = None
-        # Subsystem slots — None until populated by hardpoint loader.
-        # SDK callers commonly chain `pShip.GetTorpedoSystem().GetNumAmmoTypes()`
-        # but typically guard with `if pSystem:` first.  See sdk/.../App.py:5394+.
-        self._sensor_subsystem = None
-        self._impulse_engine_subsystem = None
-        self._warp_engine_subsystem = None
-        self._torpedo_system = None
-        self._phaser_system = None
-        self._pulse_weapon_system = None
-        self._tractor_beam_system = None
-        self._shield_subsystem = None
-        self._power_subsystem = None
-        self._repair_subsystem = None
-        # Powered consumers in attach order.  The power plant's pump
-        # (subsystem_step.cc power_flow) serves the sensor array first, then
-        # walks this list in order so earlier-attached systems get first
-        # claim on the conduit budget.  Populated by _attach_subsystem.
-        self._powered_consumers: list = []
-        # Cloaking device — None on most ships (only birdofprey, warbird,
-        # vorcha, sunbuster, kessok*, matankeldon declare one). Created on
-        # demand by SetupProperties when a CloakingSubsystemProperty is found.
-        self._cloaking_subsystem = None
-        # Hull is created lazily by SetupProperties() when a HullProperty is
-        # found in the property set (SDK App.py:5382-5383).  Stays None for
-        # ships with no hardpoint applied.
-        self._hull = None
-        # Targeting state
-        self._target = None
-        self._target_subsystem = None
-        # Manual Aim (BC "mouse pick fire", H key): a target-LOCAL, unscaled
-        # aim point picked off the target's hull under the cursor each tick
-        # by engine.manual_aim.update. While _use_target_offset is set,
-        # GetTargetOffsetTG() hands this back instead of the locked
-        # subsystem's position -- E3M1.FixTargeting's UseTargetOffsetTG(0) is
-        # the documented way back ("fix the targeted location to match the
-        # targeted subsystem"). Spec: docs/superpowers/specs/
-        # 2026-09-15-manual-aim-pick-fire-design.md
-        self._manual_target_offset = None
-        self._use_target_offset = False
-        # Immunity flags (SDK App.py:5482-5485). Invincible is a permanent
-        # "never take damage" mark (E7M2 boss ships); Hurtable is the toggled
-        # form (E3M1 flips it around scripted player-invulnerability windows).
-        # A ship is immune to gameplay damage when invincible OR not hurtable.
-        # Real bools, not the truthy _Stub — combat.apply_hit gates on them.
-        self._invincible = False
-        self._hurtable = True
-        self._stationary: int = 0
-        # Alert level — RED at spawn. Measured on the original exe across
-        # eleven campaign missions (stbc-oracle bible §13 N2): every
-        # non-player ship, station and asteroid reads alert 2 from the first
-        # snapshot, and the player is the only object at green — because
-        # MissionLib.CreatePlayerShip (MissionLib.py:605) explicitly sets the
-        # player GREEN, an instruction that only makes sense against a red
-        # default. (This used to be GREEN, reasoning from that same line the
-        # other way round.) SetupProperties applies the alert → power policy
-        # once the subsystems exist, so a spawned NPC has its weapons hot and
-        # its shields up, as the scene captures show.
-        self._alert_level: int = ShipClass.RED_ALERT
+        # The row-backed state's defaults (no AI, no target or lock, no
+        # manual offset, every slot empty, no consumers, hurtable, not
+        # invincible, not stationary, RED alert -- the original exe's spawn
+        # alert, stbc-oracle bible §13 N2) are written by object_init above
+        # into the record (C runtime phase 2 Task 13 fix round 1), never
+        # through the bridge's owned descriptors.
         # Setpoints are AI-written; _current_* are integrator-owned and
         # ramp toward those setpoints each tick.
         # Setpoints default to None (no AI input yet) — explicitly stored
@@ -434,6 +407,19 @@ class ShipClass(DamageableObject):
 
 # The table's getters for ShipClass, from the moment the class exists (Stage 4a).
 _c_getters.install(ShipClass)
+
+#: ShipClass's row-backed state, whose App methods are C (ships_native.h; C
+#: runtime phase 2 Task 13): the names of the test-only bridge (_ShipField),
+#: which tests/unit/test_ship_owned_fields_engine_guard.py keeps out of
+#: engine/.
+ROW_BACKED_FIELDS = (
+    "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
+    "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
+    "_tractor_beam_system", "_shield_subsystem", "_power_subsystem",
+    "_repair_subsystem", "_cloaking_subsystem", "_hull", "_powered_consumers",
+    "_target", "_target_subsystem", "_use_target_offset",
+    "_manual_target_offset", "_hurtable", "_invincible", "_stationary",
+    "_alert_level", "_ai")
 
 
 # SetupProperties' pass-2 ammo resolver is C (C runtime phase 2 Task 13;

@@ -7,6 +7,8 @@
 #endif
 
 #include "death_walk.h"
+#include "method_table.h"
+#include "ships_native.h"
 
 #include <Python.h>
 
@@ -99,6 +101,30 @@ int swallow(const char* context) {
     return ws::swallow_pending(context, [] { return callout(kLogSwallowed); });
 }
 
+// A ShipClass's AI root as its C getter answers it (ships_native.h; C
+// runtime phase 2 Task 13 fix round 1: never the bridge's owned `_ai`), for
+// `present(ship, "_ai")`; an object no App class of whose has GetAI keeps
+// the attribute read. 1 / 0 / -1, as present().
+int ai_present(PyObject* ship, PyObject* name, PyObject** out) {
+    if (dauntless::host::method_table::resolve_fixed(ship, "GetAI") == nullptr)
+        return present(ship, name, out);
+    PyObject* v = dauntless::host::ships::get_ai(ship, nullptr);
+    if (v == nullptr) return -1;
+    if (v == Py_None) {
+        Py_DECREF(v);
+        return 0;
+    }
+    *out = v;
+    return 1;
+}
+
+// `ship._ai = None`: a ShipClass's detach (no retirement, no ET_AI_DONE).
+int clear_ai_slot(PyObject* ship, PyObject* name) {
+    if (dauntless::host::method_table::resolve_fixed(ship, "GetAI") == nullptr)
+        return PyObject_SetAttr(ship, name, Py_None);
+    return dauntless::host::ships::detach_ai(ship);
+}
+
 // `o.<name>(arg)` (an attribute call): 0, or -1 with the error.
 int call_method(PyObject* o, PyObject* name, PyObject* arg) {
     PyObject* r = PyObject_CallMethodOneArg(o, name, arg);
@@ -128,7 +154,7 @@ int mark_dead(PyObject* ship_in) {
     // so a tree whose last reference it is is freed after the warp abort
     // and ET_OBJECT_DESTROYED's handlers, as before.
     PyObject* ai_raw = nullptr;
-    const int has_ai = present(ship.ptr(), n.ai, &ai_raw);
+    const int has_ai = ai_present(ship.ptr(), n.ai, &ai_raw);
     if (has_ai < 0) return -1;
     const Obj ai = has_ai == 1 ? py::reinterpret_steal<Obj>(ai_raw) : Obj();
     if (has_ai == 1) {
@@ -138,11 +164,11 @@ int mark_dead(PyObject* ship_in) {
         // ai_teardown.tear_down(ship): the slot read again; its `root`
         // local released when it returned, after its `ship._ai = None`.
         PyObject* root_raw = nullptr;
-        const int has_root = present(ship.ptr(), n.ai, &root_raw);
+        const int has_root = ai_present(ship.ptr(), n.ai, &root_raw);
         if (has_root < 0) return -1;
         const Obj root = has_root == 1 ? py::reinterpret_steal<Obj>(root_raw) : Obj();
         if (has_root == 1 && call(kReleaseTree, root.ptr()) < 0) return -1;
-        if (PyObject_SetAttr(ship.ptr(), n.ai, Py_None) < 0) return -1;
+        if (clear_ai_slot(ship.ptr(), n.ai) < 0) return -1;
     }
     // 3. any in-system warp dies with the ship (outside the AI branch):
     // travel's C function (C runtime phase 2 Task 15), nothing without a
@@ -166,7 +192,11 @@ int locked_on(PyObject* other, std::int64_t h, PyObject* dying, std::int64_t dh)
         const dauntless::combat::ObjectRow* row = dauntless::combat::mirror().object(h);
         if (row != nullptr && row->ship_target != -2) return row->ship_target == dh ? 1 : 0;
     }
-    PyObject* t = PyObject_GetAttr(other, g_names.target);
+    // GetTarget's C function for a ShipClass (Task 13 fix round 1), else the
+    // attribute.
+    PyObject* t = dauntless::host::method_table::resolve_fixed(other, "GetTarget") != nullptr
+                      ? dauntless::host::ships::get_target(other, nullptr)
+                      : PyObject_GetAttr(other, g_names.target);
     if (t == nullptr) return -1;
     const int is = t == dying ? 1 : 0;
     Py_DECREF(t);

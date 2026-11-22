@@ -196,8 +196,9 @@ def test_the_transform_slot_is_freed_with_its_row():
 # ── Off-main pushes are queued; main-thread pushes are direct (Focus 2) ─────
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
-    """Retargeted at C runtime phase 2 Task 8 to two ShipClass owned
-    scalars (the ObjectClass family's `_radius` / `_scale` are native
+    """Retargeted at C runtime phase 2 Task 8 (and Task 13 fix round 1:
+    `_stationary` is the ship's native record now) to two ShipClass owned
+    motion scalars (the ObjectClass family's `_radius` / `_scale` are native
     record members now, written at once on any thread: objects_native.h)."""
     from engine.appc.ships import ShipClass_Create
     nc.configure({})
@@ -206,7 +207,7 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
 
     def write():
         obj._current_speed = 3.5
-        obj._stationary = 1
+        obj._turn_goal_owns_setpoint = True
     _in_thread(write)
     # Owned since Stage 7b Task 3: the write is queued with its value, and
     # the main thread reads the row until the drain (spec §5.4).
@@ -214,7 +215,7 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     assert "_current_speed" not in obj.__dict__    # owned-guard: the row owns it
     assert _h.combat_dump(h)["_current_speed"] == 0.0     # the mirror not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_current_speed"), (True, "_stationary")]
+        (True, "_current_speed"), (True, "_turn_goal_owns_setpoint")]
     log = []
     real = nc._h
     nc._h = _Spy(log)
@@ -223,9 +224,9 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     finally:
         nc._h = real
     assert [e[2] for e in log] == [nc._fid("_current_speed"),
-                                   nc._fid("_stationary")]
+                                   nc._fid("turn_goal_owns_setpoint")]
     row = _h.combat_dump(h)
-    assert (row["_current_speed"], row["_stationary"]) == (3.5, 1)
+    assert (row["_current_speed"], row["turn_goal_owns_setpoint"]) == (3.5, 1)
     assert nc.pending_pushes() == []
 
 

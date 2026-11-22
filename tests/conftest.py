@@ -1037,11 +1037,17 @@ def _reset_leakable_engine_globals():
     import _dauntless_host
     from engine.core import ids as _ids_scan
     from engine.appc.ships import ShipClass as _ShipClass
-    # A ship's `_ai` by attribute: the row owns it since Stage 7c Task 3 (a
-    # `__dict__` read would see nothing); only ShipClass (rocks included)
-    # declares it.
+    # A ship's AI root read from its native record by C (C runtime phase 2
+    # Task 13), never through GetAI: a test may leave an instance override
+    # behind. A ship whose row a test freed behind it (a stale handle: its
+    # record refuses to answer) counts as none.
+    def _has_ai(o):
+        try:
+            return _dauntless_host.ship_field(o, "_ai") is not None
+        except (RuntimeError, ValueError):
+            return False
     had_ai_ship = any(
-        isinstance(o, _ShipClass) and getattr(o, "_ai", None) is not None
+        isinstance(o, _ShipClass) and _has_ai(o)
         for o in _ids_scan.registered_objects())
     dropped = _dauntless_host.aitree_release_walk_state()
     rosters = _dauntless_host.aitree_roster_count()

@@ -17,6 +17,7 @@
 #include "getters_internal.h"  // get_world_location, get_translate, ...
 #include "instance_dict.h"     // k1_built_dict
 #include "method_table.h"      // resolve_fixed
+#include "ships_native.h"     // the ship's slots and AI root
 #include "set_iteration.h"     // get_object
 #include "native_base.h"
 #include "objects_native.h"
@@ -1267,17 +1268,21 @@ bool c_truth0(py::handle obj, const char* name, bool missing) {
     return truthy(steal(method_table::call_fixed0(*e, obj.ptr())));
 }
 
-// `getattr(obj, attr, None)` of an owned slot (its descriptor's read: the
-// body of a SLOT getter or a one-line Python getter, never the method).
-py::object slot_read(py::handle obj, const char* attr) {
-    PyObject* v = PyObject_GetAttrString(obj.ptr(), attr);
-    if (v == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
-        PyErr_Clear();
-        return py::none();
-    }
-    return py::reinterpret_steal<py::object>(v);
+// A ShipClass's AI root / impulse engine as their C getters answer them
+// (ships_native.h; C runtime phase 2 Task 13 fix round 1: never the bridge's
+// owned descriptor). Anything that is no ShipClass: None, as slot_read's
+// missing attribute.
+py::object ship_ai(py::handle ship) {
+    if (method_table::resolve_fixed(ship.ptr(), "GetAI") == nullptr) return py::none();
+    return steal(ships::get_ai(ship.ptr(), nullptr));
 }
+
+py::object ship_impulse(py::handle ship) {
+    if (method_table::resolve_fixed(ship.ptr(), "GetImpulseEngineSubsystem") == nullptr)
+        return py::none();
+    return steal(ships::slot_of(ship.ptr(), ships::kSlotImpulse));
+}
+
 
 py::object c_call0(py::handle obj, const char* name) {
     const method_table::Entry* e = method_table::resolve_fixed(obj.ptr(), name);
@@ -1307,10 +1312,9 @@ void step_arrival_turn(py::handle player, double dt) {
         cancel = cur.ptr() != turn_set.ptr();
     }
     // `hasattr(player, "GetAI") and player.GetAI() is not None`: GetAI's
-    // body (ShipClass's SLOT(_ai): the owned `_ai` slot, its descriptor's
-    // read), never the method by attribute, so a patch of GetAI changes
-    // Python callers only.
-    if (!cancel) cancel = !slot_read(player, "_ai").is_none();
+    // C function (ship_ai), never the method by attribute, so a patch of
+    // GetAI changes Python callers only.
+    if (!cancel) cancel = !ship_ai(player).is_none();
     if (!cancel) cancel = warp_state_of(player) != kWesNotWarping;
     if (cancel) {
         cancel_arrival_turn(player);
@@ -1813,7 +1817,7 @@ double align_duration(py::handle ship, py::handle heading) {
     try {
         // ship.GetImpulseEngineSubsystem()'s body (`self._impulse_engine_
         // subsystem`, its owned slot), then the engine's C getter.
-        py::object ies = slot_read(ship, "_impulse_engine_subsystem");
+        py::object ies = ship_impulse(ship);
         if (!ies.is_none())
             omega = py::float_(c_call0(ies, "GetMaxAngularVelocity")).cast<double>();
     } catch (py::error_already_set& e) {

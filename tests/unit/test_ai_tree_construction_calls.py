@@ -169,9 +169,11 @@ def _normalise(calls):
             out.append((name, handle(args[0]), value(args[1]),
                         value(result)))
             continue
-        if name.startswith("object_"):
+        if name.startswith(("object_", "ship_")):
             # C runtime phase 2 Task 8: the ObjectClass family's native
-            # record calls (objects_native.h): the object's row, the result.
+            # record calls (objects_native.h), and Task 13 fix round 1's
+            # ship reference refresh (ships_native.h): the object's row,
+            # the result.
             out.append((name, obj(args[0]), value(result)))
             continue
         if name == "art_leaf":
@@ -511,6 +513,7 @@ EXPECTED_COUNTS = {
     'art_leaf': 5,
     'combat_set_art_detached': 5,
     'object_refresh_containing_set': 5,
+    'ship_refresh_refs': 5,
     'object_delete_me': 5,
 }
 
@@ -533,9 +536,14 @@ FAMILY_FIELDS = {
 #: the sha256 of its repr: the order of the ship side's calls.
 #: Task 10 fix round 1: 195 -> 90 calls (the watcher pushes and reads
 #: above); with no combat_get_* left, the read-free form is the sequence.
-EXPECTED_SEQUENCE_CALLS = 90
+#: C runtime phase 2 Task 13 fix round 1: 90 -> 95 calls, one
+#: `ship_refresh_refs` after each Object row's containing-set refresh (the
+#: ship's references re-derived from their keeps); with those five left out
+#: the sequence is the 90-call one, digest db09d168b4ca811e02033bb6c4333d334
+#: ef0ce3427bd6300917cd8c9f8f6755a, call for call (checked at the change).
+EXPECTED_SEQUENCE_CALLS = 95
 EXPECTED_SEQUENCE_SHA256 = (
-    "db09d168b4ca811e02033bb6c4333d334ef0ce3427bd6300917cd8c9f8f6755a")
-EXPECTED_READ_FREE_CALLS = 90
+    "e3996552f71024e47d7cdd683267930405a0fe31f2acc014ac4e58cce34cc6a3")
+EXPECTED_READ_FREE_CALLS = 95
 EXPECTED_READ_FREE_SHA256 = (
-    "db09d168b4ca811e02033bb6c4333d334ef0ce3427bd6300917cd8c9f8f6755a")
+    "e3996552f71024e47d7cdd683267930405a0fe31f2acc014ac4e58cce34cc6a3")

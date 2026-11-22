@@ -44,10 +44,13 @@ SLOTS = (
 #: runtime phase 2 Task 8 (objects_native.h), no descriptor.
 RECORD_SCALARS = ("_radius", "_scale", "_hidden", "_mass", "_static",
                   "_splash_damage", "_splash_damage_radius")
-#: name -> (declaring class, owned kind): the 14 ship fields left owned.
+#: name -> (declaring class, kind). The slots and the consumer list are
+#: the ship's native record since C runtime phase 2 Task 13 (ships_native.h;
+#: the test-only pass-through ships._ShipField, ruling T13-1); the hull box
+#: stays owned.
 KINDS = dict(
-    {n: (ShipClass, nc.OwnedMountRef) for n in SLOTS},
-    _powered_consumers=(ShipClass, nc.OwnedRefList),
+    {n: (ShipClass, "C") for n in SLOTS},
+    _powered_consumers=(ShipClass, "C"),
     _shield_hull_box=(ShipClass, nc.OwnedHullBox))
 
 
@@ -104,14 +107,12 @@ def side_effects(monkeypatch):
 # ── the declarations ──────────────────────────────────────────────────────
 
 def test_the_14_ship_fields_are_owned_kinds_and_the_family_scalars_native():
+    from engine.appc import ships
     assert len(KINDS) == 14
     for name, (owner, kind) in KINDS.items():
         d = vars(owner)[name]
-        assert type(d) is kind, (name, type(d))
-    for name in SLOTS:
-        assert vars(ShipClass)[name]._target == "Subsystem"
-        assert vars(ShipClass)[name]._arriving is (
-            name == "_warp_engine_subsystem"), name
+        want = ships._ShipField if kind == "C" else kind
+        assert type(d) is want, (name, type(d))
     for name in RECORD_SCALARS:
         for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
             assert name not in vars(cls), name
@@ -161,19 +162,23 @@ def test_a_slot_identity_change_pushes_the_mount_order_once(side_effects):
     assert ship.GetHull() is None
 
 
-def test_a_slot_written_off_main_pushes_at_the_drain(side_effects):
+def test_a_slot_written_off_main_is_refused(side_effects):
+    """The slot is the ship's native record (Task 13): off the main thread
+    its write refuses, nothing queued, no side effect."""
     ship = App.ShipClass_Create()
     hull = HullSubsystem("Hull")
     del side_effects[:]
+    err = []
 
     def write():
-        ship._hull = hull
-        assert ship._hull is hull           # read-your-writes (§5.4)
+        try:
+            ship._hull = hull
+        except RuntimeError as e:
+            err.append(e)
     _off_main(write)
-    assert side_effects == [] and ship._hull is None
     nc.drain()
-    assert ship._hull is hull
-    assert side_effects == [("mount", ship)]
+    assert len(err) == 1 and "main thread only" in str(err[0])
+    assert side_effects == [] and ship._hull is None
 
 
 def test_the_warp_slot_pushes_arriving(side_effects):
@@ -225,19 +230,22 @@ def test_powered_consumers_is_a_whole_write():
     assert ship._powered_consumers == before + (extra,)
 
 
-def test_two_off_main_consumer_appends_keep_both():
-    """The ship's consumer list, appended twice off the main thread as
-    _attach_subsystem appends it: both queued writes land."""
+def test_an_off_main_consumer_write_is_refused():
+    """The consumer list is the ship's native record (Task 13): an off-main
+    write refuses, nothing queued."""
     ship = App.ShipClass_Create()
     before = tuple(ship._powered_consumers)
-    a, b = SensorSubsystem("A"), SensorSubsystem("B")
+    a = SensorSubsystem("A")
+    err = []
 
     def write():
-        for s in (a, b):
-            ship._powered_consumers = list(ship._powered_consumers) + [s]
+        try:
+            ship._powered_consumers = list(ship._powered_consumers) + [a]
+        except RuntimeError as e:
+            err.append(e)
     _off_main(write)
     nc.drain()
-    assert tuple(ship._powered_consumers) == before + (a, b)
+    assert len(err) == 1 and tuple(ship._powered_consumers) == before
 
 
 def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():

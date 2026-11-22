@@ -282,6 +282,11 @@ _register(("_damage_radius_factor", "_max_angular_accel"), _sub)
 # ── Tasks 13-14: ships ───────────────────────────────────────────────────────
 _register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
            "_powered_consumers"))
+# The weapon slots of a ship with no native record (oracle_k0's walk of a
+# test's forget_row'd ship, whose C getters refuse: ruling T14-1): the
+# bridge's owned descriptors, a test-only read until Task 20 (ruling T13-1).
+_register(("_phaser_system", "_pulse_weapon_system", "_tractor_beam_system",
+           "_torpedo_system"))
 # Ship motion (Task 14).
 _register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
            "_speed_setpoint", "_target_angular_velocity_setpoint",

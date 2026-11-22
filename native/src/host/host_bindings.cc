@@ -15832,7 +15832,8 @@ bool in_subsystems(PyObject* subsystem, PyObject* target) {
         if (is_a(target, h.ShipClass)) {
             // GetSubsystems' list: every slot read, then the Nones left out.
             Ref values[12];
-            for (int i = 0; i < 12; ++i) values[i] = attr(target, h.slots[i]);
+            for (int i = 0; i < 12; ++i)
+                values[i] = own(dauntless::host::ships::slot_of(target, i));
             for (const Ref& v : values) {
                 if (v.p == Py_None) continue;
                 const int eq = PyObject_RichCompareBool(v.p, subsystem, Py_EQ);
@@ -15866,55 +15867,17 @@ bool belongs_to(PyObject* subsystem, PyObject* target) {
     return in_subsystems(subsystem, target);
 }
 
-// The stock `_target_subsystem` descriptor of `t` (a ShipClass), or null.
-PyObject* stock_descr(Host& h, PyTypeObject* t) {
-    PyTypeObject* ship_cls = reinterpret_cast<PyTypeObject*>(h.ShipClass);
-    const unsigned int tag = typefacts::tag_for(ship_cls);
-    if (tag == 0 || tag != h.ship_tag) {
-        Py_CLEAR(h.descr);
-        h.ship_tag = tag;
-        PyObject* d = PyDict_GetItemWithError(ship_cls->tp_dict, h.s_target_subsystem);
-        if (d == nullptr && PyErr_Occurred()) throw py::error_already_set();
-        if (d != nullptr && reinterpret_cast<PyObject*>(Py_TYPE(d)) == h.OwnedRef) {
-            Ref held = borrow(d);
-            Ref name, key, target, keep, part_key;
-            if (owned::plain_attr(d, h.s__name, name) && owned::plain_attr(d, h.s__key, key) &&
-                owned::plain_attr(d, h.s__target, target) && owned::plain_attr(d, h.s__keep, keep) &&
-                owned::plain_attr(d, h.s__part_key, part_key) && PyUnicode_CheckExact(name.p) &&
-                PyUnicode_CheckExact(key.p) && PyUnicode_CheckExact(target.p) &&
-                PyUnicode_CheckExact(keep.p) &&
-                PyUnicode_Compare(name.p, h.s_target_subsystem) == 0 &&
-                PyUnicode_Compare(key.p, h.s_target_subsystem) == 0 &&
-                PyUnicode_Compare(target.p, h.s_Subsystem) == 0 &&
-                PyUnicode_Compare(keep.p, h.s_keep_value) == 0 && part_key.p == Py_False)
-                h.descr = held.release();
-        }
-    }
-    if (h.descr == nullptr || _PyType_Lookup(t, h.s_target_subsystem) != h.descr) return nullptr;
-    return h.descr;
-}
-
-// `ship._target_subsystem = value` for a ShipClass (SetTargetSubsystem's
-// body): OwnedRef._write's main-thread store, replicated by the shared
-// owned::ref_store (Stage 7c Task 2, spec §7) where ShipClass's descriptor is
-// the stock OwnedRef and every condition it tests holds; otherwise `setattr`,
-// so the descriptor itself runs (a -2 referent's keep, its queued write off
-// the main thread, its ValueError for a stale handle, a row-less ship's
-// dict).
+// `ship.SetTargetSubsystem(value)` for a ShipClass: its C function
+// (ships_native.h; C runtime phase 2 Task 13 fix round 1 -- before it, a
+// replica of the bridge descriptor's store, found by a tp_dict walk).
 void set_target_subsystem(PyObject* ship, PyObject* value) {
-    Host& h = host();
-    PyTypeObject* t = Py_TYPE(ship);
-    PyObject* descr = stock_descr(h, t);
-    if (descr != nullptr &&
-        dauntless::host::owned::ref_store(ship, descr, cb::Field::_target_subsystem,
-                                          cb::Kind::Subsystem, value))
-        return;
-    owned::setattr(ship, h.s_target_subsystem, value);
+    own(dauntless::host::ships::set_target_subsystem(ship, value));
 }
 
 // ship.GetTarget()
 Ref get_target(Host& h, PyObject* ship, bool ship_class) {
-    return ship_class ? attr(ship, h.s_target) : call0(ship, h.s_GetTarget);
+    return ship_class ? own(dauntless::host::ships::get_target(ship, nullptr))
+                      : call0(ship, h.s_GetTarget);
 }
 
 void sync(PyObject* inst) {
@@ -15962,7 +15925,7 @@ void sync(PyObject* inst) {
             chosen = borrow(Py_None);
     }
     if (ship_class) {
-        Ref now = attr(ship.p, h.s_target_subsystem);
+        Ref now = own(dauntless::host::ships::get_target_subsystem(ship.p, nullptr));
         if (now.p != chosen.p) set_target_subsystem(ship.p, chosen.p);
         return;
     }

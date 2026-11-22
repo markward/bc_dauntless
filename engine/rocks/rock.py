@@ -28,7 +28,9 @@ class RockClass(ShipClass):
         # of the native record (objects_native.h; C runtime phase 2 Task 8).
         _h.object_init(self, "rock")
         d.setdefault("_rock_generation", 0)
-        self._ai = None
+        # The AI root cleared through the ship's C detach (no retirement, no
+        # ET_AI_DONE; C runtime phase 2 Task 13 fix round 1).
+        _h.ship_detach_ai(self)
         # Spec §1: "Shield maxima are zeroed so shields_block is false" --
         # unconditionally, whatever the hardpoint authored. Stock asteroid
         # hardpoints already declare every face at MaxShields 0, but a
@@ -56,7 +58,7 @@ class RockClass(ShipClass):
                 RuntimeError(str(self.GetName())))
 
     def ClearAI(self, *_extra) -> None:
-        self._ai = None
+        _h.ship_detach_ai(self)
 
 
 # R5 (native App layer Stage 4d Task 5; our design): RockClass's own
@@ -159,7 +161,9 @@ def _install_hull(ship, max_hp: float, radius_gu: float) -> None:
     hull.SetTargetable(1)
     hull.SetPrimary(1)
     hull.SetRadius(float(radius_gu))
-    ship._hull = hull
+    # The hull slot written as SetHull's slot write without its attach (no
+    # parent ship, no consumer: the deleted direct `ship._hull = hull`).
+    _h.ship_set_slot(ship, 11, hull)
 
 
 def _install_ship_property(ship) -> None:

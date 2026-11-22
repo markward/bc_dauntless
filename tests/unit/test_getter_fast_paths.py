@@ -81,7 +81,7 @@ def test_get_radius_reads_the_record():
 
 
 @pytest.mark.parametrize("getter_id", [
-    "PhysicsObjectClass.GetAccelerationTG", "ShipClass.IsCloaked"])
+    "PhysicsObjectClass.GetAccelerationTG"])
 def test_owned_reads_take_the_replica(getter_id):
     ship = _ship()
     method = getter_id.split(".")[1]
@@ -91,6 +91,9 @@ def test_owned_reads_take_the_replica(getter_id):
 
 
 @pytest.mark.parametrize("getter_id", [
+    # ShipClass.IsCloaked reads the cloak slot's C getter since C runtime
+    # phase 2 Task 13 fix round 1 (ships_native.h): no owned replica.
+    "ShipClass.IsCloaked",
     "PhysicsObjectClass.GetVelocityTG", "DamageableObject.IsDead",
     "DamageableObject.IsDying", "DamageableObject.GetLifeTime"])
 def test_record_reads_take_no_replica(getter_id):

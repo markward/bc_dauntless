@@ -419,6 +419,15 @@ _NATIVE_REF_KEYS = {
     # Task 9): no descriptor names them.
     "_parent_subsystem": "Subsystem", "_parent_ship": "Object",
     "_property": "Property", "_children": "Subsystem",
+    # A ship's row-backed references are its native record's (C runtime
+    # phase 2 Task 13 fix round 1): no descriptor names them.
+    **{k: "Subsystem" for k in (
+        "_sensor_subsystem", "_impulse_engine_subsystem",
+        "_warp_engine_subsystem", "_torpedo_system", "_phaser_system",
+        "_pulse_weapon_system", "_tractor_beam_system", "_shield_subsystem",
+        "_power_subsystem", "_repair_subsystem", "_cloaking_subsystem",
+        "_target_subsystem")},
+    "ship_target": "Object", "ai_root": "AiNode",
 }
 #: Row fields holding object ids.
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})

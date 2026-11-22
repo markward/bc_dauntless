@@ -169,21 +169,40 @@ def test_an_off_main_write_is_refused_and_writes_nothing(call):
     assert repr((sorted(_h.combat_dump(h).items()), ship.__dict__)) == before
 
 
-@pytest.mark.parametrize("call", [
-    lambda s: s.SetHurtable(0), lambda s: s.IsHurtable(),
-    lambda s: s.SetTarget(None), lambda s: s.GetTarget(),
-    lambda s: s.SetHull(None), lambda s: s.GetHull(),
-    lambda s: s.GetAI(), lambda s: s.SetAlertLevel(1),
-], ids=["SetHurtable", "IsHurtable", "SetTarget", "GetTarget", "SetHull",
-        "GetHull", "GetAI", "SetAlertLevel"])
-def test_a_ship_with_no_native_record_raises(call):
+def test_the_row_backed_state_parks_with_the_record():
+    """Task 13 fix round 1: a ship whose row is lost (a test reset,
+    forget_row) keeps its row-backed state in THE PARKED RECORD, its
+    references as their keeps (never an attribute: ruling T14-1); a write
+    while parked lands there; a new row takes it all, each handle re-derived
+    from its keep."""
+    from engine.appc import native_combat
+    from engine.appc.ai import PlainAI
     from tests.helpers.rowless import forget_row
-    ship = ShipClass_Create("Probe")
+    ship = ShipClass_Create("Parked")
+    prey = ShipClass_Create("Prey")
+    hull = ShipSubsystem("Hull")
+    ship.SetHull(hull)
+    ship.SetTarget(prey)
+    ai = PlainAI(ship)
+    ship.SetAI(ai)
+    ship.SetHurtable(0)
+    ship.SetAlertLevel(1)
+    consumers = _h.ship_powered_consumers(ship)
     forget_row(ship)
-    before = dict(ship.__dict__)
-    with pytest.raises(RuntimeError, match="the ship has no native record"):
-        call(ship)
-    assert dict(ship.__dict__) == before
+    assert _h.handle_of(ship) is None
+    assert ship.GetHull() is hull and ship.GetTarget() is prey
+    assert ship.GetAI() is ai
+    assert (ship.IsHurtable(), ship.GetAlertLevel()) == (0, 1)
+    assert _h.ship_powered_consumers(ship) == consumers
+    ship.SetInvincible(1)                   # a parked write
+    native_combat.register(ship, "Object")
+    row = _h.combat_dump(_h.handle_of(ship))
+    assert row["_hull"] == _h.handle_of(hull)
+    assert row["ship_target"] == _h.handle_of(prey) and row["has_target"] == 1
+    assert row["ai_root"] == _h.handle_of(ai) and row["has_ai"] == 1
+    assert (row["_hurtable"], row["_invincible"], row["alert_level"]) == (0, 1, 1)
+    assert row["_powered_consumers"] == [_h.handle_of(c) for c in consumers]
+    ship.ClearAI(0)
 
 
 def test_setup_properties_calls_the_subsystems_c_setters_not_a_patch(
@@ -239,8 +258,8 @@ def test_set_target_order_and_reentrancy():
     seen = []
 
     def handler(obj, evt):
-        seen.append((ship.GetTarget(), set_index.targeters(prey)
-                     if hasattr(set_index, "targeters") else None))
+        # The set index was told BEFORE the event (review M3).
+        seen.append((ship.GetTarget(), set_index.targeted_by_count(pSet, prey)))
         obj.CallNextHandler(evt)
 
     ship.AddPythonFuncHandlerForInstance(App.ET_TARGET_WAS_CHANGED,
@@ -249,12 +268,12 @@ def test_set_target_order_and_reentrancy():
     try:
         ship.SetTarget("Prey")
         ship.SetTarget("Prey")          # the same resolved target: no event
-        assert [t for t, _ in seen] == [prey]
+        assert seen == [(prey, 1)]
         ship.set_manual_target_offset(App.TGPoint3(1.0, 0.0, 0.0))
         assert ship.is_using_target_offset()
         ship.SetTarget(None)            # a change drops the manual offset
         assert not ship.is_using_target_offset()
-        assert [t for t, _ in seen] == [prey, None]
+        assert seen == [(prey, 1), (None, 0)]
     finally:
         globals().pop("_t13_handler", None)
         App.g_kSetManager.DeleteSet("T13Set")

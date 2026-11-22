@@ -507,38 +507,21 @@ def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
         w.close()
 
 
-class _SpyRef(nc.OwnedRef):
-    """An OwnedRef subclass: not the stock descriptor (exact type)."""
-
-    calls = []
-
-    def __set__(self, obj, value):
-        type(self).calls.append(value)
-        super().__set__(obj, value)
-
-
-def test_a_descriptor_that_is_not_exactly_the_stock_owned_ref_runs(
-        monkeypatch):
-    """The C store runs only under the stock OwnedRef (exact type): a
-    subclass on ShipClass is called (setattr), and the store is the C one
-    again once it is put back."""
+def test_the_sync_calls_set_target_subsystems_c_function(monkeypatch):
+    """C runtime phase 2 Task 13 fix round 1: the sync writes the lock
+    through ShipClass.SetTargetSubsystem's C function (ships_native.h), never
+    a patch of it or of the class attribute (before it, a replica of the
+    bridge descriptor's store, honoured when that descriptor was replaced)."""
     from engine.appc.ships import ShipClass
     w, shield = _scene(monkeypatch)
     try:
-        stock = vars(ShipClass)["_target_subsystem"]
-        spy = _SpyRef("Subsystem")
-        spy.__set_name__(ShipClass, "_target_subsystem")
-        del _SpyRef.calls[:]
+        calls = []
         with monkeypatch.context() as mp:
-            mp.setattr(ShipClass, "_target_subsystem", spy)
+            mp.setattr(ShipClass, "SetTargetSubsystem",
+                       lambda self, s: calls.append(s))
             ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
-            assert _SpyRef.calls == [shield]
-            assert w.galaxy.GetTargetSubsystem() is shield
-        assert vars(ShipClass)["_target_subsystem"] is stock
-        _cloak(w.vorcha)
-        ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
-        assert _SpyRef.calls == [shield]            # C again: not called
-        assert w.galaxy.GetTargetSubsystem() is None
+        assert calls == []
+        assert w.galaxy.GetTargetSubsystem() is shield
     finally:
         w.close()
 
@@ -559,9 +542,9 @@ def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
         w.close()
 
 
-def test_an_off_main_sync_is_queued_by_the_descriptor(monkeypatch):
-    """Off the main thread the C store stands aside: the descriptor queues
-    the write, which the row holds after the drain."""
+def test_an_off_main_sync_is_refused_and_writes_nothing(monkeypatch):
+    """Off the main thread the lock's C writer refuses, as every ship record
+    write does (C runtime phase 2 Task 13): nothing is queued or written."""
     import threading
     w, shield = _scene(monkeypatch)
     try:
@@ -575,11 +558,10 @@ def test_an_off_main_sync_is_queued_by_the_descriptor(monkeypatch):
         th = threading.Thread(target=run)
         th.start()
         th.join()
-        assert not err, err
-        assert _ship_row_ref(w.galaxy) == nc.REF_NONE      # queued
+        assert len(err) == 1 and "main thread only" in str(err[0]), err
         nc.drain()
-        assert _ship_row_ref(w.galaxy) == handle_of(shield)
-        assert w.galaxy.GetTargetSubsystem() is shield
+        assert _ship_row_ref(w.galaxy) == nc.REF_NONE
+        assert w.galaxy.GetTargetSubsystem() is None
     finally:
         w.close()
 

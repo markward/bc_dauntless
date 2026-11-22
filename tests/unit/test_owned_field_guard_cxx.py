@@ -37,38 +37,18 @@ _SHIPS_WEAPON = ("SetupProperties' pass 4 writes a child weapon's field by "
 
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {
-    ("ships_native.cc", "_ai"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_alert_level"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_target"): (1, _SHIPS_ROW + " (the owned name is a "
+                                        "weapon's, Task 11)"),
     ("ships_native.cc", "_charge_level"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_cloaking_subsystem"): (1, _SHIPS_ROW),
     ("ships_native.cc", "_cooldown_time"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_hull"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_hurtable"): (1, _SHIPS_ROW),
     ("ships_native.cc", "_immediate_delay"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_impulse_engine_subsystem"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_invincible"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_manual_target_offset"): (1, _SHIPS_ROW),
     ("ships_native.cc", "_max_charge"): (2, _SHIPS_WEAPON),
     ("ships_native.cc", "_max_ready"): (2, _SHIPS_WEAPON),
     ("ships_native.cc", "_min_firing_charge"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_normal_discharge_rate"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_num_ready"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_phaser_system"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_power_subsystem"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_powered_consumers"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_pulse_weapon_system"): (1, _SHIPS_ROW),
     ("ships_native.cc", "_recharge_rate"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_reload_delay"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_repair_subsystem"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_sensor_subsystem"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_shield_subsystem"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_stationary"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_target"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_target_subsystem"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_torpedo_system"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_tractor_beam_system"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_use_target_offset"): (1, _SHIPS_ROW),
-    ("ships_native.cc", "_warp_engine_subsystem"): (1, _SHIPS_ROW),
     ("getters_rows.cc", "_velocity"): (
         2, "the ObjectClass family's velocity: the native record's (C "
            "runtime phase 2 Task 8, objects_native.h); the two literals are "
@@ -80,10 +60,6 @@ ALLOWED = {
            "subsystem's native record member (C runtime phase 2 Task 9; "
            "TEST reads/writes, no instance dict); the owned name is the "
            "torpedo's"),
-    ("subsystems_native.cc", "_invincible"): (
-        1, "subsystem_members' / subsystem_set_members' key name for the "
-           "subsystem's native record member (Task 9; TEST reads/writes); "
-           "the owned name is the ship's"),
     ("subsystems_native.cc", "_max_angular_accel"): (
         1, "subsystem_members' / subsystem_set_members' key name for the "
            "impulse engine's native record member (Task 9; TEST "
@@ -129,28 +105,10 @@ ALLOWED = {
            "torpedo's descriptors"),
     # Stage 7b Task 2 (B1 + B2).
     # Stage 7b Task 3 (B3 + B4).
-    ("getters_rows.cc", "_cloaking_subsystem"): (
-        1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),
-    **{("host_bindings.cc", slot): (
-        1, "startfire's GetSubsystems slots: attr() (PyObject_GetAttr), "
-           "the OwnedMountRef's C get runs")
-       for slot in ("_cloaking_subsystem", "_hull",
-                    "_impulse_engine_subsystem", "_phaser_system",
-                    "_power_subsystem", "_pulse_weapon_system",
-                    "_repair_subsystem", "_sensor_subsystem",
-                    "_shield_subsystem", "_torpedo_system",
-                    "_tractor_beam_system", "_warp_engine_subsystem")},
-    # Stage 11+12 Task E3 (subsystem_match.cc): StartGetSubsystemMatch's
-    # twelve slots, read in the deleted body's order.
-    **{("subsystem_match.cc", slot): (
-        1, "StartGetSubsystemMatch's candidate slots: PyObject_GetAttr, "
-           "the OwnedMountRef's C get runs; never an instance-dict read")
-       for slot in ("_cloaking_subsystem", "_hull",
-                    "_impulse_engine_subsystem", "_phaser_system",
-                    "_power_subsystem", "_pulse_weapon_system",
-                    "_repair_subsystem", "_sensor_subsystem",
-                    "_shield_subsystem", "_torpedo_system",
-                    "_tractor_beam_system", "_warp_engine_subsystem")},
+    # (startfire's GetSubsystems slot reads left with C runtime phase 2
+    # Task 13 fix round 1: ships_native.h slot_of.)
+    # (Stage 11+12 Task E3's subsystem_match.cc slot reads left with C
+    # runtime phase 2 Task 13 fix round 1: ships_native.h slot_of.)
     # Stage 7b Task 4 (B5 + B6).
     ("host_bindings.cc", "_unlimited"): (
         1, "startfire's lookup_attr(ammo, s_unlimited): "
@@ -161,11 +119,8 @@ ALLOWED = {
            "OwnedTorpRef's C get (owned_descr.cc's torpedo kinds) runs"),
     # Stage 7c Task 2 (the control inputs). (`_insystem_warp_transit`'s
     # FieldRef left with C runtime phase 2 Task 15: the flight is native.)
-    ("host_bindings.cc", "_target_subsystem"): (
-        1, "firesync: the stock-OwnedRef check (its `_name` / `_key`), "
-           "the read by attribute (the OwnedRef's C get), and the store "
-           "through owned::ref_store (the row, the name popped, the keep) "
-           "else setattr: never an instance-dict key"),
+    # (firesync's `_target_subsystem` store left with Task 13 fix round 1:
+    # ShipClass.SetTargetSubsystem's C function.)
     # Stage 7c Task 3 .. Stage 9+10 Task B5 (the AI tree, the activation
     # and focus edges, the detach, the mutators): their entries left with
     # C runtime phase 2 Task 17. The AI nodes' and conditions' fields are
@@ -178,7 +133,7 @@ ALLOWED = {
            "the Object row cannot name the referent, all through "
            "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
            "never a dict key")
-       for name in ("_ai", "_target")},
+       for name in ("_target",)},
     # C runtime phase 2 Task 14 (the ship motion API and the helm; ruling
     # T14-1: the ship's row and nothing else) and Task 15 (in-system
     # travel): no attribute is read or written; the literals left are
@@ -192,15 +147,8 @@ ALLOWED = {
         n, "need_row's method name in its RuntimeError (a ship with no "
            "native record): never an attribute or dict lookup")
        for name, n in (("_current_speed", 2), ("_motion_vel", 1))},
-    **{("travel_native.cc", name): (
-        1, "slot_read: a SLOT / one-line getter's body (GetAI's `_ai`, "
-           "GetImpulseEngineSubsystem's `_impulse_engine_subsystem`) through "
-           "PyObject_GetAttr, the owned descriptor's read: the method itself "
-           "(patchable) is never called; never a dict key")
-       for name in ("_ai", "_impulse_engine_subsystem")},
-    ("damage_queues.cc", "_power_subsystem"): (
-        1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
-           "(the OwnedMountRef descriptor runs); never a dict key"),
+    # (travel_native.cc's slot_read of `_ai` / `_impulse_engine_subsystem`
+    # left with Task 13 fix round 1: the ship's C getters.)
     # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
     # their C functions since C runtime phase 2 Task 9: no literal left.)
 }

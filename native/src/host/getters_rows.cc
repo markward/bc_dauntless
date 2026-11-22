@@ -2,6 +2,7 @@
 // Task 3), the death family (Task 4) and the condition getters (Task 5); see
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
 #include "getters_internal.h"
+#include "ships_native.h"
 #include "properties_native.h"
 #include "objects_native.h"
 #include "travel_native.h"
@@ -31,8 +32,6 @@ namespace dauntless::host::method_getters::detail {
 FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
                         FieldKind::kOptTuple};
 FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
-FieldRef g_cloaking_subsystem{"engine.appc.ships", "ShipClass", "_cloaking_subsystem",
-                              FieldKind::kRef};
 
 // The callees (held for good), or nullptr with the import's error (tried
 // again next time).
@@ -292,7 +291,9 @@ PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
     static PyObject* method_slot = nullptr;
     PyObject* method = interned(method_slot, "IsCloaked");
     if (method == nullptr) return nullptr;
-    PyObject* cloak = owned_ref_object(g_cloaking_subsystem, self);
+    // The slot's C getter (ships_native.h; C runtime phase 2 Task 13 fix
+    // round 1), never the bridge's owned descriptor.
+    PyObject* cloak = dauntless::host::ships::slot_of(self, dauntless::host::ships::kSlotCloak);
     if (cloak == nullptr) return nullptr;
     if (cloak == Py_None) {
         Py_DECREF(cloak);

@@ -9,6 +9,7 @@
 // GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
 // they round as Python's.
 #include "objects_native.h"
+#include "ships_native.h"
 
 #include "instance_dict.h"
 #include "object_ids.h"
@@ -280,6 +281,18 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     t._splash_damage_radius = f._splash_damage_radius;
     t.obj_deleted = f.obj_deleted;
     t.members = f.members;
+    // The ship's row-backed scalars (Task 13 fix round 1): object_init's
+    // defaults reach a row made after it (a ship built before configure()).
+    // Its references are re-derived from their keeps when the row is made
+    // (the bridge's hand-back and push, until Task 20), never copied: a
+    // parked handle can be stale.
+    t._hurtable = f._hurtable;
+    t._invincible = f._invincible;
+    t._stationary = f._stationary;
+    t.alert_level = f.alert_level;
+    t._use_target_offset = f._use_target_offset;
+    t.manual_offset_set = f.manual_offset_set;
+    t._manual_target_offset = f._manual_target_offset;
     // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
     t.nebula_sensor_saved = f.nebula_sensor_saved;
     t.nebula_sensor_base = f.nebula_sensor_base;
@@ -759,6 +772,7 @@ void park(PyObject* o, std::int64_t h) noexcept {
         return;  // out of memory: the members are lost, as the row
     }
     copy_family(*row, *b->parked);
+    ships::park_refs(o, *row, *b->parked);  // Task 13 fix round 1
 }
 
 void unpark(PyObject* o, std::int64_t h) noexcept {
@@ -780,6 +794,7 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     }
     if (b->parked == nullptr) return;
     copy_family(*b->parked, *row);
+    ships::unpark_refs(o, *row);  // the ship's references from their keeps
     delete b->parked;
     b->parked = nullptr;
     // The leaf's interned id is the mirror's (articulation_native.h).
@@ -2327,6 +2342,27 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r.members.net_player_id = -1;
         r.members.docked = false;
         r.members.destroy_broken_systems = true;
+        // The row-backed state's defaults (Task 13 fix round 1: written here,
+        // never through the bridge's owned descriptors, by ShipClass.__init__
+        // before it): no AI, no target, no lock, no manual offset, every
+        // slot empty, hurtable, not invincible, not stationary, RED alert.
+        r.ai_root = -1;
+        r.has_ai = 0;
+        r.ship_target = -1;
+        r.has_target = 0;
+        r._target_subsystem = -1;
+        r._use_target_offset = 0;
+        r.manual_offset_set = false;
+        r._manual_target_offset = cb::Vec3{0.0, 0.0, 0.0};
+        r._sensor_subsystem = r._impulse_engine_subsystem = r._warp_engine_subsystem = -1;
+        r._torpedo_system = r._phaser_system = r._pulse_weapon_system = -1;
+        r._tractor_beam_system = r._shield_subsystem = r._power_subsystem = -1;
+        r._repair_subsystem = r._cloaking_subsystem = r._hull = -1;
+        r._powered_consumers.clear();
+        r._hurtable = 1;
+        r._invincible = 0;
+        r._stationary = 0;
+        r.alert_level = 2;  // ShipClass.RED_ALERT (bible §13 N2)
         PyObject* empty = PyUnicode_FromString("");
         PyObject* zero = empty ? PyLong_FromLong(0) : nullptr;
         PyObject* emitters = zero ? PyList_New(0) : nullptr;

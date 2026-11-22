@@ -112,9 +112,6 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
         def Hit(self, evt):
             calls.append(evt.GetEventType())
 
-    class Ship:
-        pass
-
     cs = ConditionScript()
     inst = Cond()
     ai_fields.set(cs, "_instance", inst)
@@ -123,11 +120,13 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
     del inst
     node = ConditionalAI_Create(None, "x")
     node.AddCondition(cs)
-    ship = Ship()
-    ship._ai = node
+    # A real ship: tear_down reads and detaches its AI root through the
+    # ship's C functions (C runtime phase 2 Task 13 fix round 1).
+    ship = App.ShipClass_Create("Torn")
+    ship._ai = node            # the raw root write (no retire, no ET_AI_DONE)
     try:
         ai_teardown.tear_down(ship)
-        assert ship._ai is None
+        assert ship.GetAI() is None
         assert cs._instance is None
         assert iref() is None                  # freed now, not at GC time
         for et in (42, 43):

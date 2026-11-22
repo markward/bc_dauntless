@@ -31,14 +31,14 @@ import _dauntless_host as _h
 def tear_down(ship) -> None:
     """Release `ship`'s AI tree (see the module docstring) and detach it. A
     no-op for a ship with no AI."""
-    # The attribute, never __dict__: ShipClass._ai is owned by the row since
-    # Stage 7c Task 3 (its write also writes has_ai, which the AI roster
-    # reads).
-    root = getattr(ship, "_ai", None)
+    # GetAI's and the detach's C functions (ships_native.h; C runtime phase 2
+    # Task 13 fix round 1): the row's ai_root and has_ai, never the bridge's
+    # owned descriptor. The detach retires nothing and posts no ET_AI_DONE.
+    root = ship.GetAI()
     if root is None:
         return
     release_tree(root)
-    ship._ai = None
+    _h.ship_detach_ai(ship)
 
 
 def _nodes_of(root) -> list:

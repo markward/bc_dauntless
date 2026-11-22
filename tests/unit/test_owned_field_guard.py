@@ -53,8 +53,7 @@ OWNED_NAMES = frozenset({
     "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
     # Stage 3d: the condition scalars Python alone writes (subsystems.py,
     # ships.py).
-    "_invincible",
-    "_radiation_out", "_hurtable",
+    "_radiation_out",
     # (Stage 3d's two fields the native damage chain writes: native record
     # members since Task 9.)
     # Stage 4b: the death family -- native record members since C runtime
@@ -73,12 +72,10 @@ OWNED_NAMES = frozenset({
     # Stage 7b Task 3: a ship's mounts (B3; ships.py ShipClass) and an
     # object's core (B4; objects.py). `_hidden`,
     # `_scale`, `_mass` and `_static` collide with UI and character fields:
-    # those lines carry escapes.
-    "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
-    "_pulse_weapon_system", "_tractor_beam_system", "_torpedo_system",
-    "_impulse_engine_subsystem", "_warp_engine_subsystem",
-    "_power_subsystem", "_powered_consumers", "_repair_subsystem",
-    "_shield_subsystem", "_shield_hull_box",
+    # those lines carry escapes. (The ship's slots, consumers, target, lock,
+    # offsets, AI root and flags are its native record since C runtime
+    # phase 2 Task 13 fix round 1: no descriptor owns them.)
+    "_shield_hull_box",
     # (B4's `_scale`, `_hidden`, `_mass`, `_static`, the splash: native
     # record members since Task 8.)
     # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak
@@ -107,9 +104,7 @@ OWNED_NAMES = frozenset({
     # `_target` is listed above (the weapons').
     # (`_insystem_warp_transit` left with C runtime phase 2 Task 15: the
     # flight is native, travel_native.h, no descriptor.)
-    "_alert_level", "_manual_target_offset",
-    "_speed_setpoint", "_stationary", "_target_subsystem", "_turn_goal",
-    "_use_target_offset",
+    "_speed_setpoint", "_turn_goal",
     # Stage 7c Task 3: a ship's AI tree (ships.py ShipClass `_ai`). The AI
     # nodes' and conditions' own fields (Stage 5c, 7c, 9+10 A2/B4) left
     # this list with C runtime phase 2 Task 17: they are C members of the
@@ -118,7 +113,6 @@ OWNED_NAMES = frozenset({
     # `_preprocessing_method`, `_evaluation_function`, a ConditionScript's
     # `_instance`) live in __dict__ BY DESIGN, written only by C
     # (tests/unit/test_ai_native_objects.py).
-    "_ai",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

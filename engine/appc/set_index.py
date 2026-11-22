@@ -109,8 +109,8 @@ def record_args(obj) -> tuple:
     """The ten values the add door records for `obj`, read before the door
     (spec section 2.2): ``(is_contact, is_ship, target id, own id, is_rock,
     handle, is_planet, is_sun, delete_me, is_torpedo)``. Every read is pure
-    for engine classes (isinstance, the owned `_target`, the C slot getter
-    GetObjID, ``__dict__`` reads), so reading them before the dict write
+    for engine classes (isinstance, the C getters GetTarget and GetObjID,
+    ``__dict__`` reads), so reading them before the dict write
     rather than just after it is unobservable."""
     is_contact = _is_contact(obj)
     own_id = target_id(obj)  # the id other ships' targets count it under
@@ -119,11 +119,7 @@ def record_args(obj) -> tuple:
     is_sun = is_planet and isinstance(obj, _Sun)
     delete_me = _delete_me(obj)
     if isinstance(obj, _ShipClass):
-        # The ship's `_target` (what the GetTarget slot getter returned
-        # until C runtime phase 2 Task 13): the row's, or a ship with no row
-        # yet (built before configure()) the bridge descriptor's own copy,
-        # where the C GetTarget refuses (ruling T14-1).
-        is_ship, target = True, target_id(obj._target)
+        is_ship, target = True, target_id(obj.GetTarget())
         is_rock = isinstance(obj, _rock_class())
     else:
         is_ship, target, is_rock = False, -1, False
@@ -225,8 +221,9 @@ def _torpedo_class():
 
 
 def on_target_changed(ship) -> None:
-    """`ship._target` just changed (ShipClass.SetTarget, the only writer)."""
-    _h.set_index_set_target(ship, target_id(ship._target))
+    """The ship's target just changed (ShipClass.SetTarget's C function, the
+    only writer, calls this before its event)."""
+    _h.set_index_set_target(ship, target_id(ship.GetTarget()))
 
 
 def targeted_by_count(pSet, target) -> int:

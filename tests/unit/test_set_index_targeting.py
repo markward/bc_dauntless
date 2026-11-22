@@ -382,7 +382,8 @@ def test_target_has_one_writer():
             if _target_writes(fn):
                 owners.add(fn.name)
     # SetTarget is C since C runtime phase 2 Task 13 (ships_native.cc
-    # set_target, which tells the set index first); __init__'s default stays.
-    assert owners == {"__init__"}, owners
+    # set_target, which tells the set index first); since its fix round the
+    # default is object_init's, so no Python method writes it.
+    assert owners == set(), owners
     import _dauntless_host as _h
     assert "SetTarget" in dict(_h.method_table("ShipClass"))

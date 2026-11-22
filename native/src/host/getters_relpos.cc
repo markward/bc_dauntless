@@ -257,8 +257,6 @@ struct RelposConsts {
     PyObject* globals = nullptr;    // ships' namespace (the body's __globals__)
     PyObject* builtins = nullptr;   // the builtins its functions get
     PyObject* tgpoint3 = nullptr;   // "TGPoint3"
-    PyObject* get_world_location = nullptr;
-    PyObject* get_world_rotation = nullptr;
     PyObject* length = nullptr;     // "Length"
     PyObject* get_col = nullptr;    // "GetCol"
     PyObject* xyz[3] = {};          // "x", "y", "z"
@@ -274,8 +272,6 @@ struct RelposConsts {
         Py_CLEAR(globals);
         Py_CLEAR(builtins);
         Py_CLEAR(tgpoint3);
-        Py_CLEAR(get_world_location);
-        Py_CLEAR(get_world_rotation);
         Py_CLEAR(length);
         Py_CLEAR(get_col);
         for (PyObject*& o : xyz) Py_CLEAR(o);
@@ -294,8 +290,6 @@ struct RelposConsts {
             builtins = builtins_for(globals);
             static const char* const kXyz[3] = {"x", "y", "z"};
             (void)((tgpoint3 = PyUnicode_InternFromString("TGPoint3")) &&
-                   (get_world_location = PyUnicode_InternFromString("GetWorldLocation")) &&
-                   (get_world_rotation = PyUnicode_InternFromString("GetWorldRotation")) &&
                    (length = PyUnicode_InternFromString("Length")) &&
                    (get_col = PyUnicode_InternFromString("GetCol")) &&
                    (xyz[0] = PyUnicode_InternFromString(kXyz[0])) &&
