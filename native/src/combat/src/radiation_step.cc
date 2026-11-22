@@ -87,7 +87,7 @@ std::optional<bool> is_ship_warping(const Mirror& m, int64_t h,
         out.not_stock.push_back(ref);
         return std::nullopt;
     }
-    return sub->_warp_state != 0;
+    return sub->warp()._warp_state != 0;
 }
 
 // profile.sample_for_object(ship).radiation: profile.locate over the

@@ -7082,7 +7082,7 @@ bool warp_pending(std::int64_t h) {
     if (ref < 0) return true;
     const dauntless::combat::SubsystemRow* sub = mi.subsystem(ref);
     if (sub == nullptr) return true;
-    return !sub->_dewarp_drive.empty() || !sub->_transition_remaining.empty();
+    return !sub->warp()._dewarp_drive.empty() || !sub->warp()._transition_remaining.empty();
 }
 
 bool admits_flags(Kind kind, const Member& mb) {
@@ -10590,7 +10590,7 @@ void writes(PyObject* sys, PyObject* target, PyObject* offset) {
 // PoweredSubsystem.IsOn's `_is_on`: a ShipSubsystem's is its record's (C
 // runtime phase 2 Task 9, subsystems_native.h); a stand-in's, its attribute.
 bool sys_is_on(Host& h, PyObject* sys) {
-    if (const auto* rec = dauntless::host::subsystems::record_of(sys)) return rec->_is_on != 0;
+    if (const auto* rec = dauntless::host::subsystems::record_of(sys)) return rec->powered()._is_on != 0;
     return truth(attr(sys, h.s_is_on).p);
 }
 

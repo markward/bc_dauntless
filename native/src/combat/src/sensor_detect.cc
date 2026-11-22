@@ -242,8 +242,8 @@ double GetConditionPercentage(const Mirror& m, const SubsystemRow& s) {
 
 // SensorSubsystem.IsObjectKnown (subsystems.py:1541).
 bool IsObjectKnown(const SubsystemRow& sensors, const ObjectRow& obj_row) {
-    return std::binary_search(sensors._known_objects.begin(),
-                              sensors._known_objects.end(), obj_row.obj_id);
+    return std::binary_search(sensors.sensors()._known_objects.begin(),
+                              sensors.sensors()._known_objects.end(), obj_row.obj_id);
 }
 
 // ShipClass.GetSensorSubsystem behind `implements(ship, ...)`: ShipClass's
@@ -359,7 +359,7 @@ bool _beyond_range_reach(const Mirror& m, int64_t observer, int64_t target,
     // implements(sensors, "GetNormalPowerPercentage"): a SensorSubsystem is
     // a PoweredSubsystem.
     const bool boosted =
-        sensors->_power_factor > m.globals().overboost_threshold;
+        sensors->powered()._power_factor > m.globals().overboost_threshold;
     if (!boosted) {
         const bool known = IsObjectKnown(*sensors, obj(m, target));
         if (!known) return false;
@@ -375,7 +375,7 @@ std::vector<int64_t> _live_probes(const Mirror& m, int64_t observer) {
     const SubsystemRow* sensors = GetSensorSubsystem(m, obj(m, observer));
     if (!sensors) return {};
     std::vector<int64_t> live;
-    for (int64_t oid : sensors->_probe_ids) {
+    for (int64_t oid : sensors->sensors()._probe_ids) {
         const int64_t h = m.find_by_obj_id(oid);
         if (h != -1) live.push_back(h);
     }
@@ -499,9 +499,9 @@ double effective_sensor_range(const Mirror& m, int64_t ship) {
     const SubsystemRow* sensors = GetSensorSubsystem(m, obj(m, ship));
     if (!sensors) return _sensorless_range(m);
     if (_is_offline(m, sensors)) return 0.0;
-    const double base = sensors->_base_sensor_range;
+    const double base = sensors->sensors()._base_sensor_range;
     if (base <= 0.0) return _sensorless_range(m);
-    return base * GetConditionPercentage(m, *sensors) * sensors->_power_factor;
+    return base * GetConditionPercentage(m, *sensors) * sensors->powered()._power_factor;
 }
 
 // sensor_detection.concealment_at (sensor_detection.py:290), with
@@ -531,7 +531,7 @@ double concealment_at(const Mirror& m, int64_t ship, double now) {
 // sensor_detection.is_hidden_by_cloak (sensor_detection.py:315)
 bool is_hidden_by_cloak(const Mirror& m, int64_t target) {
     const SubsystemRow* cloak = _cloak_subsystem(m, obj(m, target));
-    return cloak != nullptr && cloak->_cloak_state == kCloakCloaked;
+    return cloak != nullptr && cloak->cloak()._cloak_state == kCloakCloaked;
 }
 
 // sensor_detection.jammed (sensor_detection.py:355)
@@ -615,7 +615,7 @@ bool _can_detect(Mirror& m, int64_t observer, int64_t target, double now,
     const Globals& g = m.globals();
     // ── Cloak gate
     const SubsystemRow* cloak = _cloak_subsystem(m, obj(m, target));
-    const bool cloaked = cloak != nullptr && cloak->_cloak_state == kCloakCloaked;
+    const bool cloaked = cloak != nullptr && cloak->cloak()._cloak_state == kCloakCloaked;
     if (cloaked && !g.enhanced_sensor_contest) return false;
 
     double r = effective_sensor_range(m, observer);

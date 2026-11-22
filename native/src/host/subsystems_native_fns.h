@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "dauntless/combat/mirror.h"
 
@@ -22,8 +23,15 @@ namespace dauntless::host::subsystems {
 
 using Row = dauntless::combat::SubsystemRow;
 using Base = dauntless::combat::SubsystemBase;
-using Powered = dauntless::combat::PoweredMembers;
-using Sensor = dauntless::combat::SensorMembers;
+// The kind records (dauntless/combat/subsystem_members.h).
+using Powered = dauntless::combat::SubsystemPowered;
+using Plant = dauntless::combat::SubsystemPowerPlant;
+using Shields = dauntless::combat::SubsystemShields;
+using Sensors = dauntless::combat::SubsystemSensors;
+using Impulse = dauntless::combat::SubsystemImpulse;
+using Warp = dauntless::combat::SubsystemWarp;
+using Repair = dauntless::combat::SubsystemRepair;
+using Cloak = dauntless::combat::SubsystemCloak;
 
 // A method's name as a template argument (C++20 class-type NTTP).
 template <std::size_t K>
@@ -57,132 +65,127 @@ int to_truth(PyObject* v, std::int64_t* out);
 inline PyObject* py_bool(std::int64_t v) { return PyBool_FromLong(v != 0); }
 inline PyObject* py_one_if(std::int64_t v) { return PyLong_FromLong(v != 0 ? 1 : 0); }
 
+// ── The record's parts ─────────────────────────────────────────────────────
+// A member pointer names its part by its class: the row itself, the
+// members every subsystem has (Base), the powered consumer's record or one
+// kind record. `get` reads (a part the row does not hold reads its
+// defaults); `mut` is the part to write, nullptr with TypeError when the row
+// is another kind (a row is one kind).
+
+template <class>
+struct member_of;
+template <class C, class T>
+struct member_of<T C::*> {
+    using cls = C;
+};
+template <auto M>
+using class_of = typename member_of<decltype(M)>::cls;
+
+[[noreturn]] void unreachable_part();
+int kind_mismatch(const Row& r, dauntless::combat::SubsystemKind want, const char* method);
+
+template <class C>
+const C& part_get(const Row& r) {
+    if constexpr (std::is_same_v<C, Row>) return r;
+    else if constexpr (std::is_same_v<C, Base>) return r.members.base;
+    else if constexpr (std::is_same_v<C, Powered>) return r.powered();
+    else return r.template kind_get<C>();
+}
+template <class C>
+C* part_mut(Row& r, const char* method) {
+    if constexpr (std::is_same_v<C, Row>) {
+        return &r;
+    } else if constexpr (std::is_same_v<C, Base>) {
+        return &r.members.base;
+    } else if constexpr (std::is_same_v<C, Powered>) {
+        return &r.powered_mut();
+    } else {
+        constexpr auto want = dauntless::combat::kind_of<C>();
+        if (r.kind() != dauntless::combat::SubsystemKind::None && r.kind() != want) {
+            kind_mismatch(r, want, method);
+            return nullptr;
+        }
+        return &r.template kind_mut<C>();
+    }
+}
+// The epoch moves on a write a kernel may read (every part but Base).
+template <class C>
+void wrote_part(bool row) {
+    if constexpr (!std::is_same_v<C, Base>) wrote(row);
+}
+
 // ── Record fields ──────────────────────────────────────────────────────────
 
 // GetX(): the float field.
-template <double Row::*M>
+template <auto M>
 PyObject* get_f(PyObject* self, PyObject*) {
     const Row* r = rrec(self);
-    return r == nullptr ? nullptr : PyFloat_FromDouble(r->*M);
+    return r == nullptr ? nullptr : PyFloat_FromDouble(part_get<class_of<M>>(*r).*M);
 }
 // SetX(v): `self._x = float(v)`.
-template <double Row::*M, Name N>
+template <auto M, Name N>
 PyObject* set_f(PyObject* self, PyObject* v) {
     double d;
     if (to_double(v, &d) < 0) return nullptr;
     bool row;
     Row* r = wrec(self, N.s, &row);
     if (r == nullptr) return nullptr;
-    r->*M = d;
-    wrote(row);
+    auto* c = part_mut<class_of<M>>(*r, N.s);
+    if (c == nullptr) return nullptr;
+    c->*M = d;
+    wrote_part<class_of<M>>(row);
     Py_RETURN_NONE;
 }
 // IsX(): `1 if self._x else 0` (a bool or int field).
-template <std::int64_t Row::*M>
+template <auto M>
 PyObject* get_one_if(PyObject* self, PyObject*) {
     const Row* r = rrec(self);
-    return r == nullptr ? nullptr : py_one_if(r->*M);
+    return r == nullptr ? nullptr : py_one_if(part_get<class_of<M>>(*r).*M);
 }
 // GetX(): the int field.
-template <std::int64_t Row::*M>
+template <auto M>
 PyObject* get_i(PyObject* self, PyObject*) {
     const Row* r = rrec(self);
-    return r == nullptr ? nullptr : PyLong_FromLongLong(r->*M);
+    return r == nullptr ? nullptr : PyLong_FromLongLong(part_get<class_of<M>>(*r).*M);
 }
-// SetX(v): `self._x = bool(v)` (an owned bool field).
-template <std::int64_t Row::*M, Name N>
+// SetX(v): `self._x = int(v)`.
+template <auto M, Name N>
+PyObject* set_i(PyObject* self, PyObject* v) {
+    std::int64_t x;
+    if (to_int64(v, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wrec(self, N.s, &row);
+    if (r == nullptr) return nullptr;
+    auto* c = part_mut<class_of<M>>(*r, N.s);
+    if (c == nullptr) return nullptr;
+    c->*M = x;
+    wrote_part<class_of<M>>(row);
+    Py_RETURN_NONE;
+}
+// SetX(v): `self._x = bool(v)`.
+template <auto M, Name N>
 PyObject* set_b(PyObject* self, PyObject* v) {
     std::int64_t t;
     if (to_truth(v, &t) < 0) return nullptr;
     bool row;
     Row* r = wrec(self, N.s, &row);
     if (r == nullptr) return nullptr;
-    r->*M = t;
-    wrote(row);
+    auto* c = part_mut<class_of<M>>(*r, N.s);
+    if (c == nullptr) return nullptr;
+    c->*M = t;
+    wrote_part<class_of<M>>(row);
     Py_RETURN_NONE;
 }
 // A fixed bool store: TurnOn / TurnOff (`self._x = True / False`).
-template <std::int64_t Row::*M, std::int64_t V, Name N>
+template <auto M, std::int64_t V, Name N>
 PyObject* store_b(PyObject* self, PyObject*) {
     bool row;
     Row* r = wrec(self, N.s, &row);
     if (r == nullptr) return nullptr;
-    r->*M = V;
-    wrote(row);
-    Py_RETURN_NONE;
-}
-
-// ── Per-kind members ───────────────────────────────────────────────────────
-
-const Base* base_r(PyObject* self);
-const Powered* powered_r(PyObject* self);
-const Sensor* sensor_r(PyObject* self);
-
-template <double Base::*M>
-PyObject* base_get_f(PyObject* self, PyObject*) {
-    const Base* m = base_r(self);
-    return m == nullptr ? nullptr : PyFloat_FromDouble(m->*M);
-}
-template <std::int64_t Base::*M>
-PyObject* base_get_i(PyObject* self, PyObject*) {
-    const Base* m = base_r(self);
-    return m == nullptr ? nullptr : PyLong_FromLongLong(m->*M);
-}
-template <std::int64_t Base::*M>
-PyObject* base_get_one_if(PyObject* self, PyObject*) {
-    const Base* m = base_r(self);
-    return m == nullptr ? nullptr : py_one_if(m->*M);
-}
-// SetX(v): `self._x = int(v)`.
-template <std::int64_t Base::*M, Name N>
-PyObject* base_set_i(PyObject* self, PyObject* v) {
-    std::int64_t x;
-    if (to_int64(v, &x) < 0) return nullptr;
-    bool row;
-    Row* r = wrec(self, N.s, &row);
-    if (r == nullptr) return nullptr;
-    r->members.base.*M = x;
-    Py_RETURN_NONE;
-}
-// SetX(v): `self._x = bool(v)`.
-template <std::int64_t Base::*M, Name N>
-PyObject* base_set_b(PyObject* self, PyObject* v) {
-    std::int64_t t;
-    if (to_truth(v, &t) < 0) return nullptr;
-    bool row;
-    Row* r = wrec(self, N.s, &row);
-    if (r == nullptr) return nullptr;
-    r->members.base.*M = t;
-    Py_RETURN_NONE;
-}
-template <double Powered::*M>
-PyObject* powered_get_f(PyObject* self, PyObject*) {
-    const Powered* m = powered_r(self);
-    return m == nullptr ? nullptr : PyFloat_FromDouble(m->*M);
-}
-template <double Powered::*M, Name N>
-PyObject* powered_set_f(PyObject* self, PyObject* v) {
-    double d;
-    if (to_double(v, &d) < 0) return nullptr;
-    bool row;
-    Row* r = wrec(self, N.s, &row);
-    if (r == nullptr) return nullptr;
-    r->members.powered.*M = d;
-    Py_RETURN_NONE;
-}
-template <std::int64_t Sensor::*M>
-PyObject* sensor_get_i(PyObject* self, PyObject*) {
-    const Sensor* m = sensor_r(self);
-    return m == nullptr ? nullptr : PyLong_FromLongLong(m->*M);
-}
-template <std::int64_t Sensor::*M, Name N>
-PyObject* sensor_set_i(PyObject* self, PyObject* v) {
-    std::int64_t x;
-    if (to_int64(v, &x) < 0) return nullptr;
-    bool row;
-    Row* r = wrec(self, N.s, &row);
-    if (r == nullptr) return nullptr;
-    r->members.sensor.*M = x;
+    auto* c = part_mut<class_of<M>>(*r, N.s);
+    if (c == nullptr) return nullptr;
+    c->*M = V;
+    wrote_part<class_of<M>>(row);
     Py_RETURN_NONE;
 }
 

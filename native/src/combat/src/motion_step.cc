@@ -582,15 +582,15 @@ Plan plan_step(const Mirror& m, const TransformStore& store, int64_t h,
            max_ang_accel = 0.0;
     if (ies) {
         const double out_f = fr.output;
-        has_lin = ies->_max_speed > 0.0;
-        has_ang = ies->_max_angular_velocity > 0.0;
+        has_lin = ies->impulse()._max_speed > 0.0;
+        has_ang = ies->impulse()._max_angular_velocity > 0.0;
         if (has_lin) {
-            max_speed = ies->_max_speed * out_f;
-            max_accel = ies->_max_accel * out_f;
+            max_speed = ies->impulse()._max_speed * out_f;
+            max_accel = ies->impulse()._max_accel * out_f;
         }
         if (has_ang) {
-            max_ang_vel = ies->_max_angular_velocity * out_f;
-            max_ang_accel = ies->_max_angular_accel * out_f;
+            max_ang_vel = ies->impulse()._max_angular_velocity * out_f;
+            max_ang_accel = ies->impulse()._max_angular_accel * out_f;
         }
     }
 

@@ -40,19 +40,9 @@ def _fresh():
     projectiles._active.clear()
 
 
-#: What this file's weapons are named by: a line about anything else is an
-#: earlier test's leftover. (A property template is a native object that
-#: outlives a test's reset, C runtime phase 2 Task 7; a fire's projectile
-#: cache re-read, native_combat.refresh_pulse_params, re-resolves every live
-#: template's slot-0 script, and _fresh clears the once-set, so an earlier
-#: test's missing torpedo script can be announced again here.)
-_OURS = ("_Dauntless", "PulseDisruptor", "Galaxy Phaser", "(null)",
-         "(NULL)", "''")
-
-
 def _weapon_lines(capsys):
     return [l for l in capsys.readouterr().out.splitlines()
-            if l.startswith("[weapons]") and any(n in l for n in _OURS)]
+            if l.startswith("[weapons]")]
 
 
 # ── pulse cannon with no module ─────────────────────────────────────────────

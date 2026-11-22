@@ -190,8 +190,8 @@ bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
     if (sref == kRefUnrepresentable || !m.subsystem(sref))
         fall_back("_shield_subsystem");
     const SubsystemRow& shields = sub(m, sref);
-    if (!shields.has_shields) return false;   // HasShields
-    if (!shields._is_on) return false;        // IsOn
+    if (!shields.shields().has_shields) return false;   // HasShields
+    if (!shields.powered()._is_on) return false;        // IsOn
     if (shield_is_disabled(shields)) return false;
     if (shield_is_destroyed(shields)) return false;
     // cloak_shields_suspended (combat.py:580): a ShipClass's
@@ -200,7 +200,7 @@ bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
     if (cref != -1) {
         if (cref == kRefUnrepresentable || !m.subsystem(cref))
             fall_back("_cloaking_subsystem");
-        const int64_t st = sub(m, cref)._cloak_state;
+        const int64_t st = sub(m, cref).cloak()._cloak_state;
         if (st == kCloaking || st == kDecloaking) return false;
     }
     if (npc_shields_off) {

@@ -84,11 +84,14 @@
 // ShipClass.IsCloaked's `cloak.IsCloaked()` and
 // GetCombinedConditionPercentage's `self.GetConditionPercentage()`: a
 // subsystem's methods are its C functions over its native record,
-// subsystems_native.h; a property's getters a subsystem asks for -- its
-// SetProperty copy, the power plant's limits, the repair bay's values --
-// are the C method its class's MRO declares (prop_call). Only an object
-// that is no ShipSubsystem / CloakingSubsystem / property template, a test
-// double, is asked by attribute.)
+// subsystems_native.h; the getters a subsystem asks of its property or
+// its children -- its SetProperty copy, the power plant's limits, the
+// repair bay's values, the WeaponSystem aggregates, GetChildSubsystem by
+// name -- are the C function this table installed on the first App class
+// of the object's MRO (resolve_fixed below, keyed by the class object), so
+// a patch of the DECLARING class is never called either (Task 9 fix round
+// 1, review I2). Only an object no App class on whose MRO declares the
+// name -- a test double, a template's data bag -- is asked by attribute.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):
@@ -164,6 +167,19 @@ int check();
 
 // The fixed entry whose id is `id`, or nullptr.
 const Entry* find_fixed(const char* id);
+
+// THE NATIVE CALL (THE RULE below): the fixed entry install_method put on
+// `cls` under `name`, or nullptr. Keyed by the class object, never its name,
+// so a same-named class of a mod or a test is not an App class.
+const Entry* installed_fixed(PyTypeObject* cls, const char* name);
+// The C function `obj.<name>` resolves to as native code calls it: the
+// installed entry of the first class on `obj`'s MRO that has one, or
+// nullptr (no App class on the MRO declares `name`: a test double, a
+// template's data bag). A patch of that class's attribute, a subclass's
+// Python override and an instance attribute are never consulted.
+const Entry* resolve_fixed(PyObject* obj, const char* name);
+// `e`'s C function called with no arguments on `obj` (NEW, or nullptr).
+PyObject* call_fixed0(const Entry& e, PyObject* obj);
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();

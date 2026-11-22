@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -885,20 +886,19 @@ struct ObjectRow {
 
 // THE NATIVE SUBSYSTEM RECORD (C runtime phase 2 Task 9; subsystem_members.h,
 // native/src/host/subsystems_native.h). A ShipSubsystem's state is this row:
-// its own C methods (the method table's subsystem family) write the fields
-// below at the call (no push), so a write is what the kernels see at once.
-// The fields are the values a kernel reads, each named after its Field;
-// `members` holds the per-kind values no kernel reads.
+// its own C methods (the method table's subsystem family) write it at the
+// call (no push), so a write is what the kernels see at once. The row holds
+// what EVERY subsystem has (each field named after its Field); a kind's own
+// state is its kind record (subsystem_members.h: the power plant, shields,
+// sensors, impulse and warp engines, repair, cloak; a powered consumer's
+// state), held by that kind's rows only. NOT split yet: the weapon kinds'
+// state (the tractor's included) is still on every row, until Task 11.
 struct SubsystemRow {
     double _condition = 0.0, _max_condition = 0.0, _disabled_percentage = 0.0;
     int64_t _destroyed = 0, _radiation_out = 0;
     double _radius = 0.0;
     int64_t _parent_subsystem = -1, _parent_ship = -1, _property = -1;
-    double _power_factor = 0.0, _base_sensor_range = 0.0;
-    std::vector<int64_t> _known_objects;  // sorted, unique (set semantics)
-    std::vector<int64_t> _probe_ids;      // list order
-    int64_t _cloak_state = 0;
-    int64_t weapon_kind = 0, _is_on = 0;
+    int64_t weapon_kind = 0;
     int64_t _fire_held = 0, _held_target = -1;
     Vec3 _held_offset{0, 0, 0};
     bool held_offset_set = false;
@@ -954,11 +954,6 @@ struct SubsystemRow {
     int64_t _num_sides = 0;
     Vec4 _outer_shell_color{0, 0, 0, 0}, _inner_core_color{0, 0, 0, 0};
     bool outer_shell_color_set = false, inner_core_color_set = false;
-    // sum(_max_shields) > 0.0, derived by the mirror itself on every write
-    // of _max_shields (set_floats, set_float_at): ShieldSubsystem.HasShields'
-    // expression, never a Python call (Stage 3e spec §2.3; our design, Appc
-    // contract). Read-only (read_only()).
-    int64_t has_shields = 0;
     // K0's inputs (Field comment above).
     double _recharge_rate = 0.0, _reload_delay = 0.0;
     std::vector<double> _reload_timers, _reload_advanced_at;
@@ -970,54 +965,84 @@ struct SubsystemRow {
             _in_repair_queue = 0, dmg_class = 0;
     int64_t cond_watch_checks = -2, comb_watch_checks = -2;
     double cond_watch_value = 0.0, comb_watch_value = 0.0;
-    std::vector<double> _current_shields, _max_shields, _ramp_fraction,
-        _ramp_set;
     double _max_damage = 0.0, _max_damage_distance = 0.0;
     // Tractors native (Field comment above).
     int64_t _mode = 0, _was_firing = 0, _next_emitter_index = 0,
             engage_kind = 0;
     Vec3 engage_point{0, 0, 0};
-    double _efficiency = 0.0, _normal_power = 0.0;
-    // Kernel M's inputs (Field comment above).
-    double _power_percentage_wanted = 0.0, _max_speed = 0.0, _max_accel = 0.0,
-           _max_angular_velocity = 0.0, _max_angular_accel = 0.0;
-    int64_t _warp_state = 0;
-    // The warp-state step (Field comment above; Stage 4d Task 5).
-    std::vector<double> _transition_remaining, _dewarp_drive;
-    int64_t _transition_remaining_set = 0, _placement = -1, warp_in_kind = 0;
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;
     // -1 = no posable part), stamped with the global part_gen at
     // resolution. A stamp != Mirror::part_gen() is stale: not resolved.
     int32_t part_slot = -1;
     uint64_t part_gen = 0;
-    // Shields native (Field comment above).
-    std::vector<double> _charge_per_second, shield_watch_values,
-        shield_watch_checks;
-    double _charge_accum = 0.0;
-    int64_t shield_watch_ok = 0;
-    // Power native (Field comment above).
-    double _available_power = 0.0, _main_battery_power = 0.0,
-           _backup_battery_power = 0.0, _main_conduit_current = 0.0,
-           _backup_conduit_current = 0.0, _interval_elapsed = 0.0,
-           _power_dispensed = 0.0, _power_wanted_total = 0.0;
-    int64_t _breach_fired = 0;
-    int64_t power_watch_ok = 0;
-    std::vector<double> power_watch_values, power_watch_checks;
-    double _power_wanted = 0.0, _power_received = 0.0, _backup_reserve = 0.0;
-    int64_t POWER_MODE = 0, DRAWS_DIRECT_FROM_MAIN = 0;
-    double CLOAK_RESERVE_DRAIN_PER_SECOND = 0.0;
+    // Class tags (Field comments above): what the row is.
     int64_t power_kind = -1;
-    // Cloak and repair native (Field comment above).
-    double _transition_elapsed = 0.0, _transition_duration = 0.0,
-           _repair_complexity = 0.0;
-    std::vector<int64_t> _queue, _cannot_complete_notified;
+    double _repair_complexity = 0.0;
     int64_t is_repair_bay = 0;
     int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
     int64_t def_sub_roles = 0;     // Stage 4d Task 3 (Field comment)
-    // The per-kind members no kernel reads (subsystem_members.h). Not
+    int64_t warp_in_kind = 0;      // Stage 4d Task 5 (Field comment)
+    // Every subsystem's members no kernel reads (subsystem_members.h). Not
     // Fields: the subsystem family's C methods read and write them.
     SubsystemMembers members;
+
+    // ── The per-kind records (subsystem_members.h) ────────────────────────
+    // A read of a record the row does not hold answers its defaults; a
+    // write (`*_mut`) makes it when the row holds no kind record yet and
+    // throws std::invalid_argument when the row is another kind.
+    const SubsystemPowered& powered() const {
+        return powered_ ? *powered_ : kind_defaults<SubsystemPowered>();
+    }
+    SubsystemPowered& powered_mut() {
+        if (!powered_) powered_.emplace();
+        return *powered_;
+    }
+    bool is_powered() const { return powered_.has_value(); }
+    SubsystemKind kind() const { return static_cast<SubsystemKind>(kind_.index()); }
+    template <class P>
+    const P& kind_get() const {
+        const P* p = std::get_if<P>(&kind_);
+        return p != nullptr ? *p : kind_defaults<P>();
+    }
+    template <class P>
+    P& kind_mut() {
+        if (std::holds_alternative<std::monostate>(kind_)) kind_.template emplace<P>();
+        P* p = std::get_if<P>(&kind_);
+        if (p == nullptr) kind_mismatch(kind_of<P>());
+        return *p;
+    }
+    // The constructor's kind (subsystem_init): makes the record (its
+    // defaults) unless the row already holds it; throws when another.
+    template <class P>
+    P& make_kind() { return kind_mut<P>(); }
+    const SubsystemPowerPlant& plant() const { return kind_get<SubsystemPowerPlant>(); }
+    SubsystemPowerPlant& plant_mut() { return kind_mut<SubsystemPowerPlant>(); }
+    const SubsystemShields& shields() const { return kind_get<SubsystemShields>(); }
+    SubsystemShields& shields_mut() { return kind_mut<SubsystemShields>(); }
+    const SubsystemSensors& sensors() const { return kind_get<SubsystemSensors>(); }
+    SubsystemSensors& sensors_mut() { return kind_mut<SubsystemSensors>(); }
+    const SubsystemImpulse& impulse() const { return kind_get<SubsystemImpulse>(); }
+    SubsystemImpulse& impulse_mut() { return kind_mut<SubsystemImpulse>(); }
+    const SubsystemWarp& warp() const { return kind_get<SubsystemWarp>(); }
+    SubsystemWarp& warp_mut() { return kind_mut<SubsystemWarp>(); }
+    const SubsystemRepair& repair() const { return kind_get<SubsystemRepair>(); }
+    SubsystemRepair& repair_mut() { return kind_mut<SubsystemRepair>(); }
+    const SubsystemCloak& cloak() const { return kind_get<SubsystemCloak>(); }
+    SubsystemCloak& cloak_mut() { return kind_mut<SubsystemCloak>(); }
+    // The whole kind state, for the parked record's moves.
+    const std::optional<SubsystemPowered>& powered_record() const { return powered_; }
+    const SubsystemKindRecord& kind_record() const { return kind_; }
+    void set_kind_state(const std::optional<SubsystemPowered>& p,
+                        const SubsystemKindRecord& k) {
+        powered_ = p;
+        kind_ = k;
+    }
+
+  private:
+    [[noreturn]] void kind_mismatch(SubsystemKind want) const;
+    std::optional<SubsystemPowered> powered_;
+    SubsystemKindRecord kind_;
 };
 
 // THE NATIVE PROPERTY OBJECT (C runtime phase 2 Task 7; property_members.h).

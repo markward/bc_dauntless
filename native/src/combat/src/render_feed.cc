@@ -79,13 +79,13 @@ double emitter_flicker(double now, double phase) {
 
 // CloakingSubsystem.GetTransitionFraction.
 double cloak_transition_fraction(const SubsystemRow& c) {
-    if (c._cloak_state == kCloakDecloaked) return 0.0;
-    if (c._cloak_state == kCloakCloaked) return 1.0;
+    if (c.cloak()._cloak_state == kCloakDecloaked) return 0.0;
+    if (c.cloak()._cloak_state == kCloakCloaked) return 1.0;
     const double dur =
-        (c._transition_duration > 0.0) ? c._transition_duration : 1.0;
-    double f = c._transition_elapsed / dur;
+        (c.cloak()._transition_duration > 0.0) ? c.cloak()._transition_duration : 1.0;
+    double f = c.cloak()._transition_elapsed / dur;
     f = (f < 0.0) ? 0.0 : ((f > 1.0) ? 1.0 : f);
-    return (c._cloak_state == kCloakCloaking) ? f : (1.0 - f);
+    return (c.cloak()._cloak_state == kCloakCloaking) ? f : (1.0 - f);
 }
 
 // host_loop._push_cloak_refraction, per ship (the scope-hidden skip is the
@@ -111,7 +111,7 @@ void render_feed_cloak(const Mirror& m, const std::vector<CloakRow>& rows,
         if (frac <= 0.0) continue;              // fully decloaked: no shell
         out.hide.push_back(r.key);
         // bool(cloak.IsCloaked()) and ship is not player: invisible enemy
-        if (c->_cloak_state == kCloakCloaked && r.ship != player) continue;
+        if (c->cloak()._cloak_state == kCloakCloaked && r.ship != player) continue;
         out.push.emplace_back(r.key, frac);
     }
 }
@@ -367,7 +367,7 @@ double glow_edge(int8_t prev, int8_t cur, double prev_time, double now) {
 bool power_off(const SubsystemRow& sub) {
     if (sub._radiation_out) return true;
     const bool powered = sub.power_kind >= 0 && sub.power_kind <= 2;
-    return powered && sub._power_percentage_wanted == 0.0;
+    return powered && sub.powered()._power_percentage_wanted == 0.0;
 }
 
 // subsystem_glow.unpowered(sub): the subsystem or its parent system (Mark's
@@ -427,7 +427,7 @@ double commanded_impulse_frac(const Mirror& m, const ObjectRow& ship,
         // mirror cannot name (-2) or whose row is gone: UnnamedRef, as
         // unpowered's parent.
         if (!ies) throw UnnamedRef("impulse engine has no row");
-        max_speed = ies->_max_speed;
+        max_speed = ies->impulse()._max_speed;
     }
     if (max_speed <= 0.0) return 0.0;
     return clamp01(commanded / max_speed);

@@ -50,8 +50,10 @@ class _Sub(ShipSubsystem):
     known = nc.OwnedIds(set, key="_known_objects")
     probes = nc.OwnedIds(list, key="_probe_ids")
     MODE = nc.OwnedClassDefault(int, 2, key="POWER_MODE")
-    DRAIN = nc.OwnedClassDefault(float, 0.5,
-                                 key="CLOAK_RESERVE_DRAIN_PER_SECOND")
+    # A float class default on a field every subsystem row has: the stand-in
+    # is a sensors row (known, probes), and a row is one kind (C runtime
+    # phase 2 Task 9 fix round 1), so the cloak's reserve drain is not it.
+    DRAIN = nc.OwnedClassDefault(float, 0.5, key="_repair_complexity")
     ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
     kids = nc.OwnedRefList("Subsystem", key="_children")
     t = nc.OwnedRef("Object", key="_target")

@@ -52,6 +52,41 @@ TEST(Mirror, RegisterSetReadBack) {
     EXPECT_THROW(f.m.set_f(o, Field::_dead, 1.0), std::invalid_argument);
 }
 
+// THE PER-KIND RECORDS (C runtime phase 2 Task 9, ruling T9-2;
+// subsystem_members.h): a row holds one kind record, made by the first
+// write of its fields when the row holds none; a read of another kind reads
+// that kind's defaults and makes nothing; a write of another kind throws.
+TEST(Mirror, ASubsystemRowIsOneKind) {
+    Fixture f;
+    int64_t s = f.m.register_row(Kind::Subsystem);
+    const SubsystemRow* r = f.m.subsystem(s);
+    ASSERT_NE(r, nullptr);
+    EXPECT_EQ(r->kind(), SubsystemKind::None);
+    EXPECT_FALSE(r->is_powered());
+    // A read makes nothing.
+    EXPECT_TRUE(f.m.get_floats(s, Field::_max_shields).empty());
+    EXPECT_EQ(f.m.get_i(s, Field::_cloak_state), 0);
+    EXPECT_EQ(r->kind(), SubsystemKind::None);
+    // The first write makes the record; the row is that kind from then on.
+    f.m.set_ids(s, Field::_known_objects, {4, 2});
+    EXPECT_EQ(r->kind(), SubsystemKind::Sensors);
+    EXPECT_THROW(f.m.set_floats(s, Field::_max_shields, {1, 2, 3, 4, 5, 6}),
+                 std::invalid_argument);
+    EXPECT_THROW(f.m.set_i(s, Field::_cloak_state, 2), std::invalid_argument);
+    EXPECT_EQ(r->kind(), SubsystemKind::Sensors);
+    EXPECT_TRUE(r->shields()._max_shields.empty());  // the defaults
+    EXPECT_EQ(f.m.get_ids(s, Field::_known_objects), (std::vector<int64_t>{2, 4}));
+    // The powered consumer's record is independent of the kind.
+    f.m.set_i(s, Field::_is_on, 1);
+    EXPECT_TRUE(r->is_powered());
+    EXPECT_EQ(r->powered()._is_on, 1);
+    // A hull-like row that is never written holds neither.
+    int64_t h = f.m.register_row(Kind::Subsystem);
+    f.m.set_f(h, Field::_condition, 3.0);
+    EXPECT_EQ(f.m.subsystem(h)->kind(), SubsystemKind::None);
+    EXPECT_FALSE(f.m.subsystem(h)->is_powered());
+}
+
 // THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec §2.5; our design):
 // while a released compute runs (compute_depth() > 0), a row table must not
 // grow or shrink under the compute's row references.
@@ -599,7 +634,7 @@ TEST(MirrorK2, BankAndShieldFields) {
     EXPECT_EQ(r->_length, 3.5);
     EXPECT_EQ(r->_beam_on_countdown, 0.66);
     EXPECT_EQ(r->_dwell, 0.125);
-    EXPECT_EQ(r->has_shields, 1);
+    EXPECT_EQ(r->shields().has_shields, 1);
     int64_t o = f.m.register_row(Kind::Object);
     EXPECT_THROW(f.m.set_f(o, Field::_dwell, 1.0), std::invalid_argument);
 }
@@ -1129,11 +1164,11 @@ TEST(Mirror, MotionFieldsRoundTrip) {
     f.m.set_f(ies, Field::_max_angular_velocity, 0.31);
     f.m.set_f(ies, Field::_max_angular_accel, 0.11);
     const SubsystemRow* q = f.m.subsystem(ies);
-    EXPECT_EQ(q->_power_percentage_wanted, 1.25);
-    EXPECT_EQ(q->_max_speed, 6.3);
-    EXPECT_EQ(q->_max_accel, 1.7);
-    EXPECT_EQ(q->_max_angular_velocity, 0.31);
-    EXPECT_EQ(q->_max_angular_accel, 0.11);
+    EXPECT_EQ(q->powered()._power_percentage_wanted, 1.25);
+    EXPECT_EQ(q->impulse()._max_speed, 6.3);
+    EXPECT_EQ(q->impulse()._max_accel, 1.7);
+    EXPECT_EQ(q->impulse()._max_angular_velocity, 0.31);
+    EXPECT_EQ(q->impulse()._max_angular_accel, 0.11);
 
     // Typed and kinded: an Object field on a Subsystem row, a scalar setter
     // on the setpoint list, and the other way round, all throw.

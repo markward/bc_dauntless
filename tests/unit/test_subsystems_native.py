@@ -19,6 +19,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
+from tests.helpers import sub_members as _sm
 
 from engine.appc import native_combat, subsystems
 from engine.appc.properties import HullProperty, PhaserProperty, PowerProperty
@@ -237,6 +238,69 @@ def test_set_property_calls_the_propertys_c_methods(monkeypatch):
     assert bank.GetPhaserWidth() == 0.7
 
 
+# ── A patch of the DECLARING class (review I2) ──────────────────────────────
+# Native code resolves the C function from the method table by the class
+# object the table installed it on (method_table::resolve_fixed), so a patch
+# of the very class that declares the C method -- not only a subclass's
+# override -- reaches Python callers only.
+
+def test_set_property_ignores_a_patch_of_the_declaring_class(monkeypatch):
+    from engine.appc.properties import EnergyWeaponProperty
+    from engine.appc.weapon_subsystems import PhaserBank
+    prop = PhaserProperty("Bank")
+    prop.SetMaxDamage(12.0)
+    monkeypatch.setattr(EnergyWeaponProperty, "GetMaxDamage",
+                        lambda self: 99.0)
+    assert prop.GetMaxDamage() == 99.0              # a Python caller
+    bank = PhaserBank("Bank")
+    bank.SetProperty(prop)
+    assert bank.GetMaxDamage() == 12.0              # native: the C function
+
+
+def test_the_power_plant_ignores_a_patch_of_the_declaring_class(monkeypatch):
+    prop = PowerProperty("Warp Core")
+    prop.SetMainBatteryLimit(500.0)
+    plant = subsystems.PowerSubsystem("Warp Core")
+    plant.SetProperty(prop)
+    monkeypatch.setattr(PowerProperty, "GetMainBatteryLimit",
+                        lambda self, *a: 7.0)
+    assert prop.GetMainBatteryLimit() == 7.0        # a Python caller
+    assert plant.GetMainBatteryLimit() == 500.0     # native
+
+
+def test_the_weapon_aggregates_ignore_a_patch_of_ship_subsystem(monkeypatch):
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+    system = PhaserSystem("Phasers")
+    bank = PhaserBank("Bank 1")
+    bank.SetMaxCondition(100.0)
+    bank.SetCondition(100.0)
+    system.AddChildSubsystem(bank)
+    # A bank is a WeaponSystem: its predicates are WeaponSystem's C methods,
+    # which ShipSubsystem's declare too. Both declaring classes are patched,
+    # so no C method is left in the MRO's dicts at all.
+    from engine.appc.weapon_subsystems import WeaponSystem
+    for name in ("IsDisabled", "IsDestroyed", "IsDamaged"):
+        monkeypatch.setattr(WeaponSystem, name, lambda self: 1)
+        monkeypatch.setattr(ShipSubsystem, name, lambda self: 1)
+        assert getattr(bank, name)() == 1           # a Python caller
+        # The system's C aggregate (called as native code calls it) asks
+        # each child through the C function, never the patch.
+        mid = dict(_h.method_table("WeaponSystem"))[name]
+        assert _h.method_table_call(mid, system) == 0
+
+
+def test_get_child_subsystem_by_name_ignores_a_patch_of_get_name(
+        monkeypatch):
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+    system = PhaserSystem("Phasers")
+    bank = PhaserBank("Bank 1")
+    system.AddChildSubsystem(bank)
+    monkeypatch.setattr(ShipSubsystem, "GetName", lambda self: "Patched")
+    assert bank.GetName() == "Patched"              # a Python caller
+    assert system.GetChildSubsystem("Bank 1") is bank   # native
+    assert system.GetChildSubsystem("Patched") is None
+
+
 def test_ship_is_cloaked_asks_the_cloaks_c_function(monkeypatch):
     from engine.appc.ships import ShipClass_Create
     ship = ShipClass_Create("Cloaker")
@@ -332,3 +396,65 @@ def test_subsystems_module_keeps_no_python_copy_of_the_bodies():
                  "def SetProperty(", "def _climb_to_ship(",
                  "register_child_bodies"):
         assert gone not in src, gone
+
+
+# ── The per-kind records (review I1, ruling T9-2) ───────────────────────────
+# subsystem_members.h: a row holds the state every subsystem has, plus ONE
+# kind record (none for a hull or a plain subsystem) and a powered
+# consumer's record on a powered row only.
+
+_KINDS = (
+    (HullSubsystem, "no kind", False),
+    (ShipSubsystem, "no kind", False),
+    (PoweredSubsystem, "no kind", True),
+    (PowerSubsystem, "power plant", False),
+    (ShieldSubsystem, "shields", True),
+    (SensorSubsystem, "sensors", True),
+    (ImpulseEngineSubsystem, "impulse engine", True),
+    (subsystems.WarpEngineSubsystem, "warp engine", True),
+    (RepairSubsystem, "repair", True),
+    (CloakingSubsystem, "cloak", True),
+)
+
+
+@pytest.mark.parametrize("cls, kind, powered", _KINDS,
+                         ids=[k[0].__name__ for k in _KINDS])
+def test_each_class_holds_its_own_kind_record_only(cls, kind, powered):
+    sub = cls("Kind")
+    assert _h.subsystem_record_kind(sub) == (kind, powered)
+
+
+def test_a_row_is_one_kind():
+    """A sensor row holds no shield faces: it reads the shield defaults,
+    and a write of a shield member is refused (TypeError raw, ValueError on
+    the mirror's generic surface), nothing written."""
+    native_combat.configure({})
+    sensor = SensorSubsystem("Sensors")
+    assert _sm.get(sensor, "_max_shields") == ()
+    with pytest.raises(TypeError):
+        _sm.put(sensor, _max_shields=[1.0] * 6)
+    assert _h.subsystem_record_kind(sensor) == ("sensors", True)
+    h = _h.handle_of(sensor)
+    assert h is not None
+    with pytest.raises(ValueError):
+        _h.combat_set_floats(h, native_combat._fid("_max_shields"),
+                             [1.0] * 6)
+    assert _sm.get(sensor, "_max_shields") == ()
+
+
+def test_the_parked_record_keeps_the_kind_record():
+    """A row taken back parks its kind record whole and brings it back."""
+    native_combat.configure({})
+    shields = ShieldSubsystem("Shields")
+    shields.SetMaxShields(2, 40.0)
+    shields.SetCurrentShields(2, 30.0)
+    native_combat._take_back_rows([_h.handle_of(shields)])
+    native_combat.drain()
+    assert _h.handle_of(shields) is None
+    assert _h.subsystem_record_kind(shields) == ("shields", True)
+    assert shields.GetMaxShields(2) == 40.0
+    assert shields.GetCurrentShields(2) == 30.0
+    native_combat.register(shields, "Subsystem")
+    assert _h.handle_of(shields) is not None
+    assert _h.subsystem_record_kind(shields) == ("shields", True)
+    assert shields.GetCurrentShields(2) == 30.0

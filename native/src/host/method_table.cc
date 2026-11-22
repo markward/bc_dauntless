@@ -28,9 +28,32 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace mt = dauntless::host::method_table;
+
+namespace {
+// THE INSTALLED ENTRIES (installed_fixed): each fixed entry by the class
+// install_method put it on and its method name. The class is held (a strong
+// reference: install_method's classes are the engine's App classes, alive
+// for the session), so a key never names a freed type.
+struct ClassName {
+    PyTypeObject* cls;
+    std::string name;
+    bool operator==(const ClassName& o) const { return cls == o.cls && name == o.name; }
+};
+struct ClassNameHash {
+    std::size_t operator()(const ClassName& k) const {
+        return std::hash<const void*>()(k.cls) ^ (std::hash<std::string>()(k.name) << 1);
+    }
+};
+std::unordered_map<ClassName, const mt::Entry*, ClassNameHash>& installed() {
+    static auto* m = new std::unordered_map<ClassName, const mt::Entry*, ClassNameHash>();
+    return *m;
+}
+}  // namespace
 
 namespace dauntless::host::method_getters {
 namespace {
@@ -297,6 +320,13 @@ PyObject* install_method(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     switch (e->impl.kind) {
         case mt::Kind::kFixed:
             rc = install_fixed(cls, name.p, e->impl.fn, e->flags, e->id, e->doc);
+            if (rc == 0) {
+                auto* t = reinterpret_cast<PyTypeObject*>(cls);
+                auto& m = installed();
+                auto [it, fresh] = m.try_emplace(ClassName{t, e->name}, e);
+                if (fresh) Py_INCREF(cls);
+                else it->second = e;
+            }
             break;
         case mt::Kind::kSlot: {
             Own attr(PyUnicode_InternFromString(e->impl.a));
@@ -413,6 +443,34 @@ std::span<const Entry> entries() {
 }
 
 int check() { return method_getters::checked() == nullptr ? -1 : 0; }
+
+const Entry* installed_fixed(PyTypeObject* cls, const char* name) {
+    auto& m = installed();
+    auto it = m.find(ClassName{cls, name});
+    return it == m.end() ? nullptr : it->second;
+}
+
+const Entry* resolve_fixed(PyObject* obj, const char* name) {
+    PyObject* mro = Py_TYPE(obj)->tp_mro;
+    if (mro == nullptr || !PyTuple_Check(mro)) return nullptr;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(mro); ++i) {
+        const Entry* e =
+            installed_fixed(reinterpret_cast<PyTypeObject*>(PyTuple_GET_ITEM(mro, i)), name);
+        if (e != nullptr) return e;
+    }
+    return nullptr;
+}
+
+PyObject* call_fixed0(const Entry& e, PyObject* obj) {
+    if (e.flags == METH_NOARGS) return e.impl.fn(obj, nullptr);
+    if (e.flags == METH_O) {
+        PyErr_Format(PyExc_TypeError, "%s() takes exactly one argument (0 given)", e.id);
+        return nullptr;
+    }
+    using FastKw = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
+    return reinterpret_cast<FastKw>(reinterpret_cast<void (*)()>(e.impl.fn))(obj, nullptr, 0,
+                                                                            nullptr);
+}
 
 const Entry* find_fixed(const char* id) {
     for (const Entry& e : entries())

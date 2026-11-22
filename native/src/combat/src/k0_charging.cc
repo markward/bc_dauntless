@@ -260,8 +260,8 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
         // elif parent.GetPowerPercentage() <= 0.0 and
         //      parent.GetNormalPowerWanted() > 0.0: self.StopFiring()
         // (the starvation gate) -- else no discharge while holding.
-        if (p.row == nullptr || !p.row->_is_on ||
-            (p.row->_efficiency <= 0.0 && p.row->_normal_power > 0.0)) {
+        if (p.row == nullptr || !p.row->powered()._is_on ||
+            (p.row->powered()._efficiency <= 0.0 && p.row->powered()._normal_power > 0.0)) {
             push_stop(s, *w);
             s.record = K0Kind::HOLD_STOP;
         }
@@ -300,10 +300,10 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     if (w->_max_charge - w->_charge_level <= 0.0) return;
     const Parent p = powered_parent(m, *w);
     if (!p.ok) return refuse(s, K0Reason::Parent);
-    if (p.row == nullptr || p.row->_is_on) {  // parent is None or IsOn()
+    if (p.row == nullptr || p.row->powered()._is_on) {  // parent is None or IsOn()
         // max(0.0, parent.GetNormalPowerPercentage() if parent else 1.0)
         const double power_factor =
-            py_max(0.0, p.row != nullptr ? p.row->_power_factor : 1.0);
+            py_max(0.0, p.row != nullptr ? p.row->powered()._power_factor : 1.0);
         double condition_factor;  // self.GetConditionPercentage()
         try {
             condition_factor = condition_percentage(m, *w);
@@ -376,7 +376,7 @@ void tube_into(const Mirror& m, int64_t tube, double now, K0Step& s,
     //          else 1.0; non-number or < 0.0 -> 0.0 (NaN passes).
     const Parent p = powered_parent(m, *t);
     if (!p.ok) return refuse(s, K0Reason::Parent);
-    double factor = p.row != nullptr ? p.row->_power_factor : 1.0;
+    double factor = p.row != nullptr ? p.row->powered()._power_factor : 1.0;
     if (factor < 0.0) factor = 0.0;
     timers.assign(t->_reload_timers.begin(), t->_reload_timers.end());
     advanced.assign(t->_reload_advanced_at.begin(),

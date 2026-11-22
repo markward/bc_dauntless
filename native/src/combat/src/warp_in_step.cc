@@ -86,7 +86,7 @@ void end_with_parent(const Mirror& m, const ObjectRow& o, Plan& p) {
 void plan_drive(const Mirror& m, const TransformStore& store, int64_t sub,
                 const SubsystemRow& s, double dt, Plan& p) {
     // `drive = self._dewarp_drive; if drive is None: return`
-    const std::vector<double>& d = s._dewarp_drive;
+    const std::vector<double>& d = s.warp()._dewarp_drive;
     if (d.empty()) return;
     if (d.size() != kDriveLen) refuse(WarpRefusal::Unrepresentable);
     // `ship = self.GetParentShip()`
@@ -152,7 +152,7 @@ void plan_drive(const Mirror& m, const TransformStore& store, int64_t sub,
 // design: nothing to do).
 void plan_transition(const SubsystemRow& s, double dt, Plan& p) {
     // `remaining = self._transition_remaining; if remaining is None: return`
-    const std::vector<double>& r = s._transition_remaining;
+    const std::vector<double>& r = s.warp()._transition_remaining;
     if (r.empty()) return;
     if (r.size() != 1) refuse(WarpRefusal::Unrepresentable);
     // `remaining -= float(dt)`
@@ -169,7 +169,7 @@ int64_t arriving_flag(const Mirror& m, const ObjectRow& o) {
     const int64_t own = o._warp_engine_subsystem;
     if (own < 0) return 0;
     const SubsystemRow* w = m.subsystem(own);
-    return (w && w->warp_in_kind != kNotWarpEngine && !w->_dewarp_drive.empty())
+    return (w && w->warp_in_kind != kNotWarpEngine && !w->warp()._dewarp_drive.empty())
                ? 1
                : 0;
 }
