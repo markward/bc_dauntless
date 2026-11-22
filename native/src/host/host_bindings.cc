@@ -31,6 +31,7 @@
 #include "properties_native.h"
 #include "objects_native.h"
 #include "subsystems_native.h"
+#include "radiation_chunk.h"
 #include "ships_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
@@ -23459,6 +23460,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The subsystem family's native surface (subsystems_native.h; C runtime
     // phase 2 Task 9): the record's module functions.
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();
     // The ship family's non-motion surface (ships_native.h; C runtime phase 2
     // Task 13).
     if (dauntless::host::ships::install(m.ptr()) < 0) throw py::error_already_set();

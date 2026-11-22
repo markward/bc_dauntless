@@ -21,6 +21,7 @@ set(HOST_BINDINGS_SOURCES
     properties_native.cc
     objects_native.cc
     subsystems_native.cc
+    radiation_chunk.cc
     ships_native.cc
     object_ids.cc
     set_members.cc
@@ -212,6 +213,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     properties_native.cc
     objects_native.cc
     subsystems_native.cc
+    radiation_chunk.cc
     ships_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)

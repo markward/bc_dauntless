@@ -183,7 +183,7 @@ def test_every_sensor_field_writes_through():
             return a
 
     drv = RadiationDriver(sample_for=lambda s: None, rng=_Rng())
-    drv._maybe_start_outage(ship, 1.0e9, 1.0)
+    drv.apply_chunk(ship, 1.0, 1.0)     # the roll draws 0.0: out
     assert _sm.get(sensors, "_radiation_out") is True
     _assert_mirrored(sensors, "_radiation_out")
     drv.reset()

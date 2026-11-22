@@ -99,7 +99,9 @@ def _isolate(monkeypatch):
     monkeypatch.setattr(events, "dispatch_passes", recording)
     before = game.Game_GetDifficulty()
     del _LOG[:]
+    timing = _h.radiation_chunk_outage_timing()
     yield
+    _h.radiation_chunk_set_outage_timing(*timing)
     game.Game_SetDifficulty(before)
     del _LOG[:]
     _LABEL.clear()
@@ -409,10 +411,13 @@ def _fast_outages(monkeypatch, on):
     """Outages that start and end within a run (both modules alike)."""
     if not on:
         return
-    for mod in (radiation, oracle):
-        monkeypatch.setattr(mod, "OUTAGE_MEAN_INTERVAL_S", 0.08)
-        monkeypatch.setattr(mod, "OUTAGE_MIN_S", 0.05)
-        monkeypatch.setattr(mod, "OUTAGE_MAX_S", 0.6)
+    # The oracle's module constants; the C chunk's own timing (C runtime
+    # phase 2 Task 19: radiation_chunk.cc owns the constants).
+    monkeypatch.setattr(oracle, "OUTAGE_MEAN_INTERVAL_S", 0.08)
+    monkeypatch.setattr(oracle, "OUTAGE_MIN_S", 0.05)
+    monkeypatch.setattr(oracle, "OUTAGE_MAX_S", 0.6)
+    # (_isolate puts the C timing back.)
+    _h.radiation_chunk_set_outage_timing(0.08, 0.05, 0.6)
 
 
 def _runs(seed, monkeypatch):
