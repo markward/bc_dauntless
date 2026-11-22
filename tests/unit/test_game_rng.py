@@ -272,9 +272,9 @@ def test_debris_spin_draws_the_c_stream():
     def draw():
         c = debris_chunk.spawn(_h.create_instance(0), _Parent(), 5,
                                (0.5, 0.0, 0.0), 0.3, 100.0, 50)
-        w = c._current_angular_velocity
+        w = _h.chunk_row(c)[3]
         _h.chunks_clear(True)
-        return (w.x, w.y, w.z)
+        return tuple(w)
     try:
         _moves_c_not_module(draw)
     finally:

@@ -25,7 +25,7 @@ ENGINE with the task that removes it).
 WHEN (our design; Stage 4a Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
 engine/appc/{events,objects,ships,subsystems,ai,timers,time_slice,
-particles,sets,projectiles,debris_chunk,properties}.py, App.py), so a method exists
+particles,sets,projectiles,properties}.py, App.py), so a method exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
 long before App.py finishes; a method installed later would leave them an

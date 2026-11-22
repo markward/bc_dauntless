@@ -183,7 +183,7 @@ def test_debris_chunk_radius_is_not_multiplied_by_its_render_scale():
     c = debris_chunk.DebrisChunk(0, parent, 1, 1.0, 0.3, 57.0, None,
                                  TGPoint3(), TGMatrix3(), TGPoint3(), None,
                                  0x7C0FFFFF)
-    assert (c.radius, c.scale) == (0.3, 57.0)
+    assert (c.GetRadius(), c.GetScale()) == (0.3, 57.0)
     assert collisions.world_radius(c) == pytest.approx(0.3)
 
 
@@ -199,12 +199,12 @@ def test_hull_chunk_parent_mask_holds_until_clear_of_the_scaled_parent():
                  parent_mass=120.0, parent_occupied_cells=1000)
     p = parent.GetWorldLocation()
     unscaled = (c.GetRadius() + parent.GetBaseRadius()) * collisions.COLLISION_RADIUS_SCALE
-    c._loc = TGPoint3(p.x + unscaled + 0.01, p.y, p.z)   # clear only of the raw sphere
+    c.SetTranslateXYZ(p.x + unscaled + 0.01, p.y, p.z)   # clear only of the raw sphere
     _tick(0.0)
     assert parent.GetObjID() in collision_state.disabled_ids(c)
     clear = c.GetRadius() * collisions.COLLISION_RADIUS_SCALE \
         + collisions.contact_radius(parent)
-    c._loc = TGPoint3(p.x + clear + 0.01, p.y, p.z)
+    c.SetTranslateXYZ(p.x + clear + 0.01, p.y, p.z)
     _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 

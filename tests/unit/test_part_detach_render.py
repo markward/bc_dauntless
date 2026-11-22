@@ -21,6 +21,7 @@ actually reach (there is no getter for a live instance's current pass /
 comm_set_id / rim_eligible / rim_strength / visible -- see the fix report).
 """
 import pytest
+import _dauntless_host as _h
 
 from engine.appc import part_detach_render
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -152,12 +153,25 @@ def test_a_chunk_spawned_hidden_is_marked_frame_hidden(fr, monkeypatch):
     must carry debris_chunk's _frame_hidden flag, or debris_chunk.tick -- which
     only calls set_visible(True) when that flag is set -- never re-shows it
     once its frame is viewed (final review M2)."""
-    import types
     from engine.appc import debris_chunk
 
-    chunk = types.SimpleNamespace(_frame_hidden=False)
-    monkeypatch.setattr(debris_chunk, "spawn", lambda *a, **k: chunk)
+    made = []
+
+    def spawn(iid, origin_ship, cells, *_rest, **_k):
+        # A real native chunk (the fixture stubs spawn out).
+        made.append(debris_chunk.DebrisChunk(
+            iid, origin_ship, cells, 1.0, 0.5, 1.0, None, TGPoint3(),
+            TGMatrix3(), TGPoint3(), None, 0x7C0FFF00))
+        return made[-1]
+
+    monkeypatch.setattr(debris_chunk, "spawn", spawn)
     monkeypatch.setattr(part_detach_render, "_copy_render_state",
                         lambda ship, iid: False)
-    part_detach_render._spawn_chunk(_Ship(fr.set), ship_iid=1, part_name="left wing01")
-    assert chunk._frame_hidden is True
+    try:
+        part_detach_render._spawn_chunk(_Ship(fr.set), ship_iid=1,
+                                        part_name="left wing01")
+        assert len(made) == 1
+        # The flag is the native record's (C runtime phase 2 Task 12).
+        assert _h.chunk_row(made[0])[4] is True
+    finally:
+        _h.chunks_clear()

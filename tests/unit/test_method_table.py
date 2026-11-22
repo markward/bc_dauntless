@@ -44,7 +44,7 @@ _METHODS = os.path.join(_ROOT, "native", "src", "host", "methods")
 
 #: The families, in registry order (spec §5.3's tracks).
 FAMILIES = ("object", "property", "subsystem", "weapon", "projectile", "ship",
-            "ai", "set", "event", "timer", "time_slice", "particle", "debris",
+            "ai", "set", "event", "timer", "time_slice", "particle",
             "articulation")
 
 #: Every entry of c_getters' Python tables at BASE f73d329f9 (_table(),
@@ -351,14 +351,19 @@ RENAMED = {
 _FLAGS = {"METH_NOARGS": 0x0004, "METH_O": 0x0008, "METH_FASTCALL": 0x0080,
           "METH_FASTCALL | METH_KEYWORDS": 0x0080 | 0x0002}
 
+#: The BASE entries that left the registry: C runtime phase 2 Task 12 (T6-4)
+#: made the DebrisChunk a native object, no BC class, so it has no BC surface
+#: and no table: its ten methods are the native type's own
+#: (_dauntless_host.DebrisChunkBase, debris_chunks.h). They were ENGINE "T12".
+RETIRED = {("DebrisChunk", n) for n in (
+    "GetWorldLocation", "GetTranslate", "SetTranslateXYZ", "GetWorldRotation",
+    "GetVelocity", "GetRadius", "GetMass", "GetScale", "GetObjID",
+    "GetContainingSet")}
+
 #: The ENGINE entries today: names not on BC's surface, each with the task
 #: that removes it (the END state has none). A new one is added here and in
 #: its `.def` deliberately.
 ENGINE = {
-    **{("DebrisChunk", n): "T12" for n in (
-        "GetWorldLocation", "GetTranslate", "SetTranslateXYZ",
-        "GetWorldRotation", "GetVelocity", "GetRadius", "GetMass", "GetScale",
-        "GetObjID", "GetContainingSet")},
     **{("TGEventHandlerObject", n): "T20" for n in (
         "AddOldestPythonFuncHandlerForInstance", "GetInstanceHandlers",
         "GetAllInstanceHandlers", "GetDispatchDepth")},
@@ -656,6 +661,15 @@ def test_the_136_base_entries_resolve_identically():
     lines = _def_lines()
     for module, qualname, meth, kind, reads, fn, flags, doc_hash in BASE:
         cls = _cls(module, qualname)
+        if (qualname, meth) in RETIRED:
+            # The native type's own method, the same docstring; no entry.
+            d = vars(_h.DebrisChunkBase)[meth]
+            assert type(d).__name__ == "method_descriptor", (qualname, meth)
+            assert meth not in vars(cls), (qualname, meth)
+            assert (qualname, meth) not in lines, (qualname, meth)
+            assert hashlib.sha1((d.__doc__ or "").encode()).hexdigest()[:12] == \
+                doc_hash, (qualname, meth)
+            continue
         want = "fixed:" + reads if kind == "fixed" else reads
         if (qualname, meth) in RENAMED:
             assert reads == RENAMED[(qualname, meth)]
@@ -689,11 +703,13 @@ def test_the_136_base_entries_resolve_identically():
         by_family[info["family"]] = by_family.get(info["family"], 0) + 1
     base_families = {}
     for module, qualname, meth, *_rest in BASE:
+        if (qualname, meth) in RETIRED:
+            continue
         fam = _h.method_table_info(_id(qualname, meth))["family"]
         base_families[fam] = base_families.get(fam, 0) + 1
     assert {f: n - base_families.get(f, 0) for f, n in by_family.items()
             if n != base_families.get(f, 0)} == ADDED
-    assert len(_entries()) == 136 + sum(ADDED.values())
+    assert len(_entries()) == 136 - len(RETIRED) + sum(ADDED.values())
     assert len(c_getters.INSTALLED) == len(_entries())
 
 

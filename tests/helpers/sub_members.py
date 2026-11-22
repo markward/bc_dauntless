@@ -37,6 +37,11 @@ def names() -> frozenset:
     return _NAMES
 
 
+#: A debris chunk's record fields put() writes (chunk_set's names).
+_CHUNK_FIELDS = {"_containing_set": "set", "_loc": "loc", "_vel": "vel",
+                 "_current_angular_velocity": "ang"}
+
+
 def _native(obj, name) -> bool:
     from engine.appc.subsystems import ShipSubsystem
     return isinstance(obj, ShipSubsystem) and name in names()
@@ -60,7 +65,11 @@ def put(obj, **members) -> None:
     ``_children=[a, b]``, ...), no side effect."""
     native = {}
     for k, v in members.items():
-        if _torpedo(obj, k):
+        if k in _CHUNK_FIELDS and isinstance(obj, _h.DebrisChunkBase):
+            # A debris chunk's record (Task 12, debris_chunks.h chunk_set).
+            v = v if k == "_containing_set" or v is None else (v.x, v.y, v.z)
+            _h.chunk_set(obj, _CHUNK_FIELDS[k], v)
+        elif _torpedo(obj, k):
             _h.torpedo_set_members(obj, **{k: v})
         elif _ammo(obj, k):
             _h.ammo_set_members(obj, **{k: v})

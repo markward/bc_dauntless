@@ -52,7 +52,7 @@ def test_chunk_keys():
     share_one_set(p)
     c = dc.spawn(5, p, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
-    assert "_ckey" in c.__dict__
+    assert _h.chunk_key(c) is not None
     assert cs.disabled_ids(c) == frozenset((p.GetObjID(),))
     k = cs.key_of(c)
     dc.clear(False)       # a release (Stage 11+12 Task C2: the chunk table)
@@ -107,5 +107,5 @@ def test_release_chunk_drops_key():
     c = dc.spawn(5, p, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     dc.clear(False)       # a release (Stage 11+12 Task C2: the chunk table)
-    assert "_ckey" not in c.__dict__
+    assert _h.chunk_key(c) is None
     assert cs.key_of(c) is None

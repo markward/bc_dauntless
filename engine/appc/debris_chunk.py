@@ -11,17 +11,22 @@ and GetHull() returns None so combat.apply_hit on a chunk is a no-op: it
 never takes damage and never dies.
 
 NATIVE (native App layer Stage 11+12 Task C2; spec docs/superpowers/specs/
-2026-11-20-native-app-stage11-12-design.md §6.2 C2, ruling 19). A chunk is a
-RECORD in the collision store (native/src/host/debris_chunks.h): the pose the
-native collision step reads IS the chunk. ``DebrisChunk`` is a thin class
-whose getters are C method descriptors over that record
-(native/src/host/methods/debris.def); ``_h.chunks_tick(dt)`` is the per-frame tick (cap
-eviction with the render instance's destroy, the integration, the parent
-mask's release, the transform push in the viewed set's coordinates with the
-hide outside the viewed frame), called by host_loop right after it pushes
-the viewed set. ``spawn`` stays Python: its parent reads and its tumble draw
-(gameplay: the C game stream, game_rng.h) are made here, then the record is
-registered.
+2026-11-20-native-app-stage11-12-design.md §6.2 C2, ruling 19; C runtime
+phase 2 Task 12). A chunk is a native object: its RECORD is a row of the
+collision store (native/src/host/debris_chunks.h) -- the pose the native
+collision step reads IS the chunk -- and ``DebrisChunk`` is the shadow of
+``_dauntless_host.DebrisChunkBase``, whose struct holds the record's key
+while live and its released copy after, and whose methods are the native
+type's own (a chunk is no BC class: no method-table entries). Its
+``__dict__`` holds only the Python-object slots (``iid``, ``_origin_ref``,
+``_cset``). The record's other fields are read and written through
+``_h.chunk_row`` / ``_h.chunk_set``. ``_h.chunks_tick(dt)`` is the per-frame
+tick (cap eviction with the render instance's destroy, the integration, the
+parent mask's release, the transform push in the viewed set's coordinates
+with the hide outside the viewed frame), called by host_loop right after it
+pushes the viewed set. ``spawn`` stays Python: its parent reads and its
+tumble draw (gameplay: the C game stream, game_rng.h) are made here, then
+the record is registered.
 
 Chunks are persistent (no timer despawn -- that was the complaint against the
 old death sequence), bounded instead by kMaxLiveChunks with oldest-first
@@ -31,7 +36,6 @@ import math
 
 import _dauntless_host as _h
 
-from engine.appc import c_getters as _c_getters
 from engine.appc import collision_state
 from engine.appc.math import TGPoint3, TGMatrix3
 
@@ -53,7 +57,7 @@ def _xyz(p):
     return (p.x, p.y, p.z)
 
 
-class DebrisChunk:
+class DebrisChunk(_h.DebrisChunkBase):
     """The record's GetWorldLocation is the PIECE's centre (the component
     centroid in world space), not the parent's origin. The renderer instance
     shares the parent's model, whose origin is the ship's origin, so the
@@ -78,95 +82,14 @@ class DebrisChunk:
                  scale, centroid_body, loc, rot, vel, angular, obj_id):
         from engine.host_loop import BC_MODEL_SCALE
         self.iid = iid
-        self.component_cells = int(component_cells)
         scale = float(scale)
         _h.chunk_spawn(
-            self, iid, origin_ship, self.component_cells, float(mass),
+            self, iid, origin_ship, int(component_cells), float(mass),
             float(radius), scale,
             None if centroid_body is None else _xyz(centroid_body),
             _xyz(loc), rot.as_tuple(), _xyz(vel),
             None if angular is None else _xyz(angular), obj_id, None,
             BC_MODEL_SCALE * scale)
-
-    @property
-    def origin_ship(self):
-        return self.__dict__["_origin_ref"]()
-
-    # The record's numbers under the names the body had (read by tests,
-    # collisions._resolve_body's getattr of the tumble, the R2 recorder).
-    @property
-    def mass(self):
-        return self.GetMass()
-
-    @property
-    def radius(self):
-        return self.GetRadius()
-
-    @property
-    def scale(self):
-        return self.GetScale()
-
-    @property
-    def _loc(self):
-        return self.GetWorldLocation()
-
-    @_loc.setter
-    def _loc(self, p):
-        _h.chunk_set(self, "loc", _xyz(p))
-
-    @property
-    def _rot(self):
-        return self.GetWorldRotation()
-
-    @property
-    def _vel(self):
-        return self.GetVelocity()
-
-    @_vel.setter
-    def _vel(self, v):
-        _h.chunk_set(self, "vel", _xyz(v))
-
-    @property
-    def _current_angular_velocity(self):
-        """Body frame, the slot name ship_motion uses, so
-        collisions._resolve_body picks it up for the contact-point
-        velocity. None when the chunk has no tumble."""
-        ang = _h.chunk_row(self)[3]
-        return None if ang is None else TGPoint3(*ang)
-
-    @_current_angular_velocity.setter
-    def _current_angular_velocity(self, w):
-        _h.chunk_set(self, "ang", None if w is None else _xyz(w))
-
-    @property
-    def _containing_set(self):
-        """The set the piece's coordinates are expressed in: its parent's,
-        at the moment of severance. Collision pairing is gated on FRAME
-        (engine.systems.frames), so a chunk with no set strikes nothing.
-        Stamped by spawn(); None for a parent in no set."""
-        return self.GetContainingSet()
-
-    @_containing_set.setter
-    def _containing_set(self, pSet):
-        _h.chunk_set(self, "set", pSet)
-
-    @property
-    def _frame_hidden(self):
-        """True while the tick has hidden the instance because the chunk's
-        set is outside the viewed frame; visibility is pushed only on a
-        change."""
-        return _h.chunk_row(self)[4]
-
-    @_frame_hidden.setter
-    def _frame_hidden(self, hidden):
-        _h.chunk_set(self, "frame_hidden", bool(hidden))
-
-    # -- the rest of the surface collisions._resolve_body reads -------------
-    def IsImmobile(self): return False
-    def GetHull(self): return None   # no hull: apply_hit is a no-op on us
-
-
-_c_getters.install(DebrisChunk)
 
 
 def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
@@ -218,7 +141,7 @@ def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
             chunk, frozenset((origin_ship.GetObjID(),)))
     from engine.core.ids import implements
     if implements(origin_ship, "GetContainingSet"):
-        chunk._containing_set = origin_ship.GetContainingSet()
+        _h.chunk_set(chunk, "set", origin_ship.GetContainingSet())
     return chunk
 
 

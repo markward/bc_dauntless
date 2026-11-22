@@ -153,14 +153,16 @@ int guard_generic_write(dauntless::combat::Field f, const char* binding);
 int is_stock_method(PyObject* o, PyObject* name);
 
 // `o`'s containing set as GetContainingSet answers it, a NEW reference
-// (None when it is in none), or nullptr with an error. For an object that
-// is no ObjectClass (a debris chunk), its `_containing_set` attribute.
+// (None when it is in none), or nullptr with an error. For a debris chunk,
+// its record's (debris_chunks.h); any other object that is no ObjectClass,
+// its `_containing_set` attribute.
 PyObject* containing_set_of(PyObject* o);
 
 // THE SET DOORS' write of `o`'s containing set (object_set_containing_set):
 // an ObjectClass's record (the set's handle and `_containing_set_keep`),
 // then, for a torpedo, its table row and scan group
-// (torpedoes::containing_set_written); any other object's
+// (torpedoes::containing_set_written); a debris chunk's record
+// (debris_chunks::set_containing_set); any other object's
 // `_containing_set` attribute. 0, or -1 with the error.
 int set_containing_set(PyObject* o, PyObject* s);
 

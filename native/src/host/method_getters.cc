@@ -9,7 +9,6 @@
 #include "condition_edges.h"  // TGCondition.IsActive (Stage 9+10 Task B1)
 #include "particle_records.h"  // the particle controllers (Stage 9+10 Task D3)
 #include "subsystem_match.h"   // the rating's match callbacks (Stage 11+12 Task E3)
-#include "debris_chunks.h"     // the debris chunks (Stage 11+12 Task C2)
 #include "method_table.h"     // the generated method tables (C runtime phase 2 Task 6)
 
 #include <array>

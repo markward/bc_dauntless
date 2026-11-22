@@ -8,6 +8,7 @@ ET_OBJECT_COLLISION emission (test_collision_event.py): impact path only, so a
 resting grind posts nothing.
 """
 import App
+import _dauntless_host as _h
 
 from engine.appc.math import TGPoint3
 from tests.helpers.one_set import share_one_set
@@ -107,8 +108,8 @@ def test_a_debris_chunk_striking_a_planet_posts_one_planet_collision():
     received = _capture()
     planet = _planet()
     c = _spawn(dc, centroid=(0.0, 0.0, 0.0))
-    c._loc = TGPoint3(80.0, 0.0, 0.0)
-    c._vel = TGPoint3(-2.0, 0.0, 0.0)
+    c.SetTranslateXYZ(80.0, 0.0, 0.0)
+    _h.chunk_set(c, "vel", (-2.0, 0.0, 0.0))
     hit = collisions._respond_pair(collisions._resolve_body(planet),
                                    collisions._resolve_body(c))
     assert hit is not None

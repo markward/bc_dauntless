@@ -19,15 +19,16 @@ def _store_containing_set(obj, pset) -> None:
     8: the Set row's handle, -2 for a set with no row, and the kept
     referent; a torpedo's table row and scan group follow it in the same C
     write, C runtime phase 2 Task 11c). A class with a `_containing_set` of
-    its own (DebrisChunk's property: its table follows it, until Task 12)
-    is assigned it too; any other object only if it has the attribute (a
-    test double)."""
+    its own is assigned it too; a debris chunk's is its native record's
+    (the same C write, C runtime phase 2 Task 12); any other object only if
+    it has the attribute (a test double)."""
     from engine.appc.objects import ObjectClass
     is_object = isinstance(obj, ObjectClass)
-    if is_object:
+    if is_object or isinstance(obj, _h.DebrisChunkBase):
         _h.object_set_containing_set(obj, pset)
-    if hasattr(type(obj), "_containing_set") or (
-            not is_object and hasattr(obj, "_containing_set")):
+    elif hasattr(obj, "_containing_set"):
+        obj._containing_set = pset
+    if is_object and hasattr(type(obj), "_containing_set"):
         obj._containing_set = pset
 
 

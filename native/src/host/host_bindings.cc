@@ -24787,7 +24787,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // THE COLLISION STEP'S ROSTER (Stage 11+12 Task C1, spec 2026-11-20
         // §6.2 C1): the members above, then the debris chunks in their live
         // order (debris_chunks.h live_entries: the deleted Python tail,
-        // `for o in chunks_live(): ... o.__dict__["_ckey"]`), held as (kind,
+        // `for o in chunks_live(): ... chunk_key(o)`), held as (kind,
         // key) for the next combat_coll_begin, which reads no roster from
         // Python. Returns (objects, refused): the driver holds `objects` for
         // the whole step (a stop's record names its roster indices) and

@@ -12,6 +12,8 @@ Spec: docs/superpowers/specs/2026-06-11-collision-response-design.md
 import math
 from dataclasses import dataclass, replace
 
+import _dauntless_host as _h
+
 from engine.appc import collision_state
 from engine.appc.math import TGPoint3
 from engine.systems.frames import shifted as _shifted
@@ -263,10 +265,14 @@ def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
         # delta (R . D), per CLAUDE.md's rotation convention -- so it has to be
         # rotated into world space before it can be crossed with a world-space
         # contact arm. A ship's is owned by its mirror row (Stage 3c: the read
-        # is the descriptor's); a DebrisChunk's is its own attribute. getattr
-        # with a default is safe: a missing `_` name raises AttributeError,
-        # it never hands back a _Stub.
-        cav = getattr(obj, "_current_angular_velocity", None)
+        # is the descriptor's); a DebrisChunk's is its native record's
+        # (C runtime phase 2 Task 12). getattr with a default is safe: a
+        # missing `_` name raises AttributeError, it never hands back a _Stub.
+        if isinstance(obj, DebrisChunk):
+            ang = _h.chunk_row(obj)[3]
+            cav = None if ang is None else TGPoint3(*ang)
+        else:
+            cav = getattr(obj, "_current_angular_velocity", None)
         if cav is not None and (cav.x or cav.y or cav.z):
             w = TGPoint3(cav.x, cav.y, cav.z)
             w.MultMatrixLeft(obj.GetWorldRotation())

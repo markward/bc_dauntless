@@ -310,7 +310,8 @@ for _n in ("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
     REGISTRY[_n] = _torp(_n, REGISTRY[_n])
 
 # ── Task 12: debris, damage and death, rocks ─────────────────────────────────
-# (no entry: nothing the harness or an oracle reads)
+# A debris chunk's tumble is its native record's (debris_chunks.h,
+# `chunk_row`): wrapped onto the ship motion entry below.
 
 # ── Tasks 13-14: ships ───────────────────────────────────────────────────────
 _register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
@@ -328,6 +329,24 @@ _register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
 # The motion law's velocity vector (Task 14; the phase 2 motion contracts,
 # tests/helpers/p2_motion_scenes.py).
 _register(("_motion_vel",))
+
+
+def _chunk_tumble(then):
+    """A DebrisChunk's tumble from its native record (Task 12: a TGPoint3,
+    None without one), else `then(obj)`."""
+    def entry(obj):
+        import _dauntless_host as h
+        if isinstance(obj, h.DebrisChunkBase):
+            from engine.appc.math import TGPoint3
+            ang = h.chunk_row(obj)[3]
+            return None if ang is None else TGPoint3(*ang)
+        return then(obj)
+    entry.__name__ = "chunk_current_angular_velocity"
+    return entry
+
+
+REGISTRY["_current_angular_velocity"] = _chunk_tumble(
+    REGISTRY["_current_angular_velocity"])
 
 # ── Tasks 15-16: travel and articulation ─────────────────────────────────────
 # A ship's in-system warp (Task 15): the flight is native (travel_native.h),

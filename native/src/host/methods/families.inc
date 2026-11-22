@@ -63,11 +63,6 @@ FAMILY("particle")
 #include "particle.def"
 #undef kFam
 
-FAMILY("debris")
-#define kFam "debris"
-#include "debris.def"
-#undef kFam
-
 FAMILY("articulation")
 #define kFam "articulation"
 #include "articulation.def"

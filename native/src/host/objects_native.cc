@@ -10,6 +10,7 @@
 // they round as Python's.
 #include "objects_native.h"
 #include "torpedoes_native.h"
+#include "debris_chunks.h"
 #include "ships_native.h"
 
 #include "instance_dict.h"
@@ -929,7 +930,10 @@ int is_stock_method(PyObject* o, PyObject* name) {
 PyObject* containing_set_of(PyObject* o) {
     const int obj = is_object(o);
     if (obj < 0) return nullptr;
-    if (obj == 0) return PyObject_GetAttrString(o, "_containing_set");
+    if (obj == 0) {
+        if (debris_chunks::is_chunk(o)) return debris_chunks::get_containing_set(o, nullptr);
+        return PyObject_GetAttrString(o, "_containing_set");
+    }
     return get_containing_set(o, nullptr);
 }
 
@@ -2415,7 +2419,10 @@ PyObject* py_set_containing_set(PyObject*, PyObject* const* args, Py_ssize_t nar
 int set_containing_set(PyObject* o, PyObject* s) {
     const int obj = is_object(o);
     if (obj < 0) return -1;
-    if (obj == 0) return PyObject_SetAttrString(o, "_containing_set", s);
+    if (obj == 0) {
+        if (debris_chunks::is_chunk(o)) return debris_chunks::set_containing_set(o, s);
+        return PyObject_SetAttrString(o, "_containing_set", s);
+    }
     Write w;
     if (!wrec(o, &w, "ObjectClass._containing_set")) return -1;
     const bool torp = torpedoes::is_torpedo(o);

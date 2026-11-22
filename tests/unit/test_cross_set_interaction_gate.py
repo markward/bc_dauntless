@@ -235,7 +235,7 @@ def _chunk_scene(other_in_same_set):
     a_set.AddObjectToSet(parent, "Parent")
     chunk = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
                      parent_mass=120.0, parent_occupied_cells=1000)
-    chunk._loc = TGPoint3(50.0, 0.0, 0.0)
+    chunk.SetTranslateXYZ(50.0, 0.0, 0.0)
     rammer = _ship(51.0, 0.0, 0.0)
     rammer.SetVelocity(TGPoint3(-5.0, 0.0, 0.0))
     b_set.AddObjectToSet(rammer, "Rammer")

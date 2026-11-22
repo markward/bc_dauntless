@@ -92,7 +92,7 @@ def test_spawn_places_the_chunk_on_the_parent_and_pushes_it_away():
     # parent velocity (1,0,0) + separation along centre->centroid (+x)
     assert v.x == pytest.approx(1.0 + dc.kChunkSeparationSpeed)
     assert v.y == 0.0 and v.z == 0.0
-    w = c._current_angular_velocity
+    w = TGPoint3(*_h.chunk_row(c)[3])
     assert math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z) == pytest.approx(dc.kChunkTumbleRate)
     assert c.IsImmobile() is False
     assert c.GetHull() is None
@@ -115,12 +115,12 @@ def test_the_chunk_record_is_the_pose_row_the_native_collision_step_reads():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)
     _tick(0.5)
-    row = _h.combat_test_coll_chunk(c.__dict__["_ckey"])
+    row = _h.combat_test_coll_chunk(_h.chunk_key(c))
     assert row is not None
     loc, rot, vel = row[0], row[1], row[2]
-    assert loc == (c._loc.x, c._loc.y, c._loc.z)
-    assert rot == tuple(c._rot.as_tuple())
-    assert vel == (c._vel.x, c._vel.y, c._vel.z)
+    assert loc == (c.GetWorldLocation().x, c.GetWorldLocation().y, c.GetWorldLocation().z)
+    assert rot == tuple(c.GetWorldRotation().as_tuple())
+    assert vel == (c.GetVelocity().x, c.GetVelocity().y, c.GetVelocity().z)
 
 
 def test_a_move_of_a_released_chunk_makes_no_orphan_row():
@@ -129,21 +129,21 @@ def test_a_move_of_a_released_chunk_makes_no_orphan_row():
     never gets an orphan row back in the store."""
     from engine.appc import debris_chunk as dc
     gone = _spawn(dc)
-    gone_key = gone.__dict__["_ckey"]
+    gone_key = _h.chunk_key(gone)
     live = [_spawn(dc) for _ in range(dc.kMaxLiveChunks)]
     _tick(0.0)                                 # the cap evicts `gone`
-    assert "_ckey" not in gone.__dict__        # released: the key goes too
+    assert _h.chunk_key(gone) is None        # released: the key goes too
     gone.SetTranslateXYZ(1.0, 2.0, 3.0)
     p = gone.GetWorldLocation()
     assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
-    assert _h.combat_test_coll_chunk(live[0].__dict__["_ckey"]) is not None
+    assert _h.combat_test_coll_chunk(_h.chunk_key(live[0])) is not None
     assert _h.combat_test_coll_chunk(gone_key) is None
 
 
 def test_tick_rotates_by_angular_velocity():
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)
-    c._current_angular_velocity = TGPoint3(0.0, 0.0, math.pi / 2)   # yaw 90deg/s
+    _h.chunk_set(c, "ang", (0.0, 0.0, math.pi / 2))   # yaw 90deg/s
     before = c.GetWorldRotation().GetCol(1)
     _tick(1.0)
     after = c.GetWorldRotation().GetCol(1)
@@ -190,8 +190,8 @@ def test_chunks_are_collidable_and_take_impulses():
     from engine.appc import debris_chunk as dc
     from engine.appc.collisions import _resolve_body, _respond_pair
     c = _spawn(dc, centroid=(0.0, 0.0, 0.0))
-    c._loc = TGPoint3(0.0, 0.0, 0.0)
-    c._vel = TGPoint3(+2.0, 0.0, 0.0)
+    c.SetTranslateXYZ(0.0, 0.0, 0.0)
+    _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
     ship = ShipClass()
     ship.SetTranslateXYZ(0.7, 0.0, 0.0)
     ship.SetRadius(0.5)
@@ -259,8 +259,8 @@ def test_pure_yaw_tumbles_in_place_and_swings_the_mesh_origin():
     from engine.appc import debris_chunk as dc
     r = _FakeRenderer()
     c = _spawn(dc)
-    c._vel = TGPoint3(0.0, 0.0, 0.0)
-    c._current_angular_velocity = TGPoint3(0.0, 0.0, math.pi / 2)
+    _h.chunk_set(c, "vel", (0.0, 0.0, 0.0))
+    _h.chunk_set(c, "ang", (0.0, 0.0, math.pi / 2))
     _tick(0.0, r)
     m0 = list(r.transforms[c.iid])
     loc0 = c.GetWorldLocation()
@@ -312,7 +312,7 @@ def test_mask_clears_once_the_chunk_is_clear_of_the_parent():
     _tick(1.0 / 60.0)
     assert parent.GetObjID() in collision_state.disabled_ids(c)   # still inside
     clear_dist = (c.GetRadius() + parent.GetRadius()) * collisions.COLLISION_RADIUS_SCALE
-    c._loc = TGPoint3(clear_dist + 0.01, 0.0, 0.0)
+    c.SetTranslateXYZ(clear_dist + 0.01, 0.0, 0.0)
     _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
@@ -327,11 +327,11 @@ def test_mask_clears_when_the_parent_is_gone():
     parent = _Parent()
     c = dc.spawn(_h.create_instance(0), parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
-    assert c.origin_ship is parent            # weakref, dereferenced
+    assert c.__dict__["_origin_ref"]() is parent            # weakref, dereferenced
     assert parent.GetObjID() in collision_state.disabled_ids(c)
     del parent
     gc.collect()
-    assert c.origin_ship is None
+    assert c.__dict__["_origin_ref"]() is None
     _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
@@ -339,8 +339,8 @@ def test_mask_clears_when_the_parent_is_gone():
 def _impacting_ship_and_chunk(dc):
     from engine.appc.ships import ShipClass
     c = _spawn(dc, centroid=(0.0, 0.0, 0.0))
-    c._loc = TGPoint3(0.0, 0.0, 0.0)
-    c._vel = TGPoint3(+2.0, 0.0, 0.0)
+    c.SetTranslateXYZ(0.0, 0.0, 0.0)
+    _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
     ship = ShipClass()
     ship.SetTranslateXYZ(0.7, 0.0, 0.0)
     ship.SetRadius(0.5)
@@ -460,8 +460,8 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
                      0.5, parent_mass=120.0, parent_occupied_cells=1000)
         assert c.GetContainingSet() is pSet
         assert handle_of(c) is None       # row-less by design
-        c._loc = TGPoint3(0.0, 0.0, 0.0)
-        c._vel = TGPoint3(+2.0, 0.0, 0.0)
+        c.SetTranslateXYZ(0.0, 0.0, 0.0)
+        _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
         refused0 = nc.damage_refusals()["no_row"]
         keyless0 = collision_state.refusals()["keyless"]
         eq.reset()
@@ -541,7 +541,7 @@ def test_a_chunk_in_a_set_outside_the_manager_is_placed_as_frames_py_places_it(h
         m = seen.transforms[c.iid]
         assert (m[3], m[7], m[11]) == want
         assert c.iid not in seen.visible
-        assert c._frame_hidden is False
+        assert _h.chunk_row(c)[4] is False
         assert _h.chunks_counts()["frames"] == 0
     finally:
         App.g_kSetManager.ClearRenderedSet()
@@ -565,3 +565,67 @@ def test_the_frames_chunk_tick_runs_without_a_window_host():
     assert "_native_host.chunks_tick(_player_dt)" in block
     assert "_native_host.frame_view_set(" in block
     assert not re.search(r"(?<![\w.])_h\.", block), block
+
+
+# ── C runtime phase 2 Task 12 slice 1: the chunk is a native object ─────────
+
+def test_the_chunk_is_a_native_object_that_owns_its_record():
+    """The DebrisChunk is a shadow of a native object (Task 12): its record
+    key and its released copy are members of the native struct, never
+    instance attributes, and the class carries no Python accessor layer
+    over the record (spec §3 anti-goal)."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    assert isinstance(c, _h.DebrisChunkBase)
+    for name in ("_ckey", "_crow", "component_cells"):
+        assert name not in c.__dict__, name
+    key = _h.chunk_key(c)
+    assert isinstance(key, int) and _h.combat_test_coll_chunk(key) is not None
+    for name in ("mass", "radius", "scale", "_loc", "_rot", "_vel",
+                 "_current_angular_velocity", "_containing_set",
+                 "_frame_hidden", "origin_ship"):
+        assert not hasattr(dc.DebrisChunk, name), name
+    _h.chunks_clear()
+    assert _h.chunk_key(c) is None             # released: no live key
+    assert "_crow" not in c.__dict__           # the copy is the struct's
+    assert c.GetRadius() == 0.5                # ... and still answers
+    assert _h.chunk_key(object()) is None
+
+
+def test_a_chunk_has_no_bc_method_table():
+    """A native DebrisChunk is not a BC class: it has no method-table
+    entries (T6-4); its methods are the native type's own."""
+    from engine.appc import debris_chunk as dc
+    assert _h.method_table("DebrisChunk") == ()
+    assert "debris" not in _h.method_table_families()
+    for name in ("GetWorldLocation", "GetTranslate", "SetTranslateXYZ",
+                 "GetWorldRotation", "GetVelocity", "GetRadius", "GetMass",
+                 "GetScale", "GetObjID", "GetContainingSet", "IsImmobile",
+                 "GetHull"):
+        assert name in vars(_h.DebrisChunkBase), name
+        assert name not in vars(dc.DebrisChunk), name
+
+
+def test_a_spinning_chunk_body_carries_its_record_tumble():
+    """collisions._resolve_body reads a chunk's tumble from its native
+    record (Task 12: no `_current_angular_velocity` attribute), rotated into
+    world space."""
+    from engine.appc import collisions, debris_chunk as dc
+    c = _spawn(dc)
+    _h.chunk_set(c, "ang", (0.0, 0.0, 1.5))
+    w = collisions._resolve_body(c).angular
+    assert (w.x, w.y, w.z) == (0.0, 0.0, 1.5)   # identity rotation
+
+
+def test_a_chunk_added_to_a_set_takes_it_through_its_record():
+    """The set doors write a chunk's containing set into its native record
+    (objects::set_containing_set's chunk branch), and removing it clears it."""
+    from engine.appc import debris_chunk as dc
+    from engine.appc.sets import SetClass_Create
+    c = _spawn(dc)
+    s = SetClass_Create()
+    s.AddObjectToSet(c, "chunk")
+    assert c.GetContainingSet() is s
+    assert _h.chunk_row(c)[9] == handle_of(s)
+    s.RemoveObjectFromSet("chunk")
+    assert c.GetContainingSet() is None

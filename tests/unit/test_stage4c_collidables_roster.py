@@ -137,8 +137,7 @@ def _expected(members):
     `members`, and its no-row refusal count (the driver's own rules)."""
     out, refused = [], 0
     for o in members:
-        d = o.__dict__
-        ck = d.get("_ckey")
+        ck = _h.chunk_key(o)
         if ck is not None:
             out.append((1, ck))
             continue

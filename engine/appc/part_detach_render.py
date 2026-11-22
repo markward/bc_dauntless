@@ -22,6 +22,8 @@ done here because the parting is usually seen in motion and at speed.
 
 from __future__ import annotations
 
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
 from engine import host_io
 from engine.appc import articulation
@@ -106,7 +108,7 @@ def _spawn_chunk(ship, ship_iid, part_name) -> None:
         # The chunk tick (native, _dauntless_host.chunks_tick) re-shows a
         # chunk only when this flag says it hid it; a chunk born hidden must
         # carry it too.
-        chunk._frame_hidden = True
+        _h.chunk_set(chunk, "frame_hidden", True)
 
 
 def _copy_render_state(ship, chunk_iid) -> None:

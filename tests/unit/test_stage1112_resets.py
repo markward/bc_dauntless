@@ -136,23 +136,23 @@ def test_chunks_cleared_by_reset():
         s.AddObjectToSet(parent, "Parent")
         old = _spawned_chunk(parent)
         iids.append(old.iid)
-        key = old.__dict__["_ckey"]
+        key = _h.chunk_key(old)
         where = old.GetWorldLocation()
         assert _h.chunks_live() == [old]
         host_loop.reset_mission_state(None)
         assert _h.chunks_live() == []
-        assert "_ckey" not in old.__dict__
+        assert _h.chunk_key(old) is None
         assert _h.combat_test_coll_chunk(key) is None
         new = _spawned_chunk(parent)
         iids.append(new.iid)
-        assert new.__dict__["_ckey"] != key
+        assert _h.chunk_key(new) != key
         new.SetTranslateXYZ(9.0, 9.0, 9.0)
         got = old.GetWorldLocation()
         assert (got.x, got.y, got.z) == (where.x, where.y, where.z)
         assert _h.chunks_live() == [new]
         _in_flight_resets()
         assert _h.chunks_live() == []
-        assert "_ckey" not in new.__dict__
+        assert _h.chunk_key(new) is None
     finally:
         App.g_kSetManager.DeleteSet("Chunks")
         for iid in iids:

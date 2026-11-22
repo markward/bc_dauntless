@@ -579,7 +579,7 @@ def test_scuff_radius_matches():
 def test_chunk_row_round_trips_and_is_forgotten():
     rng = random.Random(1234)
     c = _chunk(rng)
-    key = c.__dict__["_ckey"]
+    key = _h.chunk_key(c)
     assert _h.combat_test_coll_chunk(key) is not None
     _h.chunks_clear(False)        # a release: the chunk table's (C2)
     assert _h.combat_test_coll_chunk(key) is None
