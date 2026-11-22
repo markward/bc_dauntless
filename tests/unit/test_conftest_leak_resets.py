@@ -150,14 +150,21 @@ def test_h3_the_particle_registry_did_not_leak():
     assert particles.active_count() == 0
 
 
-def test_i_cached_structure_part_labels_leak():
+def test_i_cached_structure_part_labels_leak(monkeypatch):
+    # The labels are C-held (Task 12 slice 3d): one is cached through the
+    # real lookup, read back through the TEST-ONLY state readback.
+    import _dauntless_host as _h
+    from engine import host_io
     from engine.appc import hull_breakup
-    hull_breakup._part_labels[77] = (1, {(0.0, 0.0, 0.0, 1.0): 0})
+    monkeypatch.setattr(host_io, "structure_part_at", lambda iid, p: 0)
+    assert hull_breakup.on_severed_part(object(), 77, (0.0, 0.0, 0.0),
+                                        mask=1) is True
+    assert 77 in _h.breakup_state()["part_labels"]
 
 
 def test_j_the_structure_part_labels_did_not_leak():
-    from engine.appc import hull_breakup
-    assert hull_breakup._part_labels == {}
+    import _dauntless_host as _h
+    assert _h.breakup_state()["part_labels"] == {}
 
 
 def test_k_quickbattle_late_arrivals_leak():

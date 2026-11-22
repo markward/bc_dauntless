@@ -27,6 +27,7 @@ set(HOST_BINDINGS_SOURCES
     subsystems_native.cc
     subsystem_deliveries.cc
     death_native.cc
+    breakup_native.cc
     radiation_chunk.cc
     weapons_native.cc
     torpedoes_native.cc
@@ -138,6 +139,10 @@ set(HOST_BINDINGS_SOURCES
 #                        Task 12 slice 3): the cascade's plan and blast
 #                        rolls, the splash distances and weights, the
 #                        deleted Python's arithmetic
+#   breakup_native.cc    the breakup and the severance (C runtime phase 2
+#                        Task 12 slice 3d): the unit scalings, the bounds
+#                        test and the part totals, the deleted Python's
+#                        arithmetic
 #   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
 #                        dwell sums, the charge percentages, CanHit's
 #                        distance and aim, the deleted Python's arithmetic
@@ -252,6 +257,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     weapons_native.cc
     ships_native.cc
     death_native.cc
+    breakup_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

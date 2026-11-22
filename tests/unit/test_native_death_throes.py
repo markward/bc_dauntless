@@ -279,3 +279,40 @@ def test_the_presentation_scope_is_closed_after_a_blast(monkeypatch):
     monkeypatch.setattr(death_cascade, "_light", lambda *a: None)
     death_cascade._fire_blast(ship, False, _Script([9]))
     assert not presentation_rng.in_scope()
+
+
+def test_the_walk_calls_the_c_blast_destroyed_and_remove(monkeypatch):
+    """The death walk's blast, ET_OBJECT_DESTROYED broadcast and hulk
+    removal are the C functions (Task 12 slice 3d): a module attribute
+    replaced later is never called by the walk."""
+    called = []
+    for mod, name in ((death_cascade, "_fire_blast"),
+                      (ship_death, "_broadcast_destroyed"),
+                      (ship_death, "_remove")):
+        monkeypatch.setattr(mod, name,
+                            lambda *a, _n=name, **k: called.append(_n))
+    seen = []
+    monkeypatch.setattr(death_cascade, "_debris_explosion",
+                        lambda s, point, size, rand=None: seen.append(s))
+    monkeypatch.setattr(death_cascade, "_light", lambda s, size: None)
+    monkeypatch.setattr(death_cascade, "_death_sound", lambda s: None)
+    destroyed = []
+    add = App.g_kEventManager.AddEvent
+
+    def spy(evt):
+        if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
+            destroyed.append(evt.GetSource())
+        return add(evt)
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "throes_death")
+    ships = [_ship("Hulk%d" % i) for i in range(_h.DEATH_MAX_HULKS + 1)]
+    for s in ships:
+        pset.AddObjectToSet(s, s.GetName())
+        _h.death_begin(s, 0.1, [0.0], None)
+    ship_death.advance(0.25)
+    assert called == []
+    assert seen == ships
+    assert destroyed == ships
+    assert pset.GetObject("Hulk0") is None          # the oldest, evicted
+    assert pset.GetObject(ships[-1].GetName()) is ships[-1]

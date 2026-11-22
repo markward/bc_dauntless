@@ -7,6 +7,7 @@
 #endif
 
 #include "death_walk.h"
+#include "death_native.h"
 #include "method_table.h"
 #include "ships_native.h"
 
@@ -46,19 +47,16 @@ Table& table() {
     return *t;
 }
 
+// The Python callouts (fire_blast, broadcast_destroyed and remove are C
+// calls: death_native.h; C runtime phase 2 Task 12 slice 3d).
 enum Callout : int {
-    kFireBlast = 0,
-    kFireFinal,
+    kFireFinal = 0,
     kReleaseTree,
-    kBroadcastDestroyed,
-    kRemove,
     kLogSwallowed,
     kCallouts,
 };
 
-const char* const kCalloutNames[kCallouts] = {
-    "fire_blast", "fire_final", "release_tree", "broadcast_destroyed", "remove",
-    "log_swallowed"};
+const char* const kCalloutNames[kCallouts] = {"fire_final", "release_tree", "log_swallowed"};
 
 ws::Callout* callouts() {
     static ws::Callout* c = new ws::Callout[kCallouts];
@@ -180,7 +178,7 @@ int mark_dead(PyObject* ship_in) {
         return -1;
     }
     // 4. ET_OBJECT_DESTROYED.
-    return call(kBroadcastDestroyed, ship.ptr());
+    return dauntless::host::death::broadcast_destroyed_ship(ship.ptr());
 }  // `ai` released here, as the frame local was at the return
 
 // Whether `other` (handle `h`, -1 row-less) is locked on `dying` (handle
@@ -230,13 +228,13 @@ int clear_locks(PyObject* dying_in) {
 
 struct Hooks {
     int fire_blast(const Entry& e, bool sound_ok, const Obj& rand) {
-        return call(kFireBlast, e.ship.ptr(), sound_ok ? Py_True : Py_False,
-                    rand ? rand.ptr() : Py_None);
+        return dauntless::host::death::fire_blast(e.ship.ptr(), sound_ok,
+                                                  rand ? rand.ptr() : Py_None);
     }
     int fire_final(const Entry& e) { return call(kFireFinal, e.ship.ptr()); }
     int mark_dead(const Obj& ship) { return death_walk::mark_dead(ship.ptr()); }
     int clear_locks(const Obj& ship) { return death_walk::clear_locks(ship.ptr()); }
-    int remove(const Obj& ship) { return call(kRemove, ship.ptr()); }
+    int remove(const Obj& ship) { return dauntless::host::death::remove_ship(ship.ptr()); }
     int ship_equal(const Obj& a, const Obj& b) {
         return PyObject_RichCompareBool(a.ptr(), b.ptr(), Py_EQ);
     }
@@ -285,20 +283,18 @@ void install(py::module_& m) {
 
     m.def(
         "death_install",
-        [](py::tuple fire_blast, py::tuple fire_final, py::tuple release_tree,
-           py::tuple broadcast_destroyed, py::tuple remove, py::tuple log_swallowed) {
-            const py::tuple in[kCallouts] = {fire_blast,          fire_final, release_tree,
-                                             broadcast_destroyed, remove,     log_swallowed};
+        [](py::tuple fire_final, py::tuple release_tree, py::tuple log_swallowed) {
+            const py::tuple in[kCallouts] = {fire_final, release_tree, log_swallowed};
             ws::Callout next[kCallouts];
             for (int k = 0; k < kCallouts; ++k)
                 next[k] = ws::parse_callout(in[k], std::string("death_install: ") +
                                                        kCalloutNames[k] +
                                                        " must be a (holder, name) pair");
-            // All six in place before any old pair is released (`next`
+            // All three in place before any old pair is released (`next`
             // holds them to the end of the call).
             for (int k = 0; k < kCallouts; ++k) std::swap(callouts()[k], next[k]);
         },
-        "Install the death walk's callouts: six (holder, name) pairs, each "
+        "Install the death walk's callouts: three (holder, name) pairs, each "
         "looked up at every call (death_walk.h).");
     m.def(
         "death_begin",

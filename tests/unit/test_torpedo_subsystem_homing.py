@@ -113,11 +113,15 @@ def test_the_offset_is_scaled_by_the_targets_scale():
 
 
 def _count_mount_scans(monkeypatch):
+    # One attribution = one authored_mount_subsystem call (each scans every
+    # subsystem); its scan is C since Task 12 slice 3d, so the count is
+    # taken at the name the steering imports at each call.
     from engine.appc import part_severance
     calls = []
-    real = part_severance._mounted_subsystems
-    monkeypatch.setattr(part_severance, "_mounted_subsystems",
-                        lambda ship: calls.append(ship) or real(ship))
+    real = part_severance.authored_mount_subsystem
+    monkeypatch.setattr(part_severance, "authored_mount_subsystem",
+                        lambda ship, point, eps=1e-5:
+                        calls.append(ship) or real(ship, point, eps))
     return calls
 
 

@@ -36,6 +36,7 @@
 #include "articulation_native.h"
 #include "subsystem_deliveries.h"
 #include "death_native.h"
+#include "breakup_native.h"
 #include "weapons_native.h"
 #include "torpedoes_native.h"
 #include "ammo_native.h"
@@ -23289,6 +23290,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The death and damage bodies (death_native.h; C runtime phase 2 Task
     // 12 slice 3).
     if (dauntless::host::death::install(m.ptr()) < 0) throw py::error_already_set();
+    // The breakup and the severance (breakup_native.h; Task 12 slice 3d).
+    if (dauntless::host::breakup::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();
     // The ship family's non-motion surface (ships_native.h; C runtime phase 2
     // Task 13).

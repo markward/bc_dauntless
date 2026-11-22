@@ -100,4 +100,15 @@ PyObject* pose6_for(PyObject* self, PyObject* state);
 PyObject* pose_for(PyObject* self, PyObject* state);
 PyObject* authored_states(PyObject* self, PyObject*);
 
+// The attribution answers as the module functions give them (NEW, or
+// nullptr), for C callers (breakup_native.cc; Task 12 slice 3d):
+// art_leaf_for(ship), art_detachable_for(leaf), art_rig_parts(leaf),
+// art_part_for_live_point(ship, point, iid), art_part_for_property(leaf,
+// prop, point, iid).
+PyObject* leaf_of(PyObject* ship);
+PyObject* detachable_of(PyObject* leaf);
+PyObject* rig_parts_of(PyObject* leaf);
+PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid);
+PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObject* iid);
+
 }  // namespace dauntless::host::articulation

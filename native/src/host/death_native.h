@@ -132,6 +132,13 @@ int is_targetable(PyObject* sub);
 // (ship_death.deliver_splash, raise-safe): 0, or -1 (a BaseException).
 int ship_begin(PyObject* ship, PyObject* killer);
 int deliver_splash(PyObject* ship);
+// The death walk's three C calls (death_walk.cc; Task 12 slice 3d: no
+// lookup by name): death_cascade._fire_blast (raise-safe: an Exception is
+// swallowed as "death cascade blast"; `rand` None is BC's stream),
+// ship_death._broadcast_destroyed and ship_death._remove. 0, or -1.
+int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand);
+int broadcast_destroyed_ship(PyObject* ship);
+int remove_ship(PyObject* ship);
 
 // The methods (methods/object.def).
 PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t nargs,

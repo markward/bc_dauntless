@@ -647,18 +647,21 @@ def test_the_split_guard_holds_across_equal_instance_ids(monkeypatch):
             "total_voxels": 9, "centroid": (0.0, 0.0, 0.0),
             "bounds_min": (-1.0, -1.0, -1.0), "bounds_max": (1.0, 1.0, 1.0),
             "radius_gu": 1.0}
-    spawned = []
+    # The split is C (Task 12 slice 3d): a sub-floor piece (no instance)
+    # bursts once per spawn, seen at the renderer facade; the checks are
+    # a window apart, so both run.
+    bursts = []
     monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [dict(part)])
-    monkeypatch.setattr(hull_breakup, "_spawn_components",
-                        lambda ship, iid, comps, *a: spawned.append(
-                            [sorted(c["parts"]) for c in comps]))
+    monkeypatch.setattr(host_io, "breach_burst",
+                        lambda iid, c, scale: bursts.append(c))
     ship = ShipClass()
+    ship.SetRadius(10.0)                          # above the Galor gate
     try:
-        hull_breakup._split(ship, _h.InstanceId())
-        hull_breakup._split(ship, _h.InstanceId())   # equal, not the same
+        hull_breakup.after_wear(ship, _h.InstanceId(), now=0.0)
+        hull_breakup.after_wear(ship, _h.InstanceId(), now=1.0)  # equal iid
     finally:
         hull_breakup.reset()
-    assert spawned == [[[7]]]
+    assert bursts == [(0.0, 0.0, 0.0)]
 
 
 # ── Install checks and the swallow's traceback (D5 review Nits 2, 3) ─────────

@@ -25,20 +25,18 @@ as it cleared the Python list.
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
     ("engine.audio.hum_allocator", "_humming"),
-    # The per-ship breakup throttle: a stale _pending_wear entry re-runs a
-    # split on a ship that no longer exists. (The detached hull chunks are
-    # a native table since Stage 11+12 Task C2: IN_FLIGHT_RESETS.)
-    ("engine.appc.hull_breakup", "_pending_wear"),
-    ("engine.appc.hull_breakup", "_last_wear_check"),
-    ("engine.appc.hull_breakup", "_severed"),
-    ("engine.appc.hull_breakup", "_part_labels"),
-    ("engine.appc.hull_breakup", "_awaiting"),
 )
 
 # The native tables in flight: (module name, function) each called with no
 # arguments, by the same two users as IN_FLIGHT.
 IN_FLIGHT_RESETS = (
     ("engine.appc.ship_death", "reset"),
+    # The per-ship breakup throttle, its pending and awaiting ships, the
+    # split guard and the part labels (C-held since C runtime phase 2 Task
+    # 12 slice 3d, breakup_native.h): a stale pending entry re-runs a split
+    # on a ship that no longer exists. (The detached hull chunks are a
+    # native table since Stage 11+12 Task C2: debris_chunk.)
+    ("engine.appc.hull_breakup", "reset"),
     # A hull-0 ship's pending subsystem cascade: left queued, it destroys
     # the dead arm's ship's subsystems in the next arm (or test), posting
     # ET_SUBSYSTEM_DESTROYED there. Native since Stage 9+10 Task C2, with

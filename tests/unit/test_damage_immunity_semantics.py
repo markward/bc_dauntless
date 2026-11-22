@@ -290,16 +290,28 @@ def test_two_fatal_writes_begin_one_death(monkeypatch):
 def test_severed_critical_subsystem_kills(monkeypatch):
     """R2: a part carrying a critical subsystem severs -> the ship dies at
     the boundary (the old severance bypass is closed)."""
-    from engine.appc import articulation, part_severance, physical_parents
+    # The severance is C (Task 12 slice 3d): the part comes from the
+    # subsystem's physical parent (physical_parents.property_of, still
+    # Python and called by name), on a real mounted critical subsystem.
+    from engine.appc import part_severance, physical_parents
     ship = _ship()
-    hull = ship.GetHull()
-    monkeypatch.setattr(articulation, "leaf_for", lambda s: None)
-    monkeypatch.setattr(part_severance, "_mounted_subsystems",
-                        lambda s: [(hull, (0.0, 0.0, 0.0))])
-    monkeypatch.setattr(physical_parents, "property_of", lambda s: None)
-    monkeypatch.setattr(physical_parents, "part_for_property",
-                        lambda leaf, prop, point, iid: "saucer")
-    assert part_severance._destroy_subsystems_on_part(ship, "saucer") == [hull]
+    sensor = SensorSubsystem("Sensor Array")
+    sensor.SetMaxCondition(100.0)
+    sensor.SetCritical(1)
+    _sm.put(sensor, _position=TGPoint3(0.0, 1.0, 0.0))
+    ship.SetSensorSubsystem(sensor)
+
+    class _OnSaucer:
+        def GetPhysicalParent(self):
+            return "saucer"
+
+        def GetName(self):
+            return "Sensor Array"
+    monkeypatch.setattr(physical_parents, "property_of",
+                        lambda s: _OnSaucer() if s is sensor else None)
+    assert part_severance._destroy_subsystems_on_part(ship, "saucer") == [
+        sensor]
+    assert sensor.GetCondition() == 0.0
     effect_queue.boundary()
     assert ship.IsDying() == 1
 

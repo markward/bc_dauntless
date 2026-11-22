@@ -1069,9 +1069,7 @@ PyObject* py_fire_blast(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
     if (bind("_fire_blast", args, nargs, kwnames, kN, 3, a) < 0) return nullptr;
     const int sound = PyObject_IsTrue(a[1]);
     if (sound < 0) return nullptr;
-    if (fire_blast_body(a[0], sound != 0, rand_of(a[2])) < 0 &&
-        swallow("death cascade blast") < 0)
-        return nullptr;
+    if (fire_blast(a[0], sound != 0, a[2]) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1328,6 +1326,15 @@ int ship_begin(PyObject* ship, PyObject* killer) {
     effect_queue().append_objects(EffectKind::SPLASH, std::span<void* const>(ptrs, 1));
     return 0;
 }
+
+int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand) {
+    if (fire_blast_body(ship, sound_ok, rand_of(rand)) < 0 && swallow("death cascade blast") < 0)
+        return -1;
+    return 0;
+}
+
+int broadcast_destroyed_ship(PyObject* ship) { return broadcast_destroyed(ship); }
+int remove_ship(PyObject* ship) { return remove(ship); }
 
 int deliver_splash(PyObject* ship) {
     PyObject* out = nullptr;

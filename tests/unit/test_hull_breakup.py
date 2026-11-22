@@ -88,7 +88,9 @@ def test_a_piece_with_no_chunk_instance_bursts_instead(monkeypatch):
     from engine.appc import hull_breakup, debris_chunk as dc
     _split(monkeypatch, [_piece(None, 3, (1, 0, 0), (0.9, -.1, -.1), (1.1, .1, .1))])
     bursts = []
-    monkeypatch.setattr(hull_breakup, "_burst", lambda ship, iid, c: bursts.append(c))
+    # The burst is C (Task 12 slice 3d): seen at the renderer facade.
+    monkeypatch.setattr(host_io, "breach_burst",
+                        lambda iid, c, scale: bursts.append(c))
     assert hull_breakup.after_wear(_Ship(radius=3.5), 11) == []
     assert bursts == [(1, 0, 0)]
     assert dc.live() == []

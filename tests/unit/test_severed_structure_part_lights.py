@@ -15,6 +15,8 @@ controller's emitting state.
 """
 import pytest
 
+import _dauntless_host as _h
+
 import App
 from engine import host_io, host_loop
 from engine.appc import light_emitters, particles
@@ -373,14 +375,14 @@ def test_mission_session_teardown_forgets_part_labels(native, _viewed):
     ship = _EmitterShip()
     n.mask = 1 << NACELLE_PART
     _emitter_lights(ship, 45, NACELLE_PT)
-    assert 45 in hull_breakup._part_labels
+    assert 45 in _h.breakup_state()["part_labels"]
 
     class _R:
         def destroy_instance(self, iid): pass
     sess = host_loop.MissionSession(mission_name="t")
     sess.ship_instances[ship] = 45
     sess.teardown(_R())
-    assert 45 not in hull_breakup._part_labels
+    assert 45 not in _h.breakup_state()["part_labels"]
 
 
 def test_a_failed_label_lookup_is_not_cached(native, monkeypatch):

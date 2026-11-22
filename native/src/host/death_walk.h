@@ -8,14 +8,17 @@
 // (names kept: advance, forget, entries, is_targetable_wreck, _mark_dead,
 // _clear_target_locks):
 //
-//   death_install(fire_blast, fire_final, release_tree, broadcast_destroyed,
-//                 remove, log_swallowed)
+//   death_install(fire_final, release_tree, log_swallowed)
 //       each a (holder, name) pair: the callout is `getattr(holder, name)`
 //       looked up AT EVERY CALL (our design, the timers' AddEvent T10 and
 //       fire_ai_done precedent), so a module attribute replaced later (a
 //       test, the R6 harness's spies) is the one called. ship_death installs
-//       death_cascade._fire_blast / _fire_final, ai_teardown.release_tree,
-//       its own _broadcast_destroyed / _remove, dev_mode.log_swallowed.
+//       death_cascade._fire_final, ai_teardown.release_tree,
+//       dev_mode.log_swallowed. The blast, the ET_OBJECT_DESTROYED broadcast
+//       and an evicted hulk's removal are C calls (death_native.h
+//       fire_blast / broadcast_destroyed_ship / remove_ship; C runtime
+//       phase 2 Task 12 slice 3d): a module attribute replaced later is
+//       never called by the walk.
 //   death_begin(ship, duration, blasts, rand)
 //       `_active.append(...)`: throes for `duration` s, the cascade's plan
 //       `blasts` (float() each), `rand` the blasts' stream (None: S1).
@@ -44,7 +47,7 @@
 // Python call per tree: spec §14 Q2), and ONE `ship._ai = None` write
 // (the old two writes were the same write); then the in-system warp's end
 // (travel_native.h end_in_system_warp(ship, "aborted"), the C function:
-// nothing without a flight; C runtime phase 2 Task 15); then `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
+// nothing without a flight; C runtime phase 2 Task 15); then the C `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
 // deleted frame local was (C1 review M1): a tree whose last reference it is
 // is freed after the destroyed broadcast. No ET_AI_DONE. Anything not
 // swallowed propagates (a SetDead that raises runs the whole sequence

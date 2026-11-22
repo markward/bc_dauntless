@@ -53,8 +53,15 @@ def test_the_ai_root_is_freed_after_the_destroyed_broadcast(monkeypatch):
     log = []
     monkeypatch.setattr(ai_teardown, "release_tree",
                         lambda root, spare=None: log.append("release"))
-    monkeypatch.setattr(ship_death, "_broadcast_destroyed",
-                        lambda ship: log.append("destroyed"))
+    # ET_OBJECT_DESTROYED is the C broadcast (Task 12 slice 3d): seen at
+    # the event manager it posts to.
+    add = App.g_kEventManager.AddEvent
+
+    def post(evt):
+        if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
+            log.append("destroyed")
+        return add(evt)
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent", post)
     from engine import dev_mode
     monkeypatch.setattr(dev_mode, "log_swallowed",
                         lambda ctx, e=None, *a, **k: log.append("swallowed"))
@@ -161,9 +168,7 @@ class _Dying:
 
 def test_a_reset_mid_walk_ends_it_and_the_survivors_come_back(monkeypatch):
     from engine.appc import death_cascade
-    monkeypatch.setattr(death_cascade, "_fire_blast", lambda *a: None)
     monkeypatch.setattr(death_cascade, "_fire_final", lambda *a: None)
-    monkeypatch.setattr(ship_death, "_broadcast_destroyed", lambda s: None)
     keep, dies, after = _Dying(), _Dying(ship_death.reset), _Dying()
     for ship, d in ((keep, 5.0), (dies, 0.25), (after, 0.25)):
         _h.death_begin(ship, d, [], None)

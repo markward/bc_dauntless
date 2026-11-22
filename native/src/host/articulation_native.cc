@@ -3129,4 +3129,16 @@ int install(PyObject* module) {
     return 0;
 }
 
+PyObject* leaf_of(PyObject* ship) { return py_leaf_for(nullptr, ship); }
+PyObject* detachable_of(PyObject* leaf) { return py_detachable_for(nullptr, leaf); }
+PyObject* rig_parts_of(PyObject* leaf) { return py_rig_parts(nullptr, leaf); }
+PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid) {
+    PyObject* const a[3] = {ship, point, iid};
+    return py_part_for_live_point(nullptr, a, 3, nullptr);
+}
+PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObject* iid) {
+    PyObject* const a[4] = {leaf, prop, point, iid};
+    return py_part_for_property(nullptr, a, 4, nullptr);
+}
+
 }  // namespace dauntless::host::articulation

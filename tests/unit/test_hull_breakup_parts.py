@@ -7,6 +7,8 @@ inside the part. Throttled per ship (kBreakupCheckInterval).
 """
 import pytest
 
+import _dauntless_host as _h
+
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers import art_members
@@ -319,8 +321,8 @@ def test_a_failing_poll_stops_awaiting(monkeypatch, spawns):
     monkeypatch.setattr(host_io, "hull_split_parts", fake_split)
     ship = _Ship(radius=3.5)
     hull_breakup.after_wear(ship, 11, now=10.0)
-    assert hull_breakup._awaiting
+    assert _h.breakup_state()["awaiting"]
     hull_breakup.drain(now=10.016)
-    assert hull_breakup._awaiting == {}
+    assert _h.breakup_state()["awaiting"] == {}
     hull_breakup.reset()
-    assert hull_breakup._awaiting == {}
+    assert _h.breakup_state()["awaiting"] == {}
