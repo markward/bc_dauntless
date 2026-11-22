@@ -216,20 +216,34 @@ def test_stopping_a_ship_at_rest_changes_nothing():
     assert ship._current_speed == 0.0
 
 
-# ── The field contract, in every mirror mode ────────────────────────────────
+# ── The field contract, on the ship's native record ─────────────────────────
+#
+# Ruling T14-1 (C runtime phase 2 Task 14 fix round 1): SetVelocity is C over
+# the ship's native record and nothing else. A ship with none (before
+# configure, or a test's forget_rows) raises; the contract runs on a ship
+# with its row (the "row" mode; the attribute modes are gone).
 
-MODES = pytest.mark.parametrize(
-    "mode", ["row", "no_mirror", "rowless"])
+MODES = pytest.mark.parametrize("mode", ["row"])
 
 
 def _ship_in(mode):
-    ship = _ship("Galaxy", _set())
-    if mode == "no_mirror":
-        nc.reset()                    # before configure: plain attributes
-    elif mode == "rowless":
+    assert mode == "row"
+    return _ship("Galaxy", _set())
+
+
+@pytest.mark.parametrize("mode", ["preconfigure", "rowless"])
+def test_a_ship_with_no_native_record_refuses_set_velocity(mode):
+    if mode == "preconfigure":
+        nc._unconfigure()             # the autouse reset configures again
+        ship = App.ShipClass_Create("Galaxy")
+    else:
+        ship = _ship("Galaxy", _set())
         forget_row(ship)
-        assert handle_of(ship) is None
-    return ship
+    assert handle_of(ship) is None
+    with pytest.raises(RuntimeError,
+                       match="^ShipClass.SetVelocity: the ship has no native "
+                             "record$"):
+        ship.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
 
 
 @MODES

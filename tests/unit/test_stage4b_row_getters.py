@@ -189,7 +189,10 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
     def make():
         p, s = PhysicsObjectClass(), _ship()
         for o in (p, s):
-            o.SetVelocity(TGPoint3(*vel))
+            # The record's write (PhysicsObjectClass's: a ship's own
+            # SetVelocity also reseeds the motion law, and refuses a ship
+            # with no native record, ruling T14-1).
+            PhysicsObjectClass.SetVelocity(o, TGPoint3(*vel))
         return [p, s]
     for o in _build(mode, monkeypatch, make):
         # The native record holds it (C runtime phase 2 Task 8): the row, or
