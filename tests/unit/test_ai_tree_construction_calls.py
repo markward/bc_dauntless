@@ -228,9 +228,9 @@ def _normalise(calls):
     return out
 
 
-def _read_free(seq):
-    """`seq` without its combat_get_* reads, handles renumbered by first
-    appearance (a read may have named a handle first)."""
+def _renumbered(seq):
+    """`seq` with its handles renumbered by first appearance (a dropped call
+    may have named a handle first)."""
     names = {}
 
     def renum(x):
@@ -239,9 +239,21 @@ def _read_free(seq):
         if isinstance(x, tuple):
             return tuple(renum(y) for y in x)
         return x
-    return [tuple(renum(x) for x in c) for c in seq
-            if not c[0].startswith("combat_get_")
-            and c[0] != "combat_row_object"]
+    return [tuple(renum(x) for x in c) for c in seq]
+
+
+def _read_free(seq):
+    """`seq` without its combat_get_* reads, handles renumbered by first
+    appearance (a read may have named a handle first)."""
+    return _renumbered([c for c in seq
+                        if not c[0].startswith("combat_get_")
+                        and c[0] != "combat_row_object"])
+
+
+def _without_refresh_refs(seq):
+    """`seq` without its `ship_refresh_refs` calls (Task 13 fix round 1's),
+    handles renumbered by first appearance."""
+    return _renumbered([c for c in seq if c[0] != "ship_refresh_refs"])
 
 
 def _sha(seq) -> str:
@@ -318,6 +330,11 @@ def test_fed_attack_construction_makes_no_ai_host_call(monkeypatch):
         free = _read_free(seq)
         assert (len(free), _sha(free)) == (EXPECTED_READ_FREE_CALLS,
                                            EXPECTED_READ_FREE_SHA256)
+        # The justification of the digest's history, asserted (audit M2):
+        # the sequence with Task 13's five refreshes left out.
+        bare = _without_refresh_refs(seq)
+        assert (len(bare), _sha(bare)) == (EXPECTED_NO_REFRESH_CALLS,
+                                           EXPECTED_NO_REFRESH_SHA256)
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
@@ -554,3 +571,12 @@ EXPECTED_SEQUENCE_SHA256 = (
 EXPECTED_READ_FREE_CALLS = 90
 EXPECTED_READ_FREE_SHA256 = (
     "42b00f003f3c22f4c2157f113d8cc8606fc395859fa62c70d65298b670ff0e52")
+#: Checkpoint A sweep (audit M2): the sequence without the five
+#: `ship_refresh_refs` calls, asserted, so the history above is checked by
+#: the pin and not only by the comment. db09d168 (the 90-call sequence of
+#: Task 13 fix round 1) is THIS sequence plus the five `combat_set_i <row>
+#: is_rock 0` pushes Task 12 slice 4 removed; it cannot be rebuilt by a
+#: filter of today's sequence, so it is not asserted.
+EXPECTED_NO_REFRESH_CALLS = 85
+EXPECTED_NO_REFRESH_SHA256 = (
+    "15a1f86ccc86aafb0bd32c88e50797ad198a533ff19b4aa8ade04e2a6349a07b")
