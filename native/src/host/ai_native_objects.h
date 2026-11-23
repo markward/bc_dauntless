@@ -126,7 +126,11 @@ int random_draw(PyObject* ai, std::int64_t* child);
 PyObject* ais_tuple(PyObject* ai);
 
 // ET_AI_DONE for `ai` on `ship` (ai_driver.fire_ai_done's body): 0, or -1
-// with an error the body did not swallow.
+// with an error the body did not swallow. Native callers call this directly
+// (Ruling OVR-1: a patched `ai_driver.fire_ai_done` is not consulted). With
+// the TEST-ONLY observer set (`_dauntless_host.ai_set_fire_ai_done_observer`,
+// Ruling OVR-5) every call, native or Python, is handed to
+// observer(ship, ai, body) in place of the body; unset, one null check.
 int fire_ai_done(PyObject* ship, PyObject* ai);
 
 // `_ensure_select_target_initialized(inst)`'s body: 0 / -1.

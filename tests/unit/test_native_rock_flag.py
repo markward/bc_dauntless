@@ -77,9 +77,10 @@ def test_becoming_a_rock_detaches_the_ai_without_announcing():
     ship.SetAI(ai)
     assert ship.GetAI() is ai
     done = []
-    import engine.appc.ai_driver as ai_driver
-    real = ai_driver.fire_ai_done
-    ai_driver.fire_ai_done = lambda *a: done.append(a)
+    # Every fire_ai_done, through its TEST-ONLY C observer (Ruling OVR-5):
+    # ClearAI calls the C function directly, never the ai_driver attribute
+    # (Ruling OVR-1, slice 2b).
+    _h.ai_set_fire_ai_done_observer(lambda ship_, ai_, body: done.append((ship_, ai_)))
     try:
         rock_mod.become_rock(ship)
         assert ship.GetAI() is None
@@ -95,7 +96,7 @@ def test_becoming_a_rock_detaches_the_ai_without_announcing():
         assert other.GetAI() is None
         assert done == []
     finally:
-        ai_driver.fire_ai_done = real
+        _h.ai_set_fire_ai_done_observer(None)
 
 
 def test_set_ai_on_a_rock_installs_nothing_and_logs(monkeypatch):

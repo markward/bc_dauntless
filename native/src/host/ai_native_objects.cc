@@ -1424,7 +1424,15 @@ int refresh_verdicts(PyObject* o) {
 
 // ── fire_ai_done / _ensure_select_target_initialized (ai_driver's glue) ─────
 
-int fire_ai_done(PyObject* ship, PyObject* ai) {
+namespace {
+
+// The TEST-ONLY fire_ai_done observer (Ruling OVR-5, OVR-1 slice 2b; the
+// aitree_set_walk_observer precedent), owned: set and cleared through
+// `ai_set_fire_ai_done_observer`, never in production.
+PyObject* g_ai_done_observer = nullptr;
+
+// ET_AI_DONE's body (ai_driver.fire_ai_done's): 0, or -1.
+int fire_ai_done_body(PyObject* ship, PyObject* ai) {
     const Names* n = names();
     // get_id = getattr(ai, "GetID", None); if not callable(get_id): return
     PyObject* get_id = nullptr;
@@ -1460,6 +1468,38 @@ int fire_ai_done(PyObject* ship, PyObject* ai) {
     };
     if (body() == 0) return 0;
     return swallow_exception("fire ET_AI_DONE");
+}
+
+// The body as the observer's third argument: body(ship, ai) -> None.
+PyObject* py_fire_ai_done_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "fire_ai_done body(ship, ai)");
+        return nullptr;
+    }
+    if (fire_ai_done_body(args[0], args[1]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef g_ai_done_body_def = {
+    "fire_ai_done_body",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_fire_ai_done_body)),
+    METH_FASTCALL, "fire_ai_done's C body (the observer's third argument)."};
+
+}  // namespace
+
+// Every caller, native or Python (the `ai_fire_ai_done` binding), comes
+// here. With the TEST-ONLY observer set, it is called as
+// observer(ship, ai, body) in place of the body, and calls body(ship, ai)
+// itself, so a recorder logs the call, the nested events and the return
+// exactly as the retired module-attribute wrapper did.
+int fire_ai_done(PyObject* ship, PyObject* ai) {
+    if (g_ai_done_observer == nullptr) return fire_ai_done_body(ship, ai);
+    static PyObject* const body = PyCFunction_New(&g_ai_done_body_def, nullptr);
+    if (body == nullptr) return -1;
+    Ref fn(Py_NewRef(g_ai_done_observer));  // the call may clear the hook
+    PyObject* a[3] = {ship, ai, body};
+    Ref r(PyObject_Vectorcall(fn.get(), a, 3, nullptr));
+    return r ? 0 : -1;
 }
 
 namespace {
@@ -3431,6 +3471,17 @@ PyObject* py_fire_ai_done(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+// ai_set_fire_ai_done_observer(fn_or_None): TEST-ONLY (Ruling OVR-5). The
+// conftest per-test reset clears it.
+PyObject* py_set_ai_done_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || (args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "ai_set_fire_ai_done_observer(fn_or_None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_ai_done_observer, args[0] == Py_None ? nullptr : Py_NewRef(args[0]));
+    Py_RETURN_NONE;
+}
+
 PyObject* py_ensure_select(PyObject*, PyObject* inst) {
     if (ensure_select_target_initialized(inst) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -3527,6 +3578,10 @@ PyMethodDef kDefs[] = {
      "TEST AND DEV ONLY: ai_node_fields(obj) -> {name: value} of every member obj has."},
     {"ai_fire_ai_done", fast<py_fire_ai_done>(), METH_FASTCALL,
      "ai_driver.fire_ai_done's body: ET_AI_DONE for `ai` on `ship`."},
+    {"ai_set_fire_ai_done_observer", fast<py_set_ai_done_observer>(), METH_FASTCALL,
+     "ai_set_fire_ai_done_observer(fn_or_None): TEST-ONLY. With a callable, every "
+     "fire_ai_done (native or Python caller) calls fn(ship, ai, body) in place of "
+     "its body; fn calls body(ship, ai) (ai_native_objects.h)."},
     {"ai_ensure_select_target_initialized", py_ensure_select, METH_O,
      "ai_driver._ensure_select_target_initialized's body (the native CodeAISet's "
      "registrations for a SelectTarget instance)."},

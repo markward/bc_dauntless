@@ -11,6 +11,10 @@ Covered here:
     through TGEventHandlerObject's C CallNextHandler.
   * articulation.leaf_for (articulation_native.cc): the script name is
     ObjectClass's C GetScript.
+  * ShipClass.SetAI / ClearAI announce the retired tree through
+    fire_ai_done's C function (slice 2b), never a patched
+    ``ai_driver.fire_ai_done``; its TEST-ONLY observer
+    (``ai_set_fire_ai_done_observer``, Ruling OVR-5) sees every call.
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
@@ -192,3 +196,79 @@ def test_override_routing_resolves_a_script_name_and_asks_a_double(
         "_ovr1_double_ship") == "DoubleLeaf"
     assert override_routing.hardpoint_leaf_for_script("") is None
     assert override_routing.hardpoint_leaf_for_ship(_Double()) == "DoubleLeaf"
+
+
+# ── fire_ai_done: SetAI / ClearAI call the C function (slice 2b) ─────────
+
+@pytest.fixture
+def ai_done_events(monkeypatch):
+    """The ET_AI_DONE broadcasts delivered, as (destination, AI id)."""
+    seen = []
+    mod = types.ModuleType("_ovr1_ai_done_handler")
+    mod.done = lambda obj, evt: seen.append((evt.GetDestination(),
+                                             evt.GetInt()))
+    monkeypatch.setitem(sys.modules, "_ovr1_ai_done_handler", mod)
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_AI_DONE, None, "_ovr1_ai_done_handler.done")
+    yield seen
+    App.g_kEventManager.RemoveBroadcastHandler(
+        App.ET_AI_DONE, None, "_ovr1_ai_done_handler.done")
+
+
+@pytest.mark.parametrize("how", ["SetAI", "ClearAI"])
+def test_set_or_clear_ai_announces_through_the_c_fire_ai_done(
+        how, monkeypatch, ai_done_events):
+    """The retired tree's ET_AI_DONE is posted by fire_ai_done's C body
+    while ``ai_driver.fire_ai_done`` is replaced: SetAI / ClearAI never
+    call the patch, the TEST-ONLY observer sees the call (its body run),
+    and a Python caller still reaches the patch."""
+    from engine.appc import ai_driver
+    patched = []
+    monkeypatch.setattr(ai_driver, "fire_ai_done",
+                        lambda ship, ai: patched.append((ship, ai)))
+    observed = []
+
+    def observer(ship, ai, body):
+        observed.append((ship, ai))
+        return body(ship, ai)
+    _h.ai_set_fire_ai_done_observer(observer)
+    try:
+        ship = ShipClass()
+        old = PlainAI_Create(ship, "Old")
+        ship.SetAI(old)
+        if how == "SetAI":
+            ship.SetAI(PlainAI_Create(ship, "New"))
+        else:
+            ship.ClearAI()
+    finally:
+        _h.ai_set_fire_ai_done_observer(None)
+    assert patched == []
+    assert observed == [(ship, old)]
+    assert ai_done_events == [(ship, old.GetID())]
+    ai_driver.fire_ai_done(ship, old)
+    assert patched == [(ship, old)]
+
+
+def test_the_fire_ai_done_observer_sees_python_callers_only_while_set(
+        ai_done_events):
+    """The observer is handed a Python caller's call too (the binding is
+    the same C function); cleared, the body runs unobserved."""
+    observed = []
+
+    def observer(ship, ai, body):
+        observed.append((ship, ai))
+        return body(ship, ai)
+    ship = ShipClass()
+    ai = PlainAI_Create(ship, "Plain")
+    _h.ai_set_fire_ai_done_observer(observer)
+    try:
+        _h.ai_fire_ai_done(ship, ai)
+    finally:
+        _h.ai_set_fire_ai_done_observer(None)
+    assert observed == [(ship, ai)]
+    assert ai_done_events == [(ship, ai.GetID())]
+    _h.ai_fire_ai_done(ship, ai)
+    assert observed == [(ship, ai)]
+    assert ai_done_events == [(ship, ai.GetID())] * 2
+    with pytest.raises(TypeError):
+        _h.ai_set_fire_ai_done_observer(1)

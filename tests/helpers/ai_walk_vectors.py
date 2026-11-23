@@ -51,8 +51,12 @@ reaches:
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
 ``ai_driver._ensure_select_target_initialized``,
-``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``
-and ``ai_driver._report_script_error`` (RandomAI's pick is no longer
+``ai_driver._sync_fire_script_target_subsystem`` and
+``ai_driver._report_script_error``. ``fire_ai_done`` is logged through its
+TEST-ONLY C observer (``ai_set_fire_ai_done_observer``, Ruling OVR-5): the
+native callers call its C body directly, never the module attribute, and
+the observer sees every call, native or Python, at the point the retired
+module wrapper did (RandomAI's pick is no longer
 ``random.choice``: C runtime phase 2 Task 4 draws it natively from the C
 game stream, so it has no Python call to log). ``ClearAI`` /
 ``SetAI`` are wrapped on each ship. The "this ship's tree was walked" marker
@@ -580,8 +584,15 @@ class _Recorder:
              "_ensure_select_target_initialized", lambda a: None, gated=True)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
              "_sync_fire_script_target_subsystem", lambda a: None, gated=True)
-        glue(ai_driver, "fire_ai_done", "fire_ai_done",
-             lambda a: a[1] if len(a) > 1 else None)
+        # fire_ai_done: the C observer (Ruling OVR-5), called in place of
+        # the body by every caller; logged as the module wrapper did. Run
+        # clears it (run_scene's finally).
+        import _dauntless_host
+        record = self._record
+
+        def observe_ai_done(ship, ai, body):
+            return record("fire_ai_done", ai, body, (ship, ai), {})
+        _dauntless_host.ai_set_fire_ai_done_observer(observe_ai_done)
 
         # Stage 5a Task 4: the walk reports a script step's Exception
         # through this module global. Logged as (type name, message), never
@@ -1030,6 +1041,7 @@ def run_scene(scene, ticks, bases=None):
         finally:
             _ACTIVE.remove(rec)
             _dauntless_host.aitree_set_walk_observer(None)
+            _dauntless_host.ai_set_fire_ai_done_observer(None)
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]

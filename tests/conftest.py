@@ -1817,6 +1817,10 @@ def _reset_leakable_engine_globals_body():
         # it and clears it; a test that set it by hand must not hand it on.
         if hasattr(_h_phase, "aitree_set_walk_observer"):
             _h_phase.aitree_set_walk_observer(None)
+        # fire_ai_done's TEST-ONLY observer (Ruling OVR-5): the AI walk
+        # recorder sets and clears it; never handed on.
+        if hasattr(_h_phase, "ai_set_fire_ai_done_observer"):
+            _h_phase.ai_set_fire_ai_done_observer(None)
     except ImportError:
         pass
     # Pending timers on the game-time and wall-clock timer managers. A test that

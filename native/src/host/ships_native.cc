@@ -2,6 +2,7 @@
 #include "ships_native.h"
 #include "rocks_native.h"
 
+#include "ai_native_objects.h"
 #include "aitree.h"
 #include "app_rows.h"
 #include "combat_write_apply.h"
@@ -551,10 +552,10 @@ int ai_write(PyObject* self, PyObject* ai, const char* method) {
 // release_tree, sparing what `spare` reaches). 0, or -1.
 int retire_ai_tree(PyObject* self, PyObject* old, bool release, PyObject* spare) {
     if (aitree::deactivate_tree(old) < 0) return -1;
-    // By its module-global name, as the roster's root-done op calls it
-    // (aitree.cc; the AI walk vectors record that call): ai_driver's
-    // fire_ai_done is the C body (ai_native_objects.h).
-    if (call_mod_void("engine.appc.ai_driver", "fire_ai_done", {self, old}) < 0) return -1;
+    // The C function directly (Ruling OVR-1, slice 2b): a patched
+    // `ai_driver.fire_ai_done` is not consulted (ai_native_objects.h; the
+    // AI walk recorder observes through its TEST-ONLY observer).
+    if (ai_objects::fire_ai_done(self, old) < 0) return -1;
     if (!release) return 0;
     Ref fn(mod_attr("engine.appc.ai_teardown", "release_tree"));
     if (!fn) return -1;
