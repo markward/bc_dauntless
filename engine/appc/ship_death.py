@@ -18,7 +18,6 @@ engine/appc/death_cascade.py.
 
 import _dauntless_host as _h
 
-import engine.dev_mode as dev_mode
 from engine.appc import ai_teardown, death_cascade, explosion_lights
 
 # There is no selectable window after the throes. On the original exe the
@@ -57,10 +56,11 @@ MAX_THROES_DURATION = death_cascade.THROES_MAX
 # _fire_blast, death_cascade._fire_final for the barrage, and, at the
 # throes' end, _mark_dead's sequence (SetDead, the AI teardown with
 # ai_teardown.release_tree, _end_in_system_warp, the C _broadcast_destroyed)
-# and the lock scan in C; the C _remove for an evicted hulk. The three
-# Python callouts (_fire_final, release_tree, log_swallowed) are looked up by
-# name at every call (death_walk.h); the blast, the broadcast and the removal
-# are direct C calls (Task 12 slice 3d), so replacing those module
+# and the lock scan in C; the C _remove for an evicted hulk. The two
+# Python callouts (_fire_final, release_tree) are looked up by name at every
+# call (death_walk.h); the blast, the broadcast and the removal are direct C
+# calls (Task 12 slice 3d), and so is the swallow log (the C
+# log_swallowed, Ruling OVR-1 slice 4c), so replacing those module
 # attributes changes Python callers only.
 #
 # entries() reads the table back: [{"ship", "phase" ("throes" | "hulk"),
@@ -200,8 +200,7 @@ def install_walk() -> None:
     a (holder, name) pair the C walk looks up at every call. Called once,
     below."""
     _h.death_install((death_cascade, "_fire_final"),
-                     (ai_teardown, "release_tree"),
-                     (dev_mode, "log_swallowed"))
+                     (ai_teardown, "release_tree"))
 
 
 install_walk()

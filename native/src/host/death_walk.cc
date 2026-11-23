@@ -48,15 +48,15 @@ Table& table() {
 }
 
 // The Python callouts (fire_blast, broadcast_destroyed and remove are C
-// calls: death_native.h; C runtime phase 2 Task 12 slice 3d).
+// calls: death_native.h; C runtime phase 2 Task 12 slice 3d; log_swallowed
+// is C: dev_log.h, Ruling OVR-1 slice 4c).
 enum Callout : int {
     kFireFinal = 0,
     kReleaseTree,
-    kLogSwallowed,
     kCallouts,
 };
 
-const char* const kCalloutNames[kCallouts] = {"fire_final", "release_tree", "log_swallowed"};
+const char* const kCalloutNames[kCallouts] = {"fire_final", "release_tree"};
 
 ws::Callout* callouts() {
     static ws::Callout* c = new ws::Callout[kCallouts];
@@ -92,12 +92,10 @@ PyObject* intern(const char* s) {
 }
 
 // The pending error under `except Exception as _e: dev_mode.log_swallowed(
-// context, _e)` (walk_support.h THE SWALLOW), logged through the
-// log_swallowed callout: 0; -1 with the error set (not an Exception, or the
-// log raised).
-int swallow(const char* context) {
-    return ws::swallow_pending(context, [] { return callout(kLogSwallowed); });
-}
+// context, _e)` (walk_support.h THE SWALLOW), logged through the C
+// log_swallowed (dev_log.h; Ruling OVR-1 slice 4c: no callout): 0; -1 with
+// the error set (not an Exception, or the log raised).
+int swallow(const char* context) { return ws::swallow_logged(context); }
 
 // A ShipClass's AI root as its C getter answers it (ships_native.h; C
 // runtime phase 2 Task 13 fix round 1: never the bridge's owned `_ai`), for
@@ -283,18 +281,18 @@ void install(py::module_& m) {
 
     m.def(
         "death_install",
-        [](py::tuple fire_final, py::tuple release_tree, py::tuple log_swallowed) {
-            const py::tuple in[kCallouts] = {fire_final, release_tree, log_swallowed};
+        [](py::tuple fire_final, py::tuple release_tree) {
+            const py::tuple in[kCallouts] = {fire_final, release_tree};
             ws::Callout next[kCallouts];
             for (int k = 0; k < kCallouts; ++k)
                 next[k] = ws::parse_callout(in[k], std::string("death_install: ") +
                                                        kCalloutNames[k] +
                                                        " must be a (holder, name) pair");
-            // All three in place before any old pair is released (`next`
+            // Both in place before any old pair is released (`next`
             // holds them to the end of the call).
             for (int k = 0; k < kCallouts; ++k) std::swap(callouts()[k], next[k]);
         },
-        "Install the death walk's callouts: three (holder, name) pairs, each "
+        "Install the death walk's callouts: two (holder, name) pairs, each "
         "looked up at every call (death_walk.h).");
     m.def(
         "death_begin",

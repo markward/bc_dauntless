@@ -71,11 +71,11 @@ can hold a stock ConditionTimer and ConditionAttacked).
 WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
 (:func:`tick`) and the spies (:func:`install`). C1's walk looks its Python
 callouts up by name at every call (``death_install``'s (holder, name)
-pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
-``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
-``_remove``, ``dev_mode.log_swallowed``), so the module attributes
-:func:`install` replaces are the ones that walk calls and nothing is
-re-installed. C2's walks call C (the cascade's fire since C runtime phase 2
+pairs: ``death_cascade._fire_final``, ``ai_teardown.release_tree``; the
+blast, ``ship_death._broadcast_destroyed`` / ``_remove`` are C since Task 12
+slice 3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c, observed
+at its TEST-ONLY observer), so the module attributes :func:`install`
+replaces are the ones that walk calls and nothing is re-installed. C2's walks call C (the cascade's fire since C runtime phase 2
 Task 10, the ship's C DestroySystem, which the death bodies' seam replaces;
 the lifetime expiry and the rock retire since Ruling OVR-1 slice 4b, the
 expiry's splash seen at that seam). Only :func:`tables` moved, to the native
@@ -312,7 +312,6 @@ class World:
 def install(w):
     """Module-level stubs and spies for the run (undone with `w.mp`)."""
     import App
-    from engine import dev_mode
     from engine.appc import death_cascade, ai_teardown, presentation_rng
     from engine.rocks import death as rock_death
     mp = w.mp
@@ -364,13 +363,16 @@ def install(w):
         return release(root, spare=spare)
     mp.setattr(ai_teardown, "release_tree", release_w)
 
-    swallowed = dev_mode.log_swallowed
+    # Every swallow, Python's and native code's: the C log_swallowed's
+    # TEST-ONLY observer (dev_log.h; Ruling OVR-1 slice 4c), cleared by
+    # run()'s finally.
+    import _dauntless_host as _hl
 
-    def log_w(context, exc=None, *a, **k):
+    def log_w(context, exc, body):
         w.row("swallowed", None, context,
               None if exc is None else type(exc).__name__)
-        return swallowed(context, exc, *a, **k)
-    mp.setattr(dev_mode, "log_swallowed", log_w)
+        return body(context, exc)
+    _hl.dev_set_swallow_observer(log_w)
 
     names = {}
     for k in sorted(vars(App)):
@@ -653,6 +655,7 @@ def run(mp, ops) -> list:
         w.active = False
         import _dauntless_host as _hd
         _hd._test_death_spy(None)
+        _hd.dev_set_swallow_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
         if gc_was:

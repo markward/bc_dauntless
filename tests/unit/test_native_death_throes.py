@@ -258,17 +258,27 @@ def test_a_damaging_blast_damages_first_and_a_showing_one_draws_p(monkeypatch):
 
 
 def test_a_blast_that_raises_is_swallowed(monkeypatch):
+    """Swallowed through the C log_swallowed (Ruling OVR-1 slice 4c: a
+    direct call, seen at its TEST-ONLY observer; a patch of
+    dev_mode.log_swallowed is not called)."""
+    import _dauntless_host as _h
     from engine import dev_mode
     ship = _ship("Fragile")
     logged = []
+    patched = []
     monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, e=None: logged.append(ctx))
+                        lambda ctx, e=None: patched.append(ctx))
+    _h.dev_set_swallow_observer(lambda ctx, e, body: logged.append(ctx))
 
     def boom(*a):
         raise RuntimeError("no fx")
     monkeypatch.setattr(death_cascade, "_debris_explosion", boom)
-    death_cascade._fire_blast(ship, False, _Script([0, 0, 0]))
+    try:
+        death_cascade._fire_blast(ship, False, _Script([0, 0, 0]))
+    finally:
+        _h.dev_set_swallow_observer(None)
     assert logged == ["death cascade blast"]
+    assert patched == []
     assert [e["kind"] for e in visible_damage.entries()] == ["world"]
 
 

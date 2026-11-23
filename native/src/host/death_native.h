@@ -90,9 +90,10 @@
 //   collisions.world_radius, frames.containing_set / offset_between,
 //   ship_iter.iter_ships, objects.broadcast_object_deleted,
 //   death_cascade._debris_explosion / _light / _death_sound (in the
-//   presentation scope), dev_mode.log_swallowed;
+//   presentation scope);
 // and module attributes read at use: death_cascade.BLAST_SIZE_TIERS,
-// ships.ShipClass, math.TGPoint3.
+// ships.ShipClass, math.TGPoint3. A swallow logs through the C
+// log_swallowed (dev_log.h; Ruling OVR-1 slice 4c: no lookup).
 //
 // THE RECORDER'S SEAM (TEST ONLY): `_test_death_spy(fn)` (None clears):
 // while set, the hull cascade's fire calls `fn("DestroySystem", ship, sub)`

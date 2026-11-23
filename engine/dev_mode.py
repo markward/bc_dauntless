@@ -22,83 +22,34 @@ def is_enabled() -> bool:
     return bool(getattr(_dauntless_host, "developer_mode", False))
 
 
-def log_swallowed(context: str, exc: BaseException) -> None:
-    """Surface an otherwise-silent swallowed exception — dev mode only.
-
-    Many ``except Exception: pass`` sites in the engine are deliberate
-    robustness shims (optional SDK methods, teardown that must not throw,
-    the static Python build's missing stdlib). They are correct to swallow
-    but invisible when something genuinely misbehaves. Replacing the bare
-    ``pass`` with ``dev_mode.log_swallowed("<operation>", exc)`` keeps the
-    success path byte-identical in production: this is a no-op unless
-    ``is_enabled()`` (one ``getattr`` bool check, then early return — no
-    I/O, no formatting). Under ``--developer`` it logs the context string
-    and exception at WARNING via stdlib ``logging``, which a developer can
-    grep for when a silent failure is suspected.
-
-    `context` is a short, specific operation name (e.g. "destroy bridge
-    instance", "ship.SetRadius fallback") — it is what a developer will
-    search for.
-    """
-    if not is_enabled():
-        return
-    key = (context, type(exc).__name__)
-    seen = _swallowed_counts.get(key, 0) + 1
-    _swallowed_counts[key] = seen
-    if seen == 1:
-        # exc_info renders the FULL TRACEBACK. Without it the log tells you
-        # *what* broke but never *where* — on 2026-07-12 a swallowed
-        # AttributeError inside SendActivationEvent silently killed an entire
-        # E1M1 mission sequence and had to be reproduced by hand to locate.
-        _register_swallowed_atexit()
-        _logger.warning(
-            "swallowed exception [%s]: %r", context, exc, exc_info=exc
-        )
-    # Repeats are counted, not logged: ~88 call sites, some per-frame, so a
-    # traceback per occurrence would flood the console into uselessness.
-    # swallowed_summary_lines() surfaces the counts at exit.
-
-
 # ── swallowed-exception observability (dev mode only) ──────────────────────
-# Keyed by (context, exception type): the traceback is logged in full ONCE per
-# key; repeats are counted so a hot-path swallow shows up as a number rather
-# than 10,000 stack traces.
-_swallowed_counts: dict[tuple[str, str], int] = {}
-_swallowed_atexit_registered = False
-
-
-def reset_swallowed() -> None:
-    """Clear the recorded swallow counts (tests; mission swap if ever wanted)."""
-    _swallowed_counts.clear()
-
-
-def swallowed_counts() -> dict[tuple[str, str], int]:
-    """{(context, exception type): occurrences}. Empty in production."""
-    return dict(_swallowed_counts)
-
-
-def swallowed_summary_lines() -> list[str]:
-    """Ranked at-exit summary, so swallows deduped away are still visible."""
-    if not _swallowed_counts:
-        return []
-    lines = ["=== swallowed exceptions (dev mode) ==="]
-    for (context, exc_type), count in sorted(
-        _swallowed_counts.items(), key=lambda kv: (-kv[1], kv[0])
-    ):
-        lines.append("  %7d  [%s] %s" % (count, context, exc_type))
-    return lines
-
-
-def _register_swallowed_atexit() -> None:
-    global _swallowed_atexit_registered
-    if _swallowed_atexit_registered:
-        return
-    _swallowed_atexit_registered = True
-    import atexit
-
-    # print(), not logging: the embedded host installs no logging handler for
-    # anything below WARNING, and stub_telemetry reports the same way.
-    atexit.register(lambda: [print(ln) for ln in swallowed_summary_lines()])
+# `dev_mode.log_swallowed("<operation>", exc)` surfaces an otherwise-silent
+# swallowed exception. Many ``except Exception: pass`` sites in the engine are
+# deliberate robustness shims (optional SDK methods, teardown that must not
+# throw); they are correct to swallow but invisible when something genuinely
+# misbehaves. In production it is a no-op (one attribute read of
+# `_dauntless_host.developer_mode`, then return: no I/O, no formatting).
+# Under ``--developer`` it counts the swallow per (context, exception type)
+# and logs the context and exception at WARNING via stdlib ``logging`` (this
+# module's `_logger`) WITH the full traceback, once per key: a swallowed
+# AttributeError inside SendActivationEvent once silently killed an entire
+# E1M1 mission sequence (2026-07-12) and had to be reproduced by hand to
+# locate. Repeats are counted, not logged (some sites are per-frame);
+# swallowed_summary_lines() surfaces the counts at exit. `context` is a
+# short, specific operation name -- what a developer will search for.
+#
+# The body and its table are C (native/src/host/dev_log.h; Ruling OVR-1
+# slice 4c): native code (the death walk, the C death bodies) calls it
+# directly; these names are its bindings for Python callers.
+#   log_swallowed(context, exc)  the log (above)
+#   reset_swallowed()            clear the recorded swallow counts
+#   swallowed_counts()           {(context, exception type): occurrences},
+#                                a fresh dict; empty in production
+#   swallowed_summary_lines()    the ranked at-exit summary
+log_swallowed = _dauntless_host.dev_log_swallowed
+reset_swallowed = _dauntless_host.dev_reset_swallowed
+swallowed_counts = _dauntless_host.dev_swallowed_counts
+swallowed_summary_lines = _dauntless_host.dev_swallowed_summary_lines
 
 
 def register_dev_keybinding(key: int, handler: Callable, description: str) -> None:

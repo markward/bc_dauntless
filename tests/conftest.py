@@ -1837,6 +1837,10 @@ def _reset_leakable_engine_globals_body():
         # method_table::call_native): never handed on.
         if hasattr(_h_phase, "method_table_set_call_observer"):
             _h_phase.method_table_set_call_observer(None)
+        # log_swallowed's TEST-ONLY observer (OVR-1 slice 4c, dev_log.h):
+        # the death-schedule recorder sets and clears it; never handed on.
+        if hasattr(_h_phase, "dev_set_swallow_observer"):
+            _h_phase.dev_set_swallow_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

@@ -62,15 +62,67 @@ def test_the_ai_root_is_freed_after_the_destroyed_broadcast(monkeypatch):
             log.append("destroyed")
         return _orig(evt)
     event_posts.observe(monkeypatch, post)
-    from engine import dev_mode
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, e=None, *a, **k: log.append("swallowed"))
+    # The walk's swallow is the C log_swallowed (Ruling OVR-1 slice 4c):
+    # seen at its TEST-ONLY observer.
+    _h.dev_set_swallow_observer(
+        lambda ctx, e, body: log.append("swallowed"))
     ship = _Ship(log)
     ship._ai = _Root(log)
     ship_death._mark_dead(ship)
     assert ship._ai is None
     assert [x for x in log if x != "swallowed"] == [
         "SetDead", "release", "destroyed", "root freed"]
+
+
+@pytest.fixture
+def _swallows():
+    """The walk's swallows as (context, exception type), at the C
+    log_swallowed's TEST-ONLY observer (Ruling OVR-1 slice 4c: the walk
+    calls it directly; a patch of dev_mode.log_swallowed is not called)."""
+    seen = []
+    _h.dev_set_swallow_observer(
+        lambda ctx, e, body: seen.append((ctx, type(e).__name__)))
+    yield seen
+    _h.dev_set_swallow_observer(None)
+
+
+class _RaisingRoot(_Root):
+    def GetAllAIsInTree(self):
+        raise RuntimeError("tree")
+
+
+def test_a_raising_deactivate_is_swallowed_and_the_teardown_goes_on(
+        monkeypatch, _swallows):
+    from engine import dev_mode
+    patched = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda ctx, e: patched.append(ctx))
+    log = []
+    monkeypatch.setattr(ai_teardown, "release_tree",
+                        lambda root, spare=None: log.append("release"))
+    ship = _Ship(log)
+    ship._ai = _RaisingRoot(log)
+    ship_death._mark_dead(ship)
+    assert _swallows == [("deactivate AI tree on death", "RuntimeError")]
+    assert patched == []                 # option A: the walk calls C
+    assert log == ["SetDead", "release", "root freed"]
+    assert ship._ai is None
+
+
+def test_a_raising_lock_clear_is_swallowed_as_clear_target_locks(_swallows):
+    log = []
+    ships = _world(log, False)
+
+    def boom(t):
+        raise RuntimeError("lock")
+    ships["a2"].SetTarget = boom
+    ship_death._clear_target_locks(ships["d"])
+    assert _swallows == [("clear target locks on dying ship",
+                          "RuntimeError")]
+    # The scan stops at the raise: a1 cleared, a2 raised, b1 and c1 kept.
+    assert [e[1] for e in log if e[2]] == ["a1"]
+    assert sorted(label for label, s in ships.items()
+                  if s.GetTarget() is ships["d"]) == ["a2", "b1", "c1"]
 
 
 # ── M3: the lock scan across sets and under mid-scan mutation ───────────────

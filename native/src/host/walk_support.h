@@ -15,13 +15,16 @@
 // exception being HANDLED while the log runs (sys.exc_info() and the
 // __context__ of anything raised there are it, as in the `except` arm),
 // then the previous handled exception is put back. A BaseException that is
-// not an Exception, or a log that raises, propagates. The log function is
-// the caller's: the death walk's install-time callout, the damage queues'
-// module lookup (spec §6.2 C3 As-built, the two callout mechanisms).
+// not an Exception, or a log that raises, propagates. The log is the C
+// log_swallowed (dev_log.h; swallow_logged below: the death walk, Ruling
+// OVR-1 slice 4c), or a log function the caller looks up (the damage
+// queues' module lookup; spec §6.2 C3 As-built).
 #pragma once
 
 #include <Python.h>
 #include <pybind11/pybind11.h>
+
+#include "dev_log.h"
 
 #include <string>
 #include <utility>
@@ -100,12 +103,11 @@ PyObject* while_handling(PyObject* exc, F&& body) {
 }
 
 // The PENDING error under `except Exception as _e: log(context, _e)` (THE
-// SWALLOW above). `get_log()` returns the log function as a new reference,
-// or nullptr with the error set; it is called after the context string is
-// made, inside the handled window. 0 logged; -1 with the error set (not an
-// Exception, or the log failed).
-template <class GetLog>
-int swallow_pending(const char* context, GetLog&& get_log) {
+// SWALLOW above). `log(what, exc)` logs (0, or -1 with the error set); it
+// is called after the context string is made, inside the handled window.
+// 0 logged; -1 with the error set (not an Exception, or the log failed).
+template <class Log>
+int swallow_pending_with(const char* context, Log&& log) {
     if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
     PyErr_Fetch(&t, &v, &tb);
@@ -117,21 +119,37 @@ int swallow_pending(const char* context, GetLog&& get_log) {
     PyObject* logged = while_handling(exc.ptr(), [&]() -> PyObject* {
         PyObject* what = PyUnicode_FromString(context);
         if (what == nullptr) return nullptr;
-        PyObject* fn = get_log();
-        if (fn == nullptr) {
-            Py_DECREF(what);
-            return nullptr;
-        }
-        PyObject* r = PyObject_CallFunctionObjArgs(fn, what, exc.ptr(), nullptr);
-        Py_DECREF(fn);
+        const int r = log(what, exc.ptr());
         Py_DECREF(what);
-        if (r == nullptr) return nullptr;
-        Py_DECREF(r);
+        if (r < 0) return nullptr;
         return Py_NewRef(Py_None);
     });
     if (logged == nullptr) return -1;
     Py_DECREF(logged);
     return 0;
+}
+
+// THE SWALLOW through a log function the caller looks up: `get_log()`
+// returns it as a new reference, or nullptr with the error set (called
+// after the context string is made, inside the handled window).
+template <class GetLog>
+int swallow_pending(const char* context, GetLog&& get_log) {
+    return swallow_pending_with(context, [&](PyObject* what, PyObject* exc) -> int {
+        PyObject* fn = get_log();
+        if (fn == nullptr) return -1;
+        PyObject* r = PyObject_CallFunctionObjArgs(fn, what, exc, nullptr);
+        Py_DECREF(fn);
+        if (r == nullptr) return -1;
+        Py_DECREF(r);
+        return 0;
+    });
+}
+
+// THE SWALLOW through the C log_swallowed (dev_log.h; no lookup).
+inline int swallow_logged(const char* context) {
+    return swallow_pending_with(context, [](PyObject* what, PyObject* exc) {
+        return dauntless::host::dev_log::log_swallowed(what, exc);
+    });
 }
 
 // `try: f() except Exception as _e: log(context, _e)` for C++ bodies that

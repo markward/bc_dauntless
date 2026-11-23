@@ -8,6 +8,7 @@
 #include "countdown_walks.h"
 #include "damage_queues.h"
 #include "death_walk.h"
+#include "dev_log.h"
 #include "game_rng.h"
 #include "method_table.h"
 #include "presentation_rng.h"
@@ -497,8 +498,8 @@ int spy(const char* kind, std::initializer_list<PyObject*> args, PyObject** out)
     return 1;
 }
 
-// `except Exception as _e: dev_mode.log_swallowed(what, _e)`: 0, or -1 (a
-// BaseException, or the log's error).
+// `except Exception as _e: dev_mode.log_swallowed(what, _e)`, the C
+// log_swallowed (dev_log.h): 0, or -1 (a BaseException, or the log's error).
 int swallow(const char* what) {
     if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
     PyObject *t, *v, *tb;
@@ -509,10 +510,11 @@ int swallow(const char* what) {
     PyObject* saved = PyErr_GetHandledException();
     PyErr_SetHandledException(ev.get());
     Ref w(PyUnicode_FromString(what));
-    Ref r(w ? call_mod("engine.dev_mode", "log_swallowed", {w.get(), ev.get()}) : nullptr);
+    // The C log_swallowed (dev_log.h; Ruling OVR-1 slice 4c: no lookup).
+    const int r = w ? dev_log::log_swallowed(w.get(), ev.get()) : -1;
     PyErr_SetHandledException(saved);
     Py_XDECREF(saved);
-    return r ? 0 : -1;
+    return r;
 }
 
 // A draw stream: BC's (the C game stream behind GetRandomNumber), the
