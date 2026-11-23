@@ -91,6 +91,11 @@ struct State {
     dq::BlastTable<Obj> blast;
     Params p;
     Obj observer;  // TEST-ONLY
+    // TEST-ONLY (dq_set_detonate_observer): the drain's detonation becomes
+    // detonate_observer(ship, ship_instances, detonate_body). The body is
+    // the dq_breach_detonate binding, held from install().
+    Obj detonate_observer;
+    Obj detonate_body;
 };
 
 State& st() {
@@ -515,10 +520,15 @@ struct BreachHooks {
         return keep ? 1 : 0;
     }
     int detonate(const Obj& ship) {
-        // Module-global lookup so tests can monkeypatch `detonate`.
-        py::dict kw;
-        kw["ship_instances"] = si;
-        attr_of("engine.appc.warp_core_breach", "detonate")(ship, **kw);
+        if (st().detonate_observer) {
+            Obj fn = st().detonate_observer;  // held across the call
+            fn(ship, si, st().detonate_body);
+            return 0;
+        }
+        // The C detonate, called directly (Ruling OVR-1 option A; fix round
+        // 2 F4c): a patch of warp_core_breach.detonate is seen by Python
+        // callers only.
+        dq::detonate(ship, si);
         return 0;
     }
 };
@@ -992,6 +1002,7 @@ void install(py::module_& m) {
     m.def("dq_breach_detonate", [](const Obj& ship, const py::object& ship_instances) {
         detonate(ship, ship_instances);
     }, py::arg("ship"), py::arg("ship_instances") = py::none());
+    st().detonate_body = m.attr("dq_breach_detonate");
     m.def("dq_breach_reset", [] { dq::breach_reset(st().breach); });
     m.def("dq_breach_rows", &breach_rows,
           "(armed ships, breached ships, [{ship, age, next}]): the tables.");
@@ -1105,6 +1116,15 @@ void install(py::module_& m) {
           "TEST-ONLY: fn(name, *args) after each mesh query, record and "
           "shockwave the damage queues make (None, or no argument: off; "
           "tests/helpers/in_flight.py IN_FLIGHT_RESETS clears it).");
+    m.def("dq_set_detonate_observer",
+          [](const py::object& fn) {
+              st().detonate_observer = fn.is_none() ? Obj() : fn;
+          },
+          py::arg("fn") = py::none(),
+          "TEST-ONLY: every detonation the breach drain makes becomes "
+          "fn(ship, ship_instances, body) in place of the C detonate; "
+          "body(ship, ship_instances) runs it (None, or no argument: off; "
+          "tests/conftest.py clears it).");
     m.def("dq_observer", [] { return st().observer ? st().observer : py::none(); },
           "TEST-ONLY: the observer set (None: off), a readback.");
 }

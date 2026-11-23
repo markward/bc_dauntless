@@ -1857,6 +1857,11 @@ def _reset_leakable_engine_globals_body():
         # tests/unit/test_ovr1_cxx_errors.py only; never handed on.
         if hasattr(_h_phase, "cxx_set_fault"):
             _h_phase.cxx_set_fault(None)
+        # The breach drain's TEST-ONLY detonate seam (OVR-1 fix round 2
+        # F4c, damage_queues.h): set by the warp-core breach tests; never
+        # handed on.
+        if hasattr(_h_phase, "dq_set_detonate_observer"):
+            _h_phase.dq_set_detonate_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

@@ -63,15 +63,21 @@ def _clean(monkeypatch):
     warp_core_breach.reset()
     subsystem_cascade.reset()
     ship_death.reset()
-    # The native drain calls the module's `detonate` by name (Stage 9+10
-    # Task C3); its native body reads the ships' rows, which these duck-typed
-    # ships' Python getters (GetPowerSubsystem, GetWorldLocation) are not.
-    # Each detonation is recorded instead: the breach's own VFX and its
-    # no-damage rule are tests/unit/test_warp_core_breach.py's, on real ships.
+    # The native drain's C detonate reads the ships' rows, which these
+    # duck-typed ships' Python getters (GetPowerSubsystem, GetWorldLocation)
+    # are not. Each detonation is recorded IN PLACE of it through the
+    # drain's TEST-ONLY seam (dq_set_detonate_observer; the drain calls the
+    # C detonate directly, OVR-1 fix round 2 F4c): the breach's own VFX and
+    # its no-damage rule are tests/unit/test_warp_core_breach.py's, on real
+    # ships.
+    import _dauntless_host as _h
     _detonated.clear()
-    monkeypatch.setattr(warp_core_breach, "detonate",
-                        lambda ship, ship_instances=None: _detonated.append(ship))
-    yield
+    _h.dq_set_detonate_observer(
+        lambda ship, ship_instances, body: _detonated.append(ship))
+    try:
+        yield
+    finally:
+        _h.dq_set_detonate_observer(None)
     warp_core_breach.reset()
     subsystem_cascade.reset()
     ship_death.reset()

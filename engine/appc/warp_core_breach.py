@@ -22,8 +22,8 @@ removed in favour of that faithful mechanism.
 The queue, the breached set and the wounds are NATIVE (native App layer
 Stage 9+10 Task C3; native/src/host/damage_queues.h): ``arm``, ``advance``,
 ``detonate`` and ``reset`` ARE the C bindings (no Python frame). The drain
-calls the module's ``detonate`` by name, so a test may monkeypatch it; the
-part check is ``hull_breakup.after_wear``, looked up at each call; the
+calls the C detonate directly (Ruling OVR-1 option A): a patch of the
+module's ``detonate`` is seen by Python callers only; the part check is ``hull_breakup.after_wear``, looked up at each call; the
 shockwave goes into the native VFX table (shockwaves.py). ``armed()``,
 ``breached()`` and ``growing()`` are readbacks.
 
@@ -55,7 +55,7 @@ _h.dq_breach_configure(BREACH_RADIUS_GU, list(CORE_RECORDS),
 arm = _h.dq_breach_arm
 #: ``advance(dt, ship_instances=None)``: grow every wound already open by
 #: `dt` (laying the records now due, the part check after the last), then
-#: drain the armed queue FIFO, detonating each ship through the module's
+#: drain the armed queue FIFO, detonating each ship through the C
 #: ``detonate`` (a fresh wound lays its first record at once). A detonation
 #: may arm further ships (chains), drained in the same call; the breached set
 #: guarantees termination.

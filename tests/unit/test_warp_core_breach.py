@@ -113,9 +113,16 @@ def test_detonate_lays_the_first_core_record(rig):
     assert [w["next"] for w in warp_core_breach.growing()] == [1]
 
 
-def test_the_drain_calls_the_module_detonate_by_name(rig, monkeypatch):
-    """The module's ``detonate`` stays the patch point (a test's stub runs
-    instead of the native body), called with the advance's map."""
+def _core(ship):
+    p = subsystem_world_position(ship.GetPowerSubsystem(), ship)
+    return (p.x, p.y, p.z)
+
+
+def test_the_drain_runs_the_c_detonate_not_the_module_patch(rig, monkeypatch):
+    """Option A (Ruling OVR-1; fix round 2 F4c): the native drain calls the
+    C detonate directly, so a patch of the module's ``detonate`` is not
+    called by it -- each armed ship still detonates, in drain order -- while
+    a Python caller of ``warp_core_breach.detonate`` reaches the patch."""
     seen = []
     monkeypatch.setattr(warp_core_breach, "detonate",
                         lambda ship, ship_instances=None: seen.append(
@@ -124,5 +131,35 @@ def test_the_drain_calls_the_module_detonate_by_name(rig, monkeypatch):
     warp_core_breach.arm(a)
     warp_core_breach.arm(b)
     warp_core_breach.advance(0.0, ship_instances=rig.instances)
+    assert seen == []
+    assert [s["world_center"] for s in shockwaves.render_data()] == [
+        pytest.approx(_core(a)), pytest.approx(_core(b))]
+    assert warp_core_breach.breached() == [a, b]
+    warp_core_breach.detonate(a, ship_instances=rig.instances)
+    assert seen == [(a, rig.instances)]
+
+
+def test_the_detonate_observer_stands_in_for_each_drain_detonation(rig):
+    """The TEST-ONLY seam (``dq_set_detonate_observer``): every drain
+    detonation is ``fn(ship, ship_instances, body)`` in place of the C
+    detonate, in drain order; ``body(ship, ship_instances)`` runs the real
+    one. Not calling it suppresses the detonation (an intercept)."""
+    import _dauntless_host as _h
+    seen = []
+
+    def observer(ship, ship_instances, body):
+        seen.append((ship, ship_instances))
+        if ship is a:
+            body(ship, ship_instances)
+    a, b = rig.ship(), rig.ship(5.0, 0.0)
+    _h.dq_set_detonate_observer(observer)
+    try:
+        warp_core_breach.arm(a)
+        warp_core_breach.arm(b)
+        warp_core_breach.advance(0.0, ship_instances=rig.instances)
+    finally:
+        _h.dq_set_detonate_observer(None)
     assert seen == [(a, rig.instances), (b, rig.instances)]
-    assert shockwaves.render_data() == []
+    (shock,) = shockwaves.render_data()
+    assert shock["world_center"] == pytest.approx(_core(a))
+    assert warp_core_breach.breached() == [a, b]

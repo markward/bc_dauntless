@@ -30,6 +30,14 @@
 //     dq_ib_hole_radius(blast_radius, dist), dq_ib_configure(...)
 //   dq_set_observer(fn | None)   TEST-ONLY: fn(name, *args) after each mesh
 //                                query / record / shockwave (below)
+//   dq_set_detonate_observer(fn | None)  TEST-ONLY (OVR-1 fix round 2 F4c):
+//                                the drain's detonation becomes fn(ship,
+//                                ship_instances, body) in place of the C
+//                                detonate; body(ship, ship_instances) runs
+//                                it. Cleared by tests/conftest.py.
+//
+// The drain calls the C detonate directly (Ruling OVR-1 option A): a patch
+// of warp_core_breach.detonate is seen by Python callers only.
 //
 // THE RECORD LAYING is the host's own binding bodies (mesh_queries.h:
 // ray_trace_mesh, hull_damage_add, damage_decal_add, breach_burst,
@@ -49,8 +57,6 @@
 // goes, with its context string, to the C log_swallowed (dev_log.h; Ruling
 // OVR-1 slice 4f: no lookup, so a patch of the Python name is not called):
 //   engine.appc.hull_breakup.after_wear   at the deleted bodies' positions
-//   engine.appc.warp_core_breach.detonate the drain's call (the module's
-//                                         patch point kept)
 //   engine.systems.frames.view_offset     frames.view_offset(containing
 //                                         set): view coordinates (ours,
 //                                         Python-owned frame state; one call
