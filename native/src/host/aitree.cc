@@ -178,13 +178,6 @@ struct Names {
     PyObject* ps_normal;             // "PS_NORMAL"
     PyObject* ps_skip_active;        // "PS_SKIP_ACTIVE"
     PyObject* ps_skip_dormant;       // "PS_SKIP_DORMANT"
-    PyObject* tick_preprocessing;    // "_tick_preprocessing"
-    PyObject* tick_plain;            // "_tick_plain"
-    PyObject* tick_priority_list;    // "_tick_priority_list"
-    PyObject* tick_sequence;         // "_tick_sequence"
-    PyObject* tick_random;           // "_tick_random"
-    PyObject* tick_conditional;      // "_tick_conditional"
-    PyObject* tick_builder;          // "_tick_builder"
     // S3, the root-end reconciliation.
     PyObject* focused_keep;          // "_focused_preprocessors_keep"
     PyObject* active_keep;           // "_active_nodes_keep"
@@ -290,13 +283,6 @@ const Names* names() {
         {&n->ps_normal, "PS_NORMAL"},
         {&n->ps_skip_active, "PS_SKIP_ACTIVE"},
         {&n->ps_skip_dormant, "PS_SKIP_DORMANT"},
-        {&n->tick_preprocessing, "_tick_preprocessing"},
-        {&n->tick_plain, "_tick_plain"},
-        {&n->tick_priority_list, "_tick_priority_list"},
-        {&n->tick_sequence, "_tick_sequence"},
-        {&n->tick_random, "_tick_random"},
-        {&n->tick_conditional, "_tick_conditional"},
-        {&n->tick_builder, "_tick_builder"},
         {&n->focused_keep, "_focused_preprocessors_keep"},
         {&n->active_keep, "_active_nodes_keep"},
         {&n->lost_focus, "LostFocus"},
@@ -3099,18 +3085,55 @@ PyObject* live_object(std::int64_t h) {
     return Py_NewRef(o);
 }
 
-// The ai_driver global naming kind `kind`'s forwarder (`_tick_plain`, ...).
-PyObject* tick_name_of(const Names* n, int kind) {
-    switch (kind) {
-        case kPlain: return n->tick_plain;
-        case kPriorityList: return n->tick_priority_list;
-        case kSequence: return n->tick_sequence;
-        case kRandom: return n->tick_random;
-        case kConditional: return n->tick_conditional;
-        case kPreprocessing: return n->tick_preprocessing;
-        case kBuilder: return n->tick_builder;
-        default: return nullptr;
+// THE BREAKDOWN'S C HANDLERS (OVR-1 fix round 2 F4g; Mark: "remove the
+// python callbacks"): with DAUNTLESS_AI_BREAKDOWN on, `_timed_dispatch`
+// (the Python profiler whose table the breakdown report reads) is handed a
+// stock kind's C handler -- a C function running the kind's native body on
+// the node, as the `_tick_<kind>` forwarder's aitree_run did -- never the
+// ai_driver global `_tick_<kind>` (a patch of it is seen by Python callers
+// only). One per kind, made on first use, held for good. Borrowed, or
+// nullptr with an error.
+PyObject* driver_globals();
+PyObject* run_node_impl(const Ctx& c, int kind, PyObject* ai, PyObject* gt);
+
+PyObject* kind_handler_py(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "a stock AI handler takes (ai, game_time)");
+        return nullptr;
     }
+    const long kind = PyLong_AsLong(self);
+    if (kind == -1 && PyErr_Occurred()) return nullptr;
+    if (require_configured() < 0) return nullptr;
+    try {
+        const Names* n = names();
+        if (n == nullptr) return nullptr;
+        PyObject* g = driver_globals();
+        if (g == nullptr) return nullptr;
+        return run_node_impl(Ctx{g, n}, static_cast<int>(kind), args[0], args[1]);
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+}
+
+PyMethodDef g_kind_handler_def = {
+    "stock_ai_handler",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&kind_handler_py)),
+    METH_FASTCALL,
+    "A stock AI kind's native body on (ai, game_time): the breakdown's handler "
+    "(aitree.cc THE BREAKDOWN'S C HANDLERS)."};
+
+PyObject* kind_handler(int kind) {
+    static PyObject* handlers[kKinds] = {};
+    if (kind <= kNotStock || kind >= kKinds) {
+        PyErr_Format(PyExc_SystemError, "aitree: no stock AI kind %d", kind);
+        return nullptr;
+    }
+    if (handlers[kind] == nullptr) {
+        Ref k(PyLong_FromLong(kind));
+        if (!k) return nullptr;
+        handlers[kind] = PyCFunction_New(&g_kind_handler_def, k.get());
+    }
+    return handlers[kind];
 }
 
 // ── HostBridge's ops (THE BRIDGE above; Stage 5c Task 5) ──────────────────
@@ -3226,10 +3249,12 @@ int HostBridge::timed(std::int64_t node, aw::NodeKind kind, double, std::int64_t
     Ref ai(live_object(node));
     if (!ai) return -1;
     // return _timed_dispatch(handler, ai, game_time): a stock kind's handler
-    // is the ai_driver global `_tick_<kind>` (its forwarder), read by name
-    // here (a diagnostic path, aitree.h).
-    Ref h(load_global(c_.g, tick_name_of(c_.n, static_cast<int>(kind))));
-    if (!h) return -1;
+    // is its C handler (THE BREAKDOWN'S C HANDLERS above; a diagnostic
+    // path, aitree.h). `_timed_dispatch` is the Python profiler itself,
+    // looked up by name: its table is the breakdown report's.
+    PyObject* const hb = kind_handler(static_cast<int>(kind));
+    if (hb == nullptr) return -1;
+    Ref h(Py_NewRef(hb));
     Ref fn(load_global(c_.g, c_.n->timed_dispatch));
     if (!fn) return -1;
     Ref r(call3(fn.get(), h.get(), ai.get(), gt_));
@@ -4645,10 +4670,10 @@ PyObject* roster_count(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 
 // aitree_run(name, globals, *args): the native body of one of ai_driver's
 // forwarders with a Python caller outside the walk (Stage 5a Task 6a): the
-// seven `_tick_*` handlers (`_resolve_dispatch`'s answers, which
-// `_timed_dispatch` and a foreign type's handler call) and
-// `_dispatch_lost_focus` (ships._deactivate_ai_tree). The walk itself runs
-// these bodies directly. `name` is the Python function's name; globals is
+// seven `_tick_*` handlers (`_resolve_dispatch`'s answers, which a foreign
+// type's handler may call) and `_dispatch_lost_focus`. The walk, the
+// breakdown (its C handlers) and the row-less detach run these bodies
+// directly (OVR-1 fix round 2 F4f / F4g). `name` is the Python function's name; globals is
 // ai_driver's module dict.
 PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs < 2 || !PyUnicode_Check(args[0]) || !PyDict_Check(args[1])) {

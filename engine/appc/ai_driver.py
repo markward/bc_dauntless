@@ -72,10 +72,11 @@ PS_DONE = PreprocessingAI.PS_DONE
 #
 # With the native walker (aitree.cc) the breakdown costs a Python frame per
 # node: when it is on, the native _dispatch_ai hands each handler to the
-# Python _timed_dispatch below (a stock node's handler is the `_tick_<kind>`
-# global, read by name at that dispatch), which calls the handler's forwarder
-# (which runs the native body). The walk's results are identical, and the self-times
-# are those of the native handler bodies plus that forwarder frame, so read
+# Python _timed_dispatch below (a stock node's handler is the kind's C
+# handler, aitree.cc THE BREAKDOWN'S C HANDLERS: no `_tick_<kind>` global is
+# read, OVR-1 fix round 2 F4g), which calls it (the native body). The walk's
+# results are identical, and the self-times are those of the native handler
+# bodies plus the _timed_dispatch frame, so read
 # them as relative weights, never as the cost of the walk with the breakdown
 # off (aitree.h says the same).
 _AI_BREAKDOWN = {} if os.environ.get("DAUNTLESS_AI_BREAKDOWN") else None
@@ -589,8 +590,8 @@ def _note_due_ret(when: float) -> bool:
 #
 # What stays here is what a Python caller outside the walk uses: the roster
 # and walk entry points (tick_all_ai, tick_ai), the seven `_tick_*` handlers
-# (`_resolve_dispatch` answers them, the DAUNTLESS_AI_BREAKDOWN
-# `_timed_dispatch` calls them, a foreign type's handler may too),
+# (`_resolve_dispatch` answers them, a foreign type's handler may call them;
+# the DAUNTLESS_AI_BREAKDOWN `_timed_dispatch` gets C handlers instead),
 # `_dispatch_lost_focus` (a test's or script's own call: native code runs
 # its C body directly) and the two S2 entry points. The forwarders with no Python caller (`_dispatch_ai`, the
 # focus helpers, the reconcilers, `_dispatch_priority_child`,

@@ -482,14 +482,16 @@
 // row (P7): 5a's arm calling a test double's own SetActive is gone.
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
-// handler to the Python `_timed_dispatch`: a foreign type's handler, or for
-// a stock kind the ai_driver global `_tick_<kind>` (its forwarder) read by
-// name at that dispatch, which `_timed_dispatch` calls (and so the native
-// body) under a timer. `_AI_BREAKDOWN` is read once per roster run, in its
+// handler to the Python `_timed_dispatch` (the profiler whose table the
+// breakdown report reads; called by name): a foreign type's handler, or for
+// a stock kind its C handler (aitree.cc THE BREAKDOWN'S C HANDLERS: the
+// kind's native body; OVR-1 fix round 2 F4g, no `_tick_<kind>` global is
+// read), which `_timed_dispatch` calls under a timer. `_AI_BREAKDOWN` is read once per roster run, in its
 // prologue, and handed to every root walk of that run (R15; Stage 5c Task
 // 7); any other host entry (aitree_tick, aitree_run, a condition entry)
-// reads it once. Not at each dispatch. The results are the same; the timings carry one
-// Python frame per node that the walk does not have with the breakdown off.
+// reads it once. Not at each dispatch. The results are the same; the timings carry the
+// `_timed_dispatch` frame per node that the walk does not have with the
+// breakdown off.
 // A diagnostic only.
 //
 // THE SCRIPT STEP (native App layer Stage 5a Task 4; our design, the SDK
@@ -906,8 +908,9 @@
 //    type is decided once: a type whose bases are reassigned after its first
 //    walk keeps its first kind until `aitree_kind_cache_clear()`, as its
 //    `_DISPATCH_BY_TYPE` entry kept its handler. With the breakdown on, a
-//    stock kind's handler is read by name (`_tick_<kind>`), where Python
-//    hands `_timed_dispatch` the `_DISPATCH_BY_TYPE` entry.
+//    stock kind's handler is its C handler (never the `_tick_<kind>`
+//    global; OVR-1 fix round 2 F4g), where Python handed
+//    `_timed_dispatch` the `_DISPATCH_BY_TYPE` entry.
 //  - On an exception, Python keeps the frame's locals alive through the
 //    traceback (the frame object) until the caller's `except` clause ends;
 //    the native roster releases them before it returns the error. A

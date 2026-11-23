@@ -171,20 +171,26 @@ def test_the_native_kind_follows_resolve_dispatch(cls, monkeypatch):
     assert ai_driver._DISPATCH_BY_TYPE == {}, "a stock type was cached there"
 
 
-def test_the_breakdown_hands_timed_dispatch_the_tick_forwarder(monkeypatch):
-    """With ``_AI_BREAKDOWN`` set, ``_timed_dispatch`` gets the ai_driver
-    global ``_tick_<kind>``, looked up by name at the dispatch (a stock type's
-    ``_DISPATCH_BY_TYPE`` entry is not read), or a foreign type's handler."""
+def test_the_breakdown_hands_timed_dispatch_the_c_handler(monkeypatch):
+    """With ``_AI_BREAKDOWN`` set, ``_timed_dispatch`` (the Python profiler
+    whose table the breakdown report reads) gets, for a stock type, the
+    kind's C handler (OVR-1 fix round 2 F4g: no ``_tick_<kind>`` global is
+    read, so a patch of one is not handed; a stock type's
+    ``_DISPATCH_BY_TYPE`` entry is not read either), or a foreign type's
+    handler. The C handler runs the kind's native body; a Python caller of
+    ``_tick_plain`` still reaches the patch."""
     seen = []
     monkeypatch.setattr(ai_driver, "_AI_BREAKDOWN", {})
     monkeypatch.setattr(ai_driver, "_timed_dispatch",
                         lambda h, ai, t: seen.append((h, ai)) or US_ACTIVE)
+    patched = []
 
     def by_name(ai, t):
+        patched.append(ai)
         return US_ACTIVE
     monkeypatch.setattr(ai_driver, "_tick_plain", by_name)
-    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, PlainAI,
-                        lambda ai, t: US_DONE)
+    stock_entry = lambda ai, t: US_DONE  # noqa: E731
+    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, PlainAI, stock_entry)
 
     def foreign(ai, t):
         return US_ACTIVE
@@ -193,7 +199,42 @@ def test_the_breakdown_hands_timed_dispatch_the_tick_forwarder(monkeypatch):
     other = _Foreign()
     ai_driver.tick_ai(node, 1.0)
     ai_driver.tick_ai(other, 1.0)
-    assert seen == [(by_name, node), (foreign, other)]
+    assert [ai for _, ai in seen] == [node, other]
+    handler = seen[0][0]
+    assert handler is not by_name and handler is not stock_entry
+    assert seen[1][0] is foreign
+    before = _counts()
+    assert handler(node, 2.0) == US_ACTIVE
+    assert _delta(before)[_KIND_INDEX["_tick_plain"]] == 1
+    assert patched == []
+    ai_driver._tick_plain(node, 3.0)
+    assert patched == [node]
+
+
+def test_the_breakdown_path_reads_no_tick_global(monkeypatch):
+    """OVR-1 fix round 2 F4g (Mark: "remove the python callbacks"): with the
+    breakdown on, a walk over several stock kinds times each node's C
+    handler through the real ``_timed_dispatch`` and never calls an
+    ai_driver ``_tick_<kind>`` global; the breakdown table fills by node
+    class as before."""
+    monkeypatch.setattr(ai_driver, "_AI_BREAKDOWN", {})
+    called = []
+    for name in _KIND_INDEX:
+        monkeypatch.setattr(ai_driver, name,
+                            lambda ai, t, _n=name: called.append(_n))
+    from engine.appc.ai import PriorityListAI_Create, SequenceAI_Create
+    seq = SequenceAI_Create(None, "seq")
+    seq.AddAI(_leaf(_Script()))
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(seq, 0)
+    before = _counts()
+    assert ai_driver.tick_ai(root, 1.0) == US_ACTIVE
+    delta = _delta(before)
+    assert called == []
+    for kind in ("_tick_priority_list", "_tick_sequence", "_tick_plain"):
+        assert delta[_KIND_INDEX[kind]] >= 1, (kind, delta)
+    assert {"PriorityListAI", "SequenceAI", "PlainAI"} <= set(
+        ai_driver._AI_BREAKDOWN), ai_driver._AI_BREAKDOWN
 
 
 def test_the_roster_spy_sees_each_roster_walk_once_and_no_script_getai(
