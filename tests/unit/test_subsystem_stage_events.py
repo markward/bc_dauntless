@@ -282,8 +282,8 @@ def test_repair_done_discards_then_fires(monkeypatch):
     # The queue is the bay's record and the body C (Task 10): the event's
     # handler sees the item already discarded.
     _sm.put(bay, _queue=(item,))
-    monkeypatch.setattr(
-        App.g_kEventManager, "AddEvent",
+    event_posts.intercept(
+        monkeypatch,
         lambda e: order.append((e.GetEventType(), e.GetSource(),
                                 _sm.get(bay, "_queue"))))
     _post("REPAIR_DONE", _h_of(bay), _h_of(item))
