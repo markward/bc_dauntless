@@ -3,6 +3,9 @@
 #include "object_ids.h"
 
 #include "ai_ids.h"
+#include "debris_chunks.h"
+#include "method_table.h"
+#include "native_base.h"
 
 #include <cstdint>
 #include <vector>
@@ -100,9 +103,6 @@ int call_hook(PyObject* obj, bool findable) {
     return 0;
 }
 
-// obj.GetObjID(): a NEW reference, or nullptr.
-PyObject* obj_id_of(PyObject* obj) { return PyObject_CallMethodNoArgs(obj, s_get_obj_id); }
-
 PyObject* dict_values(PyObject* d) {
     // `d.copy().values()`: the copy runs in C with no per-entry allocation,
     // so no collection (whose finalizers register or unregister ids) can
@@ -172,7 +172,7 @@ PyObject* py_unregister(PyObject*, PyObject* obj_id) {
 // register(obj): `_registry[obj.GetObjID()] = obj`, then the hook.
 PyObject* py_register(PyObject*, PyObject* obj) {
     if (ensure() < 0) return nullptr;
-    PyObject* id = obj_id_of(obj);
+    PyObject* id = obj_id(obj);  // as native code calls it
     if (id == nullptr) return nullptr;
     const int rc = PyDict_SetItem(g_strong, id, obj);
     Py_DECREF(id);
@@ -190,7 +190,7 @@ PyObject* py_clear_weak(PyObject*, PyObject*) {
 // hold_weakly(obj): its strong entry, if any, becomes a weak one.
 PyObject* py_hold_weakly(PyObject*, PyObject* obj) {
     if (ensure() < 0) return nullptr;
-    PyObject* id = obj_id_of(obj);
+    PyObject* id = obj_id(obj);  // as native code calls it
     if (id == nullptr) return nullptr;
     PyObject* was = pop(g_strong, id);
     int rc = was == nullptr ? -1 : 0;
@@ -575,6 +575,15 @@ int install(PyObject* module) {
     if (r == nullptr) return -1;
     Py_DECREF(r);
     return 0;
+}
+
+PyObject* obj_id(PyObject* o) {
+    if (debris_chunks::is_chunk(o)) return debris_chunks::get_obj_id(o, nullptr);
+    if (const method_table::Entry* e = method_table::resolve_fixed(o, "GetObjID"))
+        return method_table::call_fixed0(*e, o);
+    if (ensure() < 0) return nullptr;
+    if (native_base::check(o)) return PyObject_GetAttr(o, s_obj_id);  // the SLOT body
+    return PyObject_CallMethodNoArgs(o, s_get_obj_id);
 }
 
 }  // namespace dauntless::host::object_ids

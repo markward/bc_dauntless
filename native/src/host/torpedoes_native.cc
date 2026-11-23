@@ -2,6 +2,7 @@
 // runtime phase 2 Task 11c slice 1). torpedoes_native.h has the shape.
 
 #include "torpedoes_native.h"
+#include "object_ids.h"
 
 #include <cmath>
 #include <cstdint>
@@ -1270,7 +1271,7 @@ int source_key(PyObject* src, bool* has, std::int64_t* id) {
     if (!imp) return -1;
     const int yes = PyObject_IsTrue(imp.get());
     if (yes <= 0) return yes;
-    Ref sid(PyObject_CallMethod(src, "GetObjID", nullptr));
+    Ref sid(dauntless::host::object_ids::obj_id(src));
     if (!sid || int_i64(sid.get(), id) < 0) return -1;
     *has = true;
     return 0;
@@ -1285,7 +1286,7 @@ PyObject* record_source(PyObject* t) {
 int scan_put(PyObject* t) {
     double v[3];
     if (velocity_of(t, v) < 0) return -1;
-    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    Ref tid(dauntless::host::object_ids::obj_id(t));
     Ref xf(tid ? PyObject_GetAttrString(t, "_xform") : nullptr);
     if (!xf) return -1;
     Ref xi(PySequence_GetItem(xf.get(), 0));
@@ -1324,7 +1325,7 @@ int scan_drop(PyObject* t) {
     const int live = scan_live_now(t);
     if (live <= 0 || g_scan_dirty) return live < 0 ? -1 : 0;
     if (scan_touch() < 0) return -1;
-    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    Ref tid(dauntless::host::object_ids::obj_id(t));
     std::int64_t id;
     if (!tid || as_i64(tid.get(), &id) < 0) return -1;
     dauntless::torpedo_scan().remove(id);
@@ -1359,7 +1360,7 @@ int scan_follow(PyObject* t, int m) {
     const int live = scan_live_now(t);
     if (live <= 0 || g_scan_dirty) return live < 0 ? -1 : 0;
     if (scan_touch() < 0) return -1;
-    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    Ref tid(dauntless::host::object_ids::obj_id(t));
     std::int64_t id;
     if (!tid || as_i64(tid.get(), &id) < 0) return -1;
     if (m == kVelocity) {
@@ -1386,7 +1387,7 @@ int scan_regroup(PyObject* t, PyObject* old, PyObject* nw) {
     if (scan_touch() < 0) return -1;
     if (g_scan_dirty) return 0;
     group_leave(old);
-    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    Ref tid(dauntless::host::object_ids::obj_id(t));
     std::int64_t id;
     if (!tid || as_i64(tid.get(), &id) < 0) return -1;
     dauntless::torpedo_scan().set_group(id, group_join(nw));
@@ -1473,7 +1474,7 @@ int push_visual(PyObject* t, std::int64_t h) {
 // The torpedo's incoming-torpedo scan key (GetObjID), which K3 writes its
 // velocities under; none for an id the row cannot hold. 0, or -1.
 int scan_id(PyObject* t, std::optional<std::int64_t>* out) {
-    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    Ref tid(dauntless::host::object_ids::obj_id(t));
     if (!tid) return -1;
     out->reset();
     if (PyLong_CheckExact(tid.get())) {
@@ -1882,7 +1883,7 @@ PyObject* py_get_by_id(PyObject*, PyObject* obj_id) {
     if (!it) return nullptr;
     while (PyObject* t = PyIter_Next(it.get())) {
         Ref tr(t);
-        Ref id(PyObject_CallMethod(t, "GetObjID", nullptr));
+        Ref id(dauntless::host::object_ids::obj_id(t));
         if (!id) return nullptr;
         const int eq = PyObject_RichCompareBool(id.get(), obj_id, Py_EQ);
         if (eq < 0) return nullptr;

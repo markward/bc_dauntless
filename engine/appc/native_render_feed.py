@@ -273,17 +273,16 @@ def forget_ships_iid(iid) -> None:
 
 
 def _glow_predicates_native(sub, depth=0) -> bool:
-    """Our design: the region subsystem's IsDisabled / IsDestroyed /
-    GetConditionPercentage / GetMaxCondition are exactly the ones
-    render_feed.cc ports (fire_gates.h subsystem_class_is_disabled: the
-    WeaponSystem aggregate for weapon_kind 1-7, ShipSubsystem's rule
-    otherwise), recursing into an aggregate's children; and the region
-    subsystem's parent system has a Subsystem row (subsystem_glow.unpowered
-    reads it). Port coverage of our own stock classes, checked once per
-    registration."""
-    from engine.appc.subsystems import ShipSubsystem
-    from engine.appc.weapon_subsystems import WeaponSystem
-    cls = type(sub)
+    """Our design: render_feed.cc's port of the region subsystem's
+    IsDisabled / IsDestroyed / GetConditionPercentage / GetMaxCondition
+    (fire_gates.h subsystem_class_is_disabled: the WeaponSystem aggregate
+    for weapon_kind 1-7, ShipSubsystem's rule otherwise) can step it: the
+    region subsystem's parent system has a Subsystem row
+    (subsystem_glow.unpowered reads it) and an aggregate's tree of children
+    is at most 32 deep. Checked once per registration. A class's own
+    override or a patch of those methods is not looked for: the port reads
+    the records (Ruling OVR-1 retired the stock-identity check, AUD-3);
+    Python callers still see the override."""
     if depth == 0:
         parent = _h.subsystem_parent_subsystem(sub)
         if parent is not None:
@@ -291,20 +290,12 @@ def _glow_predicates_native(sub, depth=0) -> bool:
             if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
                     != native_combat._kind("Subsystem"):
                 return False
-    if (getattr(cls, "GetConditionPercentage", None)
-            is not ShipSubsystem.GetConditionPercentage
-            or getattr(cls, "GetMaxCondition", None)
-            is not ShipSubsystem.GetMaxCondition):
-        return False
-    dis = getattr(cls, "IsDisabled", None)
-    des = getattr(cls, "IsDestroyed", None)
-    if 1 <= native_combat._weapon_kind_of_class(cls) <= 7:
-        if dis is not WeaponSystem.IsDisabled or \
-                des is not WeaponSystem.IsDestroyed or depth > 32:
+    if 1 <= native_combat._weapon_kind_of_class(type(sub)) <= 7:
+        if depth > 32:
             return False
         return all(_glow_predicates_native(c, depth + 1)
                    for c in _h.subsystem_children(sub))
-    return dis is ShipSubsystem.IsDisabled and des is ShipSubsystem.IsDestroyed
+    return True
 
 
 #: _glow_regions' / _emit_specs' answer for a subsystem (or its parent

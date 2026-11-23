@@ -50,8 +50,8 @@
 //                 the call's ships, so its outages end;
 //   NOT_STOCK     its class overrides GetWarpEngineSubsystem (Object
 //                 warp_lookup_stock 0), or its warp engine's class overrides
-//                 IsWarping (Subsystem is_warping_stock 0) (R5, per type,
-//                 decided at registration);
+//                 IsWarping (Subsystem is_warping_stock 0): only a raw
+//                 test write since Ruling OVR-1 retired R5 (AUD-3);
 //   WARP_REF      its _warp_engine_subsystem names no row (-2 or freed);
 //   FRAME         its containing set, or that set's resolved frame, cannot
 //                 be read (-2 / a freed row, Python's frame lookup raised)

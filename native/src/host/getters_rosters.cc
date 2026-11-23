@@ -16,17 +16,15 @@
 namespace dauntless::host::method_getters::detail {
 namespace {
 
-// The collision roster's radius filter (Stage 4c Task 3) reads an
-// ObjectClass's NATIVE RECORD (C runtime phase 2 Task 8, objects_native.h):
-// a patch or subclass override of GetRadius changes Python callers only
-// (programme spec §3.2). THE BLOCKER's planet rows (Task 4) still honour a
-// planet class's own GetRadius / GetWorldLocation / GetContainingSet /
-// IsHidden (objects::is_stock_method, else the call): the recorded
-// k2_planets_vectors pin overriding classes' answers, so removing it moves
-// a fixture and waits for Mark's ruling (the Task 8 report; method_table.h
-// lists it). A stock class reads the record. An object that is no
-// ObjectClass (a debris chunk, a test double) is asked by attribute.
-// Float maths here, under this file's -ffp-contract=off.
+// The collision roster's radius filter (Stage 4c Task 3) and THE BLOCKER's
+// planet rows (Task 4) read an ObjectClass through its C functions on its
+// NATIVE RECORD (C runtime phase 2 Task 8, objects_native.h): a patch, a
+// subclass override or an instance attribute of GetRadius /
+// GetWorldLocation / GetContainingSet / IsHidden changes Python callers only
+// (programme spec §3.2; Ruling OVR-1 retired the planet rows' override arms
+// and re-recorded k2_planets_vectors). An object that is no ObjectClass (a
+// debris chunk, a test double) has no such C function and is asked by
+// attribute. Float maths here, under this file's -ffp-contract=off.
 
 // "GetRadius" / "GetWorldLocation" / "GetContainingSet" / "IsHidden",
 // interned, or nullptr with MemoryError (tried again next time).
@@ -65,19 +63,6 @@ int radius_value(PyObject* self, double* d, PyObject** v) {
     return *v == nullptr ? -1 : 0;
 }
 
-// `obj.GetRadius()` for THE BLOCKER's planet rows: the record when the
-// class's GetRadius is ObjectClass's own, else the call (the override).
-int planet_radius_value(PyObject* self, double* d, PyObject** v) {
-    *v = nullptr;
-    PyObject* name = get_radius_name();
-    if (name == nullptr) return -1;
-    const int stock = dauntless::host::objects::is_stock_method(self, name);
-    if (stock < 0) return -1;
-    if (stock) return radius_value(self, d, v);
-    *v = PyObject_CallMethodNoArgs(self, name);
-    return *v == nullptr ? -1 : 0;
-}
-
 int radius_positive_of(PyObject* self) {
     double d;
     PyObject* v;
@@ -96,18 +81,18 @@ int radius_positive_of(PyObject* self) {
 }
 
 // `frames.containing_set(obj) is pset`: 1, 0, or -1 with the error. An
-// ObjectClass answers from its record; any other object is None unless
-// ids.implements(obj, "GetContainingSet") (the name in some class dict of
-// the MRO), then the call.
+// ObjectClass answers from its record (GetContainingSet's C function); any
+// other object is None unless ids.implements(obj, "GetContainingSet") (the
+// name in some class dict of the MRO), then the call.
 int planet_contained(PyObject* obj, PyObject* pset) {
     PyObject* s;
-    PyObject* name = get_containing_set_name();
-    if (name == nullptr) return -1;
-    const int stock = dauntless::host::objects::is_stock_method(obj, name);
-    if (stock < 0) return -1;
-    if (stock) {
-        s = dauntless::host::objects::containing_set_of(obj);
+    const int object = dauntless::host::objects::is_object_class(obj);
+    if (object < 0) return -1;
+    if (object) {
+        s = dauntless::host::objects::get_containing_set(obj, nullptr);
     } else {
+        PyObject* name = get_containing_set_name();
+        if (name == nullptr) return -1;
         if (_PyType_Lookup(Py_TYPE(obj), name) == nullptr) return 0;  // None is not pset
         s = PyObject_CallMethodNoArgs(obj, name);
     }
@@ -122,12 +107,15 @@ int planet_contained(PyObject* obj, PyObject* pset) {
 int planet_location(PyObject* obj, PyObject* xyz[3]) {
     xyz[0] = xyz[1] = xyz[2] = nullptr;
     Own c;
-    PyObject* name = get_world_location_name();
-    if (name == nullptr) return -1;
-    const int stock = dauntless::host::objects::is_stock_method(obj, name);
-    if (stock < 0) return -1;
-    if (stock) c.reset(get_world_location(obj, nullptr));
-    else c.reset(PyObject_CallMethodNoArgs(obj, name));
+    const int object = dauntless::host::objects::is_object_class(obj);
+    if (object < 0) return -1;
+    if (object) {
+        c.reset(get_world_location(obj, nullptr));  // the C function
+    } else {
+        PyObject* name = get_world_location_name();
+        if (name == nullptr) return -1;
+        c.reset(PyObject_CallMethodNoArgs(obj, name));
+    }
     if (!c) return -1;
     double v[3];
     const bool have = point_doubles(c.p, v);
@@ -148,11 +136,15 @@ int planet_location(PyObject* obj, PyObject* xyz[3]) {
     return 0;
 }
 
-// `float(obj.GetRadius())`: a new reference, or nullptr with the error.
+// `float(obj.GetRadius())`: a new reference, or nullptr with the error. An
+// ObjectClass: GetRadius's C function (its record).
 PyObject* planet_world_radius(PyObject* obj) {
+    const int object = dauntless::host::objects::is_object_class(obj);
+    if (object < 0) return nullptr;
+    if (object) return get_radius(obj, nullptr);
     double d;
     PyObject* v;
-    const int got = planet_radius_value(obj, &d, &v);
+    const int got = radius_value(obj, &d, &v);
     if (got < 0) return nullptr;
     if (got == 1) return PyFloat_FromDouble(d);
     PyObject* f = PyNumber_Float(v);
@@ -160,17 +152,19 @@ PyObject* planet_world_radius(PyObject* obj) {
     return f;
 }
 
-// `bool(obj.IsHidden())`: 1, 0, or -1 with the error.
+// `bool(obj.IsHidden())`: 1, 0, or -1 with the error. An ObjectClass:
+// IsHidden's C function (its record).
 int planet_hidden(PyObject* obj) {
-    PyObject* name = is_hidden_name();
-    if (name == nullptr) return -1;
-    const int stock = dauntless::host::objects::is_stock_method(obj, name);
-    if (stock < 0) return -1;
-    if (stock) {
-        if (const cb::ObjectRow* r = dauntless::host::objects::record_of(obj))
-            return r->_hidden != 0 ? 1 : 0;
+    const int object = dauntless::host::objects::is_object_class(obj);
+    if (object < 0) return -1;
+    PyObject* v;
+    if (object) {
+        v = dauntless::host::objects::is_hidden(obj, nullptr);
+    } else {
+        PyObject* name = is_hidden_name();
+        if (name == nullptr) return -1;
+        v = PyObject_CallMethodNoArgs(obj, name);
     }
-    PyObject* v = PyObject_CallMethodNoArgs(obj, name);
     if (v == nullptr) return -1;
     const int t = PyObject_IsTrue(v);
     Py_DECREF(v);

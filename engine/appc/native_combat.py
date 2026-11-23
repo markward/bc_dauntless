@@ -689,10 +689,6 @@ def reset() -> None:
     _class_hidden.clear()
     _repair_bay_by_type.clear()
     _power_kind_by_type.clear()
-    _nebula_stock_by_type.clear()
-    _warp_stock_by_type.clear()
-    _defensive_stock_by_type.clear()
-    _warp_in_by_type.clear()
     _warp_hold_by_type.clear()
     _dmg_classes.clear()
     for k in _dmg_counts:
@@ -4498,9 +4494,9 @@ def _flags(obj, h) -> dict:
         # THE FLAG; C runtime phase 2 Task 12), written by C, never here.
         return {
             "is_meta_nebula": int(isinstance(obj, MetaNebula)),
-            # The native nebula tracker visits a MetaNebula whose class
-            # keeps the stock predicates it stands in for (R5, per type).
-            "nebula_stock": _nebula_stock(type(obj)),
+            # The native nebula tracker visits every MetaNebula (its own
+            # body; Ruling OVR-1 retired R5's override check, AUD-3).
+            "nebula_stock": int(isinstance(obj, MetaNebula)),
             # 0: the target reads dead in K1/K2/K3 (a Planet's IsDead is
             # TGObject's truthy stub in Python); the firing ship hands back.
             "is_damageable": int(isinstance(obj, DamageableObject)),
@@ -4511,13 +4507,12 @@ def _flags(obj, h) -> dict:
             "is_ship_class": int(isinstance(obj, ShipClass)),
             # Weapon.FireDumb's warp-in hold (K1's native dumb fire).
             "arriving": _arriving_flag(obj),
-            # The native radiation driver's is_ship_warping reads the
-            # ship's warp engine through a stock GetWarpEngineSubsystem
-            # (R5, per type).
-            "warp_lookup_stock": _warp_stock(type(obj)),
-            # The native defensive-cloak controller's getters (R5, per
-            # type).
-            "def_ship_stock": _defensive_roles(type(obj)),
+            # The native radiation driver's and warp-state step's warp
+            # engine lookup and the native defensive-cloak controller's
+            # getters read the record, whatever the class overrides
+            # (Ruling OVR-1 retired R5's override checks, AUD-3): always 1.
+            "warp_lookup_stock": 1,
+            "def_ship_stock": 1,
             # The native warp-state step's hold and guards (R5, per type).
             "warp_hold_stock": _warp_hold_stock(type(obj)),
         }
@@ -4530,117 +4525,23 @@ def _flags(obj, h) -> dict:
                 "power_kind": _power_kind(type(obj)),
                 # The native repair piece runs this class's Update.
                 "is_repair_bay": _is_repair_bay(type(obj)),
-                # The native radiation driver's IsWarping (R5, per type).
-                "is_warping_stock": _warp_stock(type(obj)),
-                # The native warp-state step's bodies (R5, per type).
+                # The native radiation driver's IsWarping reads the record
+                # (Ruling OVR-1, AUD-3): always 1.
+                "is_warping_stock": 1,
+                # The native warp-state step's bodies: what the class IS.
                 "warp_in_kind": _warp_in_kind(type(obj))}
     return {}
 
 
-_nebula_stock_by_type: dict = {}
-
-
-def _nebula_stock(cls) -> int:
-    """1 for a MetaNebula class whose IsObjectInNebula and GetDamage are
-    MetaNebula's own, else 0 (native App layer Stage 4d Task 1, ruling R5;
-    our design): the native nebula tracker (nebula_track.h) stands in for
-    the two and REFUSES a nebula of a class that overrides either (counted,
-    logged once), never mis-deciding it. Decided per type, as the class is
-    when its first row registers, against MetaNebula's functions as captured
-    at import (nebula._STOCK_*): a patch of MetaNebula's own method is not
-    stock either."""
-    k = _nebula_stock_by_type.get(cls)
-    if k is None:
-        from engine.appc import nebula
-        k = int(issubclass(cls, nebula.MetaNebula)
-                and cls.IsObjectInNebula is nebula._STOCK_IS_OBJECT_IN_NEBULA
-                and cls.GetDamage is nebula._STOCK_GET_DAMAGE)
-        _nebula_stock_by_type[cls] = k
-    return k
-
-
-_warp_stock_by_type: dict = {}
-
-
-def _warp_stock(cls) -> int:
-    """The native radiation driver's R5 flag (native App layer Stage 4d
-    Task 2, ruling R5; our design), per type, against the functions captured
-    at import: for a ShipClass, 1 when its GetWarpEngineSubsystem is
-    ShipClass's own (ships._STOCK_GET_WARP_ENGINE_SUBSYSTEM); for a
-    WarpEngineSubsystem, 1 when its IsWarping is the stock one
-    (subsystems._STOCK_IS_WARPING); 1 for any other class (the predicate
-    is not asked of it: warp_state.is_ship_warping's isinstance guards).
-    The step REFUSES a ship whose flag (or its warp engine's) is 0: counted,
-    logged once, never mis-decided."""
-    k = _warp_stock_by_type.get(cls)
-    if k is None:
-        from engine.appc import ships, subsystems
-        if issubclass(cls, ships.ShipClass):
-            k = int(cls.GetWarpEngineSubsystem
-                    is ships._STOCK_GET_WARP_ENGINE_SUBSYSTEM)
-        elif issubclass(cls, subsystems.WarpEngineSubsystem):
-            k = int(cls.IsWarping is subsystems._STOCK_IS_WARPING)
-        else:
-            k = 1
-        _warp_stock_by_type[cls] = k
-    return k
-
-
-_defensive_stock_by_type: dict = {}
-
-
-def _defensive_roles(cls) -> int:
-    """The native defensive-cloak controller's R5 flag (native App layer
-    Stage 4d Task 3, ruling R5; our design), per type, against the
-    functions captured at import (ships._STOCK_DEFENSIVE_SHIP): for a
-    ShipClass (def_ship_stock), 1 when GetAI, GetTarget, GetHull,
-    GetCloakingSubsystem and GetPowerSubsystem are the stock ones, else 0;
-    1 for any other Object class (the step reads only ShipClass rows). The
-    step REFUSES a ship whose class lacks it: counted, logged once, never
-    mis-decided. (A subsystem's methods are C since C runtime phase 2 Task
-    9, so the step reads the cloak's, hull's and plant's records and checks
-    only their kind: Task 10 deleted the subsystem roles.)"""
-    k = _defensive_stock_by_type.get(cls)
-    if k is None:
-        from engine.appc import ships
-        if issubclass(cls, ships.ShipClass):
-            k = int(all(getattr(cls, n, None) is f
-                        for n, f in ships._STOCK_DEFENSIVE_SHIP))
-        else:
-            k = 1
-        _defensive_stock_by_type[cls] = k
-    return k
-
-
-_warp_in_by_type: dict = {}
-
-
 def _warp_in_kind(cls) -> int:
-    """The native warp-state step's R5 flag for a subsystem class (native
-    App layer Stage 4d Task 5, ruling R5; our design), per type, against
-    what subsystems._STOCK_WARP_IN captured at import: 0 for a class that
-    is not a WarpEngineSubsystem (the step's isinstance check passes it
-    over); 1 for one keeping the stock step_dewarp_drive, tick_transition,
-    _hold_ship, _end_dewarp_drive, GetParentShip and _climb_to_ship (the
-    same objects) and class constants (the same type and value); 2 for any
-    other WarpEngineSubsystem, which the step REFUSES (counted, logged once
-    naming the class), never mis-steps. Decided when the class's first row
-    registers and cached until reset(): a patch made after that is not seen
-    (subsystems._STOCK_WARP_IN)."""
-    k = _warp_in_by_type.get(cls)
-    if k is None:
-        from engine.appc import subsystems
-        if not issubclass(cls, subsystems.WarpEngineSubsystem):
-            k = 0
-        else:
-            ok = all(getattr(cls, n, None) is f
-                     for n, f in subsystems._STOCK_WARP_IN)
-            for n, v in subsystems._STOCK_WARP_IN_CONSTANTS:
-                c = getattr(cls, n, None)
-                ok = ok and type(c) is type(v) and c == v
-            k = 1 if ok else 2
-        _warp_in_by_type[cls] = k
-    return k
+    """The native warp-state step's class fact for a subsystem class (native
+    App layer Stage 4d Task 5): 0 for a class that is not a
+    WarpEngineSubsystem (the step's isinstance check passes it over), 1 for
+    one. By what the class IS: the step runs its own C body and constants,
+    whatever a subclass overrides or a patch assigns (Ruling OVR-1 retired
+    R5's override check and its value 2, AUD-3)."""
+    from engine.appc import subsystems
+    return int(issubclass(cls, subsystems.WarpEngineSubsystem))
 
 
 _warp_hold_by_type: dict = {}
@@ -5427,14 +5328,15 @@ def _refresh_stale_launches() -> None:
 def _arriving_flag(ship) -> int:
     """warp_state.is_arriving(ship) (Weapon.FireDumb's warp-in hold), read
     from the instance dicts: safe while the ship is still being built."""
-    from engine.appc.ships import ShipClass
+    from engine.appc import ships
     from engine.appc.subsystems import WarpEngineSubsystem
-    if not isinstance(ship, ShipClass):
+    if not isinstance(ship, ships.ShipClass):
         return 0
     # The slot's C getter (ships_native.h; C runtime phase 2 Task 13 fix
-    # round 1: never the bridge's owned descriptor). The slide is owned by
+    # round 1: never the bridge's owned descriptor; Ruling OVR-1: ShipClass's
+    # own, captured at import, never an override). The slide is owned by
     # the sub's row (Stage 4d Task 5): read through its descriptor.
-    sub = ship.GetWarpEngineSubsystem()
+    sub = ships._C_GET_WARP_ENGINE_SUBSYSTEM(ship)
     return int(isinstance(sub, WarpEngineSubsystem)
                and getattr(sub, "_dewarp_drive", None) is not None)
 

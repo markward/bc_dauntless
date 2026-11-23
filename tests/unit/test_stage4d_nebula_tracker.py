@@ -451,14 +451,13 @@ class _OddDamageNebula(MetaNebula):
         return (0.0, 0.0)
 
 
-@pytest.mark.parametrize("cls", [_OddNebula, _OddDamageNebula])
-def test_a_nebula_type_overriding_a_stock_predicate_is_refused(cls, capsys):
-    """Review Focus 4 (R5): a MetaNebula class overriding IsObjectInNebula
-    or GetDamage is refused, decided per type: never visited (no event, no
-    state), counted, logged once."""
+def _odd_world(nebula_cls):
+    """_two_ship_world plus nebula ODD of `nebula_cls` (radius 100 at the
+    origin): its log over two calls and the not_stock count it added."""
     pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
-    odd = cls(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
+    odd = nebula_cls(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
     odd.AddNebulaSphere(0.0, 0.0, 0.0, 100.0)
+    odd.SetupDamage(0.0, 1600.0)
     _LABEL[id(odd)] = "ODD"
     _KEEP.append(odd)
     pset.AddObjectToSet(odd, "ODD")
@@ -466,29 +465,41 @@ def test_a_nebula_type_overriding_a_stock_predicate_is_refused(cls, capsys):
     del _LOG[:]
     _run_one(tracker, pset)
     _run_one(tracker, pset)
-    assert all(e[1] != "ODD" for e in _LOG)
-    assert _LOG == [("ENTER", "N0", "A")]
-    assert nebula_runtime.counts()["not_stock"] == before + 2
-    err = capsys.readouterr().err
-    assert err.count("overrides a stock MetaNebula predicate") == 1
-    assert cls.__name__ in err          # the line names the class
+    return list(_LOG), nebula_runtime.counts()["not_stock"] - before, odd, a
+
+
+@pytest.mark.parametrize("cls", [_OddNebula, _OddDamageNebula])
+def test_a_nebula_type_overriding_a_stock_predicate_is_tracked_as_stock(
+        cls):
+    """Ruling OVR-1 (Mark's option A; AUD-3 retired R5's `_nebula_stock`):
+    a MetaNebula class overriding IsObjectInNebula or GetDamage is tracked
+    exactly as a MetaNebula of the same spheres and damage (the native
+    tracker's own body), nothing refused. A Python caller still sees the
+    override. (Before: refused, counted, logged once.)"""
+    stock_log, stock_refused, _n, _a = _odd_world(MetaNebula)
+    log, refused, odd, a = _odd_world(cls)
+    assert log == stock_log
+    assert any(e[1] == "ODD" for e in log)
+    assert refused == stock_refused == 0
+    if cls is _OddNebula:
+        assert odd.IsObjectInNebula(a) == 1
+    else:
+        assert odd.GetDamage() == (0.0, 0.0)
 
 
 @pytest.mark.parametrize("name", ["IsObjectInNebula", "GetDamage"])
-def test_a_patch_of_metanebula_itself_is_refused(name, monkeypatch):
-    """R5: the stock identities are MetaNebula's functions as captured at
-    import, not the live class attribute: a
-    patch of MetaNebula's OWN method makes every MetaNebula not stock."""
-    from engine.appc import native_combat
-    monkeypatch.setattr(MetaNebula, name,
-                        lambda self, *a: getattr(type(self), "_x", 1))
-    native_combat._nebula_stock_by_type.clear()
-    pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
-    before = nebula_runtime.counts()["not_stock"]
-    del _LOG[:]
-    _run_one(tracker, pset)
-    assert _LOG == []
-    assert nebula_runtime.counts()["not_stock"] == before + 1
+def test_a_patch_of_metanebula_itself_is_not_consulted(name, monkeypatch):
+    """Ruling OVR-1 (AUD-3): a patch of MetaNebula's own method changes
+    Python callers only; every MetaNebula is tracked as without it.
+    (Before: every MetaNebula refused.)"""
+    stock_log, _r, _n, _a = _odd_world(MetaNebula)
+    monkeypatch.setattr(MetaNebula, name, lambda self, *a: "patched")
+    # A class first registered under the patch (no verdict held for it).
+    log, refused, odd, a = _odd_world(type("Fresh", (MetaNebula,), {}))
+    assert log == stock_log != []
+    assert refused == 0
+    assert getattr(odd, name)(*((a,) if name == "IsObjectInNebula"
+                                else ())) == "patched"
 
 
 def test_a_row_less_ship_is_refused_and_counted():

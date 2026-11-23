@@ -548,26 +548,45 @@ def _odd(base, name):
     return type("Odd_" + name.lstrip("_"), (base,), body)
 
 
-@pytest.mark.parametrize("name", _SUB_METHODS + _SUB_CONSTANTS)
-def test_a_warp_engine_class_overriding_a_replaced_member_is_refused(
-        name, capsys):
-    """R5: refused, counted and logged once naming the class; nothing of
-    the ship or its warp engine is written."""
-    cls = _odd(W, name)
-    s = ShipClass()
+def _dewarp_state(cls, ship_cls=ShipClass, name="odd"):
+    """A ship of `ship_cls` with a `cls` warp engine dewarping onto a
+    placement in set "A", after two ticks: (the warp engine's state, its
+    transition clock, the slide's elapsed or None, the ship's location),
+    and the not_stock refusals the ticks added."""
+    s = ship_cls()
     s.SetWarpEngineSubsystem(cls("Warp"))
-    _set("A").AddObjectToSet(s, "odd")
+    _set("A").AddObjectToSet(s, name)
     sub = s.GetWarpEngineSubsystem()
     sub.SetPlacement(PlacementObject())
     sub.SetWarpState(W.WES_WARPING)
     sub.TransitionToState(W.WES_DEWARP_INITIATED)
-    before = (_dump(sub), s.GetWorldLocation().x)
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
     warp_state.tick_warp_states(DT)
-    assert _refusals()["not_stock"] == n + 2
-    assert (_dump(sub), s.GetWorldLocation().x) == before
-    assert capsys.readouterr().err.count(cls.__name__) == 1
+    loc = s.GetWorldLocation()
+    drive = sub._dewarp_drive
+    return ((sub._warp_state, sub._transition_remaining,
+             None if drive is None else drive.elapsed,
+             (loc.x, loc.y, loc.z)), _refusals()["not_stock"] - n)
+
+
+@pytest.mark.parametrize("name", _SUB_METHODS + _SUB_CONSTANTS)
+def test_a_warp_engine_class_overriding_a_replaced_member_is_stepped_as_stock(
+        name):
+    """Ruling OVR-1 (Mark's option A; AUD-3 retired R5's `_warp_in_kind`
+    override check): the native step ignores a WarpEngineSubsystem class's
+    own member or constant -- the slide and the transition are the C
+    body's and the C constants' -- so it steps exactly as a stock warp
+    engine, nothing refused. A Python caller still sees the override.
+    (Before: refused, counted, logged once.)"""
+    stock, stock_refused = _dewarp_state(W, name="stock")
+    cls = _odd(W, name)
+    got, refused = _dewarp_state(cls)
+    assert got == stock
+    assert stock[2] == 2 * DT
+    assert refused == stock_refused == 0
+    if name in _SUB_CONSTANTS:
+        assert getattr(cls, name) == _OTHER_VALUE[name]
 
 
 @pytest.mark.parametrize("name", _SHIP_METHODS)
@@ -617,31 +636,40 @@ def test_a_rock_keeps_its_own_stock_set_angular_velocity():
     assert sub._dewarp_drive.elapsed == DT
 
 
-def test_a_ship_class_overriding_the_warp_engine_lookup_is_refused():
-    cls = _odd(ShipClass, "GetWarpEngineSubsystem")
+def test_a_ship_class_overriding_the_warp_engine_lookup_is_stepped():
+    """Ruling OVR-1 (AUD-3 retired R5's `_warp_stock`): a ShipClass whose
+    GetWarpEngineSubsystem answers None is stepped from its record (its
+    warp engine's transition runs), nothing refused; a Python caller still
+    sees the override. (Before: refused, the transition left at 2.0.)"""
+    cls = type("Odd_lookup", (ShipClass,),
+               {"GetWarpEngineSubsystem": lambda self: None})
     s = cls()
-    s.SetWarpEngineSubsystem(W("Warp"))
+    w = W("Warp")
+    s.SetWarpEngineSubsystem(w)
     _set("A").AddObjectToSet(s, "odd")
-    s.GetWarpEngineSubsystem().TransitionToState(W.WES_DEWARP_ENDING)
+    w.TransitionToState(W.WES_DEWARP_ENDING)
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
-    assert _refusals()["not_stock"] == n + 1
-    assert s.GetWarpEngineSubsystem()._transition_remaining == 2.0
+    assert _refusals()["not_stock"] == n
+    assert w._transition_remaining == 2.0 - DT
+    assert s.GetWarpEngineSubsystem() is None
 
 
-def test_a_patch_of_a_stock_method_itself_is_refused(monkeypatch):
-    """R5's identities are captured at import: a patch of the stock body
-    refuses every warp engine of the class."""
-    from engine.appc import native_combat as nc
-    real = W.tick_transition
+def test_a_patch_of_a_replaced_method_is_not_consulted(monkeypatch):
+    """Ruling OVR-1 (AUD-3): a patch of WarpEngineSubsystem's own
+    tick_transition changes Python callers only: the slide still advances
+    natively, nothing refused. (Before: every warp engine refused.)"""
+    called = []
     monkeypatch.setattr(W, "tick_transition",
-                        lambda self, dt: real(self, dt))
-    nc._warp_in_by_type.clear()
+                        lambda self, dt: called.append(dt))
     s, sub, p = _slide()
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
-    assert _refusals()["not_stock"] == n + 1
-    assert sub._dewarp_drive.elapsed == 0.0
+    assert _refusals()["not_stock"] == n
+    assert sub._dewarp_drive.elapsed == DT
+    assert called == []
+    sub.tick_transition(DT)
+    assert called == [DT]
 
 
 # ── Review Focus 5: R4, row-less ships and before configure() ──────────────

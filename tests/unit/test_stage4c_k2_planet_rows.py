@@ -20,12 +20,22 @@ planets, overriding classes, a value changed this tick, row-less planets,
 pre-configure. Objects appear by label (their class and name), never by
 handle: handles differ run to run.
 
+RE-RECORDED ONCE under Ruling OVR-1 (Mark's option A, 2026-11-22: native
+code ignores Python overrides everywhere): the read no longer honours a
+planet class's own GetRadius / GetWorldLocation / GetContainingSet /
+IsHidden or an instance-assigned IsHidden. Every ObjectClass planet is read
+through its C functions on its record, so the overriding classes' call
+counts are all 0 and their rows carry the record's values; a Python caller
+still sees the override (test_an_override_changes_python_callers_only).
+Only an object that is no ObjectClass is asked by attribute.
+
 RE-RECORDING (only for an intended, reviewed change to the read; the diff
 of the fixture is the review): run this file with DAUNTLESS_RECORD_VECTORS=1
 (or a path, to write there instead). The LIVE read is then recorded, not
-compared, and the fixture is written once every case has run, so run the
-whole file and review the fixture's diff before committing. The recording
-is deterministic: today it writes the committed bytes.
+compared, and the fixture is written once every case has run (its about
+line is _ABOUT), so run the whole file and review the fixture's diff before
+committing. The recording is deterministic: today it writes the committed
+bytes.
 """
 import json
 import math
@@ -69,7 +79,7 @@ def _clean():
     _set_current_game(None)
 
 
-# ── Overriding classes: the read must call them as the walk does ────────────
+# ── Overriding classes: the read never calls them (Ruling OVR-1) ───────────
 
 class _Calls:
     n = 0
@@ -128,6 +138,17 @@ def _set(name):
 
 _VECTORS_PATH = (Path(__file__).resolve().parents[1] / "fixtures"
                  / "k2_planets_vectors.json")
+#: The fixture's about line, written by the recorder.
+_ABOUT = (
+    "THE BLOCKER's planet rows (combat_k2_planets). First recorded from the "
+    "frozen walk tests/helpers/oracle_k2_planets (_k2_step_sets / "
+    "_k2_planet_rows) while the native read agreed with it (native App "
+    "layer Stage 7d Task 5; spec 2026-11-18-native-app-stage7d-set-"
+    "membership-design.md section 6.2); re-recorded ONCE from the native "
+    "read under Ruling OVR-1 (C runtime phase 2, Mark's option A: native "
+    "code ignores Python overrides, so the overriding classes are read "
+    "through their C functions and never called). Read by "
+    "tests/unit/test_stage4c_k2_planet_rows.py. Never hand-edit.")
 _cases = []
 
 #: Record mode (see the module docstring): a path, or "1" for the fixture.
@@ -165,9 +186,7 @@ def _write_recording():
     want |= {"now/before", "now/after", "rowless/planet", "rowless/set",
              "rowless/pre_configure", "ctx/delta"}
     if set(_RECORDED) == want:
-        with open(_VECTORS_PATH, encoding="utf-8") as f:
-            about = json.load(f)["about"]
-        target.write_text(encode_vectors(about, _RECORDED), encoding="utf-8")
+        target.write_text(encode_vectors(_ABOUT, _RECORDED), encoding="utf-8")
 
 
 def _vectors() -> dict:
@@ -347,7 +366,8 @@ def test_rows_equal_the_frozen_walk(seed):
 def test_the_worlds_reach_every_case():
     """The seeded worlds are not vacuous: across them, every planet kind is
     rowed, some planet is skipped for its containing set, some is hidden
-    and some visible, aliases give two rows and an override is called."""
+    and some visible and aliases give two rows; and no override is called
+    (Ruling OVR-1: native code calls the C functions)."""
     seen_kinds, hidden, visible, skipped, dup, calls = set(), 0, 0, 0, 0, 0
     for seed in range(10):
         ships, pi, planets = _world(seed)
@@ -365,7 +385,8 @@ def test_the_worlds_reach_every_case():
                 skipped += 1
     assert seen_kinds == {Planet, Sun, _OwnLocation, _OwnHidden, _OwnRadius,
                           _OwnSet}
-    assert hidden and visible and skipped and dup and calls
+    assert hidden and visible and skipped and dup
+    assert calls == 0
 
 
 def test_a_value_changed_this_tick_is_read_now():
@@ -411,7 +432,10 @@ def test_rowless_planets_and_pre_configure():
     _check("rowless/pre_configure", [ship], {})
 
 
-def test_a_raising_read_propagates():
+def test_a_raising_override_is_never_called():
+    """Ruling OVR-1: an override that raises is not called by the native
+    read (it reads the record: not hidden); a Python caller still sees it
+    raise. (Before: the read called it and the raise propagated.)"""
     s = _set("Boom")
     ship = ShipClass_Create("Shooter")
     s.AddObjectToSet(ship, "Shooter")
@@ -420,9 +444,60 @@ def test_a_raising_read_propagates():
         def IsHidden(self):
             raise ZeroDivisionError("hidden")
 
-    s.AddObjectToSet(_Boom(), "Boom")
+    boom = _Boom()
+    s.AddObjectToSet(boom, "Boom")
+    rows = _h.combat_k2_planets([ship], {})[1]
+    assert [(r[1], r[7]) for r in rows] == [(nc._slot_of(boom), False)]
     with pytest.raises(ZeroDivisionError):
-        _h.combat_k2_planets([ship], {})
+        boom.IsHidden()
+
+
+def test_an_override_changes_python_callers_only():
+    """Ruling OVR-1 (Mark's option A): every ObjectClass planet is read
+    through its C functions on its record. A class's own GetWorldLocation /
+    IsHidden / GetRadius / GetContainingSet and an instance-assigned
+    IsHidden are never called (every count 0) and never change a row; a
+    Python caller still sees each of them."""
+    s = _set("Own")
+    ship = ShipClass_Create("Shooter")
+    s.AddObjectToSet(ship, "Shooter")
+    loc = _OwnLocation()
+    loc.SetTranslateXYZ(7.0, 8.0, 9.0)
+    loc._k = 4
+    hid = _OwnHidden()
+    hid._says = 1
+    rad = _OwnRadius()
+    rad.SetRadius(10.0)
+    rad._own = 5.5
+    claims = _OwnSet()
+    claims._claims = None
+    inst = Planet()
+    inst.SetHidden(1)
+    inst.IsHidden = lambda: 0
+    planets = (loc, hid, rad, claims, inst)
+    for i, p in enumerate(planets):
+        s.AddObjectToSet(p, "O%d" % i)
+    _reset_calls()
+    rows = _h.combat_k2_planets([ship], {})[1]
+    assert _calls() == (0, 0, 0, 0)
+    by = {r[1]: r for r in rows}
+    assert set(by) == {nc._slot_of(p) for p in planets}
+    assert by[nc._slot_of(loc)][2:5] == (7.0, 8.0, 9.0)
+    assert by[nc._slot_of(hid)][7] is False
+    assert by[nc._slot_of(rad)][5] == 10.0
+    assert by[nc._slot_of(inst)][7] is True
+    # Python callers still see every override.
+    assert loc.GetWorldLocation().z == 4.0
+    assert hid.IsHidden() == 1
+    assert rad.GetRadius() == 5.5
+    assert claims.GetContainingSet() is None
+    assert inst.IsHidden() == 0
+    assert _calls() == (1, 1, 1, 1)
+
+
+def test_the_fixture_carries_the_recorders_about_line():
+    with open(_VECTORS_PATH, encoding="utf-8") as f:
+        assert json.load(f)["about"] == _ABOUT
 
 
 def test_the_engine_has_no_python_planet_walk(monkeypatch):

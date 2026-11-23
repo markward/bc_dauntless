@@ -33,8 +33,11 @@ def tear_down(ship) -> None:
     no-op for a ship with no AI."""
     # GetAI's and the detach's C functions (ships_native.h; C runtime phase 2
     # Task 13 fix round 1): the row's ai_root and has_ai, never the bridge's
-    # owned descriptor. The detach retires nothing and posts no ET_AI_DONE.
-    root = ship.GetAI()
+    # owned descriptor, and never an override of GetAI (Ruling OVR-1:
+    # ShipClass's own C getter, captured at import). The detach retires
+    # nothing and posts no ET_AI_DONE.
+    from engine.appc import ships
+    root = ships._C_GET_AI(ship)
     if root is None:
         return
     release_tree(root)

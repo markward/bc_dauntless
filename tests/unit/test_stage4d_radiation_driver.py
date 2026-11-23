@@ -629,15 +629,11 @@ def _odd_ship(kind):
     return s
 
 
-@pytest.mark.parametrize("kind", ["ship", "warp"])
-def test_a_type_overriding_a_stock_warp_predicate_is_refused(
-        kind, monkeypatch, capsys):
-    """Review Focus 4 (R5): a ShipClass type overriding
-    GetWarpEngineSubsystem, or a WarpEngineSubsystem type overriding
-    IsWarping, is refused, decided per type: never visited (no event),
-    counted, logged once naming the class."""
+def _odd_run(monkeypatch, odd_of):
+    """_two_ship_world plus ship ODD (`odd_of()`) beside A: the ships
+    irradiated over two calls and the not_stock count added."""
     pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
-    odd = _odd_ship(kind)
+    odd = odd_of()
     loc = a.GetWorldLocation()
     odd.SetTranslateXYZ(loc.x, loc.y, loc.z)
     pset.AddObjectToSet(odd, "ODD")
@@ -645,28 +641,63 @@ def test_a_type_overriding_a_stock_warp_predicate_is_refused(
     del _LOG[:]
     _run_one(driver, pset)
     _run_one(driver, pset)
-    assert _envs() == ["A", "B", "A", "B"]
-    assert radiation.counts()["not_stock"] == before + 2
-    err = capsys.readouterr().err
-    name = "_OddShip" if kind == "ship" else "_OddWarp"
-    assert err.count(name) == 1
+    return _envs(), radiation.counts()["not_stock"] - before, odd
+
+
+def _stock_odd():
+    s = ShipClass_Create("Odd")
+    s.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp"))
+    _LABEL[id(s)] = "ODD"
+    _KEEP.append(s)
+    return s
+
+
+@pytest.mark.parametrize("kind", ["ship", "warp"])
+def test_a_type_overriding_a_warp_predicate_is_driven_as_stock(
+        kind, monkeypatch):
+    """Ruling OVR-1 (Mark's option A; AUD-3 retired R5's `_warp_stock`): a
+    ShipClass type overriding GetWarpEngineSubsystem, or a
+    WarpEngineSubsystem type overriding IsWarping, is driven from its
+    records exactly as a stock ship, nothing refused. A Python caller
+    still sees the override. (Before: refused, counted, logged once.)"""
+    stock, stock_refused, _s = _odd_run(monkeypatch, _stock_odd)
+    envs, refused, odd = _odd_run(monkeypatch, lambda: _odd_ship(kind))
+    assert envs == stock == ["A", "B", "ODD", "A", "B", "ODD"]
+    assert refused == stock_refused == 0
+    if kind == "ship":
+        assert odd.GetWarpEngineSubsystem() is None
+    else:
+        assert odd.GetWarpEngineSubsystem().IsWarping() is False
 
 
 @pytest.mark.parametrize("name", ["IsWarping", "GetWarpEngineSubsystem"])
-def test_a_patch_of_the_stock_method_itself_is_refused(name, monkeypatch):
-    """R5: the stock identities are captured at import, so a patch of
-    WarpEngineSubsystem.IsWarping or ShipClass.GetWarpEngineSubsystem
-    itself refuses every ship."""
-    from engine.appc import native_combat
+def test_a_patch_of_a_warp_predicate_is_not_consulted(name, monkeypatch):
+    """Ruling OVR-1 (AUD-3): a patch of WarpEngineSubsystem.IsWarping or
+    ShipClass.GetWarpEngineSubsystem changes Python callers only: a ship
+    in warp is still skipped, the others irradiated. (Before: every ship
+    refused.)"""
     owner = WarpEngineSubsystem if name == "IsWarping" else ShipClass
-    real = getattr(owner, name)
-    monkeypatch.setattr(owner, name, lambda self, *a: real(self, *a))
-    native_combat._warp_stock_by_type.clear()
     pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
+    b.GetWarpEngineSubsystem().SetWarpState(WarpEngineSubsystem.WES_WARPING)
+    # A ship of a class first registered under the patch (no verdict held
+    # for it), and its warp engine, the patch made before they were built.
+    monkeypatch.setattr(owner, name, lambda self, *a: None)
+    fresh = type("Fresh", (ShipClass,), {})()
+    fresh_warp = type("FreshWarp", (WarpEngineSubsystem,), {})("Warp")
+    fresh.SetWarpEngineSubsystem(fresh_warp)
+    fresh_warp.SetWarpState(WarpEngineSubsystem.WES_WARPING)
+    loc = a.GetWorldLocation()
+    fresh.SetTranslateXYZ(loc.x, loc.y, loc.z)
+    pset.AddObjectToSet(fresh, "FRESH")
+    before = radiation.counts()["not_stock"]
     del _LOG[:]
     _run_one(driver, pset)
-    assert _envs() == []
-    assert radiation.counts()["not_stock"] >= 2
+    assert _envs() == ["A"]
+    assert radiation.counts()["not_stock"] == before
+    if owner is ShipClass:
+        assert b.GetWarpEngineSubsystem() is None
+    else:
+        assert b.GetWarpEngineSubsystem().IsWarping() is None
 
 
 def test_a_row_less_ship_is_refused_and_counted(monkeypatch):

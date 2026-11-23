@@ -11,6 +11,7 @@
 // clock's `time += delta` is Python's float add (no multiply to contract,
 // listed all the same, our design).
 #include "timer_bindings.h"
+#include "object_ids.h"
 
 #include "native_context.h"
 #include "timer_table.h"
@@ -31,7 +32,6 @@ PyObject* n_event = nullptr;          // TGTimer._event
 PyObject* n_timer_table = nullptr;    // TGTimerManager.__dict__'s table
 PyObject* n_event_manager = nullptr;  // TGTimerManager._event_manager
 PyObject* n_add_event = nullptr;      // TGEventManager.AddEvent
-PyObject* n_get_obj_id = nullptr;     // TGObject.GetObjID
 
 int intern_names() {
     struct {
@@ -43,7 +43,6 @@ int intern_names() {
         {&n_timer_table, "_timer_table"},
         {&n_event_manager, "_event_manager"},
         {&n_add_event, "AddEvent"},
-        {&n_get_obj_id, "GetObjID"},
     };
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;
@@ -634,7 +633,7 @@ PyObject* add_timer(PyObject* self, PyObject* timer) {
         return nullptr;
     }
     Py_DECREF(rec);
-    PyObject* oid = PyObject_CallMethodNoArgs(timer, n_get_obj_id);
+    PyObject* oid = dauntless::host::object_ids::obj_id(timer);  // the C function (Ruling OVR-1)
     if (oid == nullptr) {
         Py_DECREF(t);
         return nullptr;
@@ -671,7 +670,7 @@ PyObject* remove_timer(PyObject* self, PyObject* timer) {
     if (t == nullptr) return nullptr;
     // `timer if isinstance(timer, int) else timer.GetObjID()`.
     PyObject* key = PyLong_Check(timer) ? Py_NewRef(timer)
-                                        : PyObject_CallMethodNoArgs(timer, n_get_obj_id);
+                                        : dauntless::host::object_ids::obj_id(timer);
     const int rc = key != nullptr ? pop_key(t, key) : -1;
     Py_XDECREF(key);
     Py_DECREF(t);

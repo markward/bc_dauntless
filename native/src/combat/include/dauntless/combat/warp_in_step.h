@@ -16,13 +16,13 @@
 // mirror and the transform store, and emits no event.
 //
 // Per ship (an Object handle), in Python's order:
-//   1. no live Object row: NoRow; a class whose GetWarpEngineSubsystem is
-//      not the stock one (warp_lookup_stock 0): NotStock;
+//   1. no live Object row: NoRow; warp_lookup_stock 0 (only a raw test
+//      write since Ruling OVR-1 retired R5's override check): NotStock;
 //   2. `sub = ship.GetWarpEngineSubsystem()`: the row's
 //      _warp_engine_subsystem; -1 (None) or a subsystem that is not a
 //      WarpEngineSubsystem (warp_in_kind 0): nothing to do; -2 or a freed
-//      row: DroppedRef; a WarpEngineSubsystem class not keeping the stock
-//      members (warp_in_kind 2): NotStock;
+//      row: DroppedRef; warp_in_kind 2 (only a raw test write since
+//      Ruling OVR-1): NotStock;
 //   3. step_dewarp_drive: no slide (_dewarp_drive []): nothing. Else the
 //      parent (GetParentShip: _parent_ship, else the climb by
 //      _parent_subsystem, ShipSubsystem._climb_to_ship); None (-1) ends the
@@ -60,8 +60,9 @@
 // directory-wide -ffp-contract=off list).
 namespace dauntless::combat::warp_in {
 
-// Twins of WarpEngineSubsystem's class constants (R5 pins a class whose
-// own differ as not stock) and of objects.DYING_THRESHOLD.
+// Twins of WarpEngineSubsystem's class constants (the step's own: a class
+// whose constants differ is stepped with these, Ruling OVR-1) and of
+// objects.DYING_THRESHOLD.
 constexpr double kDriveSeconds = 2.0;    // DEWARP_DRIVE_SECONDS
 constexpr double kLandEpsilon = 1e-9;    // _LAND_EPSILON
 constexpr int64_t kNotWarping = 0;       // WES_NOT_WARPING

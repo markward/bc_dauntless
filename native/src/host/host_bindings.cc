@@ -8497,8 +8497,8 @@ py::object scan(PyObject* inst, PyObject* ship, PyObject* psr_obj, PyObject* nea
         after_callback();
     };
     auto python_whole = [&](PyObject* obj) {
-        py::object a = own(PyObject_CallMethodNoArgs(obj, h.s_GetObjID));
-        py::object b = own(PyObject_CallMethodNoArgs(ship, h.s_GetObjID));
+        py::object a = own(dauntless::host::object_ids::obj_id(obj));
+        py::object b = own(dauntless::host::object_ids::obj_id(ship));
         int ne = PyObject_RichCompareBool(a.ptr(), b.ptr(), Py_NE);
         if (ne < 0) throw py::error_already_set();
         if (ne) {
@@ -11473,9 +11473,9 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     py::object name = ncall0(target, "GetName", h.s_GetName);  // sTarget
     {
         py::object ledger = attr(inst, h.s_dDamageReceived);
-        py::object id = ncall0(target, "GetObjID", h.s_GetObjID);
+        py::object id = avoid::own(dauntless::host::object_ids::obj_id(target));
         if (contains(ledger.ptr(), id.ptr())) {
-            py::object again = ncall0(target, "GetObjID", h.s_GetObjID);
+            py::object again = avoid::own(dauntless::host::object_ids::obj_id(target));
             py::object v = getitem(ledger.ptr(), again.ptr());
             if (!number(v.ptr(), in.damage)) return reason(h.r_no_mirror);
         }
@@ -11497,7 +11497,7 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     // fPopularity
     py::object pset = ncall0(ship.ptr(), "GetContainingSet", h.s_GetContainingSet);
     if (avoid::truth(pset.ptr())) {
-        py::object tid = ncall0(target, "GetObjID", h.s_GetObjID);  // idTargetID
+        py::object tid = avoid::own(dauntless::host::object_ids::obj_id(target));  // idTargetID
         if (!PyLong_CheckExact(tid.ptr())) return reason(h.r_no_mirror);
         int overflow = 0;
         long long target_id = PyLong_AsLongLongAndOverflow(tid.ptr(), &overflow);
@@ -12578,7 +12578,7 @@ bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyOb
     py::object torp = app_call(c, h.s_TorpedoSystem_Cast, system);
     if (!truth(torp.ptr())) return false;
     py::object pset = call0(target, h.s_GetContainingSet);
-    py::object target_id = call0(target, h.s_GetObjID);
+    py::object target_id = avoid::own(dauntless::host::object_ids::obj_id(target));
     if (!truth(pset.ptr())) return false;
     py::object incoming = pyfloat(0.0);
     // pSet.GetClassObjectList(App.CT_TORPEDO): the method first
@@ -15098,8 +15098,8 @@ py::object course_body(const fireupd::Names& f, const Names& n, PyObject* self) 
             fireupd::note(f, n.avoid, f.python, f.no_mirror);
             py::object obj = ncall(pm.ptr(), "GetNextObject", n.GetNextObject, {it.ptr()});
             while (rating::py_ne(obj.ptr(), Py_None)) {
-                py::object a = ncall(obj.ptr(), "GetObjID", n.GetObjID, {});
-                py::object b = ncall(s, "GetObjID", n.GetObjID, {});
+                py::object a = avoid::own(dauntless::host::object_ids::obj_id(obj.ptr()));
+                py::object b = avoid::own(dauntless::host::object_ids::obj_id(s));
                 if (rating::py_ne(a.ptr(), b.ptr())) {
                     py::object need =
                         sdk_call(self, n.NeedToAvoid, {s, psr.ptr(), obj.ptr()});

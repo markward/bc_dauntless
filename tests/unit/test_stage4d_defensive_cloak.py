@@ -25,8 +25,8 @@ and the AI roster's skip set (aitree's own is_defensive).
 Named cases: R1 (decisions before delivery: a handler's change to a later
 ship reaches it next tick; def_hiding is set before the ET_CLOAK_BEGINNING
 handler runs), the gone rule (Review Focus 2: deleted, killed, moved),
-multiplicity (3), types overriding a stock predicate and patched stock
-methods (R5, 4), row-less ships and the stage before configure (R4, 5), and
+multiplicity (3), types overriding a getter and patched getters (decided
+from the records: Ruling OVR-1 retired R5's stock gate, 4), row-less ships and the stage before configure (R4, 5), and
 R7 (`has_target` truthiness is `is not None` for every App target type).
 """
 from tests.helpers import sub_members as _sm
@@ -432,14 +432,14 @@ def test_the_seeded_scenes_reach_every_case(monkeypatch, capsys):
 
 # ── R1: decisions before delivery ────────────────────────────────────────────
 
-def _r1_scene():
+def _r1_scene(cls=ShipClass):
     t = ShipClass()
     _LABEL[id(t)] = "T"
     _KEEP.append(t)
     _set("A").AddObjectToSet(t, "T")
     ships = []
     for name in ("A", "B"):
-        s = ShipClass()
+        s = cls()
         _LABEL[id(s)] = name
         _KEEP.append(s)
         h = HullSubsystem("Hull")
@@ -592,20 +592,20 @@ def _odd_ship(kind):
     return s
 
 
-def test_a_type_overriding_a_stock_predicate_is_refused(capsys):
-    """Review Focus 4 (R5): a ShipClass overriding a getter the step reads
-    (GetTarget here) is refused, decided per type: never decided (no
-    event, no state), counted, logged once naming the class; the others are
-    served. (The ship half of the gate is ShipClass's, Task 13.)"""
+def test_a_ship_type_overriding_a_getter_is_decided():
+    """Ruling OVR-1 (Mark's option A; AUD-3 retired the ship half of R5's
+    `_defensive_roles`): a ShipClass overriding a getter the step reads
+    (GetTarget here, answering None) is decided from its record like any
+    other ship: nothing refused. A Python caller still sees the override.
+    (Before: refused, counted, logged once.)"""
     a, b = _r1_scene()
     odd = _odd_ship("ship")
     before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
-    defensive_cloak.tick_defensive_cloak(DT)
-    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
-    assert defensive_cloak.state_of(odd) == (False, None, None)
-    assert defensive_cloak.counts()["not_stock"] == before + 2
-    assert capsys.readouterr().err.count("_OddShip") == 1
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B", "ODD"]
+    assert defensive_cloak.state_of(odd)[0] is True
+    assert defensive_cloak.counts()["not_stock"] == before
+    assert odd.GetTarget() is None
 
 
 @pytest.mark.parametrize("kind", ["cloak", "hull", "power"])
@@ -626,18 +626,19 @@ def test_a_subsystem_type_overriding_a_method_is_decided(kind):
 
 @pytest.mark.parametrize("name", ["GetAI", "GetTarget", "GetHull",
                                   "GetCloakingSubsystem", "GetPowerSubsystem"])
-def test_a_patch_of_a_stock_method_itself_is_refused(name, monkeypatch):
-    """R5: the ShipClass stock identities are captured at import, so a
-    patch of the stock method itself refuses every ship that would ask
-    it."""
-    real = getattr(ShipClass, name)
-    monkeypatch.setattr(ShipClass, name, lambda self, *a: real(self, *a))
-    native_combat._defensive_stock_by_type.clear()
-    a, b = _r1_scene()
+def test_a_patch_of_a_ship_getter_is_not_consulted(name, monkeypatch):
+    """Ruling OVR-1 (AUD-3): a patch of ShipClass's own getter changes
+    Python callers only; the step reads the records, so both ships are
+    decided as without it, nothing refused. (Before: every ship refused.)"""
+    # Ships of a class first registered under the patch (no verdict held
+    # for it).
+    monkeypatch.setattr(ShipClass, name, lambda self, *a: None)
+    a, b = _r1_scene(type("Fresh", (ShipClass,), {}))
     before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
-    assert [e for e in _LOG if e[0] == "EVT"] == []
-    assert defensive_cloak.counts()["not_stock"] >= before + 2
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
+    assert defensive_cloak.counts()["not_stock"] == before
+    assert getattr(a, name)() is None
 
 
 @pytest.mark.parametrize("owner,name", [
@@ -659,7 +660,6 @@ def test_a_patch_of_a_subsystem_method_is_not_consulted(owner, name,
     from engine.appc import subsystems
     cls = getattr(subsystems, owner)
     monkeypatch.setattr(cls, name, lambda self, *a: 0)
-    native_combat._defensive_stock_by_type.clear()
     a, b = _r1_scene()
     if name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
                 "GetProperty"):

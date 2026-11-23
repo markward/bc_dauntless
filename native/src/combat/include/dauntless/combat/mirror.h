@@ -441,9 +441,11 @@ enum class Field : int32_t {
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
     // `_damage` (hull, shields), as two doubles (native_combat.
-    // OwnedOptTuple; [] until written); nebula_stock, a class flag: 1 for
-    // a MetaNebula whose class keeps the stock IsObjectInNebula and GetDamage
-    // (R5, decided per type at registration), else 0; and a ship's sensor
+    // OwnedOptTuple; [] until written); nebula_stock, a class fact: 1 for
+    // every MetaNebula, else 0 (Ruling OVR-1 retired R5's override check,
+    // AUD-3: the tracker's own body, whatever the class overrides; its
+    // NOT_STOCK refusal is reached only by a raw test write of 0, and the
+    // field goes with Task 20's field ids); and a ship's sensor
     // range a nebula scaled, OWNED by the row (nebula_runtime, ShipClass.
     // _nebula_sensor_saved / _nebula_sensor_base: the tracker's former
     // `_sensor_saved` dict): saved flag and the base range to restore.
@@ -452,11 +454,11 @@ enum class Field : int32_t {
     // native radiation driver, radiation_step.h). Object: the ship's 16 Hz
     // accumulator, OWNED by the row (RadiationDriver's former `_accum`
     // dict; rad_accum_set 0 = no entry, read as 0.0), written by the step
-    // only; warp_lookup_stock, a class flag: 1 for a ShipClass whose class
-    // keeps the stock GetWarpEngineSubsystem (R5, per type, against the
-    // function captured at import). Subsystem: is_warping_stock, a class
-    // flag: 0 only for a WarpEngineSubsystem class whose IsWarping is not
-    // the stock one (R5).
+    // only; warp_lookup_stock (Object) and is_warping_stock (Subsystem):
+    // always 1 since Ruling OVR-1 retired R5's override checks (AUD-3: the
+    // step reads the records, whatever a class overrides); their NOT_STOCK
+    // refusals are reached only by a raw test write of 0, and the fields go
+    // with Task 20's field ids.
     rad_accum, rad_accum_set, warp_lookup_stock, is_warping_stock,
     // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; the
     // native defensive cloak, defensive_cloak.h). Object: the controller's
@@ -468,10 +470,10 @@ enum class Field : int32_t {
     // re-hide cooldown left; set 0 = no entry). READ-ONLY to the generic
     // setters: written only through Mirror::set_defensive (the step, the
     // reset, a test's write), which keeps the tracked list the prune walks.
-    // def_ship_stock, a class flag: 1 for a ShipClass whose GetAI,
-    // GetTarget, GetHull, GetCloakingSubsystem and GetPowerSubsystem are
-    // the stock ones (R5, per type, against the functions captured at
-    // import). (The subsystem roles went with C runtime phase 2 Task 10: a
+    // def_ship_stock: always 1 since Ruling OVR-1 retired R5's ship half
+    // (AUD-3: the step reads the record, whatever a class overrides); its
+    // refusal is reached only by a raw test write of 0, and the field goes
+    // with Task 20's field ids. (The subsystem roles went with C runtime phase 2 Task 10: a
     // subsystem's methods are C, so the step reads its record and checks
     // only its kind, defensive_cloak.h.)
     def_hiding, def_elapsed, def_cooldown, def_cooldown_set, def_ship_stock,
@@ -487,10 +489,10 @@ enum class Field : int32_t {
     // row-major, elapsed); _placement, the PlacementObject the ship arrives
     // at (an Object ref, -1 None). The `warp_active` roster
     // (warp_state.tick_warp_states) admits a ship whose warp engine has a
-    // slide or a transition. warp_in_kind, a class flag (R5, per type):
-    // 0 not a WarpEngineSubsystem, 1 one keeping the stock step_dewarp_drive,
-    // tick_transition, _hold_ship, _end_dewarp_drive, GetParentShip,
-    // _climb_to_ship and class constants, 2 any other WarpEngineSubsystem.
+    // slide or a transition. warp_in_kind, a class fact: 0 not a
+    // WarpEngineSubsystem, 1 one (Ruling OVR-1 retired R5's value 2 for a
+    // class overriding a member the step ports, AUD-3: the step runs its C
+    // body and constants; 2 is reached only by a raw test write).
     // Object: warp_hold_stock, a class flag: 1 for a ShipClass keeping the
     // stock IsDead, IsDying, GetContainingSet, SetTranslate,
     // SetMatrixRotation, SetVelocity and SetAngularVelocity (PhysicsObject-

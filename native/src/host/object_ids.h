@@ -64,4 +64,15 @@ PyObject* strong_objects();
 // nullptr.
 PyObject* strong_items();
 
+// `o.GetObjID()` AS NATIVE CODE CALLS IT -- the ONE C function every native
+// reader of an object's id uses (Ruling OVR-1, Mark's option A: native code
+// ignores Python overrides; a patch, a subclass override or an instance
+// attribute of GetObjID changes Python callers only). A debris chunk: its
+// record's id (debris_chunks.h). An App object: the C function the method
+// table installed on the first App class of its MRO (TGCondition's), else
+// TGObject's SLOT getter's body, `o._obj_id`. Anything else (a test double,
+// an SDK object): its attribute, called. A NEW reference, or nullptr with
+// the error. Main thread, GIL held.
+PyObject* obj_id(PyObject* o);
+
 }  // namespace dauntless::host::object_ids

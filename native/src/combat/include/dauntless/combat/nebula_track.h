@@ -53,9 +53,9 @@
 //   ROWLESS_SHIP  a ship member with no mirror row (R4): not a ship of this
 //                 call (never enters, exits silently);
 //   NO_TRANSFORM  a ship row whose transform slot is not valid: the same;
-//   NOT_STOCK     a MetaNebula whose CLASS overrides IsObjectInNebula or
-//                 GetDamage (nebula_stock 0, decided per type at
-//                 registration, R5): the nebula is not visited;
+//   NOT_STOCK     a MetaNebula row whose nebula_stock is 0 (only a raw
+//                 test write since Ruling OVR-1 retired R5's override
+//                 check, AUD-3): the nebula is not visited;
 //   DAMAGE        a MetaNebula row whose `_damage` is not two numbers
 //                 (unreachable: the field validates): not visited.
 // A member with no row that is not a ship cannot be told a MetaNebula (the

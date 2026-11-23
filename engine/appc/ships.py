@@ -428,24 +428,17 @@ ROW_BACKED_FIELDS = (
 _resolve_torpedo_ammo = _h.ship_resolve_torpedo_ammo
 
 
-# R5's stock identity for the native radiation driver (native App layer
-# Stage 4d Task 2; our design): ShipClass's own GetWarpEngineSubsystem as
-# defined, captured at import.
-# native_combat._warp_stock compares a class's against it, so an override, or
-# a patch of ShipClass's own method made before the class's first mirror row
-# registers, is refused. Cached per type at that registration (until
-# native_combat.reset): a patch made after it is ignored (our design).
-_STOCK_GET_WARP_ENGINE_SUBSYSTEM = ShipClass.__dict__["GetWarpEngineSubsystem"]
-
-# R5's stock identities for the native defensive-cloak controller (native App
-# layer Stage 4d Task 3; our design): the ShipClass getters the step reads
-# as row fields (GetAI `_ai` has_ai, GetTarget `_target` has_target, GetHull,
-# GetCloakingSubsystem, GetPowerSubsystem), as installed (four are C
-# descriptors, c_getters), captured at import; native_combat._defensive_roles.
-_STOCK_DEFENSIVE_SHIP = tuple(
-    (name, ShipClass.__dict__[name])
-    for name in ("GetAI", "GetTarget", "GetHull", "GetCloakingSubsystem",
-                 "GetPowerSubsystem"))
+# ShipClass's slot getters' C functions as installed (c_getters), captured
+# at import: the engine's feeds of native state call these, never the
+# attribute (Ruling OVR-1, Mark's option A: native code ignores Python
+# overrides; a patch or subclass override changes Python callers only; the
+# task-13 re-review's m1). set_index's _GET_TARGET is the same rule.
+_C_GET_AI = ShipClass.__dict__["GetAI"]
+_C_GET_WARP_ENGINE_SUBSYSTEM = ShipClass.__dict__["GetWarpEngineSubsystem"]
+_C_GET_SHIELD_SUBSYSTEM = ShipClass.__dict__["GetShieldSubsystem"]
+_C_GET_POWER_SUBSYSTEM = ShipClass.__dict__["GetPowerSubsystem"]
+_C_GET_CLOAKING_SUBSYSTEM = ShipClass.__dict__["GetCloakingSubsystem"]
+_C_GET_REPAIR_SUBSYSTEM = ShipClass.__dict__["GetRepairSubsystem"]
 
 # R5's stock identities for the native warp-state step (native App layer
 # Stage 4d Task 5; our design): the methods its slide's guards and hold

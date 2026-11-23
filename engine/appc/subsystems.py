@@ -1019,30 +1019,6 @@ class WarpEngineSubsystem(PoweredSubsystem):
 _c_getters.install(WarpEngineSubsystem)
 
 
-# R5's stock identity for the native radiation driver (native App layer
-# Stage 4d Task 2; our design): WarpEngineSubsystem's own IsWarping, captured
-# at import; native_combat._warp_stock.
-_STOCK_IS_WARPING = WarpEngineSubsystem.__dict__["IsWarping"]
-
-# R5's stock identities for the native warp-state step (native App layer
-# Stage 4d Task 5; our design): the members its port stands in for, as
-# WarpEngineSubsystem resolves them at import (GetParentShip and
-# _climb_to_ship are ShipSubsystem's), and the class constants it reads,
-# by type and value; native_combat._warp_in_kind compares a class's
-# against them, so an override, or a patch made before the class's first
-# mirror row registers, is refused. The verdict is cached per type at that
-# registration (until native_combat.reset): a patch made AFTER it is
-# ignored, the stock body keeps running natively (our design; the nebula,
-# radiation and cloak stages share the limit).
-_STOCK_WARP_IN = tuple(
-    (name, getattr(WarpEngineSubsystem, name))
-    for name in ("step_dewarp_drive", "tick_transition", "_hold_ship",
-                 "_end_dewarp_drive", "GetParentShip", "_climb_to_ship"))
-_STOCK_WARP_IN_CONSTANTS = tuple(
-    (name, getattr(WarpEngineSubsystem, name))
-    for name in ("DEWARP_DRIVE_SECONDS", "_LAND_EPSILON", "WES_NOT_WARPING"))
-
-
 class ShieldSubsystem(PoweredSubsystem):
     """Six-face shield generator.
 

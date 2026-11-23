@@ -917,17 +917,7 @@ cb::ObjectRow* damageable_record(PyObject* o, bool* row) {
 
 void wrote() { mirror().bump_epoch(); }
 
-int is_stock_method(PyObject* o, PyObject* name) {
-    if (g_object_cls == nullptr) return 0;
-    PyObject* mine = _PyType_Lookup(Py_TYPE(o), name);
-    PyObject* base = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(g_object_cls), name);
-    if (mine == nullptr || mine != base) return 0;
-    PyObject** dp = _PyObject_GetDictPtr(o);
-    if (dp == nullptr || *dp == nullptr) return 1;
-    PyObject* v = PyDict_GetItemWithError(*dp, name);
-    if (v != nullptr) return 0;
-    return PyErr_Occurred() ? -1 : 1;
-}
+int is_object_class(PyObject* o) { return is_object(o); }
 
 PyObject* containing_set_of(PyObject* o) {
     const int obj = is_object(o);
@@ -1864,7 +1854,7 @@ PyObject* enable_collisions_with(PyObject* self, PyObject* const* args, Py_ssize
     if (!no_kwargs("DamageableObject.EnableCollisionsWith", kwnames) ||
         !nargs_is("DamageableObject.EnableCollisionsWith", nargs, 2, 2))
         return nullptr;
-    PyObject* oid = call_meth(args[0], "GetObjID", {});
+    PyObject* oid = dauntless::host::object_ids::obj_id(args[0]);  // the C function (Ruling OVR-1)
     if (oid == nullptr) return nullptr;
     PyObject* out =
         call_mod_none("engine.appc.collision_state", "set_collision_with", {self, oid, args[1]});

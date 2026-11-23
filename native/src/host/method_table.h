@@ -76,12 +76,10 @@
 //   ships_native.cc  SetTarget's App.g_kEventManager.AddEvent and the
 //                    target menu fallback's GetName (the event post and
 //                    a UI walk, as objects_native.cc's posts)          T20
-//   getters_rosters.cc  THE BLOCKER's planet rows: a planet class's own
-//                    GetRadius / GetWorldLocation / GetContainingSet /
-//                    IsHidden (objects::is_stock_method, else the call).
-//                    k2_planets_vectors records the overriding classes'
-//                    answers: removing it moves the fixture (Mark's
-//                    ruling, the Task 8 report)                       T8 (ruling)
+// (Ruling OVR-1 removed THE BLOCKER's planet rows' override arms
+// (getters_rosters.cc, objects::is_stock_method): a planet that is an
+// ObjectClass is read through its C functions; k2_planets_vectors was
+// re-recorded once under the rule.)
 // (Task 8 removed the collision roster's radius filter (getters_rosters.cc)
 // and the frames table's (frames_rows.cc) reads: an ObjectClass is read
 // through its C functions on its native record, objects_native.h; only an
@@ -113,8 +111,11 @@
 // GetContainingSet, the objects' GetName, the shield's GetShieldPercentage
 // and the systems' GetCombinedConditionPercentage are the C functions
 // call_native resolves; the native TestCourseOverride's App calls are made
-// the same way from the start. A SLOT getter (GetObjID) has no C function
-// and is read by attribute.)
+// the same way from the start.)
+// (Ruling OVR-1 unified every native read of GetObjID -- a SLOT getter, no
+// fixed entry -- on ONE C function, object_ids.h obj_id: an App object's
+// `_obj_id`, a debris chunk's record, TGCondition's C function; only an
+// object that is no App object is asked by attribute.)
 // (Task 11 removed Torpedo.GetTargetID's `target.GetObjID()` and StartFiring's
 // stock-descriptor capture of the weapon systems' owned fields: the
 // target's C function is called, and the engage's writes are the weapon

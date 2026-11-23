@@ -1,5 +1,6 @@
 // native/src/host/death_native.cc -- see death_native.h.
 #include "death_native.h"
+#include "object_ids.h"
 #include "rocks_native.h"
 
 #include "combat_effect_queue.h"
@@ -809,7 +810,7 @@ int broadcast_exploding(PyObject* ship, PyObject* killer) {
             Ref r(PyObject_CallMethod(evt.get(), name, "O", v));
             if (!r) return -1;
         }
-        Ref id(killer != Py_None ? PyObject_CallMethod(killer, "GetObjID", nullptr)
+        Ref id(killer != Py_None ? dauntless::host::object_ids::obj_id(killer)
                                  : PyObject_GetAttrString(app.get(), "NULL_ID"));
         if (!id) return -1;
         Ref r(PyObject_CallMethod(evt.get(), "SetFiringPlayerID", "O", id.get()));

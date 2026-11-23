@@ -2,6 +2,7 @@
 // Task 3), the death family (Task 4) and the condition getters (Task 5); see
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
 #include "torpedoes_native.h"
+#include "object_ids.h"
 #include "getters_internal.h"
 #include "method_table.h"
 #include "ships_native.h"
@@ -398,17 +399,14 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 // phase 2 Task 11c: torpedoes_native.h), then
 // `import App; return App.NULL_ID` for None (the import and the attribute
 // at call time, as the body's IMPORT_NAME / LOAD_ATTR), else
-// `target.GetObjID()` (the target's C function, method_table resolve_fixed).
+// `target.GetObjID()` (the one C function, object_ids.h obj_id).
 // Errors propagate. No override is looked for (the Appc contract). Our design: the native
 // weapon_too_dangerous loop (host_bindings.cc) calls it once per torpedo in
 // the target's set, as the SDK's Preprocessors.py:707 does.
 PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
     static PyObject* s_app = nullptr;
     static PyObject* s_null_id = nullptr;
-    static PyObject* s_get_obj_id = nullptr;
-    if (interned(s_app, "App") == nullptr ||
-        interned(s_null_id, "NULL_ID") == nullptr ||
-        interned(s_get_obj_id, "GetObjID") == nullptr)
+    if (interned(s_app, "App") == nullptr || interned(s_null_id, "NULL_ID") == nullptr)
         return nullptr;
     // The torpedo record's target (torpedoes_native.h; C runtime phase 2
     // Task 11c: no descriptor holds it).
@@ -422,15 +420,9 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
         Py_DECREF(app);
         return v;
     }
-    // `target.GetObjID()` as native code calls it (C runtime phase 2 Task
-    // 11, THE RULE): the C function the method table installed on the
-    // target's App class; only an object no App class declares it on (a
-    // test double) is asked by attribute.
-    PyObject* v;
-    if (const method_table::Entry* e = method_table::resolve_fixed(target, "GetObjID"))
-        v = method_table::call_fixed0(*e, target);
-    else
-        v = PyObject_CallMethodNoArgs(target, s_get_obj_id);
+    // `target.GetObjID()` as native code calls it (THE RULE; Ruling OVR-1
+    // unified every native GetObjID read on object_ids::obj_id).
+    PyObject* v = dauntless::host::object_ids::obj_id(target);
     Py_DECREF(target);
     return v;
 }

@@ -377,9 +377,13 @@ def _resync(handles) -> None:
             continue
         # The slots' C getters and the consumers' C read (ships_native.h;
         # C runtime phase 2 Task 13 fix round 1): never the bridge's owned
-        # descriptors.
-        objs = [ship.GetShieldSubsystem(), ship.GetPowerSubsystem(),
-                ship.GetCloakingSubsystem(), ship.GetRepairSubsystem()]
+        # descriptors, and never an override (Ruling OVR-1: ShipClass's own
+        # C getters, captured at import).
+        from engine.appc import ships
+        objs = [ships._C_GET_SHIELD_SUBSYSTEM(ship),
+                ships._C_GET_POWER_SUBSYSTEM(ship),
+                ships._C_GET_CLOAKING_SUBSYSTEM(ship),
+                ships._C_GET_REPAIR_SUBSYSTEM(ship)]
         objs += list(_h.ship_powered_consumers(ship))
         bay = objs[3]
         if bay is not None:

@@ -152,7 +152,7 @@ def test_the_radius_filter_reaches_get_radius():
 def test_the_planet_rows_take_their_fast_paths():
     p = Planet()
     p.SetTranslateXYZ(7.0, 8.0, 9.0)
-    # A stock planet class (objects::is_stock_method): GetWorldLocation's
+    # An ObjectClass planet (objects::is_object_class): GetWorldLocation's
     # store read; the radius and the hidden flag from the NATIVE RECORD
     # (C runtime phase 2 Task 8), no replica, no dict.
     out, sites = _sites(p, "k2_planet_location")

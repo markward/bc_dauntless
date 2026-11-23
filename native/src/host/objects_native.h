@@ -144,13 +144,11 @@ dauntless::combat::ObjectRow* record_for_write(PyObject* o, const char* method, 
 bool is_family_field(dauntless::combat::Field f);
 int guard_generic_write(dauntless::combat::Field f, const char* binding);
 
-// 1 when `o`'s `name` is ObjectClass's own C method (its type resolves it to
-// the descriptor installed on ObjectClass and its instance dict holds no
-// such name), 0 when a class of its own or the instance overrides it, -1
-// with an error. THE BLOCKER's planet rows (getters_rosters.cc) honour an
-// override until Mark rules on k2_planets_vectors (C runtime phase 2 Task 8
-// report): the one reader that still does.
-int is_stock_method(PyObject* o, PyObject* name);
+// 1 when `o` is an ObjectClass (so its App methods are this family's C
+// functions, called directly by native readers: THE BLOCKER's planet rows,
+// getters_rosters.cc), 0 when not, -1 with an error. No override is looked
+// for (Ruling OVR-1 retired is_stock_method, the last reader that did).
+int is_object_class(PyObject* o);
 
 // `o`'s containing set as GetContainingSet answers it, a NEW reference
 // (None when it is in none), or nullptr with an error. For a debris chunk,

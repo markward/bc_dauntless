@@ -55,7 +55,7 @@ struct Names {
         *backup_battery_watcher, *queue_keep, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
         *update, *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
         *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
-        *IsDisabled, *IsDestroyed, *GetObjID, *obj_id;
+        *IsDisabled, *IsDestroyed;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -3687,18 +3687,15 @@ PyObject* cl_set_transition_duration(PyObject* self, PyObject* v) {
 //
 // The deleted Python bodies (engine/appc/subsystems.py, the OwnedIds
 // `_known_objects` / `_probe_ids`), over the sensors' kind record. A
-// contact's id is its GetObjID's: for an App object (the native base) the
-// SLOT getter's own body, `self._obj_id` (a patch or override of GetObjID
-// is never consulted); for anything else (a test double) its attribute,
-// called.
+// contact's id is its GetObjID's as native code calls it, the ONE C
+// function every native reader uses (object_ids.h obj_id; Ruling OVR-1): a
+// patch or override of GetObjID is never consulted; an object that is no
+// App object (a test double) is asked by attribute.
 
 namespace {
 
 // `obj.GetObjID()` as native code calls it: NEW, or nullptr with its error.
-PyObject* obj_id_of(PyObject* obj) {
-    if (native_base::check(obj)) return PyObject_GenericGetAttr(obj, n.obj_id);
-    return method_table::call_native(obj, "GetObjID", n.GetObjID, nullptr, 0);
-}
+PyObject* obj_id_of(PyObject* obj) { return object_ids::obj_id(obj); }
 
 // `dev_mode.log_swallowed(what, e)` for the pending Exception (taken):
 // 0, or -1 with the logger's error. The logger is looked up at call time.
@@ -4659,8 +4656,6 @@ int install(PyObject* module) {
         {&n.IsDamaged, "IsDamaged"},
         {&n.IsDisabled, "IsDisabled"},
         {&n.IsDestroyed, "IsDestroyed"},
-        {&n.GetObjID, "GetObjID"},
-        {&n.obj_id, "_obj_id"},
     };
     for (const auto& e : names)
         if ((*e.slot = intern(e.text)) == nullptr) return -1;
