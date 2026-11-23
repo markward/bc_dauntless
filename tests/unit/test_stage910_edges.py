@@ -1247,25 +1247,46 @@ def _done_ship(monkeypatch, name, log, on_update=None):
     return s
 
 
+def _observe_clear_ai(ship):
+    """`ship`'s ClearAI calls as native code makes them (the root end
+    calls ShipClass's C ClearAI: Ruling OVR-1 slice 4g, consent #8), at the
+    TEST-ONLY App-call observer (the conftest per-test reset clears it):
+    the list of their argument tuples; the body runs."""
+    cleared = []
+
+    def observe(obj, name, args, body):
+        if obj is ship and name == "ClearAI":
+            cleared.append(args)
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)
+    return cleared
+
+
 def test_a_done_installed_root_is_cleared_and_its_flag_is_the_row(
         monkeypatch):
+    """The root end clears an installed done root through ShipClass's C
+    ClearAI: an instance ClearAI is not called (option A); a Python caller
+    still reaches it."""
     from engine.appc import native_combat as nc
     log = []
     s = _done_ship(monkeypatch, "I", log)
     root = s.GetAI()
-    cleared = []
-    stock = s.ClearAI
-    s.ClearAI = lambda *a: (cleared.append(a), stock(*a))
+    cleared = _observe_clear_ai(s)
+    patched = []
+    s.ClearAI = lambda *a: patched.append(a)
     with pytest.raises(AttributeError):
         ai_fields.attr(root, "_done_event_fired")
     ai_driver.tick_all_ai(1.0)
     assert cleared == [()]
+    assert patched == []
     assert s.GetAI() is None
     assert ai_fields.attr(root, "_done_event_fired") is True
     assert "_done_event_fired" not in root.__dict__  # owned-guard: the row is the only copy
     assert _h.combat_get_scalar(handle_of(root), nc._fid("ain_done_fired"),
                                 nc._push_code("PUSH_INT")) == 1
     assert log[-1] == ("LostFocus", "IL")     # ClearAI's detach
+    s.ClearAI()                               # a Python caller
+    assert patched == [()]
 
 
 def test_a_done_root_replaced_by_its_own_update_makes_no_op(monkeypatch):
@@ -1280,8 +1301,7 @@ def test_a_done_root_replaced_by_its_own_update_makes_no_op(monkeypatch):
     s = _done_ship(monkeypatch, "H", log, replace)
     holder["s"] = s
     root = s.GetAI()
-    cleared = []
-    s.ClearAI = lambda *a: cleared.append(a)
+    cleared = _observe_clear_ai(s)
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(1.0)
     assert cleared == []
@@ -1292,13 +1312,18 @@ def test_a_done_root_replaced_by_its_own_update_makes_no_op(monkeypatch):
 
 def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_through_c(
         monkeypatch):
-    """Ruling OVR-1 slice 3: the root end calls fire_ai_done's C function
-    (seen through its TEST-ONLY observer), never a patched
-    ``ai_driver.fire_ai_done``."""
+    """(Name kept: the gate tiers list it.) Ruling OVR-1 slice 4g (option
+    A, Mark's consent #8): an instance
+    ``ClearAI = None`` is not consulted; the root end calls ShipClass's C
+    ClearAI, which announces through fire_ai_done's C function (slice 3:
+    seen through its TEST-ONLY observer), never a patched
+    ``ai_driver.fire_ai_done``. (Until slice 4g a non-callable ClearAI
+    sent the root end to fire_ai_done directly, the root left installed.)"""
     log = []
     s = _done_ship(monkeypatch, "N", log)
     root = s.GetAI()
     s.ClearAI = None
+    cleared = _observe_clear_ai(s)
     fired, patched = [], []
     monkeypatch.setattr(ai_driver, "fire_ai_done",
                         lambda ship, ai: patched.append((ship, ai)))
@@ -1308,12 +1333,13 @@ def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_through_c(
         return body(ship, ai)
     _h.ai_set_fire_ai_done_observer(observer)
     ai_driver.tick_all_ai(1.0)
+    assert cleared == [()]
     assert fired == [(s, root)] and patched == []
-    assert s.GetAI() is root and ai_fields.attr(root, "_done_event_fired") is True
-    # Fired once: the next done walk makes no op at all.
+    assert s.GetAI() is None and ai_fields.attr(root, "_done_event_fired") is True
+    # Fired once: the next walk makes no op at all.
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(2.0)
-    assert fired == [(s, root)] and patched == []
+    assert fired == [(s, root)] and patched == [] and cleared == [()]
     assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]
 
 

@@ -444,9 +444,12 @@
 // `_done_event_fired`, absent until set) tested and set, then "still
 // installed" as the ship row's `ai_root` (re-found through the set index
 // when the walk ran Python; a ship whose row went mid-walk reads not
-// installed); only then the `root_done` op: `getattr(ship, "ClearAI")()`
-// (the attribute: the vector recorder wraps it per ship) else
-// `fire_ai_done(ship, ai)` by global name. A done root already fired, or
+// installed); only then the `root_done` op: an App ship's C ClearAI
+// (method_table.h call_native; Ruling OVR-1 slice 4g: an override,
+// `ClearAI = None` included, is not consulted; the vector recorder sees it
+// at the App-call observer), else, for a ship no App class declares it on,
+// `getattr(ship, "ClearAI")()` when callable, else fire_ai_done's C
+// function. A done root already fired, or
 // replaced, makes no op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
 // locals are filled only by the first bridge op of that ship's walk (or a
 // roster op), from the roster's object() and THE ROW TABLE, and released

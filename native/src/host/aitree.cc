@@ -3755,6 +3755,16 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
     // B4)
     // clear = getattr(ship, "ClearAI", None)
     // if callable(clear): clear()  else: fire_ai_done(ship, ai)
+    // An App ship's ClearAI is ShipClass's C function (method_table.h
+    // call_native; Ruling OVR-1 slice 4g, Mark's consent #8: a class patch,
+    // a subclass override -- `ClearAI = None` included -- or an instance
+    // attribute is never called); only a ship no App class declares it on
+    // keeps the attribute, its callable test and the fire_ai_done fallback.
+    if (dauntless::host::method_table::resolve_fixed(f.ship.get(), "ClearAI") != nullptr) {
+        Ref r(py_call(dauntless::host::method_table::call_native(f.ship.get(), "ClearAI",
+                                                                 n->clear_ai, nullptr, 0)));
+        return r ? 0 : -1;
+    }
     {
         Ref value(getattr_or(f.ship.get(), n->clear_ai, Py_None));
         if (!value) return -1;

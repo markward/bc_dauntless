@@ -800,22 +800,22 @@ def test_get_ai_rebinds_the_roster_ai_after_its_call(monkeypatch):
     a = ShipClass()
     a.SetName("A")
     a.SetAI(_LoggedRoot(log))
-    real_clear = a.ClearAI
-
-    def clear_ai(*args):
-        real_clear(*args)                   # the roster's US_DONE tail
-        _h.aitree_release_walk_state()      # the walk state lets it go too
-    a.ClearAI = clear_ai
     b = ShipClass()
     b.SetName("B")
     b._ai = _Duck()                         # ai_root -2
-    # The roster calls ShipClass's C GetAI (Ruling OVR-1 slice 3e), never
-    # an instance attribute: the TEST-ONLY App-call observer stands in for
-    # it at the call, answering None (no walk).
+    # The roster calls ShipClass's C GetAI (Ruling OVR-1 slice 3e) and C
+    # ClearAI (slice 4g), never an instance attribute: the TEST-ONLY
+    # App-call observer stands in for B's GetAI at the call, answering None
+    # (no walk), and rides on A's ClearAI (the roster's US_DONE tail) to
+    # let the walk state go too.
 
     def route(obj, name, args, body):
         if obj is b and name == "GetAI":
             return log.append("B.GetAI")
+        if obj is a and name == "ClearAI":
+            r = body(obj, *args)
+            _h.aitree_release_walk_state()  # the walk state lets it go too
+            return r
         return body(obj, *args)
     _h.method_table_set_call_observer(route)    # the conftest reset clears it
     roster_sets(monkeypatch, [("S", [a, b])])

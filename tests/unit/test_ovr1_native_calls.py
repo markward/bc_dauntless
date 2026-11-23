@@ -36,7 +36,11 @@ Covered here:
     test_cloak_dev_log.)
   * The death walk (slice 4g): _mark_dead's SetDead and the lock scan's
     SetTarget / SetTargetSubsystem are the C functions, never a class
-    patch or an instance attribute; the App-call observer sees them.
+    patch or an instance attribute; the App-call observer sees them. So
+    are ensure_select's AddBroadcastPythonMethodHandler / SetEventFlag, the
+    tree detach's GetAllAIsInTree, SetTarget(name)'s menu-row GetShip and
+    the roster's root-end ClearAI (stage910_edges and the AI vectors pin
+    the last).
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
@@ -312,11 +316,12 @@ class _DoneScript:
 
 def test_the_root_end_announces_through_the_c_fire_ai_done(
         monkeypatch, ai_done_events):
-    """Slice 3: a root ending US_DONE on a ship whose ClearAI is not
-    callable is announced by fire_ai_done's C function (the roster's root
-    end, aitree.cc root_done), never a patched ``ai_driver.fire_ai_done``;
-    the TEST-ONLY observer sees the call; a Python caller reaches the
-    patch."""
+    """Slice 3: a root ending US_DONE is announced by fire_ai_done's C
+    function, never a patched ``ai_driver.fire_ai_done``; the TEST-ONLY
+    observer sees the call; a Python caller reaches the patch. Since slice
+    4g (consent #8) the roster's root end (aitree.cc root_done) calls
+    ShipClass's C ClearAI even when an instance ClearAI is None (option A),
+    and that C ClearAI makes the announcement."""
     from engine.appc import ai_driver
     from tests.helpers import ai_fields
     from tests.helpers.ai_rows import roster_sets
@@ -329,7 +334,7 @@ def test_the_root_end_announces_through_the_c_fire_ai_done(
     root = PlainAI_Create(ship, "Root")
     ai_fields.set(root, "_script_instance", _DoneScript())
     ship.SetAI(root)
-    ship.ClearAI = None          # not callable: the root end announces
+    ship.ClearAI = None          # not consulted: ShipClass's C ClearAI runs
     observed = []
 
     def observer(s, a, body):
@@ -343,6 +348,7 @@ def test_the_root_end_announces_through_the_c_fire_ai_done(
     assert patched == []
     assert observed == [(ship, root)]
     assert ai_done_events == [(ship, root.GetID())]
+    assert ship.GetAI() is None                # the C ClearAI cleared it
     ai_driver.fire_ai_done(ship, root)
     assert patched == [(ship, root)]
 

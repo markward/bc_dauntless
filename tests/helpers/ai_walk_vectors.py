@@ -61,7 +61,11 @@ observer sees every call, native or Python, at the point the retired
 module wrapper did (RandomAI's pick is no longer
 ``random.choice``: C runtime phase 2 Task 4 draws it natively from the C
 game stream, so it has no Python call to log). ``ClearAI`` /
-``SetAI`` are wrapped on each ship. The "this ship's tree was walked" marker
+``SetAI`` are wrapped on each ship (Python callers); the roster's root
+end calls ShipClass's C ClearAI (Ruling OVR-1 slice 4g), logged under the
+same name through the TEST-ONLY App-call observer
+(``method_table_set_call_observer``; a scene's stand-in:
+:func:`clear_ai_stand_in`). The "this ship's tree was walked" marker
 (:func:`walked_ticks`) is ``("mark", "root.walk", <ship>)``: ``GetShip`` on
 each ship's current root is wrapped to carry it, and the TEST-ONLY walk
 observer (``aitree_set_walk_observer``), which the walk calls where it
@@ -291,6 +295,15 @@ def select_stand_in(mp, fn):
     (``body(inst)`` runs the body); removed with `mp`. Outside a run, use
     ``tests.helpers.glue_observers.observe_select``."""
     mp.setitem(_STAND_INS, "_ensure_select_target_initialized", fn)
+
+
+def clear_ai_stand_in(mp, ship, fn):
+    """A scene's ``fn(body, *args)`` in place of `ship`'s C ClearAI as the
+    roster's root end calls it (Ruling OVR-1 slice 4g: ShipClass's C
+    function, never an instance attribute) during a recording run
+    (``body(*args)`` runs the C body); logged as ``ship.ClearAI`` as the
+    instance wrapper logged the scene's patch; removed with `mp`."""
+    mp.setitem(_STAND_INS, ("ClearAI", id(ship)), (ship, fn))
 
 
 def sync_stand_in(mp, fn):
@@ -639,6 +652,28 @@ class _Recorder:
             self._observe(node)
             return body(node)
         _dauntless_host.ai_set_get_ship_observer(observe_get_ship)
+
+        # A ship's ClearAI as native code calls it (the roster's root end
+        # calls ShipClass's C ClearAI, Ruling OVR-1 slice 4g): the TEST-ONLY
+        # App-call observer (method_table.h) logs it as the instance wrapper
+        # (instrument) logs a Python caller's, a scene's stand-in
+        # (clear_ai_stand_in) in place of the body; every other native App
+        # call runs its body unlogged. Run clears it (run_scene's finally).
+        def observe_call(obj, name, args, body):
+            if name != "ClearAI":
+                return body(obj, *args)
+
+            def run(*a):
+                return body(obj, *a)
+            got = _STAND_INS.get(("ClearAI", id(obj)))
+            if got is not None and got[0] is obj:
+                stand, inner = got[1], run
+
+                def run(*a):
+                    return stand(inner, *a)
+            return record("ship.ClearAI", ("ship", obj.GetName()), run,
+                          tuple(args), {})
+        _dauntless_host.method_table_set_call_observer(observe_call)
 
         # Stage 5a Task 4: the walk reports a script step's Exception
         # through this module global. Logged as (type name, message), never
@@ -1091,6 +1126,7 @@ def run_scene(scene, ticks, bases=None):
             _dauntless_host.ai_set_ensure_select_observer(None)
             _dauntless_host.ai_set_get_ship_observer(None)
             _dauntless_host.fire_sync_set_observer(None)
+            _dauntless_host.method_table_set_call_observer(None)
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]

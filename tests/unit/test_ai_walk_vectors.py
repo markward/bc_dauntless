@@ -815,8 +815,11 @@ def test_scheduler_set_ai_on_a_sleeping_ship():
 def _done_scene(mp):
     """Root completion: a tree that ends is torn down by ClearAI, which
     announces ET_AI_DONE once; a tree whose last Update installs a successor
-    is NOT cleared (the still-installed check); a bare ship without ClearAI
-    gets fire_ai_done directly. The done trees are asleep-capable (0.05 s)."""
+    is NOT cleared (the still-installed check); a ship whose class sets
+    ``ClearAI = None`` is torn down by ShipClass's C ClearAI all the same
+    (Ruling OVR-1 slice 4g, consent #8: the roster's root end ignores the
+    override; until then it got fire_ai_done directly). The done trees are
+    asleep-capable (0.05 s)."""
     done = _ship("Done")
     seq = _ai().SequenceAI_Create(done, "Once")
     seq.SetLoopCount(1)
@@ -838,8 +841,9 @@ def _done_scene(mp):
     from engine.appc.ships import ShipClass
 
     class Bare(ShipClass):
-        """A ship whose ClearAI is not callable (the fire_ai_done fallback).
-        A ShipClass: the native roster only walks the set index's ships."""
+        """A ship whose class overrides ClearAI with None (not callable):
+        native code calls ShipClass's C ClearAI regardless (option A). A
+        ShipClass: the native roster only walks the set index's ships."""
         ClearAI = None
 
         def __init__(self, name):
@@ -857,15 +861,20 @@ def test_scheduler_clear_ai_fires_ai_done_once():
     rec = awv.walk_case(_done_scene, 40)
     calls = rec.log()
     clears = [e for e in calls if e[:2] == ("call", "ship.ClearAI")]
-    assert [e[2] for e in clears] == [("tuple", "ship", "Done")], clears
+    # Bare's (its leaf ends first) and Done's: option A (slice 4g,
+    # consent #8), Bare's class `ClearAI = None` is not consulted by the
+    # roster's root end.
+    assert [e[2] for e in clears] == [("tuple", "ship", "Bare"),
+                                      ("tuple", "ship", "Done")], clears
     dones = [e[2] for e in calls if e[:2] == ("call", "fire_ai_done")]
-    # Done's ClearAI, Handed's SetAI (the old tree), the bare ship's direct
-    # call: each tree announced exactly once.
+    # Done's ClearAI, Handed's SetAI (the old tree), Bare's C ClearAI: each
+    # tree announced exactly once.
     assert sorted(map(repr, dones)) == sorted(map(repr, set(dones))), dones
     assert len(dones) == 3, dones
     last = rec.ticks[-1][1]["ships"]
     assert last[repr(("obj", "ShipClass", "Done"))]["ai"] is None
     assert last[repr(("obj", "ShipClass", "Handed"))]["ai"] is not None
+    assert last[repr(("obj", "Bare", "Bare"))]["ai"] is None
 
 
 def _hide(ship, hiding):
@@ -980,12 +989,15 @@ def _roster_escape_scene(mp):
     seq.SetLoopCount(1)
     seq.AddAI(_leaf(a, "AFinal", done_after=1))
 
-    def clear_raises():
+    def clear_raises(body, *args):
         raise _Boom("ClearAI")
 
     def arm():
+        # The roster calls ShipClass's C ClearAI (Ruling OVR-1 slice 4g,
+        # consent #8): the raise is the recorder's stand-in for it, logged
+        # as the call it stands in for.
         a.SetAI(seq)
-        a.ClearAI = clear_raises
+        awv.clear_ai_stand_in(mp, a, clear_raises)
 
     def step(i):
         clock["i"] = i
@@ -1293,15 +1305,16 @@ def test_roster_locals_are_released_where_python_releases_them():
     assert ("del root", "PA") in marks and ("del root", "PB") in marks
 
 
-def _release_at_clear(ship, owner):
+def _release_at_clear(mp, ship, owner):
     """`ship`'s ClearAI also drops the side's walk state (marked with what
-    it dropped), so a cleared root is held by the roster alone."""
-    real_clear = ship.ClearAI
-
-    def clear_ai(*args):
-        real_clear(*args)
+    it dropped), so a cleared root is held by the roster alone. The roster
+    calls ShipClass's C ClearAI (Ruling OVR-1 slice 4g), so the drop rides
+    on it as the recorder's stand-in (awv.clear_ai_stand_in), not an
+    instance attribute."""
+    def clear_ai(body, *args):
+        body(*args)
         awv.mark(owner, "release", awv.release_walk_state())
-    ship.ClearAI = clear_ai
+    awv.clear_ai_stand_in(mp, ship, clear_ai)
 
 
 def _root_lifetime_scene(mp):
@@ -1321,7 +1334,7 @@ def _root_lifetime_scene(mp):
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     made = {"n": 0}
     owner = awv.current()
-    _release_at_clear(a, owner)
+    _release_at_clear(mp, a, owner)
 
     def handler(ai, game_time):
         awv.mark(owner, "walk", ai_fields.attr(ai, "_name"))
@@ -1373,7 +1386,7 @@ def _ai_less_lifetime_scene(mp):
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     owner = awv.current()
-    _release_at_clear(a, owner)
+    _release_at_clear(mp, a, owner)
 
     def handler(ai, game_time):
         return US_DONE

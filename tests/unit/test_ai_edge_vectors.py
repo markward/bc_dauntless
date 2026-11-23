@@ -16,7 +16,13 @@ with the same filter. The edges are C since Track B, so a recording now
 would record the native walk: the recorder (``tools/record_ai_edge_vectors.py``)
 and its recording-run test were removed at CLEANUP-C, as Task D6 did for
 R8-R11. A moved vector is BLOCKED (diagnose, then Mark rules); never
-re-record, never hand-edit.
+re-record without Mark's ruling, never hand-edit. Ruling OVR-1 slice 4g
+(Mark's consent #8) re-recorded the ``root_done`` scene alone: the
+roster's root end calls ShipClass's C ClearAI, so ``NoClear``'s instance
+``ClearAI = None`` is no longer consulted (its fire_ai_done-direct path
+became the C ClearAI's). The replay test records a scene under
+``DAUNTLESS_CONTRACT_RECORD=ai_edge_vectors.json.gz`` (run it with -k
+naming the consented scene only).
 """
 import pytest
 
@@ -189,6 +195,14 @@ def test_the_file_covers_every_scene():
 
 @pytest.mark.parametrize("name", sorted(scenes.SCENES))
 def test_scene_replays(name):
+    if cv.recording(FILE):
+        # A consented re-record only (Ruling OVR-1 slice 4g, Mark's consent
+        # #8: root_done, recorded once with
+        # DAUNTLESS_CONTRACT_RECORD=ai_edge_vectors.json.gz and -k naming
+        # that scene): the scene's native run replaces its case, every
+        # other case kept as stored.
+        cv.record_case(FILE, name, awv.vector_of(_run(name)), FORMAT)
+        return
     vector = _doc()["cases"][name]
     rec = _run(name)
     msg = awv.verify(dict(vector, ticks=awv.filter_ticks(vector["ticks"])),

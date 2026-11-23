@@ -371,9 +371,11 @@ def helm_graft(mp):
 def root_done(mp):
     """Three roots end US_DONE: still installed (``ClearAI`` called, which
     announces ET_AI_DONE through ``fire_ai_done``); replaced by its own last
-    Update (no ClearAI: not installed); a ship whose ``ClearAI`` is not
-    callable (``fire_ai_done`` called directly). Each done root's leaf has
-    focus and a hooked gate, so the detach's LostFocus / Deactivate show."""
+    Update (no ClearAI: not installed); a ship whose instance ``ClearAI`` is
+    None (not consulted since Ruling OVR-1 slice 4g, consent #8: the root
+    end calls ShipClass's C ClearAI, as for the first; until then
+    ``fire_ai_done`` was called directly). Each done root's leaf has focus
+    and a hooked gate, so the detach's LostFocus / Deactivate show."""
     owner = awv.current()
     ai = _ai()
     ships = []
@@ -401,7 +403,7 @@ def root_done(mp):
 
     noclear = _ship("NoClear")
     noclear.SetAI(done_tree(noclear, "N", done_after=3))
-    noclear.ClearAI = None          # not callable: fire_ai_done directly
+    noclear.ClearAI = None          # not consulted: the C ClearAI runs
     ships.append(noclear)
     return _scene(mp, ships)
 
