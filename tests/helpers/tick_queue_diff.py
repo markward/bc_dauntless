@@ -363,16 +363,17 @@ class LiveImpl:
     """The engine: real ShipClass / ObjectGroup / ConditionEventCreator /
     TGEvent objects, the real drains and reset sites (since Stage 8d.2 the
     native TickQueues, native/src/host/tick_queues.cc). AddEvent,
-    ``_log_broadcast_failure`` and ``dev_mode.log_swallowed`` are wrapped
-    (through `monkeypatch`) to trace; an ``ET_SET_ALERT_LEVEL`` post goes on
+    ``_log_broadcast_failure`` are wrapped (through `monkeypatch`) to trace,
+    and every swallow is traced at the C log's observer (tests/helpers/
+    swallow_observer.py); an ``ET_SET_ALERT_LEVEL`` post goes on
     to the real AddEvent, so it reaches ShipClass.ProcessEvent's queue.
     Objects carry their label as ``_tq_label`` (never an id map: a fresh
     object's id is reused once it is freed)."""
 
     def __init__(self, monkeypatch):
         import App
-        from engine import dev_mode as _dev
         from engine.appc.ships import ShipClass
+        from tests.helpers import swallow_observer
         from engine.core import ids as _ids
         self.world = None
         self._App = App
@@ -431,7 +432,9 @@ class LiveImpl:
                                 evt, self._tag, _orig))
         monkeypatch.setattr(self._mgr, "_log_broadcast_failure",
                             self._log_broadcast_failure)
-        monkeypatch.setattr(_dev, "log_swallowed", self._log_swallowed)
+        # Every swallow, Python's and native code's, in place of the log
+        # (the C log's TEST-ONLY observer, dev_log.h; OVR-1 slice 4f).
+        swallow_observer.intercept(monkeypatch, self._log_swallowed)
 
     def _make_event(self, kind, payload):
         App = self._App

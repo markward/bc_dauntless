@@ -357,7 +357,9 @@ def _aitree_skips(ship):
 
 
 def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
-    monkeypatch.setattr(dev_mode, "is_enabled", lambda: plan["dev"])
+    # The --developer flag itself: the native trace reads it in C (dev_log.h;
+    # Ruling OVR-1 slice 4f), the oracle through dev_mode.is_enabled.
+    monkeypatch.setattr(_h, "developer_mode", plan["dev"], raising=False)
     world = _build(plan, init_state)
     capsys.readouterr()
     del _LOG[:]

@@ -3,6 +3,7 @@ native/src/host/rocks_native.h): the deleted RockClass shadow and its
 ``__class__`` swap are gone, and every reader reads the object record's flag.
 Real ships throughout."""
 import threading
+from tests.helpers import swallow_observer
 
 import App
 import _dauntless_host as _h
@@ -102,8 +103,8 @@ def test_becoming_a_rock_detaches_the_ai_without_announcing():
 def test_set_ai_on_a_rock_installs_nothing_and_logs(monkeypatch):
     import engine.dev_mode as dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, e: logged.append((what, str(e))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda what, e: logged.append((what, str(e))))
     rock = _make(App.GENUS_ASTEROID, name="Pebble")
     rock.SetAI(App.PlainAI_Create(rock, "Nope"))
     assert rock.GetAI() is None

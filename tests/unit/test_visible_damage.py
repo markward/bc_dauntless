@@ -12,6 +12,7 @@ probes miss (the record keeps the resolved point); the mesh tests aim at the
 hull. The exact rows and re-entrancy are R7's
 (tests/unit/test_damage_queue_vectors.py)."""
 import pytest
+from tests.helpers import swallow_observer
 
 from engine import host_io
 from engine.appc import internal_blast, plating_dials, visible_damage
@@ -237,9 +238,9 @@ def test_a_raising_probe_is_swallowed_and_the_record_dropped_silently(
     dropped by the body, as host_io dropped it."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     ship = rig.ship()
     rig.instances[ship] = rig.models.stale()
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 0.0, 5.0), 0.6, 600.0)
@@ -283,9 +284,9 @@ def test_a_scuff_tangent_not_of_length_3_is_logged_and_dropped_in_advance(
     truncated. A good scuff behind it still lands."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__, str(exc))))
     ship = rig.ship(5.0, 0.0)
     visible_damage.queue_body_scuff(ship, 20.0, 0.0, 0.0, radius_gu=0.4,
                                     tangent_body=tangent)

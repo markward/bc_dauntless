@@ -295,13 +295,15 @@ def run(mp, case):
     """Today's rows for `case` (a :data:`CASES` value): a names header,
     then one row per frame."""
     import _dauntless_host as _h
-    from engine import dev_mode
     from engine.rocks import death
+    from tests.helpers import swallow_observer
     build, frames, ghost_dt = case
     w = World()
-    mp.setattr(dev_mode, "log_swallowed",
-               lambda what, e=None: w.log.append(
-                   ["swallowed", what, type(e).__name__]))
+    # Every swallow, Python's and native code's, in place of the log (the C
+    # log's TEST-ONLY observer, dev_log.h; OVR-1 slice 4f).
+    swallow_observer.intercept(
+        mp, lambda what, e: w.log.append(
+            ["swallowed", what, type(e).__name__]))
     _spy_enable(w, mp)
     _h.chunks_clear(False)
     death.reset()

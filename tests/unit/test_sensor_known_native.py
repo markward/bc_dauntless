@@ -15,6 +15,7 @@ flag reads back through the capability gate (subsystems._is_offline), on
 the subsystem and on its parent.
 """
 import threading
+from tests.helpers import swallow_observer
 
 import App
 import _dauntless_host as _h
@@ -72,8 +73,8 @@ def test_a_raising_get_obj_id_is_logged_and_writes_nothing(monkeypatch):
     s.AddKnownObject(a)
     logged = []
     from engine import dev_mode
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, e: logged.append(what))
+    swallow_observer.intercept(monkeypatch,
+                               lambda what, e: logged.append(what))
 
     class _Bad:
         def GetObjID(self):

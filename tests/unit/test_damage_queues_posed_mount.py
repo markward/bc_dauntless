@@ -18,6 +18,7 @@ core and the blasting subsystem moved onto a wing (SetPhysicalParent), so
 the pose moves both mounts (not vacuous); a real headless Galaxy instance
 carries the records (tests/helpers/damage_queue_rig.py)."""
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+from tests.helpers import swallow_observer
 import importlib
 import sys
 
@@ -146,8 +147,8 @@ def _breach_run(rig, ship, stale_ticks):
 def swallowed(monkeypatch):
     out = []
     from engine import dev_mode
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, e: out.append((ctx, e)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, e: out.append((ctx, e)))
     return out
 
 

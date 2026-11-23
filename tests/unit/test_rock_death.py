@@ -1,4 +1,5 @@
 import App
+from tests.helpers import swallow_observer
 from engine.appc import collision_state
 import pytest
 from engine.appc import effect_queue
@@ -695,7 +696,7 @@ def test_a_set_less_dying_rock_is_logged_once(monkeypatch):
     import engine.dev_mode as dm
     from engine.rocks import death
     logged = []
-    monkeypatch.setattr(dm, "log_swallowed", lambda ctx, e: logged.append(ctx))
+    swallow_observer.intercept(monkeypatch, lambda ctx, e: logged.append(ctx))
     for _ in range(3):
         death.begin(_make(App.GENUS_ASTEROID))
     assert logged.count("set-less dying rock: no breakup") == 1
@@ -708,7 +709,7 @@ def test_piece_name_collision_is_logged_and_skipped_not_crashed(monkeypatch):
     import engine.dev_mode as dm
     from engine.rocks import death
     logged = []
-    monkeypatch.setattr(dm, "log_swallowed", lambda ctx, e: logged.append((ctx, e)))
+    swallow_observer.intercept(monkeypatch, lambda ctx, e: logged.append((ctx, e)))
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(4.0)
     pSet = _in_set(rock, "Asteroid 5b")

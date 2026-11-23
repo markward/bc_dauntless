@@ -23,6 +23,7 @@ rule out).
 * an edge on nodes and conditions with no hook makes no Python call.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+from tests.helpers import swallow_observer
 import pytest
 
 import _dauntless_host as _h
@@ -242,8 +243,8 @@ def test_a_foreign_set_active_is_not_called_by_the_walk():
 def test_an_activate_exception_is_swallowed_and_a_base_exception_propagates(
         monkeypatch):
     swallowed = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, exc: swallowed.append((what, type(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda what, exc: swallowed.append((what, type(exc))))
 
     class Raises:
         def __init__(self, cond, log):

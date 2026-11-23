@@ -233,7 +233,9 @@ def test_the_tractor_events_are_posted_natively(monkeypatch):
 
 
 def test_the_defensive_trace_line_is_native(monkeypatch, capsys):
-    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
+    # The --developer flag itself (the C read, dev_log.h; Ruling OVR-1
+    # slice 4f): what dev_mode.is_enabled reads too.
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     ship = ShipClass()
     ship.SetName("Warbird 2")
     eq.emit(eq.DEF_LOG, ship, defensive_cloak.LOG_REPAIRED, 0.75)

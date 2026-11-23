@@ -686,13 +686,16 @@ def drive_frame(w, frame, beat):
 def run(mp, case):
     """Today's rows for `case` (a :data:`CASES` value): a header, then
     one row per frame."""
-    from engine import dev_mode, host_loop as hl, warp_vfx
+    from engine import host_loop as hl, warp_vfx
     from engine.appc import native_render_feed as nrf
+    from tests.helpers import swallow_observer
     build, frames = case
     w = World(mp)
-    mp.setattr(dev_mode, "log_swallowed",
-               lambda what, e=None: w.log.append(
-                   ["swallowed", what, type(e).__name__]))
+    # Every swallow, Python's and native code's, in place of the log (the C
+    # log's TEST-ONLY observer, dev_log.h; OVR-1 slice 4f).
+    swallow_observer.intercept(
+        mp, lambda what, e: w.log.append(
+            ["swallowed", what, type(e).__name__]))
     mp.setattr(warp_vfx, "get", lambda: w.warp)
     mp.setattr(hl, "_warp_hidden", False)
     mp.setattr(hl, "_ship_nif_path", lambda ship, **k: "fake.nif")

@@ -192,17 +192,17 @@ def install(w):
     """The spies and stubs, retargeted by D5 (module docstring). The native
     body looks each callout up on its module at the call, so the callouts
     are stubbed where they live (``_play_audio``, ``_emit_smoke``,
-    ``hull_breakup.after_wear``, ``part_severance.record_hit``,
-    ``dev_mode.log_swallowed``); everything else it does is observed through
+    ``hull_breakup.after_wear``, ``part_severance.record_hit``); its swallow
+    is seen at the C log's observer (tests/helpers/swallow_observer.py,
+    OVR-1 slice 4f); everything else it does is observed through
     the TEST-ONLY presentation observer (native/src/host/
     presentation_observer.h), rebuilt into the rows the deleted host_io /
     hit_vfx spies logged (their arguments as the Python passed them: hit_vfx
     points as TGPoint3s, the rest as tuples); P through D1's draw log."""
-    from engine import dev_mode
     from engine.appc import (hit_feedback, hull_hit_smoke, hull_breakup,
                              part_severance)
     from engine.appc.math import TGPoint3
-    from tests.helpers import presentation_observer
+    from tests.helpers import presentation_observer, swallow_observer
     mp = w.mp
 
     def pt(v):
@@ -247,13 +247,13 @@ def install(w):
                lambda ship, iid, bp, absorbed: w.row(
                    "record_hit", w.labels.get(ship), w.iid(iid), bp,
                    absorbed))
-    swallowed = dev_mode.log_swallowed
-
-    def log_w(context, exc=None, *a, **k):
-        w.row("swallowed", context, None if exc is None else type(
-            exc).__name__)
-        return swallowed(context, exc, *a, **k)
-    mp.setattr(dev_mode, "log_swallowed", log_w)
+    # Every swallow, Python's and native code's (the C log's TEST-ONLY
+    # observer, dev_log.h: native code calls it directly, OVR-1 slice 4f):
+    # the row, then the log.
+    swallow_observer.observe(
+        mp, lambda context, exc: w.row(
+            "swallowed", context,
+            None if exc is None else type(exc).__name__))
     cv.install_p_log(mp, w.log, ScriptedP())
 
 

@@ -79,8 +79,8 @@ be replayed and moves:
   on the manager at each post), SDK broadcast handlers registered by
   module-function name (``AddBroadcastPythonFuncHandler``), and the
   presentation observer (tests/helpers/presentation_observer, via
-  hit_present_spy) for HIT_PRESENT; ``engine.dev_mode.log_swallowed`` (the
-  rock SetAI log).
+  hit_present_spy) for HIT_PRESENT; the C swallow log's observer
+  (tests/helpers/swallow_observer.py: the rock SetAI log).
 * collision behaviour: collision_diff's record (``collisions._emit_*`` by
   name, ``native_collisions._damage_observer``, ``combat.apply_hit``,
   ``AddEvent``), ``collision_diff._v_mesh_world`` (which reads the ship's
@@ -400,11 +400,12 @@ def rock_behaviour(obj, labels) -> dict:
     itself. A non-rock ship takes the AI; it is cleared again after the
     probe (``SetAI(None)``)."""
     import pytest
-    import engine.dev_mode as dev_mode
+    from tests.helpers import swallow_observer
     logged = []
     m = pytest.MonkeyPatch()
-    m.setattr(dev_mode, "log_swallowed",
-              lambda what, exc: logged.append(str(what)))
+    # Every swallow, Python's and native code's, in place of the log (the C
+    # log's TEST-ONLY observer, dev_log.h; OVR-1 slice 4f).
+    swallow_observer.intercept(m, lambda what, exc: logged.append(str(what)))
     try:
         try:
             ai = App.PlainAI_Create(obj, "Probe")
@@ -476,13 +477,12 @@ def _rocks_stock(mp, _arg):
 
 
 def _rocks_flags(mp, _arg):
-    import engine.dev_mode as dev_mode
     from engine.appc.math import TGPoint3
-    from tests.helpers import state_probe
+    from tests.helpers import state_probe, swallow_observer
     logged = []
-    mp.setattr(dev_mode, "log_swallowed",
-               lambda what, exc: logged.append([str(what), type(exc).__name__,
-                                                str(exc)]))
+    swallow_observer.intercept(
+        mp, lambda what, exc: logged.append([str(what), type(exc).__name__,
+                                             str(exc)]))
     labels = cv.Labels()
     s = _set("P2Rocks")
     rock = ps.create_ship("Asteroid", "Flag")

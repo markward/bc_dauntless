@@ -1,5 +1,6 @@
 """engine.warp_preload.Preload -- one warp's destination work, spread over the tunnel."""
 import pytest
+from tests.helpers import swallow_observer
 
 from engine import warp_preload
 from engine.warp_preload import Preload
@@ -170,8 +171,8 @@ def test_end_clears_active():
 
 def test_a_failing_loader_does_not_block_ready(monkeypatch):
     logged = []
-    monkeypatch.setattr("engine.dev_mode.log_swallowed",
-                        lambda ctx, exc: logged.append(ctx))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append(ctx))
     r = FakeRenderer(prebuilt=True)
 
     def boom(m):
@@ -194,8 +195,8 @@ def _boom(*_a, **_k):
 
 def _swallowed(monkeypatch):
     logged = []
-    monkeypatch.setattr("engine.dev_mode.log_swallowed",
-                        lambda ctx, exc: logged.append(ctx))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append(ctx))
     return logged
 
 

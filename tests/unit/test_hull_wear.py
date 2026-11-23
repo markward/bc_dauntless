@@ -3,6 +3,7 @@ per-instance damage store. Projectile and collision wear is sent on every hit
 (the store merges co-located hits); only phaser ticks accumulate, in the ship's
 BODY frame."""
 import pytest
+from tests.helpers import swallow_observer
 
 from engine.appc import hit_feedback, hull_hit_smoke, hull_wear
 from engine.appc.math import TGPoint3
@@ -265,7 +266,7 @@ def test_a_failing_wear_path_keeps_the_decal_and_severance(fake, monkeypatch):
         if ctx == "hull_breakup.after_wear":
             raise RuntimeError("the swallow failed too")
     monkeypatch.setattr(hull_breakup, "after_wear", _boom)
-    monkeypatch.setattr(dev_mode, "log_swallowed", _log)
+    swallow_observer.intercept(monkeypatch, _log)
     severance = []
     monkeypatch.setattr(part_severance, "record_hit",
                         lambda *a, **k: severance.append(a))

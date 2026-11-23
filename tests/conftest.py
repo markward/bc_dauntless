@@ -1837,10 +1837,12 @@ def _reset_leakable_engine_globals_body():
         # method_table::call_native): never handed on.
         if hasattr(_h_phase, "method_table_set_call_observer"):
             _h_phase.method_table_set_call_observer(None)
-        # log_swallowed's TEST-ONLY observer (OVR-1 slice 4c, dev_log.h):
-        # the death-schedule recorder sets and clears it; never handed on.
+        # log_swallowed's TEST-ONLY observer (OVR-1 slices 4c/4f, dev_log.h):
+        # the recorders and tests set it (tests/helpers/swallow_observer.py
+        # holds it for a MonkeyPatch's life); never handed on.
         if hasattr(_h_phase, "dev_set_swallow_observer"):
-            _h_phase.dev_set_swallow_observer(None)
+            from tests.helpers import swallow_observer as _swallow_observer
+            _swallow_observer.clear()
         # The C final barrage's TEST-ONLY observer (OVR-1 slice 4d,
         # death_native.h): set by the death-schedule recorder and the death
         # tests; never handed on.

@@ -47,8 +47,9 @@ AS PORTED (Task C3): :func:`tables` reads the native readbacks
 ``_dauntless_host.dq_set_observer`` (called after each REAL binding body,
 with the arguments the deleted Python passed host_io / shockwaves.spawn),
 producing the old spies' rows; the native callouts are looked up by name at
-every call, so the ``hit_vfx.spawn`` / ``after_wear`` / ``log_swallowed``
-spies need no re-install. :func:`tick` is unchanged.
+every call, so the ``hit_vfx.spawn`` / ``after_wear`` spies need no
+re-install; swallows are seen at the C log's observer (OVR-1 slice 4f: native
+code calls the log directly). :func:`tick` is unchanged.
 """
 from __future__ import annotations
 from tests.helpers import sub_members as _sm
@@ -219,9 +220,9 @@ def install(w):
     host's REAL binding bodies; ``_dauntless_host.dq_set_observer`` reports
     each call after it (with the arguments the deleted Python passed host_io
     and shockwaves.spawn), and the rows are the old host_io spies' (run()
-    clears the observer). ``hit_vfx.spawn``, ``hull_breakup.after_wear`` and
-    ``dev_mode.log_swallowed`` are looked up by name at each call, so their
-    spies are plain module patches."""
+    clears the observer). ``hit_vfx.spawn`` and ``hull_breakup.after_wear`` are looked up by name
+    at each call, so their spies are plain module patches; every swallow is
+    seen at the C log's observer (tests/helpers/swallow_observer.py)."""
     import _dauntless_host as _h
     from engine.appc import hit_vfx, hull_breakup
     from engine.appc.math import TGPoint3
@@ -270,14 +271,14 @@ def install(w):
         w.fire("after_wear", label)
     mp.setattr(hull_breakup, "after_wear", after_wear)
 
-    from engine import dev_mode
-    swallowed = dev_mode.log_swallowed
-
-    def log_w(context, exc=None, *a, **k):
-        w.row("swallowed", context, None if exc is None else type(
-            exc).__name__)
-        return swallowed(context, exc, *a, **k)
-    mp.setattr(dev_mode, "log_swallowed", log_w)
+    # Every swallow, Python's and native code's (the C log's TEST-ONLY
+    # observer, dev_log.h: native code calls it directly, OVR-1 slice 4f):
+    # the row, then the log.
+    from tests.helpers import swallow_observer
+    swallow_observer.observe(
+        mp, lambda context, exc: w.row(
+            "swallowed", context,
+            None if exc is None else type(exc).__name__))
     mp.setattr("builtins.print", lambda *a, **k: None)
 
 

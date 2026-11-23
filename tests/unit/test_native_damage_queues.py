@@ -8,6 +8,7 @@ each walk with entries but nothing due enters no Python at all; the
 per-frame entry points are C builtins; the callouts are looked up by name at
 every call, with no native context pushed; the readbacks answer."""
 import functools
+from tests.helpers import swallow_observer
 import sys
 
 import pytest
@@ -94,9 +95,9 @@ def test_an_exception_from_the_part_check_is_the_advances_swallow(
     from engine import dev_mode
     from engine.appc import hull_breakup
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
 
     def boom(*a, **k):
         raise KeyError("armed")
@@ -132,9 +133,9 @@ def test_a_row_less_ship_is_refused_inside_the_swallow(rig, monkeypatch):
     entry's swallow, the entry dropped."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     fake = object()
     visible_damage.queue_body_volume(fake, 1.0, 0.0, 0.0, 0.5, 300.0)
     visible_damage.advance(0.0, {fake: rig.models.stale()}, clock=lambda: 0.0)
@@ -161,9 +162,9 @@ def test_a_row_less_detonation_cannot_abort_the_drain(rig, monkeypatch):
     never skipped)."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     fake = _RowLessShip()
     real = rig.ship()
     rig.realise(real)
@@ -184,9 +185,9 @@ def test_a_realised_row_less_detonation_refuses_in_both_swallows(
     "start warp core wound"; nothing escapes the drain."""
     from engine import dev_mode
     logged = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda ctx, exc=None, *a, **k: logged.append(
-                            (ctx, type(exc).__name__)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__)))
     fake = _RowLessShip()
     warp_core_breach.arm(fake)
     warp_core_breach.advance(0.0, {fake: rig.models.stale()})
@@ -210,7 +211,7 @@ def test_the_swallowed_exception_is_being_handled_while_it_is_logged(
     def spy(ctx, exc=None, *a, **k):
         seen.append((ctx, sys.exc_info()[1] is exc,
                      exc.__traceback__ is not None))
-    monkeypatch.setattr(dev_mode, "log_swallowed", spy)
+    swallow_observer.intercept(monkeypatch, spy)
 
     def boom(*a, **k):
         raise KeyError("armed")

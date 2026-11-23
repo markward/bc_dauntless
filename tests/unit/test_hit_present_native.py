@@ -31,6 +31,7 @@ Real ships (tests/helpers/sdk_ai_world) and real headless hull instances
 (tests/helpers/headless_models.py), through the R9 corpus' World.
 """
 import contextlib
+from tests.helpers import swallow_observer
 import sys
 
 import pytest
@@ -195,9 +196,9 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
     logged = []
     events = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(dev_mode, "log_swallowed",
-                            lambda ctx, exc: logged.append(
-                                (ctx, type(exc).__name__)))
+        swallow_observer.intercept(monkeypatch,
+                                   lambda ctx, exc: logged.append(
+                                       (ctx, type(exc).__name__)))
         monkeypatch.setattr(hit_feedback, "_play_audio",
                             lambda *a: events.append("audio"))
         presentation_observer.add(monkeypatch,
@@ -228,9 +229,9 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
     from engine.appc import camera_shake
     logged, events = [], []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(dev_mode, "log_swallowed",
-                            lambda ctx, exc: logged.append(
-                                (ctx, type(exc).__name__)))
+        swallow_observer.intercept(monkeypatch,
+                                   lambda ctx, exc: logged.append(
+                                       (ctx, type(exc).__name__)))
 
         def boom(*a):
             raise ValueError("audio")
@@ -672,8 +673,8 @@ def test_the_swallowed_error_keeps_its_traceback(monkeypatch):
     exc_info renders where it was raised)."""
     got = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(dev_mode, "log_swallowed",
-                            lambda ctx, exc: got.append((ctx, exc)))
+        swallow_observer.intercept(monkeypatch,
+                                   lambda ctx, exc: got.append((ctx, exc)))
 
         def boom(*a):
             raise ValueError("audio")
