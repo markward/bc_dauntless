@@ -10,9 +10,12 @@ floats (a point's slots included) by ``float.hex`` AND bit pattern, against
 the frozen body: random poses and targets (fixed seed), the edge values, the
 ``distance < 1e-9`` branch, the acos clamp at both ends, non-point targets
 (the body's exception), and every Python-level thing the body would follow:
-a patched TGPoint3 / TGMatrix3 method, a rebound or deleted ``TGPoint3``
-global, numbers with their own operators (the order of every operation is
-compared, not only the result). On engine objects the call runs no Python.
+a patched TGPoint3 / TGMatrix3 slot descriptor or attribute hook (the
+layout), a rebound or deleted ``TGPoint3`` global, numbers with their own
+operators (the order of every operation is compared, not only the result).
+A patched TGPoint3 / TGMatrix3 METHOD (``__init__``, ``Length``,
+``GetCol``) is NOT followed (Ruling OVR-1 option A; OVR-19, fix round 2
+F4h): the getter answers as before the patch, the body follows it. On engine objects the call runs no Python.
 Since C runtime phase 2 Task 13 a subclass or instance override, or a class
 patch, of GetWorldLocation / GetWorldRotation is never called (native code
 calls the store getters' C functions): those cases compare with the body run
@@ -508,15 +511,7 @@ def _wrap(orig, f):
     return patched
 
 
-@pytest.mark.parametrize("patch", [
-    "Length_spy", "Length_tiny", "Length_int", "init_scaled", "x_property",
-    "y_property", "GetCol_scaled", "m11_property", "setattr_override",
-    "getattribute_override"])
-def test_a_patched_point_or_matrix_method_is_followed(patch, monkeypatch):
-    s = ShipClass()
-    _pose(s, (1.0, -2.0, 0.25), _col1((0.36, 0.48, 0.8)))
-    tgt = TGPoint3(4.0, 3.0, -1.0)
-    _assert_same(s, tgt, "before")
+def _patch_method(patch, monkeypatch):
     if patch == "Length_spy":
         monkeypatch.setattr(TGPoint3, "Length",
                             _wrap(TGPoint3.Length, Spy))
@@ -530,16 +525,56 @@ def test_a_patched_point_or_matrix_method_is_followed(patch, monkeypatch):
         def init(self, x=0.0, y=0.0, z=0.0):
             orig(self, 2 * x, y, z)
         monkeypatch.setattr(TGPoint3, "__init__", init)
-    elif patch in ("x_property", "y_property"):
+    elif patch == "GetCol_scaled":
+        orig = TGMatrix3.GetCol
+        monkeypatch.setattr(TGMatrix3, "GetCol", lambda self, i: TGPoint3(
+            *[c * 0.5 for c in (lambda p: (p.x, p.y, p.z))(orig(self, i))]))
+
+
+@pytest.mark.parametrize("patch", [
+    "Length_spy", "Length_tiny", "Length_int", "init_scaled",
+    "GetCol_scaled"])
+def test_a_patched_point_or_matrix_method_is_not_followed(patch, monkeypatch):
+    """Option A (Ruling OVR-1; OVR-19, fix round 2 F4h): a patch of
+    TGPoint3's ``__init__`` / ``Length`` or TGMatrix3's ``GetCol`` -- a
+    METHOD -- is not followed by the C getter: it answers exactly as before
+    the patch, running no Python, while the body (a Python caller) follows
+    the patch. (A patched slot descriptor or tp_getattro / tp_setattro
+    changes where the values live: the layout, still followed below.)"""
+    s = ShipClass()
+    _pose(s, (1.0, -2.0, 0.25), _col1((0.36, 0.48, 0.8)))
+    tgt = TGPoint3(4.0, 3.0, -1.0)
+    stock = _assert_same(s, tgt, "before")
+    _patch_method(patch, monkeypatch)
+    body = _outcome(_BODY, s, tgt)[0]
+    assert body != stock, "the patch must change a Python caller's result"
+    for how, call in (("method", lambda: s.GetRelativePositionInfo(tgt)),
+                      ("bound", lambda: getattr(s, _NAME)(tgt)),
+                      ("unbound", lambda: getattr(type(s), _NAME)(s, tgt))):
+        assert _outcome(lambda: call())[0] == stock, (patch, how)
+        assert _python_calls(call) == [], (patch, how)
+    monkeypatch.undo()
+    assert _assert_same(s, tgt, ("undone", patch)) == stock
+
+
+@pytest.mark.parametrize("patch", [
+    "x_property", "y_property", "m11_property", "setattr_override",
+    "getattribute_override"])
+def test_a_patched_point_or_matrix_method_is_followed(patch, monkeypatch):
+    """The LAYOUT part of the fast path's class check (Ruling OVR-19): a
+    slot descriptor replaced (the coordinates no longer live in the slot C
+    reads) or a tp_getattro / tp_setattro override sends the getter to the
+    generic path, which reads the values as Python does."""
+    s = ShipClass()
+    _pose(s, (1.0, -2.0, 0.25), _col1((0.36, 0.48, 0.8)))
+    tgt = TGPoint3(4.0, 3.0, -1.0)
+    _assert_same(s, tgt, "before")
+    if patch in ("x_property", "y_property"):
         slot = patch[0]
         member = TGPoint3.__dict__[slot]
         monkeypatch.setattr(TGPoint3, slot, property(
             lambda self: member.__get__(self) * 3,
             lambda self, v: member.__set__(self, v)))
-    elif patch == "GetCol_scaled":
-        orig = TGMatrix3.GetCol
-        monkeypatch.setattr(TGMatrix3, "GetCol", lambda self, i: TGPoint3(
-            *[c * 0.5 for c in (lambda p: (p.x, p.y, p.z))(orig(self, i))]))
     elif patch == "m11_property":
         member = TGMatrix3.__dict__["m11"]
         monkeypatch.setattr(TGMatrix3, "m11", property(
@@ -720,11 +755,20 @@ def test_every_read_and_call_is_in_the_bodys_order(target):
     assert out[0] == "value"
 
 
-def test_the_global_is_looked_up_at_each_use(monkeypatch):
-    """A Length that rebinds `TGPoint3` mid-call: the body's unit (looked up
-    after it) is the new class, its diff the old."""
+def test_a_length_that_rebinds_the_global_is_not_called_natively(
+        monkeypatch):
+    """A Length patched to rebind `TGPoint3` mid-call (this was
+    test_the_global_is_looked_up_at_each_use). Under option A (Ruling
+    OVR-1; OVR-19, fix round 2 F4h) the C getter never calls a patched
+    Length, so nothing rebinds during it: it answers exactly as before the
+    patch, plain TGPoint3 points. The body (a Python caller) still calls
+    the patch: its unit, looked up after it, is the new class, its diff
+    the old. A rebind of the global itself is followed by the getter
+    (test_a_rebound_tgpoint3_global_is_followed)."""
     s = ShipClass()
     _pose(s, (1.0, -2.0, 0.25), _IDENTITY)
+    stock = {t: _assert_same(s, TGPoint3(*t), ("before", t))
+             for t in ((4.0, 3.0, -1.0), (1.0, -2.0, 0.25))}
     orig = TGPoint3.Length
 
     def length(self):
@@ -738,7 +782,12 @@ def test_the_global_is_looked_up_at_each_use(monkeypatch):
     def reset():
         for mod in (ships, oracle):
             mod.TGPoint3 = TGPoint3
-    out = _assert_same(s, TGPoint3(4.0, 3.0, -1.0), "rebind", reset)
-    assert out[1][1][1] is TGPoint3 and out[1][3][1] is _SubPoint, out
-    out = _assert_same(s, TGPoint3(1.0, -2.0, 0.25), "rebind at", reset)
-    assert out[1][3][1] is _SubPoint, out
+    for t in stock:
+        reset()
+        body = _outcome(_BODY, s, TGPoint3(*t))[0]
+        assert body[1][3][1] is _SubPoint, body
+        reset()
+        native = _outcome(lambda: s.GetRelativePositionInfo(TGPoint3(*t)))[0]
+        assert native == stock[t], (t, native)
+        assert native[1][3][1] is TGPoint3, native
+    assert ships.TGPoint3 is TGPoint3, "the getter called no patched Length"

@@ -100,14 +100,16 @@ def table() -> tuple:
 
 
 def register_vector_templates(point_cls, matrix_cls) -> None:
-    """Hold TGPoint3's ``__init__`` / ``Length`` / ``x`` / ``y`` / ``z`` and
-    TGMatrix3's ``GetCol`` / ``m01`` / ``m11`` / ``m21`` for
-    GetRelativePositionInfo's C fast path (Stage 4b Task 6; our design, as
-    the other register_* hooks): engine/appc/math.py calls this right
-    after both class bodies, before anything could patch them. While a
-    class still resolves them to exactly these (decided per type version)
-    the getter reads points' slots as doubles; a later patch makes it take
-    the body's own Python-level steps, which call the patch."""
+    """Hold TGPoint3's ``x`` / ``y`` / ``z`` and TGMatrix3's ``m01`` /
+    ``m11`` / ``m21`` slot descriptors (with the classes' tp_* slots: their
+    LAYOUT) for GetRelativePositionInfo's C fast path (Stage 4b Task 6; our
+    design, as the other register_* hooks): engine/appc/math.py calls this
+    right after both class bodies, before anything could patch them. While
+    a class still has that layout (decided per type version) the getter
+    reads points' slots as doubles; a patched slot descriptor or
+    __getattribute__ / __setattr__ makes it read as Python does. A patch of
+    a METHOD (``__init__``, ``Length``, ``GetCol``) is not consulted (Ruling
+    OVR-1 option A; OVR-19, fix round 2 F4h): Python callers only."""
     _h.relpos_register_vectors(point_cls, matrix_cls)
 
 

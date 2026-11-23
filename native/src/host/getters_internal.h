@@ -433,8 +433,6 @@ PyObject* radius_of(PyObject* r, PyObject* s);
 // ObjectClass.GetRadius's reads and body: 1 with *d (both floats, in
 // doubles), 0 with *v a new reference, -1 with the error.
 int radius_reads(PyObject* self, double* d, PyObject** v);
-PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
-                       const char* qualname, const char* who);
 PyObject* get_radius(PyObject* self, PyObject*);
 PyObject* get_velocity_tg(PyObject* self, PyObject*);
 PyObject* get_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
@@ -455,18 +453,13 @@ struct VecFacts {
     PyTypeObject* point = nullptr;   // TGPoint3
     PyTypeObject* matrix = nullptr;  // TGMatrix3
     initproc point_init = nullptr;   // TGPoint3's tp_init at registration
-    PyObject* init = nullptr;        // TGPoint3.__init__
-    PyObject* length = nullptr;      // TGPoint3.Length
     PyObject* xyz[3] = {};           // TGPoint3.x / .y / .z (member descriptors)
     Py_ssize_t xyz_off[3] = {};
-    PyObject* get_col = nullptr;     // TGMatrix3.GetCol
     PyObject* col1[3] = {};          // TGMatrix3.m01 / .m11 / .m21
     Py_ssize_t col1_off[3] = {};
-    // Interned names for the per-type checks.
-    PyObject* n_init = nullptr;
-    PyObject* n_length = nullptr;
+    // Interned names for the per-type LAYOUT checks (the slot descriptors;
+    // no method is consulted: OVR-1 fix round 2 F4h).
     PyObject* n_xyz[3] = {};
-    PyObject* n_get_col = nullptr;
     PyObject* n_col1[3] = {};
 };
 extern VecFacts g_vec;

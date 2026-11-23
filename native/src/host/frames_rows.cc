@@ -154,6 +154,8 @@ SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
         PyObject* x = mg::read_xform(obj);
         if (x == nullptr) return SimLocation::kRaised;
         std::uint32_t i, g;
+        // point_stock: TGPoint3's LAYOUT as registered (a patched method is
+        // not consulted: OVR-1 fix round 2 F4h).
         if (mg::exact_handle(x, &i, &g) && mg::g_vec.point != nullptr &&
             mg::g_vec.point == registered_point_type() && mg::point_stock()) {
             Py_DECREF(x);

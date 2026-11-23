@@ -430,23 +430,6 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
 // The AI node getters (IsInterruptable, HasFocus, IsPaused) are the AI
 // family's C methods since C runtime phase 2 Task 17 (ai_native_objects.cc).
 
-// The class's own function `name`, checked to be the engine's (defined in
-// its module's namespace `module_dict` under that qualname), or nullptr (a
-// SystemError "<who>: <qualname> is not the engine's").
-PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
-                       const char* qualname, const char* who) {
-    PyObject* f = PyDict_GetItemString(reinterpret_cast<PyTypeObject*>(cls)->tp_dict, name);
-    PyObject* q = f && PyFunction_Check(f)
-                      ? reinterpret_cast<PyFunctionObject*>(f)->func_qualname
-                      : nullptr;
-    if (q == nullptr || PyFunction_GET_GLOBALS(f) != module_dict ||
-        PyUnicode_CompareWithASCIIString(q, qualname) != 0) {
-        PyErr_Format(PyExc_SystemError, "%s: %s is not the engine's", who, qualname);
-        return nullptr;
-    }
-    return Py_NewRef(f);
-}
-
 }  // namespace dauntless::host::method_getters::detail
 
 namespace dauntless::host::method_getters {
