@@ -73,20 +73,12 @@ PyObject* interned(PyObject*& slot, const char* s) {
     return slot;
 }
 
-// THE SWALLOW (walk_support.h) with dev_mode.log_swallowed looked up at
-// the call: true when `f` ran, false when it raised and was logged.
+// THE SWALLOW (walk_support.h) through the C log_swallowed (dev_log.h;
+// Ruling OVR-1 slice 4f: no lookup): true when `f` ran, false when it
+// raised and was logged.
 template <class F>
 bool run_or_swallow(const char* context, F&& f) {
-    return ws::swallow_cxx(
-               context,
-               []() -> PyObject* {
-                   PyObject* mod = PyImport_ImportModule("engine.dev_mode");
-                   if (mod == nullptr) return nullptr;
-                   PyObject* fn = PyObject_GetAttrString(mod, "log_swallowed");
-                   Py_DECREF(mod);
-                   return fn;
-               },
-               std::forward<F>(f)) == 1;
+    return ws::swallow_cxx(context, std::forward<F>(f)) == 1;
 }
 
 // ── The peer ──────────────────────────────────────────────────────────────

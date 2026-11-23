@@ -559,8 +559,10 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     # one more, phase_key's GetObjID: the ONE C read, Ruling OVR-2; and the
     # root end's by-name call of fire_ai_done; and, slice 3e, the
     # preprocess step's by-name call of _sync_fire_script_target_subsystem,
-    # now its C function, still counted by hand)
-    assert total >= 35, total
+    # now its C function, still counted by hand; and, slice 4f, the
+    # condition hook's by-name call of dev_mode.log_swallowed, now the C log,
+    # still counted by hand)
+    assert total >= 34, total
     assert bare == [], bare
     # The roster's lookup of a ship that left every set (host_bindings.cc
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row

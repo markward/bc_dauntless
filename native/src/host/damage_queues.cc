@@ -136,20 +136,12 @@ Obj attr_of(const char* module, const char* name) {
 
 // try: f() except Exception as _e: dev_mode.log_swallowed(ctx, _e)
 // (walk_support.h THE SWALLOW: the death walk's semantics, the exception
-// being handled while it is logged). 1 ran, 0 swallowed; a BaseException
-// (or a failing log) propagates.
+// being handled while it is logged; the C log, Ruling OVR-1 slice 4f: no
+// lookup). 1 ran, 0 swallowed; a BaseException (or a failing log)
+// propagates.
 template <class F>
 int swallow(const char* ctx, F&& f) {
-    return ws::swallow_cxx(
-        ctx,
-        []() -> PyObject* {
-            PyObject* mod = PyImport_ImportModule("engine.dev_mode");
-            if (mod == nullptr) return nullptr;
-            PyObject* fn = PyObject_GetAttrString(mod, "log_swallowed");
-            Py_DECREF(mod);
-            return fn;
-        },
-        std::forward<F>(f));
+    return ws::swallow_cxx(ctx, std::forward<F>(f));
 }
 
 // The test observer: fn(name, *args), after the call it records.

@@ -3,6 +3,7 @@ logging handler). Off in production. The switch is the --developer flag
 itself, `_dauntless_host.developer_mode` (the native trace reads it in C,
 dev_log.h; Ruling OVR-1 slice 4f)."""
 import _dauntless_host as _h
+from engine import dev_mode
 from engine.appc.subsystems import CloakingSubsystem
 from engine.appc.ships import ShipClass
 
@@ -17,6 +18,7 @@ def _cloak_on_ship(name="Warbird 1"):
 
 def test_cloak_prints_when_dev_mode_on(monkeypatch, capsys):
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: False)   # not asked
     ship, cloak = _cloak_on_ship()
     cloak.StartCloaking()
     out = capsys.readouterr().out
@@ -27,6 +29,7 @@ def test_cloak_prints_when_dev_mode_on(monkeypatch, capsys):
 
 def test_decloak_prints_when_dev_mode_on(monkeypatch, capsys):
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: False)   # not asked
     ship, cloak = _cloak_on_ship()
     cloak.InstantCloak()               # -> CLOAKED so StopCloaking is not a no-op
     capsys.readouterr()                # drain
@@ -38,6 +41,7 @@ def test_decloak_prints_when_dev_mode_on(monkeypatch, capsys):
 
 def test_cloak_silent_when_dev_mode_off(monkeypatch, capsys):
     monkeypatch.setattr(_h, "developer_mode", False, raising=False)
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)    # not asked
     ship, cloak = _cloak_on_ship()
     cloak.StartCloaking()
     out = capsys.readouterr().out

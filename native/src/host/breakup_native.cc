@@ -10,6 +10,7 @@
 
 #include "articulation_native.h"
 #include "death_native.h"
+#include "dev_log.h"
 #include "method_table.h"
 #include "subsystems_native.h"
 
@@ -110,10 +111,11 @@ int swallow(const char* what) {
     PyObject* saved = PyErr_GetHandledException();
     PyErr_SetHandledException(ev.get());
     Ref w(PyUnicode_FromString(what));
-    Ref r(w ? call_mod("engine.dev_mode", "log_swallowed", {w.get(), ev.get()}) : nullptr);
+    // The C log (dev_log.h; Ruling OVR-1 slice 4f: no lookup).
+    const int rc = w ? dauntless::host::dev_log::log_swallowed(w.get(), ev.get()) : -1;
     PyErr_SetHandledException(saved);
     Py_XDECREF(saved);
-    return r ? 0 : -1;
+    return rc;
 }
 
 // `except Exception: <nothing>`: 0, or -1 (a BaseException).
@@ -804,8 +806,9 @@ int max_hull(PyObject* ship, double* out) {
 // _report_progress: under --developer, each quarter of the threshold once.
 int report_progress(PyObject* ship, PyObject* part, double total, double limit) {
     if (limit <= 0.0) return 0;
-    Ref on(call_mod("engine.dev_mode", "is_enabled", {}));
-    const int t = on ? PyObject_IsTrue(on.get()) : -1;
+    // dev_mode.is_enabled() as the C read of the flag (dev_log.h; Ruling
+    // OVR-1 slice 4f: no lookup).
+    const int t = dauntless::host::dev_log::developer_mode();
     if (t <= 0) return t;
     const double q = (total / limit) * 4.0;
     const long quarter = static_cast<long>(q < 4.0 ? q : 4.0);

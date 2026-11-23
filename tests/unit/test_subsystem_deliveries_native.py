@@ -236,6 +236,8 @@ def test_the_defensive_trace_line_is_native(monkeypatch, capsys):
     # The --developer flag itself (the C read, dev_log.h; Ruling OVR-1
     # slice 4f): what dev_mode.is_enabled reads too.
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    # Option A: a patch of dev_mode.is_enabled is not consulted.
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: False)
     ship = ShipClass()
     ship.SetName("Warbird 2")
     eq.emit(eq.DEF_LOG, ship, defensive_cloak.LOG_REPAIRED, 0.75)

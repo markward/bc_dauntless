@@ -44,9 +44,11 @@
 // with it raised.
 //
 // THE CALLOUTS: only _play_audio, _emit_smoke, hull_breakup.after_wear and
-// part_severance.record_hit run Python (and dev_mode.log_swallowed for a
-// swallowed error); each is looked up on its module (sys.modules, imported if
-// absent) at the call, so a patched one is called. A HIT_PRESENT that opens
+// part_severance.record_hit run Python; each is looked up on its module
+// (sys.modules, imported if absent) at the call, so a patched one is called.
+// A swallowed error goes to the C log_swallowed (dev_log.h), called directly
+// (Ruling OVR-1 slice 4f: no callout, so a patch of dev_mode.log_swallowed
+// is not called). A HIT_PRESENT that opens
 // none of their gates enters no Python frame.
 //
 // STATE READS ARE ROWS (the patch rule): the hull handle, obj_iid,

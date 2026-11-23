@@ -30,10 +30,14 @@
 // Bound into _dauntless_host as dev_log_swallowed, dev_reset_swallowed,
 // dev_swallowed_counts and dev_swallowed_summary_lines; engine.dev_mode
 // keeps the four Python names as those bindings (235 engine Python
-// callers). Native callers call log_swallowed() below directly: the death
-// walk's swallow (walk_support.h swallow_logged) and the C death bodies'
-// (death_native.cc). The other C sites that look `engine.dev_mode.
-// log_swallowed` up by name reach the same C function through the binding.
+// callers). Native code calls log_swallowed() below directly, never the
+// Python name (Ruling OVR-1 slices 4c, 4f): the walks' swallow
+// (walk_support.h swallow_logged / swallow_cxx), the C death bodies, the
+// subsystem / weapon / rock / ship / object / AI / articulation / breakup
+// bodies, the sensor concealment step and HIT_PRESENT's swallow. A patch of
+// dev_mode.log_swallowed is seen by Python callers only; a test that
+// watches every swallow sets THE OBSERVER (tests/helpers/
+// swallow_observer.py).
 //
 // THE OBSERVER (TEST ONLY): `dev_set_swallow_observer(fn)` (None or no
 // argument clears it): while set, EVERY call -- the binding's and native
@@ -57,5 +61,13 @@ int install(PyObject* module);
 // log_swallowed(context, exc) as above (through the observer when set): 0,
 // or -1 with a Python error (the logger's, the observer's).
 int log_swallowed(PyObject* context, PyObject* exc);
+
+// The --developer flag as the log reads it: `bool(getattr(_dauntless_host,
+// "developer_mode", False))` at each call, 1 / 0 / -1 (a raising __bool__).
+// dev_mode.is_enabled reads the same attribute; native code that asked
+// `dev_mode.is_enabled()` by name (the cloak / defensive traces, the
+// severance progress) reads this instead (Ruling OVR-1 slice 4f: a patch of
+// is_enabled is not consulted; a test sets the flag).
+int developer_mode();
 
 }  // namespace dauntless::host::dev_log

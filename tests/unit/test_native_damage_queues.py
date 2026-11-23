@@ -99,6 +99,12 @@ def test_an_exception_from_the_part_check_is_the_advances_swallow(
                                lambda ctx, exc=None, *a, **k: logged.append(
                                    (ctx, type(exc).__name__)))
 
+    # Option A (Ruling OVR-1 slice 4f): the native log is the C one, never a
+    # patch of the Python name.
+    patched = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda *a, **k: patched.append(a))
+
     def boom(*a, **k):
         raise KeyError("armed")
     monkeypatch.setattr(hull_breakup, "after_wear", boom)
@@ -108,6 +114,7 @@ def test_an_exception_from_the_part_check_is_the_advances_swallow(
         visible_damage.queue_world_hole(ship, TGPoint3(0.0, y, 0.0), 0.5, 300.0)
     visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
     assert logged == [("visible damage advance", "KeyError")] * 2
+    assert patched == []
     assert len(rig.named("hull_damage_add")) == 2
     assert visible_damage.entries() == []
 

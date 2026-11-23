@@ -18,9 +18,9 @@
 // __context__ of anything raised there are it, as in the `except` arm),
 // then the previous handled exception is put back. A BaseException that is
 // not an Exception, or a log that raises, propagates. The log is the C
-// log_swallowed (dev_log.h; swallow_logged below: the death walk, Ruling
-// OVR-1 slice 4c), or a log function the caller looks up (the damage
-// queues' module lookup; spec §6.2 C3 As-built).
+// log_swallowed (dev_log.h; swallow_logged below), called directly: no
+// module lookup (Ruling OVR-1 slice 4c the death walk, 4f the damage
+// queues, rock ghosts and debris chunks).
 #pragma once
 
 #include <Python.h>
@@ -131,41 +131,26 @@ int swallow_pending_with(const char* context, Log&& log) {
     return 0;
 }
 
-// THE SWALLOW through a log function the caller looks up: `get_log()`
-// returns it as a new reference, or nullptr with the error set (called
-// after the context string is made, inside the handled window).
-template <class GetLog>
-int swallow_pending(const char* context, GetLog&& get_log) {
-    return swallow_pending_with(context, [&](PyObject* what, PyObject* exc) -> int {
-        PyObject* fn = get_log();
-        if (fn == nullptr) return -1;
-        PyObject* r = PyObject_CallFunctionObjArgs(fn, what, exc, nullptr);
-        Py_DECREF(fn);
-        if (r == nullptr) return -1;
-        Py_DECREF(r);
-        return 0;
-    });
-}
-
-// THE SWALLOW through the C log_swallowed (dev_log.h; no lookup).
+// THE SWALLOW through the C log_swallowed (dev_log.h; no lookup: Ruling
+// OVR-1 slices 4c, 4f).
 inline int swallow_logged(const char* context) {
     return swallow_pending_with(context, [](PyObject* what, PyObject* exc) {
         return dauntless::host::dev_log::log_swallowed(what, exc);
     });
 }
 
-// `try: f() except Exception as _e: log(context, _e)` for C++ bodies that
-// raise py::error_already_set: 1 ran, 0 swallowed (logged as
-// swallow_pending does); a BaseException, or a failing log, is rethrown.
-template <class GetLog, class F>
-int swallow_cxx(const char* context, GetLog&& get_log, F&& f) {
+// `try: f() except Exception as _e: log_swallowed(context, _e)` for C++
+// bodies that raise py::error_already_set: 1 ran, 0 swallowed (logged as
+// swallow_logged does); a BaseException, or a failing log, is rethrown.
+template <class F>
+int swallow_cxx(const char* context, F&& f) {
     try {
         f();
         return 1;
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
         e.restore();
-        if (swallow_pending(context, get_log) < 0) throw py::error_already_set();
+        if (swallow_logged(context) < 0) throw py::error_already_set();
         return 0;
     }
 }

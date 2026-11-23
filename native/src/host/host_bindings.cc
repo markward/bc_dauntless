@@ -15432,13 +15432,13 @@ using pyhelp::global;
 using startfire::need;
 
 struct Host {
-    PyObject *nc_d, *sd_d, *sm_d, *ft_d, *game_d, *dm_d;
+    PyObject *nc_d, *sd_d, *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
     PyObject *s_audit, *s_profiles, *s_native_calls, *s_fallbacks;
     PyObject *s_py_is_hidden_by_cloak, *s_py_concealment_at, *s_concealment_at;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
-    PyObject *s_field_strength_at, *s_swallow, *s_log_swallowed, *s_current_game;
+    PyObject *s_field_strength_at, *s_swallow, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
     PyObject *s_background_model, *s_player, *s_mapped, *s_objects;
     PyObject *s_shape, *s_sphere, *s_centre_gu, *s_normal, *s_table;
@@ -15461,7 +15461,6 @@ Host& host() {
         p->sm_d = globals_of("engine.appc.sensor_media");
         p->ft_d = globals_of("engine.rocks.far_tier");
         p->game_d = globals_of("engine.core.game");
-        p->dm_d = globals_of("engine.dev_mode");
         p->SetManager = cls("engine.appc.sets", "SetManager");
         p->SetDict = cls("engine.appc.sets", "_SetDict");
         p->SetClass = cls("engine.appc.sets", "SetClass");
@@ -15484,7 +15483,6 @@ Host& host() {
         p->s_fill_belt = intern("_fill_belt");
         p->s_field_strength_at = intern("field_strength_at");
         p->s_swallow = intern("_swallow");
-        p->s_log_swallowed = intern("log_swallowed");
         p->s_current_game = intern("_current_game");
         p->s_g_kSetManager = intern("g_kSetManager");
         p->s_rendered_set_name = intern("_rendered_set_name");
@@ -16090,8 +16088,9 @@ bool at_least(PyObject* x, double threshold) {
 bool concealed(Host& h, PyObject* obj, const Target& t, double threshold) {
     auto swallowed = [&](py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
-        Ref fn = global(h.dm_d, h.s_log_swallowed);
-        call(fn.p, {h.s_ctx_conceal, e.value().ptr()});
+        // The C log (dev_log.h; Ruling OVR-1 slice 4f: no lookup).
+        if (dauntless::host::dev_log::log_swallowed(h.s_ctx_conceal, e.value().ptr()) < 0)
+            throw py::error_already_set();
         return 0.0 >= threshold;
     };
     try {

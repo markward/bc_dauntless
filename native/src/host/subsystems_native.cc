@@ -18,6 +18,7 @@
 #include "weapons_native.h"
 
 #include "combat_write_apply.h"
+#include "dev_log.h"
 #include "native_base.h"
 #include "object_ids.h"
 #include "properties_native.h"
@@ -3704,7 +3705,8 @@ namespace {
 PyObject* obj_id_of(PyObject* obj) { return object_ids::obj_id(obj); }
 
 // `dev_mode.log_swallowed(what, e)` for the pending Exception (taken):
-// 0, or -1 with the logger's error. The logger is looked up at call time.
+// 0, or -1 with the logger's error. The C log (dev_log.h; Ruling OVR-1
+// slice 4f: no lookup).
 int log_swallowed(const char* what) {
     PyObject *t, *e, *tb;
     PyErr_Fetch(&t, &e, &tb);
@@ -3713,13 +3715,10 @@ int log_swallowed(const char* what) {
     Py_XDECREF(t);
     Py_XDECREF(tb);
     PyObject* w = PyUnicode_FromString(what);
-    PyObject* r = w == nullptr ? nullptr
-                               : call_mod("engine.dev_mode", "log_swallowed", {w, e});
+    const int rc = w == nullptr ? -1 : dauntless::host::dev_log::log_swallowed(w, e);
     Py_XDECREF(w);
     Py_DECREF(e);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
+    return rc;
 }
 
 // The id of `obj` for a known-set write of `method`: 1 with `*oid`; 0 when

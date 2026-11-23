@@ -26,13 +26,23 @@ Covered here:
     walk, SetAI / ClearAI and the delete's forget_deleted call them
     directly, never a patched module attribute; their TEST-ONLY observer
     (``ai_set_release_tree_observer``) sees every call.
+  * dev_mode.log_swallowed and dev_mode.is_enabled (slice 4f): no native
+    source looks either up by name; native swallows go to the C log
+    (dev_log.h), seen by its TEST-ONLY observer (tests/helpers/
+    swallow_observer.py), never a patch; a Python caller still sees the
+    patch. (Per site: test_native_rock_flag, test_stage910_edges,
+    test_native_damage_queues, test_hit_present_native,
+    test_native_breakup, test_subsystem_deliveries_native,
+    test_cloak_dev_log.)
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
 test_native_fire_script.)
 """
+import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -42,8 +52,8 @@ from engine.appc import articulation
 from engine.appc import override_routing
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
-from engine.appc.subsystems import RepairSubsystem
-from tests.helpers import event_posts
+from engine.appc.subsystems import RepairSubsystem, SensorSubsystem
+from tests.helpers import event_posts, swallow_observer
 
 
 @pytest.fixture(autouse=True)
@@ -717,3 +727,78 @@ def test_a_deleted_ship_is_torn_down_by_the_c_tear_down(
     assert a._script_instance is None
     assert ShipClass.__dict__["GetAI"](ship) is None
     assert patched == []
+
+
+# ── The swallow log and the developer flag are C at every native site ──────
+# (Ruling OVR-1 slice 4f)
+
+_NATIVE_SRC = Path(__file__).resolve().parents[2] / "native" / "src"
+_BY_NAME = re.compile(r'"(?:log_swallowed|is_enabled|engine\.dev_mode)"')
+
+
+def test_no_native_source_looks_the_swallow_log_or_the_flag_up_by_name():
+    """No C/C++ source names dev_mode's log_swallowed or is_enabled, or the
+    engine.dev_mode module, as a string (a getattr / import / callout
+    pair): every native swallow is the C log_swallowed and every flag read
+    the C developer_mode (dev_log.h). dev_log itself names the logger
+    "engine.dev_mode" (logging.getLogger), which the guard must see; its
+    header quotes that call."""
+    found = []
+    for path in sorted(_NATIVE_SRC.rglob("*")):
+        if path.suffix not in (".cc", ".h", ".cpp", ".hpp", ".def", ".inc"):
+            continue
+        text = path.read_text(errors="replace")
+        for m in _BY_NAME.finditer(text):
+            found.append((path.relative_to(_NATIVE_SRC).as_posix(),
+                          text.count("\n", 0, m.start()) + 1, m.group(0)))
+    assert ("host/dev_log.cc" in {f for f, _, _ in found}), found
+    own = ("host/dev_log.cc", "host/dev_log.h")   # the log's own text
+    assert [f for f in found if f[0] not in own] == []
+    assert {g for f, _, g in found} == {'"engine.dev_mode"'}
+
+
+def test_a_native_swallow_skips_a_patched_log_and_reaches_the_observer(
+        monkeypatch):
+    """SensorSubsystem.AddKnownObject (subsystems_native.cc) swallows a
+    raising GetObjID through the C log: the observer sees it, a patch of
+    dev_mode.log_swallowed does not; a Python caller still reaches the
+    patch."""
+    from engine import dev_mode
+    patched, seen = [], []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda what, e: patched.append(what))
+    swallow_observer.intercept(
+        monkeypatch, lambda what, e: seen.append((what, type(e).__name__)))
+
+    class _Bad:
+        def GetObjID(self):
+            raise RuntimeError("no id")
+    SensorSubsystem("Sensors").AddKnownObject(_Bad())
+    assert seen == [("AddKnownObject", "RuntimeError")]
+    assert patched == []
+    dev_mode.log_swallowed("python caller", RuntimeError("x"))
+    assert patched == ["python caller"]
+    assert seen == [("AddKnownObject", "RuntimeError")]
+
+
+def test_hit_present_has_no_log_swallowed_callout():
+    """HIT_PRESENT's install takes four callouts: its swallow is the C log
+    (hit_present.cc), not a fifth (module, attribute) pair."""
+    from engine.appc import effect_queue, hit_feedback
+    from engine.appc.hit_feedback import Severity
+    from engine.appc.math import TGPoint3
+    from engine.appc import hull_wear
+    callouts = (("engine.appc.hit_feedback", "_play_audio"),
+                ("engine.appc.hull_hit_smoke", "_emit_smoke"),
+                ("engine.appc.hull_breakup", "after_wear"),
+                ("engine.appc.part_severance", "record_hit"),
+                ("engine.dev_mode", "log_swallowed"))
+    try:
+        with pytest.raises(ValueError, match="four callouts expected"):
+            _h.hit_present_install(
+                callouts, {}, (Severity.SHIELD, Severity.HULL,
+                               Severity.CRITICAL),
+                tuple(effect_queue._HIT_WEAPONS), TGPoint3, hull_wear,
+                tuple(effect_queue._TRANSITIONS))
+    finally:
+        hit_feedback._install_native()      # the real install, unchanged

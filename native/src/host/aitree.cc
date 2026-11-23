@@ -31,6 +31,7 @@
 #include "method_table.h"      // THE RULE: phase_key's GetShip (Ruling OVR-2)
 #include "object_ids.h"        // phase_key's GetObjID, the ONE C read (Ruling OVR-2)
 #include "walk_support.h"  // while_handling
+#include "dev_log.h"       // log_swallowed (Ruling OVR-1 slice 4f)
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
@@ -3245,8 +3246,9 @@ int HostBridge::timed(std::int64_t node, aw::NodeKind kind, double, std::int64_t
 //   if callable(activate):
 //       try: activate()
 //       except Exception as _e: dev_mode.log_swallowed("condition Activate", _e)
-// A BaseException that is not an Exception propagates; `log_swallowed` is
-// looked up on engine.dev_mode at the call (a test may replace it).
+// A BaseException that is not an Exception propagates; the log is the C
+// log_swallowed (dev_log.h; Ruling OVR-1 slice 4f: no lookup, so a patch
+// of dev_mode.log_swallowed is not called).
 // The tail after `inst` is read: `if inst`, the getattr, callable, the
 // call under the swallow (also the binding's off-main path). 0 / -1.
 // Accepted (B1 review N-2): the swallowed exception's traceback starts at
@@ -3272,14 +3274,12 @@ int instance_hook_call(PyObject* inst_obj, bool on) {
     Ref type(t), exc(v), trace(tb);
     if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return -1;
     Ref logged(while_handling(exc.get(), [&]() -> PyObject* {
-        static PyObject* dev_mode = nullptr;
-        if (dev_mode == nullptr) dev_mode = PyImport_ImportModule("engine.dev_mode");
-        if (dev_mode == nullptr) return nullptr;
-        Ref log(PyObject_GetAttrString(dev_mode, "log_swallowed"));
-        if (!log) return nullptr;
         Ref what(PyUnicode_FromString(on ? "condition Activate" : "condition Deactivate"));
         if (!what) return nullptr;
-        return py_call(PyObject_CallFunctionObjArgs(log.get(), what.get(), exc.get(), nullptr));
+        // Still counted (THE PYTHON CALL COUNT): the C log calls the
+        // logging module and the observer, as the binding call it replaces.
+        const int rc = dauntless::host::dev_log::log_swallowed(what.get(), exc.get());
+        return py_call(rc < 0 ? nullptr : Py_NewRef(Py_None));
     }));
     return logged ? 0 : -1;
 }

@@ -13,6 +13,7 @@
 
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
+#include "dev_log.h"
 #include "app_rows.h"
 #include "effect_drain.h"
 #include "method_table.h"
@@ -178,8 +179,8 @@ PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*
 }
 
 // `try: ... except Exception as e: dev_mode.log_swallowed(what, e)` for the
-// pending error: an Exception is logged and cleared (0); anything else
-// propagates (-1).
+// pending error: an Exception is logged (the C log, dev_log.h; Ruling OVR-1
+// slice 4f: no lookup) and cleared (0); anything else propagates (-1).
 int swallow(const char* what) {
     if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
     PyObject *t, *v, *tb;
@@ -190,10 +191,10 @@ int swallow(const char* what) {
     PyObject* saved = PyErr_GetHandledException();
     PyErr_SetHandledException(ev.get());
     Ref w(PyUnicode_FromString(what));
-    Ref r(w ? mcall("engine.dev_mode", "log_swallowed", {w.get(), ev.get()}) : nullptr);
+    const int rc = w ? dauntless::host::dev_log::log_swallowed(w.get(), ev.get()) : -1;
     PyErr_SetHandledException(saved);
     Py_XDECREF(saved);
-    return r ? 0 : -1;
+    return rc;
 }
 int guarded(int rc, const char* what) { return rc == 0 ? 0 : swallow(what); }
 

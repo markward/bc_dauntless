@@ -76,7 +76,8 @@
 //   subsystem, weapon and ObjectEmitter constructors; native_combat's
 //   push_mount_order / push_arriving / push_posed_parts (the bridge, Task
 //   20); events._resolve_handler and
-//   the death script; dev_mode.log_swallowed. (SetAI / ClearAI's retired
+//   the death script. (A swallow logs through the C log_swallowed,
+//   dev_log.h: Ruling OVR-1 slice 4f, no lookup. SetAI / ClearAI's retired
 //   tree is released by the C release_tree, ai_teardown_native.h, since
 //   Ruling OVR-1 slice 4e-ii: no callout.)
 //

@@ -33,19 +33,6 @@ PyObject* g_counts = nullptr;
 PyObject* g_observer = nullptr;
 bool g_atexit_registered = false;  // the deleted `_swallowed_atexit_registered`
 
-// `bool(getattr(_dauntless_host, "developer_mode", False))`: 1 / 0 / -1.
-int developer_mode() {
-    PyObject* v = PyObject_GetAttrString(g_module, "developer_mode");
-    if (v == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
-        PyErr_Clear();
-        return 0;
-    }
-    const int t = PyObject_IsTrue(v);
-    Py_DECREF(v);
-    return t;
-}
-
 // swallowed_summary_lines(): a new list, or nullptr.
 PyObject* summary_lines() {
     Ref out(PyList_New(0));
@@ -256,6 +243,18 @@ PyMethodDef kDefs[] = {
 };
 
 }  // namespace
+
+int developer_mode() {
+    PyObject* v = PyObject_GetAttrString(g_module, "developer_mode");
+    if (v == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    const int t = PyObject_IsTrue(v);
+    Py_DECREF(v);
+    return t;
+}
 
 int log_swallowed(PyObject* context, PyObject* exc) {
     if (g_observer == nullptr) return body(context, exc);

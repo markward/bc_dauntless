@@ -15,6 +15,7 @@
 #include "ai_mutators.h"
 #include "aitree.h"
 #include "combat_write_apply.h"
+#include "dev_log.h"
 #include "game_rng.h"
 #include "method_table.h"
 #include "native_base.h"
@@ -74,7 +75,7 @@ struct Names {
         *name_key, *code_id, *get, *reset, *register_external_functions, *add_handler,
         *remove_handler, *condition_changed,
         *get_all_ais_in_tree, *has_focus_m, *set_active_m, *pcodeai, *code_ai_set,
-        *optimized_version_of, *log_swallowed, *tgint_create, *set_event_type, *set_int,
+        *optimized_version_of, *tgint_create, *set_event_type, *set_int,
         *set_source, *set_destination, *event_manager, *et_condition_changed,
         *et_ai_done, *get_id, *import_, *dunder_name, *damage_event, *codeaiset_done,
         *p_event_handler, *set_py_wrapper, *tg_wrapper, *d_damage_received,
@@ -166,7 +167,6 @@ const Names* names() {
                  {&n->pcodeai, "pCodeAI"},
                  {&n->code_ai_set, "CodeAISet"},
                  {&n->optimized_version_of, "optimized_version_of"},
-                 {&n->log_swallowed, "log_swallowed"},
                  {&n->tgint_create, "TGIntEvent_Create"},
                  {&n->set_event_type, "SetEventType"},
                  {&n->set_int, "SetInt"},
@@ -243,18 +243,13 @@ int require_installed() {
 // A module imported now (sys.modules first: PyImport_ImportModule), new ref.
 PyObject* import(const char* name) { return PyImport_ImportModule(name); }
 
-// `dev_mode.log_swallowed(what, e)` for the handled Exception `e`: 0, or -1
-// with the log call's own error.
+// `dev_mode.log_swallowed(what, e)` for the handled Exception `e`, the C
+// log (dev_log.h; Ruling OVR-1 slice 4f: no lookup): 0, or -1 with the
+// log's own error.
 int log_swallowed(const char* what, PyObject* e) {
-    const Names* n = names();
-    Ref mod(import("engine.dev_mode"));
-    if (!mod) return -1;
-    Ref fn(PyObject_GetAttr(mod.get(), n->log_swallowed));
-    if (!fn) return -1;
     Ref w(PyUnicode_FromString(what));
     if (!w) return -1;
-    Ref r(PyObject_CallFunctionObjArgs(fn.get(), w.get(), e, nullptr));
-    return r ? 0 : -1;
+    return dauntless::host::dev_log::log_swallowed(w.get(), e);
 }
 
 // `try: <done> except Exception as e: dev_mode.log_swallowed(what, e)`: the

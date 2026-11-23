@@ -4,6 +4,7 @@
 
 #include "combat_effect_queue.h"
 #include "death_native.h"
+#include "dev_log.h"
 #include "effect_drain.h"
 #include "method_table.h"
 #include "subsystems_native.h"
@@ -69,7 +70,8 @@ int swallow(const char* what) {
     PyObject* saved = PyErr_GetHandledException();
     PyErr_SetHandledException(ev.get());
     Ref w(PyUnicode_FromString(what));
-    const int rc = w ? call_mod("engine.dev_mode", "log_swallowed", {w.get(), ev.get()}) : -1;
+    // The C log (dev_log.h; Ruling OVR-1 slice 4f: no lookup).
+    const int rc = w ? dauntless::host::dev_log::log_swallowed(w.get(), ev.get()) : -1;
     PyErr_SetHandledException(saved);
     Py_XDECREF(saved);
     return rc;
@@ -120,11 +122,9 @@ int print(PyObject* text) {
     return r ? 0 : -1;
 }
 
-// dev_mode.is_enabled(), looked up at each call: 1 / 0 / -1.
-int dev_enabled() {
-    Ref r(call_mod_r("engine.dev_mode", "is_enabled", {}));
-    return r ? PyObject_IsTrue(r.get()) : -1;
-}
+// dev_mode.is_enabled() as the C read of the --developer flag (dev_log.h;
+// Ruling OVR-1 slice 4f: no lookup): 1 / 0 / -1.
+int dev_enabled() { return dauntless::host::dev_log::developer_mode(); }
 
 int mark_cloak_dirty() {
     Ref why(PyUnicode_FromString("cloak"));

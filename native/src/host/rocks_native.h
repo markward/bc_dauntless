@@ -56,9 +56,10 @@
 //
 // THE RULE (method_table.h): GetGenus, GetShields, GetName, SetMaxShields
 // and SetCurrentShields are the C functions the method table installed.
-// Python called out by name: proximity_cache.bump, dev_mode.log_swallowed,
-// App.GENUS_ASTEROID (read at use), engine.appc.ships.ShipClass,
-// breakup.PieceSpec, minor_dials.get, builtins.round.
+// Python called out by name: proximity_cache.bump, App.GENUS_ASTEROID (read
+// at use), engine.appc.ships.ShipClass, breakup.PieceSpec, minor_dials.get,
+// builtins.round. The SetAI log is the C log_swallowed (dev_log.h; Ruling
+// OVR-1 slice 4f: no lookup).
 //
 // Main thread, the GIL held.
 #pragma once

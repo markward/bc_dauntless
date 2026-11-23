@@ -4,6 +4,7 @@
 #include "method_table.h"
 #include "objects_native.h"
 #include "ships_native.h"
+#include "dev_log.h"
 
 #include <algorithm>
 #include <cstring>
@@ -753,7 +754,7 @@ int log_set_ai_ignored(PyObject* rock) {
     Ref err(text ? PyObject_CallOneArg(PyExc_RuntimeError, text.get()) : nullptr);
     Ref what(err ? PyUnicode_FromString("SetAI on a rock ignored") : nullptr);
     if (!what) return -1;
-    return call_mod_void("engine.dev_mode", "log_swallowed", {what.get(), err.get()});
+    return dauntless::host::dev_log::log_swallowed(what.get(), err.get());   // the C log (OVR-1 slice 4f)
 }
 
 int install(PyObject* module) {

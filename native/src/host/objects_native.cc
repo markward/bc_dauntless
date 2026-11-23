@@ -13,6 +13,7 @@
 #include "event_bus.h"
 #include "torpedoes_native.h"
 #include "debris_chunks.h"
+#include "dev_log.h"
 #include "ships_native.h"
 
 #include "instance_dict.h"
@@ -1074,14 +1075,13 @@ PyObject* set_hailable(PyObject* self, PyObject* v) {
     PyErr_Fetch(&type, &value, &tb);
     PyErr_NormalizeException(&type, &value, &tb);
     PyObject* what = PyUnicode_FromString("SetHailable broadcast");
-    PyObject* r2 = what && value ? call_mod("engine.dev_mode", "log_swallowed", {what, value})
-                                 : nullptr;
+    // The C log (dev_log.h; Ruling OVR-1 slice 4f: no lookup).
+    const int r2 = what && value ? dauntless::host::dev_log::log_swallowed(what, value) : -1;
     Py_XDECREF(what);
     Py_XDECREF(type);
     Py_XDECREF(value);
     Py_XDECREF(tb);
-    if (r2 == nullptr) return nullptr;
-    Py_DECREF(r2);
+    if (r2 < 0) return nullptr;
     Py_RETURN_NONE;
 }
 

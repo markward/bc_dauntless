@@ -24,6 +24,7 @@
 #include "combat_write_apply.h"  // rowobj
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/py_math.h"
+#include "dev_log.h"
 #include "effect_drain.h"
 #include "mesh_queries.h"
 #include "presentation_observer.h"
@@ -78,7 +79,7 @@ struct Callout {
 };
 
 struct Python {
-    Callout play_audio, emit_smoke, after_wear, record_hit, log_swallowed;
+    Callout play_audio, emit_smoke, after_wear, record_hit;
     py::object severities[3];        // hit_feedback.Severity members
     py::object weapons[kWeapons];    // effect_queue._HIT_WEAPONS
     py::object point_type;           // engine.appc.math.TGPoint3
@@ -206,7 +207,9 @@ void swallow(const char* context, F&& f) {
         // handed it over (D5 review Nit 3): the dev log shows where.
         if (e.trace() && PyException_SetTraceback(exc.ptr(), e.trace().ptr()) < 0)
             throw py::error_already_set();
-        call(st().py->log_swallowed, py::str(context), exc);
+        // The C log (dev_log.h; Ruling OVR-1 slice 4f: no callout).
+        if (dauntless::host::dev_log::log_swallowed(py::str(context).ptr(), exc.ptr()) < 0)
+            throw py::error_already_set();
     }
 }
 
@@ -899,7 +902,7 @@ void check_codes(const py::tuple& severities, const py::tuple& weapons,
 void install_from(const py::tuple& callouts, const py::dict& k, const py::tuple& severities,
                   const py::tuple& weapons, const py::object& point_type,
                   const py::module_& hull_wear) {
-    if (callouts.size() != 5) throw py::value_error("five callouts expected");
+    if (callouts.size() != 4) throw py::value_error("four callouts expected");
     if (severities.size() != 3) throw py::value_error("three severities expected");
     if (weapons.size() != kWeapons) throw py::value_error("five weapon names expected");
     auto* p = new Python();
@@ -907,7 +910,6 @@ void install_from(const py::tuple& callouts, const py::dict& k, const py::tuple&
     p->emit_smoke = callout_of(callouts[1]);
     p->after_wear = callout_of(callouts[2]);
     p->record_hit = callout_of(callouts[3]);
-    p->log_swallowed = callout_of(callouts[4]);
     for (int i = 0; i < 3; ++i) p->severities[i] = severities[i];
     for (int i = 0; i < kWeapons; ++i) p->weapons[i] = weapons[i];
     p->point_type = point_type;
@@ -1022,8 +1024,8 @@ void install(py::module_& m) {
           py::arg("transitions"),
           "HIT_PRESENT's Python half (hit_present.h), from engine.appc.hit_feedback at "
           "import: callouts ((module name, attribute) of _play_audio, _emit_smoke, "
-          "hull_breakup.after_wear, part_severance.record_hit, dev_mode.log_swallowed: "
-          "each looked up at its call), the constants (each Python's own), the Severity "
+          "hull_breakup.after_wear, part_severance.record_hit: each looked up at its call; "
+          "the swallow is the C log_swallowed), the constants (each Python's own), the Severity "
           "members, effect_queue._HIT_WEAPONS, TGPoint3, the hull_wear module (its "
           "PHASER_RATE / COLLISION_MIN_HULL_DAMAGE read at use) and effect_queue."
           "_TRANSITIONS. The Severity, weapon and transition codes the body hard-codes "

@@ -105,12 +105,18 @@ def test_set_ai_on_a_rock_installs_nothing_and_logs(monkeypatch):
     logged = []
     swallow_observer.intercept(monkeypatch,
                                lambda what, e: logged.append((what, str(e))))
+    # Option A (Ruling OVR-1 slice 4f): the native log is the C one, never a
+    # patch of the Python name.
+    patched = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda *a, **k: patched.append(a))
     rock = _make(App.GENUS_ASTEROID, name="Pebble")
     rock.SetAI(App.PlainAI_Create(rock, "Nope"))
     assert rock.GetAI() is None
     assert logged == [("SetAI on a rock ignored", "Pebble")]
     rock.SetAI(None)
     assert logged == [("SetAI on a rock ignored", "Pebble")]
+    assert patched == []
 
 
 def test_the_flag_reaches_the_set_index():

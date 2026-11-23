@@ -13,6 +13,7 @@
 #define PY_SSIZE_T_CLEAN
 #include "articulation_native.h"
 #include "death_native.h"
+#include "dev_log.h"
 #include "method_table.h"
 
 #include "mesh_queries.h"
@@ -1001,21 +1002,15 @@ int read_transition_map(PyObject* mapping, std::vector<cb::ArtTransition>* out) 
 
 // engine.dev_mode.log_swallowed(label, the pending exception), the
 // exception cleared: what the deleted _store_forced did with a value the
-// state could not hold. 0, or -1.
+// state could not hold. The C log (dev_log.h; Ruling OVR-1 slice 4f: no
+// lookup). 0, or -1.
 int log_swallowed(const char* label) {
     PyObject *t, *v, *tb;
     PyErr_Fetch(&t, &v, &tb);
     PyErr_NormalizeException(&t, &v, &tb);
     PyObject* lab = PyUnicode_FromString(label);
     int rc = -1;
-    if (lab != nullptr && v != nullptr) {
-        PyObject* args[2] = {lab, v};
-        PyObject* r = call_module("engine.dev_mode", "log_swallowed", args, 2);
-        if (r != nullptr) {
-            Py_DECREF(r);
-            rc = 0;
-        }
-    }
+    if (lab != nullptr && v != nullptr) rc = dauntless::host::dev_log::log_swallowed(lab, v);
     Py_XDECREF(lab);
     Py_XDECREF(t);
     Py_XDECREF(v);

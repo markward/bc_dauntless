@@ -7,6 +7,7 @@
 #include "aitree.h"
 #include "app_rows.h"
 #include "combat_write_apply.h"
+#include "dev_log.h"
 #include "event_bus.h"
 #include "method_table.h"
 #include "native_base.h"
@@ -218,15 +219,15 @@ PyObject* or_default(PyObject* x, const char* dflt) {
 }
 
 // dev_mode.log_swallowed(what, <the pending exception>): the exception is
-// cleared first (Exception only; anything else propagates). 0, or -1.
+// cleared first (Exception only; anything else propagates). The C log
+// (dev_log.h; Ruling OVR-1 slice 4f: no lookup). 0, or -1.
 int swallow(PyObject* what) {
     if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
     PyObject *type, *value, *tb;
     PyErr_Fetch(&type, &value, &tb);
     PyErr_NormalizeException(&type, &value, &tb);
     if (tb != nullptr && value != nullptr) PyException_SetTraceback(value, tb);
-    const int rc =
-        value != nullptr ? call_mod_void("engine.dev_mode", "log_swallowed", {what, value}) : 0;
+    const int rc = value != nullptr ? dauntless::host::dev_log::log_swallowed(what, value) : 0;
     Py_XDECREF(type);
     Py_XDECREF(value);
     Py_XDECREF(tb);
@@ -708,9 +709,7 @@ PyObject* resolve_torpedo_ammo(PyObject* ts_prop, PyObject* slot) {
     Ref what(fb ? PyUnicode_FromFormat("torpedo ammo script %R unimportable; ammo type uses %S",
                                        script.get(), fb.get())
                 : nullptr);
-    const int rc = what && value ? call_mod_void("engine.dev_mode", "log_swallowed",
-                                                 {what.get(), value})
-                                 : -1;
+    const int rc = what && value ? dauntless::host::dev_log::log_swallowed(what.get(), value) : -1;   // the C log
     Py_XDECREF(type);
     Py_XDECREF(value);
     Py_XDECREF(tb);

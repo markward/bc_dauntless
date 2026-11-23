@@ -47,9 +47,10 @@
 // manager's AddEvent, FloatRangeWatcher._fire_crossed (the SDK's range
 // handlers), contact_refresh.mark_dirty,
 // objects' IsTargetable fallback, the sound
-// manager, dev_mode.is_enabled / log_swallowed,
-// ship_death.deliver_splash, events.WeaponHitEvent, engine.core.ids.
-// implements, print.
+// manager, ship_death.deliver_splash, events.WeaponHitEvent,
+// engine.core.ids.implements, print. The swallow log and the --developer
+// flag are C (dev_log.h log_swallowed / developer_mode; Ruling OVR-1 slice
+// 4f: no lookup).
 //
 // THE TRACTOR'S DELIVERY STATE: the two bodies above carry none (the entry
 // holds the system and its ship). The firing-edge latch `_was_firing` that

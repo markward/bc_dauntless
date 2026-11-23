@@ -233,6 +233,12 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
                                    lambda ctx, exc: logged.append(
                                        (ctx, type(exc).__name__)))
 
+        # Option A (Ruling OVR-1 slice 4f): the body's swallow is the C
+        # log, never a patch of the Python name.
+        patched = []
+        monkeypatch.setattr(dev_mode, "log_swallowed",
+                            lambda *a, **k: patched.append(a))
+
         def boom(*a):
             raise ValueError("audio")
         monkeypatch.setattr(hit_feedback, "_play_audio", boom)
@@ -240,6 +246,7 @@ def test_a_raising_callout_ends_the_body_but_not_the_drain(monkeypatch):
                                   lambda kind, *a: events.append(kind))
         _deliver(_hit(w, "P", "hull", "collision"))
         assert logged == [("hit_feedback.dispatch", "ValueError")]
+        assert patched == []
         assert "hit_vfx" in events and events[-1] == "hit_present_done"
         assert "damage_decal_add" not in events
         assert camera_shake.get_energy() == 0.0

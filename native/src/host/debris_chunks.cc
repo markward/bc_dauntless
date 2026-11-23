@@ -166,17 +166,11 @@ void render_transform(PyObject* obj, const cb::ChunkRow& r, const double m[16]) 
 }
 
 // The pending error under `except Exception as _e:
-// dev_mode.log_swallowed(context, _e)` (walk_support.h THE SWALLOW), the
-// log looked up at the call (a test's patch of it is the one called).
+// dev_mode.log_swallowed(context, _e)` (walk_support.h THE SWALLOW), the C
+// log (dev_log.h; Ruling OVR-1 slice 4f: no lookup, so a patch of the
+// Python name is not called).
 void swallow(const char* context) {
-    const int rc = ws::swallow_pending(context, []() -> PyObject* {
-        PyObject* mod = PyImport_ImportModule("engine.dev_mode");
-        if (mod == nullptr) return nullptr;
-        PyObject* fn = PyObject_GetAttrString(mod, "log_swallowed");
-        Py_DECREF(mod);
-        return fn;
-    });
-    if (rc < 0) throw py::error_already_set();
+    if (ws::swallow_logged(context) < 0) throw py::error_already_set();
 }
 
 // ── The arithmetic (math.py's, bit for bit) ───────────────────────────────

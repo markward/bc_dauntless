@@ -245,6 +245,11 @@ def test_an_activate_exception_is_swallowed_and_a_base_exception_propagates(
     swallowed = []
     swallow_observer.intercept(monkeypatch,
                                lambda what, exc: swallowed.append((what, type(exc))))
+    # Option A (Ruling OVR-1 slice 4f): the native log is the C one, never a
+    # patch of the Python name.
+    patched = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda *a, **k: patched.append(a))
 
     class Raises:
         def __init__(self, cond, log):
@@ -256,6 +261,7 @@ def test_an_activate_exception_is_swallowed_and_a_base_exception_propagates(
     cond = _script_cond([], Raises)
     cond.SetActive()
     assert swallowed == [("condition Activate", ValueError)]
+    assert patched == []
     assert cond.IsActive() == 1
 
     class Stop(BaseException):

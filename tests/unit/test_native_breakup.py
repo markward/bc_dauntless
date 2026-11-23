@@ -75,6 +75,8 @@ def test_progress_is_reported_once_a_quarter_under_developer(
     # The --developer flag itself (the C read, dev_log.h; Ruling OVR-1
     # slice 4f): what dev_mode.is_enabled reads too.
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    # Option A: a patch of dev_mode.is_enabled is not consulted.
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: False)
     ship = _Ship()
     # The wing shears at 20% of 4000 = 800: 200 a quarter.
     for amount in (150.0, 60.0, 30.0, 200.0):
@@ -93,6 +95,8 @@ def test_progress_is_reported_once_a_quarter_under_developer(
 
 def test_progress_is_silent_in_production(monkeypatch, capsys):
     monkeypatch.setattr(_h, "developer_mode", False, raising=False)
+    # Option A: a patch of dev_mode.is_enabled is not consulted.
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
     ship = _Ship()
     ps.record_hit(ship, None, WING_HIT_MODEL, 700.0)
     assert capsys.readouterr().out == ""

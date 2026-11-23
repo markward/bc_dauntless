@@ -45,10 +45,10 @@
 //
 // CALLOUTS, each `getattr(module, name)` looked up AT EVERY CALL (C1's
 // scheme: a module attribute replaced later, a test's or the R7 harness's
-// spy, is the one called):
+// spy, is the one called). Every deleted `except Exception` that logged
+// goes, with its context string, to the C log_swallowed (dev_log.h; Ruling
+// OVR-1 slice 4f: no lookup, so a patch of the Python name is not called):
 //   engine.appc.hull_breakup.after_wear   at the deleted bodies' positions
-//   engine.dev_mode.log_swallowed         every deleted `except Exception`
-//                                         that logged, same context string
 //   engine.appc.warp_core_breach.detonate the drain's call (the module's
 //                                         patch point kept)
 //   engine.systems.frames.view_offset     frames.view_offset(containing
