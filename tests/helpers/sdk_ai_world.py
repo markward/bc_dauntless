@@ -46,8 +46,7 @@ def retire_previous_side():
     _hg.object_groups_unlist()          # THE GROUP REGISTRY (objects_native.h)
     _hg.object_groups_clear_index()
     projectiles._active.clear()
-    projectiles._groups.clear()
-    projectiles._scan_mark_dirty()
+    projectiles._scan_mark_dirty()       # its groups go with the mark
     import _dauntless_host
     # The native walk state holds the last walk's nodes, and the
     # out-of-action slot the last ship (the oracle's globals went with its
@@ -178,8 +177,7 @@ def world(target_y=400.0, torpedo=False, n_ships=1):
     if torpedo:
         from engine.appc import projectiles
         projectiles._active.clear()
-        projectiles._groups.clear()
-        projectiles._scan_mark_dirty()
+        projectiles._scan_mark_dirty()   # its groups go with the mark
         launch_torpedo(pSet)
     return ships, target
 

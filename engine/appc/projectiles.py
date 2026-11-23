@@ -12,17 +12,14 @@ textured quad (audited weapon-firing-mechanics.md §5.5).  Torpedo stores the
 authentic shell/core colors + length/width in dedicated fields; the torpedo
 quad fields are left at their __init__ defaults for a disruptor bolt.
 
-Module-level _active registry holds in-flight torpedoes; update_all steps
+Module-level _active registry (C: native/src/host/torpedoes_native.h THE
+REGISTRY) holds in-flight torpedoes; update_all steps
 them through the native torpedo kernel K3 (native_combat.run_k3), which
 guides, advances and hit-tests them and applies their hits itself. Its
 frozen Python oracle, the former update_all body with its helpers, is
 tests/helpers/oracle_k3.py (native App layer Stage 3b).
 """
-import weakref
-
 from engine.appc import c_getters as _c_getters
-from engine.appc import proximity_cache
-from engine.appc import torpedo_scan as _torpedo_scan
 from engine.appc import native_combat as _nc
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass, _point_copy
@@ -38,8 +35,9 @@ class Torpedo(ObjectClass):
     attribute holds a member (`_age`, `_velocity`, `_ttl`, `_guidance_*`,
     `_max_angular_accel`, `_target_ship`, `_target_offset`, the guide
     points, `_mount_key`, `_damage`, `_damage_radius_factor`,
-    `_source_ship`). Engine code and tests read them through
-    `_dauntless_host.torpedo_member`; the SDK through the App methods.
+    `_source_ship`). The SDK reads them through the App methods, engine
+    code through those and the EXTENSION `_get_source_ship()`; tests
+    through `_dauntless_host.torpedo_member`.
 
     Torpedo-style visual fields are populated by CreateTorpedoModel
     (textured core+glow+flares quads); disruptor-style bolts by
@@ -76,295 +74,47 @@ _c_getters.install(Torpedo)
 
 
 # ── Registry ────────────────────────────────────────────────────────────────
+# THE REGISTRY IS C (C runtime phase 2 Task 11 fix round 1;
+# native/src/host/torpedoes_native.h THE REGISTRY). `_active` is a
+# `_ActiveList` (the C type TorpedoActiveList, a list): its mutators keep the
+# incoming-torpedo table (engine/appc/torpedo_scan.py) and the K3 torpedo
+# table in step -- an append or a removal updates one row each; anything
+# that reorders the list or replaces a slice marks both tables dirty, and
+# their next read rebuilds them in list order (a plain list put in its place,
+# a test's monkeypatch, is rebuilt at every read). The C registry reads
+# `_active` by name at call time. What stays here is name bindings.
 
-class _ActiveList(list):
-    """The in-flight list, keeping the incoming-torpedo table in step.
-
-    register()/expire() are the engine's only writers, but fixtures append,
-    clear and slice it by hand, so every mutator is covered: an append or a
-    removal updates one row; anything that reorders the list or replaces a
-    slice marks the table dirty, and the next query rebuilds it in list
-    order. incoming_ids also rebuilds whenever the row count and the list
-    length disagree, and on every query if `_active` was replaced by a
-    plain list (monkeypatch)."""
-
-    __slots__ = ()
-
-    def append(self, t):
-        super().append(t)
-        if isinstance(t, Torpedo):
-            _scan_add(t)
-            _nc.torpedo_row_add(t)
-
-    def extend(self, items):
-        for t in items:
-            self.append(t)
-
-    def __iadd__(self, items):
-        self.extend(items)
-        return self
-
-    def remove(self, t):
-        super().remove(t)
-        _scan_drop(t)
-        _nc.torpedo_row_drop(t)
-
-    def pop(self, i=-1):
-        t = super().pop(i)
-        _scan_drop(t)
-        _nc.torpedo_row_drop(t)
-        return t
-
-    def clear(self):
-        super().clear()
-        _list_reshaped()
-
-    def insert(self, i, t):
-        super().insert(i, t)
-        _list_reshaped()
-
-    def __setitem__(self, i, v):
-        super().__setitem__(i, v)
-        _list_reshaped()
-
-    def __delitem__(self, i):
-        super().__delitem__(i)
-        _list_reshaped()
-
-    def sort(self, *a, **k):
-        super().sort(*a, **k)
-        _list_reshaped()
-
-    def reverse(self):
-        super().reverse()
-        _list_reshaped()
-
-
-def _list_reshaped() -> None:
-    """`_active` was reordered or a slice replaced: both tables rebuild from
-    it (the incoming-torpedo scan and native_combat's K3 torpedo table)."""
-    _scan_mark_dirty()
-    _nc.torpedo_table_mark_dirty()
-
-
+_ActiveList = _h_objects.TorpedoActiveList
 _active: list[Torpedo] = _ActiveList()
-
-# Torpedoes with a radius > 0, anywhere (weak: a dead one drops out).
-_sized = weakref.WeakSet()
-
-
-def _radius_set(t, r: float) -> None:
-    """Torpedo.SetRadius's follow-up (the C method, after the record's
-    write): tracked so the proximity walk knows when it may skip torpedoes
-    -- one with a radius occupies space (planet._is_proximity_participant)."""
-    if r > 0.0:
-        if t not in _sized:
-            _sized.add(t)
-            proximity_cache.bump()
-    elif t in _sized:
-        _sized.discard(t)
-        proximity_cache.bump()
-
-
-def sized_torpedo_in(pSet) -> bool:
-    """True while a torpedo in `pSet` occupies space -- the proximity walk
-    must then step through that set's members in full
-    (planet.ProximityManager._candidates). Nothing in the engine gives a
-    torpedo a radius, so `_sized` is normally empty and this is free."""
-    for t in _sized:
-        if _h_objects.object_containing_set(t) is pSet:
-            return True
-    return False
-
-
-# ── Incoming-torpedo table sync (engine/appc/torpedo_scan.py) ───────────────
-# A torpedo is in the table iff its `_scan_live` equals `_scan_gen`; a rebuild
-# bumps the generation, so every torpedo added before it goes stale at once
-# without being touched. While `_scan_dirty`, writers skip the table (the
-# rebuild will see their change) and only incoming_ids rebuilds.
-#
-# `_groups` is the set behind each live row's group id (id(set), 0 = no set)
-# and how many rows hold it: incoming_ids turns it into one offset per set.
-# It holds its sets strongly, so it is emptied the moment the table goes
-# dirty (_scan_mark_dirty), not at the next rebuild.
-
-_scan_gen: int = 1
-_scan_dirty: bool = True
-_groups: dict = {}
-
-
-def _scan_table():
-    return _torpedo_scan.get_scan()
-
-
-def _scan_reset() -> None:
-    """The table was replaced (torpedo_scan.get_scan, on a store change)."""
-    _scan_mark_dirty()
-
-
-def _scan_mark_dirty() -> None:
-    """The table waits for its rebuild, which redoes every group: `_groups`
-    goes now. Kept, it held each set strongly until the next incoming-
-    torpedo query -- after a mission swap, the old mission's sets, ships and
-    AI trees for as long as the new one's AI asked nothing (our design;
-    Stage 4c fixes task 3). Nothing reads it while dirty: incoming_ids
-    rebuilds first and every writer checks `_scan_dirty`."""
-    global _scan_dirty
-    _scan_dirty = True
-    _groups.clear()
-
-
-def _source_key(src):
-    """(has_source, source id) for a row. A source with no GetObjID (the bare
-    fakes some fixtures fire from) can never match an armed filter."""
-    from engine.core.ids import implements
-    if src is None or not implements(src, "GetObjID"):
-        return False, 0
-    return True, src.GetObjID()
-
-
-def _group_join(pSet) -> int:
-    if pSet is None:
-        return 0
-    gid = id(pSet)
-    entry = _groups.get(gid)
-    if entry is None:
-        _groups[gid] = [pSet, 1]
-    else:
-        entry[1] += 1
-    return gid
-
-
-def _group_leave(pSet) -> None:
-    if pSet is None:
-        return
-    entry = _groups.get(id(pSet))
-    if entry is not None:
-        entry[1] -= 1
-        if entry[1] <= 0:
-            del _groups[id(pSet)]
-
-
-def _scan_put(scan, t) -> None:
-    v = _h_objects.torpedo_member(t, "_velocity")
-    scan.add(t.GetObjID(), t._xform[0], t._xform[1], v.x, v.y, v.z,
-             *_source_key(_h_objects.torpedo_member(t, "_source_ship")),
-             _group_join(_h_objects.object_containing_set(t)))
-    t._scan_live = _scan_gen
-
-
-def _scan_follow(t, name: str) -> None:
-    """A torpedo's `_velocity` or `_source_ship` was written (the C record
-    writers call this for a torpedo ever in the table): its scan row
-    follows while it is in the table (a K3-steered velocity the kernel
-    writes there itself)."""
-    if t._scan_live != _scan_gen or _scan_dirty:
-        return
-    if name == "_velocity":
-        v = _h_objects.torpedo_member(t, "_velocity")
-        _scan_table().set_velocity(t.GetObjID(), v.x, v.y, v.z)
-    else:
-        _scan_table().set_source(
-            t.GetObjID(),
-            *_source_key(_h_objects.torpedo_member(t, "_source_ship")))
-
-
-def _scan_regroup(t, old, new) -> None:
-    """The set doors moved torpedo `t` from set `old` to `new` (the C
-    write, objects_native.cc set_containing_set): its scan row's group
-    follows while it is in the table."""
-    if t._scan_live != _scan_gen:
-        return
-    # The table first, as _scan_add: a replaced store marks it dirty (and
-    # empties _groups) here, before any group is joined.
-    scan = _scan_table()
-    if not _scan_dirty:
-        _group_leave(old)
-        scan.set_group(t.GetObjID(), _group_join(new))
-
-
-def _scan_add(t) -> None:
-    scan = _scan_table()
-    if _scan_dirty:
-        return                      # the rebuild will include it
-    if t._scan_live == _scan_gen:   # already in (appended twice)
-        _scan_mark_dirty()
-        return
-    _scan_put(scan, t)
-
-
-def _scan_drop(t) -> None:
-    if not isinstance(t, Torpedo) or t._scan_live != _scan_gen or _scan_dirty:
-        return
-    _scan_table().remove(t.GetObjID())
-    _group_leave(_h_objects.object_containing_set(t))
-    t._scan_live = 0
-
-
-def _scan_rebuild(scan) -> None:
-    global _scan_gen, _scan_dirty
-    _scan_gen += 1
-    _scan_dirty = False
-    scan.clear()
-    _groups.clear()
-    for t in _active:
-        if isinstance(t, Torpedo) and t._scan_live != _scan_gen:
-            _scan_put(scan, t)
-
 
 # register's `kset` default: the source ship's set, read now.
 LIVE_SET = object()
 
-
-# The registration and the set join, and the torpedo's way out of flight,
-# are C (C runtime phase 2 Task 11c; torpedoes_native.h): `register(t,
-# kset=LIVE_SET)` numbers the torpedo, appends it to `_active` and joins it
-# to `kset` (LIVE_SET: its source ship's set, read now) under the name
-# "Torpedo <id>", posting ET_TORPEDO_ENTERED_SET; `expire(t)` removes it
-# from `_active` and its set, posting ET_TORPEDO_EXITED_SET, and releases
-# its ids (a second call does nothing).
+# `register(t, kset=LIVE_SET)` numbers the torpedo, appends it to `_active`
+# and joins it to `kset` (LIVE_SET: its source ship's set, read now) under
+# the name "Torpedo <id>", posting ET_TORPEDO_ENTERED_SET; `expire(t)`
+# removes it from `_active` and its set, posting ET_TORPEDO_EXITED_SET, and
+# releases its ids (a second call does nothing). `forget(t)`: deleted from
+# its set by someone else (Quick Battle's End), out of flight with no event.
+# `reset()`: a mission swap (host_loop.reset_mission_state), every torpedo
+# popped one at a time, its ids released. `get_by_id(id)` backs
+# App.Torpedo_GetObjectByID (SDK PlainAI/EvadeTorps.py:110). `incoming_ids
+# (observer, danger_threshold, firing_object_id, match_source)` backs
+# AIScriptAssist_GetIncomingTorpIDsInSet through the incoming-torpedo table.
+# `sized_torpedo_in(pSet)`: a torpedo with a radius > 0 is in the set (the
+# proximity walk, planet.ProximityManager._candidates).
 _h_objects.torpedo_install(Torpedo, LIVE_SET)
 register = _h_objects.torpedo_register
 expire = _h_objects.torpedo_expire
-
-
-def forget(torpedo) -> None:
-    """`torpedo` was deleted from its set by someone else (Quick Battle's End
-    flags every torpedo SetDeleteMe; the sweep removes and deletes it): stop
-    flying it. Left in `_active`, it stayed in flight, out of any set, for
-    the session, holding its target ship."""
-    try:
-        _active.remove(torpedo)
-    except ValueError:
-        pass
-
-
-def reset() -> None:
-    """A mission swap: every set goes (the dev swap deletes them all), so
-    every torpedo in flight goes with it, its id released. (A campaign
-    change's DeleteSet releases the deleted sets' torpedoes with their other
-    objects: objects.forget_deleted_with_sets.) Called from
-    engine.host_loop.reset_mission_state. One at a time: pop drops each
-    torpedo's K3 row (native_combat.torpedo_row_drop), where clear() only
-    marks the table dirty and its rows keep their torpedoes -- and so the
-    old mission -- until a K3 step, which needs a torpedo in flight."""
-    from engine.appc.objects import release_ids
-    while _active:
-        release_ids(_active.pop())
-
-
-def get_by_id(obj_id):
-    """The in-flight torpedo whose GetObjID() matches, or None.
-
-    Backs App.Torpedo_GetObjectByID (SDK PlainAI/EvadeTorps.py:110 looks up
-    each incoming id this way). Tolerates a None id, matching
-    ObjectClass_GetObjectByID (see tests/unit/test_object_get_by_id_null.py)."""
-    if obj_id is None:
-        return None
-    for t in _active:
-        if t.GetObjID() == obj_id:
-            return t
-    return None
+forget = _h_objects.torpedo_forget
+reset = _h_objects.torpedo_reset
+get_by_id = _h_objects.torpedo_get_by_id
+incoming_ids = _h_objects.torpedo_incoming_ids
+sized_torpedo_in = _h_objects.torpedo_sized_in
+# torpedo_scan.get_scan's call on a replaced store, and the tests' handles
+# on the table's rebuild.
+_scan_reset = _scan_mark_dirty = _h_objects.torpedo_scan_mark_dirty
+_scan_rebuild = _h_objects.torpedo_scan_rebuild
 
 
 # ── Incoming-torpedo detection (AIScriptAssist_* backing) ─────────────────────
@@ -430,7 +180,7 @@ def _matches_source(torp, firing_object_id, match_source) -> bool:
     SetupInitialState:162 declines to count torps in exactly that case."""
     if not match_source:
         return True
-    src = _h_objects.torpedo_member(torp, "_source_ship")
+    src = torp._get_source_ship()
     if src is None:
         return False
     return src.GetObjID() == firing_object_id
@@ -446,50 +196,6 @@ def is_incoming(observer, torp, danger_threshold, firing_object_id,
         return False
     t = _closing_time(observer, torp)
     return t is not None and t <= danger_threshold
-
-
-def incoming_ids(observer, danger_threshold, firing_object_id, match_source):
-    """Object ids of every in-flight torpedo incoming on `observer`, applying
-    the source filter. Backs AIScriptAssist_GetIncomingTorpIDsInSet.
-
-    Asks the incoming-torpedo table (engine/appc/torpedo_scan.py) -- the
-    answer of is_incoming per torpedo in `_active` order, without a Python
-    step per torpedo: that walk was over half of all AI time at 64 ships.
-    Each set the table's torpedoes are in gets ONE frames.offset_between
-    from the observer's set; a set with none is another frame, never
-    incoming. `_active` replaced by a plain list (a test's monkeypatch):
-    nothing keeps the table in step, so it is rebuilt for every query, as
-    K3's torpedo table is (our design, native App layer Stage 3c §3.4: the
-    Python walk that answered instead is gone).
-
-    Scope note: BC scopes this to the ship's containing SetClass. Torpedoes
-    join their source's set at launch (register), and _closing_time
-    returns None across frames, so iterating _active directly is safe: a
-    torpedo in another frame is never incoming, and one in another region of
-    the same star system is judged at its system position."""
-    if type(_active) is not _ActiveList:
-        _scan_mark_dirty()      # our design: rebuilt per query (above)
-    if match_source and firing_object_id is None:
-        return []
-    scan = _scan_table()
-    if _scan_dirty or scan.size() != len(_active):
-        _scan_rebuild(scan)
-    if not _groups:
-        return []
-    from engine.systems import frames
-    obs_set = frames.containing_set(observer)
-    offsets = []
-    for gid, (pSet, _n) in _groups.items():
-        off = frames.offset_between(obs_set, pSet)
-        if off is not None:
-            offsets.append((gid, off[0], off[1], off[2]))
-    if not offsets:
-        return []
-    o = observer.GetWorldLocation()
-    ov = observer.GetVelocityTG()
-    return scan.incoming((o.x, o.y, o.z), (ov.x, ov.y, ov.z),
-                         danger_threshold, match_source,
-                         firing_object_id if match_source else 0, offsets)
 
 
 def update_all(dt: float, all_ships, *, ship_instances=None) -> list:

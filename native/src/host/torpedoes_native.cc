@@ -7,15 +7,28 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
+#include <unordered_set>
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
+#include "dauntless/torpedo_scan.h"
 #include "app_rows.h"
 #include "combat_write_apply.h"
 #include "native_base.h"
 #include "objects_native.h"
+#include "store_offmain.h"
 
 namespace dauntless::host::torpedoes {
+
+// THE REGISTRY (below): what the record's writers and the set doors call.
+namespace reg {
+int scan_follow(PyObject* t, int m);
+int scan_regroup(PyObject* t, PyObject* old, PyObject* nw);
+int radius_set(PyObject* t, double r);
+int install(PyObject* module);
+}  // namespace reg
+
 namespace {
 
 namespace cb = dauntless::combat;
@@ -89,6 +102,7 @@ struct Names {
     PyObject* scan_live = nullptr;
     PyObject* id = nullptr;
     PyObject* vis_native = nullptr;
+    PyObject* xform = nullptr;
     PyObject* x = nullptr;
     PyObject* y = nullptr;
     PyObject* z = nullptr;
@@ -461,29 +475,6 @@ int put_mount(const Rec& rec, bool set, std::int64_t target, std::int64_t sub, c
     return 0;
 }
 
-// The scan's follow-up for a velocity / source write of a torpedo in the
-// incoming-torpedo table (the deleted _TorpVelocity._written and
-// `_source_ship` setter): projectiles._scan_follow(t, name), only when the
-// torpedo was ever in the table (`_scan_live` nonzero). 0, or -1.
-int scan_follow(PyObject* t, int m) {
-    PyObject* live = dict_get(t, n.scan_live);
-    if (live == nullptr) {
-        if (PyErr_Occurred()) return -1;
-        Ref v(PyObject_GetAttr(t, n.scan_live));  // a slot, not the dict
-        if (!v) {
-            PyErr_Clear();
-            return 0;
-        }
-        const int tr = PyObject_IsTrue(v.get());
-        if (tr <= 0) return tr;
-    } else {
-        const int tr = PyObject_IsTrue(live);
-        if (tr <= 0) return tr;
-    }
-    Ref r(mcall(kProj, "_scan_follow", {t, n.member[m]}));
-    return r ? 0 : -1;
-}
-
 // Member `m` := `value` (the deleted descriptor's assignment: the value
 // checked first, nothing written when it is refused). 0, or -1.
 int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
@@ -512,7 +503,7 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
                                        m == kVelocity ? "not a TGPoint3" : "not a TGPoint3 or None");
             }
             if (put_v(rec, m, set, v) < 0) return -1;
-            return m == kVelocity ? scan_follow(t, m) : 0;
+            return m == kVelocity ? reg::scan_follow(t, m) : 0;
         }
         case kTargetOffset: {
             Vec3 v{0.0, 0.0, 0.0};
@@ -534,7 +525,7 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
             if (h == -3) return -1;
             if (put_ref(rec, m, h) < 0) return -1;
             if (dict_set(t, keep_name(m), value == Py_None ? nullptr : value) < 0) return -1;
-            return m == kSource ? scan_follow(t, m) : 0;
+            return m == kSource ? reg::scan_follow(t, m) : 0;
         }
         default: {  // kMountKey
             if (value == Py_None) {
@@ -942,18 +933,7 @@ bool is_torpedo(PyObject* o) {
 }
 
 int containing_set_written(PyObject* t, PyObject* old_set, PyObject* new_set) {
-    if (old_set != new_set) {
-        PyObject* live = nullptr;
-        Ref v(PyObject_GetAttr(t, n.scan_live));
-        if (!v) PyErr_Clear();
-        live = v.get();
-        const int tr = live != nullptr ? PyObject_IsTrue(live) : 0;
-        if (tr < 0) return -1;
-        if (tr) {
-            Ref r(mcall(kProj, "_scan_regroup", {t, old_set, new_set}));
-            if (!r) return -1;
-        }
-    }
+    if (old_set != new_set && reg::scan_regroup(t, old_set, new_set) < 0) return -1;
     const std::int64_t h = row_handle(t);
     if (h == -2) return -1;
     if (h < 0 || cb::mirror().torpedoes().find(h) == nullptr) return 0;
@@ -973,7 +953,7 @@ int write_velocity(PyObject* t, double x, double y, double z) {
     Rec rec;
     if (wrec_of(t, &rec, "Torpedo._velocity") < 0) return -1;
     if (put_v(rec, kVelocity, true, {x, y, z}) < 0) return -1;
-    return scan_follow(t, kVelocity);
+    return reg::scan_follow(t, kVelocity);
 }
 
 int write_target(PyObject* t, PyObject* target) {
@@ -1021,6 +1001,1123 @@ PyObject* target_of(PyObject* t) {
     if (rec_of(t, &rec, "GetTargetID") < 0) return nullptr;
     return read_member(t, rec, kTarget);
 }
+
+// ── The registry (C runtime phase 2 Task 11 fix round 1) ───────────────────
+//
+// The in-flight list's type and hooks, the incoming-torpedo scan's
+// bookkeeping, the sized-torpedo set and the K3 table's sync: the deleted
+// projectiles._ActiveList / _scan_* / _groups / _sized and native_combat's
+// _k3_rows / _k3_refused / _k3_dirty / _torp_put / torpedo_row_* /
+// torpedo_table_*. torpedoes_native.h THE REGISTRY has the shape.
+
+namespace reg {
+
+namespace so = dauntless::host::store_offmain;
+
+// The scan's generation and dirty flag (the deleted _scan_gen /
+// _scan_dirty), its groups in first-join order (the deleted _groups: the
+// set behind each live row's group id, held strongly, and its row count).
+std::int64_t g_scan_gen = 1;
+bool g_scan_dirty = true;
+struct Group {
+    std::int64_t gid;
+    PyObject* set;  // strong
+    long n;
+};
+std::vector<Group> g_groups;
+
+// A set of objects held weakly, by identity (the deleted WeakSets): no
+// Python runs to add, test or list one. A dead entry drops out at the next
+// touch.
+struct WeakList {
+    std::vector<PyObject*> refs;  // weakref objects (owned)
+
+    void prune() {
+        std::size_t k = 0;
+        for (PyObject* r : refs) {
+            if (PyWeakref_GetObject(r) == Py_None) Py_DECREF(r);
+            else refs[k++] = r;
+        }
+        refs.resize(k);
+    }
+    bool contains(PyObject* o) {
+        prune();
+        for (PyObject* r : refs)
+            if (PyWeakref_GetObject(r) == o) return true;
+        return false;
+    }
+    // 0, or -1 (TypeError: `o` takes no weak reference).
+    int add(PyObject* o) {
+        if (contains(o)) return 0;
+        PyObject* r = PyWeakref_NewRef(o, nullptr);
+        if (r == nullptr) return -1;
+        refs.push_back(r);
+        return 0;
+    }
+    void discard(PyObject* o) {
+        for (auto it = refs.begin(); it != refs.end(); ++it)
+            if (PyWeakref_GetObject(*it) == o) {
+                Py_DECREF(*it);
+                refs.erase(it);
+                return;
+            }
+    }
+    void clear() {
+        for (PyObject* r : refs) Py_DECREF(r);
+        refs.clear();
+    }
+    // The live members, a new list in add order (NEW), or nullptr.
+    PyObject* list() {
+        prune();
+        PyObject* out = PyList_New(0);
+        if (out == nullptr) return nullptr;
+        for (PyObject* r : refs)
+            if (PyList_Append(out, PyWeakref_GetObject(r)) < 0) {
+                Py_DECREF(out);
+                return nullptr;
+            }
+        return out;
+    }
+};
+
+// The K3 table (the deleted _k3_dirty / _k3_rows / _k3_refused): handle ->
+// torpedo for every row, in row-add order (a dict, strong); the torpedoes
+// whose last row-add met a stale referent (weak).
+bool g_k3_dirty = true;
+PyObject* g_k3_rows = nullptr;
+WeakList g_k3_refused;
+// Torpedoes with a radius > 0, anywhere (the deleted _sized; weak).
+WeakList g_sized;
+// native_combat._StaleReferent: a ValueError subclass.
+PyObject* g_stale_referent = nullptr;
+
+PyObject* g_list_append = nullptr;  // list.append ... (the base methods)
+PyObject* g_list_remove = nullptr;
+PyObject* g_list_pop = nullptr;
+PyObject* g_list_clear = nullptr;
+PyObject* g_list_insert = nullptr;
+PyObject* g_list_sort = nullptr;
+PyObject* g_list_reverse = nullptr;
+
+PyTypeObject ActiveListType{};  // filled in by install_list_type
+PySequenceMethods g_seq = {};
+PyMappingMethods g_map = {};
+
+bool is_active_list(PyObject* o) { return Py_TYPE(o) == &ActiveListType; }
+
+// THE MAIN-THREAD RULE for the list's mutators: refused first, nothing
+// written (the deleted hooks ran, and the K3 row's queued, on any thread).
+int list_main_only(const char* method) {
+    const int main = so::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "_ActiveList.%s: the torpedo registry is written on the main thread only "
+                 "(native_combat._MAIN_IDENT); nothing was written",
+                 method);
+    return -1;
+}
+
+// projectiles._active, read at call time (a test replaces it). NEW.
+PyObject* active() { return mod_attr(kProj, "_active"); }
+
+// native_combat's mirror flags, read at call time: `_enabled is True` (the
+// rows exist only while the mirror is live) and available().
+int mirror_live() {
+    Ref e(mod_attr("engine.appc.native_combat", "_enabled"));
+    if (!e) return -1;
+    return e.get() == Py_True ? 1 : 0;
+}
+int bindings_available() {
+    Ref r(mcall("engine.appc.native_combat", "available", {}));
+    if (!r) return -1;
+    return PyObject_IsTrue(r.get());
+}
+
+// An int64 argument the deleted pybind call took: TypeError for anything
+// else, as its argument conversion. 0, or -1.
+int as_i64(PyObject* v, std::int64_t* out) {
+    Ref i(PyNumber_Index(v));
+    if (i) {
+        int overflow = 0;
+        const long long x = PyLong_AsLongLongAndOverflow(i.get(), &overflow);
+        if (!(x == -1 && PyErr_Occurred()) && overflow == 0) {
+            *out = x;
+            return 0;
+        }
+    }
+    PyErr_Clear();
+    PyErr_Format(PyExc_TypeError, "incompatible function arguments: %.200s is no int64",
+                 Py_TYPE(v)->tp_name);
+    return -1;
+}
+int as_u32(PyObject* v, std::uint32_t* out) {
+    std::int64_t x;
+    if (as_i64(v, &x) < 0) return -1;
+    if (x < 0 || x > 0xFFFFFFFFLL) {
+        PyErr_SetString(PyExc_TypeError, "incompatible function arguments: no uint32");
+        return -1;
+    }
+    *out = static_cast<std::uint32_t>(x);
+    return 0;
+}
+// int(v) then an int64 (the deleted wrapper's int(), then the binding's).
+int int_i64(PyObject* v, std::int64_t* out) {
+    Ref i(PyNumber_Long(v));
+    if (!i) return -1;
+    return as_i64(i.get(), out);
+}
+
+// `t._scan_live == g_scan_gen`. 1, 0, or -1. An unset slot (a write inside
+// torpedo_init, before the slot is) reads as never in the table.
+int scan_live_now(PyObject* t) {
+    Ref v(PyObject_GetAttr(t, n.scan_live));
+    if (!v) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    const long long x = PyLong_AsLongLong(v.get());
+    if (x == -1 && PyErr_Occurred()) {
+        PyErr_Clear();
+        return 0;
+    }
+    return x == g_scan_gen ? 1 : 0;
+}
+int set_scan_live(PyObject* t, std::int64_t v) {
+    Ref x(PyLong_FromLongLong(v));
+    return x ? PyObject_SetAttr(t, n.scan_live, x.get()) : -1;
+}
+
+// ── The incoming-torpedo scan ──────────────────────────────────────────────
+
+void scan_mark_dirty() {
+    // The groups go now (they hold their sets strongly): nothing reads them
+    // while dirty (Stage 4c fixes task 3).
+    g_scan_dirty = true;
+    std::vector<Group> old;
+    old.swap(g_groups);
+    for (Group& g : old) Py_DECREF(g.set);
+}
+
+// The table for the live store: torpedo_scan.get_scan() (it clears the
+// native table and marks this one dirty when the store was replaced). 0, -1.
+int scan_touch() {
+    Ref r(mcall("engine.appc.torpedo_scan", "get_scan", {}));
+    return r ? 0 : -1;
+}
+
+std::int64_t group_join(PyObject* set) {
+    if (set == Py_None) return 0;
+    const auto gid = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(set));
+    for (Group& g : g_groups)
+        if (g.gid == gid) {
+            ++g.n;
+            return gid;
+        }
+    g_groups.push_back({gid, Py_NewRef(set), 1});
+    return gid;
+}
+
+void group_leave(PyObject* set) {
+    if (set == Py_None) return;
+    const auto gid = static_cast<std::int64_t>(reinterpret_cast<std::intptr_t>(set));
+    for (auto it = g_groups.begin(); it != g_groups.end(); ++it)
+        if (it->gid == gid) {
+            if (--it->n <= 0) {
+                PyObject* s = it->set;
+                g_groups.erase(it);
+                Py_DECREF(s);
+            }
+            return;
+        }
+}
+
+// (has_source, source id) for a row: a source with no GetObjID (a bare
+// fake) can never match an armed filter. 0, or -1.
+int source_key(PyObject* src, bool* has, std::int64_t* id) {
+    *has = false;
+    *id = 0;
+    if (src == Py_None) return 0;
+    Ref what(PyUnicode_FromString("GetObjID"));
+    Ref imp(what ? mcall("engine.core.ids", "implements", {src, what.get()}) : nullptr);
+    if (!imp) return -1;
+    const int yes = PyObject_IsTrue(imp.get());
+    if (yes <= 0) return yes;
+    Ref sid(PyObject_CallMethod(src, "GetObjID", nullptr));
+    if (!sid || int_i64(sid.get(), id) < 0) return -1;
+    *has = true;
+    return 0;
+}
+
+PyObject* record_source(PyObject* t) {
+    Rec rec;
+    if (rec_of(t, &rec, "_source_ship") < 0) return nullptr;
+    return read_member(t, rec, kSource);
+}
+
+int scan_put(PyObject* t) {
+    double v[3];
+    if (velocity_of(t, v) < 0) return -1;
+    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    Ref xf(tid ? PyObject_GetAttrString(t, "_xform") : nullptr);
+    if (!xf) return -1;
+    Ref xi(PySequence_GetItem(xf.get(), 0));
+    Ref xg(xi ? PySequence_GetItem(xf.get(), 1) : nullptr);
+    if (!xg) return -1;
+    Ref src(record_source(t));
+    if (!src) return -1;
+    bool has;
+    std::int64_t sid;
+    if (source_key(src.get(), &has, &sid) < 0) return -1;
+    Ref cset(objects::containing_set_of(t));
+    if (!cset) return -1;
+    const std::int64_t gid = group_join(cset.get());
+    std::int64_t id;
+    std::uint32_t i, g;
+    if (as_i64(tid.get(), &id) < 0 || as_u32(xi.get(), &i) < 0 || as_u32(xg.get(), &g) < 0)
+        return -1;
+    dauntless::torpedo_scan().add(id, i, g, v[0], v[1], v[2], has, sid, gid);
+    return set_scan_live(t, g_scan_gen);
+}
+
+int scan_add(PyObject* t) {
+    if (scan_touch() < 0) return -1;
+    if (g_scan_dirty) return 0;  // the rebuild will include it
+    const int live = scan_live_now(t);
+    if (live < 0) return -1;
+    if (live) {  // already in (appended twice)
+        scan_mark_dirty();
+        return 0;
+    }
+    return scan_put(t);
+}
+
+int scan_drop(PyObject* t) {
+    if (!is_torpedo(t)) return 0;
+    const int live = scan_live_now(t);
+    if (live <= 0 || g_scan_dirty) return live < 0 ? -1 : 0;
+    if (scan_touch() < 0) return -1;
+    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    std::int64_t id;
+    if (!tid || as_i64(tid.get(), &id) < 0) return -1;
+    dauntless::torpedo_scan().remove(id);
+    Ref cset(objects::containing_set_of(t));
+    if (!cset) return -1;
+    group_leave(cset.get());
+    return set_scan_live(t, 0);
+}
+
+int scan_rebuild() {
+    if (scan_touch() < 0) return -1;
+    ++g_scan_gen;
+    g_scan_dirty = false;
+    dauntless::torpedo_scan().clear();
+    scan_mark_dirty();
+    g_scan_dirty = false;
+    Ref act(active());
+    Ref it(act ? PyObject_GetIter(act.get()) : nullptr);
+    if (!it) return -1;
+    while (PyObject* t = PyIter_Next(it.get())) {
+        Ref tr(t);
+        if (!is_torpedo(t)) continue;
+        const int live = scan_live_now(t);
+        if (live < 0) return -1;
+        if (!live && scan_put(t) < 0) return -1;
+    }
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// A velocity or source write of a torpedo in the table: its row follows.
+int scan_follow(PyObject* t, int m) {
+    const int live = scan_live_now(t);
+    if (live <= 0 || g_scan_dirty) return live < 0 ? -1 : 0;
+    if (scan_touch() < 0) return -1;
+    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    std::int64_t id;
+    if (!tid || as_i64(tid.get(), &id) < 0) return -1;
+    if (m == kVelocity) {
+        double v[3];
+        if (velocity_of(t, v) < 0) return -1;
+        dauntless::torpedo_scan().set_velocity(id, v[0], v[1], v[2]);
+        return 0;
+    }
+    Ref src(record_source(t));
+    if (!src) return -1;
+    bool has;
+    std::int64_t sid;
+    if (source_key(src.get(), &has, &sid) < 0) return -1;
+    dauntless::torpedo_scan().set_source(id, has, sid);
+    return 0;
+}
+
+// The set doors moved `t` from `old` to `nw`: its row's group follows.
+int scan_regroup(PyObject* t, PyObject* old, PyObject* nw) {
+    const int live = scan_live_now(t);
+    if (live <= 0) return live;
+    // The table first: a replaced store marks it dirty here, before any
+    // group is joined.
+    if (scan_touch() < 0) return -1;
+    if (g_scan_dirty) return 0;
+    group_leave(old);
+    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    std::int64_t id;
+    if (!tid || as_i64(tid.get(), &id) < 0) return -1;
+    dauntless::torpedo_scan().set_group(id, group_join(nw));
+    return 0;
+}
+
+// ── The sized torpedoes ────────────────────────────────────────────────────
+
+int radius_set(PyObject* t, double r) {
+    const bool in = g_sized.contains(t);
+    if (r > 0.0) {
+        if (in) return 0;
+        if (g_sized.add(t) < 0) return -1;
+    } else {
+        if (!in) return 0;
+        g_sized.discard(t);
+    }
+    Ref b(mcall("engine.appc.proximity_cache", "bump", {}));
+    return b ? 0 : -1;
+}
+
+// ── The K3 table ───────────────────────────────────────────────────────────
+
+void k3_mark_dirty() { g_k3_dirty = true; }
+
+// `_k3_rows.get(h) is t`.
+bool row_is(std::int64_t h, PyObject* t) {
+    Ref k(PyLong_FromLongLong(h));
+    if (!k) {
+        PyErr_Clear();
+        return false;
+    }
+    PyObject* o = PyDict_GetItemWithError(g_k3_rows, k.get());
+    if (o == nullptr) PyErr_Clear();
+    return o == t;
+}
+int rows_del(std::int64_t h) {
+    Ref k(PyLong_FromLongLong(h));
+    return k ? PyDict_DelItem(g_k3_rows, k.get()) : -1;
+}
+
+// The 21-tuple combat_torp_set_visual takes (the cached `_vis_native` with
+// `_id` slotted in), or None: no record, or an `_id` that is no int. NEW.
+PyObject* visual_tuple(PyObject* t) {
+    PyObject* rec = dict_get(t, n.vis_native);
+    if (rec == nullptr) return PyErr_Occurred() ? nullptr : Py_NewRef(Py_None);
+    if (rec == Py_None) return Py_NewRef(Py_None);
+    Ref id(PyObject_GetAttr(t, n.id));
+    Ref tid(id ? PyNumber_Long(id.get()) : nullptr);
+    if (!tid) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+        PyErr_Clear();
+        return Py_NewRef(Py_None);
+    }
+    Ref head(PySequence_GetSlice(rec, 0, 16));
+    Ref tail(head ? PySequence_GetSlice(rec, 16, PY_SSIZE_T_MAX) : nullptr);
+    Ref mid(tail ? PyTuple_Pack(1, tid.get()) : nullptr);
+    Ref a(mid ? PySequence_Concat(head.get(), mid.get()) : nullptr);
+    return a ? PySequence_Concat(a.get(), tail.get()) : nullptr;
+}
+
+// The torpedo's visual record into row `h`; none (or one the row cannot
+// hold) clears the row's: all-or-nothing. 0, or -1.
+int push_visual(PyObject* t, std::int64_t h) {
+    Ref v(visual_tuple(t));
+    if (!v) return -1;
+    Ref hv(PyLong_FromLongLong(h));
+    if (!hv) return -1;
+    Ref r(mcall("_dauntless_host", "combat_torp_set_visual", {hv.get(), v.get()}));
+    if (r) return 0;
+    if (!PyErr_ExceptionMatches(PyExc_TypeError) && !PyErr_ExceptionMatches(PyExc_ValueError) &&
+        !PyErr_ExceptionMatches(PyExc_OverflowError) &&
+        !PyErr_ExceptionMatches(PyExc_RuntimeError))
+        return -1;
+    PyErr_Clear();
+    r.reset(mcall("_dauntless_host", "combat_torp_set_visual", {hv.get(), Py_None}));
+    if (!r) {
+        if (!PyErr_ExceptionMatches(PyExc_ValueError)) return -1;
+        PyErr_Clear();  // a stale row: nothing to clear
+    }
+    return 0;
+}
+
+// The torpedo's incoming-torpedo scan key (GetObjID), which K3 writes its
+// velocities under; none for an id the row cannot hold. 0, or -1.
+int scan_id(PyObject* t, std::optional<std::int64_t>* out) {
+    Ref tid(PyObject_CallMethod(t, "GetObjID", nullptr));
+    if (!tid) return -1;
+    out->reset();
+    if (PyLong_CheckExact(tid.get())) {
+        int overflow = 0;
+        const long long x = PyLong_AsLongLongAndOverflow(tid.get(), &overflow);
+        if (x == -1 && PyErr_Occurred()) return -1;
+        if (overflow == 0) *out = x;
+    }
+    return 0;
+}
+
+// A new row for `t`: its parked record moves in (unpark, every reference
+// re-derived from its keep), then its visual record. A stale referent: the
+// row dropped, `t` refused, _StaleReferent raised from the ValueError.
+int torp_put(PyObject* t) {
+    std::int64_t xi = -1, xg = -1;
+    PyObject* xf = dict_get(t, n.xform);
+    if (xf == nullptr && PyErr_Occurred()) return -1;
+    if (xf != nullptr) {
+        Ref a(PySequence_GetItem(xf, 0));
+        Ref b(a ? PySequence_GetItem(xf, 1) : nullptr);
+        if (!b || as_i64(a.get(), &xi) < 0 || as_i64(b.get(), &xg) < 0) return -1;
+    }
+    std::optional<std::int64_t> sid;
+    if (scan_id(t, &sid) < 0) return -1;
+    const std::int64_t h = cb::mirror().torpedoes().add(xi, xg, sid);
+    if (unpark(t, h) < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_ValueError)) return -1;
+        PyObject *type, *value, *tb;
+        PyErr_Fetch(&type, &value, &tb);
+        PyErr_NormalizeException(&type, &value, &tb);
+        if (tb != nullptr) PyException_SetTraceback(value, tb);
+        cb::mirror().torpedoes().drop(h);
+        Ref err(g_k3_refused.add(t) == 0 ? PyObject_CallOneArg(g_stale_referent, value)
+                                         : nullptr);
+        Py_XDECREF(type);
+        Py_XDECREF(tb);
+        if (!err) {
+            Py_DECREF(value);
+            return -1;
+        }
+        PyException_SetCause(err.get(), Py_NewRef(value));
+        PyException_SetContext(err.get(), value);  // steals
+        PyErr_SetObject(g_stale_referent, err.get());
+        return -1;
+    }
+    Ref hv(PyLong_FromLongLong(h));
+    if (!hv || dict_set(t, n.k3_row, hv.get()) < 0 ||
+        PyDict_SetItem(g_k3_rows, hv.get(), t) < 0)
+        return -1;
+    return push_visual(t, h);
+}
+
+// `_active.append(t)`: a row at the end, unless the mirror is not live,
+// the table is dirty (the rebuild will include it) or `t` already has one
+// (appended twice: the table is rebuilt).
+int row_add(PyObject* t) {
+    const int live = mirror_live();
+    if (live <= 0 || g_k3_dirty) return live < 0 ? -1 : 0;
+    const std::int64_t h = row_handle(t);
+    if (h == -2) return -1;
+    if (h >= 0 && row_is(h, t)) {
+        k3_mark_dirty();
+        return 0;
+    }
+    return torp_put(t);
+}
+
+// `_active.remove(t)` / `pop`: its row's values parked, then the row dropped.
+int row_drop(PyObject* t) {
+    if (dict_of(t) == nullptr) return 0;
+    const std::int64_t h = row_handle(t);
+    if (h == -2) return -1;
+    if (h < 0) return 0;
+    if (row_is(h, t)) {
+        if (park(t, h) < 0 || rows_del(h) < 0) return -1;
+        cb::mirror().torpedoes().drop(h);
+    }
+    return dict_set(t, n.k3_row, nullptr);
+}
+
+// Empty the table (a test's reset, forget_rows): every row's values parked
+// first, while the rows are readable.
+int table_clear() {
+    g_k3_dirty = true;
+    g_k3_refused.clear();
+    const int ok = bindings_available();
+    if (ok < 0) return -1;
+    Ref items(PyDict_Items(g_k3_rows));
+    if (!items) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(items.get()); ++i) {
+        PyObject* kv = PyList_GET_ITEM(items.get(), i);
+        PyObject* t = PyTuple_GET_ITEM(kv, 1);
+        const long long h = PyLong_AsLongLong(PyTuple_GET_ITEM(kv, 0));
+        if (row_handle(t) == h) {
+            if (ok && park(t, h) < 0) return -1;
+            if (dict_set(t, n.k3_row, nullptr) < 0) return -1;
+        }
+        if (PyErr_Occurred()) return -1;
+    }
+    PyDict_Clear(g_k3_rows);
+    if (ok) cb::mirror().torpedoes().clear();
+    return 0;
+}
+
+// Make the table hold `act`'s torpedoes in list order (the deleted
+// torpedo_table_rebuild): kept rows untouched, new ones put, others parked
+// and dropped, one reorder. A repeat leaves the table dirty, rows untouched,
+// unless `dedupe` (each torpedo one row at its first place, table clean).
+// The repeats left out, or -1.
+Py_ssize_t table_rebuild(PyObject* act, bool dedupe) {
+    const int live = mirror_live();
+    if (live <= 0) return live < 0 ? -1 : 0;
+    std::vector<PyObject*> torps;  // borrowed from `held`
+    Ref held(PyList_New(0));
+    if (!held) return -1;
+    std::unordered_set<PyObject*> seen;
+    Py_ssize_t repeats = 0;
+    {
+        Ref it(PyObject_GetIter(act));
+        if (!it) return -1;
+        while (PyObject* t = PyIter_Next(it.get())) {
+            Ref tr(t);
+            if (!is_torpedo(t)) continue;
+            if (!seen.insert(t).second) {
+                if (!dedupe) {
+                    g_k3_dirty = true;
+                    return 0;
+                }
+                ++repeats;
+                continue;
+            }
+            if (PyList_Append(held.get(), t) < 0) return -1;
+            torps.push_back(t);
+        }
+        if (PyErr_Occurred()) return -1;
+    }
+    // A row a combat_clear freed under its torpedo is gone with its values.
+    const std::vector<std::int64_t> hs = cb::mirror().torpedoes().handles();
+    const std::unordered_set<std::int64_t> live_rows(hs.begin(), hs.end());
+    std::unordered_set<std::int64_t> keep;
+    for (PyObject* t : torps) {
+        const std::int64_t h = row_handle(t);
+        if (h == -2) return -1;
+        if (h < 0) continue;
+        const bool mine = row_is(h, t);
+        if (live_rows.count(h) && mine) {
+            keep.insert(h);
+            continue;
+        }
+        if (dict_set(t, n.k3_row, nullptr) < 0) return -1;
+        if (mine && rows_del(h) < 0) return -1;
+    }
+    Ref items(PyDict_Items(g_k3_rows));
+    if (!items) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(items.get()); ++i) {
+        PyObject* kv = PyList_GET_ITEM(items.get(), i);
+        const long long h = PyLong_AsLongLong(PyTuple_GET_ITEM(kv, 0));
+        if (keep.count(h)) continue;
+        PyObject* t = PyTuple_GET_ITEM(kv, 1);
+        if (rows_del(h) < 0) return -1;
+        if (row_handle(t) == h) {
+            if (live_rows.count(h) && park(t, h) < 0) return -1;
+            if (dict_set(t, n.k3_row, nullptr) < 0) return -1;
+        }
+        if (PyErr_Occurred()) return -1;
+    }
+    g_k3_dirty = false;
+    for (PyObject* t : torps) {
+        const std::int64_t h = row_handle(t);
+        if (h == -2) return -1;
+        if (h >= 0) continue;
+        if (!g_k3_refused.contains(t) && torp_put(t) < 0) return -1;
+    }
+    std::vector<std::int64_t> order;
+    order.reserve(torps.size());
+    for (PyObject* t : torps) {
+        const std::int64_t h = row_handle(t);
+        if (h == -2) return -1;
+        if (h >= 0) order.push_back(h);
+    }
+    if (table_write([&] { cb::mirror().torpedoes().reorder(order); }) < 0) return -1;
+    return repeats;
+}
+
+// Before a scan or a K3 session reads it (the deleted _k3_table_current):
+// rebuilt when dirty, when `_active` is a plain list or when the row count
+// is not the list's. 0, or -1.
+int table_current() {
+    Ref act(active());
+    if (!act) return -1;
+    if (!is_active_list(act.get())) k3_mark_dirty();
+    const Py_ssize_t len = PyObject_Length(act.get());
+    if (len < 0) return -1;
+    if (g_k3_dirty || PyDict_GET_SIZE(g_k3_rows) != len)
+        return table_rebuild(act.get(), true) < 0 ? -1 : 0;
+    return 0;
+}
+
+// ── The list's mutators ────────────────────────────────────────────────────
+
+PyObject* call_base(PyObject* method, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                    PyObject* kwnames = nullptr) {
+    std::vector<PyObject*> v;
+    v.reserve(static_cast<std::size_t>(nargs) + 1);
+    v.push_back(self);
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t i = 0; i < nargs + nkw; ++i) v.push_back(args[i]);
+    return PyObject_Vectorcall(method, v.data(), static_cast<std::size_t>(nargs) + 1, kwnames);
+}
+
+// The list was reordered or a slice replaced: both tables rebuild from it.
+void reshaped() {
+    scan_mark_dirty();
+    k3_mark_dirty();
+}
+
+int hooks_added(PyObject* t) {
+    if (!is_torpedo(t)) return 0;
+    if (scan_add(t) < 0) return -1;
+    return row_add(t);
+}
+
+int hooks_dropped(PyObject* t) {
+    if (scan_drop(t) < 0) return -1;
+    return row_drop(t);
+}
+
+PyObject* al_append(PyObject* self, PyObject* t) {
+    if (list_main_only("append") < 0) return nullptr;
+    if (PyList_Append(self, t) < 0 || hooks_added(t) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* al_extend(PyObject* self, PyObject* items) {
+    if (list_main_only("extend") < 0) return nullptr;
+    Ref it(PyObject_GetIter(items));
+    if (!it) return nullptr;
+    while (PyObject* t = PyIter_Next(it.get())) {
+        Ref tr(t);
+        Ref r(al_append(self, t));
+        if (!r) return nullptr;
+    }
+    if (PyErr_Occurred()) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* al_inplace_concat(PyObject* self, PyObject* items) {
+    Ref r(al_extend(self, items));
+    return r ? Py_NewRef(self) : nullptr;
+}
+
+PyObject* al_remove(PyObject* self, PyObject* t) {
+    if (list_main_only("remove") < 0) return nullptr;
+    Ref r(call_base(g_list_remove, self, &t, 1));
+    if (!r || hooks_dropped(t) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* al_pop(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (list_main_only("pop") < 0) return nullptr;
+    Ref t(call_base(g_list_pop, self, args, nargs));
+    if (!t || hooks_dropped(t.get()) < 0) return nullptr;
+    return t.release();
+}
+
+PyObject* reshaping(PyObject* method, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                    PyObject* kwnames, const char* name) {
+    if (list_main_only(name) < 0) return nullptr;
+    Ref r(call_base(method, self, args, nargs, kwnames));
+    if (!r) return nullptr;
+    reshaped();
+    return r.release();
+}
+
+PyObject* al_clear(PyObject* self, PyObject*) {
+    return reshaping(g_list_clear, self, nullptr, 0, nullptr, "clear");
+}
+PyObject* al_insert(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    return reshaping(g_list_insert, self, args, nargs, nullptr, "insert");
+}
+PyObject* al_sort(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    return reshaping(g_list_sort, self, args, nargs, kw, "sort");
+}
+PyObject* al_reverse(PyObject* self, PyObject*) {
+    return reshaping(g_list_reverse, self, nullptr, 0, nullptr, "reverse");
+}
+
+int al_ass_subscript(PyObject* self, PyObject* key, PyObject* value) {
+    if (list_main_only(value != nullptr ? "__setitem__" : "__delitem__") < 0) return -1;
+    if (PyList_Type.tp_as_mapping->mp_ass_subscript(self, key, value) < 0) return -1;
+    reshaped();
+    return 0;
+}
+
+int al_ass_item(PyObject* self, Py_ssize_t i, PyObject* value) {
+    if (list_main_only(value != nullptr ? "__setitem__" : "__delitem__") < 0) return -1;
+    if (PyList_Type.tp_as_sequence->sq_ass_item(self, i, value) < 0) return -1;
+    reshaped();
+    return 0;
+}
+
+#define FAST(f) reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&f))
+PyMethodDef kListMethods[] = {
+    {"append", &al_append, METH_O, "Append; the scan row and the K3 row follow."},
+    {"extend", &al_extend, METH_O, "append() each item."},
+    {"remove", &al_remove, METH_O, "Remove; the scan row and the K3 row go."},
+    {"pop", FAST(al_pop), METH_FASTCALL, "Pop; the scan row and the K3 row go."},
+    {"clear", &al_clear, METH_NOARGS, "Clear; both tables rebuild at their next read."},
+    {"insert", FAST(al_insert), METH_FASTCALL, "Insert; both tables rebuild."},
+    {"sort", FAST(al_sort), METH_FASTCALL | METH_KEYWORDS, "Sort; both tables rebuild."},
+    {"reverse", &al_reverse, METH_NOARGS, "Reverse; both tables rebuild."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+int install_list_type(PyObject* module) {
+    PyObject* L = reinterpret_cast<PyObject*>(&PyList_Type);
+    struct {
+        PyObject** slot;
+        const char* name;
+    } const bases[] = {{&g_list_append, "append"}, {&g_list_remove, "remove"},
+                       {&g_list_pop, "pop"},       {&g_list_clear, "clear"},
+                       {&g_list_insert, "insert"}, {&g_list_sort, "sort"},
+                       {&g_list_reverse, "reverse"}};
+    for (const auto& b : bases)
+        if ((*b.slot = PyObject_GetAttrString(L, b.name)) == nullptr) return -1;
+    g_seq.sq_inplace_concat = &al_inplace_concat;
+    g_seq.sq_ass_item = &al_ass_item;
+    g_map.mp_ass_subscript = &al_ass_subscript;
+    Py_SET_REFCNT(&ActiveListType, 1);  // PyVarObject_HEAD_INIT(nullptr, 0)
+    ActiveListType.tp_name = "_dauntless_host.TorpedoActiveList";
+    ActiveListType.tp_doc =
+        "projectiles._active's type: the in-flight list, keeping the incoming-torpedo\n"
+        "scan and the K3 torpedo table in step (torpedoes_native.h THE REGISTRY).";
+    ActiveListType.tp_basicsize = sizeof(PyListObject);
+    ActiveListType.tp_flags = Py_TPFLAGS_DEFAULT;
+    ActiveListType.tp_base = &PyList_Type;
+    ActiveListType.tp_methods = kListMethods;
+    ActiveListType.tp_as_sequence = &g_seq;
+    ActiveListType.tp_as_mapping = &g_map;
+    if (PyType_Ready(&ActiveListType) < 0) return -1;
+    Py_INCREF(&ActiveListType);
+    if (PyModule_AddObject(module, "TorpedoActiveList",
+                           reinterpret_cast<PyObject*>(&ActiveListType)) < 0) {
+        Py_DECREF(&ActiveListType);
+        return -1;
+    }
+    return 0;
+}
+
+// ── Python surface ─────────────────────────────────────────────────────────
+
+PyObject* py_scan_mark_dirty(PyObject*, PyObject*) {
+    scan_mark_dirty();
+    Py_RETURN_NONE;
+}
+
+PyObject* py_scan_rebuild(PyObject*, PyObject*) {
+    if (scan_rebuild() < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_sized_in(PyObject*, PyObject* pset) {
+    Ref live(g_sized.list());  // held: a containing-set read may run Python
+    if (!live) return nullptr;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(live.get()); ++i) {
+        Ref s(objects::containing_set_of(PyList_GET_ITEM(live.get(), i)));
+        if (!s) return nullptr;
+        if (s.get() == pset) Py_RETURN_TRUE;
+    }
+    Py_RETURN_FALSE;
+}
+
+PyObject* py_forget(PyObject*, PyObject* t) {
+    Ref act(active());
+    if (!act) return nullptr;
+    Ref r(PyObject_CallMethod(act.get(), "remove", "O", t));
+    if (!r) {
+        if (!PyErr_ExceptionMatches(PyExc_ValueError)) return nullptr;
+        PyErr_Clear();
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* py_reset(PyObject*, PyObject*) {
+    for (;;) {
+        Ref act(active());
+        if (!act) return nullptr;
+        const int any = PyObject_IsTrue(act.get());
+        if (any < 0) return nullptr;
+        if (!any) break;
+        Ref t(PyObject_CallMethod(act.get(), "pop", nullptr));
+        if (!t) return nullptr;
+        Ref r(mcall("engine.appc.objects", "release_ids", {t.get()}));
+        if (!r) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* py_get_by_id(PyObject*, PyObject* obj_id) {
+    if (obj_id == Py_None) Py_RETURN_NONE;
+    Ref act(active());
+    Ref it(act ? PyObject_GetIter(act.get()) : nullptr);
+    if (!it) return nullptr;
+    while (PyObject* t = PyIter_Next(it.get())) {
+        Ref tr(t);
+        Ref id(PyObject_CallMethod(t, "GetObjID", nullptr));
+        if (!id) return nullptr;
+        const int eq = PyObject_RichCompareBool(id.get(), obj_id, Py_EQ);
+        if (eq < 0) return nullptr;
+        if (eq) return tr.release();
+    }
+    if (PyErr_Occurred()) return nullptr;
+    Py_RETURN_NONE;
+}
+
+int xyz_of(PyObject* p, double out[3]) {
+    for (int i = 0; i < 3; ++i) {
+        Ref c(PyObject_GetAttr(p, i == 0 ? n.x : i == 1 ? n.y : n.z));
+        if (!c) return -1;
+        out[i] = PyFloat_AsDouble(c.get());
+        if (out[i] == -1.0 && PyErr_Occurred()) return -1;
+    }
+    return 0;
+}
+
+// incoming_ids(observer, danger_threshold, firing_object_id, match_source):
+// the deleted projectiles.incoming_ids. Every set the table's torpedoes are
+// in gets ONE frames.offset_between from the observer's set.
+PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 4) {
+        PyErr_SetString(PyExc_TypeError,
+                        "incoming_ids(observer, danger_threshold, firing_object_id, "
+                        "match_source)");
+        return nullptr;
+    }
+    PyObject* observer = args[0];
+    PyObject* fid = args[2];
+    const int match = PyObject_IsTrue(args[3]);
+    if (match < 0) return nullptr;
+    Ref act(active());
+    if (!act) return nullptr;
+    if (!is_active_list(act.get())) scan_mark_dirty();  // rebuilt per query
+    if (match && fid == Py_None) return PyList_New(0);
+    if (scan_touch() < 0) return nullptr;
+    const Py_ssize_t len = PyObject_Length(act.get());
+    if (len < 0) return nullptr;
+    if (g_scan_dirty || static_cast<Py_ssize_t>(dauntless::torpedo_scan().size()) != len)
+        if (scan_rebuild() < 0) return nullptr;
+    if (g_groups.empty()) return PyList_New(0);
+    Ref obs_set(mcall("engine.systems.frames", "containing_set", {observer}));
+    if (!obs_set) return nullptr;
+    // The groups as they stand (a call below may change them).
+    Ref held(PyList_New(0));
+    if (!held) return nullptr;
+    std::vector<std::int64_t> gids;
+    for (const Group& g : g_groups) {
+        if (PyList_Append(held.get(), g.set) < 0) return nullptr;
+        gids.push_back(g.gid);
+    }
+    std::vector<dauntless::TorpedoScan::GroupOffset> offs;
+    for (std::size_t gi = 0; gi < gids.size(); ++gi) {
+        const std::int64_t gid = gids[gi];
+        PyObject* s = PyList_GET_ITEM(held.get(), static_cast<Py_ssize_t>(gi));
+        Ref off(mcall("engine.systems.frames", "offset_between", {obs_set.get(), s}));
+        if (!off) return nullptr;
+        if (off.get() == Py_None) continue;
+        dauntless::TorpedoScan::GroupOffset o{gid, {0.0, 0.0, 0.0}};
+        for (Py_ssize_t i = 0; i < 3; ++i) {
+            Ref c(PySequence_GetItem(off.get(), i));
+            if (!c) return nullptr;
+            o.off[i] = PyFloat_AsDouble(c.get());
+            if (o.off[i] == -1.0 && PyErr_Occurred()) return nullptr;
+        }
+        offs.push_back(o);
+    }
+    if (offs.empty()) return PyList_New(0);
+    Ref loc(PyObject_CallMethod(observer, "GetWorldLocation", nullptr));
+    if (!loc) return nullptr;
+    Ref vel(PyObject_CallMethod(observer, "GetVelocityTG", nullptr));
+    if (!vel) return nullptr;
+    double o[3], ov[3];
+    if (xyz_of(loc.get(), o) < 0 || xyz_of(vel.get(), ov) < 0) return nullptr;
+    Ref thr(PyNumber_Float(args[1]));
+    if (!thr) return nullptr;
+    std::int64_t firing = 0;
+    if (match && int_i64(fid, &firing) < 0) return nullptr;
+    const std::vector<std::int64_t> ids = dauntless::torpedo_scan().incoming(
+        o, ov, PyFloat_AS_DOUBLE(thr.get()), match != 0, firing, offs);
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(ids.size()));
+    if (out == nullptr) return nullptr;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        PyObject* v = PyLong_FromLongLong(ids[i]);
+        if (v == nullptr) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(i), v);
+    }
+    return out;
+}
+
+PyObject* py_table_mark_dirty(PyObject*, PyObject*) {
+    k3_mark_dirty();
+    Py_RETURN_NONE;
+}
+
+PyObject* py_table_clear(PyObject*, PyObject*) {
+    if (table_clear() < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_table_rebuild(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"active", "dedupe", nullptr};
+    PyObject* act;
+    int dedupe = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|p:torpedo_table_rebuild",
+                                     const_cast<char**>(kwlist), &act, &dedupe))
+        return nullptr;
+    if (list_main_only("torpedo_table_rebuild") < 0) return nullptr;
+    const Py_ssize_t r = table_rebuild(act, dedupe != 0);
+    return r < 0 ? nullptr : PyLong_FromSsize_t(r);
+}
+
+PyObject* py_table_current(PyObject*, PyObject*) {
+    if (list_main_only("torpedo_table_current") < 0) return nullptr;
+    if (table_current() < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// The render feed's preamble: (expected rows, repeats, redirty).
+PyObject* py_table_feed_prepare(PyObject*, PyObject*) {
+    if (list_main_only("torpedo_table_feed_prepare") < 0) return nullptr;
+    Ref act(active());
+    if (!act) return nullptr;
+    bool redirty = false;
+    if (!is_active_list(act.get())) {
+        k3_mark_dirty();  // nothing keeps the rows in step, so K3
+        redirty = true;   // rebuilds them again
+    }
+    Py_ssize_t repeats = 0;
+    if (g_k3_dirty) {
+        if (table_rebuild(act.get(), false) < 0) return nullptr;
+        if (g_k3_dirty) {
+            repeats = table_rebuild(act.get(), true);
+            if (repeats < 0) return nullptr;
+            redirty = true;
+        }
+    }
+    const Py_ssize_t len = PyObject_Length(act.get());
+    if (len < 0) return nullptr;
+    return Py_BuildValue("nnO", len - repeats, repeats, redirty ? Py_True : Py_False);
+}
+
+// The torpedoes of rows `handles` (KeyError for a handle with none).
+PyObject* py_rows_objects(PyObject*, PyObject* handles) {
+    Ref seq(PySequence_Fast(handles, "torpedo_rows_objects(handles)"));
+    if (!seq) return nullptr;
+    const Py_ssize_t k = PySequence_Fast_GET_SIZE(seq.get());
+    Ref out(PyList_New(k));
+    if (!out) return nullptr;
+    for (Py_ssize_t i = 0; i < k; ++i) {
+        PyObject* h = PySequence_Fast_GET_ITEM(seq.get(), i);
+        PyObject* t = PyDict_GetItemWithError(g_k3_rows, h);
+        if (t == nullptr) {
+            if (!PyErr_Occurred()) PyErr_SetObject(PyExc_KeyError, h);
+            return nullptr;
+        }
+        PyList_SET_ITEM(out.get(), i, Py_NewRef(t));
+    }
+    return out.release();
+}
+
+// native_combat.torpedo_visual_changed's push: the record into the
+// torpedo's row while it has one and the bindings are current.
+PyObject* py_row_push_visual(PyObject*, PyObject* t) {
+    const std::int64_t h = row_handle(t);
+    if (h == -2) return nullptr;
+    if (h < 0 || !row_is(h, t)) Py_RETURN_NONE;
+    const int ok = bindings_available();
+    if (ok < 0) return nullptr;
+    if (ok && push_visual(t, h) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_table_is_dirty(PyObject*, PyObject*) { return PyBool_FromLong(g_k3_dirty); }
+
+// A read of the registry's state (tests, audits): copies.
+PyObject* py_probe(PyObject*, PyObject*) {
+    Ref groups(PyDict_New());
+    if (!groups) return nullptr;
+    for (const Group& g : g_groups) {
+        Ref k(PyLong_FromLongLong(g.gid));
+        Ref v(k ? Py_BuildValue("(Ol)", g.set, g.n) : nullptr);
+        if (!v || PyDict_SetItem(groups.get(), k.get(), v.get()) < 0) return nullptr;
+    }
+    Ref rows(PyDict_Copy(g_k3_rows));
+    Ref sized(rows ? g_sized.list() : nullptr);
+    Ref refused(sized ? g_k3_refused.list() : nullptr);
+    if (!refused) return nullptr;
+    return Py_BuildValue("{s:L,s:O,s:O,s:O,s:O,s:O,s:O}", "scan_gen",
+                         static_cast<long long>(g_scan_gen), "scan_dirty",
+                         g_scan_dirty ? Py_True : Py_False, "groups", groups.get(), "k3_dirty",
+                         g_k3_dirty ? Py_True : Py_False, "k3_rows", rows.get(), "sized",
+                         sized.get(), "k3_refused", refused.get());
+}
+
+PyMethodDef kRegistryMethods[] = {
+    {"torpedo_scan_mark_dirty", &py_scan_mark_dirty, METH_NOARGS,
+     "The incoming-torpedo table waits for its rebuild (its groups go now)."},
+    {"torpedo_scan_rebuild", &py_scan_rebuild, METH_NOARGS,
+     "Rebuild the incoming-torpedo table from projectiles._active (a new generation)."},
+    {"torpedo_sized_in", &py_sized_in, METH_O,
+     "True while a torpedo with a radius > 0 is in the set (the proximity walk)."},
+    {"torpedo_forget", &py_forget, METH_O,
+     "The torpedo was deleted from its set by someone else: out of flight (no event)."},
+    {"torpedo_reset", &py_reset, METH_NOARGS,
+     "A mission swap: every torpedo out of flight, one pop at a time, its ids released."},
+    {"torpedo_get_by_id", &py_get_by_id, METH_O,
+     "The in-flight torpedo whose GetObjID() matches, or None (a None id: None)."},
+    {"torpedo_incoming_ids", FAST(py_incoming_ids), METH_FASTCALL,
+     "incoming_ids(observer, danger_threshold, firing_object_id, match_source): the ids of\n"
+     "every in-flight torpedo incoming on the observer (AIScriptAssist_GetIncomingTorpIDsInSet)."},
+    {"torpedo_table_mark_dirty", &py_table_mark_dirty, METH_NOARGS,
+     "The K3 table's order is no longer the list's: rows kept, reordered at the next read."},
+    {"torpedo_table_clear", &py_table_clear, METH_NOARGS,
+     "Empty the K3 table, every row's values parked first."},
+    {"torpedo_table_rebuild", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_table_rebuild)),
+     METH_VARARGS | METH_KEYWORDS,
+     "torpedo_table_rebuild(active, dedupe=False): the K3 table in `active`'s order; the\n"
+     "repeats left out."},
+    {"torpedo_table_current", &py_table_current, METH_NOARGS,
+     "Make the K3 table hold one row per torpedo of projectiles._active, in list order."},
+    {"torpedo_table_feed_prepare", &py_table_feed_prepare, METH_NOARGS,
+     "The torpedo render feed's table preamble: (expected rows, repeats, redirty)."},
+    {"torpedo_table_is_dirty", &py_table_is_dirty, METH_NOARGS, "The K3 table is dirty."},
+    {"torpedo_rows_objects", &py_rows_objects, METH_O,
+     "The torpedoes of K3 table rows `handles`, in that order."},
+    {"torpedo_row_push_visual", &py_row_push_visual, METH_O,
+     "The torpedo's cached visual record into its K3 row, if it has one."},
+    {"torpedo_registry_probe", &py_probe, METH_NOARGS,
+     "The registry's state, copied (tests, audits): scan_gen, scan_dirty, groups\n"
+     "{gid: (set, n)}, k3_dirty, k3_rows {handle: torpedo}, sized, k3_refused."},
+    {nullptr, nullptr, 0, nullptr},
+};
+#undef FAST
+
+int install(PyObject* module) {
+    if (install_list_type(module) < 0) return -1;
+    g_k3_rows = PyDict_New();
+    if (!g_k3_rows) return -1;
+    g_stale_referent = PyErr_NewExceptionWithDoc(
+        "_dauntless_host.TorpedoStaleReferent",
+        "A torpedo's referent (its target, source, mount or set) has a stale handle: the\n"
+        "new K3 row is refused and the torpedo stays row-less (native_combat._StaleReferent).",
+        PyExc_ValueError, nullptr);
+    if (g_stale_referent == nullptr) return -1;
+    if (PyModule_AddObject(module, "TorpedoStaleReferent", Py_NewRef(g_stale_referent)) < 0)
+        return -1;
+    for (PyMethodDef* d = kRegistryMethods; d->ml_name != nullptr; ++d) {
+        PyObject* f = PyCFunction_NewEx(d, nullptr, nullptr);
+        if (f == nullptr || PyModule_AddObject(module, d->ml_name, f) < 0) {
+            Py_XDECREF(f);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+}  // namespace reg
 
 PyObject* register_torpedo(PyObject* t, PyObject* kset) {
     if (!is_torpedo(t)) return not_torpedo(t, "register"), nullptr;
@@ -1250,15 +2347,21 @@ PyObject* get_velocity_tg(PyObject* self, PyObject*) {
     return new_point(rec.r->vel);
 }
 
+// `_get_source_ship()` (EXTENSION): the record's firing ship, or None.
+PyObject* get_source_ship(PyObject* self, PyObject*) {
+    Rec rec;
+    if (rec_of(self, &rec, "Torpedo._get_source_ship") < 0) return nullptr;
+    return read_member(self, rec, kSource);
+}
+
 // ObjectClass.SetRadius (the native record: GetRadius reads it), then the
-// proximity walk's `_sized` tracking (projectiles._radius_set).
+// proximity walk's sized-torpedo tracking (THE REGISTRY, reg::radius_set).
 PyObject* set_radius(PyObject* self, PyObject* r) {
     Ref done(objects::set_radius(self, r));
     if (!done) return nullptr;
     Ref f(PyNumber_Float(r));
     if (!f) return nullptr;
-    Ref out(mcall(kProj, "_radius_set", {self, f.get()}));
-    if (!out) return nullptr;
+    if (reg::radius_set(self, PyFloat_AS_DOUBLE(f.get())) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1272,7 +2375,7 @@ int install(PyObject* module) {
         intern(n.cset_keep, "_containing_set_keep") < 0 ||
         intern(n.containing_set, "_containing_set") < 0 ||
         intern(n.scan_live, "_scan_live") < 0 || intern(n.id, "_id") < 0 ||
-        intern(n.vis_native, "_vis_native") < 0 || intern(n.x, "x") < 0 ||
+        intern(n.vis_native, "_vis_native") < 0 || intern(n.xform, "_xform") < 0 || intern(n.x, "x") < 0 ||
         intern(n.y, "y") < 0 || intern(n.z, "z") < 0)
         return -1;
     for (PyMethodDef* d = kMethods; d->ml_name != nullptr; ++d) {
@@ -1282,7 +2385,7 @@ int install(PyObject* module) {
             return -1;
         }
     }
-    return 0;
+    return reg::install(module);
 }
 
 }  // namespace dauntless::host::torpedoes

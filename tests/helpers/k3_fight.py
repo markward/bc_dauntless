@@ -385,7 +385,7 @@ def spy_k3_hits(mp, row):
 
     def next_spy(trace=False):
         rec = real_next(trace=trace)
-        rows = nc._k3_rows
+        rows = nc._h.torpedo_registry_probe()["k3_rows"]
         pending[:] = [(rows[th], sh, bubble if is_bubble else point, normal)
                       for th, sh, point, _tier, normal, bubble, is_bubble
                       in rec[3]]
@@ -809,7 +809,7 @@ class Recorder:
         the scan is live (not dirty: a dirty scan's rows wait for their
         rebuild): Python's setter writes it in the reference arm, the K3
         kernel in the native one (Stage 3c §3.3)."""
-        if projectiles._scan_dirty:
+        if nc._h.torpedo_registry_probe()["scan_dirty"]:
             return None
         scan = torpedo_scan.get_scan()
         out = []
@@ -893,7 +893,7 @@ class K3Tally:
         # The ages before the walk: the row owns `_age` (Stage 3c), and the
         # walk's DONE has already advanced it when the record comes back.
         self.ages = {h: state_probe.read(t, "_age")
-                     for h, t in nc._k3_rows.items()}
+                     for h, t in nc._h.torpedo_registry_probe()["k3_rows"].items()}
         # Traced: the write log is built only for a caller that asks (the
         # production walk reads none of it).
         rec = self.orig(trace=True)
@@ -913,7 +913,7 @@ class K3Tally:
             (mounts, c["k3_native_attributions"], self.native_mounts)
         self.native_mounts = c["k3_native_attributions"]
         self.bump("steer_point:native_mount", mounts)
-        rows = nc._k3_rows
+        rows = nc._h.torpedo_registry_probe()["k3_rows"]
         for h, _age, seen, _tvel, vel, _mount in writes:
             t = rows[h]
             self.classify(t, h, seen, vel)

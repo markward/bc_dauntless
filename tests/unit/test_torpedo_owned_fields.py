@@ -122,9 +122,9 @@ def test_reshape_keeps_owned_values(src):
     handles = {id(t): t.__dict__["_k3_row"] for t in (b, c)}
     before = {id(t): (_hex(_sm.get(t, '_age')), _hex(_sm.get(t, '_velocity'))) for t in (b, c)}
     del projectiles._active[0]          # a reshape: the table goes dirty
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()
     nc._k3_table_current()
-    assert not nc._k3_dirty
+    assert not nc._h.torpedo_table_is_dirty()
     for t in (b, c):
         assert t.__dict__["_k3_row"] == handles[id(t)]    # the row kept
         assert (_hex(_sm.get(t, '_age')), _hex(_sm.get(t, '_velocity'))) == before[id(t)]
@@ -249,23 +249,11 @@ def test_retarget_clears_attribution(src):
     assert _h.combat_torp_dump(t.__dict__["_k3_row"])["mount_attributed"] == 1
 
 
-def _scan_spy(monkeypatch):
-    from engine.appc import torpedo_scan
-    calls = []
-    cls = type(torpedo_scan.get_scan())
-    orig = cls.set_velocity
-
-    def spy(scan, tid, vx, vy, vz):
-        calls.append(tid)
-        return orig(scan, tid, vx, vy, vz)
-    monkeypatch.setattr(cls, "set_velocity", spy)
-    return calls
-
-
 def test_scan_velocity_written_natively(src, monkeypatch):
     """K3 steers a torpedo flying across an observer onto it; the incoming
-    query sees the new heading the tick after, with no Python
-    `set_velocity` (K3 writes the scan row itself)."""
+    query sees the new heading the tick after, with no rebuild of the scan
+    (K3 writes the scan row itself: the row holds the record's velocity
+    before any query, and the scan's generation does not move)."""
     observer = App.ShipClass_Create("TorpOwnedObserver")
     App.g_kSetManager._sets[SET].AddObjectToSet(observer, "TorpOwnedObserver")
     observer.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -279,15 +267,14 @@ def test_scan_velocity_written_natively(src, monkeypatch):
     ask = lambda: App.AIScriptAssist_GetIncomingTorpIDsInSet(  # noqa: E731
         observer, None, 1.0e6, 0, 0)
     assert ask() == []                          # the scan is live from here
-    calls = _scan_spy(monkeypatch)
-    rebuilt = []
-    monkeypatch.setattr(projectiles, "_scan_rebuild",
-                        lambda scan, _r=projectiles._scan_rebuild:
-                        rebuilt.append(1) or _r(scan))
+    gen = nc._h.torpedo_registry_probe()["scan_gen"]
     _step()
-    assert _sm.get(t, '_velocity').y < 0.0                  # K3 turned it inward
+    v = _sm.get(t, '_velocity')
+    assert v.y < 0.0                                        # K3 turned it inward
+    scan = __import__("engine.appc.torpedo_scan", fromlist=["x"]).get_scan()
+    assert tuple(scan.velocity(t.GetObjID())) == (v.x, v.y, v.z)
     assert ask() == [t.GetObjID()]
-    assert calls == [] and rebuilt == []
+    assert nc._h.torpedo_registry_probe()["scan_gen"] == gen    # no rebuild
 
 
 def test_python_velocity_write_reaches_the_scan_at_once(src, monkeypatch):
@@ -298,12 +285,13 @@ def test_python_velocity_write_reaches_the_scan_at_once(src, monkeypatch):
     the_drain queued it): test_torpedoes_native.py."""
     t = _fire(src)
     projectiles.incoming_ids(src, 1.0, 0, False)     # the scan live
-    calls = _scan_spy(monkeypatch)
+    gen = nc._h.torpedo_registry_probe()["scan_gen"]
     obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 5.0))
-    assert calls == [t.GetObjID()]
     assert _hex(_sm.get(t, '_velocity')) == _hex(TGPoint3(0.0, 0.0, 5.0))
     scan = __import__("engine.appc.torpedo_scan", fromlist=["x"]).get_scan()
     assert tuple(scan.velocity(t.GetObjID())) == (0.0, 0.0, 5.0)
+    # The follow-up wrote the row (the registry's scan_follow), not a rebuild.
+    assert nc._h.torpedo_registry_probe()["scan_gen"] == gen
 
 
 def test_no_bubble_entry():

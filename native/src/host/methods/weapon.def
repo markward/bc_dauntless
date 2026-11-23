@@ -418,6 +418,9 @@ DOC(TorpedoAmmoType, AddAvailable,
     "Load (+) or expend (-) rounds, clamped to [0, max]; no-op for an\n"
     "unlimited type. K1 logs a launch's AddAvailable(-1) itself\n"
     "(k1_fire_control.cc, log_launch): change both.")
+METHOD(TorpedoAmmoType, _is_unlimited, ammo::is_unlimited, METH_NOARGS)
+EXTENSION(TorpedoAmmoType, _is_unlimited, "ours: the record's unlimited flag, for engine readers (weapon_config._unlimited)")
+DOC(TorpedoAmmoType, _is_unlimited, "True for a type with no max (the record's `_unlimited`).")
 METHOD(TorpedoAmmoType, GetLaunchSpeed, ammo::get_launch_speed, METH_NOARGS)
 DOC(TorpedoAmmoType, GetLaunchSpeed, "SDK TorpedoRun.py:130 -- used to predict torpedo intercept points.")
 METHOD(TorpedoAmmoType, GetPowerCost, ammo::get_power_cost, METH_NOARGS)

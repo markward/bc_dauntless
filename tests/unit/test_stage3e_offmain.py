@@ -445,11 +445,14 @@ def test_an_off_main_torpedo_write_is_refused_nothing_queued(
 
 
 @pytest.mark.parametrize("op", ["append", "remove"])
-def test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read(
+def test_an_off_main_table_append_or_remove_is_refused(
         torps, monkeypatch, op):
-    """torpedo_row_add / torpedo_row_drop off the main thread write nothing
-    there; the drain marks the table dirty, and the next read rebuilds it
-    from `_active` as it is then: the rows a main-thread call gives."""
+    """`_active`'s append / remove off the main thread is refused (the
+    registry is C: torpedoes_native.h THE REGISTRY; AB-2), checked FIRST:
+    RuntimeError, nothing written -- the list, the K3 table and the
+    incoming-torpedo scan as they were. The retired
+    test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read pinned
+    the deleted Python hooks' queue (torpedo_row_add / _drop) and its drain."""
     projectiles, src = torps
     a = _torpedo(projectiles, src)
     from engine.appc.math import TGPoint3
@@ -460,22 +463,20 @@ def test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read(
     if op == "remove":
         projectiles.register(b)
     nc._k3_table_current()
+    projectiles.incoming_ids(src, 1.0, 0, False)     # the scan live
+    before = (list(projectiles._active), list(_h.combat_torp_handles()),
+              _h.torpedo_registry_probe())
     rec = _recording(monkeypatch)
     if op == "append":
         out = _on_thread(lambda: projectiles._active.append(b))
     else:
         out = _on_thread(lambda: projectiles._active.remove(b))
-    assert "error" not in out, out
+    assert isinstance(out.get("error"), RuntimeError), out
+    assert "main thread" in str(out["error"])
     assert _thread_writes(rec) == []
-    assert [label for _o, label in nc.pending_pushes()] == [
-        "torpedo_row_add" if op == "append" else "torpedo_row_drop"]
-    nc.drain()
-    assert nc._k3_dirty
-    nc._k3_table_current()
-    assert not nc._k3_dirty
-    want = [t.__dict__["_k3_row"] for t in projectiles._active]
-    assert list(_h.combat_torp_handles()) == want
+    assert nc.pending_pushes() == []
+    after = (list(projectiles._active), list(_h.combat_torp_handles()),
+             _h.torpedo_registry_probe())
+    assert after == before
     assert (a in projectiles._active, b in projectiles._active) == (
-        True, op == "append")
-    if op == "remove":
-        assert "_k3_row" not in b.__dict__
+        True, op == "remove")

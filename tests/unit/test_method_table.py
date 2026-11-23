@@ -406,9 +406,11 @@ ENGINE = {
 #: where Stage 7b had 2, and TorpedoAmmoType's 10 (weapon 168); Task 12:
 #: ShieldSubsystem.ApplyDamage deleted with combat._apply_hit (subsystem 191;
 #: the hit's absorption ramp is damage.h's); Task 12 slice 3:
-#: DamageableObject.AddDamage / DamageSystem / DestroySystem (object 104).
-ADDED = {"property": 233, "object": 104, "subsystem": 191, "weapon": 168,
-         "ai": 80, "articulation": 12, "ship": 99, "projectile": 14}
+#: DamageableObject.AddDamage / DamageSystem / DestroySystem (object 104);
+#: Task 11 fix round 1: the EXTENSION readers Torpedo._get_source_ship
+#: (projectile 15) and TorpedoAmmoType._is_unlimited (weapon 169).
+ADDED = {"property": 233, "object": 104, "subsystem": 191, "weapon": 169,
+         "ai": 80, "articulation": 12, "ship": 99, "projectile": 15}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -428,6 +430,9 @@ EXTENSIONS = {
     # C runtime phase 2 Task 11c: the ammo type's loaded-round bookkeeping.
     ("TorpedoAmmoType", "GetAvailable"), ("TorpedoAmmoType", "SetAvailable"),
     ("TorpedoAmmoType", "AddAvailable"),
+    # C runtime phase 2 Task 11 fix round 1: the records' engine readers
+    # (the by-name torpedo_member / ammo_member reads engine code used).
+    ("Torpedo", "_get_source_ship"), ("TorpedoAmmoType", "_is_unlimited"),
     # C runtime phase 2 Task 14: the motion API's engine-facing reads.
     ("ShipClass", "GetSpeedSetpoint"),
     ("ShipClass", "GetTargetAngularVelocitySetpoint"),

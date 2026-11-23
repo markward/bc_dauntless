@@ -36,8 +36,8 @@ per class at registration (``_hidden_fields``): Torpedo (its
 gets no row, by design, and any other class hiding a mirrored field raises
 TypeError there (Stage 3e spec §3). A torpedo's fields live instead in its
 row of the torpedo TABLE, kept in ``projectiles._active`` order (the K3
-section below: ``torpedo_row_add``; the record itself is native,
-torpedoes_native.h).
+section below; the table's sync and the record are native,
+torpedoes_native.h THE REGISTRY).
 
 Rows live exactly as long as their Python object (C runtime phase 2 Task
 5): every App object derives ``_dauntless_host.NativeBase``
@@ -6058,120 +6058,26 @@ def art_after_step(ship, h, flipped: bool) -> None:
 
 # ── K3: the torpedo table ────────────────────────────────────────────────────
 # One native row per in-flight torpedo, in projectiles._active order
-# (torpedo_table.h). Torpedoes have no Object row (they hide `_radius` and
-# `_containing_set` behind properties, _hidden_fields), so they are their own
-# kind, synced at the _ActiveList hooks beside the TorpedoScan rows:
-# torpedo_row_add at append, torpedo_row_drop at remove/pop, and every other
-# list mutation marks the table dirty (torpedo_table_mark_dirty). A dirty
-# table KEEPS its rows; torpedo_table_rebuild reorders them into list order
-# (combat_torp_reorder) before K3 or the feed reads it (native App layer
-# Stage 3c §3.2, our design). Only reset and forget_rows empty it
-# (torpedo_table_clear), handing the owned values back first.
-#
-# The table follows the MIRROR: the render feed (torpedo_feed) and K3 both
-# read it. Its rows are made only while the mirror is live (torpedo_row_add
-# and torpedo_table_rebuild, the two that make them, wait for configure();
-# a torpedo launched before it gets its row at the first rebuild), so, as
-# an object's handle (Stage 7a D1), a torpedo has `_k3_row` only while
-# its row is pushed, and nothing that reads one tests the mirror.
-#
-# A torpedo's row handle is `_k3_row` in its __dict__. The row IS the
-# torpedo's record while it has one (C runtime phase 2 Task 11c;
-# native/src/host/torpedoes_native.h): every member K3 reads or writes, and
-# its containing set's handle, which the set doors' C write keeps current.
-# A row-less torpedo's record is parked on its native base; `_torp_put`
-# moves it into a new row (torpedo_unpark) and `_torp_hand_back` moves a
-# row's values out before the row is dropped or cleared (torpedo_park).
+# (torpedo_table.h). THE SYNC IS C (C runtime phase 2 Task 11 fix round 1;
+# native/src/host/torpedoes_native.h THE REGISTRY): `_active`'s mutators add
+# a row at append and drop one at remove/pop; every other list mutation
+# marks the table dirty (torpedo_table_mark_dirty). A dirty table KEEPS its
+# rows; torpedo_table_rebuild reorders them into list order before K3 or
+# the feed reads it (torpedo_table_current). Only reset and forget_rows
+# empty it (torpedo_table_clear), parking the rows' values first. Rows are
+# made only while the mirror is live (`_enabled is True`), so a torpedo has
+# `_k3_row` only while its row is pushed. The row IS the torpedo's record
+# while it has one (torpedoes_native.h); a row-less torpedo's record is
+# parked on its native base. A row whose referent has a stale handle is
+# refused (_StaleReferent, once: the torpedo stays row-less until the table
+# is cleared). What stays here is name bindings and the visual record's
+# Python (texture resolution).
 
-_k3_dirty = True
-# handle -> torpedo, for every row in the table.
-_k3_rows: dict = {}
-# Torpedoes whose last put met a referent's stale handle (_torp_put: a
-# test bug, spec 2026-11-18 §8 item 6), left row-less. A rebuild does not
-# put them again, so `_StaleReferent` is raised once, not at every rebuild
-# (Stage 7b Task 6, the Task 5 re-review's N-b; our design); clearing the
-# table (forget_rows, reset) forgets them, and the next rebuild tries again.
-_k3_refused = weakref.WeakSet()
-
-
-class _StaleReferent(ValueError):
-    """A torpedo's referent (its target, source, mount or set) has a stale
-    handle (Stage 3e; our design): a ValueError, as every stale handle
-    raises. The new row is refused and the torpedo stays row-less
-    (_torp_put)."""
-
-
-def _torp_hand_back(t, h) -> None:
-    """Row `h`'s values into torpedo `t`'s parked record, for a row about
-    to be dropped or cleared (torpedoes_native.cc park). A stale row:
-    nothing to read."""
-    _h.torpedo_park(t, h)
-
-
-def _torp_put(t) -> None:
-    """A new row for `t`: its parked record moves in (torpedo_unpark, every
-    reference re-derived from its keep), then its visual record."""
-    d = t.__dict__
-    xi, xg = d.get("_xform", (-1, -1))
-    h = _h.combat_torp_add(xi, xg, _scan_id(t))
-    try:
-        _h.torpedo_unpark(t, h)
-    except ValueError as e:
-        # A referent's stale handle (a test bug: spec 2026-11-18 §8 item 6):
-        # the new row is dropped before the error escapes, nothing moved,
-        # so the torpedo stays row-less with its parked record.
-        try:
-            _h.combat_torp_drop(h)
-        except ValueError:
-            pass
-        _k3_refused.add(t)
-        raise _StaleReferent(e) from e
-    d["_k3_row"] = h
-    _k3_rows[h] = t
-    _torp_push_visual(t, h)
-
-
-def _scan_id(t):
-    """The torpedo's incoming-torpedo scan key (projectiles._scan_put's
-    GetObjID), which K3 writes its new velocities under (Stage 3c §3.3; our
-    design: the kernel keeps the scan row's velocity current at DONE);
-    None for an id the row cannot hold (not an int64 int), which the
-    kernel then writes nothing for."""
-    tid = t.GetObjID()
-    if type(tid) is int and -(1 << 63) <= tid < (1 << 63):
-        return tid
-    return None
-
-
-def _torp_visual_tuple(t):
-    """The 21-tuple `combat_torp_set_visual` takes, from the torpedo's cached
-    static record plus its current `_id` (assigned by `register`, AFTER
-    Create*Model), or None when it has no record or `_id` is no int."""
-    rec = t.__dict__.get("_vis_native")
-    if rec is None:
-        return None
-    try:
-        tid = int(t._id)
-    except Exception:
-        return None
-    return rec[:16] + (tid,) + rec[16:]
-
-
-def _torp_push_visual(t, h) -> None:
-    """The torpedo's record into row `h`; no record (none cached, or an
-    `_id` that is no int) clears the row's (None)."""
-    v = _torp_visual_tuple(t)
-    try:
-        _h.combat_torp_set_visual(h, v)
-    except (TypeError, ValueError, OverflowError, RuntimeError):
-        # RuntimeError: pybind's cast_error (an int past int64).
-        # All-or-nothing: the row keeps NO record, not the one before it
-        # (the default from Torpedo.__init__): the feed skips the torpedo
-        # ("no_visual") rather than draw a stale record.
-        try:
-            _h.combat_torp_set_visual(h, None)
-        except ValueError:
-            pass        # a stale row: nothing to clear
+_StaleReferent = _h.TorpedoStaleReferent
+torpedo_table_mark_dirty = _h.torpedo_table_mark_dirty
+torpedo_table_clear = _h.torpedo_table_clear
+torpedo_table_rebuild = _h.torpedo_table_rebuild
+_k3_table_current = _h.torpedo_table_current
 
 
 # The visual record of a torpedo no Create*Model ran on: what
@@ -6249,8 +6155,8 @@ def torpedo_visual_changed(t) -> None:
     it if the torpedo already has a row. Cached whatever the mirror, so a
     mirror made live with the torpedo in flight still finds it (controller
     ruling, Task 2 review). A torpedo created BEFORE its row exists (the SDK
-    order: model, then `register`) is pushed by `_torp_put` at row-add and
-    at every rebuild. Before any model the record is DEFAULT_TORPEDO_VISUAL
+    order: model, then `register`) is pushed by the C row-add (torpedoes_native
+    .h THE REGISTRY) and at every rebuild. Before any model the record is DEFAULT_TORPEDO_VISUAL
     (set by Torpedo.__init__)."""
     d = t.__dict__
     d.pop("_vis_native", None)
@@ -6258,145 +6164,7 @@ def torpedo_visual_changed(t) -> None:
         d["_vis_native"] = _torp_visual_record(t)
     except Exception:
         pass            # unreadable: no record; the push below clears the row's
-    h = d.get("_k3_row")
-    if h is not None and _k3_rows.get(h) is t and available():
-        _torp_push_visual(t, h)
-
-
-def _torp_table_dirty_at_drain(_t) -> None:
-    """torpedo_row_add / torpedo_row_drop queued off the main thread: the
-    drain does not replay the append or remove (out of order with the main
-    thread's own, it would put the rows out of the list's order) but marks
-    the table dirty, so the next read rebuilds it from `_active` as it is
-    then (_k3_table_current also rebuilds on a row-count mismatch before
-    the drain). Stage 3e §2.6; our design."""
-    torpedo_table_mark_dirty()
-
-
-@_main_or_queue("torpedo_row_add", replay=_torp_table_dirty_at_drain)
-def torpedo_row_add(t) -> None:
-    """`_active.append(t)`: a row at the end, unless the table is dirty (the
-    rebuild will include it) or `t` already has one (appended twice: the
-    list now holds it twice, so the table is rebuilt). None before the
-    first configure(): the table's rows exist only while the mirror is
-    live."""
-    if _enabled is not True or _k3_dirty:
-        return
-    h = t.__dict__.get("_k3_row")
-    if h is not None and _k3_rows.get(h) is t:
-        torpedo_table_mark_dirty()
-        return
-    _torp_put(t)
-
-
-@_main_or_queue("torpedo_row_drop", replay=_torp_table_dirty_at_drain)
-def torpedo_row_drop(t) -> None:
-    """`_active.remove(t)` / `pop`: hand its owned values back, then drop
-    its row."""
-    d = getattr(t, "__dict__", None)
-    if d is None:
-        return
-    h = d.get("_k3_row")
-    if h is None:
-        return
-    if _k3_rows.get(h) is t:
-        _torp_hand_back(t, h)
-        del _k3_rows[h]
-        _h.combat_torp_drop(h)
-    d.pop("_k3_row", None)
-
-
-def torpedo_table_mark_dirty() -> None:
-    """`_active` changed in a way the rows cannot follow one at a time: the
-    table's order is no longer the list's. Its rows are KEPT, with every
-    value they own (Stage 3c §3.2, our design); torpedo_table_rebuild
-    reorders them before anything reads the table again."""
-    global _k3_dirty
-    _k3_dirty = True
-
-
-def torpedo_table_clear() -> None:
-    """Empty the table: a test's reset, or the mirror about to be
-    cleared (forget_rows). Every row's owned
-    values are handed back first, while the rows are still readable, so a
-    torpedo keeps them in its __dict__ (rows are made again by the next
-    rebuild). Stage 3c §3.2; our design."""
-    global _k3_dirty
-    _k3_dirty = True
-    _k3_refused.clear()
-    ok = available()
-    for h, t in list(_k3_rows.items()):
-        d = t.__dict__
-        if d.get("_k3_row") == h:
-            if ok:
-                _torp_hand_back(t, h)
-            d.pop("_k3_row", None)
-    _k3_rows.clear()
-    if ok:
-        _h.combat_torp_clear()
-
-
-def torpedo_table_rebuild(active, dedupe=False) -> int:
-    """Make the table hold `active`'s torpedoes (projectiles._active), in
-    list order: rows of torpedoes still in the list are KEPT (data
-    untouched), torpedoes with no row get one (_torp_put; not one in
-    `_k3_refused`), rows of
-    torpedoes no longer in it are handed back and dropped, then one
-    combat_torp_reorder puts the rows in list order. A no-op before the
-    first configure() (rows only while the mirror is live). A torpedo in
-    the list TWICE (update_all advances it twice a tick) leaves the table
-    dirty, rows untouched: one row cannot stand for it. `dedupe` (the
-    render feed's and K3's, _k3_table_current): give each torpedo one row,
-    at its first place, and leave the table NOT dirty (K3 steps it once and
-    refuses the repeated entry, `table`). Returns how many entries of
-    `active` were left out as repeats."""
-    global _k3_dirty
-    if _enabled is not True:
-        return 0
-    from engine.appc.projectiles import Torpedo
-    torps, seen = [], set()
-    repeats = 0
-    for t in active:
-        if isinstance(t, Torpedo):
-            if id(t) in seen:
-                if not dedupe:
-                    _k3_dirty = True
-                    return 0
-                repeats += 1
-                continue
-            seen.add(id(t))
-            torps.append(t)
-    # A row a combat_clear freed under its torpedo is gone with its values:
-    # the torpedo is row-less (it gets a new row below).
-    live = set(_h.combat_torp_handles())
-    keep = set()
-    for t in torps:
-        d = t.__dict__
-        h = d.get("_k3_row")
-        if h is None:
-            continue
-        if h in live and _k3_rows.get(h) is t:
-            keep.add(h)
-            continue
-        d.pop("_k3_row", None)
-        if _k3_rows.get(h) is t:
-            del _k3_rows[h]
-    for h, t in list(_k3_rows.items()):
-        if h in keep:
-            continue
-        del _k3_rows[h]
-        d = t.__dict__
-        if d.get("_k3_row") == h:
-            if h in live:
-                _torp_hand_back(t, h)
-            d.pop("_k3_row", None)
-    _k3_dirty = False
-    for t in torps:
-        if "_k3_row" not in t.__dict__ and t not in _k3_refused:
-            _torp_put(t)
-    _h.combat_torp_reorder([h for h in (t.__dict__.get("_k3_row")
-                                        for t in torps) if h is not None])
-    return repeats
+    _h.torpedo_row_push_visual(t)
 
 
 def _audit_torpedoes() -> None:
@@ -6410,7 +6178,7 @@ def _audit_torpedoes() -> None:
         if isinstance(t, proj.Torpedo) and id(t) not in seen:
             seen.add(id(t))
             torps.append(t)
-    if not _k3_dirty and list(_h.combat_torp_handles()) != [
+    if not _h.torpedo_table_is_dirty() and list(_h.combat_torp_handles()) != [
             t.__dict__.get("_k3_row") for t in torps]:
         _failures.append(("Torpedo", "order"))
     for t in torps:
@@ -8032,20 +7800,12 @@ def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
     hl = _feed_ready()
     if hl is None:
         return False
-    proj = _k3_proj or sys.modules.get("engine.appc.projectiles")
-    if proj is None:
-        from engine.appc import projectiles as proj
-    active = proj._active
-    redirty = False
-    if type(active) is not proj._ActiveList:
-        torpedo_table_mark_dirty()      # nothing keeps the rows in step,
-        redirty = True                  # so K3 rebuilds them again
-    repeats = 0
-    if _k3_dirty:
-        torpedo_table_rebuild(active)
-        if _k3_dirty:
-            repeats = torpedo_table_rebuild(active, dedupe=True)
-            redirty = True
+    if _k3_proj is None and "engine.appc.projectiles" not in sys.modules:
+        from engine.appc import projectiles  # noqa: F401  (the registry's list)
+    # The table made current for the frame (C): a plain `_active` list (no
+    # hooks keep the rows in step) is rebuilt and left dirty for K3; a
+    # repeat gets one row (its repeats skipped) and the table is left dirty.
+    expected, repeats, redirty = _h.torpedo_table_feed_prepare()
     fr = _frames()
     view, vh = _view_handle(fr, _torp_skips, "torpedo feed")
     eye = hl._last_camera_eye
@@ -8059,7 +7819,7 @@ def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
             "fade_start": hl.DYN_LIGHT_FADE_START_GU,
             "cull": hl.DYN_LIGHT_CULL_GU,
             "eye": None if eye is None else tuple(eye),
-            "expected_rows": len(active) - repeats,
+            "expected_rows": expected,
         })
     finally:
         if redirty:
@@ -8573,23 +8333,6 @@ def _k3_log_refusals(names) -> None:
                   % (_K3_REFUSAL_TEXT.get(name, name), name))
 
 
-def _k3_table_current() -> None:
-    """Make the torpedo table hold one row per torpedo of `_active`, in list
-    order, before a scan or a K3 session reads it: rebuilt when dirty, when
-    `_active` is a plain list (nothing keeps its rows in step) or when the
-    row count is not the list's (a repeat or a non-Torpedo entry: each
-    torpedo then gets one row, at its first place, and the kernel refuses
-    the entries left over, `table`)."""
-    proj = _k3_proj or sys.modules.get("engine.appc.projectiles")
-    if proj is None:
-        return
-    active = proj._active
-    if type(active) is not proj._ActiveList:
-        torpedo_table_mark_dirty()
-    if _k3_dirty or len(_k3_rows) != len(active):
-        torpedo_table_rebuild(active, dedupe=True)
-
-
 class _K3Context(_K2Context):
     """K3's per-step context: K2's, with a view offset for EVERY set of the
     step scan and for -1 (no set), not only the viewing set's, so a hit on
@@ -8686,9 +8429,8 @@ def _k3_walk(ship_instances, walk) -> list:
     if fresh:
         _k3_log_refusals(fresh)
     # Every handle to its object BEFORE any expire(): `_active.remove` drops
-    # the torpedo's row (and its _k3_rows entry).
-    rows = _k3_rows
-    expiring = [rows[h] for h in expired]
+    # the torpedo's row (and its registry entry).
+    expiring = _h.torpedo_rows_objects(expired)
     expire = _k3_proj.expire
     for t in expiring:
         expire(t)

@@ -629,7 +629,7 @@ def test_torpedo_scene_matches_the_golden(busy_torpedo_scene):
         c["eye" if eye is not None else "no_eye"] += 1
         if k in (150, 151, 220):
             projectiles._active.reverse()
-            assert nc._k3_dirty
+            assert nc._h.torpedo_table_is_dirty()
             c["dirty"] += 1
         if eye is not None and ts.band in projectiles._active:
             p = ts.band.GetTranslate()

@@ -50,7 +50,7 @@ def on():
     nc.configure({})
     assert nc._enabled
     nc.torpedo_table_rebuild(projectiles._active)
-    assert not nc._k3_dirty
+    assert not nc._h.torpedo_table_is_dirty()
 
 
 @pytest.fixture
@@ -144,14 +144,14 @@ def test_dirty_table_reorders_and_keeps_rows(on, mutate):
     torps = [_fire() for _ in range(3)]
     handles = {id(t): t.__dict__["_k3_row"] for t in torps}
     mutate(projectiles._active, torps)
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()
     # A dirty table KEEPS its rows, with the values they own; nothing reads
     # it before the reorder (_k3_table_current, the feed).
     assert _h.combat_torp_size() == 3
     # A write while dirty reaches the torpedo's row.
     _sm.put(torps[1], _age=2.5)
     nc.torpedo_table_rebuild(projectiles._active)
-    assert not nc._k3_dirty
+    assert not nc._h.torpedo_table_is_dirty()
     assert _order() == _active_rows()
     for t in projectiles._active:
         if id(t) in handles:
@@ -199,9 +199,9 @@ def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
 def test_append_twice_marks_dirty(on):
     t = _fire()
     projectiles._active.append(t)
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()
     nc.torpedo_table_rebuild(projectiles._active)
-    assert nc._k3_dirty                     # see the duplicate test below
+    assert nc._h.torpedo_table_is_dirty()                     # see the duplicate test below
     assert _h.combat_torp_size() == 1       # its row kept, unordered
 
 
@@ -213,21 +213,21 @@ def test_duplicate_in_active_leaves_the_table_dirty(on):
     a, t = _fire(), _fire()
     projectiles._active.insert(0, t)        # [t, a, t]
     nc.torpedo_table_rebuild(projectiles._active)
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()
     assert _h.combat_torp_size() == 2
     assert "_k3_row" in t.__dict__ and "_k3_row" in a.__dict__
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
     projectiles._active.remove(t)           # [a, t]: one copy left
     nc.torpedo_table_rebuild(projectiles._active)
-    assert not nc._k3_dirty
+    assert not nc._h.torpedo_table_is_dirty()
     assert _order() == [a.__dict__["_k3_row"], t.__dict__["_k3_row"]]
 
 
 def test_mark_dirty_and_rebuild_are_public(on):
     a, b = _fire(), _fire()
     nc.torpedo_table_mark_dirty()
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()
     nc.torpedo_table_rebuild(projectiles._active)
     assert _order() == _active_rows()
 
@@ -611,4 +611,4 @@ def test_a_plain_active_list_leaves_the_table_dirty_after_the_feed(
     _fire()
     monkeypatch.setattr(projectiles, "_active", list(projectiles._active))
     assert nc.torpedo_feed({}, {}, None) is True
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()

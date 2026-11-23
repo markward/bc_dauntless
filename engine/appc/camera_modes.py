@@ -896,11 +896,10 @@ class TorpCameraMode(CameraMode):
         _id), or None. _source_ship is the same firing-object field
         projectiles._matches_source filters on."""
         from engine.appc import projectiles
-        import _dauntless_host as _h
         best = None
         for t in projectiles._active:
             # The torpedo record's source (C runtime phase 2 Task 11c).
-            if _h.torpedo_member(t, "_source_ship") is not target:
+            if t._get_source_ship() is not target:
                 continue
             if best is None or t._id > best._id:
                 best = t

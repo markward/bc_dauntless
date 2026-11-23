@@ -352,6 +352,13 @@ PyObject* get_available(PyObject* self, PyObject*) {
     return read_field(r, Field::_available);
 }
 
+// `_is_unlimited()` (EXTENSION): the record's flag.
+PyObject* is_unlimited(PyObject* self, PyObject*) {
+    Rec r;
+    if (rec_of(self, &r, "_is_unlimited") < 0) return nullptr;
+    return PyBool_FromLong(get(r, Field::_unlimited) != 0);
+}
+
 PyObject* set_available(PyObject* self, PyObject* v) {
     std::int64_t x;
     if (to_i64(v, &x) < 0) return nullptr;

@@ -45,11 +45,39 @@
 //   cached `_vis_native` stay Python objects in the instance (the colours
 //   are the SDK's own TGColorA values); the C methods write them there.
 //
+//   THE REGISTRY (C runtime phase 2 Task 11 fix round 1). The in-flight
+//   list `projectiles._active` is a TorpedoActiveList (projectiles.
+//   _ActiveList), a list whose mutators keep two tables in step, each read
+//   by name at call time (a test may put a plain list in its place, which is
+//   then rebuilt at every read):
+//     - the incoming-torpedo scan (dauntless/torpedo_scan.h): a torpedo is
+//       in it iff its `_scan_live` slot equals the registry's generation; a
+//       rebuild bumps the generation; while dirty, writers skip it and only
+//       incoming_ids rebuilds. Its groups (the set behind each live row's
+//       group id, held strongly, with its row count) go the moment it goes
+//       dirty. The record's velocity / source writers and the set doors keep
+//       a live row current (scan_follow, scan_regroup).
+//     - the K3 torpedo table (dauntless/combat/torpedo_table.h): a row at
+//       append, dropped at remove / pop (its values parked first), every
+//       other mutation marks it dirty; a dirty table keeps its rows and is
+//       reordered before K3 or the feed reads it (torpedo_table_current /
+//       _feed_prepare). Rows exist only while native_combat's mirror is live
+//       (`_enabled is True`). A row whose referent's handle is stale is
+//       refused once (TorpedoStaleReferent, a ValueError; the torpedo stays
+//       row-less until torpedo_table_clear).
+//   Plus the sized torpedoes (a radius > 0: the proximity walk), forget,
+//   reset, get_by_id and incoming_ids. These are the deleted
+//   projectiles._ActiveList / _scan_* / _groups / _sized / forget / reset /
+//   get_by_id / incoming_ids and native_combat's _k3_rows / _k3_refused /
+//   _k3_dirty / _torp_put / torpedo_row_* / torpedo_table_*; Python keeps
+//   name bindings. torpedo_registry_probe reads the state (tests, audits).
+//
 // SDK-forced and engine Python called out, each by name at call time:
 // native_combat.torpedo_visual_changed (the visual record's texture
-// resolution), projectiles' registry bookkeeping (`_active.append` /
-// `remove` with their scan and K3-table hooks, `_scan_regroup`,
-// `_scan_follow`, `_radius_set`), the set doors (`AddObjectToSet`,
+// resolution), native_combat's `_enabled` and available(), the
+// incoming-torpedo table's store check (torpedo_scan.get_scan),
+// frames.containing_set / offset_between (incoming_ids),
+// proximity_cache.bump, the set doors (`AddObjectToSet`,
 // `RemoveObjectFromSet`), ids.implements, objects.release_ids, and every
 // event posted through `App.g_kEventManager.AddEvent`.
 //
@@ -69,7 +97,10 @@ namespace dauntless::host::torpedoes {
 
 // Interns names and adds the module surface (torpedo_install, torpedo_init,
 // torpedo_member, torpedo_set_members, torpedo_member_names, torpedo_park,
-// torpedo_unpark, torpedo_register, torpedo_expire). 0, or -1.
+// torpedo_unpark, torpedo_register, torpedo_expire, and THE REGISTRY's:
+// TorpedoActiveList, TorpedoStaleReferent, torpedo_scan_*, torpedo_table_*,
+// torpedo_forget / _reset / _get_by_id / _incoming_ids / _sized_in /
+// _rows_objects / _row_push_visual / _registry_probe). 0, or -1.
 int install(PyObject* module);
 
 // `o` is a projectiles.Torpedo (the class torpedo_install named) or a
@@ -79,7 +110,7 @@ bool is_torpedo(PyObject* o);
 // The set doors' write of a torpedo's containing set (objects_native.cc
 // object_set_containing_set, after the ObjectClass record's write): the
 // row's `cset`, then -- when the set changed and the torpedo is in the
-// incoming-torpedo scan -- projectiles._scan_regroup(t, old). 0, or -1.
+// incoming-torpedo scan -- its row's group (THE REGISTRY). 0, or -1.
 int containing_set_written(PyObject* t, PyObject* old_set, PyObject* new_set);
 
 // The launch's writes (weapons_native.cc SPAWN), each THE MAIN-THREAD RULE
@@ -123,5 +154,6 @@ PyObject* set_max_angular_accel(PyObject* self, PyObject* v);
 PyObject* set_net_type(PyObject* self, PyObject* v);
 PyObject* get_velocity_tg(PyObject* self, PyObject*);
 PyObject* set_radius(PyObject* self, PyObject* r);
+PyObject* get_source_ship(PyObject* self, PyObject*);
 
 }  // namespace dauntless::host::torpedoes

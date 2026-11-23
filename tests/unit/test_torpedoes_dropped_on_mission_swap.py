@@ -5,7 +5,7 @@ docs/superpowers/specs/2026-11-15-native-app-stage4c-fixes-design.md §3).
 Two holders, found by a referrer BFS from an AI node that survived
 test_native_motion_driver's combat_stress run (task 3 report):
 
-- `projectiles._groups`, the incoming-torpedo scan's set-per-group table,
+- `_h.torpedo_registry_probe()["groups"]`, the incoming-torpedo scan's set-per-group table,
   held each set strongly. While the scan is dirty, a torpedo leaving
   `_active` does not leave its group (the rebuild redoes them), but only the
   next incoming-torpedo QUERY rebuilt: until one ran, the table kept the old
@@ -100,8 +100,8 @@ def test_a_dirty_scan_holds_no_set():
     while the table is dirty (a store change, a reshaped list) leaves no
     set behind for a query that may never come."""
     pSet, refs = _region("Gone")
-    projectiles._scan_rebuild(projectiles._scan_table())    # table live
-    assert list(projectiles._groups) == [id(pSet)]
+    projectiles._scan_rebuild()    # table live
+    assert list(_h.torpedo_registry_probe()["groups"]) == [id(pSet)]
     projectiles._scan_reset()           # the store was replaced: dirty
     projectiles.expire(refs[3]())
     App.g_kSetManager._sets.clear()
@@ -109,7 +109,7 @@ def test_a_dirty_scan_holds_no_set():
     ship_lifecycle.reset()      # the ships' other holders, as a swap
     obj_ids.strong_clear()       # drops them (the scan's table is not one)
     _collect()
-    assert projectiles._groups == {}
+    assert _h.torpedo_registry_probe()["groups"] == {}
     assert _alive(refs) == []
 
 
@@ -118,12 +118,12 @@ def test_a_set_change_that_finds_the_table_replaced_adds_no_group():
     gives a new, dirty table (torpedo_scan.get_scan), and the set must not
     then be joined to the group table the dirty mark just emptied."""
     pSet, refs = _region("First")
-    projectiles._scan_rebuild(projectiles._scan_table())    # table live
+    projectiles._scan_rebuild()    # table live
     other = SetClass_Create()
     torpedo_scan._SCAN_STORE = None     # as a replaced transform store
     obj_members.set_containing_set(refs[3](), other)
-    assert projectiles._scan_dirty
-    assert projectiles._groups == {}
+    assert _h.torpedo_registry_probe()["scan_dirty"]
+    assert _h.torpedo_registry_probe()["groups"] == {}
 
 
 def _dev_swap():
@@ -152,15 +152,15 @@ def test_the_dev_mission_swap_forgets_torpedoes_in_flight():
     only a K3 step, which needs a torpedo in flight, would reconcile a
     table merely marked dirty)."""
     pSet, refs = _region("Old")
-    projectiles._scan_rebuild(projectiles._scan_table())
+    projectiles._scan_rebuild()
     nc.torpedo_table_rebuild(projectiles._active, dedupe=True)
-    assert len(nc._k3_rows) == 1 and not nc._k3_dirty
+    assert len(nc._h.torpedo_registry_probe()["k3_rows"]) == 1 and not nc._h.torpedo_table_is_dirty()
     del pSet
     _dev_swap()
     _set_current_game(None)
     assert list(projectiles._active) == []
-    assert projectiles._groups == {}
-    assert nc._k3_rows == {}
+    assert _h.torpedo_registry_probe()["groups"] == {}
+    assert nc._h.torpedo_registry_probe()["k3_rows"] == {}
     _collect()
     assert _alive(refs) == []
 

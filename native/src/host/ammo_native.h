@@ -67,6 +67,7 @@ PyObject* set_max_torpedoes(PyObject* self, PyObject* n);
 PyObject* get_torpedo_script(PyObject* self, PyObject*);
 PyObject* set_torpedo_script(PyObject* self, PyObject* script);
 PyObject* get_available(PyObject* self, PyObject*);
+PyObject* is_unlimited(PyObject* self, PyObject*);
 PyObject* set_available(PyObject* self, PyObject* n);
 PyObject* add_available(PyObject* self, PyObject* delta);
 PyObject* get_launch_speed(PyObject* self, PyObject*);

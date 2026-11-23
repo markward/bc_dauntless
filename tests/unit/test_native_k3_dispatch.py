@@ -175,7 +175,7 @@ class World:
         projectiles._active.clear()
         # The incoming-torpedo table live (as the AI's incoming_ids keeps it
         # in a fight), so velocity writes reach it.
-        projectiles._scan_rebuild(projectiles._scan_table())
+        projectiles._scan_rebuild()
         self._spy(mp)
 
     def _spy(self, mp):
@@ -263,7 +263,7 @@ class World:
     def _scan_row(self):
         """Each in-flight torpedo's incoming-torpedo scan velocity, while
         the table is live (a dirty table's rows wait for its rebuild)."""
-        if projectiles._scan_dirty:
+        if _h.torpedo_registry_probe()["scan_dirty"]:
             return None
         scan = torpedo_scan.get_scan()
         out = []
@@ -783,10 +783,10 @@ def test_step_scan_rebuilds_a_dirty_torpedo_table(monkeypatch):
         try:
             _volley(w, 0)
             nc.torpedo_table_mark_dirty()
-            assert nc._k3_dirty
+            assert nc._h.torpedo_table_is_dirty()
             st = nc.step_scan()
             assert st.ok
-            assert not nc._k3_dirty
+            assert not nc._h.torpedo_table_is_dirty()
             assert list(_h.combat_torp_handles()) == [
                 t.__dict__["_k3_row"] for t in projectiles._active]
         finally:
