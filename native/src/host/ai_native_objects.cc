@@ -2103,13 +2103,21 @@ PyObject* cond_set_status(PyObject* self, PyObject* status) {
     if (!evt) return nullptr;
     Ref et(PyObject_GetAttr(app.get(), n->et_condition_changed));
     if (!et) return nullptr;
-    Ref r1(PyObject_CallMethodOneArg(evt.get(), n->set_event_type, et.get()));
+    // The event's setters as native code calls them (method_table.h THE
+    // RULE; OVR-1 fix round 1 F4, as fire_ai_done's post since slice 3e):
+    // the C function where an App class declares one, else by attribute
+    // (TGIntEvent's setters are engine Python today, so the attribute).
+    auto set = [&](const char* name, PyObject* pyname, PyObject* v) -> Ref {
+        PyObject* a[1] = {v};
+        return Ref(method_table::call_native(evt.get(), name, pyname, a, 1));
+    };
+    Ref r1(set("SetEventType", n->set_event_type, et.get()));
     if (!r1) return nullptr;
-    Ref r2(PyObject_CallMethodOneArg(evt.get(), n->set_int, ns.get()));
+    Ref r2(set("SetInt", n->set_int, ns.get()));
     if (!r2) return nullptr;
-    Ref r3(PyObject_CallMethodOneArg(evt.get(), n->set_source, self));
+    Ref r3(set("SetSource", n->set_source, self));
     if (!r3) return nullptr;
-    Ref r4(PyObject_CallMethodOneArg(evt.get(), n->set_destination, self));
+    Ref r4(set("SetDestination", n->set_destination, self));
     if (!r4) return nullptr;
     Ref mgr(PyObject_GetAttr(app.get(), n->event_manager));
     if (!mgr) return nullptr;
