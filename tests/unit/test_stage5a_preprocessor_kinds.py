@@ -619,18 +619,54 @@ def test_the_phase_key_hook_keys_the_native_walk_like_the_patched_python(monkeyp
 
 
 def test_without_the_hook_a_patched_phase_key_is_not_seen(monkeypatch):
-    """Spec R1: the walk honours no patch of ``_phase_key``; only the hook."""
+    """Spec R1: the walk honours no patch of ``_phase_key``; only the hook.
+    Ruling OVR-2 (Mark's option A): nor the ship's patched GetObjID: the
+    walk keys the ship's ObjID as its ONE C read gives it
+    (object_ids.h obj_id); a Python caller of GetObjID still sees the
+    patch."""
     calls = []
 
     def patched(node):
         calls.append(node)
         return 0
+    node, wrapped = _named_phased("Friend-1", 0)
+    ship = wrapped.__dict__["pCodeAI"].GetShip()
+    real = ShipClass.GetObjID(ship)
+
+    def factor(obj_id):
+        return 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(obj_id))))
+    # a patched id whose phase differs from the real one's (the factor is
+    # bucketed: an id in the real one's bucket would prove nothing)
+    fake = next(i for i in range(10**12, 10**12 + 256)
+                if factor(i).hex() != factor(real).hex())
+    ship.GetObjID = lambda: fake
+    assert ship.GetObjID() == fake                       # a Python caller
     monkeypatch.setattr(ai_optimized, "_phase_key", patched)
-    node, _wrapped = _named_phased("Friend-1", 101)
     tick_ai(node, 0.0)
     assert calls == []
     monkeypatch.undo()
-    want = 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(101))))
+    assert ai_fields.attr(node, "_next_update_time").hex() == factor(real).hex()
+
+
+def test_the_phase_key_reads_the_ai_nodes_c_get_ship(monkeypatch):
+    """Ruling OVR-2: the walk's phase key reads the AI node's C GetShip; a
+    patch of the node's class (or an instance attribute) is not seen -- no
+    fallback ordinal is drawn -- while a Python caller sees it."""
+    counter = [41]
+    monkeypatch.setattr(ai_optimized, "_PHASE_FALLBACK", counter)
+    ship = ShipClass()
+    node = _node(AvoidObstacles(), ship=ship)
+    wrapped = node._preprocessing_instance
+    pcode = wrapped.__dict__["pCodeAI"]
+    assert pcode is node
+    monkeypatch.setattr(type(node), "GetShip", lambda self: None)
+    pcode.__dict__["GetShip"] = lambda: None
+    assert pcode.GetShip() is None                      # a Python caller
+    real = ShipClass.GetObjID(ship)
+    ai_fields.set(node, "_next_update_time", 0.0)
+    tick_ai(node, 0.0)
+    assert counter == [41]
+    want = 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(real))))
     assert ai_fields.attr(node, "_next_update_time").hex() == want.hex()
 
 

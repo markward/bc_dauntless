@@ -28,6 +28,8 @@
 #include "ai_mutators.h"       // the BuilderAI activation (Stage 9+10 B5)
 #include "ai_native_objects.h"  // the node members (C runtime phase 2 Task 17)
 #include "game_rng.h"          // RandomAI's pick (C runtime phase 2 Task 4)
+#include "method_table.h"      // THE RULE: phase_key's GetShip (Ruling OVR-2)
+#include "object_ids.h"        // phase_key's GetObjID, the ONE C read (Ruling OVR-2)
 #include "walk_support.h"  // while_handling
 
 #include "dauntless/combat/ai_walk.h"
@@ -2398,12 +2400,26 @@ PyObject* phase_key(const Names* n, PyObject* node) {
         Ref ai(obj_dict_get(node, n->pcodeai, nullptr, n));
         if (!ai) return nullptr;
         // get_ship = getattr(ai, "GetShip", None) if ai is not None else None
-        Ref get_ship(ai.get() != Py_None ? getattr_or(ai.get(), n->get_ship, Py_None)
-                                         : Py_NewRef(Py_None));
+        // Ruling OVR-2: an App object's GetShip is its C function (a patch,
+        // an override or an instance attribute is not seen); only an object
+        // no App class of whose declares it (a test double) is asked by
+        // attribute.
+        const dauntless::host::method_table::Entry* fixed =
+            ai.get() != Py_None ? dauntless::host::method_table::resolve_fixed(ai.get(), "GetShip")
+                                : nullptr;
+        Ref get_ship(fixed != nullptr       ? Py_NewRef(Py_True)
+                     : ai.get() != Py_None ? getattr_or(ai.get(), n->get_ship, Py_None)
+                                           : Py_NewRef(Py_None));
         if (!get_ship) return nullptr;
-        if (PyCallable_Check(get_ship.get())) {
+        if (fixed != nullptr || PyCallable_Check(get_ship.get())) {
             // try: ship = get_ship() / except Exception: ship = None
-            Ref ship(py_call(PyObject_CallNoArgs(get_ship.get())));
+            Ref ship;
+            if (fixed != nullptr) {
+                ++g_python_calls;  // THE PYTHON CALL COUNT, as the call was
+                ship = Ref(dauntless::host::method_table::call_fixed0(*fixed, ai.get()));
+            } else {
+                ship = Ref(py_call(PyObject_CallNoArgs(get_ship.get())));
+            }
             if (!ship) {
                 if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
                 PyErr_Clear();
@@ -2411,7 +2427,10 @@ PyObject* phase_key(const Names* n, PyObject* node) {
             }
             if (ship.get() != Py_None) {
                 // try: obj_id = ship.GetObjID() / except Exception: obj_id = None
-                Ref obj_id(py_call(PyObject_CallMethodNoArgs(ship.get(), n->get_obj_id)));
+                // (Ruling OVR-2: the ONE C read, object_ids.h obj_id; only a
+                // non-App object is asked by attribute)
+                ++g_python_calls;  // THE PYTHON CALL COUNT, as the call was
+                Ref obj_id(dauntless::host::object_ids::obj_id(ship.get()));
                 if (!obj_id) {
                     if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
                     PyErr_Clear();
