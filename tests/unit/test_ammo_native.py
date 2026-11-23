@@ -7,6 +7,7 @@ native base -- and no descriptor or attribute holds a count; the record
 moves whole between the two (park / unpark); an off-main record write is
 refused, nothing written; a patch of a method reaches Python callers only.
 """
+import builtins
 import threading
 import types
 
@@ -134,3 +135,69 @@ def test_an_off_main_script_write_is_refused_first():
     th.join()
     assert errors and "main thread" in errors[0]
     assert a.GetTorpedoScript() == "Tactical.Projectiles.PhotonTorpedo"
+
+
+@pytest.mark.parametrize("method", ["SetMaxTorpedoes", "SetAvailable",
+                                    "AddAvailable"])
+def test_an_off_main_bad_value_is_refused_before_its_conversion(method):
+    """THE MAIN-THREAD RULE first (fix round 2; T11-R3 extended): off the
+    main thread a count writer refuses before it converts its value
+    (RuntimeError, not the value's TypeError), nothing written; on the main
+    thread the bad value still raises its own TypeError."""
+    a = TorpedoAmmoType("Photon", max_torpedoes=4)
+    errors = []
+
+    def run():
+        try:
+            getattr(a, method)(None)        # int(None): a TypeError
+        except Exception as e:
+            errors.append(e)
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    assert method in str(errors[0]) and "main thread" in str(errors[0])
+    assert (a.GetMaxTorpedoes(), a.GetAvailable()) == (4, 4)
+    with pytest.raises(TypeError):
+        getattr(a, method)(None)
+    assert (a.GetMaxTorpedoes(), a.GetAvailable()) == (4, 4)
+
+
+def test_an_off_main_add_on_an_unlimited_type_is_refused():
+    """AddAvailable's thread check comes before its unlimited no-op too."""
+    a = TorpedoAmmoType("Photon")
+    assert a._is_unlimited() is True
+    errors = []
+
+    def run():
+        try:
+            a.AddAvailable(1)
+        except RuntimeError as e:
+            errors.append(str(e))
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    assert errors and "main thread" in errors[0]
+    a.AddAvailable(1)                    # on main: the no-op
+    assert a._is_unlimited() is True
+
+
+def test_set_torpedo_script_runs_no_import(monkeypatch):
+    """SetTorpedoScript reaches native_combat.push_ammo_launch through
+    sys.modules (fix round 2, T11-R3 extended): no builtins.__import__ of
+    the module per call. The push still runs, by name at call time."""
+    a = TorpedoAmmoType("Photon", max_torpedoes=4)
+    seen, pushed = [], []
+    real_import, real_push = builtins.__import__, nc.push_ammo_launch
+
+    def spy(name, *args, **kw):
+        seen.append(name)
+        return real_import(name, *args, **kw)
+    monkeypatch.setattr(nc, "push_ammo_launch",
+                        lambda x: pushed.append(x) or real_push(x))
+    monkeypatch.setattr(builtins, "__import__", spy)
+    a.SetTorpedoScript("Tactical.Projectiles.QuantumTorpedo")
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    assert "engine.appc.native_combat" not in seen
+    assert pushed == [a]
+    assert a.GetTorpedoScript() == "Tactical.Projectiles.QuantumTorpedo"

@@ -9,6 +9,8 @@ Python name bindings only; the EXTENSION readers engine code uses instead
 of the by-name test reads (`Torpedo._get_source_ship`,
 `TorpedoAmmoType._is_unlimited`).
 """
+import builtins
+import threading
 import types
 
 import pytest
@@ -214,3 +216,90 @@ def test_the_extension_readers_answer_the_records(scene):
     ammo.SetMaxTorpedoes(4)
     assert ammo._is_unlimited() is False
     assert weapon_config._unlimited(ammo) is False
+
+
+# ── The main-thread rule on the registry's entry points (fix round 2) ──────
+
+def _off_main(fn):
+    errors = []
+
+    def run():
+        try:
+            fn()
+        except RuntimeError as e:
+            errors.append(str(e))
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    return errors
+
+
+_ENTRY_POINTS = {
+    "torpedo_scan_mark_dirty": lambda t, src: projectiles._scan_mark_dirty(),
+    "torpedo_scan_rebuild": lambda t, src: projectiles._scan_rebuild(),
+    "torpedo_incoming_ids": lambda t, src: projectiles.incoming_ids(
+        src, 1.0, 0, False),
+    "torpedo_table_mark_dirty": lambda t, src: nc.torpedo_table_mark_dirty(),
+    "torpedo_table_clear": lambda t, src: nc.torpedo_table_clear(),
+    "torpedo_row_push_visual": lambda t, src: _h.torpedo_row_push_visual(t),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ENTRY_POINTS))
+def test_a_registry_entry_point_is_refused_off_main_first(scene, name,
+                                                         monkeypatch):
+    """AB-2 (T11-R1 b's rule, fix round 2): each of the registry's other
+    writers refuses off the main thread FIRST -- RuntimeError naming the
+    function itself (so the list's own refusal cannot stand in), nothing
+    written: the probe, the K3 handles, and no callout reached."""
+    pset, src = scene
+    t = _torp(pset, src)
+    projectiles._scan_rebuild()
+    nc._k3_table_current()
+    if name == "torpedo_incoming_ids":
+        projectiles._scan_mark_dirty()      # a query would rebuild it
+    calls = []
+    real = nc.available
+    monkeypatch.setattr(nc, "available", lambda: calls.append(1) or real())
+    before, handles = _probe(), list(_h.combat_torp_handles())
+    call = _ENTRY_POINTS[name]
+    errors = _off_main(lambda: call(t, src))
+    assert len(errors) == 1, errors
+    assert name in errors[0] and "main thread" in errors[0], errors
+    assert _probe() == before
+    assert list(_h.combat_torp_handles()) == handles
+    assert calls == []
+    call(t, src)                            # the main thread still can
+
+
+# ── No import per call on the scan path (fix round 2) ──────────────────────
+
+def test_the_scan_path_runs_no_import(scene, monkeypatch):
+    """Re-pins the retired test_scan_table_does_no_import_per_call (phase 6
+    A3) on the C path: the registry's callouts (torpedo_scan.get_scan,
+    native_combat's `_enabled`, projectiles._active) find their modules in
+    sys.modules -- no builtins.__import__ on a velocity write, an append, a
+    removal or an incoming-torpedo query."""
+    pset, src = scene
+    t = _torp(pset, src)
+    projectiles.incoming_ids(src, 1.0, 0, False)        # the scan live
+    gen = _probe()["scan_gen"]
+    from engine.appc import torpedo_scan
+    seen = []
+    real = builtins.__import__
+
+    def spy(name, *a, **k):
+        seen.append(name)
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", spy)
+    _h.torpedo_set_members(t, _velocity=TGPoint3(0.0, 0.0, 7.0))  # follow
+    followed = tuple(torpedo_scan.get_scan().velocity(t.GetObjID()))
+    projectiles._active.remove(t)                       # scan_drop, row_drop
+    projectiles._active.append(t)                       # scan_add, row_add
+    projectiles.incoming_ids(src, 1.0, 0, False)
+    monkeypatch.undo()
+    assert _probe()["scan_gen"] == gen                  # rows, no rebuild
+    assert followed == (0.0, 0.0, 7.0)                  # the row followed
+    mine = {"engine.appc.torpedo_scan", "engine.appc.native_combat",
+            "engine.appc.projectiles"}
+    assert [n for n in seen if n in mine] == []

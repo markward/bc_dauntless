@@ -30,12 +30,14 @@
 //   values); the C methods read and write them there.
 //
 // Engine Python called out, by name at call time: native_combat.
-// push_ammo_launch (the launch cache's resolve of the projectile module).
+// push_ammo_launch (the launch cache's resolve of the projectile module),
+// the module found in sys.modules (imported only when absent).
 //
 // THREADS -- THE MAIN-THREAD RULE (as objects_native.h): every write of the
 // record -- each C setter, ammo_init, the raw test writer -- is refused off
-// the main thread with RuntimeError "<Class>.<method>: ...", checked FIRST,
-// nothing written (the deleted descriptors queued an off-main write; no
+// the main thread with RuntimeError "<Class>.<method>: ...", checked FIRST
+// (before an argument's conversion, AddAvailable's read and its unlimited
+// no-op too; Task 11 fix round 2), nothing written (the deleted descriptors queued an off-main write; no
 // engine thread writes an ammo type). Reads answer on any thread.
 #pragma once
 

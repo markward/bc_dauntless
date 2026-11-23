@@ -86,7 +86,13 @@
 // park / unpark, the launch's writes -- is refused off the main thread
 // with RuntimeError "<Class>.<method>: ...", checked FIRST, nothing
 // written (the deleted descriptors queued an off-main write; no engine
-// thread writes a torpedo). Reads answer on any thread. The GIL is held.
+// thread writes a torpedo). So is every write of THE REGISTRY: the list's
+// mutators ("_ActiveList.<method>: ..."), and torpedo_scan_mark_dirty /
+// _rebuild, torpedo_incoming_ids (it rebuilds the scan), torpedo_table_
+// mark_dirty / _clear / _rebuild / _current / _feed_prepare and
+// torpedo_row_push_visual ("<function>: ..."; Task 11 fix round 2). Reads
+// answer on any thread. The GIL is held. The callouts find their module in
+// sys.modules (imported only when absent): no import machinery per call.
 #pragma once
 
 #include <Python.h>

@@ -323,6 +323,9 @@ PyObject* get_max_torpedoes(PyObject* self, PyObject*) {
 
 // Declaring a max makes the type finite (App.py:9573).
 PyObject* set_max_torpedoes(PyObject* self, PyObject* v) {
+    // THE MAIN-THREAD RULE before the value's conversion (fix round 2).
+    if (native_base::check(self) && objects::main_only(self, "SetMaxTorpedoes") < 0)
+        return nullptr;
     std::int64_t x;
     if (to_i64(v, &x) < 0) return nullptr;
     Rec r;
@@ -339,7 +342,13 @@ PyObject* set_torpedo_script(PyObject* self, PyObject* script) {
     // written and nothing pushed.
     if (objects::main_only(self, "SetTorpedoScript") < 0) return nullptr;
     if (dict_set(self, n.script, script) < 0) return nullptr;
-    PyObject* nc = PyImport_ImportModule("engine.appc.native_combat");
+    // native_combat from sys.modules, imported only when absent (sys_module
+    // .h's rule; fix round 2): no builtins.__import__ per call.
+    PyObject* name = PyUnicode_FromString("engine.appc.native_combat");
+    if (name == nullptr) return nullptr;
+    PyObject* nc = PyImport_GetModule(name);
+    if (nc == nullptr && !PyErr_Occurred()) nc = PyImport_Import(name);
+    Py_DECREF(name);
     if (nc == nullptr) return nullptr;
     PyObject* r = PyObject_CallMethod(nc, "push_ammo_launch", "O", self);
     Py_DECREF(nc);
@@ -363,6 +372,9 @@ PyObject* is_unlimited(PyObject* self, PyObject*) {
 }
 
 PyObject* set_available(PyObject* self, PyObject* v) {
+    // THE MAIN-THREAD RULE before the value's conversion (fix round 2).
+    if (native_base::check(self) && objects::main_only(self, "SetAvailable") < 0)
+        return nullptr;
     std::int64_t x;
     if (to_i64(v, &x) < 0) return nullptr;
     Rec r;
@@ -377,6 +389,10 @@ PyObject* set_available(PyObject* self, PyObject* v) {
 // unlimited type. K1 logs a launch's AddAvailable(-1) itself
 // (k1_fire_control.cc, log_launch): change both.
 PyObject* add_available(PyObject* self, PyObject* delta) {
+    // THE MAIN-THREAD RULE before the read, the unlimited no-op and the
+    // delta's conversion (fix round 2; T11-R3 extended).
+    if (native_base::check(self) && objects::main_only(self, "AddAvailable") < 0)
+        return nullptr;
     Rec r;
     if (rec_of(self, &r, "AddAvailable") < 0) return nullptr;
     if (get(r, Field::_unlimited) != 0) Py_RETURN_NONE;

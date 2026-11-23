@@ -113,9 +113,21 @@ PyObject* g_point_cls = nullptr;  // engine.appc.math.TGPoint3
 PyObject* g_live_set = nullptr;   // projectiles.LIVE_SET
 std::int64_t g_next_id = 1;       // the deleted projectiles._next_id
 
+// `<mod>.<name>`, NEW: the module from sys.modules, imported only when
+// absent (sys_module.h's rule; Task 11 fix round 2), so no
+// builtins.__import__ runs per call on the scan path (scan_touch,
+// mirror_live, active); the attribute is read at each call (a test's patch
+// is the one read, a replaced module the one found).
 PyObject* mod_attr(const char* mod, const char* name) {
-    Ref m(PyImport_ImportModule(mod));
-    return m ? PyObject_GetAttrString(m.get(), name) : nullptr;
+    Ref n(PyUnicode_FromString(mod));
+    if (!n) return nullptr;
+    Ref m(PyImport_GetModule(n.get()));
+    if (!m) {
+        if (PyErr_Occurred()) return nullptr;
+        m.reset(PyImport_Import(n.get()));
+        if (!m) return nullptr;
+    }
+    return PyObject_GetAttrString(m.get(), name);
 }
 
 // `<mod>.<fn>(*args)`, the function looked up at call time. NEW.
@@ -1118,6 +1130,20 @@ int list_main_only(const char* method) {
     return -1;
 }
 
+// The registry's other writers (torpedo_scan_* / torpedo_table_mark_dirty /
+// _clear / torpedo_row_push_visual / torpedo_incoming_ids; Task 11 fix
+// round 2, AB-2): the same rule, checked FIRST, the function named.
+int entry_main_only(const char* fn) {
+    const int main = so::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: the torpedo registry is written on the main thread only "
+                 "(native_combat._MAIN_IDENT); nothing was written",
+                 fn);
+    return -1;
+}
+
 // projectiles._active, read at call time (a test replaces it). NEW.
 PyObject* active() { return mod_attr(kProj, "_active"); }
 
@@ -1801,11 +1827,13 @@ int install_list_type(PyObject* module) {
 // ── Python surface ─────────────────────────────────────────────────────────
 
 PyObject* py_scan_mark_dirty(PyObject*, PyObject*) {
+    if (entry_main_only("torpedo_scan_mark_dirty") < 0) return nullptr;
     scan_mark_dirty();
     Py_RETURN_NONE;
 }
 
 PyObject* py_scan_rebuild(PyObject*, PyObject*) {
+    if (entry_main_only("torpedo_scan_rebuild") < 0) return nullptr;
     if (scan_rebuild() < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -1884,6 +1912,7 @@ PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                         "match_source)");
         return nullptr;
     }
+    if (entry_main_only("torpedo_incoming_ids") < 0) return nullptr;
     PyObject* observer = args[0];
     PyObject* fid = args[2];
     const int match = PyObject_IsTrue(args[3]);
@@ -1951,11 +1980,13 @@ PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* py_table_mark_dirty(PyObject*, PyObject*) {
+    if (entry_main_only("torpedo_table_mark_dirty") < 0) return nullptr;
     k3_mark_dirty();
     Py_RETURN_NONE;
 }
 
 PyObject* py_table_clear(PyObject*, PyObject*) {
+    if (entry_main_only("torpedo_table_clear") < 0) return nullptr;
     if (table_clear() < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2024,6 +2055,7 @@ PyObject* py_rows_objects(PyObject*, PyObject* handles) {
 // native_combat.torpedo_visual_changed's push: the record into the
 // torpedo's row while it has one and the bindings are current.
 PyObject* py_row_push_visual(PyObject*, PyObject* t) {
+    if (entry_main_only("torpedo_row_push_visual") < 0) return nullptr;
     const std::int64_t h = row_handle(t);
     if (h == -2) return nullptr;
     if (h < 0 || !row_is(h, t)) Py_RETURN_NONE;
