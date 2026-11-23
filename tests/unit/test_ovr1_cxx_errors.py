@@ -256,3 +256,12 @@ def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
     finally:
         dev_mode.reset_swallowed()
     assert len(lines) == 2 and "cxx fault" in lines[1]
+
+
+def test_a_cxx_exception_in_a_promotion_entry_is_a_memory_error(fault):
+    """T19b S7a, X2: rock promotion's raw entries (promotion_native.cc) run
+    inside one guard with one fault point, "promotion.entry"."""
+    fault("promotion.entry")
+    with pytest.raises(MemoryError):
+        _h.promotion_field_name(1)
+    assert _h.promotion_field_name(1) == "Field Rock 0001"

@@ -51,6 +51,9 @@
 // Exceptions are swallowed exactly where the Python had its `try` (tick's
 // three blocks, _far_enabled, _candidates' query, each _promote, _push,
 // demote_all's per-key demote); everything else propagates.
+// Every raw entry runs inside one guard (cxx_errors.h; T19b S7a): a C++
+// exception in a body is a Python error (bad_alloc: MemoryError), with one
+// TEST-ONLY fault point, "promotion.entry".
 //
 // Arithmetic is IEEE-exact with Python's left-to-right order (this file is
 // in DAUNTLESS_HOST_EXACT_FP_SOURCES): math.dist is combat::dist3, `min` /

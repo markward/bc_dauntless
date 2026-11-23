@@ -4,6 +4,7 @@
 #include "promotion_native.h"
 
 #include "countdown_walks.h"
+#include "cxx_errors.h"
 #include "death_walk.h"
 #include "dev_log.h"
 #include "method_table.h"
@@ -822,22 +823,51 @@ PyObject* py_reset(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 PyObject* py_field_name(PyObject*, PyObject* key) { return field_name(key); }
 PyObject* py_names(PyObject*, PyObject* key) { return names(key); }
 
+// THE GUARD (cxx_errors.h; T19b S7a, X2): every raw entry below runs inside
+// one trampoline, so a C++ exception in a body (a vector / set / map
+// allocation) is a Python error, never std::terminate. One fault point,
+// "promotion.entry" (tests/unit/test_ovr1_cxx_errors.py).
+template <PyObject* (*F)(PyObject*, PyObject*)>
+PyObject* guarded(PyObject* m, PyObject* a) noexcept {
+    try {
+        cxx_errors::fault_point("promotion.entry");
+        return F(m, a);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+
+template <PyObject* (*F)(PyObject*, PyObject* const*, Py_ssize_t)>
+PyObject* guarded(PyObject* m, PyObject* const* args, Py_ssize_t nargs) noexcept {
+    try {
+        cxx_errors::fault_point("promotion.entry");
+        return F(m, args, nargs);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+
+using FastFn = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t);
+PyCFunction fast(FastFn f) { return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f)); }
+
 PyMethodDef g_defs[] = {
-    {"promotion_tick", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_tick)),
+    {"promotion_tick", fast(&guarded<&py_tick>),
      METH_FASTCALL,
      "promotion_tick(player, view_set, now, r): one rock promotion step, rate-limited to "
      "promote_hz of game time `now` (native/src/host/promotion_native.h)."},
-    {"promotion_promoted", &py_promoted, METH_NOARGS,
+    {"promotion_promoted", &guarded<&py_promoted>, METH_NOARGS,
      "promotion_promoted() -> {key: rock}: the promoted rocks (a copy, insertion order)."},
-    {"promotion_demote_all", &py_demote_all, METH_O,
+    {"promotion_demote_all", &guarded<&py_demote_all>, METH_O,
      "promotion_demote_all(r): every promoted rock back to scenery (hull fractions "
      "recorded); pushes the exclusion to `r` unless None."},
-    {"promotion_reset", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_reset)),
+    {"promotion_reset", fast(&guarded<&py_reset>),
      METH_FASTCALL,
      "promotion_reset(r=None): demote_all, then forget the session record (mission swap)."},
-    {"promotion_field_name", &py_field_name, METH_O,
+    {"promotion_field_name", &guarded<&py_field_name>, METH_O,
      "promotion_field_name(key) -> 'Field Rock %04X' of int(key) & 0xFFFF."},
-    {"promotion_names", &py_names, METH_O,
+    {"promotion_names", &guarded<&py_names>, METH_O,
      "promotion_names(key) -> the 16-, 32- and 64-bit field names, in that order."},
     {nullptr, nullptr, 0, nullptr},
 };
