@@ -54,7 +54,8 @@
 //
 // NOT HERE (the binding's, 8a.3; spec §2.2): T1 the SDK surface and its
 // float() coercion; T2 identity (compatible by construction: the ids are
-// object ids); T10 AddEvent looked up per fire (inside `deliver`, with the
+// object ids); T10 the manager read per fire and posted through the C
+// AddEvent, event_bus.h post (inside `deliver`, with the
 // event-None check); T11 the snapshot's strong references (above); T12 the
 // clock (`time += delta`, the settable `_time`): the caller advances it.
 //

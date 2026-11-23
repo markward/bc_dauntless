@@ -243,7 +243,8 @@ def test_the_preprocess_status_maps_by_r9_and_counts():
 
 def test_a_set_status_post_and_handlers():
     """SetStatus: int(status), a handler's ConditionChanged while active,
-    then ET_AI_CONDITION_CHANGED through App.g_kEventManager.AddEvent."""
+    then ET_AI_CONDITION_CHANGED through App.g_kEventManager's C AddEvent
+    (seen through the TEST-ONLY post observer)."""
     posted = []
     c = TGCondition()
 

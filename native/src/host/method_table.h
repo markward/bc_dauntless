@@ -70,9 +70,12 @@
 //                    (:383, :729, :776, :1181, :1446)                  T20
 //   aitree.cc        the root-done op's `ship.ClearAI()` (getattr, then
 //                    the call; the AI walk vectors record it)          T20
-//   ships_native.cc  SetTarget's App.g_kEventManager.AddEvent and the
-//                    target menu fallback's GetName (the event post and
-//                    a UI walk, as objects_native.cc's posts)          T20
+//   ships_native.cc  the target menu fallback's GetName (a UI walk)  T20
+// (Ruling OVR-1 slice 2b removed every native post's attribute call:
+// AddEvent is TGEventManager's C function, event_bus.h post; only a manager
+// no App class declares it on -- a test's stand-in -- is asked by
+// attribute. Tests observe posts through the TEST-ONLY post observer,
+// tests/helpers/event_posts.py.)
 // (Ruling OVR-1 removed the tick queues' alert drain's attribute call: a
 // queued level is applied by ShipClass's C SetAlertLevel (call_native).)
 // (Ruling OVR-1 removed THE BLOCKER's planet rows' override arms

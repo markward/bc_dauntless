@@ -1,5 +1,6 @@
 // native/src/host/subsystem_deliveries.cc -- see subsystem_deliveries.h.
 #include "subsystem_deliveries.h"
+#include "event_bus.h"
 
 #include "combat_effect_queue.h"
 #include "death_native.h"
@@ -147,7 +148,7 @@ int post(const char* create, const char* et, PyObject* src, PyObject* objptr, Py
     if (!r) return -1;
     Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
     if (!em) return -1;
-    r.reset(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+    r.reset(event_bus::post(em.get(), evt.get()));
     return r ? 0 : -1;
 }
 
@@ -545,7 +546,7 @@ int b_weapon_hit(PyObject* ops) {
     }
     Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
     if (!em) return -1;
-    Ref r(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+    Ref r(event_bus::post(em.get(), evt.get()));
     return r ? 0 : -1;
 }
 

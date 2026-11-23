@@ -16,6 +16,7 @@
 // Released batches are freed last to first, as the Python lists were
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
+#include "event_bus.h"
 #include "method_table.h"
 #include "walk_support.h"  // while_handling
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
@@ -44,7 +45,6 @@ Store& store() {
 
 PyObject* g_set_alert_level = nullptr;
 PyObject* g_event_manager = nullptr;
-PyObject* g_add_event = nullptr;
 PyObject* g_app = nullptr;
 
 // Release owned references, last to first, with any raised error kept
@@ -177,7 +177,7 @@ int drain_conditions() {
         PyObject* mgr = PyObject_GetAttr(app, g_event_manager);
         PyObject* r = mgr == nullptr
                           ? nullptr
-                          : PyObject_CallMethodOneArg(mgr, g_add_event, evt);
+                          : event_bus::post(mgr, evt);
         Py_XDECREF(mgr);
         if (r == nullptr) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) {
@@ -425,7 +425,6 @@ int install(PyObject* module) {
         const char* text;
     } names[] = {{&g_set_alert_level, "SetAlertLevel"},
                  {&g_event_manager, "g_kEventManager"},
-                 {&g_add_event, "AddEvent"},
                  {&g_app, "App"}};
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;

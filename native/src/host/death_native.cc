@@ -1,5 +1,6 @@
 // native/src/host/death_native.cc -- see death_native.h.
 #include "death_native.h"
+#include "event_bus.h"
 #include "object_ids.h"
 #include "rocks_native.h"
 
@@ -817,7 +818,7 @@ int broadcast_exploding(PyObject* ship, PyObject* killer) {
         if (!r) return -1;
         Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
         if (!em) return -1;
-        Ref a(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+        Ref a(event_bus::post(em.get(), evt.get()));
         return a ? 0 : -1;
     };
     return body() == 0 ? 0 : swallow("broadcast ET_OBJECT_EXPLODING");
@@ -841,7 +842,7 @@ int broadcast_destroyed(PyObject* ship) {
         }
         Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
         if (!em) return -1;
-        Ref a(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+        Ref a(event_bus::post(em.get(), evt.get()));
         return a ? 0 : -1;
     };
     return body() == 0 ? 0 : swallow("broadcast ET_OBJECT_DESTROYED");

@@ -1637,7 +1637,7 @@ PyObject* set_target(PyObject* self, PyObject* target) {
     Ref r2(r1 ? call_attr(evt.get(), "SetSource", {self}) : nullptr);
     Ref r3(r2 ? call_attr(evt.get(), "SetDestination", {self}) : nullptr);
     Ref em(r3 ? PyObject_GetAttrString(app.get(), "g_kEventManager") : nullptr);
-    Ref r4(em ? call_attr(em.get(), "AddEvent", {evt.get()}) : nullptr);
+    Ref r4(em ? event_bus::post(em.get(), evt.get()) : nullptr);
     if (!r4) return nullptr;
     Py_RETURN_NONE;
 }

@@ -12,6 +12,7 @@
 #include "getters_internal.h"  // the helpers shared with the C getters
 #include "instance_dict.h"  // type_tag (the version-tag reader)
 #include "method_getters.h"  // slot_getter_function (the R3 destination read)
+#include "method_table.h"   // call_native (post)
 
 #include <frameobject.h>  // PyFrame_New (keep_locals_with_traceback)
 
@@ -2571,6 +2572,12 @@ PyObject* add_event(PyObject* self, PyObject* event) {
     PyObject* r = PyObject_Vectorcall(fn, a, 3, nullptr);
     Py_DECREF(fn);
     return r;
+}
+
+PyObject* post(PyObject* em, PyObject* evt) {
+    static PyObject* const name = PyUnicode_InternFromString("AddEvent");
+    if (name == nullptr) return nullptr;
+    return method_table::call_native(em, "AddEvent", name, &evt, 1);
 }
 
 PyObject* set_post_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {

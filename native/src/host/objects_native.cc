@@ -9,6 +9,7 @@
 // GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
 // they round as Python's.
 #include "objects_native.h"
+#include "event_bus.h"
 #include "torpedoes_native.h"
 #include "debris_chunks.h"
 #include "ships_native.h"
@@ -315,7 +316,7 @@ std::int64_t set_ref(PyObject* set) {
     return h >= 0 ? h : -2;
 }
 
-// ── Events (App.g_kEventManager.AddEvent, looked up at each post) ──────────
+// ── Events (App.g_kEventManager read at each post; the C AddEvent) ────────
 
 // evt = App.<create>(); evt.SetEventType(App.<et>): a NEW reference (*app
 // too), or nullptr.
@@ -338,13 +339,16 @@ PyObject* new_event(const char* create, const char* et, PyObject** app) {
     return evt;
 }
 
-// App.g_kEventManager.AddEvent(evt): 0, or -1.
+// App.g_kEventManager.AddEvent(evt), the C function (event_bus.h post;
+// Ruling OVR-1): 0, or -1.
 int add_event(PyObject* app, PyObject* evt) {
     PyObject* em = PyObject_GetAttrString(app, "g_kEventManager");
     if (em == nullptr) return -1;
-    const int rc = call_meth_void(em, "AddEvent", {evt});
+    PyObject* r = event_bus::post(em, evt);
     Py_DECREF(em);
-    return rc;
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
 }
 
 // The guarded posts' except branch: App.g_kEventManager.

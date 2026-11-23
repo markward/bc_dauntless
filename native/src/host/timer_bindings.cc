@@ -11,6 +11,7 @@
 // clock's `time += delta` is Python's float add (no multiply to contract,
 // listed all the same, our design).
 #include "timer_bindings.h"
+#include "event_bus.h"
 #include "object_ids.h"
 
 #include "native_context.h"
@@ -31,7 +32,6 @@ PyObject* n_trec = nullptr;           // TGTimer.__dict__'s record
 PyObject* n_event = nullptr;          // TGTimer._event
 PyObject* n_timer_table = nullptr;    // TGTimerManager.__dict__'s table
 PyObject* n_event_manager = nullptr;  // TGTimerManager._event_manager
-PyObject* n_add_event = nullptr;      // TGEventManager.AddEvent
 
 int intern_names() {
     struct {
@@ -42,7 +42,6 @@ int intern_names() {
         {&n_event, "_event"},
         {&n_timer_table, "_timer_table"},
         {&n_event_manager, "_event_manager"},
-        {&n_add_event, "AddEvent"},
     };
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;
@@ -736,7 +735,7 @@ PyObject* tick(PyObject* self, PyObject* delta) {
                 nativectx::Scope scope(nativectx::kDelivery);
                 PyObject* em = PyObject_GetAttr(self, n_event_manager);
                 if (em != nullptr) {
-                    res = PyObject_CallMethodOneArg(em, n_add_event, ev);
+                    res = event_bus::post(em, ev);
                     Py_DECREF(em);
                 }
             }

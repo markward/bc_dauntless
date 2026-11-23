@@ -73,7 +73,9 @@ PyObject* delete_timer(PyObject* self, PyObject* key);    // METH_O
 // tick(delta): time += delta (NUMBERS above), then the walk over a snapshot taken at its
 // start (timer_table.h step_timers; T3-T9, T11): each due timer whose
 // `_event` is not None is delivered as
-// `self._event_manager.AddEvent(event)`, both looked up per fire (T10),
+// `self._event_manager.AddEvent(event)`: the manager read per fire (T10),
+// the post the C AddEvent (event_bus.h post, Ruling OVR-1; a stand-in
+// manager's attribute),
 // under the "delivery" native context (native_context.h). An exception
 // from a delivery aborts the walk and propagates.
 PyObject* tick(PyObject* self, PyObject* delta);          // METH_O

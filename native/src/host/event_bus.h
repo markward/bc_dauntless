@@ -127,11 +127,20 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event);
 // events.py, holds them; our design). Globals
 // (_freed_types, _SWEEP_SMALL, _release_id ...) are read from events'
 // namespace at each use (spec R5).
-// With the TEST-ONLY post observer set (`event_set_post_observer`, Ruling OVR-5),
+// Native posts call this directly (Ruling OVR-1, slice 2b): a patch or an
+// instance attribute of AddEvent is seen by Python callers only. With the
+// TEST-ONLY post observer set (`event_set_post_observer`, Ruling OVR-5),
 // every post, native or Python, is handed to observer(manager, event, body)
 // before anything above runs, and the observer calls body(manager, event);
 // unset, one null check.
 PyObject* add_event(PyObject* self, PyObject* event);
+
+// `em.AddEvent(evt)` AS NATIVE CODE POSTS (Ruling OVR-1, slice 2b): on a
+// TGEventManager the C AddEvent above, directly (a patch of the class or an
+// instance attribute is not consulted); a manager no App class declares
+// AddEvent on (a test's stand-in) by attribute (method_table::call_native).
+// NEW, or nullptr.
+PyObject* post(PyObject* em, PyObject* evt);
 
 // event_set_post_observer(fn_or_None), METH_FASTCALL: TEST-ONLY (Ruling
 // OVR-5; tests/helpers/event_posts.py). The conftest per-test reset clears

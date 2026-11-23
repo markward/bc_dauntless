@@ -1,5 +1,6 @@
 // native/src/host/ai_native_objects.cc -- see ai_native_objects.h.
 #include "ai_native_objects.h"
+#include "event_bus.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -74,7 +75,7 @@ struct Names {
         *remove_handler, *condition_changed, *on_activated, *on_deactivated,
         *get_all_ais_in_tree, *has_focus_m, *set_active_m, *pcodeai, *code_ai_set,
         *optimized_version_of, *log_swallowed, *tgint_create, *set_event_type, *set_int,
-        *set_source, *set_destination, *add_event, *event_manager, *et_condition_changed,
+        *set_source, *set_destination, *event_manager, *et_condition_changed,
         *et_ai_done, *get_id, *import_, *dunder_name, *damage_event, *codeaiset_done,
         *p_event_handler, *set_py_wrapper, *tg_wrapper, *d_damage_received,
         *add_broadcast_method, *et_weapon_hit, *target_group, *target_entered_set,
@@ -173,7 +174,6 @@ const Names* names() {
                  {&n->set_int, "SetInt"},
                  {&n->set_source, "SetSource"},
                  {&n->set_destination, "SetDestination"},
-                 {&n->add_event, "AddEvent"},
                  {&n->event_manager, "g_kEventManager"},
                  {&n->et_condition_changed, "ET_AI_CONDITION_CHANGED"},
                  {&n->et_ai_done, "ET_AI_DONE"},
@@ -1463,7 +1463,7 @@ int fire_ai_done_body(PyObject* ship, PyObject* ai) {
         if (!r4) return -1;
         Ref mgr(PyObject_GetAttr(app.get(), n->event_manager));
         if (!mgr) return -1;
-        Ref r5(PyObject_CallMethodOneArg(mgr.get(), n->add_event, evt.get()));
+        Ref r5(event_bus::post(mgr.get(), evt.get()));
         return r5 ? 0 : -1;
     };
     if (body() == 0) return 0;
@@ -2048,7 +2048,7 @@ PyObject* cond_set_status(PyObject* self, PyObject* status) {
     if (!r4) return nullptr;
     Ref mgr(PyObject_GetAttr(app.get(), n->event_manager));
     if (!mgr) return nullptr;
-    Ref r5(PyObject_CallMethodOneArg(mgr.get(), n->add_event, evt.get()));
+    Ref r5(event_bus::post(mgr.get(), evt.get()));
     if (!r5) return nullptr;
     Py_RETURN_NONE;
 }

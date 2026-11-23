@@ -7,6 +7,7 @@
 // A record pointer is never held across a call into Python (any Python may
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
+#include "event_bus.h"
 #include "torpedoes_native.h"
 #include "ammo_native.h"
 
@@ -218,7 +219,7 @@ int post(const char* create, const char* et, PyObject* src, PyObject* dest,
     if (!r) return -1;
     Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
     if (!em) return -1;
-    r.reset(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+    r.reset(event_bus::post(em.get(), evt.get()));
     return r ? 0 : -1;
 }
 

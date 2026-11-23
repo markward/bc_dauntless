@@ -15,6 +15,10 @@ Covered here:
     fire_ai_done's C function (slice 2b), never a patched
     ``ai_driver.fire_ai_done``; its TEST-ONLY observer
     (``ai_set_fire_ai_done_observer``, Ruling OVR-5) sees every call.
+  * Native posts go to TGEventManager's C AddEvent (slice 2c), never an
+    instance attribute or a class patch of it; a Python caller still sees
+    either; the TEST-ONLY post observer (tests/helpers/event_posts.py) sees
+    both.
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
@@ -273,3 +277,33 @@ def test_the_fire_ai_done_observer_sees_python_callers_only_while_set(
     assert ai_done_events == [(ship, ai.GetID())] * 2
     with pytest.raises(TypeError):
         _h.ai_set_fire_ai_done_observer(1)
+
+
+def test_a_native_post_ignores_a_patched_add_event_a_python_caller_sees_it(
+        monkeypatch):
+    """A timer's delivery (timer_bindings.cc, a native post) reaches the
+    manager's C AddEvent although the instance attribute and the class
+    attribute are both replaced; ``em.AddEvent(evt)`` from Python still
+    calls the instance patch. The post observer sees the native post."""
+    from engine.appc.events import TGEvent_Create, TGEventManager
+    from engine.appc.timers import TGTimer_Create, TGTimerManager
+    em = TGEventManager()
+    tm = TGTimerManager(em)
+    t = TGTimer_Create()
+    t.SetTimerStart(0.0)
+    t.SetDelay(0.0)
+    evt = TGEvent_Create()
+    t.SetEvent(evt)
+    tm.AddTimer(t)
+    patched, observed = [], []
+    monkeypatch.setattr(TGEventManager, "AddEvent",
+                        lambda self, e: patched.append(("class", e)))
+    em.AddEvent = lambda e: patched.append(("instance", e))
+    event_posts.observe(monkeypatch,
+                        lambda e, _orig: (observed.append(e), _orig(e))[1],
+                        em)
+    tm.tick(1.0 / 60.0)
+    assert observed == [evt] and patched == []
+    other = TGEvent_Create()
+    em.AddEvent(other)                         # a Python caller
+    assert patched == [("instance", other)] and observed == [evt]

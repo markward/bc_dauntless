@@ -2,6 +2,7 @@
 // runtime phase 2 Task 11c slice 1). torpedoes_native.h has the shape.
 
 #include "torpedoes_native.h"
+#include "event_bus.h"
 #include "object_ids.h"
 
 #include <cmath>
@@ -723,7 +724,7 @@ int post_set_transition(PyObject* t, const char* type) {
     if (r) r.reset(PyObject_CallMethod(evt.get(), "SetSource", "O", t));
     if (r) r.reset(PyObject_CallMethod(evt.get(), "SetDestination", "O", t));
     Ref mgr(r ? PyObject_GetAttrString(app.get(), "g_kEventManager") : nullptr);
-    if (mgr) r.reset(PyObject_CallMethod(mgr.get(), "AddEvent", "O", evt.get()));
+    if (mgr) r.reset(event_bus::post(mgr.get(), evt.get()));
     return mgr && r ? 0 : -1;
 }
 

@@ -25,7 +25,7 @@ METHOD(TGCondition, SetStatus, cond_set_status, METH_O)
 DOC(TGCondition, SetStatus,
     "int(status); on a change: each live handler's ConditionChanged(self)\n"
     "while active, then ET_AI_CONDITION_CHANGED (the int, source and\n"
-    "destination the condition) through App.g_kEventManager.AddEvent.")
+    "destination the condition) through App.g_kEventManager's C AddEvent.")
 METHOD(TGCondition, AddHandler, cond_add_handler, METH_O)
 DOC(TGCondition, AddHandler,
     "Watch the condition: held weakly (a handler that cannot be weakly\n"

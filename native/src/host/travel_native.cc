@@ -8,6 +8,7 @@
 // float as CPython computed it (DAUNTLESS_HOST_EXACT_FP_SOURCES:
 // -ffp-contract=off; math.sin/cos alone: py_math.h).
 #include "travel_native.h"
+#include "event_bus.h"
 
 #include <pybind11/stl.h>
 
@@ -512,7 +513,8 @@ void store_flight(py::handle ship, py::handle flight) {
 }
 
 // ShipClass._post_in_system_warp: the TGBoolEvent, posted through
-// App.g_kEventManager.AddEvent looked up NOW (it dispatches at once:
+// App.g_kEventManager read NOW, posted through the C AddEvent (event_bus.h
+// post; Ruling OVR-1; it dispatches at once:
 // event_bus.h). The callout.
 void post_in_system_warp(py::handle ship, bool active) {
     py::module_ app = py::module_::import("App");
@@ -521,7 +523,10 @@ void post_in_system_warp(py::handle ship, bool active) {
     evt.attr("SetSource")(ship);
     evt.attr("SetDestination")(ship);
     evt.attr("SetBool")(active ? 1 : 0);
-    app.attr("g_kEventManager").attr("AddEvent")(evt);
+    py::object em = app.attr("g_kEventManager");
+    PyObject* r = event_bus::post(em.ptr(), evt.ptr());
+    if (r == nullptr) throw py::error_already_set();
+    Py_DECREF(r);
 }
 
 }  // namespace

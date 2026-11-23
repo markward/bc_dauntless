@@ -20,8 +20,9 @@
 //               escaping it drops the rest and propagates (Q2).
 //   conditions  ConditionEventCreator events, no dedupe. Drained by popping
 //               the head until empty (an event queued meanwhile goes out in
-//               the same drain), App.g_kEventManager.AddEvent(evt) looked
-//               up per event; an Exception goes to the Python
+//               the same drain), App.g_kEventManager read per event and
+//               posted through the C AddEvent (event_bus.h post; Ruling
+//               OVR-1); an Exception goes to the Python
 //               ai._log_condition_event_failure(e), anything else
 //               propagates and the rest stay queued (Q3).
 //

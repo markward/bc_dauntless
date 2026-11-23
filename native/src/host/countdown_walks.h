@@ -31,9 +31,10 @@
 //     rock_death_entries()     [{"rock", "time_left"}], fresh dicts
 //
 // Each callout is `getattr(holder, name)` looked up AT EVERY CALL (C1's
-// death_install, the timers' AddEvent T10 and fire_ai_done precedent), so a
-// module attribute replaced later (a test, the R6 harness's spies) is the
-// one called.
+// death_install precedent), so a module attribute replaced later (a test,
+// the R6 harness's spies) is the one called. (The timers' AddEvent (T10)
+// and fire_ai_done were once cited here too: Ruling OVR-1 made both direct
+// C calls, slice 2b.)
 //
 // THE LIFETIME STEP (the deleted body, statement for statement): `life =
 // getattr(obj, "_life_time", None)` (the C getters' owned-scalar replica:

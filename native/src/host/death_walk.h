@@ -10,9 +10,10 @@
 //
 //   death_install(fire_final, release_tree, log_swallowed)
 //       each a (holder, name) pair: the callout is `getattr(holder, name)`
-//       looked up AT EVERY CALL (our design, the timers' AddEvent T10 and
-//       fire_ai_done precedent), so a module attribute replaced later (a
-//       test, the R6 harness's spies) is the one called. ship_death installs
+//       looked up AT EVERY CALL (our design; the timers' AddEvent (T10)
+//       and fire_ai_done, once cited here, are direct C calls since Ruling
+//       OVR-1 slice 2b), so a module attribute replaced later (a test, the
+//       R6 harness's spies) is the one called. ship_death installs
 //       death_cascade._fire_final, ai_teardown.release_tree,
 //       dev_mode.log_swallowed. The blast, the ET_OBJECT_DESTROYED broadcast
 //       and an evicted hulk's removal are C calls (death_native.h
