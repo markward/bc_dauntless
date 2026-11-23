@@ -10,6 +10,7 @@ import pytest
 import App
 import tools.mission_harness as mh
 from engine.appc.math import TGPoint3, TGMatrix3
+from engine.core import ids
 from engine.appc.properties import (
     ObjectEmitterProperty,
     TGModelPropertyManager,
@@ -17,10 +18,12 @@ from engine.appc.properties import (
 )
 
 
+def _registered_ids():
+    return {k for k, _ in ids.registered_items()}
+
+
 @pytest.fixture(autouse=True)
 def reset_recorder(monkeypatch):
-    from engine.core.ids import _registry as _ID_REGISTRY
-
     # These tests install the recording hook; restore the SDK LaunchObject at
     # teardown so it never leaks into a test that runs the real spawn path.
     mh.setup_sdk()
@@ -29,14 +32,13 @@ def reset_recorder(monkeypatch):
 
     App._emission_recorder.disable()
     App._emission_recorder.clear()
-    snapshot = set(_ID_REGISTRY.keys())
+    snapshot = _registered_ids()
 
     yield
 
-    # Clean up any synthetic-ship IDs inserted during the test.
-    for k in list(_ID_REGISTRY):
-        if k not in snapshot:
-            del _ID_REGISTRY[k]
+    # Clean up any synthetic-ship IDs registered during the test.
+    for k in _registered_ids() - snapshot:
+        ids.unregister(k)
 
     App._emission_recorder.disable()
     App._emission_recorder.clear()
@@ -53,8 +55,9 @@ def _make_emitter(name, local_pos, fwd, up, right, kind):
 def _make_synthetic_ship(emitters, world_loc, world_rot, obj_id, monkeypatch):
     """Return a stand-in for a ShipClass: implements the calls
     Actions.ShipScriptActions.LaunchObject needs, no more. Registers itself
-    in engine.core.ids._registry so App.TGObject_GetTGObjectPtr resolves it,
-    and monkeypatches App.ShipClass_Cast to accept the synthetic ship."""
+    through engine.core.ids.register (the C strong table, keyed by its
+    GetObjID) so App.TGObject_GetTGObjectPtr resolves it, and monkeypatches
+    App.ShipClass_Cast to accept the synthetic ship."""
 
     class _Set:
         def GetPropertiesByType(self, type_cls):
@@ -72,9 +75,9 @@ def _make_synthetic_ship(emitters, world_loc, world_rot, obj_id, monkeypatch):
         def GetObjID(self): return obj_id
 
     ship = _Ship()
-    # App.TGObject_GetTGObjectPtr looks up engine.core.ids._registry
-    from engine.core.ids import _registry as _ID_REGISTRY
-    _ID_REGISTRY[obj_id] = ship
+    # App.TGObject_GetTGObjectPtr looks up the C strong table.
+    ids.register(ship)
+    assert App.TGObject_GetTGObjectPtr(obj_id) is ship
     # App.ShipClass_Cast checks isinstance(obj, ShipClass); for a synthetic
     # ship we shortcut it to a pass-through for the duration of the test.
     monkeypatch.setattr(App, "ShipClass_Cast", lambda obj: obj)
