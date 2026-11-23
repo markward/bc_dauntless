@@ -53,6 +53,7 @@ from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -279,7 +280,7 @@ class World:
                 hook(evt)
             return result
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:

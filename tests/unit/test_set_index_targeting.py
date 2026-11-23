@@ -16,6 +16,7 @@ from engine.appc import set_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass, ShipClass_Create
 from tests.helpers import ai_fields
+from tests.helpers import event_posts
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -186,18 +187,14 @@ def test_the_count_is_visible_to_a_target_changed_handler():
     S.AddObjectToSet(prey, "Prey")
     S.AddObjectToSet(hunter, "Hunter")
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_TARGET_WAS_CHANGED:
             seen.append(_count(S, prey))
-        return orig(evt)
+        return _orig(evt)
 
-    App.g_kEventManager.AddEvent = spy
-    try:
+    with event_posts.observing(spy):
         hunter.SetTarget(prey)
-    finally:
-        del App.g_kEventManager.AddEvent
     assert seen == [1]
 
 

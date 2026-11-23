@@ -31,6 +31,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (CloakingSubsystem, PowerSubsystem,
                                     PoweredSubsystem, RepairSubsystem,
                                     ShipSubsystem)
+from tests.helpers import event_posts
 
 #: The kinds whose bodies Task 10 moved to C.
 NATIVE_KINDS = (eq.TRACTOR_STARTED, eq.TRACTOR_STOPPED, eq.SHIELD_CROSS,
@@ -42,8 +43,7 @@ NATIVE_KINDS = (eq.TRACTOR_STARTED, eq.TRACTOR_STOPPED, eq.SHIELD_CROSS,
 
 def _events(monkeypatch):
     fired = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda evt: fired.append(evt))
+    event_posts.intercept(monkeypatch, lambda evt: fired.append(evt))
     return fired
 
 
@@ -314,9 +314,8 @@ def test_a_cloak_event_marks_the_contact_list_dirty_first(monkeypatch):
     order = []
     monkeypatch.setattr(contact_refresh, "mark_dirty",
                         lambda why: order.append(("dirty", why)))
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda evt: order.append(("post",
-                                                  evt.GetEventType())))
+    event_posts.intercept(
+        monkeypatch, lambda evt: order.append(("post", evt.GetEventType())))
     ship = ShipClass()
     cloak = CloakingSubsystem("Cloak")
     ship.SetCloakingSubsystem(cloak)

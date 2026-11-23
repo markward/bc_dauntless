@@ -39,6 +39,7 @@ from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry 
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 TBS = ws.TractorBeamSystem
 AHEAD = 30.0            # GU: inside TRACTOR_MAX_RANGE_GU (120)
@@ -74,7 +75,7 @@ def world(monkeypatch):
                                      effect_queue.deferring()))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     nc._h.combat_k1_reset_counts()
     yield w
     w.close()

@@ -25,6 +25,7 @@ from engine.systems import celestial, frames, resolve, system_loader
 from tests.helpers.warp_planner_native import clearance_gu
 from tests.helpers import headless_mission as hm
 from tests.helpers.headless_mission import no_logged_failures  # noqa: F401 (fixture)
+from tests.helpers import event_posts
 
 PREVIEW = "engine.dev_missions.system_preview"
 ONA1, ONA2, ONA3 = ("Systems.Ona.Ona1", "Systems.Ona.Ona2",
@@ -50,16 +51,15 @@ def world(no_logged_failures, monkeypatch):  # noqa: F811 (fixture)
     # Every set the player enters from here on, from its ET_ENTERED_SET (a
     # hard-cut tunnel can run whole inside the press, between two ticks).
     w.entered = []
-    orig = App.g_kEventManager.AddEvent
 
-    def _add(evt):
+    def _add(evt, _orig):
         if evt.GetEventType() == App.ET_ENTERED_SET:
             dest = evt.GetDestination()
             s = dest.GetContainingSet() if dest is not None else None
             if dest is App.Game_GetCurrentPlayer() and s is not None:
                 w.entered.append(s.GetName())
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", _add)
+        _orig(evt)
+    event_posts.observe(monkeypatch, _add)
     w.sets_seen = set()
     w.samples = []
     yield w

@@ -22,6 +22,7 @@ from engine.appc import combat
 from engine.appc.events import WeaponHitEvent, ET_WEAPON_HIT
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
+from tests.helpers import event_posts
 
 
 # ── Constants ───────────────────────────────────────────────────────────────
@@ -62,14 +63,13 @@ def test_distinct_weapon_types_do_not_compare_equal():
 def hit_events(monkeypatch):
     """Capture every WeaponHitEvent apply_hit broadcasts."""
     seen = []
-    real_add = App.g_kEventManager.AddEvent
 
-    def spy(evt, *a, **k):
+    def spy(evt, _orig):
         if evt.GetEventType() == ET_WEAPON_HIT:
             seen.append(evt)
-        return real_add(evt, *a, **k)
+        return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 

@@ -19,6 +19,7 @@ from engine.appc.objects import ObjectClass
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ImpulseEngineSubsystem, WarpEngineSubsystem
+from tests.helpers import event_posts
 
 _DT = 1.0 / 60.0
 
@@ -27,7 +28,7 @@ _DT = 1.0 / 60.0
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 

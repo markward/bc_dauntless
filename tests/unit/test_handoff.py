@@ -17,6 +17,7 @@ import _dauntless_host as _h
 from engine.appc.math import TGPoint3
 from engine.systems import frames, handoff, resolve
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 _MARGIN = handoff.HANDOFF_MARGIN_GU
 
@@ -42,7 +43,7 @@ def _make_ship(xyz, pSet, name="player"):
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 

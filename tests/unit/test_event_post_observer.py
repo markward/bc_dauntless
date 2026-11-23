@@ -92,3 +92,30 @@ def test_a_spy_sees_only_its_own_manager():
         evt = _event()
         App.g_kEventManager.AddEvent(evt)
     assert seen == [evt]
+
+
+def test_intercept_runs_in_place_of_the_post_for_its_monkeypatch(monkeypatch):
+    """``intercept(mp, fn)``: the instance patch ``AddEvent = fn`` on the
+    observer, for every post (native or Python): fn(evt) runs, the event is
+    not dispatched, and fn's result is the post's."""
+    import sys
+    import types
+    delivered = []
+    mod = types.ModuleType("_ovr5_intercept_handler")
+    mod.on = lambda obj, evt: delivered.append(evt)
+    monkeypatch.setitem(sys.modules, "_ovr5_intercept_handler", mod)
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_AI_DONE, None, "_ovr5_intercept_handler.on")
+    try:
+        captured = []
+        with pytest.MonkeyPatch.context() as mp:
+            event_posts.intercept(mp, lambda evt: (captured.append(evt), 7)[1])
+            evt = _event()
+            assert App.g_kEventManager.AddEvent(evt) == 7
+            assert captured == [evt] and delivered == []
+        assert event_posts._SPIES == ()
+        App.g_kEventManager.AddEvent(_event())
+        assert len(captured) == 1 and len(delivered) == 1
+    finally:
+        App.g_kEventManager.RemoveBroadcastHandler(
+            App.ET_AI_DONE, None, "_ovr5_intercept_handler.on")

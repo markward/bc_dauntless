@@ -56,6 +56,7 @@ def test_setup_properties_seeds_repair_complexity():
 
 from engine.appc.subsystems import RepairSubsystem
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import event_posts
 
 
 def _bay(points=50.0, teams=3):
@@ -95,8 +96,7 @@ def test_add_accepts_damaged_rejects_dup_destroyed_undamaged():
 def test_add_fires_add_to_repair_list_event(monkeypatch):
     import App
     fired = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda evt: fired.append(evt))
+    event_posts.intercept(monkeypatch, lambda evt: fired.append(evt))
     bay = _bay()
     damaged = _sub(condition=400.0)
     bay.AddToRepairList(damaged)
@@ -288,8 +288,7 @@ def test_team_cap_and_divisor_with_queue_longer_than_teams():
 def test_completion_removes_and_fires(monkeypatch):
     import App
     fired = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda e: fired.append(e))
+    event_posts.intercept(monkeypatch, lambda e: fired.append(e))
     bay = _bay(points=50.0, teams=3)
     nearly = _sub(condition=999.9, complexity=1.0)
     bay.AddToRepairList(nearly)
@@ -302,8 +301,7 @@ def test_completion_removes_and_fires(monkeypatch):
 def test_destroyed_while_queued_skipped_notified_once(monkeypatch):
     import App
     fired = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda e: fired.append(e))
+    event_posts.intercept(monkeypatch, lambda e: fired.append(e))
     bay = _bay(points=50.0, teams=2)
     doomed = _sub(name="doomed", condition=500.0)
     other  = _sub(name="other",  condition=500.0, complexity=1.0)

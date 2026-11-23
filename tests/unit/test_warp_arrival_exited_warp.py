@@ -18,6 +18,7 @@ import App
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
 from tests.helpers.warp_sdk_modules import warp_missionlib
+from tests.helpers import event_posts
 
 
 def setup_function(_):
@@ -60,9 +61,8 @@ def exits(monkeypatch):
     """Every ET_EXITED_WARP posted: (source, destination, the source's set
     name and location at that moment)."""
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def _add(evt):
+    def _add(evt, _orig):
         if evt.GetEventType() == App.ET_EXITED_WARP:
             src = evt.GetSource()
             s = src.GetContainingSet() if src is not None else None
@@ -70,8 +70,8 @@ def exits(monkeypatch):
             seen.append((src, evt.GetDestination(),
                          s.GetName() if s is not None else None,
                          (p.x, p.y, p.z) if p is not None else None))
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", _add)
+        _orig(evt)
+    event_posts.observe(monkeypatch, _add)
     monkeypatch.setattr(warp_missionlib(), "g_idMasterSequenceObj", None)
     return seen
 

@@ -31,6 +31,7 @@ from engine.systems import frames
 from tests.helpers.mapped_regions import load_region
 from tests.helpers import oracle_k3
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -442,8 +443,7 @@ def test_respond_pair_is_translation_invariant_under_b_offset(monkeypatch, case)
 
 def _capture_events(monkeypatch):
     posted = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda evt: posted.append(evt))
+    event_posts.intercept(monkeypatch, lambda evt: posted.append(evt))
     return posted
 
 

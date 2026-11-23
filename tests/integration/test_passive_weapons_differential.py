@@ -40,6 +40,7 @@ from engine.appc.weapon_subsystems import (
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission, oracle_k0
+from tests.helpers import event_posts
 
 SHIPS = "6"
 TICKS = 360
@@ -120,7 +121,7 @@ class _Scene:
                                     self.tick))
             return _orig(evt)
 
-        monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(monkeypatch, add_event)
 
     @staticmethod
     def _charge_toggle_type():

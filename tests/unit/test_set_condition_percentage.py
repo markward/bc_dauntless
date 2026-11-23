@@ -12,6 +12,7 @@ from engine.appc import effect_queue
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, PhaserBank, PhaserSystem,
                                     RepairSubsystem, ShipSubsystem)
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -23,12 +24,11 @@ def _clean():
 
 def _capture(monkeypatch):
     fired = []
-    orig = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         fired.append(evt)
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return fired
 
 

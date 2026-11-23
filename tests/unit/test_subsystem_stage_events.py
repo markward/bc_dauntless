@@ -36,6 +36,7 @@ from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
 from engine.appc.subsystems import iter_subsystems  # noqa: E402
 from engine.core import loop as game_loop  # noqa: E402
 from tests.helpers import bc_assets, headless_mission  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 STAGE_KINDS = ("SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK",
                "CLOAK_DONE", "REPAIR_CANNOT", "REPAIR_DONE")
@@ -58,7 +59,7 @@ def events(monkeypatch):
                     evt.GetDestination()))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     return log
 
 
@@ -359,7 +360,7 @@ def _spy_events(mp, types, log, label):
         if e.GetEventType() in types:
             log.append(label(e))
         return _orig(e)
-    mp.setattr(mgr, "AddEvent", add_event)
+    event_posts.observe(mp, add_event, mgr)
 
 
 def _spy_walk(mp, log):

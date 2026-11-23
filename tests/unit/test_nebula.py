@@ -68,6 +68,7 @@ def test_get_nebula_and_class_list():
 from engine.appc.nebula_runtime import NebulaTracker
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem)
+from tests.helpers import event_posts
 
 # The tracker's update reads the set's own ships (native App layer Stage 4d
 # Task 1: the native step walks the set's members), so these cases use real
@@ -264,18 +265,14 @@ def test_environment_damage_event_at_16_hz_while_inside():
     s, n = _set_with_nebula()                       # SetupDamage(150, 20): armed
     ship = _ship(s, "P", 0.0, 1500.0, 0.0, hull=1000.0, shield=500.0)
     fired = []
-    orig = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_ENVIRONMENT_DAMAGE:
             fired.append(evt.GetDestination())
-        return orig(evt)
-    App.g_kEventManager.AddEvent = spy
-    try:
+        return _orig(evt)
+    with event_posts.observing(spy):
         tracker = NebulaTracker()
         for _ in range(60):
             tracker.update(s, 1.0 / 60.0)           # one second inside
-    finally:
-        App.g_kEventManager.AddEvent = orig
     assert len(fired) == 16
     assert all(d is ship for d in fired)
 

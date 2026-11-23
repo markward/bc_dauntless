@@ -23,6 +23,7 @@ from engine.appc.events import WeaponHitEvent
 from engine.appc.math import TGMatrix3, TGPoint3
 import App
 from engine.appc import effect_queue
+from tests.helpers import event_posts
 
 
 class _FakeSub:
@@ -66,21 +67,24 @@ class _FakeShip(App.TGEventHandlerObject):
         _sm.put(sub, _condition=max(0.0, _sm.get(sub, '_condition') - amount))
 
 
+_MP = [None]
+
+
 def _captured_event(holder):
-    """Patch App.g_kEventManager.AddEvent to capture the broadcast event."""
-    orig = App.g_kEventManager.AddEvent
-    def capture(evt):
+    """Capture every posted event (native or Python) through the TEST-ONLY
+    post observer; `restore_event_manager` removes the spy."""
+    def capture(evt, _orig):
         holder.append(evt)
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    return orig
+        return _orig(evt)
+    event_posts.observe(_MP[0], capture)
 
 
 @pytest.fixture
 def restore_event_manager():
-    orig = App.g_kEventManager.AddEvent
-    yield
-    App.g_kEventManager.AddEvent = orig
+    with pytest.MonkeyPatch.context() as mp:
+        _MP[0] = mp
+        yield
+    _MP[0] = None
 
 
 def test_hull_always_takes_full_post_shield_damage(restore_event_manager):

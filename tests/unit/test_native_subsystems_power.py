@@ -20,6 +20,7 @@ from engine.appc.ship_iter import iter_non_rock_ships
 from engine.appc.subsystems import PSM_BACKUP_ONLY
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import event_posts  # noqa: E402
 
 SHIPS = 3               # the player and two combat ships
 _PLANT = ("_available_power", "_main_battery_power", "_backup_battery_power",
@@ -165,7 +166,7 @@ def test_a_battery_crossing_is_delivered_after_the_walk():
                 nxt.SetMainBatteryPower(1000.0)
                 seen.append(_sm.get(nxt, '_main_battery_power'))
             return _orig(e)
-        mp.setattr(mgr, "AddEvent", add_event)
+        event_posts.observe(mp, add_event, mgr)
         native_subsystems.reset_counts()
         _tick(5)
         plant.SetMainBatteryPower(plant.GetMainBatteryLimit() * 0.5001)

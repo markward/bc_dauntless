@@ -32,6 +32,7 @@ from engine.appc import override_routing
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import RepairSubsystem
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -55,16 +56,16 @@ def _warping_ship(name):
 
 @pytest.fixture
 def warp_posts(monkeypatch):
-    """The ET_IN_SYSTEM_WARP posts (destination, bool), seen by a Python
-    spy on AddEvent (the C end posts through the attribute)."""
+    """The ET_IN_SYSTEM_WARP posts (destination, bool), seen through the
+    TEST-ONLY post observer (tests/helpers/event_posts.py), which sees the C
+    end's post whether it goes by attribute or to the C AddEvent."""
     posts = []
-    real = App.g_kEventManager.AddEvent
 
-    def add_event(evt):
+    def add_event(evt, _orig):
         if evt.GetEventType() == App.ET_IN_SYSTEM_WARP:
             posts.append((evt.GetDestination(), int(evt.GetBool())))
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add_event)
     return posts
 
 

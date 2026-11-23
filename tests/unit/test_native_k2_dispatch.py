@@ -76,6 +76,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
     RestRow, ShieldedContact, capture_native_shield_hits, compare_calls,
     contact_row, spy_hits, spy_rest_contacts)
 from tests.helpers import art_members
+from tests.helpers import event_posts  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -306,7 +307,7 @@ class World:
             self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:

@@ -45,6 +45,7 @@ class warp_flight:
     def _chord_clear(p, q, obstacles, comfort=True, hold=False):
         return _h.warp_line_clear(p, q, obstacles, comfort, hold)
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 _DT = 1.0 / 60.0
 
@@ -63,7 +64,7 @@ def teardown_function(_):
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 

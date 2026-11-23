@@ -29,6 +29,7 @@ from tests.helpers import k0_fight
 from tests.helpers import oracle_k0
 from tests.helpers import sub_members as _sm
 from tests.helpers.p2_weapon_scenes import CLOSE, DUEL
+from tests.helpers import event_posts
 
 PHASER, PULSE, TRACTOR, TORPEDO = range(4)
 
@@ -309,7 +310,7 @@ def test_a_handler_deleting_the_torpedo_mid_launch_frees_nothing_used(
             posted.append((src is _LOG[0][1]() if _LOG else None,
                            src.GetContainingSet()))
         return _orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_TORPEDO_ENTERED_SET, None,
         __name__ + ".on_entered_set_delete")
@@ -360,7 +361,7 @@ def test_the_spawn_order_is_create_join_sound_fired(world, monkeypatch):
         elif t == App.ET_TORPEDO_FIRED and evt.GetSource() is not None:
             order.append(("fired",))
         return _orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     real_play = tg_sound.TGSound.Play
 
     def play(self, *a, **k):
@@ -625,7 +626,7 @@ def test_a_handler_deleting_the_pulse_bolt_mid_launch_frees_nothing_used(
                           bolt is not None
                           and type(_h.torpedo_member(bolt, "_damage"))))
         return _orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_TORPEDO_ENTERED_SET, None,
         __name__ + ".on_entered_set_delete")

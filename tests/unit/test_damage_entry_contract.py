@@ -42,6 +42,7 @@ from engine.appc.subsystems import (HullSubsystem, RepairSubsystem,  # noqa: E40
                                     SensorSubsystem, ShieldSubsystem)
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
@@ -94,7 +95,7 @@ def weapon_hits(monkeypatch):
             normal=evt.GetNormal(), radius=evt.GetRadius(),
             subsystem=evt.GetSubsystem(), weapon_type=evt.GetWeaponType(),
             is_hull_hit=evt.IsHullHit()))
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
+    event_posts.intercept(monkeypatch, add)
     return log
 
 

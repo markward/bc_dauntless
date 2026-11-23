@@ -9,6 +9,7 @@ from engine.appc.tg_ui import st_widgets
 from engine.appc.tg_ui.st_widgets import SortedRegionMenu, STWarpButton
 from engine.appc.tg_ui.widgets import ensure_widget_id
 from engine.ui.crew_menu_panel import CARTOGRAPHY_LABEL, CrewMenuPanel
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +67,7 @@ def test_the_collapsed_button_opens_the_map(monkeypatch):
     panel = _registered(CrewMenuPanel(on_set_course=opened.append,
                                       on_course_set=courses.append), root)
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     assert panel.dispatch_event("click:%d" % ensure_widget_id(root)) is True
     assert opened == [root]
     assert courses == [] and events == []
@@ -122,7 +123,7 @@ def test_clicking_a_region_sets_the_course_and_fires_no_button_event(monkeypatch
     seen = []
     panel = _registered(CrewMenuPanel(on_course_set=seen.append), root)
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
 
     assert panel.dispatch_event("click:%d" % ensure_widget_id(v4)) is True
     assert panel.dispatch_event("click:%d" % ensure_widget_id(riha)) is True
@@ -168,7 +169,7 @@ def test_clicking_a_system_sets_course_to_its_default_region(monkeypatch):
     seen = []
     panel = _registered(CrewMenuPanel(on_course_set=seen.append), root)
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
 
     assert panel.dispatch_event("click:%d" % ensure_widget_id(vesuvi)) is True
 
@@ -277,8 +278,7 @@ def test_click_on_warp_button_engages_warp_with_widget(monkeypatch):
     panel._widgets_by_id[wid] = btn
     # The warp button must NOT take the generic STButton path (no SDK event).
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda e: events.append(e))
+    event_posts.intercept(monkeypatch, lambda e: events.append(e))
     handled = panel.dispatch_event("click:" + str(wid))
     assert handled is True
     assert seen == [btn]           # engaged the warp spine directly

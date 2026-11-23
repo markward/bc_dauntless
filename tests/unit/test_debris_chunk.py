@@ -14,6 +14,7 @@ import _dauntless_host as _h
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers.one_set import share_one_set
 from tests.helpers.viewed_set import viewed_set, release_viewed_set
+from tests.helpers import event_posts
 
 
 class _FakeRenderer:
@@ -476,8 +477,8 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit(
         _h.presentation_set_observer(
             lambda kind, *a: hit_on["HIT_PRESENT"].append(a[0]["ship"])
             if kind == "hit_present" else None)
-        monkeypatch.setattr(
-            App.g_kEventManager, "AddEvent",
+        event_posts.intercept(
+            monkeypatch,
             lambda evt: hit_on["WEAPON_HIT"].append(evt.GetTarget())
             if evt.GetEventType() == App.ET_WEAPON_HIT else None)
         try:

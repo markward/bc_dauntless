@@ -24,6 +24,7 @@ from engine.appc import objects
 from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, PowerSubsystem, SensorSubsystem
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -150,13 +151,12 @@ def test_the_killer_reaches_the_exploding_event(monkeypatch):
     ship, hull, _plant = _ship()
     killer, _h2, _p2 = _ship("Killer")
     seen = []
-    add = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
             seen.append(evt.GetFiringPlayerID())
-        return add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     ship.DamageSystem(hull, 1000.0, killer)
     effect_queue.boundary()
     assert seen == [killer.GetObjID()]

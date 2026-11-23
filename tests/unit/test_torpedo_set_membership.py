@@ -27,6 +27,7 @@ from engine.appc import projectiles
 from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +60,7 @@ def _fired_from(ship) -> Torpedo:
 @pytest.fixture
 def posted(monkeypatch):
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 

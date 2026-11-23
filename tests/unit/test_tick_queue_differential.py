@@ -23,6 +23,7 @@ import textwrap
 import pytest
 
 from tests.helpers import tick_queue_diff as diff
+from tests.helpers import event_posts
 
 _SEEDS = int(os.environ.get("DAUNTLESS_TICK_QUEUE_SEEDS", "1000"))
 _SEED0 = int(os.environ.get("DAUNTLESS_TICK_QUEUE_SEED0", "0"))
@@ -434,14 +435,13 @@ def test_the_alert_drain_runs_before_the_groups(monkeypatch):
     group = App.ObjectGroup()
     group.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
     seen = []
-    real = App.g_kEventManager.AddEvent
 
-    def add_event(evt):
+    def add_event(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_GROUP_CHANGED:
             seen.append(ship.GetAlertLevel())
             return None
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add_event)
     try:
         _post_alert_event(ship, 2)
         group.RemoveName(diff._ABSENT_NAME)

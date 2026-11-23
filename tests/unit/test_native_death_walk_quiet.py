@@ -16,6 +16,7 @@ import pytest
 
 import _dauntless_host as _h
 from engine.appc import death_cascade, ship_death
+from tests.helpers import event_posts
 
 
 def _python_frames(fn):
@@ -121,13 +122,12 @@ def test_the_walk_pushes_no_native_context(monkeypatch):
     # ET_OBJECT_DESTROYED is the C broadcast (Task 12 slice 3d): seen at
     # the event manager it posts to.
     import App
-    add = App.g_kEventManager.AddEvent
 
-    def post(evt):
+    def post(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
             seen.append(("destroyed", _h.native_context()))
-        return add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", post)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, post)
     ship = _Ship("a")
     _begin(ship, 0.25, [0.0])
     ship_death.advance(0.25)

@@ -116,6 +116,7 @@ from tests.helpers.k1_fight import (  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     capture_native_shield_hits, compare_calls, contact_row, presented,
     spy_hits, spy_presentation, spy_rest_contacts)
+from tests.helpers import event_posts  # noqa: E402
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
@@ -495,7 +496,7 @@ class _Scene:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         """A ship's, subsystem's or bank's name; anything else numbered by

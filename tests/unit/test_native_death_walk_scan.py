@@ -16,6 +16,7 @@ import _dauntless_host as _h
 import App
 from engine.appc import ai_teardown, ship_death
 from engine.core.ids import implements
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -55,13 +56,12 @@ def test_the_ai_root_is_freed_after_the_destroyed_broadcast(monkeypatch):
                         lambda root, spare=None: log.append("release"))
     # ET_OBJECT_DESTROYED is the C broadcast (Task 12 slice 3d): seen at
     # the event manager it posts to.
-    add = App.g_kEventManager.AddEvent
 
-    def post(evt):
+    def post(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
             log.append("destroyed")
-        return add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", post)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, post)
     from engine import dev_mode
     monkeypatch.setattr(dev_mode, "log_swallowed",
                         lambda ctx, e=None, *a, **k: log.append("swallowed"))

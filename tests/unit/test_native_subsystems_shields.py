@@ -15,6 +15,7 @@ from engine.appc import native_subsystems, subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import event_posts
 
 CHARGE_TICK = 31        # `a = a + 1/60` first reaches 0.5 on tick 31
 
@@ -108,7 +109,7 @@ def test_crossings_are_delivered_after_the_walk_with_values_committed():
                 return _orig(evt)
 
             et = App.Game_GetNextEventType()
-            mp.setattr(mgr, "AddEvent", add_event)
+            event_posts.observe(mp, add_event, mgr)
             for face in (1, 6):
                 evt = App.TGFloatEvent_Create()
                 evt.SetEventType(et)

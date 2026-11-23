@@ -52,6 +52,7 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
 from tests.helpers.k1_fight import install_oracles, native_damage_done
+from tests.helpers import event_posts
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_can_detect"),
@@ -134,7 +135,7 @@ class _Scene:
                     self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def _enemy_of(self, rng, ship):
         side = ship.GetName().startswith("Enemy")

@@ -185,6 +185,8 @@ def test_a_run_leaves_nothing_behind():
     assert (gc.isenabled(), gc.get_threshold(), list(gc.callbacks),
             gc.get_freeze_count()) == was
     assert ("AddEvent" in App.g_kEventManager.__dict__) == em_had
+    from tests.helpers import event_posts
+    assert event_posts._SPIES == ()            # its post spy went with it
     import _dauntless_host as _h
     assert _h.proximity_table_rows() is None
     assert proximity_table.touch.__module__ == "engine.appc.proximity_table"

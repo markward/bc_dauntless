@@ -30,6 +30,7 @@ from tests.helpers import mission_change_fixtures as mcf
 from tests.helpers.mission_change_fixtures import (
     _forget_world, _install, _world)
 from tests.helpers import ai_fields
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -55,12 +56,11 @@ def _ship(pSet, name):
 def _events(monkeypatch):
     """Every event type posted from here on."""
     posted = []
-    real = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         posted.append(evt.GetEventType())
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return posted
 
 

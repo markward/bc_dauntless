@@ -20,6 +20,7 @@ from engine.appc.subsystems import iter_subsystems
 import _dauntless_host as _h_key
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import event_posts  # noqa: E402
 
 
 def _notify_key(sub):
@@ -76,7 +77,7 @@ def _events(mp, types):
             log.append((e.GetEventType(),
                         src.GetName() if hasattr(src, "GetName") else None))
         return _orig(e)
-    mp.setattr(mgr, "AddEvent", add_event)
+    event_posts.observe(mp, add_event, mgr)
     return log
 
 

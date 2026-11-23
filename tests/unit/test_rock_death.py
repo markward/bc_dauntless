@@ -4,6 +4,7 @@ import pytest
 from engine.appc import effect_queue
 from engine.appc.math import TGPoint3
 from tests.unit.test_rock_class import _make
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -44,11 +45,10 @@ def _debris_count(name, radius, generation=0):
 
 def _events(monkeypatch):
     seen = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         seen.append(evt.GetEventType())
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 
@@ -110,11 +110,10 @@ def test_destroyed_fires_while_still_in_set_then_deleted(monkeypatch):
     rock = _make(App.GENUS_ASTEROID)
     pSet = _in_set(rock, "Asteroid 5b")
     log = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         log.append((evt.GetEventType(), pSet.GetObject("Asteroid 5b") is not None))
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     death.begin(rock)
     death.advance(1.0)
     types = [t for t, _ in log]
@@ -329,12 +328,11 @@ def test_game_loop_tick_advances_rock_death(monkeypatch):
 def _typed_events(monkeypatch, obj):
     """Event types whose source is `obj`, in dispatch order."""
     seen = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetSource() is obj:
             seen.append(evt.GetEventType())
-        return real(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 
@@ -347,15 +345,14 @@ def test_rock_killed_during_advance_is_still_retired(monkeypatch):
     pSet = _in_set(a, "Asteroid 5b")
     _in_set(b, "Asteroid 6b")
     b_events = []
-    real = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetSource() is b:
             b_events.append(evt.GetEventType())
-        rv = real(evt)
+        rv = _orig(evt)
         if evt.GetEventType() == App.ET_OBJECT_DESTROYED and evt.GetSource() is a:
             death.begin(b)                   # a handler kills another rock
         return rv
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     death.begin(a)
     death.advance(1.0)                       # a retires; b begins mid-advance
     assert death.is_dying_rock(b)

@@ -32,6 +32,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.actions import TGObjPtrEvent  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 
@@ -73,7 +74,7 @@ def events(monkeypatch):
                     evt.GetDestination(), ptr))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     return log
 
 
@@ -972,7 +973,7 @@ def test_pulse_spawn_scales_its_bolt_then_reports_the_shot(events,
     events.clear()
     try:
         before = list(projectiles._active)
-        monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
+        event_posts.observe(monkeypatch, add)
         with eq.scope():
             _post_native(eq.SPAWN, _h_of(cannon), 1.0, _h_of(ship),
                          _h_of(kset), _module("Disruptor"), -1,

@@ -5,15 +5,15 @@ from tests.helpers import sub_members as _sm
 import App
 from engine.appc.subsystems import ShipSubsystem, PhaserSystem, PhaserBank
 from engine.appc import effect_queue
+from tests.helpers import event_posts
 
 
 def _capture(monkeypatch):
     fired = []
-    orig = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         fired.append(evt)
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return fired
 
 

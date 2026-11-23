@@ -22,6 +22,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import DamageableObject
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import oracle_death
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -180,13 +181,12 @@ def test_a_death_begins_once_explodes_with_the_killer_and_splashes(monkeypatch):
     for s in (victim, neighbour, killer):
         pset.AddObjectToSet(s, s.GetName())
     events = []
-    add = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
             events.append((evt.GetSource(), evt.GetFiringPlayerID()))
-        return add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     hull_before = neighbour.GetHull().GetCondition()
     ship_death.begin(victim, killer=killer)
     ship_death.begin(victim, killer=killer)       # idempotent
@@ -297,13 +297,12 @@ def test_the_walk_calls_the_c_blast_destroyed_and_remove(monkeypatch):
     monkeypatch.setattr(death_cascade, "_light", lambda s, size: None)
     monkeypatch.setattr(death_cascade, "_death_sound", lambda s: None)
     destroyed = []
-    add = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
             destroyed.append(evt.GetSource())
-        return add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "throes_death")
     ships = [_ship("Hulk%d" % i) for i in range(_h.DEATH_MAX_HULKS + 1)]

@@ -23,6 +23,7 @@ from engine.appc import c_getters
 from engine.appc.events import TGEvent_Create, TGEventManager, \
     TGPythonInstanceWrapper
 from engine.appc.timers import TGTimer, TGTimer_Create, TGTimerManager
+from tests.helpers import event_posts
 
 ET_TEST = 8101
 
@@ -196,9 +197,10 @@ def test_the_timers_view_is_live_and_read_only_but_clear():
     assert len(mgr._timers) == 0 and view == {}
     a.SetTimerStart(0.0)
     fired = []
-    mgr._event_manager.AddEvent = fired.append
     a.SetEvent(TGEvent_Create())
-    mgr.tick(1.0)
+    with event_posts.observing(lambda ev, _orig: fired.append(ev),
+                               mgr._event_manager):
+        mgr.tick(1.0)
     assert fired == []                         # cleared: nothing walks
 
 

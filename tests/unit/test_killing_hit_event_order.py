@@ -20,6 +20,7 @@ from engine.appc.combat import apply_hit
 from engine.appc.math import TGPoint3
 from tests.unit.test_rock_class import _make
 from tests.unit.test_rock_death import _in_set, _fresh_sets  # noqa: F401
+from tests.helpers import event_posts
 
 
 class _Recorder:
@@ -27,13 +28,12 @@ class _Recorder:
 
     def __init__(self, monkeypatch):
         self.seen = []
-        real = App.g_kEventManager.AddEvent
 
-        def spy(evt):
+        def spy(evt, _orig):
             self.seen.append((evt.GetEventType(), evt))
-            return real(evt)
+            return _orig(evt)
 
-        monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        event_posts.observe(monkeypatch, spy)
 
     def types(self):
         return [t for t, _ in self.seen]

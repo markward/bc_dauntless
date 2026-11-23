@@ -21,6 +21,7 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.objects import DamageableObject
 from engine.appc.subsystems import ShieldSubsystem
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -35,8 +36,7 @@ def _clean():
 
 def _events(monkeypatch):
     fired = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
-                        lambda evt: fired.append(evt))
+    event_posts.intercept(monkeypatch, lambda evt: fired.append(evt))
     return fired
 
 

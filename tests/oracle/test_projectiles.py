@@ -7,6 +7,7 @@ from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.oracle.conftest import FRONT, bible_xfail
+from tests.helpers import event_posts
 
 
 def _hits(scene, seconds, min_step=1.0):
@@ -221,16 +222,15 @@ def _tube_events(monkeypatch):
     posted from now on, in order."""
     import App
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def add(evt):
+    def add(evt, _orig):
         et = evt.GetEventType()
         if et in (App.ET_TORPEDO_FIRED, App.ET_TORPEDO_RELOAD):
             d = evt.GetDestination()
             seen.append(("FIRED" if et == App.ET_TORPEDO_FIRED else "RELOAD",
                          evt.GetSource(), d.GetName() if d is not None else None))
-        return orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add)
     return seen
 
 

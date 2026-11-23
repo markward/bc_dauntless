@@ -73,6 +73,7 @@ from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import art_members
+from tests.helpers import event_posts  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -212,7 +213,7 @@ class World:
             self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:

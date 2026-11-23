@@ -36,6 +36,7 @@ import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 from engine.appc.sets import SetClass_Create
+from tests.helpers import event_posts  # noqa: E402
 
 PROX_SITE = 14       # host_bindings.cc ComputeSite::ProxReport (probe index)
 PROX_TIMER = 13      # its compute timer
@@ -183,7 +184,7 @@ def prox(monkeypatch):
     from engine.appc import planet, proximity_table
     from engine.appc.ai import ProximityCheck_Create
     from engine.appc.objects import ObjectClass
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", lambda evt: None)
+    event_posts.intercept(monkeypatch, lambda evt: None)
     s = SetClass_Create()
     App.g_kSetManager.AddSet(s, "OffMainProx")
     a, b = ObjectClass(), ObjectClass()

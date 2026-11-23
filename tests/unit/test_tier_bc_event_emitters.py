@@ -16,13 +16,14 @@ import pytest
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 @pytest.fixture
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 

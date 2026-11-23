@@ -31,6 +31,7 @@ from engine.appc import collisions, debris_chunk, native_collisions
 from engine.appc import native_combat as nc
 from engine.core.game import _set_current_game
 from tests.helpers import collision_diff as cd
+from tests.helpers import event_posts
 
 DT = 1.0 / 60.0
 _KEEP = []
@@ -69,12 +70,11 @@ def _stream(monkeypatch):
             out.append(("emit", _name))
             return _real(*a, **k)
         monkeypatch.setattr(collisions, name, emit)
-    real_add = App.g_kEventManager.AddEvent
 
-    def add_event(evt):
+    def add_event(evt, _orig):
         out.append(("event", evt.GetEventType(), evt.GetDestination()))
-        return real_add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add_event)
     monkeypatch.setattr(native_collisions, "_damage_observer",
                         lambda args, kw: out.append(("hit", args[0], kw)))
     return out

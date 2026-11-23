@@ -22,6 +22,7 @@ from engine.core.loop import GameLoop, TICK_DELTA
 from engine.systems import handoff
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 ONA2 = "Systems.Ona.Ona2"
 # The real flash/sound hooks, captured before the fixture stubs them.
@@ -92,9 +93,8 @@ def world(monkeypatch):
 
     # Every event posted, still dispatched.
     w.events = []
-    orig = App.g_kEventManager.AddEvent
 
-    def _add(evt):
+    def _add(evt, _orig):
         name = None
         if evt.GetEventType() == App.ET_EXITED_SET:
             name = evt.GetCString()
@@ -102,8 +102,8 @@ def world(monkeypatch):
             s = evt.GetDestination().GetContainingSet()
             name = s.GetName() if s is not None else None
         w.events.append((evt.GetEventType(), name, evt))
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", _add)
+        _orig(evt)
+    event_posts.observe(monkeypatch, _add)
 
     # The engage / drop-out flashes (Task 6 fills the hooks).
     w.flashes = []

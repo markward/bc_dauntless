@@ -16,7 +16,9 @@ the newest is outermost. Each spy sees only posts to the manager that was
 saw).
 
 :func:`observe` registers a spy for a ``MonkeyPatch``'s lifetime (its undo
-removes it); :func:`observing` is the same as a context manager.
+removes it); :func:`observing` is the same as a context manager;
+:func:`intercept` registers a one-argument stand-in that SUPPRESSES the post
+(what ``AddEvent = events.append`` did; Ruling OVR-6).
 """
 import contextlib
 import sys
@@ -54,6 +56,13 @@ def observe(mp, fn, manager=None):
     # The C hook is (re)installed on every registration; with no spy left
     # _dispatch only calls the body. The conftest reset clears it.
     _dauntless_host.event_set_post_observer(_dispatch)
+
+
+def intercept(mp, fn, manager=None):
+    """The instance patch ``AddEvent = fn`` as a spy, until `mp` is undone:
+    `fn(evt)` runs IN PLACE of every post to `manager` (native or Python),
+    the event is not dispatched, and fn's result is the post's."""
+    observe(mp, lambda evt, _orig: fn(evt), manager)
 
 
 @contextlib.contextmanager

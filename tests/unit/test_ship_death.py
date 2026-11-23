@@ -5,6 +5,7 @@ import pytest
 
 from engine.appc import death_cascade, effect_queue, ship_death
 from tests.helpers import ai_fields
+from tests.helpers import event_posts
 
 
 class FakeSet:
@@ -163,21 +164,17 @@ def test_locks_clear_when_the_throes_end():
 def test_destroyed_event_fires_at_throes_not_linger():
     import App
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def capture(evt):
+    def capture(evt, _orig):
         seen.append(evt.GetEventType())
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    try:
+        return _orig(evt)
+    with event_posts.observing(capture):
         ship = FakeShip()
         ship_death.begin(ship)
         ship_death.advance(ship_death.MAX_THROES_DURATION)
         assert App.ET_OBJECT_DESTROYED in seen   # fired at the 5s mark
         assert ship.IsDead() == 1
         assert ship._set.removed == []           # still in set (lingering)
-    finally:
-        App.g_kEventManager.AddEvent = orig
 
 
 def test_reset_clears_registry():
@@ -553,20 +550,16 @@ def test_begin_broadcasts_object_exploding_immediately():
     It must fire at begin(), before any advance()."""
     import App
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def capture(evt):
+    def capture(evt, _orig):
         seen.append(evt.GetEventType())
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    try:
+        return _orig(evt)
+    with event_posts.observing(capture):
         ship = FakeShip(name="Debris1")
         ship_death.begin(ship)
         # EXPLODING fires at throes-start, before ET_OBJECT_DESTROYED (removal).
         assert App.ET_OBJECT_EXPLODING in seen
         assert App.ET_OBJECT_DESTROYED not in seen
-    finally:
-        App.g_kEventManager.AddEvent = orig
 
 
 def test_exploding_reaches_broadcast_func_handler_with_destination():
@@ -699,17 +692,13 @@ def _capture_exploding_event(run):
     broadcasts. Returns the captured event (or None)."""
     import App
     captured = {"evt": None}
-    orig = App.g_kEventManager.AddEvent
 
-    def capture(evt):
+    def capture(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
             captured["evt"] = evt
-        return orig(evt)
-    App.g_kEventManager.AddEvent = capture
-    try:
+        return _orig(evt)
+    with event_posts.observing(capture):
         run()
-    finally:
-        App.g_kEventManager.AddEvent = orig
     return captured["evt"]
 
 

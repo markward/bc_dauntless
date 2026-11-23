@@ -26,6 +26,7 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,
                                     SensorSubsystem, ShieldSubsystem)
 from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -255,13 +256,12 @@ def _exploding(monkeypatch):
     begins the death in C (Task 12 slice 3), so the death is read off its
     event and the death table, not a ship_death.begin spy."""
     seen = []
-    add = App.g_kEventManager.AddEvent
 
-    def spy(evt):
+    def spy(evt, _orig):
         if evt.GetEventType() == App.ET_OBJECT_EXPLODING:
             seen.append((evt.GetSource(), evt.GetFiringPlayerID()))
-        return add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return seen
 
 
@@ -372,7 +372,7 @@ def test_a_kill_waits_for_the_boundary(monkeypatch):
             order.append(evt.GetEventType())
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     ship = _ship()
     _drop_shields(ship)
     apply_hit(ship, 5000.0, TGPoint3(0, 10, 0), source=None)

@@ -37,6 +37,7 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,  # noqa: E402
                                     ShieldSubsystem)
 from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 DAMAGE_KINDS = ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
                 "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
@@ -63,7 +64,7 @@ def events(monkeypatch):
         log.append((evt.GetEventType(), evt.GetDestination()))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     return log
 
 
@@ -247,7 +248,7 @@ def test_handlers_run_at_the_flush_and_see_every_same_tick_hit(events,
             seen.append(hull.GetCondition())
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     with eq.scope():
         apply_hit(ship, 100.0, TGPoint3(0.0, -10.0, 0.0), source=None)
         apply_hit(ship, 100.0, TGPoint3(0.0, -10.0, 0.0), source=None)
@@ -267,7 +268,7 @@ def test_a_handlers_flag_takes_effect_after_the_flush_never_retroactively(
             ship.SetHurtable(0)
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     away = TGPoint3(0.0, -10.0, 0.0)
     apply_hit(ship, 100.0, away, source=None)
     apply_hit(ship, 100.0, away, source=None)
@@ -293,7 +294,7 @@ def test_a_handlers_invincibility_saves_the_ship_from_a_same_tick_kill(
             ship.SetInvincible(1)
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     away = TGPoint3(0.0, -10.0, 0.0)
     with eq.scope():
         apply_hit(ship, 100.0, away, source=None)
@@ -452,7 +453,7 @@ def test_the_splash_is_delivered_after_the_exploding_handlers(monkeypatch):
             order.append("exploding")
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     # The SPLASH body's splash is C (Task 12 slice 3): seen through the
     # death bodies' seam.
     import _dauntless_host as _hd
@@ -600,13 +601,12 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
     from tests.helpers.k1_fight import refuse_native_damage
     fp = profiler
     stacks = []
-    real_add = App.g_kEventManager.AddEvent
 
-    def add(evt):
+    def add(evt, _orig):
         if evt.GetEventType() == App.ET_WEAPON_HIT:
             stacks.append(list(fp._scope_stack))
-        return real_add(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add)
     nc.reset()
     nc.configure({})
     if not native:

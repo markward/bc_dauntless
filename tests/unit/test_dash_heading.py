@@ -28,6 +28,7 @@ from engine.systems import frames, resolve
 from tests.helpers.warp_planner_native import HEADING_DASH_GUPS
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 ONA2 = "Systems.Ona.Ona2"
 ENGAGED = 4.5          # GU/s, the impulse speed the dash is engaged at
@@ -85,9 +86,8 @@ def world(monkeypatch):
     w.entry = _heading_entry(w.helm)
 
     w.events = []
-    orig = App.g_kEventManager.AddEvent
 
-    def _add(evt):
+    def _add(evt, _orig):
         name = None
         if evt.GetEventType() == App.ET_EXITED_SET:
             name = evt.GetCString()
@@ -95,11 +95,8 @@ def world(monkeypatch):
             s = evt.GetDestination().GetContainingSet()
             name = s.GetName() if s is not None else None
         w.events.append((evt.GetEventType(), name, evt))
-        orig(evt)
-    # In the instance DICT: undo deletes the key. A setattr on the instance
-    # would be undone by setting the saved bound method back on it, which
-    # then shadows the class's AddEvent for every later test.
-    monkeypatch.setitem(vars(App.g_kEventManager), "AddEvent", _add)
+        _orig(evt)
+    event_posts.observe(monkeypatch, _add)
 
     w.flashes = []
     monkeypatch.setattr(dash, "_on_engage_fx", lambda p: w.flashes.append(

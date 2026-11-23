@@ -11,6 +11,7 @@ import App
 import _dauntless_host as _h
 from engine import host_loop
 from engine.appc.objects import ObjectGroup
+from tests.helpers import event_posts
 
 
 def _queue_a_group_change():
@@ -50,7 +51,7 @@ def test_nothing_queued_before_the_swap_is_posted_after_it(monkeypatch):
     evt = _queue_a_condition_event()
     host_loop.reset_mission_state(None)
     posted = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", posted.append)
+    event_posts.intercept(monkeypatch, posted.append)
     _h.tickq_drain()
     assert not any(e is evt for e in posted)
     assert not any(e.GetDestination() is group for e in posted)

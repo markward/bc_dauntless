@@ -24,6 +24,7 @@ from engine.appc.math import TGPoint3
 from tests.helpers import headless_mission
 from tests.helpers.one_set import share_one_set
 from tests.helpers import host_frame_source
+from tests.helpers import event_posts
 
 E2M2 = "Maelstrom.Episode2.E2M2.E2M2"
 E3M5 = "Maelstrom.Episode3.E3M5.E3M5"
@@ -114,7 +115,7 @@ def test_a_collision_reports_at_the_boundary_right_after_its_damage(
             seen.append(evt.GetEventType())
         return _real(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
 
     resolve_collisions([ship, rock])
 

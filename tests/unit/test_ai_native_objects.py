@@ -33,6 +33,7 @@ from engine.appc.ai import (ArtificialIntelligence, BuilderAI, ConditionalAI,
                             SequenceAI, TGCondition, TGConditionHandler)
 from tests.helpers import ai_fields
 from tests.helpers import sdk_ai_world
+from tests.helpers import event_posts
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DORMANT = ArtificialIntelligence.US_DORMANT
@@ -255,16 +256,12 @@ def test_a_set_status_post_and_handlers():
     c.AddHandler(h)
     c.AddHandler(h)                           # a second add is the same entry
     assert ai_fields.live_handlers(c) == [h]
-    real = App.g_kEventManager.AddEvent
-    App.g_kEventManager.AddEvent = lambda e: posted.append(
-        (e.GetEventType(), e.GetInt(), e.GetSource() is c))
-    try:
+    with event_posts.observing(lambda e, _orig: posted.append(
+            (e.GetEventType(), e.GetInt(), e.GetSource() is c))):
         c.SetStatus(1)                        # inactive: no handler call
         c.SetActive()
         c.SetStatus("2")
         c.SetStatus(2.9)                      # int(): 2, no change
-    finally:
-        App.g_kEventManager.AddEvent = real
     assert Handler.seen == [2]
     assert posted == [(App.ET_AI_CONDITION_CHANGED, 1, True),
                       (App.ET_AI_CONDITION_CHANGED, 2, True)]

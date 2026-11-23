@@ -123,6 +123,7 @@ from engine.appc.objects import ObjectClass
 from engine.appc.sets import (SetClass_Create, SetManager,
                               register_current_manager)
 from engine.appc.ships import ShipClass
+from tests.helpers import event_posts
 
 _DEFAULT_OPS = 200
 GC_THRESHOLD = (5, 2, 2)
@@ -1090,8 +1091,6 @@ def _run(impl, script, stats, gc_mode=False, gc_threshold=GC_THRESHOLD,
     stats = stats if stats is not None else Stats()
     old_mgr = App.g_kSetManager
     em = App.g_kEventManager
-    had_add = "AddEvent" in em.__dict__
-    old_add = em.__dict__.get("AddEvent")
     was_enabled, was_threshold = gc.isenabled(), gc.get_threshold()
     # The heap from before the run is frozen for its length: a collection
     # (the gc op, the gc mode's automatic ones, the end) sees only the
@@ -1114,15 +1113,14 @@ def _run(impl, script, stats, gc_mode=False, gc_threshold=GC_THRESHOLD,
         else:
             gc.disable()
         w.impl.install()
-        em.AddEvent = w.add_event
         try:
-            script(w)
-            w.teardown()
+            # Every post (native or Python) goes to the world, undispatched:
+            # the TEST-ONLY post observer (Ruling OVR-5, OVR-6).
+            with event_posts.observing(
+                    lambda evt, _orig: w.add_event(evt), em):
+                script(w)
+                w.teardown()
         finally:
-            if had_add:
-                em.AddEvent = old_add
-            else:
-                em.__dict__.pop("AddEvent", None)
             w.impl.uninstall()
             App.g_kSetManager = old_mgr
             register_current_manager(old_mgr)
