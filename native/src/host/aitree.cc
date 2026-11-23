@@ -3775,8 +3775,12 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
 // "GetAllAIsInTree", None)`, `if not callable(get_tree): return` (1),
 // `for node in get_tree()`: each node's handle (R3's TypeError for a
 // row-less one). The returned list is released here: a member only it
-// held (an override building nodes) is not kept to the loop (accepted:
-// only a tree the rows cannot follow comes here).
+// held is not kept to the loop (accepted: only a tree the rows cannot
+// follow comes here). An App node's GetAllAIsInTree is its class's C
+// function (method_table.h call_native; Ruling OVR-1 slice 4g: a patch, a
+// subclass override or an instance attribute is never called); only a
+// root no App class declares it on keeps the attribute and its callable
+// test.
 int HostBridge::tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) {
     OpScope op;
     if (pin_held() < 0) return -1;
@@ -3784,12 +3788,19 @@ int HostBridge::tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) 
     if (!ai) return -1;
     static PyObject* const get_all = PyUnicode_InternFromString("GetAllAIsInTree");
     if (get_all == nullptr) return -1;
-    Ref get_tree(getattr_or(ai.get(), get_all, Py_None));
-    if (!get_tree) return -1;
-    if (!PyCallable_Check(get_tree.get())) return 1;
+    const bool app = dauntless::host::method_table::resolve_fixed(ai.get(), "GetAllAIsInTree") !=
+                     nullptr;
+    Ref get_tree;
+    if (!app) {
+        get_tree = Ref(getattr_or(ai.get(), get_all, Py_None));
+        if (!get_tree) return -1;
+        if (!PyCallable_Check(get_tree.get())) return 1;
+    }
     Ref it;
     {
-        Ref list(py_call(PyObject_CallNoArgs(get_tree.get())));
+        Ref list(app ? py_call(dauntless::host::method_table::call_native(
+                           ai.get(), "GetAllAIsInTree", get_all, nullptr, 0))
+                     : py_call(PyObject_CallNoArgs(get_tree.get())));
         if (!list) return -1;
         it = Ref(PyObject_GetIter(list.get()));
         if (!it) return -1;

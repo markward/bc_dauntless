@@ -1549,7 +1549,14 @@ PyObject* target_from_menu(PyObject* name) {
             const int h = has_attr(child.get(), "GetShip");
             if (h < 0) return nullptr;
             if (h) {
-                Ref cand(call_attr(child.get(), "GetShip", {}));
+                // The row's GetShip as native code calls it (method_table.h
+                // call_native; Ruling OVR-1 slice 4g): an App class's C
+                // function where one declares it, else the attribute (a
+                // target menu row, STSubsystemMenu, is engine Python).
+                static PyObject* const get_ship = PyUnicode_InternFromString("GetShip");
+                if (get_ship == nullptr) return nullptr;
+                Ref cand(dauntless::host::method_table::call_native(child.get(), "GetShip",
+                                                                    get_ship, nullptr, 0));
                 if (!cand) return nullptr;
                 if (cand.get() != Py_None) {
                     Ref cn(call_attr(cand.get(), "GetName", {}));

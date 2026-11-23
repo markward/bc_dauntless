@@ -1630,8 +1630,11 @@ int ensure_select_body(PyObject* inst) {
         if (!handler) return -1;
         Ref m(PyUnicode_FromObject(method));
         if (!m) return -1;
-        Ref r(call_method(mgr.get(), n->add_broadcast_method,
-                          {et.get(), handler.get(), m.get(), target}));
+        // The manager's C AddBroadcastPythonMethodHandler (method_table.h
+        // call_native; Ruling OVR-1 slice 4g).
+        PyObject* a[4] = {et.get(), handler.get(), m.get(), target};
+        Ref r(method_table::call_native(mgr.get(), "AddBroadcastPythonMethodHandler",
+                                        n->add_broadcast_method, a, 4));
         return r ? 0 : -1;
     };
     static PyObject* const s_damage_event = PyUnicode_InternFromString("DamageEvent");
@@ -1651,7 +1654,10 @@ int ensure_select_body(PyObject* inst) {
             if (!og) return -1;
             Ref flag(PyObject_GetAttr(og.get(), n->entered_set_flag));
             if (!flag) return -1;
-            Ref r(PyObject_CallMethodOneArg(group.get(), n->set_event_flag, flag.get()));
+            // ObjectGroup's C SetEventFlag (call_native; Ruling OVR-1
+            // slice 4g).
+            PyObject* a[1] = {flag.get()};
+            Ref r(method_table::call_native(group.get(), "SetEventFlag", n->set_event_flag, a, 1));
             if (!r) return -1;
             if (broadcast(n->et_group_entered_set, s_target_entered, group.get()) < 0) return -1;
         }

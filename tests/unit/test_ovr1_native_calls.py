@@ -938,3 +938,128 @@ def test_the_death_walk_calls_the_c_set_dead_and_lock_pair(monkeypatch):
     other.SetTarget(dying)                          # Python callers
     ShipClass.SetDead(dying)
     assert patched == [("instance", "SetTarget"), ("class", "SetDead")]
+
+
+# ── slice 3e's remaining App calls by attribute (slice 4g) ────────────────
+
+def test_ensure_select_registers_through_the_c_manager_and_group_calls(
+        monkeypatch):
+    """``_ensure_select_target_initialized``'s registrations go to the
+    event manager's C AddBroadcastPythonMethodHandler and the target
+    group's C SetEventFlag (call_native): a class patch of either is not
+    called (the C bodies ran: the handlers are registered, the group's
+    flag is set; the App-call observer saw each call); a Python caller
+    reaches both patches."""
+    from engine.appc import ai_native
+    from engine.appc.events import TGEventManager
+    from engine.appc.objects import ObjectGroup
+    from tests.unit.test_native_target_rating import _pair
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    _pset, ours, them, inst = _pair()
+    inst.__dict__.pop("_dauntless_codeaiset_done", None)
+    group = inst.pTargetGroup
+    assert group is not None and callable(inst.TargetEnteredSet)
+    patched = []
+    monkeypatch.setattr(
+        TGEventManager, "AddBroadcastPythonMethodHandler",
+        lambda self, *a: patched.append("AddBroadcastPythonMethodHandler"))
+    monkeypatch.setattr(ObjectGroup, "SetEventFlag",
+                        lambda self, *a: patched.append("SetEventFlag"))
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name in ("AddBroadcastPythonMethodHandler", "SetEventFlag"):
+            seen.append((name, obj))
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)   # the conftest reset clears it
+    before = len(App.g_kEventManager.GetBroadcastMethodHandlers().get(
+        App.ET_WEAPON_HIT, ()))
+    _h.ai_ensure_select_target_initialized(inst)
+    assert inst._dauntless_codeaiset_done is True
+    assert patched == []
+    assert ("SetEventFlag", group) in seen
+    assert ("AddBroadcastPythonMethodHandler", App.g_kEventManager) in seen
+    assert len(App.g_kEventManager.GetBroadcastMethodHandlers().get(
+        App.ET_WEAPON_HIT, ())) == before + 1
+    App.g_kEventManager.AddBroadcastPythonMethodHandler(  # Python callers
+        App.ET_WEAPON_HIT, inst.pEventHandler, "DamageEvent", ours)
+    group.SetEventFlag(App.ObjectGroup.ENTERED_SET)
+    assert patched == ["AddBroadcastPythonMethodHandler", "SetEventFlag"]
+
+
+def test_the_tree_detach_lists_an_app_roots_tree_through_its_c_function(
+        monkeypatch):
+    """The detach's ``tree_nodes`` op (a tree the rows cannot follow)
+    lists an App root's tree through its class's C GetAllAIsInTree
+    (call_native): a class patch is not called (the C body ran: the
+    foreign child's own list still reached `hidden`, which lost focus);
+    a Python caller reaches the patch."""
+    from engine.appc.ai import (ArtificialIntelligence, PriorityListAI,
+                                PriorityListAI_Create)
+    from tests.helpers import ai_fields
+    from tests.unit.test_stage910_edges import _focus_leaf
+    log = []
+    hidden = _focus_leaf("hidden", log)
+
+    class Foreign(ArtificialIntelligence):
+        def GetAllAIsInTree(self):
+            return [self, hidden]
+
+    foreign = Foreign(None, "foreign")
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(foreign, 0)
+    ai_fields.set(hidden, "_has_focus", True)
+    patched = []
+    monkeypatch.setattr(PriorityListAI, "GetAllAIsInTree",
+                        lambda self: patched.append(self) or [self])
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name == "GetAllAIsInTree":
+            seen.append(obj)
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)   # the conftest reset clears it
+    d0 = _h.aitree_bridge_counts()
+    _h.aitree_deactivate_tree(root)
+    assert _h.aitree_bridge_counts()["tree_nodes"] - d0["tree_nodes"] == 1
+    assert seen == [root]
+    assert patched == []
+    assert log == [("LostFocus", "hidden")]
+    root.GetAllAIsInTree()                           # a Python caller
+    assert patched == [root]
+
+
+def test_set_target_by_name_reads_a_menu_rows_get_ship_as_native_code_does(
+        monkeypatch):
+    """SetTarget(name) with no containing set falls back to the target
+    menu's rows (ships_native.cc target_from_menu): each row's GetShip is
+    made through call_native (the App-call observer sees it); a target
+    menu row is engine Python, so no App class declares it and the row's
+    attribute answers."""
+    from engine.appc import target_menu
+    them = ShipClass()
+    them.SetName("Them")
+    ours = ShipClass()
+
+    class _Row:
+        def GetShip(self):
+            return them
+
+    class _Menu:
+        def GetFirstChild(self):
+            return _Row()
+
+        def GetNextChild(self, child):
+            return None
+    monkeypatch.setattr(target_menu, "STTargetMenu_GetTargetMenu",
+                        lambda: _Menu())
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name == "GetShip":
+            seen.append(type(obj).__name__)
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)   # the conftest reset clears it
+    ours.SetTarget("Them")
+    assert seen == ["_Row"]
+    assert ours.GetTarget() is them
