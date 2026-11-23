@@ -136,6 +136,10 @@ _ALLOWED = {
     ("cloak_warp_oracle.py", "getattr(App, event_attr)"),
     ("cloak_warp_oracle.py", "getattr(ship, getter, None)"),
     ("cloak_warp_oracle.py", "hasattr(cloak, '_climb_to_ship')"),
+    # The frozen copy of the deleted Python weapon geometry, verbatim (C
+    # runtime phase 2 Task 11 fix round 1): its duck-typed arc probe.
+    ("oracle_weapon_geometry.py", "getattr(emitter, '_has_arc', None)"),
+    ("oracle_weapon_geometry.py", "getattr(emitter, '_arc_set', None)"),
     # The scene recorder's own object (golden_extra rides on it).
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.

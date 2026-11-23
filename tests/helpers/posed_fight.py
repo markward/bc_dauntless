@@ -77,6 +77,7 @@ from engine.appc import projectiles
 from engine.appc import sensor_contacts
 from engine.appc import subsystems as ss
 from engine.appc import weapon_subsystems as ws
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
@@ -796,7 +797,7 @@ class PosedFight:
                     d = [f[i] - c[i] for i in range(3)]
                     n = math.sqrt(sum(v * v for v in d)) or 1.0
                     aims.append(TGPoint3(d[0] / n, d[1] / n, d[2] / n))
-                arcs = [bool(ws._emitter_in_arc(w, ship, a)) for a in aims]
+                arcs = [bool(_owg._emitter_in_arc(w, ship, a)) for a in aims]
                 strips = ([_hexes(w._strip_emit_position(TGPoint3(*f)))
                            for f in foes]
                           if isinstance(w, ws.PhaserBank) else [])

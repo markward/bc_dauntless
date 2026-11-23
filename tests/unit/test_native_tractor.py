@@ -35,6 +35,7 @@ from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.k0_fight import DT, World  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
@@ -90,7 +91,7 @@ def _lit(ship):
 
 def _bears(ship, target):
     return [b.GetName() for b in _beams(ship)
-            if ws._emitter_in_arc(b, ship,
+            if _owg._emitter_in_arc(b, ship,
                                   ws._resolve_bank_aim_world(b, target))]
 
 

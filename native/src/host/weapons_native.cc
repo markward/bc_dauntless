@@ -12,6 +12,7 @@
 
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
+#include "app_rows.h"
 #include "effect_drain.h"
 #include "method_table.h"
 #include "native_base.h"
@@ -20,6 +21,7 @@
 
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/weapon_geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -489,10 +491,141 @@ PyObject* w_fire_dumb(PyObject* self, PyObject* const*, Py_ssize_t nargs, PyObje
     return r ? none() : nullptr;
 }
 
+// ── The weapon geometry's C front-ends (C runtime phase 2 Task 11 fix
+// round 1) ──────────────────────────────────────────────────────────────────
+// CalculateRoughDirection, PhaserBank.CanHit and PhaserSystem._can_engage
+// read their inputs as the deleted Python helpers did (the emitter's record,
+// the ship's GetWorldRotation, the objects' GetWorldLocation and
+// frames.containing_set) and compute through weapon_geometry.h's one
+// implementation, which the kernels' twins call too. The deleted helpers
+// (weapon_subsystems._emitter_world_direction / _emitter_in_arc /
+// _target_within_range_gu / _same_set) are frozen in
+// tests/helpers/oracle_weapon_geometry.py; the names are bound to the
+// module functions below.
+namespace geom {
+
+// `ship.GetWorldRotation()` when `ship` is not None, has one and it answers
+// a TGMatrix3: *has true and its nine floats row-major (the deleted guards:
+// `ship is not None and hasattr(...)`, `isinstance(rot, TGMatrix3)`).
+// 0, or -1.
+int world_rotation(PyObject* ship, double rot[9], bool* has) {
+    *has = false;
+    if (ship == Py_None) return 0;
+    Ref m(ncall0(ship, "GetWorldRotation"));
+    if (!m) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    PyTypeObject* mt = registered_matrix_type();
+    const int is = mt != nullptr ? PyObject_IsInstance(m.get(), reinterpret_cast<PyObject*>(mt)) : 0;
+    if (is <= 0) return is;
+    static const char* const kNames[9] = {"m00", "m01", "m02", "m10", "m11",
+                                          "m12", "m20", "m21", "m22"};
+    for (int i = 0; i < 9; ++i) {
+        Ref v(PyObject_GetAttrString(m.get(), kNames[i]));
+        if (!v || to_double(v.get(), &rot[i]) < 0) return -1;
+    }
+    *has = true;
+    return 0;
+}
+
+// The emitter's record (its row, else its parked record): TypeError for an
+// object that is no ShipSubsystem.
+const cb::SubsystemRow* emitter_record(PyObject* emitter, const char* what) {
+    const cb::SubsystemRow* r = sub::record_of(emitter);
+    if (r == nullptr && !PyErr_Occurred())
+        PyErr_Format(PyExc_TypeError, "%s: %.200s is no ShipSubsystem", what,
+                     Py_TYPE(emitter)->tp_name);
+    return r;
+}
+
+// hasattr(o, name): 1 / 0 (an AttributeError), or -1.
+int has_attr(PyObject* o, PyObject* name) {
+    PyObject* v = nullptr;
+    const int r = _PyObject_LookupAttr(o, name, &v);
+    Py_XDECREF(v);
+    return r;
+}
+
+// A TGPoint3-like's x, y, z. 0, or -1.
+int xyz(PyObject* p, cb::Vec3* out) {
+    const char* axes[3] = {"x", "y", "z"};
+    for (int i = 0; i < 3; ++i) {
+        Ref a(PyObject_GetAttrString(p, axes[i]));
+        if (!a || to_double(a.get(), &(*out)[i]) < 0) return -1;
+    }
+    return 0;
+}
+
+// weapon_subsystems._emitter_world_direction(emitter, ship): a fresh TGPoint3.
+PyObject* world_direction(PyObject* emitter, PyObject* ship) {
+    const cb::SubsystemRow* e = emitter_record(emitter, "CalculateRoughDirection");
+    if (e == nullptr) return nullptr;
+    double rot[9];
+    bool has;
+    if (world_rotation(ship, rot, &has) < 0) return nullptr;
+    e = sub::record_of(emitter);  // re-fetched: GetWorldRotation may run Python
+    if (e == nullptr) return emitter_record(emitter, "CalculateRoughDirection"), nullptr;
+    const cb::Vec3 d = cb::emitter_world_direction(*e, has ? rot : nullptr);
+    return make_point_nothrow(d[0], d[1], d[2]);
+}
+
+// weapon_subsystems._emitter_in_arc(emitter, ship, aim): 1 / 0, or -1.
+int in_arc(PyObject* emitter, PyObject* ship, const cb::Vec3& aim) {
+    if (emitter_record(emitter, "_emitter_in_arc") == nullptr) return -1;
+    double rot[9];
+    bool has;
+    if (world_rotation(ship, rot, &has) < 0) return -1;
+    const cb::SubsystemRow* e = emitter_record(emitter, "_emitter_in_arc");
+    if (e == nullptr) return -1;
+    return cb::emitter_in_arc(*e, has ? rot : nullptr, aim) ? 1 : 0;
+}
+
+// `obj.GetWorldLocation()`: 1 with *out, 0 for an object with none, -1.
+int world_location(PyObject* obj, cb::Vec3* out) {
+    Ref p(ncall0(obj, "GetWorldLocation"));
+    if (!p) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    return xyz(p.get(), out) < 0 ? -1 : 1;
+}
+
+// weapon_subsystems._target_within_range_gu(ship, target, max_range_gu): a
+// None side is out of range; an object with no GetWorldLocation (a legacy
+// fixture) is in range; a target outside the ship's set (frames.
+// containing_set; a setless side shares none) is out. 1 / 0, or -1.
+int within_range_gu(PyObject* ship, PyObject* target, double max_range_gu) {
+    if (ship == Py_None || target == Py_None) return 0;
+    PyObject* nm_loc = NM("GetWorldLocation");
+    const int hs = has_attr(ship, nm_loc);
+    if (hs < 0) return -1;
+    const int ht = hs ? has_attr(target, nm_loc) : 0;
+    if (ht < 0) return -1;
+    if (!hs || !ht) return 1;
+    Ref sa(mcall("engine.systems.frames", "containing_set", {ship}));
+    if (!sa) return -1;
+    if (sa.get() == Py_None) return 0;
+    Ref sb(mcall("engine.systems.frames", "containing_set", {target}));
+    if (!sb) return -1;
+    if (sa.get() != sb.get()) return 0;
+    cb::Vec3 sp, tp;
+    const int a = world_location(ship, &sp);
+    if (a <= 0) return a < 0 ? -1 : 1;
+    const int b = world_location(target, &tp);
+    if (b <= 0) return b < 0 ? -1 : 1;
+    return cb::within_range(sp, tp, max_range_gu) ? 1 : 0;
+}
+
+}  // namespace geom
+
+// CalculateRoughDirection(): the mount direction in WORLD space (geom).
 PyObject* w_rough_direction(PyObject* self, PyObject*) {
     Ref ship(sub::climb_to_ship(self, nullptr));
     if (!ship) return nullptr;
-    return mcall(WS, "_emitter_world_direction", {self, ship.get()});
+    return geom::world_direction(self, ship.get());
 }
 
 PyObject* w_weapon_appeal(PyObject* self, PyObject*) {
@@ -1096,14 +1229,7 @@ PyObject* pb_can_hit(PyObject* self, PyObject* point) {
         }
     }
     if (max_range > 0.0 && dist > max_range) return PyLong_FromLong(0);
-    Ref ax(PyFloat_FromDouble(dx / dist)), ay(PyFloat_FromDouble(dy / dist)),
-        az(PyFloat_FromDouble(dz / dist));
-    if (!ax || !ay || !az) return nullptr;
-    Ref aim(call(cls.get(), {ax.get(), ay.get(), az.get()}));
-    if (!aim) return nullptr;
-    Ref in(mcall(WS, "_emitter_in_arc", {self, ship.get(), aim.get()}));
-    if (!in) return nullptr;
-    const int ti = PyObject_IsTrue(in.get());
+    const int ti = geom::in_arc(self, ship.get(), {dx / dist, dy / dist, dz / dist});
     return ti < 0 ? nullptr : PyLong_FromLong(ti ? 1 : 0);
 }
 
@@ -1715,8 +1841,10 @@ int two(const char* what, Py_ssize_t nargs, PyObject* kwnames) {
 PyObject* ps_can_engage(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
     if (two("_can_engage", nargs, kwnames) < 0) return nullptr;
     Ref range(mattr(WS, "PHASER_MAX_RANGE_GU"));
-    if (!range) return nullptr;
-    return mcall(WS, "_target_within_range_gu", {args[0], args[1], range.get()});
+    double r;
+    if (!range || to_double(range.get(), &r) < 0) return nullptr;
+    const int in = geom::within_range_gu(args[0], args[1], r);
+    return in < 0 ? nullptr : PyBool_FromLong(in);
 }
 
 // _HeldFireWeaponSystem._can_engage: no gate.
@@ -2661,7 +2789,59 @@ PyObject* py_tractor_sync(PyObject*, PyObject* sys) {
     return tractor_sync(sys) < 0 ? nullptr : none();
 }
 
+// weapon_emitter_world_direction(emitter, ship) /
+// weapon_emitter_in_arc(emitter, ship, aim) /
+// weapon_target_within_range_gu(ship, target, max_range_gu): the geometry's
+// C front-ends (geom), bound to weapon_subsystems' names.
+PyObject* py_world_direction(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"emitter", "ship", nullptr};
+    PyObject *emitter, *ship;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "OO:_emitter_world_direction",
+                                     const_cast<char**>(kwlist), &emitter, &ship))
+        return nullptr;
+    return geom::world_direction(emitter, ship);
+}
+
+PyObject* py_in_arc(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"emitter", "ship", "aim_world", nullptr};
+    PyObject *emitter, *ship, *aim_world;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "OOO:_emitter_in_arc",
+                                     const_cast<char**>(kwlist), &emitter, &ship, &aim_world))
+        return nullptr;
+    cb::Vec3 aim;
+    if (geom::xyz(aim_world, &aim) < 0) return nullptr;
+    const int in = geom::in_arc(emitter, ship, aim);
+    return in < 0 ? nullptr : PyBool_FromLong(in);
+}
+
+PyObject* py_within_range(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"ship", "target", "max_range_gu", nullptr};
+    PyObject *ship, *target, *limit;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "OOO:_target_within_range_gu",
+                                     const_cast<char**>(kwlist), &ship, &target, &limit))
+        return nullptr;
+    double r;
+    if (to_double(limit, &r) < 0) return nullptr;
+    const int in = geom::within_range_gu(ship, target, r);
+    return in < 0 ? nullptr : PyBool_FromLong(in);
+}
+
 PyMethodDef kDefs[] = {
+    {"weapon_emitter_world_direction",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_world_direction)),
+     METH_VARARGS | METH_KEYWORDS,
+     "weapon_emitter_world_direction(emitter, ship): CalculateRoughDirection's world\n"
+     "direction (weapon_geometry.h; the deleted weapon_subsystems._emitter_world_direction)."},
+    {"weapon_emitter_in_arc",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_in_arc)),
+     METH_VARARGS | METH_KEYWORDS,
+     "weapon_emitter_in_arc(emitter, ship, aim_world): `aim_world` in the emitter's firing\n"
+     "arc (weapon_geometry.h; the deleted weapon_subsystems._emitter_in_arc)."},
+    {"weapon_target_within_range_gu",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_within_range)),
+     METH_VARARGS | METH_KEYWORDS,
+     "weapon_target_within_range_gu(ship, target, max_range_gu): in range, the same-set\n"
+     "guard included (weapon_geometry.h; the deleted _target_within_range_gu)."},
     {"weapon_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_weapon_init)),
      METH_FASTCALL,
      "weapon_init(obj, kind): a weapon constructor's record defaults (weapons_native.h)."},

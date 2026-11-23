@@ -128,18 +128,18 @@ def test_position_orientation_property_does_not_leak_to_data_bag():
 # End-to-end arc gating — the original symptom this bug class produced.
 # ---------------------------------------------------------------------------
 
-class _FakeEmitter:
-    """Minimal stand-in for ShipSubsystem matching _emitter_in_arc's reads."""
-    _arc_set = True
-    def __init__(self, d, r, aw, ah):
-        _sm.put(self, _direction=d)
-        _sm.put(self, _right=r)
-        self._arc_w     = aw
-        self._arc_h     = ah
-    def GetDirection(self):       return _sm.get(self, '_direction')
-    def GetRight(self):           return _sm.get(self, '_right')
-    def GetArcWidthAngles(self):  return self._arc_w
-    def GetArcHeightAngles(self): return self._arc_h
+def _FakeEmitter(d, r, aw, ah):
+    """A real PhaserBank whose record holds the emitter's mount (the gate is
+    C: weapons_native.cc geom -> weapon_geometry.cc emitter_in_arc; the
+    duck-typed double the deleted Python helper read is frozen with it in
+    tests/helpers/oracle_weapon_geometry.py). Up is the body +Z the
+    double's missing GetUp defaulted to."""
+    from engine.appc.subsystems import PhaserBank
+    b = PhaserBank("OrientationArc")
+    _sm.put(b, _direction=d, _right=r, _up=TGPoint3(0.0, 0.0, 1.0),
+            _arc_set=True, _arc_width_lo=aw[0], _arc_width_hi=aw[1],
+            _arc_height_lo=ah[0], _arc_height_hi=ah[1])
+    return b
 
 
 def test_dorsal_phaser1_arc_rejects_target_dead_ahead():

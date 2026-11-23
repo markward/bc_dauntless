@@ -83,6 +83,7 @@ from engine.appc import native_combat as nc
 from engine.appc import sensor_contacts
 from engine.appc import native_motion as _native_motion
 from engine.appc import weapon_subsystems as ws
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
@@ -471,7 +472,7 @@ def _bears(tractors, ship, target):
     """Whether any projector's arc holds `target` (the walk's own test)."""
     for i in range(tractors.GetNumWeapons()):
         em = tractors.GetWeapon(i)
-        if ws._emitter_in_arc(em, ship, ws._resolve_bank_aim_world(em,
+        if _owg._emitter_in_arc(em, ship, ws._resolve_bank_aim_world(em,
                                                                     target)):
             return True
     return False

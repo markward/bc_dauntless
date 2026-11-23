@@ -188,10 +188,23 @@ bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
     const SubsystemRow& e = sub(m, emitter);
     const double* rot = nullptr;
     if (ship != -1) rot = xform(m, obj(m, ship)).rot;
+    return emitter_in_arc(e, rot, aim);
+}
 
-    // _emitter_world_direction
+// ── weapon_subsystems.py:138 _emitter_world_direction (CalculateRoughDirection)
+
+Vec3 emitter_world_direction(const SubsystemRow& e, const double* rot) {
     Vec3 world_dir = e._direction;
     if (rot) world_dir = mult_matrix_left(rot, world_dir);
+    return world_dir;
+}
+
+// ── The firing arc over its inputs (the one implementation: the kernels'
+// _emitter_in_arc above and the SDK methods' C front-ends) ─────────────────
+
+bool emitter_in_arc(const SubsystemRow& e, const double* rot, const Vec3& aim) {
+    // _emitter_world_direction
+    const Vec3 world_dir = emitter_world_direction(e, rot);
 
     if (!e._arc_set) return dot(world_dir, aim) > 0.0;
 
@@ -224,9 +237,8 @@ bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
 // ── weapon_subsystems.py:483 _emitter_forward_world (skew=False) ────────────
 
 Vec3 _emitter_forward_world(const Mirror& m, int64_t emitter, int64_t ship) {
-    Vec3 local = sub(m, emitter)._direction;
-    if (ship != -1) local = mult_matrix_left(xform(m, obj(m, ship)).rot, local);
-    return local;
+    const SubsystemRow& e = sub(m, emitter);
+    return emitter_world_direction(e, ship != -1 ? xform(m, obj(m, ship)).rot : nullptr);
 }
 
 // ── subsystems.py target_offset_world (K1M F11; native-only fire M5) ──────
@@ -381,6 +393,10 @@ bool _target_within_range_gu(const Mirror& m, int64_t ship, int64_t target,
     if (set_a == -1 || set_a != containing_set(m, t)) return false;
     const Vec3 sp = world_location(m, s);
     const Vec3 tp = world_location(m, t);
+    return within_range(sp, tp, max_range_gu);
+}
+
+bool within_range(const Vec3& sp, const Vec3& tp, double max_range_gu) {
     const double dx = tp[0] - sp[0], dy = tp[1] - sp[1], dz = tp[2] - sp[2];
     const double dist_sq = dx * dx + dy * dy + dz * dz;
     return dist_sq <= max_range_gu * max_range_gu;

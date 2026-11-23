@@ -49,9 +49,22 @@
 // native Python is called out to, by name at each call: native_combat's K1
 // SDK routes (k1_can_fire, k1_fire, k1_dumb_fire, push_pulse_params,
 // push_ammo_launch; the bridge, Task 20), weapon_subsystems' module helpers
-// (_game_time, the geometry helpers, the projectile module resolution), the
-// event manager's AddEvent, the sound manager, FloatRangeWatcher's
-// _fire_crossed, projectiles.register, dev_mode.
+// (_game_time, the projectile module resolution), the event manager's
+// AddEvent, the sound manager, FloatRangeWatcher's _fire_crossed,
+// projectiles.register, dev_mode, subsystems.subsystem_world_position
+// (CanHit's mount) and frames.containing_set (the range gate's same-set
+// test).
+//
+// THE WEAPON GEOMETRY (Task 11 fix round 1): CalculateRoughDirection,
+// PhaserBank.CanHit and PhaserSystem._can_engage compute through
+// weapon_geometry.h's one implementation (emitter_world_direction /
+// emitter_in_arc / within_range, which the kernels' twins call), reading
+// the emitter's record and the ship's GetWorldRotation / the objects'
+// GetWorldLocation as the deleted Python helpers did (weapons_native.cc
+// geom; frozen oracle tests/helpers/oracle_weapon_geometry.py). The module
+// functions weapon_emitter_world_direction / weapon_emitter_in_arc /
+// weapon_target_within_range_gu are those front-ends, bound to
+// weapon_subsystems' names for engine callers.
 //
 // THREADS: every record write refuses off the main thread FIRST, nothing
 // written (subsystems_native.h main_only). Reads are any thread's (the GIL).

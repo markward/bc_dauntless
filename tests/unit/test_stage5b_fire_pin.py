@@ -187,6 +187,11 @@ _NOW_C_STAGE910 = frozenset({
 _NOW_C_T8 = frozenset({
     ("engine.core.ids", "get_object_by_id"),
 })
+#: C runtime phase 2 Task 11 fix round 1: the range gate's Python body is
+#: deleted; the name is bound to its C front-end (weapons_native.cc geom).
+_NOW_C_T11F = frozenset({
+    ("engine.appc.weapon_subsystems", "_target_within_range_gu"),
+})
 #: C runtime phase 2 Task 11: the weapon classes' `_can_engage` are C
 #: methods from the method table (methods/weapon.def), no Python code.
 _NOW_C_T11 = frozenset({
@@ -471,6 +476,13 @@ def test_every_name_is_spelled_as_the_code_spells_it():
             assert getattr(obj, "__code__", None) is None, (
                 "C runtime phase 2 Task 8 replaced this Python def with C",
                 key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
+            continue
+        if key in _NOW_C_T11F:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 11 fix round 1 replaced this Python "
+                "def with C", key)
             assert getattr(_h, obj.__name__, None) is obj, (
                 "a host function", key, obj)
             continue

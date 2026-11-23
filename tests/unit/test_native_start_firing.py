@@ -429,11 +429,16 @@ _FALLBACK_OF = {"descriptor_set": "system"}
 # pinned unseen, on the fallback too, by
 # test_an_instance_patch_of_can_engage_is_not_seen), and the fields it
 # writes are the weapon record's C members, with no descriptor __set__ for
-# a patch to reach.)
+# a patch to reach. range_fn left with Task 11 fix round 1: the C
+# `_can_engage` computes the range through weapon_geometry.h, not through
+# the weapon_subsystems name, so a patch of `_target_within_range_gu` is
+# reached by no native caller and no frozen body -- pinned unseen, with its
+# Python callers still seeing it, by test_native_weapon_geometry.py's
+# test_a_patched_range_helper_reaches_python_callers_only.)
 @pytest.mark.parametrize("patch", [
     "gate_fn", "is_disabled_class",
     "get_parent_ship_class", "implements",
-    "out_of_action", "range_fn",
+    "out_of_action",
 ])
 def test_a_patch_is_called(patch):
     """On the fallback (a row-less target, or system) the old body calls the

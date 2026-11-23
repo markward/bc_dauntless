@@ -11,22 +11,24 @@ A target at body-space vector v passes when:
 from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3
-from engine.appc.subsystems import _emitter_in_arc
+from engine.appc.subsystems import PhaserBank, _emitter_in_arc
 
 
-class _FakeEmitter:
-    """Minimal stand-in for a ShipSubsystem-derived emitter."""
-    def __init__(self, direction=(0,1,0), right=(1,0,0),
+def _FakeEmitter(direction=(0, 1, 0), right=(1, 0, 0),
                  arc_width=(-math.pi/4, math.pi/4),
                  arc_height=(-math.pi/8, math.pi/8)):
-        _sm.put(self, _direction=TGPoint3(*direction))
-        _sm.put(self, _right=TGPoint3(*right))
-        self._arc_w     = arc_width
-        self._arc_h     = arc_height
-    def GetDirection(self):       return _sm.get(self, '_direction')
-    def GetRight(self):           return _sm.get(self, '_right')
-    def GetArcWidthAngles(self):  return self._arc_w
-    def GetArcHeightAngles(self): return self._arc_h
+    """A real PhaserBank whose record holds the emitter's mount: the gate
+    is C (weapons_native.cc geom -> weapon_geometry.cc emitter_in_arc; the
+    re-anchor of Task 11 fix round 1 -- the duck-typed double the deleted
+    Python helper read is frozen with it in tests/helpers/
+    oracle_weapon_geometry.py). Up is the body +Z the double's missing
+    GetUp defaulted to."""
+    b = PhaserBank("ArcGate")
+    _sm.put(b, _direction=TGPoint3(*direction), _right=TGPoint3(*right),
+            _up=TGPoint3(0.0, 0.0, 1.0), _arc_set=True,
+            _arc_width_lo=arc_width[0], _arc_width_hi=arc_width[1],
+            _arc_height_lo=arc_height[0], _arc_height_hi=arc_height[1])
+    return b
 
 
 def test_target_dead_ahead_passes():
@@ -70,12 +72,10 @@ def test_target_behind_fails_even_with_full_arc():
 
 
 def test_emitter_without_arc_setters_uses_90deg_cone():
-    """A bare emitter (no GetArcWidthAngles) — fallback to dot > 0."""
-    class _BareEmitter:
-        def __init__(self):
-            _sm.put(self, _direction=TGPoint3(0.0, 1.0, 0.0))
-        def GetDirection(self): return _sm.get(self, '_direction')
-    bare = _BareEmitter()
+    """A bare emitter (no arc bounds) — fallback to dot > 0."""
+    # A bank with no arc bounds authored (its record's _arc_set clear).
+    bare = _FakeEmitter()
+    _sm.put(bare, _arc_set=False)
     assert _emitter_in_arc(bare, None, TGPoint3(0.0,  1.0, 0.0)) is True
     assert _emitter_in_arc(bare, None, TGPoint3(0.0, -1.0, 0.0)) is False
 

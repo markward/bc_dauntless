@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
+from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import k1_reference as ref  # noqa: E402
@@ -333,10 +334,16 @@ def test_emitter_in_arc_matches(world):
         _tv = c, d; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         ship = w.galaxy if i % 13 else None
         aim = _aim(rng, i)
-        want = ws._emitter_in_arc(em, ship, aim)
+        want = _owg._emitter_in_arc(em, ship, aim)
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(ship), (aim.x, aim.y, aim.z))
         assert got is want, (i, _sm.get(em, '_arc_set'))
+        # The SDK methods' C front-end (weapons_native.cc geom): the same
+        # implementation from the emitter's record and GetWorldRotation.
+        assert ws._emitter_in_arc(em, ship, aim) is want, i
+        if ship is not None:
+            got_dir = _hx(ws._emitter_world_direction(em, ship))
+            assert got_dir == _hx(_owg._emitter_world_direction(em, ship)), i
         seen[want] += 1
     assert seen[True] > 100 and seen[False] > 100
 
@@ -354,7 +361,7 @@ def test_emitter_in_arc_nan_up_dot_reads_pitch_half_pi(world):
     for lo, hi in ((0.0, math.pi / 2), (0.0, 1.0), (math.pi, 0.0)):
         _tv = lo, hi; _sm.put(em, _arc_height_lo=_tv[0]); _sm.put(em, _arc_height_hi=_tv[1])
         aim = TGPoint3(0.0, 1.0, 0.0)
-        want = ws._emitter_in_arc(em, w.galaxy, aim)
+        want = _owg._emitter_in_arc(em, w.galaxy, aim)
         got = _h.combat_test_emitter_in_arc(
             _slot(em), _slot(w.galaxy), (0.0, 1.0, 0.0))
         assert got is want
@@ -576,10 +583,11 @@ def test_range_gate_matches(world):
             target.SetTranslateXYZ(p.x + limit, p.y, p.z)
         if i % 53 == 0 and target is not None:
             target.SetTranslateXYZ(NAN, 0.0, 0.0)
-        want = ws._target_within_range_gu(ship, target, limit)
+        want = _owg._target_within_range_gu(ship, target, limit)
         got = _h.combat_test_target_within_range_gu(
             _slot(ship), _slot(target), limit)
         assert got is want, i
+        assert ws._target_within_range_gu(ship, target, limit) is want, i
         seen[want] += 1
     assert seen[True] > 50 and seen[False] > 50
 
@@ -588,7 +596,9 @@ def test_range_gate_cross_set_and_setless(world):
     w = world
     w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.far.SetTranslateXYZ(0.0, 1.0, 0.0)      # close, but in another set
+    assert _owg._target_within_range_gu(w.galaxy, w.far, 700.0) is False
     assert ws._target_within_range_gu(w.galaxy, w.far, 700.0) is False
+    assert w.galaxy.GetPhaserSystem()._can_engage(w.galaxy, w.far) is False
     assert _h.combat_test_target_within_range_gu(
         _slot(w.galaxy), _slot(w.far), 700.0) is False
     w.setless.SetTranslateXYZ(0.0, 1.0, 0.0)
@@ -721,3 +731,86 @@ def test_bank_aim_world_with_memo_matches(world):
             if i % 7 == 0:
                 step_memo.forget()
     assert _h.combat_test_mount_memo_size() == 0
+
+
+# ── The SDK methods' C front-ends (C runtime phase 2 Task 11 fix round 1) ──
+# CalculateRoughDirection, PhaserBank.CanHit and PhaserSystem._can_engage
+# compute through weapon_geometry.h's one implementation (the kernels'),
+# reading the emitter's record and GetWorldRotation / GetWorldLocation as
+# the deleted Python helpers did: each against the frozen oracle.
+
+def test_calculate_rough_direction_matches_the_oracle(world):
+    w, rng = world, random.Random(SEED + 41)
+    for i in range(200):
+        _place(rng, w.galaxy)
+        em = rng.choice(w.phasers + w.tubes + w.tractors)
+        _mount_random(rng, em)
+        want = _hx(_owg._emitter_world_direction(em, w.galaxy))
+        assert _hx(em.CalculateRoughDirection()) == want, i
+
+
+def test_phaser_bank_can_hit_matches_the_oracle(world):
+    """CanHit(point): in the bank's arc (the oracle's _emitter_in_arc of the
+    unit aim from the bank's world mount) and within its max damage
+    distance."""
+    w, rng = world, random.Random(SEED + 43)
+    seen = {0: 0, 1: 0}
+    for i in range(300):
+        _place(rng, w.galaxy)
+        bank = rng.choice(w.phasers)
+        from engine.appc.subsystems import subsystem_world_position
+        o = subsystem_world_position(bank, w.galaxy)
+        reach = 1.2 * (bank.GetProperty().GetMaxDamageDistance() or 100.0)
+        if i % 2:
+            # Along the bank's world direction, jittered: in its arc often.
+            f = _owg._emitter_world_direction(bank, w.galaxy)
+            k = rng.uniform(0.05, 1.2) * reach
+            j = 0.3 * k
+            p = TGPoint3(o.x + f.x * k + rng.uniform(-j, j),
+                         o.y + f.y * k + rng.uniform(-j, j),
+                         o.z + f.z * k + rng.uniform(-j, j))
+        else:
+            p = TGPoint3(o.x + rng.uniform(-reach, reach),
+                         o.y + rng.uniform(-reach, reach),
+                         o.z + rng.uniform(-reach, reach))
+        d = TGPoint3(p.x - o.x, p.y - o.y, p.z - o.z)
+        dist = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+        rng_max = bank.GetProperty().GetMaxDamageDistance()
+        want = int(dist > 0.0 and not (rng_max > 0.0 and dist > rng_max)
+                   and _owg._emitter_in_arc(
+                       bank, w.galaxy,
+                       TGPoint3(d.x / dist, d.y / dist, d.z / dist)))
+        got = bank.CanHit(p)
+        assert got == want, i
+        seen[got] += 1
+    assert seen[0] > 20 and seen[1] > 20
+
+
+def test_phaser_can_engage_matches_the_oracle(world):
+    w, rng = world, random.Random(SEED + 47)
+    ph = w.galaxy.GetPhaserSystem()
+    seen = {True: 0, False: 0}
+    for i in range(200):
+        target = rng.choice((w.vorcha, w.warbird, w.far, w.setless, None))
+        if target is not None:
+            _place(rng, target, spread=800.0)
+        want = _owg._target_within_range_gu(w.galaxy, target,
+                                            ws.PHASER_MAX_RANGE_GU)
+        assert ph._can_engage(w.galaxy, target) is want, i
+        seen[want] += 1
+    assert seen[True] > 20 and seen[False] > 20
+
+
+def test_a_patched_range_helper_reaches_python_callers_only(world,
+                                                           monkeypatch):
+    """Option A: a patch of weapon_subsystems._target_within_range_gu is
+    seen by a Python caller of the name, never by the C `_can_engage`."""
+    w = world
+    w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
+    w.vorcha.SetTranslateXYZ(0.0, 100.0, 0.0)
+    calls = []
+    monkeypatch.setattr(ws, "_target_within_range_gu",
+                        lambda *a: calls.append(a) or False)
+    assert ws._target_within_range_gu(w.galaxy, w.vorcha, 700.0) is False
+    assert w.galaxy.GetPhaserSystem()._can_engage(w.galaxy, w.vorcha) is True
+    assert len(calls) == 1
