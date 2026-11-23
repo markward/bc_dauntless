@@ -2363,8 +2363,10 @@ int remove_name(PyObject* lst, PyObject* name) {
 // `for handlers in list(table.values()): handlers[:] = [h for h in handlers
 // if not test(h[0], h[1])]` -- each list walked live (its own iterator),
 // then replaced in place; an error from `test` leaves that list as it was
-// and propagates. 0, or -1 with an error.
-int filter_table(PyObject* self, Field f, PyObject* test) {
+// and propagates. `test(owner, name)` answers 1 (drop) / 0 (keep) / -1
+// with an error. 0, or -1 with an error.
+template <class Test>
+int filter_table_with(PyObject* self, Field f, Test&& test) {
     PyObject* table = nullptr;
     const int has = table_of(self, f, false, &table);
     if (has <= 0) return has;
@@ -2385,13 +2387,9 @@ int filter_table(PyObject* self, Field f, PyObject* test) {
             }
             PyObject* owner = item(h, 0);
             PyObject* name = owner != nullptr ? item(h, 1) : nullptr;
-            PyObject* r = name != nullptr
-                              ? PyObject_CallFunctionObjArgs(test, owner, name, nullptr)
-                              : nullptr;
+            const int drop = name != nullptr ? test(owner, name) : -1;
             Py_XDECREF(name);
             Py_XDECREF(owner);
-            const int drop = r != nullptr ? PyObject_IsTrue(r) : -1;
-            Py_XDECREF(r);
             if (drop < 0 || (drop == 0 && PyList_Append(kept, h) < 0)) ok = false;
             Py_DECREF(h);
         }
@@ -2403,7 +2401,24 @@ int filter_table(PyObject* self, Field f, PyObject* test) {
     return rc;
 }
 
+// filter_table_with a Python test: `test(owner, name)`'s truth.
+int filter_table(PyObject* self, Field f, PyObject* test) {
+    return filter_table_with(self, f, [test](PyObject* owner, PyObject* name) {
+        PyObject* r = PyObject_CallFunctionObjArgs(test, owner, name, nullptr);
+        const int drop = r != nullptr ? PyObject_IsTrue(r) : -1;
+        Py_XDECREF(r);
+        return drop;
+    });
+}
+
 }  // namespace
+
+int remove_broadcast_methods_if(PyObject* manager, int (*test)(void*, PyObject*, PyObject*),
+                                void* ctx) {
+    return filter_table_with(manager, &Tables::methods, [test, ctx](PyObject* o, PyObject* n) {
+        return test(ctx, o, n);
+    });
+}
 
 int init_names() {
 #define EB_INIT(fn, text) \

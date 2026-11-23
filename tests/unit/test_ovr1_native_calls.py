@@ -20,6 +20,8 @@ Covered here:
     instance attribute or a class patch of it; a Python caller still sees
     either; the TEST-ONLY post observer (tests/helpers/event_posts.py) sees
     both.
+  * ai_teardown.silence (slice 4e-i) is C: the manager's method handlers
+    go through the C filter, never a patched RemoveBroadcastHandlersIf.
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
@@ -531,3 +533,66 @@ def test_the_roster_reads_a_ships_c_get_ai_for_a_rowless_slot(monkeypatch):
     assert ship.GetAI() is None                      # a Python caller
     with pytest.raises(TypeError, match="_NotANode"):
         ai_driver.tick_all_ai(1.0 / 60.0)
+
+
+# ── ai_teardown.silence is C (slice 4e-i) ────────────────────────────────
+
+class _Owner:
+    def Event(self, _evt):
+        pass
+
+
+def test_silence_is_the_c_function_and_ignores_a_patched_filter(monkeypatch):
+    """ai_teardown.silence is ai_teardown_native.h's C body: it filters the
+    manager's method handlers through the C filter (event_bus.h
+    remove_broadcast_methods_if), never a patch of RemoveBroadcastHandlersIf
+    (class or instance); a Python caller of that method still sees the
+    patch. The owner's wrapper is silenced and off the handler list."""
+    from engine.appc import ai_teardown
+    from engine.appc.events import TGEventManager, TGPythonInstanceWrapper
+    assert ai_teardown.silence is _h.ai_teardown_silence
+    owner = _Owner()
+    w = TGPythonInstanceWrapper()
+    owner.pEventHandler = w
+    w.SetPyWrapper(owner)
+    em = App.g_kEventManager
+    em.AddBroadcastPythonMethodHandler(App.ET_OBJECT_DESTROYED, w, "Event")
+    patched = []
+    monkeypatch.setattr(TGEventManager, "RemoveBroadcastHandlersIf",
+                        lambda self, funcs=None, methods=None:
+                        patched.append("class"))
+    ai_teardown.silence([owner])
+    assert patched == []
+    assert w.GetPyWrapper() is None
+    assert all(e[0] is not w for e in em.GetBroadcastMethodHandlers().get(
+        App.ET_OBJECT_DESTROYED, []))
+    em.RemoveBroadcastHandlersIf(methods=lambda a, b: False)  # Python caller
+    assert patched == ["class"]
+
+
+def test_silence_matches_an_alias_sharing_an_owners_dict():
+    """An owner is matched by identity OR by its __dict__ (the native
+    SelectTarget binding is an alias object sharing the SDK instance's
+    __dict__): a wrapper and a process that answer the alias are silenced."""
+    from engine.appc import ai_teardown
+    from engine.appc.events import TGPythonInstanceWrapper
+    from engine.appc.time_slice import PythonMethodProcess, g_kAIManager
+    owner = _Owner()
+    alias = _Owner()
+    alias.__dict__ = owner.__dict__
+    w = TGPythonInstanceWrapper()
+    w.SetPyWrapper(alias)               # held strongly: not on the owner
+    em = App.g_kEventManager
+    em.AddBroadcastPythonMethodHandler(App.ET_OBJECT_DESTROYED, w, "Event")
+    proc = PythonMethodProcess()
+    proc.SetFunction(alias, "Event")
+    g_kAIManager.Add(proc)
+    owner.proc = proc
+    try:
+        ai_teardown.silence([owner])
+        assert w.GetPyWrapper() is None
+        assert all(e[0] is not w for e in em.GetBroadcastMethodHandlers().get(
+            App.ET_OBJECT_DESTROYED, []))
+        assert proc not in g_kAIManager._live()
+    finally:
+        g_kAIManager.Remove(proc)

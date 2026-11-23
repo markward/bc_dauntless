@@ -253,49 +253,11 @@ def _release_event_creator_children(owners, in_tree) -> None:
                 _release_condition(cond)
 
 
-def silence(owners) -> None:
-    """Stop every wrapper, broadcast handler and time-slice process that
-    belongs to one of `owners`. An owner is matched by identity or by its
-    __dict__ (the native SelectTarget binding is an alias object sharing the
-    SDK instance's __dict__)."""
-    if not owners:
-        return
-    import App
-    from engine.appc.events import TGPythonInstanceWrapper
-    from engine.appc.time_slice import g_kAIManager
-
-    owner_ids = {id(o) for o in owners}
-    owner_dicts = {id(o.__dict__) for o in owners
-                   if getattr(o, "__dict__", None) is not None}
-
-    def owned(py) -> bool:
-        if py is None:
-            return False
-        if id(py) in owner_ids:
-            return True
-        d = getattr(py, "__dict__", None)
-        return d is not None and id(d) in owner_dicts
-
-    wrappers = {}
-    for o in owners:
-        for v in list(getattr(o, "__dict__", {}).values()):
-            if isinstance(v, TGPythonInstanceWrapper):
-                wrappers[id(v)] = v
-    def teardown(w, _method) -> bool:
-        if id(w) in wrappers:
-            return True
-        get = getattr(type(w), "GetPyWrapper", None)
-        if get is not None and owned(get(w)):
-            wrappers[id(w)] = w
-            return True
-        return False
-
-    # In place: a dispatch in progress iterates a snapshot.
-    App.g_kEventManager.RemoveBroadcastHandlersIf(methods=teardown)
-    for w in wrappers.values():
-        # Events addressed to the wrapper (an AI timer's) now reach nobody.
-        w.SetPyWrapper(None)
-    for proc in g_kAIManager._live():
-        resolve = getattr(proc, "_resolve_instance", None)
-        if resolve is not None and owned(resolve()):
-            g_kAIManager.Remove(proc)
+# silence(owners) is C (Ruling OVR-1 slice 4e-i;
+# native/src/host/ai_teardown_native.h): stop every wrapper, broadcast
+# handler and time-slice process that belongs to one of `owners`, an owner
+# matched by identity or by its __dict__ (the native SelectTarget binding is
+# an alias object sharing the SDK instance's __dict__); the event manager's
+# method handlers filtered through the C filter, never a patch of
+# RemoveBroadcastHandlersIf. release_tree calls this binding.
+silence = _h.ai_teardown_silence

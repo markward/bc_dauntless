@@ -269,11 +269,9 @@ _PROX_BUILD = ("Stage 11+12 B3: the proximity table build is C (proximity_"
                "pass.cc), rebuilt on an epoch move; it reads each check's "
                "_anchor, a Python property (engine Python, per check)")
 REMAINING: dict = {
-    ("engine/appc/ai_teardown.py", "silence"): (False, _RELEASE_TREE),
-    ("engine/appc/ai_teardown.py", "silence.<locals>.owned"): (
-        False, _RELEASE_TREE),
-    ("engine/appc/ai_teardown.py", "silence.<locals>.teardown"): (
-        False, _RELEASE_TREE),
+    # (silence and its owned / teardown closures are C since Ruling OVR-1
+    # slice 4e-i, ai_teardown_native.h: the two Python methods it still
+    # calls stay.)
     ("engine/appc/events.py", "TGPythonInstanceWrapper.GetPyWrapper"): (
         False, _RELEASE_TREE),
     ("engine/appc/time_slice.py", "PythonMethodProcess._resolve_instance"): (

@@ -28,6 +28,7 @@ set(HOST_BINDINGS_SOURCES
     subsystem_deliveries.cc
     death_native.cc
     dev_log.cc
+    ai_teardown_native.cc
     breakup_native.cc
     rocks_native.cc
     radiation_chunk.cc

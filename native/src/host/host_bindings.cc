@@ -37,6 +37,7 @@
 #include "subsystem_deliveries.h"
 #include "death_native.h"
 #include "dev_log.h"
+#include "ai_teardown_native.h"
 #include "breakup_native.h"
 #include "rocks_native.h"
 #include "weapons_native.h"
@@ -23379,6 +23380,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // 12 slice 3).
     if (dauntless::host::death::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::dev_log::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::ai_teardown::install(m.ptr()) < 0) throw py::error_already_set();
     // The breakup and the severance (breakup_native.h; Task 12 slice 3d).
     if (dauntless::host::breakup::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::rocks::install(m.ptr()) < 0) throw py::error_already_set();

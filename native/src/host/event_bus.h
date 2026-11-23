@@ -280,6 +280,14 @@ PyObject* remove_all_broadcast_handlers(PyObject* self, PyObject* const* args,
 PyObject* remove_broadcast_handlers_if(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                        PyObject* kwnames);
 
+// RemoveBroadcastHandlersIf(methods=...) with a C test (Ruling OVR-1 slice
+// 4e-i: ai_teardown_native.h silence's predicate, no Python callable): the
+// same filter step over `manager`'s method handlers, `test(ctx, wrapper,
+// method_name)` answering 1 (drop) / 0 (keep) / -1 with an error. 0, or -1
+// with an error.
+int remove_broadcast_methods_if(PyObject* manager, int (*test)(void*, PyObject*, PyObject*),
+                                void* ctx);
+
 // event_bus_register(events_globals, wrapper_cls), METH_FASTCALL: hold
 // engine/appc/events.py's namespace (the globals the bodies read) and
 // `wrapper_cls`'s own GetPyWrapper and _owner_gone (the stock bodies that
