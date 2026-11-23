@@ -1846,6 +1846,11 @@ def _reset_leakable_engine_globals_body():
         # tests; never handed on.
         if hasattr(_h_phase, "death_set_final_observer"):
             _h_phase.death_set_final_observer(None)
+        # The C release_tree's TEST-ONLY observer (OVR-1 slice 4e-ii,
+        # ai_teardown_native.h): set by the death-schedule recorder and the
+        # teardown tests; never handed on.
+        if hasattr(_h_phase, "ai_set_release_tree_observer"):
+            _h_phase.ai_set_release_tree_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

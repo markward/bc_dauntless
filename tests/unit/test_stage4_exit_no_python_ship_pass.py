@@ -263,15 +263,19 @@ DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 # release_tree is reached from the dying ships' teardown AND from ClearAI
 # (tick_all_ai: a tree ending, as trees whose target died do), both per
 # event, not every tick.
-_RELEASE_TREE = ("§14 Q2: release_tree stays Python per tree (native "
-                 "release is a follow-up)")
+# Ruling OVR-1 slices 4e-i / 4e-ii made silence and release_tree C
+# (ai_teardown_native.h): what stays is the two Python methods of Python
+# engine classes the C silence still calls, per released wrapper / process.
+_RELEASE_TREE = ("the C tree release (ai_teardown_native.h) calls these "
+                 "Python methods of Python engine classes per released "
+                 "wrapper / process, per tree, not every tick")
 _PROX_BUILD = ("Stage 11+12 B3: the proximity table build is C (proximity_"
                "pass.cc), rebuilt on an epoch move; it reads each check's "
                "_anchor, a Python property (engine Python, per check)")
 REMAINING: dict = {
     # (silence and its owned / teardown closures are C since Ruling OVR-1
-    # slice 4e-i, ai_teardown_native.h: the two Python methods it still
-    # calls stay.)
+    # slice 4e-i, release_tree since 4e-ii, ai_teardown_native.h: the two
+    # Python methods the C silence still calls stay.)
     ("engine/appc/events.py", "TGPythonInstanceWrapper.GetPyWrapper"): (
         False, _RELEASE_TREE),
     ("engine/appc/time_slice.py", "PythonMethodProcess._resolve_instance"): (
@@ -560,8 +564,8 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it. Since Stage 9+10 Task D6 it holds only the
-    per-event release_tree entries (not checked here); its shape is checked
+    has been fixed; delete it. Since Stage 9+10 Task D6 it holds only
+    per-event entries (the C tree release's, not checked here); its shape is checked
     so a malformed entry cannot slip past the loop."""
     for key, value in REMAINING.items():
         assert (isinstance(key, tuple) and len(key) == 2

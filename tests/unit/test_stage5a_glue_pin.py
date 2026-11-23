@@ -80,7 +80,8 @@ ALLOWED = {
     ("engine.appc.ai_driver", "fire_ai_done"): "root done",
     # ShipClass.ClearAI is C since Task 13: its own callouts in its place.
     ("engine.appc.ships", "ShipClass._end_in_system_warp"): "root done",
-    ("engine.appc.ai_teardown", "release_tree"): "root done",
+    # (ai_teardown.release_tree left: C since Ruling OVR-1 slice 4e-ii,
+    # ai_teardown_native.h; no Python frame to enter.)
     ("engine.appc.ai", "PlainAI.GetScriptInstance"): "_script_instance is None",
     # Stage 9+10 Task B7: the four activation-edge hooks
     # (ArtificialIntelligence's and ConditionalAI's `_on_activated` /

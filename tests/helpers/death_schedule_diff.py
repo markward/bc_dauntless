@@ -52,7 +52,7 @@ THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
   P), ``light``, ``sound``, ``final``, ``SetDead``, ``end_warp``,
   ``SetTarget`` (the lock scan), ``event`` (every ``AddEvent``: type name,
   source, destination), ``splash``, ``DestroySystem`` (the subsystem's
-  name), ``release`` (``ai_teardown.release_tree``'s root), ``breakup``,
+  name), ``release`` (the C release_tree's root), ``breakup``,
   ``swallowed`` (``dev_mode.log_swallowed``: context, exception type),
   ``hook`` (an AI script's LostFocus / a condition's Deactivate), ``del``
   (a released instance's finaliser), ``react`` (armed actions about to
@@ -70,14 +70,12 @@ broadcast method handlers and the stock conditions' statuses (a death tree
 can hold a stock ConditionTimer and ConditionAttacked).
 
 WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
-(:func:`tick`) and the spies (:func:`install`). C1's walk looks its Python
-callout up by name at every call (``death_install``'s (holder, name)
-pair: ``ai_teardown.release_tree``; the blast,
-``ship_death._broadcast_destroyed`` / ``_remove`` are C since Task 12 slice
-3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c and the final
-barrage since slice 4d, each observed at its TEST-ONLY observer), so the
-module attribute :func:`install` replaces is the one that walk calls and
-nothing is re-installed. C2's walks call C (the cascade's fire since C runtime phase 2
+(:func:`tick`) and the spies (:func:`install`). C1's walk calls C only:
+the blast, ``ship_death._broadcast_destroyed`` / ``_remove`` since Task 12
+slice 3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c, the final
+barrage since slice 4d and ``ai_teardown.release_tree`` since slice 4e-ii
+(which SetAI / ClearAI and tear_down call too), each observed at its
+TEST-ONLY observer, and nothing is installed. C2's walks call C (the cascade's fire since C runtime phase 2
 Task 10, the ship's C DestroySystem, which the death bodies' seam replaces;
 the lifetime expiry and the rock retire since Ruling OVR-1 slice 4b, the
 expiry's splash seen at that seam). Only :func:`tables` moved, to the native
@@ -314,7 +312,7 @@ class World:
 def install(w):
     """Module-level stubs and spies for the run (undone with `w.mp`)."""
     import App
-    from engine.appc import death_cascade, ai_teardown, presentation_rng
+    from engine.appc import death_cascade, presentation_rng
     from engine.rocks import death as rock_death
     mp = w.mp
 
@@ -361,13 +359,14 @@ def install(w):
         w.row("splash", label)
         w.fire("splash", label)
 
-    release = ai_teardown.release_tree
-
-    def release_w(root, spare=None):
+    # The C release_tree's TEST-ONLY observer (ai_teardown_native.h; Ruling
+    # OVR-1 slice 4e-ii: the death walk, SetAI / ClearAI and tear_down call
+    # it directly), cleared by run()'s finally: the row, then the body.
+    def release_w(root, spare, body):
         w.row("release", w.label(root) if w.labels.get(root, "") != ""
               else type(root).__name__)
-        return release(root, spare=spare)
-    mp.setattr(ai_teardown, "release_tree", release_w)
+        return body(root, spare)
+    _hf.ai_set_release_tree_observer(release_w)
 
     # Every swallow, Python's and native code's: the C log_swallowed's
     # TEST-ONLY observer (dev_log.h; Ruling OVR-1 slice 4c), cleared by
@@ -663,6 +662,7 @@ def run(mp, ops) -> list:
         _hd._test_death_spy(None)
         _hd.dev_set_swallow_observer(None)
         _hd.death_set_final_observer(None)
+        _hd.ai_set_release_tree_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
         if gc_was:

@@ -3587,63 +3587,25 @@ PyObject* py_random_draw(PyObject*, PyObject* ai) {
     return object_of(child);
 }
 
-// ai_node_release(node, script, pre): the teardown's release of a node
-// (engine/appc/ai_teardown.py release_tree, as BC deletes it): the script
-// instance (`script`) and the preprocessing instance (`pre`) dropped, the
-// two native memos cleared (their keeps let go). Main thread only.
+// ai_node_release(node, script, pre): node_release (ai_native_objects.h).
 PyObject* py_node_release(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "ai_node_release(node, script, pre)");
         return nullptr;
     }
-    std::int64_t h = -1;
-    cb::AiNodeRow* r = checked_node(args[0], &h);
-    if (r == nullptr || main_only(args[0], "release") < 0) return nullptr;
     const int script = PyObject_IsTrue(args[1]);
     const int pre = PyObject_IsTrue(args[2]);
     if (script < 0 || pre < 0) return nullptr;
-    const std::int64_t isa = r->ain_isa;
-    if (script && (isa & kIsaPlain) != 0 && kept_instance_write(args[0], h, false, Py_None) < 0)
-        return nullptr;
-    if (pre && (isa & kIsaPreprocessing) != 0 &&
-        kept_instance_write(args[0], h, true, Py_None) < 0)
-        return nullptr;
-    r = row_of(h);
-    if (r == nullptr) Py_RETURN_NONE;
-    r->ain_memo_set = 0;
-    r->ain_arity_set = 0;
-    bump();
-    const Names* n = names();
-    Ref d(dict_of(args[0]));
-    if (!d || dict_pop(d.get(), n->evalfn_cache_keep) < 0 ||
-        dict_pop(d.get(), n->arity_cache_keep) < 0)
-        return nullptr;
+    if (node_release(args[0], script != 0, pre != 0) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
-// condition_live_handlers(obj): live_handlers' list (the native SetStatus's
-// fan-out), or None for an object with no `_handlers` (the deleted
-// ai_teardown._live_handlers' getattr default; review Minor 1).
 PyObject* py_condition_live_handlers(PyObject*, PyObject* obj) {
-    const Names* n = names();
-    PyObject* hs = nullptr;
-    const int found = _PyObject_LookupAttr(obj, n->handlers, &hs);
-    if (found < 0) return nullptr;
-    if (found == 0 || hs == Py_None) {
-        Py_XDECREF(hs);
-        Py_RETURN_NONE;
-    }
-    Py_DECREF(hs);
-    return live_handlers(obj);
+    return condition_live_handlers(obj);
 }
 
-// condition_release(cond): a ConditionScript's script instance dropped (the
-// teardown, as BC deletes the condition). Main thread only.
 PyObject* py_condition_release(PyObject*, PyObject* cond) {
-    std::int64_t h = -1;
-    if (checked_condition(cond, &h) == nullptr || main_only(cond, "release") < 0) return nullptr;
-    if (!is_condition_script(cond)) Py_RETURN_NONE;
-    if (cond_instance_write(cond, h, Py_None) < 0) return nullptr;
+    if (condition_release(cond) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -3700,6 +3662,58 @@ PyMethodDef kDefs[] = {
 };
 
 }  // namespace
+
+// node_release (ai_native_objects.h): the teardown's release of a node
+// (as BC deletes it): the script instance (`script`) and the preprocessing
+// instance (`pre`) dropped, the two native memos cleared (their keeps let
+// go). Main thread only.
+int node_release(PyObject* node, bool script, bool pre) {
+    std::int64_t h = -1;
+    cb::AiNodeRow* r = checked_node(node, &h);
+    if (r == nullptr || main_only(node, "release") < 0) return -1;
+    const std::int64_t isa = r->ain_isa;
+    if (script && (isa & kIsaPlain) != 0 && kept_instance_write(node, h, false, Py_None) < 0)
+        return -1;
+    if (pre && (isa & kIsaPreprocessing) != 0 && kept_instance_write(node, h, true, Py_None) < 0)
+        return -1;
+    r = row_of(h);
+    if (r == nullptr) return 0;
+    r->ain_memo_set = 0;
+    r->ain_arity_set = 0;
+    bump();
+    const Names* n = names();
+    Ref d(dict_of(node));
+    if (!d || dict_pop(d.get(), n->evalfn_cache_keep) < 0 ||
+        dict_pop(d.get(), n->arity_cache_keep) < 0)
+        return -1;
+    return 0;
+}
+
+// condition_live_handlers (ai_native_objects.h): live_handlers' list (the
+// native SetStatus's fan-out), or None for an object with no `_handlers`
+// (the deleted ai_teardown._live_handlers' getattr default; review Minor 1).
+PyObject* condition_live_handlers(PyObject* obj) {
+    const Names* n = names();
+    PyObject* hs = nullptr;
+    const int found = _PyObject_LookupAttr(obj, n->handlers, &hs);
+    if (found < 0) return nullptr;
+    if (found == 0 || hs == Py_None) {
+        Py_XDECREF(hs);
+        Py_RETURN_NONE;
+    }
+    Py_DECREF(hs);
+    return live_handlers(obj);
+}
+
+// condition_release (ai_native_objects.h): a ConditionScript's script
+// instance dropped (the teardown, as BC deletes the condition). Main thread
+// only.
+int condition_release(PyObject* cond) {
+    std::int64_t h = -1;
+    if (checked_condition(cond, &h) == nullptr || main_only(cond, "release") < 0) return -1;
+    if (!is_condition_script(cond)) return 0;
+    return cond_instance_write(cond, h, Py_None) < 0 ? -1 : 0;
+}
 
 int install(PyObject* module) {
     if (names() == nullptr) return -1;

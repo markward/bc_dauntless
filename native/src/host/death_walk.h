@@ -8,19 +8,14 @@
 // (names kept: advance, forget, entries, is_targetable_wreck, _mark_dead,
 // _clear_target_locks):
 //
-//   death_install(release_tree)
-//       a (holder, name) pair: the callout is `getattr(holder, name)`
-//       looked up AT EVERY CALL (our design; the timers' AddEvent (T10)
-//       and fire_ai_done, once cited here, are direct C calls since Ruling
-//       OVR-1 slice 2b), so a module attribute replaced later (a test, the
-//       R6 harness's spies) is the one called. ship_death installs
-//       ai_teardown.release_tree. The blast, the final barrage, the
-//       ET_OBJECT_DESTROYED broadcast and an evicted hulk's removal are C
-//       calls (death_native.h fire_blast / fire_final /
-//       broadcast_destroyed_ship / remove_ship; C runtime phase 2 Task 12
-//       slice 3d, Ruling OVR-1 slice 4d), and so is the swallow log
-//       (dev_log.h log_swallowed; slice 4c): a module attribute replaced
-//       later is never called by the walk.
+//   (No install: every callout is a C call -- the blast, the final
+//   barrage, the ET_OBJECT_DESTROYED broadcast and an evicted hulk's removal
+//   (death_native.h fire_blast / fire_final / broadcast_destroyed_ship /
+//   remove_ship; C runtime phase 2 Task 12 slice 3d, Ruling OVR-1 slice 4d),
+//   the swallow log (dev_log.h log_swallowed; slice 4c) and the tree release
+//   (ai_teardown_native.h release_tree; slice 4e-ii): a module attribute
+//   replaced later is never called by the walk. The (holder, name) callout
+//   pair `death_install` took is gone.)
 //   death_begin(ship, duration, blasts, rand)
 //       `_active.append(...)`: throes for `duration` s, the cascade's plan
 //       `blasts` (float() each), `rand` the blasts' stream (None: S1).
@@ -45,9 +40,10 @@
 // teardown: aitree::deactivate_tree(ai) (B-E5: LostFocus / Deactivate only
 // where flagged), an Exception swallowed as "deactivate AI tree on death"
 // (a BaseException propagates); ai_teardown.tear_down's `root = getattr(
-// ship, "_ai", None)` re-read, `release_tree(root)` when not None (ONE
-// Python call per tree: spec §14 Q2), and ONE `ship._ai = None` write
-// (the old two writes were the same write); then the in-system warp's end
+// ship, "_ai", None)` re-read, the C release_tree(root) when not None
+// (ai_teardown_native.h; Ruling OVR-1 slice 4e-ii, superseding spec §14
+// Q2's one Python call per tree), and ONE `ship._ai = None` write (the old
+// two writes were the same write); then the in-system warp's end
 // (travel_native.h end_in_system_warp(ship, "aborted"), the C function:
 // nothing without a flight; C runtime phase 2 Task 15); then the C `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
 // deleted frame local was (C1 review M1): a tree whose last reference it is
@@ -72,8 +68,7 @@
 // cannot parent the Python casc.* scopes the blasts open, so they fold
 // (perf-register.md note 2026-11-19).
 //
-// GC (our design; Review Focus 3): the table and the callout pairs are a
-// process-wide C root, never reachable from a Python object, exactly as the
+// GC (our design; Review Focus 3): the table is a process-wide C root, never reachable from a Python object, exactly as the
 // deleted `ship_death._active` module list (reachable from its module) was
 // a root: an entry's ship is kept alive by the table either way, and no
 // cycle can run through a root no Python object references. So nothing

@@ -17,9 +17,6 @@ from dataclasses import dataclass
 import _dauntless_host as _h
 
 import engine.dev_mode as dev_mode
-# The death walk's Python callouts are installed by ship_death's import
-# (death_install) until they are C; the rock walk's C retire reaches it.
-from engine.appc import ship_death as _ship_death  # noqa: F401
 from engine.appc.math import TGPoint3
 from engine.rocks import breakup, stats
 

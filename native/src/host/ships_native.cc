@@ -3,6 +3,7 @@
 #include "rocks_native.h"
 
 #include "ai_native_objects.h"
+#include "ai_teardown_native.h"
 #include "aitree.h"
 #include "app_rows.h"
 #include "combat_write_apply.h"
@@ -548,8 +549,8 @@ int ai_write(PyObject* self, PyObject* ai, const char* method) {
 }
 
 // `old` stopped being this ship's AI: deactivated, ET_AI_DONE announced, and
-// released as BC deletes it unless `release` is false (ai_teardown.
-// release_tree, sparing what `spare` reaches). 0, or -1.
+// released as BC deletes it unless `release` is false (the C release_tree,
+// sparing what `spare` reaches). 0, or -1.
 int retire_ai_tree(PyObject* self, PyObject* old, bool release, PyObject* spare) {
     if (aitree::deactivate_tree(old) < 0) return -1;
     // The C function directly (Ruling OVR-1, slice 2b): a patched
@@ -557,13 +558,10 @@ int retire_ai_tree(PyObject* self, PyObject* old, bool release, PyObject* spare)
     // AI walk recorder observes through its TEST-ONLY observer).
     if (ai_objects::fire_ai_done(self, old) < 0) return -1;
     if (!release) return 0;
-    Ref fn(mod_attr("engine.appc.ai_teardown", "release_tree"));
-    if (!fn) return -1;
-    Ref spare_name(PyUnicode_InternFromString("spare"));
-    Ref kw(spare_name ? PyTuple_Pack(1, spare_name.get()) : nullptr);
-    if (!kw) return -1;
-    Ref r(vcall(fn.get(), {old, spare}, kw.get()));
-    return r ? 0 : -1;
+    // The C release_tree directly (Ruling OVR-1 slice 4e-ii,
+    // ai_teardown_native.h): a patched ai_teardown.release_tree is not
+    // called (its TEST-ONLY observer sees this call).
+    return ai_teardown::release_tree(old, spare);
 }
 
 // The in-system flight's end: Task 15's C function (travel_native.h

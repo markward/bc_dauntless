@@ -18,7 +18,7 @@ engine/appc/death_cascade.py.
 
 import _dauntless_host as _h
 
-from engine.appc import ai_teardown, death_cascade, explosion_lights
+from engine.appc import death_cascade, explosion_lights
 
 # There is no selectable window after the throes. On the original exe the
 # player's target clears and the reticule vanishes on the SAME SAMPLE the
@@ -55,13 +55,13 @@ MAX_THROES_DURATION = death_cascade.THROES_MAX
 # advance()'s call site (cb.death, before K1 / K2): per blast the C
 # _fire_blast, the C final barrage (death_cascade._fire_final's body), and, at the
 # throes' end, _mark_dead's sequence (SetDead, the AI teardown with
-# ai_teardown.release_tree, _end_in_system_warp, the C _broadcast_destroyed)
-# and the lock scan in C; the C _remove for an evicted hulk. The one
-# Python callout (release_tree) is looked up by name at every call
-# (death_walk.h); the blast, the broadcast and the removal are direct C
-# calls (Task 12 slice 3d), and so are the swallow log (the C
-# log_swallowed, Ruling OVR-1 slice 4c) and the final barrage (slice 4d), so
-# replacing those module attributes changes Python callers only.
+# the C release_tree, _end_in_system_warp, the C _broadcast_destroyed)
+# and the lock scan in C; the C _remove for an evicted hulk. Every callout
+# is a direct C call: the blast, the broadcast and the removal (Task 12
+# slice 3d), the swallow log (the C log_swallowed, Ruling OVR-1 slice 4c),
+# the final barrage (slice 4d) and the tree release (the C release_tree,
+# slice 4e-ii), so replacing those module attributes changes Python callers
+# only, and nothing is installed.
 #
 # entries() reads the table back: [{"ship", "phase" ("throes" | "hulk"),
 # "time_left", "cascade": None | {"duration", "elapsed", "blasts",
@@ -128,7 +128,7 @@ def _mark_dead(ship) -> None:
     re-enables collisions, FireScript's stops firing) and detach — but
     WITHOUT ET_AI_DONE: that event means "the tree finished", and missions
     gate beats on it. A ship that died did not finish its orders. Then the
-    tree is released here, as the delete does (ai_teardown.release_tree):
+    tree is released here, as the delete does (the C release_tree):
     until a collection, a dead tree's ConditionTimers (each in a cycle with
     its condition) kept firing ET_AI_TIMER
     (tests/integration/test_presentation_rng_falsifier.py).
@@ -194,12 +194,3 @@ def reset() -> None:
     _h.death_reset()
     explosion_lights.reset()
 
-
-def install_walk() -> None:
-    """Register the death walk's callout (death_walk.h death_install): a
-    (holder, name) pair the C walk looks up at every call. Called once,
-    below."""
-    _h.death_install((ai_teardown, "release_tree"))
-
-
-install_walk()

@@ -14,7 +14,7 @@ import pytest
 
 import _dauntless_host as _h
 import App
-from engine.appc import ai_teardown, ship_death
+from engine.appc import ship_death
 from engine.core.ids import implements
 from tests.helpers import event_posts
 
@@ -50,10 +50,21 @@ class _Ship:
         self.log.append("SetDead")
 
 
-def test_the_ai_root_is_freed_after_the_destroyed_broadcast(monkeypatch):
+@pytest.fixture
+def _release_stub():
+    """The walk's release_tree is C (Ruling OVR-1 slice 4e-ii): stubbed at
+    its TEST-ONLY observer, which replaces the body for these doubles (as
+    the module patch did), then cleared."""
+    def install(fn):
+        _h.ai_set_release_tree_observer(lambda root, spare, body: fn())
+    yield install
+    _h.ai_set_release_tree_observer(None)
+
+
+def test_the_ai_root_is_freed_after_the_destroyed_broadcast(
+        monkeypatch, _release_stub):
     log = []
-    monkeypatch.setattr(ai_teardown, "release_tree",
-                        lambda root, spare=None: log.append("release"))
+    _release_stub(lambda: log.append("release"))
     # ET_OBJECT_DESTROYED is the C broadcast (Task 12 slice 3d): seen at
     # the event manager it posts to.
 
@@ -92,14 +103,13 @@ class _RaisingRoot(_Root):
 
 
 def test_a_raising_deactivate_is_swallowed_and_the_teardown_goes_on(
-        monkeypatch, _swallows):
+        monkeypatch, _swallows, _release_stub):
     from engine import dev_mode
     patched = []
     monkeypatch.setattr(dev_mode, "log_swallowed",
                         lambda ctx, e: patched.append(ctx))
     log = []
-    monkeypatch.setattr(ai_teardown, "release_tree",
-                        lambda root, spare=None: log.append("release"))
+    _release_stub(lambda: log.append("release"))
     ship = _Ship(log)
     ship._ai = _RaisingRoot(log)
     ship_death._mark_dead(ship)

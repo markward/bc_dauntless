@@ -71,13 +71,14 @@
 //   name at call time as the deleted body made it: every event post through
 //   App.g_kEventManager.AddEvent (ET_TARGET_WAS_CHANGED, unguarded);
 //   set_index.on_target_changed; the target menu's rows (SetTarget's
-//   headless fallback, swallowed); ai_teardown.release_tree (SDK __del__
-//   teardown); the projectile
+//   headless fallback, swallowed); the projectile
 //   modules (`__import__`, GetName / GetLaunchSpeed / GetPowerCost); the
 //   subsystem, weapon and ObjectEmitter constructors; native_combat's
 //   push_mount_order / push_arriving / push_posed_parts (the bridge, Task
 //   20); events._resolve_handler and
-//   the death script; dev_mode.log_swallowed.
+//   the death script; dev_mode.log_swallowed. (SetAI / ClearAI's retired
+//   tree is released by the C release_tree, ai_teardown_native.h, since
+//   Ruling OVR-1 slice 4e-ii: no callout.)
 //
 // THREADS -- THE MAIN-THREAD RULE: every record write (each setter, SetAI,
 // ClearAI, SetTarget, SetAlertLevel, SetupProperties) is refused off the

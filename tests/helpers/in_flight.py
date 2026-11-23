@@ -66,6 +66,10 @@ IN_FLIGHT_RESETS = (
     # 4d, `death_set_final_observer()`, no argument: off): left set, a
     # finished test's observer would replace every later final barrage.
     ("_dauntless_host", "death_set_final_observer"),
+    # ... and the C release_tree's (Ruling OVR-1 slice 4e-ii,
+    # `ai_set_release_tree_observer()`, no argument: off): left set, a
+    # finished test's observer would replace every later tree release.
+    ("_dauntless_host", "ai_set_release_tree_observer"),
     # The TEST-ONLY presentation observer (Stage 9+10 Task E1,
     # `presentation_set_observer()`, no argument: off): the same leak.
     ("_dauntless_host", "presentation_set_observer"),

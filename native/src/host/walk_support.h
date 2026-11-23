@@ -2,7 +2,9 @@
 // walks share (native App layer Stage 9+10, Track C review M5 / C1 review
 // N2; our design): float(o), the `getattr(o, name, None)` reads, the
 // `except` arm's handled exception (the ONE copy of its 3.11-3.14 gate),
-// the swallow every walk uses, and the install-time callout pair.
+// and the swallow every walk uses. (The install-time callout pair the death
+// and countdown walks looked up by name is gone: their callouts are C since
+// Ruling OVR-1 slices 4b-4e-ii.)
 //
 // Used by death_walk.cc, countdown_walks.cc and damage_queues.cc (Track C),
 // and for while_handling by aitree.cc and tick_queues.cc. Header-only
@@ -166,53 +168,6 @@ int swallow_cxx(const char* context, GetLog&& get_log, F&& f) {
         if (swallow_pending(context, get_log) < 0) throw py::error_already_set();
         return 0;
     }
-}
-
-// ── The install-time callout pair ───────────────────────────────────────────
-//
-// `(holder, name)`, installed once; `getattr(holder, name)` at EVERY call,
-// so a replaced attribute of the holder (a monkeypatch) is the one called.
-// The holder object is the one installed: a module swapped in sys.modules
-// is not followed (spec §6.2 C3 As-built, the two callout mechanisms).
-
-struct Callout {
-    py::object holder;
-    py::object name;
-};
-
-// `pair` as a Callout, or py::type_error(`message`) when it is not a
-// 2-tuple whose second item is a str.
-inline Callout parse_callout(const py::tuple& pair, const std::string& message) {
-    if (pair.size() != 2 || !PyUnicode_Check(pair[1].ptr())) throw py::type_error(message);
-    return Callout{py::object(pair[0]), py::object(pair[1])};
-}
-
-// Put `next` in `slot`; the old pair is released after the new one is in
-// place (a release may re-enter).
-inline void install_callout(Callout& slot, Callout next) { std::swap(slot, next); }
-
-// The callout as its holder answers NOW: a new reference, or nullptr with
-// the error set (a RuntimeError "<walk>: <what> called before <install>"
-// when it was never installed).
-inline PyObject* lookup(const Callout& c, const char* walk, const char* what,
-                        const char* install) {
-    if (!c.holder) {
-        PyErr_Format(PyExc_RuntimeError, "%s: %s called before %s", walk, what, install);
-        return nullptr;
-    }
-    return PyObject_GetAttr(c.holder.ptr(), c.name.ptr());
-}
-
-// fn(args...) for a looked-up callout `fn` (a new reference, or nullptr
-// with the error set; consumed): 0, or -1 with the error set.
-template <class... A>
-int call_owned(PyObject* fn, A... args) {
-    if (fn == nullptr) return -1;
-    PyObject* r = PyObject_CallFunctionObjArgs(fn, args..., nullptr);
-    Py_DECREF(fn);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
 }
 
 }  // namespace dauntless::host::walk_support

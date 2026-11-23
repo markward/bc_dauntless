@@ -9,6 +9,7 @@
 // GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
 // they round as Python's.
 #include "objects_native.h"
+#include "ai_teardown_native.h"
 #include "event_bus.h"
 #include "torpedoes_native.h"
 #include "debris_chunks.h"
@@ -2842,8 +2843,9 @@ int forget_deleted_all(PyObject* objs) {
             Py_XDECREF(r);
         } else {
             // The deleted body's imports, in its order (a first import runs
-            // the module).
-            for (const char* m : {"engine.appc.ai_teardown", "engine.appc.planet",
+            // the module); ai_teardown's left with its tear_down (Ruling
+            // OVR-1 slice 4e-ii: C, called directly below).
+            for (const char* m : {"engine.appc.planet",
                                   "engine.appc.registry_texture", "engine.appc.ship_lifecycle",
                                   "engine.appc.target_menu", "engine.appc.ships"}) {
                 PyObject* mod = PyImport_ImportModule(m);
@@ -2861,8 +2863,10 @@ int forget_deleted_all(PyObject* objs) {
                 const char* fn;
                 bool when;
             };
-            for (Call c : {Call{"engine.appc.ai_teardown", "tear_down", ship == 1},
-                           Call{"engine.appc.planet", "forget_deleted", true},
+            // A ship's AI tree released and detached: the C tear_down
+            // (ai_teardown_native.h), never a patch of ai_teardown.tear_down.
+            if (rc == 0 && ship == 1 && ai_teardown::tear_down(obj) < 0) rc = -1;
+            for (Call c : {Call{"engine.appc.planet", "forget_deleted", true},
                            Call{"engine.appc.ship_lifecycle", "forget", true},
                            Call{"engine.appc.registry_texture", "forget", true},
                            Call{"engine.appc.target_menu", "forget_ship", true}}) {

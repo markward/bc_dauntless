@@ -71,7 +71,7 @@
 //                                     inspector's edits)
 //   ai_node_fields(obj) -> dict       every member obj's class has
 //
-// ENGINE (ai_teardown.py; tests/helpers/ai_fields.py):
+// ENGINE (ai_teardown_native.cc calls the C functions; tests/helpers/ai_fields.py):
 //   condition_live_handlers(obj)      a condition's live handlers, or None
 //                                     with no handler list
 #pragma once
@@ -148,6 +148,20 @@ int ensure_select_target_initialized(PyObject* inst);
 // handed to observer(code_ai, body) in place of the body; unset, one null
 // check.
 PyObject* sdk_get_ship(PyObject* code_ai);
+
+// THE TEARDOWN's record writes (ai_teardown_native.h release_tree; Python:
+// ai_node_release, condition_live_handlers, condition_release):
+// node_release drops a node's script instance (`script`, a PlainAI's) and
+// preprocessing instance (`pre`, a PreprocessingAI's) and clears its two
+// native memos; condition_release drops a ConditionScript's instance
+// (nothing for a plain TGCondition). Both main thread only (RuntimeError
+// otherwise, nothing written); 0, or -1 with an error (TypeError for an
+// object with no record). condition_live_handlers: the condition's live
+// handlers in registration order, NEW; None (NEW) for an object with no
+// `_handlers`; nullptr with an error.
+int node_release(PyObject* node, bool script, bool pre);
+PyObject* condition_live_handlers(PyObject* obj);
+int condition_release(PyObject* cond);
 
 // The record's class facts for `type` (ain_kind, ain_isa, ain_hook: 1 for
 // the ConditionalAI kind, else 0), decided at construction. 0 / -1.

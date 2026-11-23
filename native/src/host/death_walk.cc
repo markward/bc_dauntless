@@ -1,12 +1,12 @@
 // native/src/host/death_walk.cc -- the ship death walk's bindings
-// (death_walk.h): the one table, the callouts, _mark_dead's sequence and the
-// lock scan. Built with -ffp-contract=off (DAUNTLESS_HOST_EXACT_FP_SOURCES):
+// (death_walk.h): the one table, _mark_dead's sequence and the lock scan. Built with -ffp-contract=off (DAUNTLESS_HOST_EXACT_FP_SOURCES):
 // death_walk_core.h's sums and compares compile here.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
 
 #include "death_walk.h"
+#include "ai_teardown_native.h"
 #include "death_native.h"
 #include "method_table.h"
 #include "ships_native.h"
@@ -45,34 +45,6 @@ using ws::present;
 Table& table() {
     static Table* t = new Table();
     return *t;
-}
-
-// The Python callout (fire_blast, broadcast_destroyed and remove are C
-// calls: death_native.h; C runtime phase 2 Task 12 slice 3d; log_swallowed
-// is C: dev_log.h, Ruling OVR-1 slice 4c; fire_final is C: death_native.h,
-// slice 4d).
-enum Callout : int {
-    kReleaseTree = 0,
-    kCallouts,
-};
-
-const char* const kCalloutNames[kCallouts] = {"release_tree"};
-
-ws::Callout* callouts() {
-    static ws::Callout* c = new ws::Callout[kCallouts];
-    return c;
-}
-
-// The callout `k` as its holder answers NOW: a new reference, or nullptr
-// with the error set.
-PyObject* callout(int k) {
-    return ws::lookup(callouts()[k], "death walk", kCalloutNames[k], "death_install");
-}
-
-// callout(k)(args...): 0, or -1 with the error set.
-template <class... A>
-int call(int k, A... args) {
-    return ws::call_owned(callout(k), args...);
 }
 
 // Interned names, made at install (never freed).
@@ -163,7 +135,12 @@ int mark_dead(PyObject* ship_in) {
         const int has_root = ai_present(ship.ptr(), n.ai, &root_raw);
         if (has_root < 0) return -1;
         const Obj root = has_root == 1 ? py::reinterpret_steal<Obj>(root_raw) : Obj();
-        if (has_root == 1 && call(kReleaseTree, root.ptr()) < 0) return -1;
+        // The C release_tree (ai_teardown_native.h; Ruling OVR-1 slice
+        // 4e-ii: no callout, a patched ai_teardown.release_tree is not
+        // called).
+        if (has_root == 1 &&
+            dauntless::host::ai_teardown::release_tree(root.ptr(), Py_None) < 0)
+            return -1;
         if (clear_ai_slot(ship.ptr(), n.ai) < 0) return -1;
     }
     // 3. any in-system warp dies with the ship (outside the AI branch):
@@ -279,21 +256,6 @@ void install(py::module_& m) {
     m.attr("DEATH_SOUND_MIN_GAP") = py::float_(dw::kSoundMinGap);
     m.attr("DEATH_FINAL_BARRAGE_LEAD") = py::float_(dw::kFinalBarrageLead);
 
-    m.def(
-        "death_install",
-        [](py::tuple release_tree) {
-            const py::tuple in[kCallouts] = {release_tree};
-            ws::Callout next[kCallouts];
-            for (int k = 0; k < kCallouts; ++k)
-                next[k] = ws::parse_callout(in[k], std::string("death_install: ") +
-                                                       kCalloutNames[k] +
-                                                       " must be a (holder, name) pair");
-            // In place before the old pair is released (`next`
-            // holds them to the end of the call).
-            for (int k = 0; k < kCallouts; ++k) std::swap(callouts()[k], next[k]);
-        },
-        "Install the death walk's callout: one (holder, name) pair, looked up "
-        "at every call (death_walk.h).");
     m.def(
         "death_begin",
         [](py::object ship, py::object duration, py::iterable blasts, py::object rand) {

@@ -22,6 +22,10 @@ Covered here:
     both.
   * ai_teardown.silence (slice 4e-i) is C: the manager's method handlers
     go through the C filter, never a patched RemoveBroadcastHandlersIf.
+  * ai_teardown.release_tree and tear_down (slice 4e-ii) are C: the death
+    walk, SetAI / ClearAI and the delete's forget_deleted call them
+    directly, never a patched module attribute; their TEST-ONLY observer
+    (``ai_set_release_tree_observer``) sees every call.
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
@@ -596,3 +600,120 @@ def test_silence_matches_an_alias_sharing_an_owners_dict():
         assert proc not in g_kAIManager._live()
     finally:
         g_kAIManager.Remove(proc)
+
+
+# ── ai_teardown.release_tree and tear_down are C (slice 4e-ii) ────────────
+
+def _released_leaf(ship, name):
+    """A PlainAI leaf with a script instance (tests/helpers/ai_fields)."""
+    from tests.helpers import ai_fields
+    leaf = PlainAI_Create(ship, name)
+    ai_fields.set(leaf, "_script_instance", _Owner())
+    return leaf
+
+
+@pytest.fixture
+def release_seen():
+    """release_tree's calls as (root, spare), at its TEST-ONLY observer
+    (ai_teardown_native.h): it sees every caller, native or Python, and
+    calls the body."""
+    seen = []
+
+    def observe(root, spare, body):
+        seen.append((root, spare))
+        return body(root, spare)
+    _h.ai_set_release_tree_observer(observe)
+    yield seen
+    _h.ai_set_release_tree_observer()
+
+
+def test_release_tree_and_tear_down_are_the_c_functions():
+    """No Python body and no install: the death walk's (holder, name)
+    callout and its install are gone."""
+    from engine.appc import ai_teardown, ship_death
+    assert ai_teardown.release_tree is _h.ai_teardown_release_tree
+    assert ai_teardown.tear_down is _h.ai_teardown_tear_down
+    assert not hasattr(_h, "death_install")
+    assert not hasattr(ship_death, "install_walk")
+
+
+def test_a_patched_release_tree_is_not_called_by_its_native_callers(
+        monkeypatch, release_seen):
+    """SetAI's and ClearAI's retirement, tear_down and the death walk's
+    _mark_dead call the C release_tree: a patch of the module attribute is
+    never called by them (the observer shows the C body ran, and the
+    released leaf lost its instance); a Python caller still reaches it."""
+    from engine.appc import ai_teardown, ship_death
+    patched = []
+    monkeypatch.setattr(ai_teardown, "release_tree",
+                        lambda root, spare=None: patched.append(root))
+    ship = ShipClass()
+    a = _released_leaf(ship, "A")
+    b = _released_leaf(ship, "B")
+    ship.SetAI(a)
+    ship.SetAI(b)                                   # retires a, sparing b
+    assert release_seen == [(a, b)]
+    assert a._script_instance is None and b._script_instance is not None
+    ship.ClearAI()                                  # retires b
+    assert release_seen[1:] == [(b, None)]
+    assert b._script_instance is None
+    c = _released_leaf(ship, "C")
+    ship.SetAI(c)
+    ai_teardown.tear_down(ship)
+    assert release_seen[2:] == [(c, None)]
+    assert c._script_instance is None and ship.GetAI() is None
+    d = _released_leaf(ship, "D")
+    ship.SetAI(d)
+    ship_death._mark_dead(ship)
+    assert release_seen[3:] == [(d, None)]
+    assert d._script_instance is None
+    assert patched == []
+    ai_teardown.release_tree(d)                     # a Python caller
+    assert patched == [d]
+
+
+def test_the_release_tree_observer_sees_the_binding_only_while_set():
+    from engine.appc import ai_teardown
+    seen = []
+    ship = ShipClass()
+    a = _released_leaf(ship, "A")
+    _h.ai_set_release_tree_observer(
+        lambda root, spare, body: seen.append((root, spare)))
+    try:
+        ai_teardown.release_tree(a)
+        assert seen == [(a, None)]
+        assert a._script_instance is not None       # the body not called
+    finally:
+        _h.ai_set_release_tree_observer()
+    ai_teardown.release_tree(a, spare=None)
+    assert seen == [(a, None)]
+    assert a._script_instance is None
+
+
+def test_tear_down_refuses_what_is_no_ship():
+    """The deleted body's `ships._C_GET_AI(ship)`: ShipClass's GetAI
+    descriptor, which refuses any other object."""
+    from engine.appc import ai_teardown
+    with pytest.raises(TypeError, match="GetAI"):
+        ai_teardown.tear_down(object())
+
+
+def test_a_deleted_ship_is_torn_down_by_the_c_tear_down(
+        monkeypatch, release_seen):
+    """The delete's forget_deleted releases a ship's tree and detaches it
+    through the C tear_down: a patch of ai_teardown.tear_down (or of
+    release_tree) is never called by it."""
+    from engine.appc import ai_teardown, objects
+    patched = []
+    monkeypatch.setattr(ai_teardown, "tear_down",
+                        lambda ship: patched.append(("tear_down", ship)))
+    monkeypatch.setattr(ai_teardown, "release_tree",
+                        lambda root, spare=None: patched.append(root))
+    ship = ShipClass()
+    a = _released_leaf(ship, "A")
+    ship.SetAI(a)
+    objects.forget_deleted(ship)
+    assert release_seen == [(a, None)]
+    assert a._script_instance is None
+    assert ShipClass.__dict__["GetAI"](ship) is None
+    assert patched == []

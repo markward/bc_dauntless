@@ -16,10 +16,6 @@ damage-pool servicing is not reconstructed.
 """
 import _dauntless_host as _h
 
-# The death walk's Python callouts are installed by ship_death's import
-# (death_install) until they are C; the C expiry's retire reaches that walk.
-from engine.appc import ship_death as _ship_death  # noqa: F401
-
 # The registry is native (native App layer Stage 9+10 Task C2; spec
 # docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §6.2 "C2
 # countdowns"; native/src/host/countdown_walks.h): a C table of the objects
