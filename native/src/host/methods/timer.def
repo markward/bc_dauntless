@@ -65,7 +65,7 @@ METHOD(TGTimerManager, tick, timers::tick, METH_O)
 DOC(TGTimerManager, tick,
     "Advance the clock by `delta`, then step every timer the manager held\n"
     "when the tick began, in insertion order: a due timer posts its event\n"
-    "(self._event_manager.AddEvent, looked up per fire) and a finished one\n"
+    "(the C AddEvent of self._event_manager, read per fire) and a finished one\n"
     "is removed. A timer removed by an earlier handler this tick is still\n"
     "stepped; one added waits for the next tick. A handler's exception\n"
     "stops the walk and propagates (native/src/host/timer_bindings.h).\n"
