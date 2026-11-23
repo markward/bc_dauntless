@@ -27,7 +27,7 @@
 //     unless the ship is dying or dead, a critical subsystem, or the ship's
 //     targetable power plant destroyed, begins the death through the one
 //     death entry: `rocks.death.begin(ship, killer=)` for a rock
-//     (`rocks.rock.is_rock`), else `ship_death.begin(ship, killer=)`.
+//     (rocks_native.h's flag), else `ship_death.begin(ship, killer=)`.
 //   DamageableObject.DamageSystem(subsystem, amount, source=None) and
 //     DestroySystem(subsystem): the methods (methods/object.def).
 //     DamageSystem: None and `float(amount) <= 0` return; the native entry
@@ -82,7 +82,7 @@
 // never called: programme spec §3.2); a test double is asked by attribute.
 // Python called out, by name at each call: native_combat.damage_system,
 // engine.core.ids.implements (through the type lookup it caches),
-// rocks.rock.is_rock, rocks.death.begin, ship_death.begin.
+// rocks.death.begin, ship_death.begin.
 //
 // THE RECORDER'S SEAM (TEST ONLY): `_test_death_spy(fn)` (None clears):
 // while set, the hull cascade's fire calls `fn("DestroySystem", ship, sub)`

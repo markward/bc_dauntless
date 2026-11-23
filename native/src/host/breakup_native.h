@@ -43,7 +43,7 @@
 // double is asked by attribute. The ship's `_iter_subsystems` attribute (a
 // test double's) is still honoured, else the C subsystem walk.
 // Python called out, by name at each call (not this file's logic):
-// damage_geometry.breakables_allowed_for, rocks.rock.is_rock (slice 4),
+// damage_geometry.breakables_allowed_for (the rock flag is rocks_native.h's),
 // damage_decals.current_game_time, host_io.hull_split_parts /
 // structure_part_at / instance_severed_parts / breach_burst (the renderer
 // facade), renderer.destroy_instance, particles.active, debris_chunk.spawn,

@@ -5,7 +5,13 @@
 #include "objects_native.h"
 #include "ships_native.h"
 
+#include <algorithm>
+#include <cstring>
+#include <cmath>
+#include <cstdint>
 #include <initializer_list>
+#include <string>
+#include <vector>
 
 namespace dauntless::host::rocks {
 namespace {
@@ -110,6 +116,444 @@ int become(PyObject* ship) {
     return 0;
 }
 
+// ── THE PLAN AND THE DEBRIS (the deleted breakup.plan, death.debris_specs) ──
+
+// The plan's constants (the deleted engine/rocks/breakup.py's; their home is
+// here, the module binds them).
+constexpr double kMajorMinRadiusGU = 1.0;
+constexpr double kChunkMinRadiusGU = 0.08;
+constexpr double kRemnantFrac = 0.30;
+constexpr long kSmallMaxCount = 12;
+constexpr double kSmallRadiusMinGU = 0.5;
+constexpr double kSmallRadiusMaxGU = 1.5;
+constexpr double kSmallVolumeFrac = 0.70;
+constexpr long kSmallMaxDraws = 48;
+constexpr double kTinySmallRadiusMinFrac = 0.3;
+constexpr double kTinySmallRadiusMaxFrac = 0.9;
+constexpr long kMaxMajorGeneration = 1;
+constexpr double kSeparationSpeedGU = 0.8;
+constexpr long kSpreadCandidates = 64;
+constexpr double kPi = 3.141592653589793;  // math.pi
+
+// zlib.crc32(s.encode("utf-8")): the crc32 name hashes rocks seed from.
+std::uint32_t crc32(const char* p, Py_ssize_t n) {
+    static std::uint32_t table[256];
+    static bool made = false;
+    if (!made) {
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            std::uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320U ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        made = true;
+    }
+    std::uint32_t c = 0xFFFFFFFFU;
+    for (Py_ssize_t i = 0; i < n; ++i)
+        c = table[(c ^ static_cast<unsigned char>(p[i])) & 0xFFU] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFU;
+}
+
+// crc32 of a str: 0 with *out, or -1 (an unencodable str).
+int crc_of(PyObject* str, std::uint32_t* out) {
+    Py_ssize_t n = 0;
+    const char* p = PyUnicode_AsUTF8AndSize(str, &n);
+    if (p == nullptr) return -1;
+    *out = crc32(p, n);
+    return 0;
+}
+
+// A private generator: CPython's random.Random(seed) for a seed below 2**32
+// (init_by_array of the one 32-bit word), its random() and uniform(a, b).
+class PyRandom {
+public:
+    explicit PyRandom(std::uint32_t seed) {
+        init_genrand(19650218U);
+        int i = 1;
+        for (int k = kN; k; --k) {
+            mt_[i] = (mt_[i] ^ ((mt_[i - 1] ^ (mt_[i - 1] >> 30)) * 1664525U)) + seed;
+            if (++i >= kN) {
+                mt_[0] = mt_[kN - 1];
+                i = 1;
+            }
+        }
+        for (int k = kN - 1; k; --k) {
+            mt_[i] = (mt_[i] ^ ((mt_[i - 1] ^ (mt_[i - 1] >> 30)) * 1566083941U)) -
+                     static_cast<std::uint32_t>(i);
+            if (++i >= kN) {
+                mt_[0] = mt_[kN - 1];
+                i = 1;
+            }
+        }
+        mt_[0] = 0x80000000U;
+    }
+    double random() {
+        const std::uint32_t a = next() >> 5, b = next() >> 6;
+        return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
+    }
+    double uniform(double a, double b) { return a + (b - a) * random(); }
+
+private:
+    static constexpr int kN = 624, kM = 397;
+    void init_genrand(std::uint32_t s) {
+        mt_[0] = s;
+        for (mti_ = 1; mti_ < kN; ++mti_)
+            mt_[mti_] = 1812433253U * (mt_[mti_ - 1] ^ (mt_[mti_ - 1] >> 30)) +
+                        static_cast<std::uint32_t>(mti_);
+    }
+    std::uint32_t next() {
+        static const std::uint32_t mag01[2] = {0x0U, 0x9908b0dfU};
+        std::uint32_t y;
+        if (mti_ >= kN) {
+            int kk = 0;
+            for (; kk < kN - kM; ++kk) {
+                y = (mt_[kk] & 0x80000000U) | (mt_[kk + 1] & 0x7fffffffU);
+                mt_[kk] = mt_[kk + kM] ^ (y >> 1) ^ mag01[y & 0x1U];
+            }
+            for (; kk < kN - 1; ++kk) {
+                y = (mt_[kk] & 0x80000000U) | (mt_[kk + 1] & 0x7fffffffU);
+                mt_[kk] = mt_[kk + (kM - kN)] ^ (y >> 1) ^ mag01[y & 0x1U];
+            }
+            y = (mt_[kN - 1] & 0x80000000U) | (mt_[0] & 0x7fffffffU);
+            mt_[kN - 1] = mt_[kM - 1] ^ (y >> 1) ^ mag01[y & 0x1U];
+            mti_ = 0;
+        }
+        y = mt_[mti_++];
+        y ^= (y >> 11);
+        y ^= (y << 7) & 0x9d2c5680U;
+        y ^= (y << 15) & 0xefc60000U;
+        y ^= (y >> 18);
+        return y;
+    }
+    std::uint32_t mt_[kN];
+    int mti_ = kN + 1;
+};
+
+struct V3 {
+    double x, y, z;
+};
+
+// libm's sin and cos called apart, as math.sin / math.cos call them: the
+// compiler must not fuse the pair into one sincos (on Darwin __sincos_stret
+// differs from sin() in the last bit), so they are called through volatile
+// pointers it cannot see through.
+double (*volatile g_sin)(double) = &::sin;
+double (*volatile g_cos)(double) = &::cos;
+
+// The deleted breakup._unit(rng).
+V3 unit(PyRandom& rng) {
+    const double z = rng.uniform(-1.0, 1.0);
+    const double t = rng.uniform(0.0, 2.0 * kPi);
+    const double s = std::sqrt(std::max(0.0, 1.0 - z * z));
+    const double c = g_cos(t);
+    const double sn = g_sin(t);
+    return V3{s * c, s * sn, z};
+}
+
+// math.dist(a, b), as CPython 3.11's vector_norm computes it (the scaled,
+// compensated sum and its differential correction; Dekker's exact product).
+struct DL {
+    double hi, lo;
+};
+DL dl_split(double x) {
+    const double c = 134217729.0 * x;
+    const double hi = c - (c - x);
+    return DL{hi, x - hi};
+}
+DL dl_mul(double x, double y) {
+    const DL a = dl_split(x), b = dl_split(y);
+    const double p = a.hi * b.hi;
+    const double q = a.hi * b.lo + a.lo * b.hi;
+    const double z = p + q;
+    return DL{z, p - z + q + a.lo * b.lo};
+}
+DL dl_fast_sum(double a, double b) {
+    const double x = a + b;
+    const double z = x - a;
+    return DL{x, b - z};
+}
+double dist(const V3& a, const V3& b) {
+    const double v[3] = {std::fabs(a.x - b.x), std::fabs(a.y - b.y), std::fabs(a.z - b.z)};
+    double mx = 0.0;
+    for (double x : v)
+        if (x > mx) mx = x;
+    if (mx == 0.0) return mx;
+    int e = 0;
+    std::frexp(mx, &e);
+    const double scale = std::ldexp(1.0, -e);
+    double csum = 1.0, frac1 = 0.0, frac2 = 0.0;
+    for (double x : v) {
+        x *= scale;
+        const DL pr = dl_mul(x, x);
+        const DL sm = dl_fast_sum(csum, pr.hi);
+        csum = sm.hi;
+        frac1 += pr.lo;
+        frac2 += sm.lo;
+    }
+    double h = std::sqrt(csum - 1.0 + (frac1 + frac2));
+    const DL pr = dl_mul(-h, h);
+    const DL sm = dl_fast_sum(csum, pr.hi);
+    csum = sm.hi;
+    frac1 += pr.lo;
+    frac2 += sm.lo;
+    const double x = csum - 1.0 + (frac1 + frac2);
+    h += x / (2.0 * h);
+    return h / scale;
+}
+
+// The deleted breakup._spread_unit: the first candidate whose nearest placed
+// direction is farthest (max with a key keeps the first maximum).
+V3 spread_unit(PyRandom& rng, const std::vector<V3>& placed) {
+    if (placed.empty()) return unit(rng);
+    V3 best{0.0, 0.0, 0.0};
+    double best_key = 0.0;
+    for (long i = 0; i < kSpreadCandidates; ++i) {
+        const V3 c = unit(rng);
+        double key = 0.0;
+        for (std::size_t j = 0; j < placed.size(); ++j) {
+            const double d = dist(c, placed[j]);
+            if (j == 0 || d < key) key = d;
+        }
+        if (i == 0 || best_key < key) {
+            best = c;
+            best_key = key;
+        }
+    }
+    return best;
+}
+
+const char* tier_of(double r) {
+    if (r < kChunkMinRadiusGU) return "dust";
+    if (r >= kMajorMinRadiusGU) return "major";
+    return "chunk";
+}
+
+PyObject* vec_tuple(const V3& v) { return Py_BuildValue("(ddd)", v.x, v.y, v.z); }
+
+// THE PLAN (the deleted breakup.plan). NEW list of breakup.PieceSpec.
+PyObject* plan(PyObject* parent_name, PyObject* parent_radius, PyObject* generation) {
+    Ref name(PyObject_Str(parent_name));
+    if (!name) return nullptr;
+    std::uint32_t seed = 0;
+    if (crc_of(name.get(), &seed) < 0) return nullptr;
+    PyRandom rng(seed);
+    const double R = PyFloat_AsDouble(parent_radius);
+    if (R == -1.0 && PyErr_Occurred()) return nullptr;
+    const double remnant_r = R * std::pow(kRemnantFrac, 1.0 / 3.0);
+    struct Sized {
+        const char* rank;
+        double r, v;
+    };
+    std::vector<Sized> sized{{"remnant", remnant_r, kRemnantFrac}};
+    if (R > 0.0) {
+        double lo = kSmallRadiusMinGU, hi = kSmallRadiusMaxGU;
+        if (remnant_r < kSmallRadiusMinGU) {
+            lo = kTinySmallRadiusMinFrac * remnant_r;
+            hi = kTinySmallRadiusMaxFrac * remnant_r;
+        }
+        std::vector<double> out;
+        double took = 0.0;
+        for (long d = 0; d < kSmallMaxDraws; ++d) {
+            if (static_cast<long>(out.size()) >= kSmallMaxCount) break;
+            const double u = rng.uniform(lo, hi);
+            const double r = remnant_r < u ? remnant_r : u;  // min(u, remnant_r)
+            const double v = std::pow(r / R, 3.0);
+            if (took + v > kSmallVolumeFrac) continue;
+            took += v;
+            out.push_back(r);
+        }
+        for (double r : out) sized.push_back({"small", r, std::pow(r / R, 3.0)});
+    }
+    Ref one(PyLong_FromLong(kMaxMajorGeneration));
+    const int capped = one ? PyObject_RichCompareBool(generation, one.get(), Py_GE) : -1;
+    if (capped < 0) return nullptr;
+    Ref spec(mod_attr("engine.rocks.breakup", "PieceSpec"));
+    Ref kw(spec ? Py_BuildValue("(sssss)", "radius_gu", "offset", "v_ratio", "tier", "rank")
+                : nullptr);
+    Ref list(kw ? PyList_New(0) : nullptr);
+    if (!list) return nullptr;
+    std::vector<V3> spread;
+    for (const Sized& s : sized) {
+        const char* tier = tier_of(s.r);
+        V3 offset;
+        if (std::strcmp(tier, "major") == 0) {
+            offset = spread_unit(rng, spread);
+            spread.push_back(offset);
+        } else {
+            offset = unit(rng);
+        }
+        if (capped && std::strcmp(tier, "major") == 0) tier = "chunk";
+        Ref r(PyFloat_FromDouble(s.r));
+        Ref off(vec_tuple(offset));
+        Ref v(PyFloat_FromDouble(s.v));
+        Ref t(PyUnicode_FromString(tier));
+        Ref rk(PyUnicode_FromString(s.rank));
+        if (!r || !off || !v || !t || !rk) return nullptr;
+        PyObject* argv[5] = {r.get(), off.get(), v.get(), t.get(), rk.get()};
+        Ref piece(PyObject_Vectorcall(spec.get(), argv, 0, kw.get()));
+        if (!piece || PyList_Append(list.get(), piece.get()) < 0) return nullptr;
+    }
+    return list.release();
+}
+
+// Three floats of a sequence: 0, or -1.
+int read3(PyObject* seq, double out[3]) {
+    for (Py_ssize_t i = 0; i < 3; ++i) {
+        Ref item(PySequence_GetItem(seq, i));
+        if (!item) return -1;
+        out[i] = PyFloat_AsDouble(item.get());
+        if (out[i] == -1.0 && PyErr_Occurred()) return -1;
+    }
+    return 0;
+}
+
+// The deleted death._strip_inward on doubles: `vel` with its component
+// toward `centre` (seen from `at`) removed; *same when unchanged.
+void strip_inward(const double vel[3], const double at[3], const double centre[3],
+                  double out[3], bool* same) {
+    double dx = centre[0] - at[0], dy = centre[1] - at[1], dz = centre[2] - at[2];
+    const double n = std::pow(dx * dx + dy * dy + dz * dz, 0.5);
+    *same = true;
+    for (int k = 0; k < 3; ++k) out[k] = vel[k];
+    if (n < 1e-9) return;
+    dx = dx / n;
+    dy = dy / n;
+    dz = dz / n;
+    const double vn = vel[0] * dx + vel[1] * dy + vel[2] * dz;
+    if (vn <= 0.0) return;
+    *same = false;
+    out[0] = vel[0] - vn * dx;
+    out[1] = vel[1] - vn * dy;
+    out[2] = vel[2] - vn * dz;
+}
+
+// `(a[0] - b[0], a[1] - b[1], a[2] - b[2])` on the Python numbers (the
+// deleted death._sub). NEW.
+PyObject* sub3(PyObject* a, PyObject* b) {
+    Ref t(PyTuple_New(3));
+    if (!t) return nullptr;
+    for (Py_ssize_t i = 0; i < 3; ++i) {
+        Ref x(PySequence_GetItem(a, i));
+        Ref y(x ? PySequence_GetItem(b, i) : nullptr);
+        PyObject* d = y ? PyNumber_Subtract(x.get(), y.get()) : nullptr;
+        if (d == nullptr) return nullptr;
+        PyTuple_SET_ITEM(t.get(), i, d);
+    }
+    return t.release();
+}
+
+PyObject* dial(const char* name) {
+    Ref n(PyUnicode_FromString(name));
+    if (!n) return nullptr;
+    Ref f(mod_attr("engine.rocks.minor_dials", "get"));
+    return f ? PyObject_CallOneArg(f.get(), n.get()) : nullptr;
+}
+
+int dial_float(const char* name, double* out) {
+    Ref v(dial(name));
+    if (!v) return -1;
+    *out = PyFloat_AsDouble(v.get());
+    return (*out == -1.0 && PyErr_Occurred()) ? -1 : 0;
+}
+
+PyObject* debris_entry(PyObject* offset, PyObject* v0, PyObject* radius, std::uint32_t seed) {
+    Ref s(PyLong_FromUnsignedLong(seed));
+    if (!s) return nullptr;
+    return Py_BuildValue("{s:O,s:O,s:O,s:O}", "offset", offset, "v0", v0, "radius", radius,
+                         "seed", s.get());
+}
+
+// THE DEBRIS (the deleted death.debris_specs). NEW tuple of dicts.
+PyObject* debris_specs(PyObject* const* a, PyObject* centre_obj) {
+    PyObject *name_in = a[0], *pieces = a[1], *at = a[2], *loc = a[3], *parent_v = a[4],
+             *vels = a[5], *R_in = a[6];
+    Ref name(PyObject_Str(name_in));
+    Ref out(name ? PyList_New(0) : nullptr);
+    if (!out) return nullptr;
+    Ref items(PySequence_Fast(pieces, "pieces must be a sequence"));
+    if (!items) return nullptr;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(items.get()); ++i) {
+        PyObject* p = PySequence_Fast_GET_ITEM(items.get(), i);
+        Ref tier(PyObject_GetAttrString(p, "tier"));
+        Ref chunk(tier ? PyUnicode_FromString("chunk") : nullptr);
+        const int is = chunk ? PyObject_RichCompareBool(tier.get(), chunk.get(), Py_NE) : -1;
+        if (is < 0) return nullptr;
+        if (is) continue;
+        Ref ati(PySequence_GetItem(at, i));
+        Ref off(ati ? sub3(ati.get(), loc) : nullptr);
+        Ref vi(off ? PySequence_GetItem(vels, i) : nullptr);
+        Ref v0(vi ? sub3(vi.get(), parent_v) : nullptr);
+        Ref radius(v0 ? PyObject_GetAttrString(p, "radius_gu") : nullptr);
+        Ref key(radius ? PyUnicode_FromFormat("%U#%zd", name.get(), i) : nullptr);
+        std::uint32_t seed = 0;
+        if (!key || crc_of(key.get(), &seed) < 0) return nullptr;
+        Ref e(debris_entry(off.get(), v0.get(), radius.get(), seed));
+        if (!e || PyList_Append(out.get(), e.get()) < 0) return nullptr;
+    }
+    const double R = PyFloat_AsDouble(R_in);
+    if (R == -1.0 && PyErr_Occurred()) return nullptr;
+    Ref gkey(PyUnicode_FromFormat("%U#gravel", name.get()));
+    std::uint32_t gseed = 0;
+    if (!gkey || crc_of(gkey.get(), &gseed) < 0) return nullptr;
+    PyRandom rng(gseed);
+    double lo = 0.0, hi = 0.0;
+    if (dial_float("debris_gravel_r_min_gu", &lo) < 0 ||
+        dial_float("debris_gravel_r_max_gu", &hi) < 0)
+        return nullptr;
+    Ref per(dial("debris_gravel_per_gu"));
+    Ref Rf(per ? PyFloat_FromDouble(R) : nullptr);
+    Ref prod(Rf ? PyNumber_Multiply(per.get(), Rf.get()) : nullptr);
+    Ref round_fn(prod ? mod_attr("builtins", "round") : nullptr);
+    Ref count(round_fn ? PyObject_CallOneArg(round_fn.get(), prod.get()) : nullptr);
+    Ref count_i(count ? PyNumber_Long(count.get()) : nullptr);
+    if (!count_i) return nullptr;
+    const long n = PyLong_AsLong(count_i.get());
+    if (n == -1 && PyErr_Occurred()) return nullptr;
+    double l[3] = {0, 0, 0}, pv[3] = {0, 0, 0}, c[3] = {0, 0, 0};
+    const bool has_centre = centre_obj != Py_None;
+    if (n > 0 && has_centre &&
+        (read3(loc, l) < 0 || read3(parent_v, pv) < 0 || read3(centre_obj, c) < 0))
+        return nullptr;
+    for (long j = 0; j < n; ++j) {
+        const double r = rng.uniform(lo, hi);
+        const V3 u = unit(rng);
+        const double reach = R * 0.5 * rng.random();
+        const double speed = kSeparationSpeedGU * rng.uniform(0.5, 1.0);
+        const double offset[3] = {u.x * reach, u.y * reach, u.z * reach};
+        double v0[3] = {u.x * speed, u.y * speed, u.z * speed};
+        if (has_centre) {
+            const double at_w[3] = {l[0] + offset[0], l[1] + offset[1], l[2] + offset[2]};
+            const double vel[3] = {pv[0] + v0[0], pv[1] + v0[1], pv[2] + v0[2]};
+            double s[3];
+            bool same = true;
+            strip_inward(vel, at_w, c, s, &same);
+            for (int k = 0; k < 3; ++k) v0[k] = s[k] - pv[k];
+        }
+        Ref o(Py_BuildValue("(ddd)", offset[0], offset[1], offset[2]));
+        Ref v(o ? Py_BuildValue("(ddd)", v0[0], v0[1], v0[2]) : nullptr);
+        Ref rr(v ? PyFloat_FromDouble(r) : nullptr);
+        Ref key(rr ? PyUnicode_FromFormat("%U#g%ld", name.get(), j) : nullptr);
+        std::uint32_t seed = 0;
+        if (!key || crc_of(key.get(), &seed) < 0) return nullptr;
+        Ref e(debris_entry(o.get(), v.get(), rr.get(), seed));
+        if (!e || PyList_Append(out.get(), e.get()) < 0) return nullptr;
+    }
+    // out.sort(key=lambda d: -d["radius"]): stable, ties keep plan order.
+    Ref sort_key(PyRun_String("lambda d: -d['radius']", Py_eval_input,
+                              PyEval_GetBuiltins(), PyEval_GetBuiltins()));
+    Ref sort_kw(sort_key ? Py_BuildValue("{s:O}", "key", sort_key.get()) : nullptr);
+    Ref sort_fn(sort_kw ? PyObject_GetAttrString(out.get(), "sort") : nullptr);
+    Ref empty(sort_fn ? PyTuple_New(0) : nullptr);
+    Ref sorted(empty ? PyObject_Call(sort_fn.get(), empty.get(), sort_kw.get()) : nullptr);
+    if (!sorted) return nullptr;
+    Ref cap_v(dial("max_debris_per_death"));
+    Ref cap_i(cap_v ? PyNumber_Long(cap_v.get()) : nullptr);
+    if (!cap_i) return nullptr;
+    const Py_ssize_t cap = PyNumber_AsSsize_t(cap_i.get(), PyExc_OverflowError);
+    if (cap == -1 && PyErr_Occurred()) return nullptr;
+    Ref kept(PySequence_GetSlice(out.get(), 0, cap));
+    return kept ? PySequence_Tuple(kept.get()) : nullptr;
+}
+
 // ── Python surface ──────────────────────────────────────────────────────────
 
 PyObject* py_is_rock(PyObject*, PyObject* o) { return PyBool_FromLong(is_rock(o) ? 1 : 0); }
@@ -136,7 +580,90 @@ PyObject* py_test_set_rock(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+// Python's binding of `args` / `kwnames` to the parameters `names` (the
+// first `required` without a default): got[i] borrowed, nullptr when not
+// given. 0, or -1 with Python's TypeError.
+int bind_args(const char* fn, const char* const* names, int count, int required,
+              PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames, PyObject** got) {
+    for (int i = 0; i < count; ++i) got[i] = nullptr;
+    if (nargs > count) {
+        PyErr_Format(PyExc_TypeError, "%s() takes at most %d positional arguments (%zd given)",
+                     fn, count, nargs);
+        return -1;
+    }
+    for (Py_ssize_t i = 0; i < nargs; ++i) got[i] = args[i];
+    for (Py_ssize_t k = 0; kwnames && k < PyTuple_GET_SIZE(kwnames); ++k) {
+        const char* kn = PyUnicode_AsUTF8(PyTuple_GET_ITEM(kwnames, k));
+        if (kn == nullptr) return -1;
+        int idx = -1;
+        for (int j = 0; j < count; ++j)
+            if (std::strcmp(kn, names[j]) == 0) idx = j;
+        if (idx < 0) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%s'", fn, kn);
+            return -1;
+        }
+        if (got[idx] != nullptr) {
+            PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument '%s'", fn, kn);
+            return -1;
+        }
+        got[idx] = args[nargs + k];
+    }
+    for (int i = 0; i < required; ++i)
+        if (got[i] == nullptr) {
+            PyErr_Format(PyExc_TypeError, "%s() missing required argument: '%s'", fn, names[i]);
+            return -1;
+        }
+    return 0;
+}
+
+PyObject* py_plan(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    static const char* const kNames[] = {"parent_name", "parent_radius_gu", "generation"};
+    PyObject* got[3];
+    if (bind_args("plan", kNames, 3, 2, args, nargs, kwnames, got) < 0) return nullptr;
+    Ref zero(PyLong_FromLong(0));
+    if (!zero) return nullptr;
+    return plan(got[0], got[1], got[2] != nullptr ? got[2] : zero.get());
+}
+
+PyObject* py_debris_specs(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    static const char* const kNames[] = {"name", "pieces", "at", "loc",
+                                         "parent_v", "vels", "R", "centre"};
+    PyObject* got[8];
+    if (bind_args("debris_specs", kNames, 8, 7, args, nargs, kwnames, got) < 0) return nullptr;
+    return debris_specs(got, got[7] != nullptr ? got[7] : Py_None);
+}
+
+PyObject* py_strip_inward(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "_strip_inward(vel, at, centre)");
+        return nullptr;
+    }
+    double v[3], a[3], c[3], out[3];
+    if (read3(args[0], v) < 0 || read3(args[1], a) < 0 || read3(args[2], c) < 0) return nullptr;
+    bool same = true;
+    strip_inward(v, a, c, out, &same);
+    if (same) return Py_NewRef(args[0]);
+    return Py_BuildValue("(ddd)", out[0], out[1], out[2]);
+}
+
 PyMethodDef kDefs[] = {
+    {"rock_breakup_plan",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_plan)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "rock_breakup_plan(parent_name, parent_radius_gu, generation=0): THE PLAN "
+     "(rocks_native.h): the list of breakup.PieceSpec. engine.rocks.breakup.plan is this "
+     "function."},
+    {"rock_debris_specs",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_debris_specs)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "rock_debris_specs(name, pieces, at, loc, parent_v, vels, R, centre=None): THE DEBRIS "
+     "(rocks_native.h). engine.rocks.death.debris_specs is this function."},
+    {"rock_strip_inward",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_strip_inward)),
+     METH_FASTCALL,
+     "rock_strip_inward(vel, at, centre): vel without its component toward centre seen from "
+     "at (vel itself when unchanged). engine.rocks.death._strip_inward is this function."},
     {"object_is_rock", reinterpret_cast<PyCFunction>(&py_is_rock), METH_O,
      "object_is_rock(obj): the rock flag of obj's record (rocks_native.h THE FLAG); False "
      "for an object with none. engine.rocks.rock.is_rock is this function."},
@@ -222,6 +749,20 @@ int install(PyObject* module) {
         }
     }
     Py_DECREF(mod_name);
+    // THE PLAN's constants, bound by engine/rocks/breakup.py.
+    PyObject* k = Py_BuildValue(
+        "{s:d,s:d,s:d,s:l,s:d,s:d,s:d,s:l,s:d,s:d,s:l,s:d,s:l}", "kMajorMinRadiusGU",
+        kMajorMinRadiusGU, "kChunkMinRadiusGU", kChunkMinRadiusGU, "kRemnantFrac", kRemnantFrac,
+        "kSmallMaxCount", kSmallMaxCount, "kSmallRadiusMinGU", kSmallRadiusMinGU,
+        "kSmallRadiusMaxGU", kSmallRadiusMaxGU, "kSmallVolumeFrac", kSmallVolumeFrac,
+        "kSmallMaxDraws", kSmallMaxDraws, "kTinySmallRadiusMinFrac", kTinySmallRadiusMinFrac,
+        "kTinySmallRadiusMaxFrac", kTinySmallRadiusMaxFrac, "kMaxMajorGeneration",
+        kMaxMajorGeneration, "kSeparationSpeedGU", kSeparationSpeedGU, "kSpreadCandidates",
+        kSpreadCandidates);
+    if (k == nullptr || PyModule_AddObject(module, "ROCK_BREAKUP", k) < 0) {
+        Py_XDECREF(k);
+        return -1;
+    }
     return 0;
 }
 

@@ -504,12 +504,15 @@ def test_an_ai_record_looks_up_no_kind(monkeypatch, cls):
 # check counts), combat_set_f 2 -> 0 (the condition-watcher values),
 # combat_get_scalar 2 -> 0, combat_get_floats 72 -> 0 (watcher_row_value)
 # and combat_set_floats 18 -> 0 (the watch values and encoded checks).
+# Re-pinned at C runtime phase 2 Task 12 slice 4: the rock flag is the
+# record's, written by C (rocks_native.h), so native_combat._flags no longer
+# pushes is_rock -- combat_set_i 50 -> 45 (one per Object row).
 EXPECTED_COUNTS = {
     'combat_register': 5,
     'combat_row_bind': 5,
     'set_index_set_handle': 5,
     'render_roster_rehandle': 5,
-    'combat_set_i': 50,
+    'combat_set_i': 45,
     'art_leaf': 5,
     'combat_set_art_detached': 5,
     'object_refresh_containing_set': 5,
@@ -541,9 +544,13 @@ FAMILY_FIELDS = {
 #: ship's references re-derived from their keeps); with those five left out
 #: the sequence is the 90-call one, digest db09d168b4ca811e02033bb6c4333d334
 #: ef0ce3427bd6300917cd8c9f8f6755a, call for call (checked at the change).
-EXPECTED_SEQUENCE_CALLS = 95
+#: C runtime phase 2 Task 12 slice 4: 95 -> 90 calls, the five
+#: `combat_set_i <row> is_rock 0` pushes gone (the rock flag is written by C,
+#: rocks_native.h); with those five put back the sequence is the 95-call
+#: one, digest e3996552...4cc6a3, call for call (checked at the change).
+EXPECTED_SEQUENCE_CALLS = 90
 EXPECTED_SEQUENCE_SHA256 = (
-    "e3996552f71024e47d7cdd683267930405a0fe31f2acc014ac4e58cce34cc6a3")
-EXPECTED_READ_FREE_CALLS = 95
+    "42b00f003f3c22f4c2157f113d8cc8606fc395859fa62c70d65298b670ff0e52")
+EXPECTED_READ_FREE_CALLS = 90
 EXPECTED_READ_FREE_SHA256 = (
-    "e3996552f71024e47d7cdd683267930405a0fe31f2acc014ac4e58cce34cc6a3")
+    "42b00f003f3c22f4c2157f113d8cc8606fc395859fa62c70d65298b670ff0e52")

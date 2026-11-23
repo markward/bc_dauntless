@@ -144,6 +144,10 @@ set(HOST_BINDINGS_SOURCES
 #                        Task 12 slice 3d): the unit scalings, the bounds
 #                        test and the part totals, the deleted Python's
 #                        arithmetic
+#   rocks_native.cc      a rock is a flag (C runtime phase 2 Task 12 slice
+#                        4): the breakup plan's radii and spread distances
+#                        (CPython 3.11's math.dist), the debris offsets and
+#                        the inward strip, the deleted Python's arithmetic
 #   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
 #                        dwell sums, the charge percentages, CanHit's
 #                        distance and aim, the deleted Python's arithmetic

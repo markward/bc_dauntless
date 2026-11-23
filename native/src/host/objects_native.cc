@@ -2378,7 +2378,7 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r.members.targetable = false;  // a placement is no target
     } else if (std::strcmp(kind, "rock") == 0) {
         // A rock spins in the frame it was given, DIRECTION_WORLD_SPACE until
-        // one is (rocks.rock._become_rock).
+        // one is (rocks_native.h BECOME).
         if (!r._angular_space_set) {
             r._angular_space = 1;
             r._angular_space_set = 1;

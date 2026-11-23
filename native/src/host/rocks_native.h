@@ -38,10 +38,27 @@
 //     deleted RockClass.SetAngularVelocity made PhysicsObjectClass's own
 //     writes: a rock's is now that method.
 //
+//   THE PLAN (the deleted breakup.plan and its helpers, now tests/helpers/
+//     oracle_rocks.py): seeded by crc32(str(parent_name)) in a private
+//     generator, CPython's random.Random for that seed (MT19937,
+//     init_by_array of the one word; random() and uniform() as CPython's),
+//     the remnant then the small rocks, a major's direction the best of 64
+//     candidates by math.dist (CPython 3.11's vector_norm, exactly); the
+//     generation cap. Returns breakup.PieceSpec (the dataclass stays).
+//   THE DEBRIS (the deleted death.debris_specs): every chunk piece (offset
+//     and v0 relative to the parent, seed crc32("<name>#<i>")), then the
+//     gravel from a private generator seeded crc32("<name>#gravel"), the
+//     minor dials read at use (minor_dials.get), sorted largest first
+//     (stable), sliced to max_debris_per_death as Python slices. The inward
+//     strip (death._strip_inward) is shared with rocks.death._break_up.
+//     libm's sin and cos are called apart (Darwin's fused sincos differs in
+//     the last bit). The constants' home is here (_h.ROCK_BREAKUP).
+//
 // THE RULE (method_table.h): GetGenus, GetShields, GetName, SetMaxShields
 // and SetCurrentShields are the C functions the method table installed.
 // Python called out by name: proximity_cache.bump, dev_mode.log_swallowed,
-// App.GENUS_ASTEROID (read at use), engine.appc.ships.ShipClass.
+// App.GENUS_ASTEROID (read at use), engine.appc.ships.ShipClass,
+// breakup.PieceSpec, minor_dials.get, builtins.round.
 //
 // Main thread, the GIL held.
 #pragma once
@@ -51,7 +68,8 @@
 namespace dauntless::host::rocks {
 
 // Adds the module functions (object_is_rock, ship_become_rock,
-// ship_maybe_become_rock, _test_set_rock). 0, or -1.
+// ship_maybe_become_rock, _test_set_rock, rock_breakup_plan,
+// rock_debris_specs, rock_strip_inward) and ROCK_BREAKUP. 0, or -1.
 int install(PyObject* module);
 
 // THE FLAG: true when `o`'s record carries it. No error, no Python.

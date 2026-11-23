@@ -12,8 +12,6 @@ Removal reuses ship_death.retire, so the ordering is exactly the ship one:
 SetDead + ET_OBJECT_DESTROYED while still in the set, then target locks
 cleared, then set removal, then ET_DELETE_OBJECT_PUBLIC.
 """
-import random
-import zlib
 from dataclasses import dataclass
 
 import _dauntless_host as _h
@@ -136,69 +134,18 @@ def _killer_centre(killer, pSet):
         return None
 
 
-def _strip_inward(vel, at, centre) -> tuple:
-    """`vel` with its component toward `centre` (seen from `at`) removed. A
-    piece born against an immovable killer must not keep flying into it: its
-    next contact would be lethal too, and the breakup would cascade."""
-    dx, dy, dz = centre[0] - at[0], centre[1] - at[1], centre[2] - at[2]
-    n = (dx * dx + dy * dy + dz * dz) ** 0.5
-    if n < 1e-9:
-        return vel
-    dx, dy, dz = dx / n, dy / n, dz / n
-    vn = vel[0] * dx + vel[1] * dy + vel[2] * dz
-    if vn <= 0.0:
-        return vel
-    return (vel[0] - vn * dx, vel[1] - vn * dy, vel[2] - vn * dz)
-
-
-def _sub(a, b) -> tuple:
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def _crc(s: str) -> int:
-    return zlib.crc32(s.encode("utf-8"))
-
-
-def debris_specs(name, pieces, at, loc, parent_v, vels, R, centre=None) -> tuple:
-    """The debris of a dead rock's free minor cloud (minor-rocks spec §4).
-
-    `pieces` is the breakup plan; `at[i]` / `vels[i]` are piece i's world
-    position and velocity (aligned with `pieces`). Every "chunk" piece --
-    a would-be major demoted by the generation cap included -- joins,
-    relative to the parent's centre `loc` and velocity `parent_v`; then
-    round(debris_gravel_per_gu x R) seeded gravel pieces. The largest
-    max_debris_per_death are kept, largest first. Pure and deterministic.
-
-    `centre` is an immovable killer's centre (or None): chunk `vels` arrive
-    already stripped; gravel gets the same _strip_inward on its world
-    velocity, so no debris keeps flying into the body that killed the rock."""
-    from engine.rocks import minor_dials as md
-    name = str(name)
-    out = []
-    for i, p in enumerate(pieces):
-        if p.tier != "chunk":
-            continue
-        out.append({"offset": _sub(at[i], loc), "v0": _sub(vels[i], parent_v),
-                    "radius": p.radius_gu, "seed": _crc("%s#%d" % (name, i))})
-    R = float(R)
-    rng = random.Random(_crc(name + "#gravel"))
-    lo = float(md.get("debris_gravel_r_min_gu"))
-    hi = float(md.get("debris_gravel_r_max_gu"))
-    for j in range(int(round(md.get("debris_gravel_per_gu") * R))):
-        r = rng.uniform(lo, hi)
-        u = breakup._unit(rng)
-        reach = R * 0.5 * rng.random()
-        speed = breakup.kSeparationSpeedGU * rng.uniform(0.5, 1.0)
-        offset = (u[0] * reach, u[1] * reach, u[2] * reach)
-        v0 = (u[0] * speed, u[1] * speed, u[2] * speed)
-        if centre is not None:
-            at_w = (loc[0] + offset[0], loc[1] + offset[1], loc[2] + offset[2])
-            vel = (parent_v[0] + v0[0], parent_v[1] + v0[1], parent_v[2] + v0[2])
-            v0 = _sub(_strip_inward(vel, at_w, centre), parent_v)
-        out.append({"offset": offset, "v0": v0,
-                    "radius": r, "seed": _crc("%s#g%d" % (name, j))})
-    out.sort(key=lambda d: -d["radius"])      # stable: ties keep plan order
-    return tuple(out[:int(md.get("max_debris_per_death"))])
+#: The deleted Python's _strip_inward (rocks_native.h): `vel` with its
+#: component toward `centre` (seen from `at`) removed, `vel` itself when
+#: unchanged. A piece born against an immovable killer must not keep flying
+#: into it: its next contact would be lethal too.
+_strip_inward = _h.rock_strip_inward
+#: THE DEBRIS (rocks_native.h; the deleted Python is tests/helpers/
+#: oracle_rocks.py debris_specs): `debris_specs(name, pieces, at, loc,
+#: parent_v, vels, R, centre=None)` -> the dead rock's free-cloud debris
+#: (minor-rocks spec §4): every "chunk" piece, then round(debris_gravel_per_gu
+#: x R) gravel pieces from a private C generator seeded by crc32(name +
+#: "#gravel"), the largest max_debris_per_death kept, largest first.
+debris_specs = _h.rock_debris_specs
 
 
 def _game_time() -> float:

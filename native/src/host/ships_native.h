@@ -76,7 +76,7 @@
 //   modules (`__import__`, GetName / GetLaunchSpeed / GetPowerCost); the
 //   subsystem, weapon and ObjectEmitter constructors; native_combat's
 //   push_mount_order / push_arriving / push_posed_parts (the bridge, Task
-//   20); rocks.rock.maybe_become_rock (Task 12); events._resolve_handler and
+//   20); events._resolve_handler and
 //   the death script; dev_mode.log_swallowed.
 //
 // THREADS -- THE MAIN-THREAD RULE: every record write (each setter, SetAI,

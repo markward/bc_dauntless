@@ -2,6 +2,9 @@
 
 # `can_detect` port map: native combat step K1 / §7.6 items 2-4
 
+> **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
+
+
 > **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
 
 > **Superseded in part (2026-11-22, C runtime phase 2 Task 19):** the sensors' `_known_objects` and `_probe_ids` and the subsystem's `_radiation_out` (rows 19, 25, 26) are native record members with no descriptor. `AddProbe`, `probes()`, `IsObjectKnown`, `Add/RemoveKnownObject` and the contact manager's wipe (`_forget_known_objects`) are C methods (`methods/subsystem.def`, `subsystems_native.cc`); a contact's id is GetObjID's SLOT body (`_obj_id`), never a patch. `_is_offline` reads the flag through the C `_radiation_outage` (`subsystems.radiation_outage`, still `is True`). Behaviour unchanged.

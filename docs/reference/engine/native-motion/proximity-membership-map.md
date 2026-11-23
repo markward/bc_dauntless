@@ -4,6 +4,9 @@
 
 # Proximity query table: membership map (spec §5.1 step 1c)
 
+> **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
+
+
 Branch read: `project/combat_threading` at `2369cba41`, through `git show` / `git grep`. SDK = `sdk/Build/scripts/` of the configured BC SDK.
 Abbreviations: PL = `engine/appc/planet.py`, SETS = `engine/appc/sets.py`, OBJ = `engine/appc/objects.py`, NC = `engine/appc/native_combat.py`, CI = `engine/appc/contact_index.py`, PT = `engine/appc/proximity_table.py`, PRJ = `engine/appc/projectiles.py`, SD = `engine/appc/ship_death.py`, HL = `engine/host_loop.py`, LP = `engine/core/loop.py`, MH = `native/src/combat/include/dauntless/combat/mirror.h`.
 Line numbers are this branch's. Anything I did not read directly in code is marked **inferred**. Nothing was run.
