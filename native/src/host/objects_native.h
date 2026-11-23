@@ -45,12 +45,13 @@
 //   tests/fixtures/p2_group_membership_multi_vectors.json.gz.
 //
 // SDK-forced and engine Python called out, each by name at call time as the
-// deleted body made it: every event is posted through
-// `App.g_kEventManager.AddEvent` (SetName, SetHailable, SetScannable, the
-// membership and group-changed posts); registry_texture, presentation_rng's
+// deleted body made it: registry_texture, presentation_rng's
 // scope, render_instances / renderer / frames (GetRandomPointOnModel),
 // placement's waypoint registry, object_lifetime, contact_refresh,
 // ship_lifecycle, collision_state, visible_damage, glow_maps, ids.implements.
+// Every event post (SetName, SetHailable, SetScannable, the membership and
+// group-changed posts) is the C AddEvent, event_bus.h `post` (Ruling OVR-1
+// slice 2b: a patch is seen by Python callers only).
 //
 // THREADS -- THE MAIN-THREAD RULE (Task 8 fix round 1, as Task 7's
 // templates; Stage 11+12 A2-1 / AB-2): every write of an object's record --

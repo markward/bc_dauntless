@@ -49,11 +49,13 @@
 // native Python is called out to, by name at each call: native_combat's K1
 // SDK routes (k1_can_fire, k1_fire, k1_dumb_fire, push_pulse_params,
 // push_ammo_launch; the bridge, Task 20), weapon_subsystems' module helpers
-// (_game_time, the projectile module resolution), the event manager's
-// AddEvent, the sound manager, FloatRangeWatcher's _fire_crossed,
+// (_game_time, the projectile module resolution), the sound manager,
+// FloatRangeWatcher's _fire_crossed,
 // projectiles.register, dev_mode, subsystems.subsystem_world_position
 // (CanHit's mount, only where the twin cannot answer: below) and
-// frames.containing_set (the range gate's same-set test).
+// frames.containing_set (the range gate's same-set test). Every event post
+// is the C AddEvent, event_bus.h `post` (Ruling OVR-1 slice 2b: a patch is
+// seen by Python callers only).
 //
 // THE WEAPON GEOMETRY (Task 11 fix round 1): CalculateRoughDirection,
 // PhaserBank.CanHit and PhaserSystem._can_engage compute through

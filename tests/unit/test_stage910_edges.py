@@ -1137,12 +1137,15 @@ def test_a_patched_get_all_ais_in_tree_on_a_stock_tree_is_not_called(
         where, monkeypatch):
     """THE PATCH RULE (controller ruling on the A+B review I-1; ai_walk.h;
     it supersedes the B4 review m-3 premise that GetAllAIsInTree is "App
-    (SWIG) surface": the SDK's App.py binds none). EDGE / ACTION hooks
-    (Activate / Deactivate, a condition's SetActive / SetInactive, GotFocus
-    / LostFocus, `_on_activated` / `_on_deactivated`, ClearAI, builder and
-    SDK block functions, script-instance hooks) are CALLED when patched;
-    tree-STATE READS (HasFocus, GetAI, GetAllAIsInTree, GetStatus,
-    IsActive, ...) are read from the rows and a patch is not seen. So the
+    (SWIG) surface": the SDK's App.py binds none), as restated by Ruling
+    OVR-1 (option A): SDK-forced Python hooks (a condition instance's
+    Activate / Deactivate, a focus instance's GotFocus / LostFocus, builder
+    and SDK block functions, script-instance hooks) are CALLED; a node's or
+    condition's own App-side hooks (a condition's SetActive / SetInactive,
+    `_on_activated` / `_on_deactivated`, the ship's ClearAI) run their C
+    bodies and a patch or override of them is NOT called; tree-STATE READS
+    (HasFocus, GetAI, GetAllAIsInTree, GetStatus, IsActive, ...) are read
+    from the rows and a patch is not seen. So the
     detach lists a stock tree on the rows and never calls a GetAllAIsInTree
     override -- on the instance or patched on the stock class -- and runs
     no `tree_nodes` op, while the LostFocus edge behind it is called. (A

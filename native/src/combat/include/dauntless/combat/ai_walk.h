@@ -239,9 +239,11 @@
 //    node, the previous one while a LostFocus raised) outlive the list,
 //    in that order. Not called (THE PATCH RULE, below): a node's own
 //    `GetAllAIsInTree`, `HasFocus` or `SetInactive`, or a patched
-//    `ai_driver._dispatch_lost_focus`; the hooks behind them (LostFocus,
-//    `_on_deactivated`, a condition's SetInactive and Deactivate) are
-//    edges, decided as on a walk's edge, so a patch is called. So an
+//    `ai_driver._dispatch_lost_focus`; the hooks behind them are edges,
+//    decided as on a walk's edge (THE PATCH RULE): a focus instance's
+//    `LostFocus` and a condition instance's `Deactivate` (SDK-forced
+//    Python) are called; a node's own `_on_deactivated` or a condition's
+//    own `SetInactive` (a patch or an override) is not. So an
 //    override of `GetAllAIsInTree` on a stock-kind class, a patch of a
 //    stock class or an instance attribute is NOT called for a tree the
 //    rows can follow (only a NotStock node or a -2 member sends the tree to
@@ -264,8 +266,9 @@
 //    `Activate` / `Deactivate`, a focus instance's `GotFocus` /
 //    `LostFocus`, builder and SDK block functions, EvalFuncs, script
 //    instances, and a foreign node type's `_DISPATCH_BY_TYPE` handler (the
-//    extension point). Still by attribute (method_table.h's honour list,
-//    T20): the ship's `ClearAI` at the root end (`root_done`). The walk
+//    extension point). The ship's `ClearAI` at the root end
+//    (`root_done`) is ShipClass's C function too (Ruling OVR-1 slice 4g,
+//    consent #8). The walk
 //    itself runs on the main thread only (the host's `require_main_walk`,
 //    A+B review M-1).
 //  - The root end's lists: a store compares the row as it is
@@ -497,9 +500,12 @@ public:
     // The oracle's US_DONE tail for root `root`, after the host's roster
     // decided on the rows (Stage 9+10 Task B4, spec §5.2 B-E5) that the
     // root's `ain_done_fired` was clear (now set) and the ship row's
-    // `ai_root` is still `root`: `clear = getattr(ship, "ClearAI", None)`,
-    // `if callable(clear): clear()`, else `fire_ai_done(ship, ai)` by
-    // global name.
+    // `ai_root` is still `root`: an App ship's C `ClearAI` (method_table.h
+    // call_native; a patch, an override or an instance attribute is not
+    // called, Ruling OVR-1 slice 4g). Only a ship no App class declares it
+    // on keeps `clear = getattr(ship, "ClearAI", None)`, `if
+    // callable(clear): clear()`, else fire_ai_done's C function, called
+    // directly (never by global name).
     virtual int root_done(int64_t ship, int64_t root) = 0;
 
     // ── Stage 9+10 Task B1: the activation edges' Python arm (spec §5.2

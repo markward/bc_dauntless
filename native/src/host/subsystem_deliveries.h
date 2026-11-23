@@ -43,14 +43,15 @@
 // not yet native (ShipClass's GetRepairSubsystem, IsDestroyBrokenSystems)
 // and an object that is no
 // App object (a test double) are asked by attribute. SDK-forced and
-// not-moving Python is called out to, by name at each call: the event
-// manager's AddEvent, FloatRangeWatcher._fire_crossed (the SDK's range
+// not-moving Python is called out to, by name at each call:
+// FloatRangeWatcher._fire_crossed (the SDK's range
 // handlers), contact_refresh.mark_dirty,
 // objects' IsTargetable fallback, the sound
 // manager, ship_death.deliver_splash, events.WeaponHitEvent,
 // engine.core.ids.implements, print. The swallow log and the --developer
 // flag are C (dev_log.h log_swallowed / developer_mode; Ruling OVR-1 slice
-// 4f: no lookup).
+// 4f: no lookup), and so is every event post: the C AddEvent, event_bus.h
+// `post` (Ruling OVR-1 slice 2b: a patch is seen by Python callers only).
 //
 // THE TRACTOR'S DELIVERY STATE: the two bodies above carry none (the entry
 // holds the system and its ship). The firing-edge latch `_was_firing` that

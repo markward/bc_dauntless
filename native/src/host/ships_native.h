@@ -68,8 +68,7 @@
 //   member setters, ships_native.cc copy_weapon_field.)
 //
 //   CALLOUTS (SDK-forced or engine Python that does not move here), each by
-//   name at call time as the deleted body made it: every event post through
-//   App.g_kEventManager.AddEvent (ET_TARGET_WAS_CHANGED, unguarded);
+//   name at call time as the deleted body made it:
 //   set_index.on_target_changed; the target menu's rows (SetTarget's
 //   headless fallback, swallowed); the projectile
 //   modules (`__import__`, GetName / GetLaunchSpeed / GetPowerCost); the
@@ -79,7 +78,9 @@
 //   the death script. (A swallow logs through the C log_swallowed,
 //   dev_log.h: Ruling OVR-1 slice 4f, no lookup. SetAI / ClearAI's retired
 //   tree is released by the C release_tree, ai_teardown_native.h, since
-//   Ruling OVR-1 slice 4e-ii: no callout.)
+//   Ruling OVR-1 slice 4e-ii: no callout. Every event post,
+//   ET_TARGET_WAS_CHANGED unguarded, is the C AddEvent, event_bus.h `post`
+//   (Ruling OVR-1 slice 2b: a patch is seen by Python callers only).)
 //
 // THREADS -- THE MAIN-THREAD RULE: every record write (each setter, SetAI,
 // ClearAI, SetTarget, SetAlertLevel, SetupProperties) is refused off the
