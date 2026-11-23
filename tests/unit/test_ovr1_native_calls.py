@@ -34,6 +34,9 @@ Covered here:
     test_native_damage_queues, test_hit_present_native,
     test_native_breakup, test_subsystem_deliveries_native,
     test_cloak_dev_log.)
+  * The death walk (slice 4g): _mark_dead's SetDead and the lock scan's
+    SetTarget / SetTargetSubsystem are the C functions, never a class
+    patch or an instance attribute; the App-call observer sees them.
 (The alert drain's C SetAlertLevel is pinned by test_tick_queue_differential
 and test_tick_queue_vectors; the warp-state step's parent hold by
 test_stage4d_warp_state_step; FireScript.WeaponTooDangerous by
@@ -886,3 +889,52 @@ def test_hit_present_has_no_log_swallowed_callout():
                 tuple(effect_queue._TRANSITIONS))
     finally:
         hit_feedback._install_native()      # the real install, unchanged
+
+
+# ── the death walk's SetDead and lock pair are C calls (slice 4g) ─────────
+
+def test_the_death_walk_calls_the_c_set_dead_and_lock_pair(monkeypatch):
+    """_mark_dead's SetDead and the lock scan's SetTarget(None) /
+    SetTargetSubsystem(None) are the C functions (death_walk.cc through
+    method_table call_native): a class patch or an instance attribute of
+    any of them is never called by the walk (the C bodies ran: the ship is
+    dead, the lock and the subsystem lock are cleared; the App-call
+    observer saw the three calls); a Python caller still sees the patch."""
+    from engine.appc import ship_death
+    from tests.helpers.sdk_ai_world import _equipped_ship
+    pset = App.SetClass_Create()
+    pset.SetName("W")
+    App.g_kSetManager._sets["W"] = pset
+    dying = _equipped_ship(0.0, 0.0)
+    other = _equipped_ship(10.0, 0.0)
+    pset.AddObjectToSet(dying, "dying")
+    pset.AddObjectToSet(other, "other")
+    other.SetTarget(dying)
+    other.SetTargetSubsystem(dying.GetSensorSubsystem())
+    patched = []
+    for name in ("SetDead", "SetTarget", "SetTargetSubsystem"):
+        monkeypatch.setattr(
+            ShipClass, name,
+            lambda self, *a, name=name: patched.append(("class", name)))
+    dying.SetDead = lambda *a: patched.append(("instance", "SetDead"))
+    other.SetTarget = lambda t: patched.append(("instance", "SetTarget"))
+    other.SetTargetSubsystem = lambda s: patched.append(
+        ("instance", "SetTargetSubsystem"))
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name in ("SetDead", "SetTarget", "SetTargetSubsystem"):
+            seen.append((name, obj, args))
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)   # the conftest reset clears it
+    ship_death._clear_target_locks(dying)
+    ship_death._mark_dead(dying)
+    assert seen == [("SetTarget", other, (None,)),
+                    ("SetTargetSubsystem", other, (None,)),
+                    ("SetDead", dying, ())]
+    assert other.GetTarget() is None and other.GetTargetSubsystem() is None
+    assert dying.IsDead()
+    assert patched == []
+    other.SetTarget(dying)                          # Python callers
+    ShipClass.SetDead(dying)
+    assert patched == [("instance", "SetTarget"), ("class", "SetDead")]

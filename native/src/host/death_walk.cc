@@ -93,9 +93,11 @@ int clear_ai_slot(PyObject* ship, PyObject* name) {
     return dauntless::host::ships::detach_ai(ship);
 }
 
-// `o.<name>(arg)` (an attribute call): 0, or -1 with the error.
-int call_method(PyObject* o, PyObject* name, PyObject* arg) {
-    PyObject* r = PyObject_CallMethodOneArg(o, name, arg);
+// `o.<name>(arg)` as native code calls it (method_table.h THE RULE; Ruling
+// OVR-1 slice 4g): the C function of the App class declaring `name`, else
+// the attribute. 0, or -1 with the error.
+int call_c(PyObject* o, const char* name, PyObject* pyname, PyObject* arg) {
+    PyObject* r = dauntless::host::method_table::call_native(o, name, pyname, &arg, 1);
     if (r == nullptr) return -1;
     Py_DECREF(r);
     return 0;
@@ -105,8 +107,16 @@ int call_method(PyObject* o, PyObject* name, PyObject* arg) {
 int mark_dead(PyObject* ship_in) {
     const Obj ship = py::reinterpret_borrow<Obj>(ship_in);  // pinned throughout
     const Names& n = g_names;
-    // 1. if hasattr(ship, "SetDead"): ship.SetDead()
-    {
+    // 1. if hasattr(ship, "SetDead"): ship.SetDead() -- DamageableObject's C
+    // SetDead when an App class declares it (Ruling OVR-1 slice 4g: a patch
+    // or an instance attribute is never called); else the attribute,
+    // fetched once.
+    if (dauntless::host::method_table::resolve_fixed(ship.ptr(), "SetDead") != nullptr) {
+        PyObject* r =
+            dauntless::host::method_table::call_native(ship.ptr(), "SetDead", n.set_dead, nullptr, 0);
+        if (r == nullptr) return -1;
+        Py_DECREF(r);
+    } else {
         bool missing = false;
         PyObject* fn = getattr_or_null(ship.ptr(), n.set_dead, &missing);
         if (fn == nullptr && !missing) return -1;
@@ -190,8 +200,9 @@ int scan_locks(PyObject* dying) {
         const int m = locked_on(o, h, dying, dh);
         if (m < 0) return -1;
         if (m == 0) continue;
-        if (call_method(o, g_names.set_target, Py_None) < 0) return -1;
-        if (call_method(o, g_names.set_target_subsystem, Py_None) < 0) return -1;
+        if (call_c(o, "SetTarget", g_names.set_target, Py_None) < 0) return -1;
+        if (call_c(o, "SetTargetSubsystem", g_names.set_target_subsystem, Py_None) < 0)
+            return -1;
     }
 }
 

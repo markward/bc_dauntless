@@ -35,8 +35,11 @@
 //                          `last_sound_at` back to None
 //
 // _MARK_DEAD (the deleted Python body, statement for statement; spec §6.2
-// 1-4): `hasattr(ship, "SetDead")` then `ship.SetDead()` (the attribute,
-// fetched once); `ai = getattr(ship, "_ai", None)`; when not None the AI
+// 1-4): `hasattr(ship, "SetDead")` then `ship.SetDead()`: the C SetDead of
+// the App class declaring it (method_table.h call_native; Ruling OVR-1
+// slice 4g: a class patch or an instance attribute is never called), else
+// the attribute, fetched once (a double); `ai = getattr(ship, "_ai",
+// None)`; when not None the AI
 // teardown: aitree::deactivate_tree(ai) (B-E5: LostFocus / Deactivate only
 // where flagged), an Exception swallowed as "deactivate AI tree on death"
 // (a BaseException propagates); ai_teardown.tear_down's `root = getattr(
@@ -55,10 +58,12 @@
 // order; for each ship other than the dying one whose `_target` is it (the
 // Object row's ship_target against the dying ship's handle; the attribute,
 // a C read, when the row cannot name it), `other.SetTarget(None)` then
-// `other.SetTargetSubsystem(None)` (attribute calls: ACTIONS, so a patch is
-// called; the patch rule, spec §5.4). `GetTarget` is a state read: a patch
-// of it is not seen. One swallow around the whole scan ("clear target
-// locks on dying ship"), as before.
+// `other.SetTargetSubsystem(None)`: ShipClass's C functions (call_native;
+// Ruling OVR-1 slice 4g, option A, superseding spec §5.4's "actions call a
+// patch": a patch or an instance attribute is never called; a Python
+// caller still sees it). `GetTarget` is a state read: a patch of it is not
+// seen either. One swallow around the whole scan ("clear target locks on
+// dying ship"), as before.
 //
 // NO NATIVE CONTEXT is pushed around any callout (Stage 8 ruling: these
 // walks were never Stage 4 exit drivers; spec §6.2). The frame profiler's

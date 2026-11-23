@@ -190,7 +190,11 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
         assert [e["phase"] for e in _hulk_entries()] == ["hulk"], (
             "wreck should be a hulk after the throes"
         )
-        assert wreck._dead, "wreck._dead should be True after throes expire"
+        # The death walk calls DamageableObject's C SetDead (Ruling OVR-1
+        # slice 4g, option A: the subclass's SetDead override is a Python
+        # caller's only), so the dead flag is the engine's own.
+        assert DamageableObject.IsDead(wreck), \
+            "the wreck should be dead after throes expire"
 
         # --- Step 2: arm the wreck to represent its own prior warp-core breach
         # (the zero-crossing hook would have done this; we do it explicitly here

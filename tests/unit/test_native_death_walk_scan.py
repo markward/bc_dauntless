@@ -119,20 +119,35 @@ def test_a_raising_deactivate_is_swallowed_and_the_teardown_goes_on(
     assert ship._ai is None
 
 
-def test_a_raising_lock_clear_is_swallowed_as_clear_target_locks(_swallows):
+def test_a_raising_lock_clear_is_swallowed_as_clear_target_locks(
+        _swallows, monkeypatch):
+    from engine.appc import set_index
     log = []
     ships = _world(log, False)
+    for label in ("a1", "a2", "b1", "c1"):
+        ships[label].SetTargetSubsystem(ships["d"].GetSensorSubsystem())
+    # The raise: a2's C SetTarget(None) calls set_index.on_target_changed
+    # (a Python body, by name) after its write and before its event; it
+    # raises there for a2 only. (The walk calls the C SetTarget, Ruling
+    # OVR-1 slice 4g: an instance SetTarget patch is no longer reached.)
+    on_changed = set_index.on_target_changed
 
-    def boom(t):
-        raise RuntimeError("lock")
-    ships["a2"].SetTarget = boom
+    def boom(ship):
+        if ship is ships["a2"]:
+            raise RuntimeError("lock")
+        return on_changed(ship)
+    monkeypatch.setattr(set_index, "on_target_changed", boom)
     ship_death._clear_target_locks(ships["d"])
     assert _swallows == [("clear target locks on dying ship",
                           "RuntimeError")]
-    # The scan stops at the raise: a1 cleared, a2 raised, b1 and c1 kept.
-    assert [e[1] for e in log if e[2]] == ["a1"]
+    # The scan stops at the raise: a1 cleared (both halves), a2's
+    # SetTarget raised (its target written before the raise, its subsystem
+    # lock never reached), b1 and c1 never called and kept.
+    assert [e[1] for e in log if e[2]] == ["a1", "a2"]
     assert sorted(label for label, s in ships.items()
-                  if s.GetTarget() is ships["d"]) == ["a2", "b1", "c1"]
+                  if s.GetTarget() is ships["d"]) == ["b1", "c1"]
+    assert sorted(label for label, s in ships.items()
+                  if s.GetTargetSubsystem() is not None) == ["a2", "b1", "c1"]
 
 
 # ── M3: the lock scan across sets and under mid-scan mutation ───────────────
@@ -160,7 +175,13 @@ def _world(log, mutate):
     locked on d. With `mutate`, a1's SetTarget(None) removes a2
     from A (already reached: still scanned), removes c1 from C and adds a
     new ship n, locked on d, to C (not yet reached: c1 is not scanned, n
-    is)."""
+    is).
+
+    Each ship's SetTarget spy is reached by a Python caller (the oracle,
+    the set-up) through the instance attribute, and by native code (the
+    walk's lock scan calls the C SetTarget: Ruling OVR-1 slice 4g) through
+    the TEST-ONLY App-call observer (method_table.h; the conftest per-test
+    reset clears it)."""
     from tests.helpers.sdk_ai_world import _equipped_ship
     sets = {}
     for name in ("A", "B", "C"):
@@ -169,22 +190,32 @@ def _world(log, mutate):
         App.g_kSetManager._sets[name] = s
         sets[name] = s
     ships = {}
+    spied = {}
+
+    def spy(label, body, t):
+        log.append(("SetTarget", label, t is None))
+        r = body(t)
+        if mutate and label == "a1" and t is None:
+            sets["A"].RemoveObjectFromSet("a2")
+            sets["C"].RemoveObjectFromSet("c1")
+            add("n", "C").SetTarget(ships["d"])
+        return r
+
+    def observe(obj, name, args, body):
+        got = spied.get(id(obj))
+        if name == "SetTarget" and got is not None and got[0] is obj:
+            return spy(got[1], lambda t: body(obj, t), *args)
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)
 
     def add(label, set_name):
         ship = _equipped_ship(10.0 * len(ships), 0.0)
         ships[label] = ship
         sets[set_name].AddObjectToSet(ship, label)
+        spied[id(ship)] = (ship, label)
         set_target = ship.SetTarget
-
-        def spy(t, label=label, set_target=set_target):
-            log.append(("SetTarget", label, t is None))
-            r = set_target(t)
-            if mutate and label == "a1" and t is None:
-                sets["A"].RemoveObjectFromSet("a2")
-                sets["C"].RemoveObjectFromSet("c1")
-                add("n", "C").SetTarget(ships["d"])
-            return r
-        ship.SetTarget = spy
+        ship.SetTarget = lambda t, label=label, set_target=set_target: \
+            spy(label, set_target, t)
         return ship
 
     for label, set_name in (("a1", "A"), ("a2", "A"), ("d", "B"),

@@ -75,7 +75,10 @@ the blast, ``ship_death._broadcast_destroyed`` / ``_remove`` since Task 12
 slice 3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c, the final
 barrage since slice 4d and ``ai_teardown.release_tree`` since slice 4e-ii
 (which SetAI / ClearAI and tear_down call too), each observed at its
-TEST-ONLY observer, and nothing is installed. C2's walks call C (the cascade's fire since C runtime phase 2
+TEST-ONLY observer, and nothing is installed; _mark_dead's SetDead and the
+lock scan's SetTarget / SetTargetSubsystem are the C functions since slice
+4g, seen at the App-call observer (``method_table_set_call_observer``)
+while a Python caller (an op) still reaches the instance spy. C2's walks call C (the cascade's fire since C runtime phase 2
 Task 10, the ship's C DestroySystem, which the death bodies' seam replaces;
 the lifetime expiry and the rock retire since Ruling OVR-1 slice 4b, the
 expiry's splash seen at that seam). Only :func:`tables` moved, to the native
@@ -84,6 +87,7 @@ readbacks; the rows must not change.
 from __future__ import annotations
 
 from tests.helpers import state_probe  # noqa: E402
+import functools
 import gc
 import hashlib
 
@@ -224,6 +228,9 @@ class World:
         self.plans = []
         self.destroy = {}       # label -> the cascade's DestroySystem spy
         self.add_damage = {}    # label -> the blast's AddDamage spy
+        # id(ship) -> (ship, {method name: spy(body, *args)}): SetDead and
+        # the lock pair as native code calls them (the App-call observer).
+        self.native_spies = {}
 
     # labels
     def label(self, obj):
@@ -275,28 +282,28 @@ class World:
             w.row("DestroySystem", label, name)
             w.fire("DestroySystem", label)
 
-        set_dead = ship.SetDead
-
-        def set_dead_w(*a):
+        # SetDead and the lock pair: each spy records its row, runs the
+        # armed actions, then the body. A Python caller (an op) reaches it
+        # through the instance attribute; native code (the death walk's
+        # _mark_dead and lock scan, which call the C functions: Ruling
+        # OVR-1 slice 4g) through the TEST-ONLY App-call observer
+        # (install below), never the instance attribute.
+        def set_dead_w(body, *a):
             w.row("SetDead", label)
             w.fire("SetDead", label)
-            return set_dead(*a)
+            return body(*a)
 
-        set_target = ship.SetTarget
-
-        def set_target_w(t):
+        def set_target_w(body, t):
             w.row("SetTarget", label, w.label(t) if not isinstance(
                 t, str) else t)
             w.fire("SetTarget", label)
-            return set_target(t)
+            return body(t)
 
-        set_sub = ship.SetTargetSubsystem
-
-        def set_sub_w(sub):
+        def set_sub_w(body, sub):
             w.row("SetTargetSubsystem", label,
                   None if sub is None else sub.GetName())
             w.fire("SetTargetSubsystem", label)
-            return set_sub(sub)
+            return body(sub)
 
         # The blast's AddDamage and the cascade's DestroySystem are C since
         # C runtime phase 2 Task 12 slice 3 (a ship attribute is never
@@ -304,9 +311,11 @@ class World:
         # (install below).
         w.add_damage[label] = add_damage
         w.destroy[label] = destroy_system
-        ship.SetDead = set_dead_w
-        ship.SetTarget = set_target_w
-        ship.SetTargetSubsystem = set_sub_w
+        spies = {"SetDead": set_dead_w, "SetTarget": set_target_w,
+                 "SetTargetSubsystem": set_sub_w}
+        w.native_spies[id(ship)] = (ship, spies)
+        for name, spy in spies.items():
+            setattr(ship, name, functools.partial(spy, getattr(ship, name)))
 
 
 def install(w):
@@ -378,6 +387,20 @@ def install(w):
               None if exc is None else type(exc).__name__)
         return body(context, exc)
     _hl.dev_set_swallow_observer(log_w)
+
+    # SetDead and the lock pair as native code calls them (the death walk
+    # calls the C functions: Ruling OVR-1 slice 4g): the TEST-ONLY App-call
+    # observer (method_table.h), cleared by run()'s finally. A labelled
+    # ship's spy (World._instrument) records, then runs the body; every
+    # other call runs its body unobserved.
+    def call_w(obj, name, args, body):
+        got = w.native_spies.get(id(obj))
+        if got is not None and got[0] is obj:
+            spy = got[1].get(name)
+            if spy is not None:
+                return spy(lambda *a: body(obj, *a), *args)
+        return body(obj, *args)
+    _hl.method_table_set_call_observer(call_w)
 
     names = {}
     for k in sorted(vars(App)):
@@ -663,6 +686,7 @@ def run(mp, ops) -> list:
         _hd.dev_set_swallow_observer(None)
         _hd.death_set_final_observer(None)
         _hd.ai_set_release_tree_observer(None)
+        _hd.method_table_set_call_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
         if gc_was:
