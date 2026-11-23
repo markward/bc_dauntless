@@ -47,8 +47,11 @@
 // SDK-forced and engine Python called out, each by name at call time as the
 // deleted body made it: registry_texture, presentation_rng's
 // scope, render_instances / renderer / frames (GetRandomPointOnModel),
-// placement's waypoint registry, object_lifetime, contact_refresh,
-// ship_lifecycle, collision_state, visible_damage, glow_maps, ids.implements.
+// placement's waypoint registry, contact_refresh, ship_lifecycle,
+// collision_state, glow_maps, ids.implements. SetLifeTime's
+// object_lifetime.register and RemoveVisibleDamage's visible_damage.clear_for
+// are their C functions, called directly (countdown_walks.h
+// lifetime_register, damage_queues.h vd_clear_for; OVR-1 fix round 1 F4).
 // Every event post (SetName, SetHailable, SetScannable, the membership and
 // group-changed posts) is the C AddEvent, event_bus.h `post` (Ruling OVR-1
 // slice 2b: a patch is seen by Python callers only).

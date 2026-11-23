@@ -9,6 +9,7 @@
 #endif
 
 #include "damage_queues.h"
+#include "cxx_errors.h"
 #include "method_table.h"
 #include "objects_native.h"
 #include "ships_native.h"
@@ -966,6 +967,16 @@ double ib_radius_scale() { return st().p.ib_radius_scale; }
 void breach_arm(PyObject* ship) {
     if (ship == Py_None) return;
     dq::breach_arm(st().breach, py::reinterpret_borrow<Obj>(ship), same);
+}
+
+int vd_clear_for(PyObject* ship) {
+    try {
+        dq::vd_clear_for(st().vis, py::reinterpret_borrow<Obj>(ship), same);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    return 0;
 }
 
 void install(py::module_& m) {

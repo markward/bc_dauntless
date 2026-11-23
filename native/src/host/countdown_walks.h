@@ -85,4 +85,11 @@ int cascade_schedule(PyObject* ship);
 // rock death table (by identity). No Python call, no error.
 bool rock_is_dying(PyObject* rock);
 
+// object_lifetime.register(obj) for native callers (DamageableObject's C
+// SetLifeTime; OVR-1 fix round 1 F4: no lookup of the module attribute, so a
+// patch of it changes Python callers only): None ignored, identity dedupe,
+// then append. 0, or -1 with the Python error (a C++ exception translated:
+// cxx_errors.h).
+int lifetime_register(PyObject* obj);
+
 }  // namespace dauntless::host::countdown_walks

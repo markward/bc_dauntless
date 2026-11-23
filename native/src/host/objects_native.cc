@@ -10,6 +10,9 @@
 // they round as Python's.
 #include "objects_native.h"
 #include "ai_teardown_native.h"
+#include "countdown_walks.h"
+#include "cxx_errors.h"
+#include "damage_queues.h"
 #include "event_bus.h"
 #include "torpedoes_native.h"
 #include "debris_chunks.h"
@@ -1766,9 +1769,9 @@ PyObject* set_life_time(PyObject* self, PyObject* value) {
     double th;
     if (dying_threshold(&th) < 0) return nullptr;
     if (v < th) {
-        PyObject* r = call_mod("engine.appc.object_lifetime", "register", {self});
-        if (r == nullptr) return nullptr;
-        Py_DECREF(r);
+        // object_lifetime.register's C function, directly (OVR-1 fix round
+        // 1 F4: a patch of the module attribute is not called).
+        if (countdown_walks::lifetime_register(self) < 0) return nullptr;
     }
     if (dying_edge(self, was) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -1882,7 +1885,10 @@ PyObject* disable_glow_alpha_maps(PyObject* self, PyObject*) {
 }
 
 PyObject* remove_visible_damage(PyObject* self, PyObject*) {
-    return call_mod_none("engine.appc.visible_damage", "clear_for", {self});
+    // visible_damage.clear_for's C function, directly (OVR-1 fix round 1
+    // F4: a patch of the module attribute is not called).
+    if (damage_queues::vd_clear_for(self) < 0) return nullptr;
+    Py_RETURN_NONE;
 }
 
 PyObject* set_vis_radius_mod(PyObject* self, PyObject* v) {

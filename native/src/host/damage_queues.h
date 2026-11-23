@@ -104,4 +104,11 @@ double ib_radius_scale();
 // breached ignored. The GIL held; never raises.
 void breach_arm(PyObject* ship);
 
+// visible_damage.clear_for(ship) for native callers (DamageableObject's C
+// RemoveVisibleDamage; OVR-1 fix round 1 F4: no lookup of the module
+// attribute, so a patch of it changes Python callers only): the ship's
+// not-yet-emitted volumes dropped. 0, or -1 with the Python error (a C++
+// exception translated: cxx_errors.h).
+int vd_clear_for(PyObject* ship);
+
 }  // namespace dauntless::host::damage_queues

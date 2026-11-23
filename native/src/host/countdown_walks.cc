@@ -9,6 +9,7 @@
 
 #include "objects_native.h"
 #include "countdown_walks.h"
+#include "cxx_errors.h"
 #include "death_native.h"
 #include "subsystem_deliveries.h"
 
@@ -154,6 +155,17 @@ int cascade_schedule(PyObject* ship) {
 
 bool rock_is_dying(PyObject* rock) {
     return cw::rock_is_dying(rocks(), py::reinterpret_borrow<Obj>(rock), same);
+}
+
+int lifetime_register(PyObject* obj) {
+    if (obj == Py_None) return 0;
+    try {
+        cw::lifetime_register(lifetimes(), py::reinterpret_borrow<Obj>(obj), same);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    return 0;
 }
 
 void install(py::module_& m) {
