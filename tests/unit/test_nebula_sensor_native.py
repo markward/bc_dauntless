@@ -112,3 +112,34 @@ def test_the_deliveries_scale_and_restore_through_c():
     nebula_runtime.deliver_restore(s)
     assert sensor.GetBaseSensorRange() == 2000.0
     assert _h.nebula_sensor_state(s)[0] is False
+
+
+def _phaser():
+    from engine.appc.weapon_subsystems import PhaserBank
+    return PhaserBank("Phaser")
+
+
+def test_a_non_sensor_in_the_sensor_slot_reads_as_no_sensor():
+    """Checkpoint A sweep (M2, T15-2 F7): a sensor slot holding another
+    kind of subsystem (a phaser bank) is treated as no sensor -- nothing
+    saved, the bank untouched -- not a C++ kind mismatch escaping the raw
+    C function (std::terminate)."""
+    s = ShipClass_Create("NebPhaser")
+    bank = _phaser()
+    s.SetSensorSubsystem(bank)
+    assert _h.nebula_sensor_scale(s, 0.5) is None
+    assert _h.nebula_sensor_state(s) == (False, 0.0)
+    assert _h.nebula_sensor_restore(s) is None
+    assert _h.nebula_sensor_state(s) == (False, 0.0)
+
+
+def test_a_saved_range_is_dropped_when_the_slot_now_holds_a_non_sensor():
+    """Scaled with a real sensor, then the slot handed to a phaser bank:
+    the restore clears the saved flag and writes nothing to the bank."""
+    s, sensor = _ship()
+    _h.nebula_sensor_scale(s, 0.25)
+    assert _h.nebula_sensor_state(s) == (True, 2000.0)
+    s.SetSensorSubsystem(_phaser())
+    assert _h.nebula_sensor_restore(s) is None
+    assert _h.nebula_sensor_state(s) == (False, 2000.0)
+    assert sensor.GetBaseSensorRange() == 500.0

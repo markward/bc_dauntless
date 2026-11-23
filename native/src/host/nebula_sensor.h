@@ -25,10 +25,11 @@
 // Module functions (the nebula deliveries call them, nebula_runtime.py):
 //   nebula_sensor_scale(ship, density)  NEB_ENTER's scale, after its event:
 //       nothing for a ship with no Object row or no sensor (a sensor its
-//       row cannot name, -2, reads as none) or one already scaled; else the
+//       row cannot name, -2, and a slot holding another kind of subsystem
+//       read as none) or one already scaled; else the
 //       sensor's base range saved and multiplied by clamp(density, 0, 1).
 //   nebula_sensor_restore(ship)         NEB_EXIT / NEB_RESTORE: a saved
-//       range written back to the sensor (if it has one) and the flag
+//       range written back to the sensor (if it has one, as above) and the flag
 //       cleared; nothing when none is saved.
 //   nebula_sensor_state(ship)           TEST ONLY: (saved, base) from the
 //       record (its row, or the parked record), or None for an object that

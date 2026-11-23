@@ -46,9 +46,17 @@ cb::ObjectRow* ship_row(PyObject* ship) {
 }
 
 // The ship's sensor, as GetSensorSubsystem names it in the row (-1: none;
-// -2, a sensor the row cannot name, and a stale handle read as none).
+// -2, a sensor the row cannot name, and a stale handle read as none). A
+// slot holding a subsystem of ANOTHER kind (a phaser bank handed to
+// SetSensorSubsystem) also reads as none: writing the sensor's base range
+// into it would be a kind mismatch (mirror.h kind_mut: std::invalid_argument
+// through this raw C function, i.e. std::terminate). Checkpoint A sweep M2.
 const cb::SubsystemRow* sensor_of(const cb::ObjectRow& r) {
-    return r._sensor_subsystem >= 0 ? cb::mirror().subsystem(r._sensor_subsystem) : nullptr;
+    if (r._sensor_subsystem < 0) return nullptr;
+    const cb::SubsystemRow* s = cb::mirror().subsystem(r._sensor_subsystem);
+    if (s == nullptr) return nullptr;
+    const cb::SubsystemKind k = s->kind();
+    return k == cb::SubsystemKind::Sensors || k == cb::SubsystemKind::None ? s : nullptr;
 }
 
 PyObject* py_scale(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
