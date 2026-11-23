@@ -445,6 +445,30 @@ def test_dispatch_lost_focus_refuses_a_rowless_node():
         ai_driver._dispatch_lost_focus(NotANode())
 
 
+def test_the_rowless_detach_departs_through_the_c_body_not_the_patch(
+        monkeypatch):
+    """Option A (Ruling OVR-1; fix round 2 F4f): the detach of a root with
+    no AiNode row (``detach_by_attributes``) departs a focused node through
+    the C focus body directly, so a patch of ``ai_driver._dispatch_lost_focus``
+    is not called by it; a Python caller of the name reaches the patch."""
+    log = []
+    leaf = _leaf(_Hooks("leaf", log), "leaf")
+    ai_driver.tick_ai(leaf, 0.0)
+    assert leaf.HasFocus()
+    patched = []
+    monkeypatch.setattr(ai_driver, "_dispatch_lost_focus", patched.append)
+
+    class RowlessRoot:
+        def GetAllAIsInTree(self):
+            return [leaf]
+    _h.aitree_deactivate_tree(RowlessRoot())
+    assert patched == []
+    assert log == [("GotFocus", "leaf"), ("LostFocus", "leaf")]
+    assert not leaf.HasFocus() and not ai_fields.attr(leaf, "_got_focus_called")
+    ai_driver._dispatch_lost_focus(leaf)
+    assert patched == [leaf]
+
+
 # ── A class change and an instance override together (regression guards) ──
 # On an SDK focus instance both reach the Python path on the FIRST ask (the
 # own attribute is checked before the class; Ruling OVR-1 retired the

@@ -4317,6 +4317,59 @@ PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t n
     });
 }
 
+// `_dispatch_lost_focus(node)`'s C body (Stage 9+10 Task B2): the core's
+// body on the main thread (a row-less node is R3's TypeError); off it,
+// refused (AB-2). The forwarder (aitree_run) and the row-less detach
+// (detach_by_attributes; OVR-1 fix round 2 F4f) both call it directly.
+PyObject* lost_focus_raw(const Ctx& c, PyObject* node) {
+    if (require_configured() < 0) return nullptr;
+    const int main = on_descriptor_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) return refuse_off_main(node, "_dispatch_lost_focus");
+    std::int64_t h = -1;
+    if (handle_of(node, &h) < 0) return nullptr;
+    Ref r(run_core(c, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
+        *status = 0;
+        return aw::lost_focus(dauntless::combat::mirror(), b, h);
+    }));
+    if (!r) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// THE LOST-FOCUS OBSERVER (TEST ONLY; OVR-1 fix round 2 F4f, the OVR-6
+// shape): `aitree_set_lost_focus_observer(fn)` (None or no argument
+// clears; tests/conftest.py clears it): every `_dispatch_lost_focus` body
+// call (the forwarder's and the row-less detach's) is `fn(node, body)` in
+// place of it; `body(node)` runs the real one. One null check unset.
+PyObject* g_lost_focus_observer = nullptr;
+
+PyObject* driver_globals();
+
+PyObject* lost_focus_body_py(PyObject*, PyObject* node) {
+    return guarded([&]() -> PyObject* {
+        const Names* n = names();
+        if (n == nullptr) return nullptr;
+        PyObject* g = driver_globals();
+        if (g == nullptr) return nullptr;
+        return lost_focus_raw(Ctx{g, n}, node);
+    });
+}
+
+PyMethodDef g_lost_focus_body_def = {
+    "dispatch_lost_focus_body", &lost_focus_body_py, METH_O,
+    "_dispatch_lost_focus's C body (the lost-focus observer's second argument)."};
+
+// The departure: the observer when one is set, else the C body. Owned
+// None, or nullptr with an error.
+PyObject* lost_focus_dispatch(const Ctx& c, PyObject* node) {
+    if (g_lost_focus_observer == nullptr) return lost_focus_raw(c, node);
+    static PyObject* const body_fn = PyCFunction_New(&g_lost_focus_body_def, nullptr);
+    if (body_fn == nullptr) return nullptr;
+    Ref fn(Py_NewRef(g_lost_focus_observer));  // the call may clear the hook
+    PyObject* const a[2] = {node, body_fn};
+    return py_call(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
+}
+
 // THE TREE DETACH (Stage 9+10 Task B4, spec §5.2 B-E5): ai_driver's
 // module dict (the script step's `_report_script_error`, `_dispatch_lost_
 // focus` for the attribute body). Borrowed, or nullptr with an error.
@@ -4329,28 +4382,22 @@ PyObject* driver_globals() {
 // `_deactivate_ai_tree(ai)` through the attributes, statement for
 // statement as its Python was: a root with no AiNode row (an AI slot
 // holding a non-engine object; `object()` has no GetAllAIsInTree: nothing
-// to do), or the detach off the main thread (the B1 review M-3 pattern:
-// the walk core is the main thread's; every latch and list is written
-// through its owned descriptor, which queues the push; the departure is
-// `ai_driver._dispatch_lost_focus`, whose forwarder takes its own
-// off-main body). 0 / -1.
-int detach_by_attributes(PyObject* g, PyObject* ai) {
+// to do). Each focused node departs through `_dispatch_lost_focus`'s C
+// body (lost_focus_dispatch), called directly (Ruling OVR-1 option A;
+// fix round 2 F4f: a patch of ai_driver._dispatch_lost_focus is seen by
+// Python callers only). 0 / -1.
+int detach_by_attributes(const Ctx& c, PyObject* ai) {
     static PyObject* const get_all = PyUnicode_InternFromString("GetAllAIsInTree");
     static PyObject* const has_focus = PyUnicode_InternFromString("HasFocus");
     static PyObject* const set_inactive_name = PyUnicode_InternFromString("SetInactive");
-    static PyObject* const dispatch = PyUnicode_InternFromString("_dispatch_lost_focus");
     static PyObject* const focused = PyUnicode_InternFromString("_focused_preprocessors");
     static PyObject* const active = PyUnicode_InternFromString("_active_nodes");
-    if (!get_all || !has_focus || !set_inactive_name || !dispatch || !focused || !active)
-        return -1;
+    if (!get_all || !has_focus || !set_inactive_name || !focused || !active) return -1;
     // get_tree = getattr(ai, "GetAllAIsInTree", None)
     // if not callable(get_tree): return
     Ref get_tree(getattr_or(ai, get_all, Py_None));
     if (!get_tree) return -1;
     if (!PyCallable_Check(get_tree.get())) return 0;
-    // from engine.appc.ai_driver import _dispatch_lost_focus
-    Ref lost(load_global(g, dispatch));
-    if (!lost) return -1;
     // The locals, released in co_varnames order at the return (`node`,
     // then `set_inactive`), the loop's iterator (and its list) before them
     // (declared last: destroyed first).
@@ -4364,13 +4411,13 @@ int detach_by_attributes(PyObject* g, PyObject* ai) {
     // for node in get_tree():
     while (PyObject* item = PyIter_Next(it.get())) {
         node = Ref(item);
-        //     if node.HasFocus(): _dispatch_lost_focus(node)
+        //     if node.HasFocus(): _dispatch_lost_focus(node)  (its C body)
         Ref focus(py_call(PyObject_CallMethodNoArgs(node.get(), has_focus)));
         if (!focus) return -1;
         const int t = PyObject_IsTrue(focus.get());
         if (t < 0) return -1;
         if (t) {
-            Ref r(py_call(PyObject_CallOneArg(lost.get(), node.get())));
+            Ref r(lost_focus_dispatch(c, node.get()));
             if (!r) return -1;
         }
         //     set_inactive = getattr(node, "SetInactive", None)
@@ -4411,7 +4458,7 @@ PyObject* deactivate_tree_impl(PyObject* root) {
             h = -1;
         }
         if (h < 0) {
-            if (detach_by_attributes(g, root) < 0) return nullptr;
+            if (detach_by_attributes(Ctx{g, n}, root) < 0) return nullptr;
             Py_RETURN_NONE;
         }
         // No configure() test: the detach reads and writes the AI records
@@ -4646,20 +4693,7 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         const Ctx c{args[1], n};
         PyObject* const* a = args + 2;
         if (e->kind != 0) return run_node_impl(c, e->kind, a[0], a[1]);
-        // `_dispatch_lost_focus` (Stage 9+10 Task B2): the core's body on
-        // the main thread (a row-less node is R3's TypeError); off it, the
-        // whole body here, its latches through the descriptors' queue.
-        const int main = on_descriptor_main_thread();
-        if (main < 0) return nullptr;
-        if (main == 0) return refuse_off_main(a[0], "_dispatch_lost_focus");
-        std::int64_t h = -1;
-        if (handle_of(a[0], &h) < 0) return nullptr;
-        Ref r(run_core(c, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
-            *status = 0;
-            return aw::lost_focus(dauntless::combat::mirror(), b, h);
-        }));
-        if (!r) return nullptr;
-        Py_RETURN_NONE;
+        return lost_focus_dispatch(c, a[0]);
     });
 }
 
@@ -4849,6 +4883,18 @@ PyObject* set_walk_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     Py_RETURN_NONE;
 }
 
+// aitree_set_lost_focus_observer(fn_or_None=None): THE LOST-FOCUS OBSERVER
+// above (TEST ONLY).
+PyObject* set_lost_focus_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    PyObject* fn = nargs == 1 ? args[0] : Py_None;
+    if (nargs > 1 || (fn != Py_None && !PyCallable_Check(fn))) {
+        PyErr_SetString(PyExc_TypeError, "aitree_set_lost_focus_observer(fn_or_None=None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_lost_focus_observer, fn == Py_None ? nullptr : Py_NewRef(fn));
+    Py_RETURN_NONE;
+}
+
 // aitree_constants() -> dict: the core's US_* / PS_* (R15) and
 // DYING_THRESHOLD (R12) twins, for the test that pins them to ai.py's and
 // objects.py's.
@@ -4894,6 +4940,10 @@ PyMethodDef kDefs[] = {
      "aitree_set_walk_observer(fn_or_None): TEST-ONLY. With a callable, the "
      "walk calls fn(node) at each node dispatch, where _dispatch_ai calls "
      "ai.GetShip(); None (the default) calls nothing."},
+    {"aitree_set_lost_focus_observer", fast<set_lost_focus_observer>(), METH_FASTCALL,
+     "aitree_set_lost_focus_observer(fn_or_None=None): TEST-ONLY. With a callable, "
+     "every _dispatch_lost_focus body call (the forwarder's and the row-less "
+     "detach's) is fn(node, body) in place of it; body(node) runs it."},
     {"aitree_constants", fast<constants>(), METH_FASTCALL,
      "aitree_constants() -> the walk core's US_*, PS_* and DYING_THRESHOLD."},
     {"aitree_run", fast<run>(), METH_FASTCALL,

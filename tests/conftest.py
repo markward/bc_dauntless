@@ -1866,6 +1866,11 @@ def _reset_leakable_engine_globals_body():
         # by the damage-queue recorder and the blast tests.
         if hasattr(_h_phase, "dq_set_hit_vfx_observer"):
             _h_phase.dq_set_hit_vfx_observer(None)
+        # `_dispatch_lost_focus`'s C body's TEST-ONLY seam (OVR-1 fix round
+        # 2 F4f, aitree.cc THE LOST-FOCUS OBSERVER): set by the detach
+        # differential (test_stage910_edges); never handed on.
+        if hasattr(_h_phase, "aitree_set_lost_focus_observer"):
+            _h_phase.aitree_set_lost_focus_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

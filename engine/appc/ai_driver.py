@@ -590,8 +590,9 @@ def _note_due_ret(when: float) -> bool:
 # What stays here is what a Python caller outside the walk uses: the roster
 # and walk entry points (tick_all_ai, tick_ai), the seven `_tick_*` handlers
 # (`_resolve_dispatch` answers them, the DAUNTLESS_AI_BREAKDOWN
-# `_timed_dispatch` calls them, a foreign type's handler may too), `_dispatch_lost_focus` (ShipClass's C detach, ships_native.cc) and the two S2
-# entry points. The forwarders with no Python caller (`_dispatch_ai`, the
+# `_timed_dispatch` calls them, a foreign type's handler may too),
+# `_dispatch_lost_focus` (a test's or script's own call: native code runs
+# its C body directly) and the two S2 entry points. The forwarders with no Python caller (`_dispatch_ai`, the
 # focus helpers, the reconcilers, `_dispatch_priority_child`,
 # `_condition_statuses`, `_any_condition`) are gone with the gates that read
 # them.
@@ -673,8 +674,9 @@ def _tick_builder(ai, game_time: float) -> int:
 
 def _dispatch_lost_focus(node) -> None:
     """Call the node's script instance's LostFocus() (if any) and clear the
-    focus latches so a later re-entry re-fires GotFocus(). Also called by
-    ShipClass's C detach (ships_native.cc). A forwarder (Stage 9+10 Task B2): on the main
+    focus latches so a later re-entry re-fires GotFocus(). The C detach
+    (aitree.cc detach_by_attributes) runs the same C body directly, never
+    this name (OVR-1 fix round 2 F4f). A forwarder (Stage 9+10 Task B2): on the main
     thread the walk core's body (ai_walk.h THE FOCUS EDGES), which calls
     Python only for a LostFocus the rows cannot rule out; a node with no
     AiNode row raises TypeError."""

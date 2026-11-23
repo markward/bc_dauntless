@@ -975,16 +975,18 @@ def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
 #
 # `detach_by_attributes` (aitree.cc) is the one body for every off-main
 # detach and for a row-less root with a GetAllAIsInTree (duck AIs). It is
-# compared here with the old Python body, frozen at b5a32ad60^:
+# compared here with the old Python body, frozen at b5a32ad60^ -- the
+# oracle -- whose departure, under Ruling OVR-1 option A (fix round 2 F4f),
+# is `_dispatch_lost_focus`'s C body (aitree_run), as the native detach
+# calls it directly, not the ai_driver global by name:
 
 def _old_detach(ai):
     get_tree = getattr(ai, "GetAllAIsInTree", None)
     if not callable(get_tree):
         return
-    from engine.appc.ai_driver import _dispatch_lost_focus
     for node in get_tree():
         if node.HasFocus():
-            _dispatch_lost_focus(node)
+            _h.aitree_run("_dispatch_lost_focus", ai_driver.__dict__, node)
         set_inactive = getattr(node, "SetInactive", None)
         if callable(set_inactive):
             set_inactive()
@@ -1034,8 +1036,10 @@ def _duck_root(log, members):
 
 def _both(monkeypatch, scenario):
     """`scenario(detach, log)` run with the old body and with the binding,
-    `_dispatch_lost_focus` patched to a logger (both bodies look it up by
-    name at the call). Returns the two logs, each with its ("raised", ...)
+    each departure (`_dispatch_lost_focus`'s C body, which both bodies call)
+    replaced by a logger through its TEST-ONLY seam
+    (aitree_set_lost_focus_observer; OVR-1 fix round 2 F4f: the patch of
+    the ai_driver global is no longer called by either). Returns the two logs, each with its ("raised", ...)
     entry moved to the end: the old body's frame locals live on in the
     traceback until the caller's except block ends, the binding's are
     released at its return (the accepted divergence, B4 review (1)); the
@@ -1044,15 +1048,17 @@ def _both(monkeypatch, scenario):
     for detach in (_old_detach, _h.aitree_deactivate_tree):
         log = []
 
-        def lost(node, _log=log):
+        def lost(node, body, _log=log):
             name, raise_in = node.name, node.raise_in
-            del node        # the traceback's frame holds no member
+            del node, body  # the traceback's frame holds no member
             _log.append(("LostFocus", name))
             if raise_in in ("LostFocus", "Stop"):
                 raise (_Stop if raise_in == "Stop" else _Gone)(name)
-        with monkeypatch.context() as mp:
-            mp.setattr(ai_driver, "_dispatch_lost_focus", lost)
+        _h.aitree_set_lost_focus_observer(lost)
+        try:
             scenario(detach, log)
+        finally:
+            _h.aitree_set_lost_focus_observer(None)
         out.append([e for e in log if e[0] != "raised"]
                    + [e for e in log if e[0] == "raised"])
     return out

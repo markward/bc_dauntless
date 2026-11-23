@@ -91,6 +91,15 @@
 //                                         PYTHON CALL COUNT, aitree.cc)
 //   aitree_set_walk_observer(fn_or_None)  the TEST-ONLY walk observer
 //                                         (Stage 5c P6; below)
+//   aitree_set_lost_focus_observer(fn_or_None=None)  TEST-ONLY (OVR-1 fix
+//                                         round 2 F4f): every
+//                                         `_dispatch_lost_focus` C body
+//                                         call (aitree_run's, the row-less
+//                                         detach's) is fn(node, body) in
+//                                         place of it; body(node) runs it
+//                                         (aitree.cc THE LOST-FOCUS
+//                                         OBSERVER; tests/conftest.py
+//                                         clears it)
 //   aitree_constants() -> dict            the core's US_* / PS_* /
 //                                         DYING_THRESHOLD twins (tests)
 //   aitree_focus_depth()                  the walk state's depth (0 between
@@ -924,9 +933,11 @@ std::span<PyMethodDef> method_defs();
 // (ai_walk.h THE TREE DETACH: per node of GetAllAIsInTree on the rows,
 // LostFocus where it has focus, then the SetInactive edge; then the
 // root's two lists emptied), calling Python only for a hook the rows
-// cannot rule out; a root with no row, or the detach off the main thread,
-// runs the old Python body through the attributes (the descriptors queue
-// off-main writes). GIL held; 0, or -1 with a Python error set.
+// cannot rule out; a root with no row runs the old Python body through the
+// attributes, each focused node departing through `_dispatch_lost_focus`'s
+// C body called directly (OVR-1 fix round 2 F4f: a patch of the ai_driver
+// global is seen by Python callers only); off the main thread the detach is
+// refused (AB-2). GIL held; 0, or -1 with a Python error set.
 // THE CALLER'S CONTRACT (B4 review n-2): `root` is borrowed, and the caller
 // must OWN a reference to it for the whole call. The rows path pins each
 // member through the core's frames, but the attribute body holds `root`
