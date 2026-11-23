@@ -7,6 +7,7 @@
 
 #include "death_walk.h"
 #include "ai_teardown_native.h"
+#include "cxx_errors.h"
 #include "death_native.h"
 #include "method_table.h"
 #include "ships_native.h"
@@ -257,6 +258,17 @@ int begin_entry(PyObject* ship, double duration, std::vector<double> blasts, PyO
 int mark_dead_ship(PyObject* ship) { return mark_dead(ship); }
 int clear_ship_locks(PyObject* ship) { return clear_locks(ship); }
 
+int forget(PyObject* ship) {
+    try {
+        dw::forget(table(), py::reinterpret_borrow<Obj>(ship),
+                   [](const Obj& a, const Obj& b) { return a.is(b); });
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
 void install(py::module_& m) {
     g_names = Names{intern("SetDead"),
                     intern("_ai"),
@@ -289,7 +301,7 @@ void install(py::module_& m) {
     m.def(
         "death_forget",
         [](py::object ship) {
-            dw::forget(table(), ship, [](const Obj& a, const Obj& b) { return a.is(b); });
+            if (forget(ship.ptr()) < 0) throw py::error_already_set();
         },
         py::arg("ship"), "ship_death.forget(ship): drop every entry of `ship`.");
     m.def(

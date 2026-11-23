@@ -276,3 +276,22 @@ def test_a_cxx_exception_in_a_shuttle_entry_is_a_memory_error(fault):
     with pytest.raises(MemoryError):
         ss._bands("Dry Dock")
     assert ss._bands("Dry Dock") == []      # no DryDock set here
+
+
+def test_a_cxx_exception_in_the_shuttle_tick_is_its_tick_failure(fault, capsys):
+    """T19b S7d (Ruling T19b-3): the shuttle tick is NOT under the plain
+    guard. A C++ error in its frame takes the Python's `except Exception`
+    path (fault point "shuttle.tick"): one "tick failed" line, no raise,
+    no abort."""
+    from engine.systems import shuttle_service as ss
+    ss.reset()
+    try:
+        fault("shuttle.tick")
+        assert ss.tick(1.0 / 60.0) is None
+        line = "[shuttles] tick failed: MemoryError: "
+        assert capsys.readouterr().out == line + "\n"
+        assert set(ss._tick_errors) == {line}
+        ss.tick(1.0 / 60.0)                 # one shot: disarmed
+        assert capsys.readouterr().out == ""
+    finally:
+        ss.reset()

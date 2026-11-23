@@ -97,5 +97,9 @@ void install(pybind11::module_& m);
 int begin_entry(PyObject* ship, double duration, std::vector<double> blasts, PyObject* rand);
 int mark_dead_ship(PyObject* ship);
 int clear_ship_locks(PyObject* ship);
+// ship_death.forget(ship) (death_forget's one body): drop every entry of
+// `ship` (identity). 0, or -1 with a Python error (a C++ error converted,
+// cxx_errors.h). The shuttle service's _discard calls it (T19b S7d).
+int forget(PyObject* ship);
 
 }  // namespace dauntless::host::death_walk

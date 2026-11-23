@@ -9,7 +9,8 @@ a spy here instead: the TEST-ONLY C step observer
 step (C's and the binding's alike) to the spies registered for that step,
 with the tuple of arguments the step's body takes.
 
-Steps: ``"enter"``, args ``(shuttle, phase)``.
+Steps: ``"enter"``, args ``(shuttle, phase)``; ``"player_owns_bay"``, args
+``()`` (its result is the step's: the tick reads its truth).
 
 A spy has the shape the module patches had, ``fn(args, _orig)``: it runs
 before the step (and after, if it does work after ``_orig`` returns) and
@@ -24,7 +25,7 @@ The conftest per-test reset clears the hook and :data:`_SPIES`.
 import sys
 
 #: The named steps the C observer reports.
-STEPS = ("enter",)
+STEPS = ("enter", "player_owns_bay")
 
 #: ((step, fn), ...), oldest first. Replaced, never mutated, so a
 #: MonkeyPatch undo restores it.

@@ -101,8 +101,11 @@ constants and the geometry / bay-point helpers are C (C runtime phase 2 T19b
 S7a: native/src/host/shuttle_native.{h,cc}, whose header states the rules),
 and so are the Starbase 12 half: launch, dock, the bay legs, the AI
 builders and the bay queue (S7b), and the Dry Docks half with the phase
-dispatch, `_enter` and the checks (S7c); the names below bind them. A C
-helper calling another calls its C body.
+dispatch, `_enter` and the checks (S7c), and the frame: tick, the step,
+park, presence, the bay owner, reset and the lifecycle, the Quick Battle
+start and end (S7d); the names below bind them. A C helper calling another
+calls its C body. Python keeps this docstring (the authority), `Phase`,
+`Loss`, the `_ShuttleOwner` shell and the Quick Battle wrappers.
 """
 from __future__ import annotations
 
@@ -113,7 +116,6 @@ from dataclasses import dataclass
 import _dauntless_host as _h
 
 from engine.appc import ship_lifecycle
-from engine.core.ids import implements
 from engine.systems import owners
 
 _log = logging.getLogger(__name__)
@@ -183,17 +185,6 @@ class Loss:
     killer: str | None
 
 
-class _Battle:
-    """The running Quick Battle, as far as the shuttles go."""
-
-    def __init__(self):
-        # index -> subsystem conditions when the battle started, or when the
-        # shuttle launched during it.
-        self.start: dict = {}
-        # index -> the dead ship of a shuttle lost during the battle.
-        self.lost: dict = {}
-
-
 # The record is C: Shuttle(index, name, phase=Phase.DOCKED, ship=None,
 # timer=0.0, dock_name=None, bearing_accum=0.0, bearing_prev=None,
 # orbit_slot=0, leave_at=0.0, ai=None, leg=None, bay_station=None,
@@ -201,131 +192,60 @@ class _Battle:
 _h.shuttle_install(Phase, Loss)
 Shuttle = _h.ShuttleRecord
 
-# The module state is C (shuttle_native.h, THE STATE): `_st.battle` (a
-# _Battle while a Quick Battle runs), `.started`, `.away`, `.bay_busy`,
-# `.hold_seq` (the last queue place `_hold` handed out), `.enabled` (the
-# dev-only off switch, dev_render_off "shuttle_service"); the roster, the
-# losses and the printed tick failures are C-owned containers.
-_st = _h.shuttle_state()
-_roster = _st.roster
-_losses = _st.losses
-_tick_errors = _st.tick_errors
-
-# roster() is `_roster` itself; losses() every shuttle lost since the last
-# reset() (mission change), oldest first, a copy (a loss during a Quick
-# Battle is never recorded); set_rng(r) copies random.Random r's state into
-# the service's own stream (Ruling T19b-1), which reset() never touches.
+# The module state is C (shuttle_native.h, THE STATE): the roster (`_roster`,
+# roster() returns that list), the losses (losses(): every shuttle lost
+# since the last reset() (mission change), oldest first, a copy; a loss
+# during a Quick Battle is never recorded), the printed tick failures
+# (`_tick_errors`), the running Quick Battle and the flags. set_rng(r)
+# copies random.Random r's state into the service's own stream (Ruling
+# T19b-1), which reset() never touches.
 roster = _h.shuttle_roster
 losses = _h.shuttle_losses
 set_rng = _h.shuttle_set_rng
+_roster = roster()
+_tick_errors = _h.shuttle_tick_errors()
 
+# enabled() / set_enabled(flag): the dev-only off switch, for a with/without
+# cost capture (DAUNTLESS_DEV_RENDER_OFF=shuttle_service,
+# engine/dev_render_off.py). Off: every flying shuttle docks and tick does
+# nothing. Kept across reset() (a mission change); never persisted.
+enabled = _h.shuttle_enabled
+set_enabled = _h.shuttle_set_enabled
 
-def enabled() -> bool:
-    return _st.enabled
-
-
-def set_enabled(flag: bool) -> None:
-    """The dev-only off switch, for a with/without cost capture
-    (DAUNTLESS_DEV_RENDER_OFF=shuttle_service, engine/dev_render_off.py).
-    Off: every flying shuttle docks and tick does nothing. Kept across
-    reset() (a mission change); never persisted."""
-    _st.enabled = bool(flag)
-    if _st.enabled:
-        return
-    for s in _roster:
-        if s.phase not in (Phase.DOCKED, Phase.LOST):
-            try:
-                _dock(s)
-            except Exception as exc:  # noqa: BLE001 - dock the rest anyway
-                _park(s, exc)
-
-
-def reset() -> None:
-    """Forget the roster and everything running. The owner stays registered.
-    A ship still in the world (a mission change keeps BC's "warp" set, so a
-    shuttle mid warp would be orphaned there) has its warp stopped, its AI
-    dropped and is taken out of every set."""
-    for s in _roster:
-        if s.ship is None:
-            continue
-        try:
-            _stop_warp(s.ship)
-            s.ship.ClearAI()
-            _remove_from_sets(s.ship)
-        except Exception:  # noqa: BLE001 - reset must forget the rest anyway
-            _log.exception("shuttles: taking %s out on reset failed", s.name)
-    _roster.clear()
-    _losses.clear()
-    _st.battle = None
-    _st.started = False
-    _st.away = False
-    _st.bay_busy = False
-    _st.hold_seq = 0
-    _tick_errors.clear()
+# reset(): forget the roster and everything running. The owner stays
+# registered. A ship still in the world (a mission change keeps BC's "warp"
+# set, so a shuttle mid warp would be orphaned there) has its warp stopped,
+# its AI dropped and is taken out of every set; one that cannot be is
+# logged (this module's logger, ERROR, the exception attached) and the rest
+# forgotten anyway.
+reset = _h.shuttle_reset
 
 
 # ── Lanes ────────────────────────────────────────────────────────────────────
 
 # The lane helpers are C (shuttle_native.h, THE HELPERS): _lane_name(s),
-# _approach_name(s), _add_lane(pSet, set_name), _both_regions() (_lane_axis
-# is C-internal since S7b).
+# _approach_name(s) (_add_lane, _both_regions and _lane_axis are
+# C-internal).
 _lane_name = _h.shuttle_lane_name
 _approach_name = _h.shuttle_approach_name
-_add_lane = _h.shuttle_add_lane
-_both_regions = _h.shuttle_both_regions
 
-
-def on_region_built(pSet, set_name: str) -> None:
-    """Called by region_hooks after a region set is built. Adds the lane point;
-    a Tau Ceti set built again while the service runs replaces the old set
-    object, so the shuttles that were in the old one are docked."""
-    if set_name not in _ANCHORS:
-        return
-    _add_lane(pSet, set_name)
-    for s in _roster:
-        if s.phase is Phase.DOCKED or s.ship is None:
-            continue
-        held = s.ship.GetContainingSet()
-        if held is not pSet and held is not None \
-                and held.GetName() == set_name:
-            _dock(s)
-    _start_if_ready()
-
-
-def _start_if_ready() -> None:
-    if _st.started:
-        return
-    home, far = _both_regions()
-    if home is None or far is None:
-        return
-    _st.started = True
-    _restart()
-
-
-def _restart() -> None:
-    """Every shuttle docked, staggered one a minute from the first."""
-    if not _roster:
-        for i in range(1, COUNT + 1):
-            _roster.append(Shuttle(index=i, name="SB12 Shuttle %d" % i))
-    for s in _roster:
-        if s.phase is Phase.LOST:
-            continue
-        if s.phase is not Phase.DOCKED:
-            _dock(s)
-        s.timer = (s.index - 1) * _STAGGER_S
-        s.bearing_accum = 0.0
-        s.dock_name = None
+# C (shuttle_native.h, S7d): on_region_built(pSet, set_name), called by
+# region_hooks after a region set is built, adds the lane point; a Tau Ceti
+# set built again while the service runs replaces the old set object, so
+# the shuttles that were in the old one are docked; the service starts
+# once both regions are there (_restart: every shuttle docked, staggered
+# one a minute from the first).
+on_region_built = _h.shuttle_on_region_built
+_restart = _h.shuttle_restart
 
 
 # ── Docking in and out of the world ──────────────────────────────────────────
 
 # C (shuttle_native.h, S7b): _stop_warp(ship) stops the NPC warp `ship`
 # is flying, if any (its WarpSequence aborted, any warp-in slide ended,
-# the flythrough released); _remove_from_sets(ship) takes it out of every
-# set that holds it; _dock(shuttle) takes the shuttle out of its set, drops
-# its AI and stops any warp it is flying: it waits DOCK_S.
+# the flythrough released); _dock(shuttle) takes the shuttle out of its
+# set, drops its AI and stops any warp it is flying: it waits DOCK_S.
 _stop_warp = _h.shuttle_stop_warp
-_remove_from_sets = _h.shuttle_remove_from_sets
 _dock = _h.shuttle_dock
 
 
@@ -333,8 +253,7 @@ _dock = _h.shuttle_dock
 # and alive, else None; _hardpoint_world(station, hardpoint) -> world
 # (location, forward, up) of a position / orientation hardpoint, the way
 # DockWithStarbase.MakeWaypoints turns a bay point into a pose
-# (AttributeError when the station has none); _bay_pose(station) -> that of
-# "Docking Exit Start" (C-internal since S7b: _launch reads it C to C).
+# (AttributeError when the station has none).
 _home_station = _h.shuttle_home_station
 _hardpoint_world = _h.shuttle_hardpoint_world
 
@@ -357,12 +276,7 @@ class _ShuttleOwner:
         """Insurance, should a restore path ever ask: the shuttle whose
         current ship is `old` goes DOCKED and drops it (a fresh ship at its
         next launch). `old` is never re-added and nothing is built."""
-        for s in _roster:
-            if s.index == record.key and s.ship is old:
-                _dock(s)
-                s.ship = None
-                s.killer = None
-        return None
+        return _h.shuttle_owner_rebuild(old, record)
 
     def after_rebuild(self, new, record) -> None:
         pass
@@ -373,60 +287,16 @@ owners.register(_ShuttleOwner())
 
 # ── Losses ───────────────────────────────────────────────────────────────────
 
-def ObjectExploding(pObject, pEvent):
-    """ET_OBJECT_EXPLODING on a shuttle (an instance handler, registered when
-    the ship is built): remember who fired the blow that started its death.
-    The death itself is ship_lifecycle's "destroyed", at the end of the
-    throes, which carries no killer."""
-    try:
-        import App
-        # The event's CLASS really has it (implements skips BC's stub of it
-        # on WeaponHitEvent, engine/core/app_surface.py).
-        fid = pEvent.GetFiringPlayerID() \
-            if implements(pEvent, "GetFiringPlayerID") else App.NULL_ID
-        killer = App.TGObject_GetTGObjectPtr(fid) if fid else None
-        for s in _roster:
-            if s.ship is pObject:
-                s.killer = None if killer is None else killer.GetName()
-    finally:
-        pObject.CallNextHandler(pEvent)
-
-
-def _game_time() -> float:
-    import App
-    return App.g_kUtopiaModule.GetGameTime()
-
-
-def _lose(s: Shuttle) -> None:
-    """The shuttle's ship died: LOST until reset(), the loss recorded."""
-    ship = s.ship
-    pSet = ship.GetContainingSet()
-    _release_bay(s)
-    _release_dock(s)
-    s.phase = Phase.LOST
-    s.ship = None
-    s.ai = None
-    s.leg = None
-    s.held = False
-    s.dock_name = None
-    killer, s.killer = s.killer, None
-    if _st.battle is not None:
-        _st.battle.lost[s.index] = ship      # a battle loss is never recorded
-        return
-    _losses.append(Loss(index=s.index, name=s.name,
-                        set_name="" if pSet is None else pSet.GetName(),
-                        game_time=_game_time(), killer=killer))
-
-
-def _on_lifecycle(event: str, ship) -> None:
-    if event != "destroyed":
-        return
-    for s in _roster:
-        if s.ship is ship and s.phase is not Phase.LOST:
-            _lose(s)
-            return
-
-
+# C (shuttle_native.h, S7d): ObjectExploding(pObject, pEvent), the
+# ET_OBJECT_EXPLODING instance handler registered when a shuttle's ship is
+# built (by this name), remembers who fired the blow that started its death
+# (ids.implements: BC's stub of GetFiringPlayerID on WeaponHitEvent is no
+# id), then CallNextHandler. The death itself is ship_lifecycle's
+# "destroyed", at the end of the throes, which carries no killer:
+# _on_lifecycle makes the shuttle LOST until reset() and records the
+# `Loss` (its game time, its set's name, that killer).
+ObjectExploding = _h.shuttle_object_exploding
+_on_lifecycle = _h.shuttle_on_lifecycle
 ship_lifecycle.subscribe(_on_lifecycle)
 
 
@@ -437,73 +307,22 @@ ship_lifecycle.subscribe(_on_lifecycle)
 # of its snapshot (the owner's `restores_after_battle`), which would rebuild a
 # shuttle that merely moved on and leave two objects for one index.
 
-# A subsystem this much below its battle-start condition was damaged.
-_DAMAGE_TOLERANCE = 1e-6
-
 _MARK = "_dauntless_shuttle_service_orig"
 
 
-def _conditions(ship) -> list:
-    from engine.appc.subsystems import iter_subsystems
-    return [sub.GetCondition() for sub in iter_subsystems(ship)]
-
-
-def _damaged(s: Shuttle, battle: _Battle) -> bool:
-    """Any subsystem below its condition when the battle started (or when
-    the shuttle launched during it). Shields are not damage: they recharge."""
-    before = battle.start.get(s.index)
-    if before is None or s.ship is None:
-        return False
-    now = _conditions(s.ship)
-    return len(now) != len(before) or any(
-        n < b - _DAMAGE_TOLERANCE for n, b in zip(now, before))
-
-
-def _discard(ship, name: str) -> None:
-    """Take a shuttle's old ship out of the world for good, as sim_restore
-    does with an object it replaces: a fresh one is built at the next
-    launch."""
-    from engine.appc import ship_death
-    from engine.appc.objects import broadcast_object_deleted
-    ship_death.forget(ship)
-    ship_death._clear_target_locks(ship)
-    _stop_warp(ship)
-    pSet = ship.GetContainingSet()
-    if pSet is not None and pSet.GetObject(name) is ship:
-        pSet.RemoveObjectFromSet(name)
-    broadcast_object_deleted(ship)
-
-
-def _battle_started() -> None:
-    """A start with a battle already running (StartSimulation2 again, no End
-    between) merges into it: the first start's conditions and the battle's
-    losses so far are kept; only a shuttle not yet recorded is added."""
-    if _st.battle is None:
-        _st.battle = _Battle()
-    for s in _roster:
-        if s.ship is not None and s.phase is not Phase.LOST:
-            _st.battle.start.setdefault(s.index, _conditions(s.ship))
-
-
-def _battle_ended() -> None:
-    """Every shuttle the battle destroyed or damaged goes docked, its old ship
-    discarded; the rest carry on. Each shuttle has its own try."""
-    battle, _st.battle = _st.battle, None
-    if battle is None:
-        return
-    for s in _roster:
-        try:
-            if s.index in battle.lost:
-                _discard(battle.lost[s.index], s.name)
-                _dock(s)
-            elif _damaged(s, battle):
-                ship = s.ship
-                _dock(s)
-                _discard(ship, s.name)
-                s.ship = None
-                s.killer = None     # the discarded ship's, not the next one's
-        except Exception as exc:  # noqa: BLE001 - the others still come back
-            _park(s, exc)
+# C (shuttle_native.h, S7d): the battle's start conditions (each shuttle's
+# subsystem conditions, subsystems.iter_subsystems) and its losses are C
+# state. _battle_started() notes a start; one with a battle already running
+# (StartSimulation2 again, no End between) merges into it: the first
+# start's conditions and the battle's losses so far are kept. _battle_ended()
+# docks every shuttle the battle destroyed or damaged (a subsystem more
+# than _DAMAGE_TOLERANCE below its start condition; shields are not
+# damage), its old ship discarded as sim_restore discards an object it
+# replaces; the rest carry on; each shuttle has its own try.
+_battle_running = _h.shuttle_battle_running
+_battle_started = _h.shuttle_battle_started
+_battle_ended = _h.shuttle_battle_ended
+_battle_drop = _h.shuttle_battle_drop
 
 
 def _chain(fn):
@@ -533,7 +352,7 @@ def _wrap(qb, name, make) -> bool:
 
 def _make_start(orig):
     def StartSimulation2(*args):
-        fresh = _st.battle is None
+        fresh = not _battle_running()
         try:
             _battle_started()
         except Exception:  # noqa: BLE001 - never stop BC's start
@@ -542,7 +361,7 @@ def _make_start(orig):
             return orig(*args)
         except Exception:
             if fresh:
-                _st.battle = None     # no battle started
+                _battle_drop()        # no battle started
             raise
     return StartSimulation2
 
@@ -586,21 +405,15 @@ _exit_point = _h.shuttle_exit_point
 # dock collision masks, the AI builders, the bay legs, the bay queue) and
 # the Dry Docks half (S7c: to a random dock with a free orbit, the circles,
 # out to the lane), with the phase dispatch: `_enter(s, phase)` moves to
-# `phase` and starts its leg, `_has_check(phase)` / `_check(s)` run the
-# phase's check. Every enter, C's and this binding's, is the step "enter"
-# of the TEST-ONLY step observer (tests/helpers/shuttle_steps.py). The
-# bindings below are those Python code or a test still calls; the dock
-# choice draws from the service's own stream (set_rng).
-_hold_bay = _h.shuttle_hold_bay
+# `phase` and starts its leg. Every enter, C's and this binding's, is the
+# step "enter" of the TEST-ONLY step observer
+# (tests/helpers/shuttle_steps.py). The bindings below are those a test
+# still calls; the dock choice draws from the service's own stream
+# (set_rng).
 _release_bay = _h.shuttle_release_bay
-_release_dock = _h.shuttle_release_dock
 _plain = _h.shuttle_plain
 _start_departing = _h.shuttle_start_departing
-_bay_free = _h.shuttle_bay_free
-_arrival_held = _h.shuttle_arrival_held
 _enter = _h.shuttle_enter
-_has_check = _h.shuttle_has_check
-_check = _h.shuttle_check
 
 # C (shuttle_native.h): _bands(dock_name) -> the dock's orbit bands, (near,
 # far) innermost first (see _ORBIT_FLOOR_GU): disjoint, and none reaching
@@ -616,189 +429,27 @@ _turned = _h.shuttle_turned
 
 # ── The tick ─────────────────────────────────────────────────────────────────
 
-def _player_presence():
-    """True in Tau Ceti, False in any other system, None when it cannot be
-    told: no live player, or the player in the warp transit set."""
-    import App
-    from engine.appc.warp import _WARP_TRANSIT_SET_NAME
-    game = App.Game_GetCurrentGame()
-    player = None if game is None else game.GetPlayer()
-    pSet = None if player is None else player.GetContainingSet()
-    if pSet is None or pSet.GetName() == _WARP_TRANSIT_SET_NAME:
-        return None
-    from engine.appc.sector_model import system_id_for_set
-    return system_id_for_set(pSet.GetName()) == SYSTEM_ID
+# C (shuttle_native.h, S7d): _player_owns_bay() -> whether the player is
+# docking at, docked in or undocking from Starbase 12: in its set and
+# either flying a docking/undocking tree (a RunScript PlainAI whose script
+# module is AI.Compound.DockWithStarbase or UndockFromStarbase) or within
+# _BAY_NEAR_GU of the bay mouth. The step "player_owns_bay" of the
+# TEST-ONLY step observer.
+_player_owns_bay = _h.shuttle_player_owns_bay
 
-
-def _excluded_mission() -> bool:
-    """The current mission is one the service stays out of: the module the
-    mission was loaded from (Mission._module_name, as mission_change reads
-    it) is in _EXCLUDED_MISSIONS."""
-    import App
-    game = App.Game_GetCurrentGame()
-    episode = None if game is None else game.GetCurrentEpisode()
-    mission = None if episode is None else episode.GetCurrentMission()
-    name = None if mission is None else mission.__dict__.get("_module_name")
-    return name in _EXCLUDED_MISSIONS
-
-
-def _docking_tree(ai) -> bool:
-    """`ai`'s tree was built by AI.Compound.DockWithStarbase or
-    UndockFromStarbase: both run their steps as RunScript PlainAIs whose
-    script module is the compound module itself (`SetScriptModule(__name__)`),
-    the only thing a tree records about who built it. DockWithStarbase's one
-    tree spans the approach, the docked wait and the undock; it is replaced
-    (FlyForward) only once the ship is out."""
-    from engine.appc.ai import PlainAI
-    if ai is None:
-        return False
-    for node in ai.GetAllAIsInTree():
-        if not isinstance(node, PlainAI) or node.GetScriptModule() != "RunScript":
-            continue
-        # The node's script-instance slot as it is (ai_native_objects.h THE
-        # SLOTS), never GetScriptInstance(), which makes a data bag.
-        script = node._script_instance
-        module = None if script is None else script.__dict__.get("sModuleName")
-        if isinstance(module, str) and \
-                module.rsplit(".", 1)[-1] in _BAY_AI_MODULES:
-            return True
-    return False
-
-
-def _player_owns_bay() -> bool:
-    """Whether the player is docking at, docked in or undocking from Starbase
-    12: in its set and either flying a docking/undocking tree or within
-    _BAY_NEAR_GU of the bay mouth."""
-    import App
-    game = App.Game_GetCurrentGame()
-    player = None if game is None else game.GetPlayer()
-    pSet = None if player is None else player.GetContainingSet()
-    if pSet is None or pSet.GetName() != HOME_SET:
-        return False
-    if _docking_tree(player.GetAI()):
-        return True
-    mouth = pSet.GetObject(_ENTRY)
-    if mouth is not None:
-        loc = mouth.GetWorldLocation()
-    else:
-        station = pSet.GetObject(_ANCHORS[HOME_SET])
-        if station is None:
-            return False
-        loc = _hardpoint_world(station, "Docking Entry Start")[0]
-    p = player.GetWorldLocation()
-    return ((p.x - loc.x) ** 2 + (p.y - loc.y) ** 2 + (p.z - loc.z) ** 2
-            <= _BAY_NEAR_GU * _BAY_NEAR_GU)
-
-
-def _forget_restore_records() -> None:
-    """Take every shuttle out of BC's docking restore record.
-    DockWithStarbase.SetupDockPositions records, by ObjID, each object it
-    pushes from inside the starbase in g_kRestoreTranslateDict, and
-    FinishedUndocking teleports it back there minutes later: a shuttle long
-    gone on its way (or docked, or in another set) would jump into the bay.
-    Only a module BC has loaded is touched; the scale record holds only the
-    docking ship itself."""
-    import sys
-    dock = sys.modules.get("AI.Compound.DockWithStarbase")
-    record = None if dock is None else getattr(dock, "g_kRestoreTranslateDict",
-                                               None)
-    if not record:
-        return
-    ids = {s.ship.GetObjID() for s in _roster if s.ship is not None}
-    for pushed in record.values():
-        if isinstance(pushed, dict):
-            for obj_id in ids.intersection(pushed):
-                del pushed[obj_id]
-
-
-def _in_the_world(ship) -> bool:
-    """The ship is in a set the set manager still holds."""
-    import App
-    pSet = ship.GetContainingSet()
-    return pSet is not None and any(
-        x is pSet for x in App.g_kSetManager.GetAllSets())
-
-
-def _step(s: Shuttle, dt: float) -> None:
-    if s.phase is Phase.DOCKED:
-        s.timer -= dt
-        if s.timer <= 0.0 and _bay_free(s) and not _arrival_held():
-            # A due shuttle waits docked while the bay is the player's or
-            # another shuttle's, and while an arrival holds outside it
-            # (arrivals first: else a launch can take the bay the tick it
-            # frees, before the arrival checked earlier in the tick sees it).
-            _launch(s)
-        return
-    if not _has_check(s.phase):
-        return
-    from engine.appc import ship_death
-    if ship_death._out_of_action(s.ship):
-        return                  # dying: ship_lifecycle's "destroyed" ends it
-    if not _in_the_world(s.ship):
-        _dock(s)                # its set was deleted (E8M2 deletes Starbase12)
-        return
-    if s.bay_station is not None:
-        station = _home_station()
-        if station is not None and station is not s.bay_station:
-            _hold_bay(s, station)       # Starbase 12 rebuilt: a new ObjID
-    if s.leg is not s.phase:
-        # Put into this phase from outside (a hand-over): start its leg.
-        _enter(s, s.phase)
-    else:
-        _check(s)
-
-
-def _park(s: Shuttle, exc) -> None:
-    """One line, then the shuttle waits a full dock period instead of failing
-    again every tick."""
-    print(f"[shuttles] {s.name} not launched: {type(exc).__name__}: {exc}",
-          flush=True)
-    try:
-        _dock(s)
-    except Exception:  # noqa: BLE001 - parking must not raise either
-        s.phase = Phase.DOCKED
-        s.timer = DOCK_S
-
-
-def tick(dt: float) -> None:
-    """Never raises: it runs inside the unguarded GameLoop.tick.
-
-    Pause rule: only a player in a system other than Tau Ceti, or an
-    excluded mission (_EXCLUDED_MISSIONS), pauses the service; no live
-    player, or the warp transit set, leaves it as it is."""
-    if not _st.enabled:
-        return
-    try:
-        if not _st.started:
-            _start_if_ready()
-            if not _st.started:
-                return
-        present = False if _excluded_mission() else _player_presence()
-        if present is None:
-            return
-        if not present:
-            if not _st.away:
-                _st.away = True
-                for s in _roster:
-                    if s.phase not in (Phase.DOCKED, Phase.LOST):
-                        _dock(s)
-            return
-        if _st.away:
-            _st.away = False
-            _restart()
-        _st.bay_busy = _player_owns_bay()
-        if _st.bay_busy:
-            _forget_restore_records()
-    except Exception as exc:  # noqa: BLE001 - the loop must keep running
-        # A persistent failure prints once; varying ones at most
-        # _TICK_ERRORS_MAX times in all.
-        msg = f"[shuttles] tick failed: {type(exc).__name__}: {str(exc)[:120]}"
-        if msg not in _tick_errors and len(_tick_errors) < _TICK_ERRORS_MAX:
-            _tick_errors.add(msg)
-            print(msg, flush=True)
-        return
-    for s in _roster:
-        try:
-            _step(s, dt)
-        except Exception as exc:  # noqa: BLE001 - one shuttle must not stop the rest
-            _park(s, exc)
+# tick(dt): never raises an Exception (it runs inside the unguarded
+# GameLoop.tick). Pause rule: only a player in a system other than Tau
+# Ceti, or an excluded mission (_EXCLUDED_MISSIONS: the current mission's
+# `_module_name`), pauses the service (every flying shuttle docked); no
+# live player, or the warp transit set, leaves it as it is. While the bay
+# is the player's, the shuttles are taken out of BC's docking restore
+# record. Each shuttle then steps: a docked one counts down and launches
+# when the bay is free and no arrival holds; a flying one whose ship is
+# dying waits for "destroyed", one whose set was deleted docks, one handed
+# a phase from outside starts its leg, else its phase's check runs. A
+# failure of the frame prints `[shuttles] tick failed: <Type>: <first 120
+# characters>` (each distinct line once, at most _TICK_ERRORS_MAX); a
+# shuttle's failure prints `[shuttles] <name> not launched: <Type>: <exc>`
+# and docks it (_park), which waits a full dock period instead of failing
+# again every tick.
+tick = _h.shuttle_tick

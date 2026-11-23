@@ -3566,4 +3566,13 @@ int install(PyObject* module) {
     return 0;
 }
 
+// objects.broadcast_object_deleted(obj) (objects.h): its binding's one
+// body, for native callers (the shuttle service's _discard, T19b S7d).
+int broadcast_deleted(PyObject* obj) {
+    PyObject* r = py_broadcast_deleted(nullptr, obj);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
 }  // namespace dauntless::host::objects

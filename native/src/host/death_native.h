@@ -135,6 +135,11 @@ int queue_blast(PyObject* sub);
 PyObject* detached_parts(PyObject* ship);
 int is_detached(PyObject* ship, PyObject* part_name);
 
+// ship_death._out_of_action(ship): `ship` is dying or dead (IsDying /
+// IsDead asked only when its class implements them; None: 0). 1 / 0 / -1.
+// The shuttle service's _step calls it directly (T19b S7d).
+int out_of_action(PyObject* ship);
+
 // objects._is_targetable: `sub is None or not hasattr(sub, "IsTargetable")`
 // -> 1, else bool(sub.IsTargetable()). 1 / 0 / -1.
 int is_targetable(PyObject* sub);

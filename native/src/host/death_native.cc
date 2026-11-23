@@ -907,6 +907,10 @@ PyObject* g_final_observer = nullptr;
 
 // ── ship_death ─────────────────────────────────────────────────────────────
 
+}  // namespace
+
+// ship_death._out_of_action (death_native.h): exported for the shuttle
+// service's _step (T19b S7d), outside the anonymous namespace.
 int out_of_action(PyObject* ship) {
     if (ship == Py_None) return 0;
     for (const char* state : {"IsDying", "IsDead"}) {
@@ -916,6 +920,8 @@ int out_of_action(PyObject* ship) {
     }
     return 0;
 }
+
+namespace {
 
 // _broadcast_exploding: ET_OBJECT_EXPLODING (source = destination = ship),
 // the killer's id as the firing player (App.NULL_ID for none). Raise-safe.

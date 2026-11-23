@@ -144,7 +144,7 @@ Not reached by the engine: `Effects.ObjectExploding/CreateObjectExplosion/Torped
 - **Tests pinning exact sequences:**
   - `tests/unit/test_ai_driver.py:308-322` (`random.choice` on S2: breaks if A1 moves off S2).
   - `test_system_wrapper.py:26-28`, `test_random_orientation.py:21-37` (S1 reproducibility, unaffected).
-  - `test_shuttle_service.py:58,2025`, `test_ai_intercept_smoke.py:44`, `test_dormant_priority_child_recovers.py:58` (S1-seeded AI scenes; may shift if presentation draws are removed from their path, **inferred**).
+  - `test_shuttle_service.py:59,2037`, `test_ai_intercept_smoke.py:44`, `test_dormant_priority_child_recovers.py:58` (S1-seeded AI scenes; may shift if presentation draws are removed from their path, **inferred**).
   - `test_death_cascade.py` injects `rand=` (`:102-103, 257`), so it is unaffected unless the signatures change.
   - `test_damage_preview_impulse_steps.py:82,121` (fake wrapper).
 - **Differentials:** each compares a native arm with a Python arm on the same seed. **There are no stored golden traces** (find over `tests/` for json/txt/pkl differential files returned nothing). The "re-record" in the roadmap amounts to:

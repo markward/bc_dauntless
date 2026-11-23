@@ -114,6 +114,11 @@ void wrote();
 dauntless::combat::ObjectRow* member_record(PyObject* self, const char* method);
 dauntless::combat::ObjectRow* member_record_read(PyObject* self);
 
+// objects.broadcast_object_deleted(obj): marked gone, ET_DELETE_OBJECT_PUBLIC
+// posted (a handler's Exception logged, as the binding), then forgotten.
+// 0, or -1 with a Python error. Main thread, the GIL held.
+int broadcast_deleted(PyObject* obj);
+
 // THE MAIN-THREAD RULE for a native writer of `self`'s record (the C
 // setters' own check, objects_native.cc): 0 on the main thread, else -1
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.

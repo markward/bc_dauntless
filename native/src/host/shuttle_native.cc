@@ -2,8 +2,11 @@
 #include "shuttle_native.h"
 
 #include "cxx_errors.h"
+#include "death_native.h"
+#include "death_walk.h"
 #include "game_rng.h"
 #include "method_table.h"
+#include "objects_native.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "travel_native.h"
@@ -207,13 +210,16 @@ struct State {
     bool bay_busy = false;
     bool enabled = true;
     long long hold_seq = 0;
-    PyObject* battle = nullptr;        // None when null
+    // The running Quick Battle (the deleted _Battle; both null: none):
+    // index -> subsystem conditions when the battle started (or the shuttle
+    // launched during it), and index -> the dead ship of a shuttle lost
+    // during it. Dicts, as the deleted attributes.
+    PyObject* battle_start = nullptr;
+    PyObject* battle_lost = nullptr;
     PyObject* roster = nullptr;        // list
     PyObject* losses = nullptr;        // list
     PyObject* tick_errors = nullptr;   // set
 } g;
-
-PyObject* g_state_obj = nullptr;
 
 // ── the private RNG (Ruling T19b-1) ──────────────────────────────────────
 
@@ -639,84 +645,6 @@ PyTypeObject* record_type() {
         t.tp_clear = record_clear;
         t.tp_repr = record_repr;
         t.tp_getset = g_record_getset;
-        if (PyType_Ready(&t) < 0) return nullptr;
-        ready = true;
-    }
-    return &t;
-}
-
-// ── the state view (`_st`) ───────────────────────────────────────────────
-
-template <bool State::*F>
-PyObject* st_get_b(PyObject*, void*) {
-    return PyBool_FromLong(g.*F ? 1 : 0);
-}
-
-template <bool State::*F>
-int st_set_b(PyObject*, PyObject* v, void* c) {
-    if (v == nullptr) return no_delete(c);
-    const int t = PyObject_IsTrue(v);
-    if (t < 0) return -1;
-    g.*F = t == 1;
-    return 0;
-}
-
-PyObject* st_get_hold_seq(PyObject*, void*) { return PyLong_FromLongLong(g.hold_seq); }
-
-int st_set_hold_seq(PyObject*, PyObject* v, void* c) {
-    if (v == nullptr) return no_delete(c);
-    const long long x = PyLong_AsLongLong(v);
-    if (x == -1 && PyErr_Occurred()) return -1;
-    g.hold_seq = x;
-    return 0;
-}
-
-PyObject* st_get_battle(PyObject*, void*) {
-    return Py_NewRef(g.battle != nullptr ? g.battle : Py_None);
-}
-
-int st_set_battle(PyObject*, PyObject* v, void* c) {
-    if (v == nullptr) return no_delete(c);
-    PyObject* old = g.battle;
-    g.battle = v == Py_None ? nullptr : Py_NewRef(v);
-    Py_XDECREF(old);
-    return 0;
-}
-
-template <PyObject* State::*F>
-PyObject* st_get_o(PyObject*, void*) {
-    return Py_NewRef(g.*F);
-}
-
-PyGetSetDef g_state_getset[] = {
-    {"started", st_get_b<&State::started>, st_set_b<&State::started>,
-     "The service has started (both regions were there).", const_cast<char*>("started")},
-    {"away", st_get_b<&State::away>, st_set_b<&State::away>,
-     "The player is in another system: every shuttle docked.", const_cast<char*>("away")},
-    {"bay_busy", st_get_b<&State::bay_busy>, st_set_b<&State::bay_busy>,
-     "The bay is the player's this tick.", const_cast<char*>("bay_busy")},
-    {"enabled", st_get_b<&State::enabled>, st_set_b<&State::enabled>,
-     "The dev-only off switch (kept across reset).", const_cast<char*>("enabled")},
-    {"hold_seq", st_get_hold_seq, st_set_hold_seq, "The last queue place _hold handed out.",
-     const_cast<char*>("hold_seq")},
-    {"battle", st_get_battle, st_set_battle, "The running Quick Battle's _Battle, or None.",
-     const_cast<char*>("battle")},
-    {"roster", st_get_o<&State::roster>, nullptr, "The roster (C-owned list).", nullptr},
-    {"losses", st_get_o<&State::losses>, nullptr, "The losses (C-owned list).", nullptr},
-    {"tick_errors", st_get_o<&State::tick_errors>, nullptr,
-     "The tick-failure lines printed (C-owned set).", nullptr},
-    {nullptr, nullptr, nullptr, nullptr, nullptr},
-};
-
-PyTypeObject* state_type() {
-    static PyTypeObject t{PyVarObject_HEAD_INIT(nullptr, 0)};
-    static bool ready = false;
-    if (!ready) {
-        t.tp_name = "_dauntless_host.ShuttleState";
-        t.tp_basicsize = sizeof(PyObject);
-        t.tp_flags = Py_TPFLAGS_DEFAULT;   // a view: the state is C globals
-        t.tp_doc = "The shuttle service's module state (shuttle_native.h), shuttle_service._st.";
-        t.tp_getset = g_state_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }
@@ -1267,7 +1195,7 @@ struct LegNames {
         *SetTargetObjectName, *SetInterceptDistance, *SetInSystemWarpDistance,
         *SetTargetWaypointName, *SetLoopCount, *SetResetIfInterrupted, *SetDoubleCheckAllDone,
         *SetSkipDormant, *AddAI, *SetDestinationSetName, *SetDestinationPlacementName,
-        *setdefault, *start, *CreateAI, *AvoidObstacles, *CreateShip, *home_station_orig;
+        *CreateAI, *AvoidObstacles, *CreateShip, *home_station_orig;
     // strings
     PyObject *ai_avoid, *ai_intercept, *ai_waypoints, *ai_undock, *ai_round, *ai_warp, *ai_enter,
         *ai_hold, *ai_wait, *mod_intercept, *mod_follow, *mod_warp, *mod_stay, *warp_far,
@@ -1914,6 +1842,10 @@ int check_waiting(PyObject* shp) {
     return give_avoiding(shp, plain(ship.get(), L.ai_wait, L.mod_stay));
 }
 
+// _conditions(ship): NEW, [sub.GetCondition() for sub in
+// subsystems.iter_subsystems(ship)] (iter_subsystems by name at the call).
+PyObject* conditions(PyObject* ship);
+
 // _launch(shuttle): 0, or -1.
 int launch(PyObject* shp) {
     Ref station(home_station());
@@ -1974,19 +1906,13 @@ int launch(PyObject* shp) {
                                                                  index.get()}));
         if (!tagged) return -1;
     }
-    if (g.battle != nullptr) {
-        Ref battle(Py_NewRef(g.battle));
-        Ref start(PyObject_GetAttr(battle.get(), L.start));
-        if (!start) return -1;
-        Ref setdefault(PyObject_GetAttr(start.get(), L.setdefault));
-        if (!setdefault) return -1;
+    if (g.battle_start != nullptr) {
+        Ref start(Py_NewRef(g.battle_start));
         Ref index(PyLong_FromLongLong(r->index));
         if (!index) return -1;
-        Ref conds(sh::call_mod("engine.systems.shuttle_service", "_conditions", {ship.get()}));
+        Ref conds(conditions(ship.get()));
         if (!conds) return -1;
-        PyObject* const args[2] = {index.get(), conds.get()};
-        Ref done(PyObject_Vectorcall(setdefault.get(), args, 2, nullptr));
-        if (!done) return -1;
+        if (PyDict_SetDefault(start.get(), index.get(), conds.get()) == nullptr) return -1;
     }
     r->bearing_accum = 0.0;
     return enter(shp, kUndocking);
@@ -2391,6 +2317,874 @@ int check(PyObject* shp) {
     }
 }
 
+// ── S7d: the frame (the deleted Python, statement for statement) ─────────
+
+// Interned names and strings the frame uses (shuttle_native.h, S7d).
+struct FrameNames {
+    PyObject *GetPlayer, *GetCurrentEpisode, *GetCurrentMission, *GetAllAIsInTree,
+        *GetScriptModule, *script_instance, *dict, *get, *values, *intersection, *key,
+        *GetFiringPlayerID, *CallNextHandler, *GetGameTime, *GetCondition, *phase, *timer;
+    // strings
+    PyObject *sModuleName, *module_name, *RunScript, *dot, *destroyed, *system_id, *empty,
+        *restore_dict, *dock_module, *step_owns_bay;
+    PyObject *loss_kw, *flush_kw, *exc_info_kw;   // kwnames tuples
+    PyObject* f_tolerance;                         // _DAMAGE_TOLERANCE
+} F{};
+
+PyObject* g_owns_bay_body = nullptr;   // the player_owns_bay body as a callable (install)
+
+// _docking_tree(ai): 1, 0, or -1. PlainAI is read once, before the None
+// check (the deleted function-level import), and tested with a REAL type
+// test (X3); the node's script-instance slot is read as the attribute
+// (ai_native_objects.h THE SLOTS), never GetScriptInstance().
+int docking_tree(PyObject* ai) {
+    Ref plain_ai(sh::mod_attr("engine.appc.ai", "PlainAI"));
+    if (!plain_ai) return -1;
+    if (ai == Py_None) return 0;
+    Ref nodes(call(ai, F.GetAllAIsInTree));
+    if (!nodes) return -1;
+    Ref it(PyObject_GetIter(nodes.get()));
+    if (!it) return -1;
+    while (true) {
+        Ref node(PyIter_Next(it.get()));
+        if (!node) break;
+        if (!PyType_Check(plain_ai.get())) {
+            PyErr_SetString(PyExc_TypeError, "isinstance() arg 2 must be a type");
+            return -1;
+        }
+        if (!PyObject_TypeCheck(node.get(), reinterpret_cast<PyTypeObject*>(plain_ai.get())))
+            continue;
+        Ref module_name(call(node.get(), F.GetScriptModule));
+        if (!module_name) return -1;
+        const int other = compare_true(module_name.get(), F.RunScript, Py_NE);
+        if (other < 0) return -1;
+        if (other) continue;
+        Ref script(PyObject_GetAttr(node.get(), F.script_instance));
+        if (!script) return -1;
+        Ref module(Py_NewRef(Py_None));
+        if (script.get() != Py_None) {
+            Ref d(PyObject_GetAttr(script.get(), F.dict));
+            if (!d) return -1;
+            module.reset(call_attr(d.get(), F.get, {F.sModuleName}));
+            if (!module) return -1;
+        }
+        if (!PyUnicode_Check(module.get())) continue;
+        Ref parts(PyUnicode_RSplit(module.get(), F.dot, 1));
+        if (!parts) return -1;
+        PyObject* last = PyList_GET_ITEM(parts.get(), PyList_GET_SIZE(parts.get()) - 1);
+        const int bay = PySequence_Contains(g_bay_ai, last);
+        if (bay != 0) return bay;
+    }
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// `game.GetPlayer()` of App.Game_GetCurrentGame() (None for no game), and
+// its containing set (None for no player): 0 with both NEW, or -1.
+int player_and_set(PyObject** player_out, PyObject** set_out) {
+    Ref game(call_app("Game_GetCurrentGame", {}));
+    if (!game) return -1;
+    Ref player(game.get() == Py_None ? Py_NewRef(Py_None) : call(game.get(), F.GetPlayer));
+    if (!player) return -1;
+    Ref pset(player.get() == Py_None ? Py_NewRef(Py_None)
+                                     : call(player.get(), n.GetContainingSet));
+    if (!pset) return -1;
+    *player_out = player.release();
+    *set_out = pset.release();
+    return 0;
+}
+
+// _player_owns_bay(): 1, 0, or -1. FP: `(p.x - loc.x) ** 2` is CPython's
+// float_pow (py_pow of |x|, as _distance), summed left to right.
+int player_owns_bay() {
+    PyObject *pl, *ps;
+    if (player_and_set(&pl, &ps) < 0) return -1;
+    Ref player(pl), pset(ps);
+    if (pset.get() == Py_None) return 0;
+    {
+        Ref name(call_attr(pset.get(), n.GetName));
+        if (!name) return -1;
+        const int other = compare_true(name.get(), s.home_set, Py_NE);
+        if (other != 0) return other < 0 ? -1 : 0;
+    }
+    {
+        Ref ai(call(player.get(), L.GetAI));
+        if (!ai) return -1;
+        const int tree = docking_tree(ai.get());
+        if (tree != 0) return tree;
+    }
+    Ref mouth(get_object(pset.get(), s.entry));
+    if (!mouth) return -1;
+    Ref loc;
+    if (mouth.get() != Py_None) {
+        loc.reset(call(mouth.get(), n.GetWorldLocation));
+    } else {
+        Ref anchor(PyObject_GetItem(g_anchors, s.home_set));
+        if (!anchor) return -1;
+        Ref station(get_object(pset.get(), anchor.get()));
+        if (!station) return -1;
+        if (station.get() == Py_None) return 0;
+        Ref pose(hardpoint_world(station.get(), s.entry_start));
+        if (!pose) return -1;
+        loc.reset(PySequence_GetItem(pose.get(), 0));
+    }
+    if (!loc) return -1;
+    Ref p(call(player.get(), n.GetWorldLocation));
+    if (!p) return -1;
+    double a[3], b[3];
+    if (xyz(p.get(), a) < 0 || xyz(loc.get(), b) < 0) return -1;
+    const double sum = cm::py_pow(std::fabs(a[0] - b[0]), 2.0) +
+                       cm::py_pow(std::fabs(a[1] - b[1]), 2.0) +
+                       cm::py_pow(std::fabs(a[2] - b[2]), 2.0);
+    return sum <= kBayNearGu * kBayNearGu ? 1 : 0;
+}
+
+// The step "player_owns_bay" (THE STEP OBSERVER): NEW, the step's result
+// (a bool; an observer's answer as it returns it), or nullptr.
+PyObject* owns_bay_step() {
+    if (g_step_observer == nullptr) {
+        const int t = player_owns_bay();
+        return t < 0 ? nullptr : PyBool_FromLong(t);
+    }
+    Ref fn(Py_NewRef(g_step_observer));   // the call may clear the hook
+    Ref args(PyTuple_New(0));
+    if (!args) return nullptr;
+    PyObject* const a[3] = {F.step_owns_bay, args.get(), g_owns_bay_body};
+    return PyObject_Vectorcall(fn.get(), a, 3, nullptr);
+}
+
+// A Python `try` body as C: f()'s result, a C++ exception converted to the
+// Python error (cxx_errors.h) so the `except Exception` path sees it as
+// the Python did any error there (Ruling T19b-3: tick, _park, _reset,
+// set_enabled, _battle_ended).
+template <class Fn>
+int cxx_try(Fn&& f) {
+    try {
+        return f();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+// `except Exception as exc`: NEW, the raised exception (normalized, its
+// traceback attached), the error cleared; nullptr (the error left set) when
+// it is no Exception (a BaseException propagates, as `except Exception`
+// lets it).
+PyObject* catch_exception() {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+    PyObject *t, *v, *tb;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    if (v != nullptr && tb != nullptr) PyException_SetTraceback(v, tb);
+    Py_XDECREF(t);
+    Py_XDECREF(tb);
+    return v;
+}
+
+// The fetched exception (et, ev, etb) becomes the context of the one now
+// raised (a `finally` that raised). Takes the three references.
+void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
+#if PY_VERSION_HEX < 0x030C0000
+    _PyErr_ChainExceptions(et, ev, etb);
+#else
+    PyErr_NormalizeException(&et, &ev, &etb);
+    if (ev != nullptr && etb != nullptr) PyException_SetTraceback(ev, etb);
+    Py_XDECREF(et);
+    Py_XDECREF(etb);
+    _PyErr_ChainExceptions1(ev);
+#endif
+}
+
+// `print(msg, flush=True)` through builtins.print read at the call (capsys
+// sees the sys.stdout of the moment). 0, or -1.
+int print_line(PyObject* msg) {
+    Ref print(sh::mod_attr("builtins", "print"));
+    if (!print) return -1;
+    PyObject* const args[2] = {msg, Py_True};
+    Ref r(PyObject_Vectorcall(print.get(), args, 1, F.flush_kw));
+    return r ? 0 : -1;
+}
+
+// f"{x}": NEW, format(x, "").
+PyObject* fmt(PyObject* x) { return PyObject_Format(x, F.empty); }
+
+// f"{type(exc).__name__}": NEW.
+PyObject* type_name(PyObject* exc) {
+    Ref name(PyObject_GetAttrString(reinterpret_cast<PyObject*>(Py_TYPE(exc)), "__name__"));
+    if (!name) return nullptr;
+    return fmt(name.get());
+}
+
+// The roster's i-th entry, NEW (a for loop holds its item).
+PyObject* roster_item(Py_ssize_t i) { return Py_NewRef(PyList_GET_ITEM(g.roster, i)); }
+
+// _park(s, exc): one line, then the shuttle waits a full dock period instead
+// of failing again every tick. 0, or -1 (the print failed, or a non-Exception
+// from the dock).
+int park(PyObject* shp, PyObject* exc) {
+    Ref name(PyObject_GetAttr(shp, n.name));
+    if (!name) return -1;
+    Ref name_s(fmt(name.get()));
+    if (!name_s) return -1;
+    Ref type_s(type_name(exc));
+    if (!type_s) return -1;
+    Ref exc_s(fmt(exc));
+    if (!exc_s) return -1;
+    Ref msg(PyUnicode_FromFormat("[shuttles] %U not launched: %U: %U", name_s.get(), type_s.get(),
+                                 exc_s.get()));
+    if (!msg || print_line(msg.get()) < 0) return -1;
+    if (cxx_try([&] { return need_record(shp) < 0 ? -1 : dock(shp); }) == 0) return 0;
+    Ref inner(catch_exception());   // `except Exception:` parking must not raise
+    if (!inner) return -1;
+    if (PyObject_SetAttr(shp, F.phase, g_phase[kDocked]) < 0) return -1;
+    Ref dock_s(PyFloat_FromDouble(kDockS));
+    if (!dock_s) return -1;
+    return PyObject_SetAttr(shp, F.timer, dock_s.get());
+}
+
+// A per-shuttle `try: body except Exception as exc: _park(s, exc)`. 0, or
+// -1 (the error propagates, as from the handler).
+template <class Fn>
+int or_park(PyObject* shp, Fn&& body) {
+    if (cxx_try(body) == 0) return 0;
+    Ref exc(catch_exception());
+    if (!exc) return -1;
+    return cxx_try([&] { return park(shp, exc.get()); });
+}
+
+// `s.phase not in (Phase.DOCKED, Phase.LOST)`.
+bool flying(PyObject* shp) {
+    const int ph = rec(shp)->phase;
+    return ph != kDocked && ph != kPhases;
+}
+
+// set_enabled(flag). 0, or -1.
+int set_enabled(PyObject* flag) {
+    const int on = PyObject_IsTrue(flag);
+    if (on < 0) return -1;
+    g.enabled = on == 1;
+    if (g.enabled) return 0;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        if (flying(o.get()) && or_park(o.get(), [&] { return dock(o.get()); }) < 0) return -1;
+    }
+    return 0;
+}
+
+// `_log.exception("shuttles: taking %s out on reset failed", name)`: the
+// logger's ERROR record with the exception attached (exc_info=exc: the
+// same record). 0, or -1.
+int log_reset_failure(PyObject* name, PyObject* exc) {
+    Ref logging(PyImport_ImportModule("logging"));
+    if (!logging) return -1;
+    Ref logger(PyObject_CallMethod(logging.get(), "getLogger", "s",
+                                   "engine.systems.shuttle_service"));
+    if (!logger) return -1;
+    Ref error(PyObject_GetAttrString(logger.get(), "error"));
+    if (!error) return -1;
+    Ref msg(PyUnicode_FromString("shuttles: taking %s out on reset failed"));
+    if (!msg) return -1;
+    PyObject* const args[3] = {msg.get(), name, exc};
+    Ref r(PyObject_Vectorcall(error.get(), args, 2, F.exc_info_kw));
+    return r ? 0 : -1;
+}
+
+void battle_drop() {
+    Py_CLEAR(g.battle_start);
+    Py_CLEAR(g.battle_lost);
+}
+
+// reset(). 0, or -1.
+int reset() {
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        Record* r = rec(o.get());
+        if (is_none(r->ship)) continue;
+        const int rc = cxx_try([&] {
+            Ref ship(got(r->ship));
+            if (stop_warp(ship.get()) < 0) return -1;
+            ship.reset(got(r->ship));
+            if (call_void(ship.get(), L.ClearAI) < 0) return -1;
+            ship.reset(got(r->ship));
+            return remove_from_sets(ship.get());
+        });
+        if (rc == 0) continue;
+        Ref exc(catch_exception());
+        if (!exc) return -1;
+        Ref name(got(r->name));
+        if (log_reset_failure(name.get(), exc.get()) < 0) return -1;
+    }
+    if (PyList_SetSlice(g.roster, 0, PyList_GET_SIZE(g.roster), nullptr) < 0 ||
+        PyList_SetSlice(g.losses, 0, PyList_GET_SIZE(g.losses), nullptr) < 0)
+        return -1;
+    battle_drop();
+    g.started = false;
+    g.away = false;
+    g.bay_busy = false;
+    g.hold_seq = 0;
+    return PySet_Clear(g.tick_errors);
+}
+
+// _restart(): every shuttle docked, staggered one a minute from the first.
+// 0, or -1.
+int restart() {
+    if (PyList_GET_SIZE(g.roster) == 0) {
+        for (long i = 1; i <= kCount; ++i) {
+            Ref name(PyUnicode_FromFormat("SB12 Shuttle %ld", i));
+            if (!name) return -1;
+            Ref o(PyObject_CallFunction(reinterpret_cast<PyObject*>(record_type()), "lO", i,
+                                        name.get()));
+            if (!o || PyList_Append(g.roster, o.get()) < 0) return -1;
+        }
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        Record* r = rec(o.get());
+        if (r->phase == kPhases) continue;   // LOST
+        if (r->phase != kDocked && dock(o.get()) < 0) return -1;
+        r->timer = static_cast<double>(r->index - 1) * kStaggerS;
+        r->bearing_accum = 0.0;
+        put(r->dock_name, Py_None);
+    }
+    return 0;
+}
+
+// _start_if_ready(): both regions' GetSet, then (both there) started and
+// _restart. 0, or -1.
+int start_if_ready() {
+    if (g.started) return 0;
+    Ref home(get_set(s.home_set));
+    if (!home) return -1;
+    Ref far(get_set(s.far_set));
+    if (!far) return -1;
+    if (home.get() == Py_None || far.get() == Py_None) return 0;
+    g.started = true;
+    return restart();
+}
+
+// on_region_built(pSet, set_name). 0, or -1.
+int on_region_built(PyObject* pset, PyObject* set_name) {
+    const int known = PyDict_Contains(g_anchors, set_name);
+    if (known <= 0) return known;
+    if (add_lane(pset, set_name) < 0) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        Record* r = rec(o.get());
+        if (r->phase == kDocked || is_none(r->ship)) continue;
+        Ref ship(got(r->ship));
+        Ref held(call(ship.get(), n.GetContainingSet));
+        if (!held) return -1;
+        if (held.get() == pset || held.get() == Py_None) continue;
+        Ref held_name(call_attr(held.get(), n.GetName));
+        if (!held_name) return -1;
+        const int same = compare_true(held_name.get(), set_name, Py_EQ);
+        if (same < 0) return -1;
+        if (same && dock(o.get()) < 0) return -1;
+    }
+    return start_if_ready();
+}
+
+PyObject* conditions(PyObject* ship) {
+    Ref subs(sh::call_mod("engine.appc.subsystems", "iter_subsystems", {ship}));
+    if (!subs) return nullptr;
+    Ref it(PyObject_GetIter(subs.get()));
+    if (!it) return nullptr;
+    Ref out(PyList_New(0));
+    if (!out) return nullptr;
+    while (true) {
+        Ref sub(PyIter_Next(it.get()));
+        if (!sub) break;
+        Ref c(call(sub.get(), F.GetCondition));
+        if (!c || PyList_Append(out.get(), c.get()) < 0) return nullptr;
+    }
+    if (PyErr_Occurred()) return nullptr;
+    return out.release();
+}
+
+// _ShuttleOwner.rebuild(old, record)'s body: the shuttle whose current ship
+// is `old` goes DOCKED and drops it. 0, or -1.
+int owner_rebuild(PyObject* old, PyObject* record) {
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        Record* r = rec(o.get());
+        Ref index(PyLong_FromLongLong(r->index));
+        if (!index) return -1;
+        Ref key(PyObject_GetAttr(record, F.key));
+        if (!key) return -1;
+        const int same = compare_true(index.get(), key.get(), Py_EQ);
+        if (same < 0) return -1;
+        if (!same || r->ship != old) continue;
+        if (dock(o.get()) < 0) return -1;
+        put(r->ship, Py_None);
+        put(r->killer, Py_None);
+    }
+    return 0;
+}
+
+// ObjectExploding's `try` body: who fired the blow that started the death.
+// ids.implements by name (it skips app_surface's marked stubs; the C MRO
+// lookup does not), App.NULL_ID and App.TGObject_GetTGObjectPtr by name.
+int exploding_body(PyObject* obj, PyObject* evt) {
+    Ref has(sh::call_mod("engine.core.ids", "implements", {evt, F.GetFiringPlayerID}));
+    if (!has) return -1;
+    const int t = PyObject_IsTrue(has.get());
+    if (t < 0) return -1;
+    Ref fid(t ? call(evt, F.GetFiringPlayerID) : sh::mod_attr("App", "NULL_ID"));
+    if (!fid) return -1;
+    const int some = PyObject_IsTrue(fid.get());
+    if (some < 0) return -1;
+    Ref killer(some ? call_app("TGObject_GetTGObjectPtr", {fid.get()}) : Py_NewRef(Py_None));
+    if (!killer) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        if (rec(o.get())->ship != obj) continue;
+        Ref name(killer.get() == Py_None ? Py_NewRef(Py_None) : call(killer.get(), n.GetName));
+        if (!name) return -1;
+        put(rec(o.get())->killer, name.get());
+    }
+    return 0;
+}
+
+// ObjectExploding(pObject, pEvent): the body, then (finally)
+// pObject.CallNextHandler(pEvent). 0, or -1.
+int object_exploding(PyObject* obj, PyObject* evt) {
+    const int rc = cxx_try([&] { return exploding_body(obj, evt); });
+    PyObject *et = nullptr, *ev = nullptr, *etb = nullptr;
+    if (rc < 0) PyErr_Fetch(&et, &ev, &etb);
+    const int next = cxx_try([&] { return call_void(obj, F.CallNextHandler, {evt}); });
+    if (next < 0) {
+        if (rc < 0) chain_exceptions(et, ev, etb);
+        return -1;
+    }
+    if (rc < 0) {
+        PyErr_Restore(et, ev, etb);
+        return -1;
+    }
+    return 0;
+}
+
+// _game_time(): NEW, App.g_kUtopiaModule.GetGameTime().
+PyObject* game_time() {
+    Ref um(sh::mod_attr("App", "g_kUtopiaModule"));
+    if (!um) return nullptr;
+    return call(um.get(), F.GetGameTime);
+}
+
+// _lose(s): LOST until reset(), the loss recorded (a Loss built by calling
+// the Python class with keywords; a battle loss is never recorded). 0, or -1.
+int lose(PyObject* shp) {
+    Record* r = rec(shp);
+    Ref ship(got(r->ship));
+    Ref pset(call(ship.get(), n.GetContainingSet));
+    if (!pset) return -1;
+    if (release_bay(shp) < 0 || release_dock(shp) < 0) return -1;
+    r->phase = kPhases;   // LOST
+    put(r->ship, Py_None);
+    put(r->ai, Py_None);
+    r->leg = 0;
+    r->held = false;
+    put(r->dock_name, Py_None);
+    Ref killer(got(r->killer));
+    put(r->killer, Py_None);
+    Ref index(PyLong_FromLongLong(r->index));
+    if (!index) return -1;
+    if (g.battle_lost != nullptr)
+        return PyDict_SetItem(g.battle_lost, index.get(), ship.get());
+    Ref name(got(r->name));
+    Ref set_name(pset.get() == Py_None ? Py_NewRef(F.empty) : call_attr(pset.get(), n.GetName));
+    if (!set_name) return -1;
+    Ref when(game_time());
+    if (!when) return -1;
+    PyObject* const args[5] = {index.get(), name.get(), set_name.get(), when.get(), killer.get()};
+    Ref loss(PyObject_Vectorcall(g_loss, args, 0, F.loss_kw));
+    if (!loss) return -1;
+    return PyList_Append(g.losses, loss.get());
+}
+
+// _on_lifecycle(event, ship). 0, or -1.
+int on_lifecycle(PyObject* event, PyObject* ship) {
+    const int other = compare_true(event, F.destroyed, Py_NE);
+    if (other != 0) return other < 0 ? -1 : 0;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        if (rec(o.get())->ship == ship && rec(o.get())->phase != kPhases) return lose(o.get());
+    }
+    return 0;
+}
+
+// _damaged(s, battle): any subsystem below its condition when the battle
+// started (or the shuttle launched during it). 1, 0, or -1.
+int damaged(PyObject* shp, PyObject* start) {
+    Record* r = rec(shp);
+    Ref index(PyLong_FromLongLong(r->index));
+    if (!index) return -1;
+    Ref before(call_attr(start, F.get, {index.get()}));
+    if (!before) return -1;
+    if (before.get() == Py_None || is_none(r->ship)) return 0;
+    Ref ship(got(r->ship));
+    Ref now(conditions(ship.get()));
+    if (!now) return -1;
+    const Py_ssize_t ln = PyObject_Length(now.get());
+    if (ln < 0) return -1;
+    const Py_ssize_t lb = PyObject_Length(before.get());
+    if (lb < 0) return -1;
+    if (ln != lb) return 1;
+    Ref ia(PyObject_GetIter(now.get()));
+    if (!ia) return -1;
+    Ref ib(PyObject_GetIter(before.get()));
+    if (!ib) return -1;
+    while (true) {
+        Ref a(PyIter_Next(ia.get()));
+        if (!a) break;
+        Ref b(PyIter_Next(ib.get()));
+        if (!b) break;
+        Ref floor(PyNumber_Subtract(b.get(), F.f_tolerance));
+        if (!floor) return -1;
+        const int below = compare_true(a.get(), floor.get(), Py_LT);
+        if (below != 0) return below;
+    }
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// _discard(ship, name): out of the world for good, as sim_restore takes an
+// object it replaces (ship_death.forget, the lock scan, _stop_warp, out of
+// its set by name only if the entry is this ship, then the deleted
+// broadcast: their C bodies, in that order). 0, or -1.
+int discard(PyObject* ship, PyObject* name) {
+    if (death_walk::forget(ship) < 0 || death_walk::clear_ship_locks(ship) < 0 ||
+        stop_warp(ship) < 0)
+        return -1;
+    Ref pset(call(ship, n.GetContainingSet));
+    if (!pset) return -1;
+    if (pset.get() != Py_None) {
+        Ref held(get_object(pset.get(), name));
+        if (!held) return -1;
+        if (held.get() == ship && call_attr_void(pset.get(), L.RemoveObjectFromSet, {name}) < 0)
+            return -1;
+    }
+    return objects::broadcast_deleted(ship);
+}
+
+// _battle_started(): a start with a battle running merges into it. 0, or -1.
+int battle_started() {
+    if (g.battle_start == nullptr) {
+        g.battle_start = PyDict_New();
+        g.battle_lost = PyDict_New();
+        if (g.battle_start == nullptr || g.battle_lost == nullptr) {
+            battle_drop();
+            return -1;
+        }
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        Record* r = rec(o.get());
+        if (is_none(r->ship) || r->phase == kPhases) continue;
+        if (g.battle_start == nullptr) {
+            PyErr_SetString(PyExc_AttributeError, "'NoneType' object has no attribute 'start'");
+            return -1;
+        }
+        Ref start(Py_NewRef(g.battle_start));
+        Ref index(PyLong_FromLongLong(r->index));
+        if (!index) return -1;
+        Ref ship(got(r->ship));
+        Ref conds(conditions(ship.get()));
+        if (!conds) return -1;
+        if (PyDict_SetDefault(start.get(), index.get(), conds.get()) == nullptr) return -1;
+    }
+    return 0;
+}
+
+// One shuttle of _battle_ended's loop (its `try` body). 0, or -1.
+int battle_end_one(PyObject* shp, PyObject* start, PyObject* lost) {
+    if (need_record(shp) < 0) return -1;
+    Record* r = rec(shp);
+    Ref index(PyLong_FromLongLong(r->index));
+    if (!index) return -1;
+    const int gone = PySequence_Contains(lost, index.get());
+    if (gone < 0) return -1;
+    if (gone) {
+        Ref old(PyObject_GetItem(lost, index.get()));
+        if (!old) return -1;
+        Ref name(got(r->name));
+        if (discard(old.get(), name.get()) < 0) return -1;
+        return dock(shp);
+    }
+    const int hit = damaged(shp, start);
+    if (hit <= 0) return hit;
+    Ref ship(got(r->ship));
+    if (dock(shp) < 0) return -1;
+    Ref name(got(r->name));
+    if (discard(ship.get(), name.get()) < 0) return -1;
+    put(r->ship, Py_None);
+    put(r->killer, Py_None);   // the discarded ship's, not the next one's
+    return 0;
+}
+
+// _battle_ended(): every shuttle the battle destroyed or damaged goes
+// docked, its old ship discarded; each shuttle has its own try. 0, or -1.
+int battle_ended() {
+    Ref start(g.battle_start), lost(g.battle_lost);   // `battle, _st.battle = _st.battle, None`
+    g.battle_start = nullptr;
+    g.battle_lost = nullptr;
+    if (!start) return 0;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (or_park(o.get(), [&] { return battle_end_one(o.get(), start.get(), lost.get()); }) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+// _player_presence(): 1 in Tau Ceti, 0 in another system, 2 (None) when it
+// cannot be told; -1. warp._WARP_TRANSIT_SET_NAME read first (the deleted
+// function-level import), sector_model.system_id_for_set by name.
+int player_presence() {
+    Ref transit(sh::mod_attr("engine.appc.warp", "_WARP_TRANSIT_SET_NAME"));
+    if (!transit) return -1;
+    PyObject *pl, *ps;
+    if (player_and_set(&pl, &ps) < 0) return -1;
+    Ref player(pl), pset(ps);
+    if (pset.get() == Py_None) return 2;
+    {
+        Ref name(call_attr(pset.get(), n.GetName));
+        if (!name) return -1;
+        const int in_transit = compare_true(name.get(), transit.get(), Py_EQ);
+        if (in_transit != 0) return in_transit < 0 ? -1 : 2;
+    }
+    Ref name(call_attr(pset.get(), n.GetName));
+    if (!name) return -1;
+    Ref sid(sh::call_mod("engine.appc.sector_model", "system_id_for_set", {name.get()}));
+    if (!sid) return -1;
+    Ref here(PyObject_RichCompare(sid.get(), F.system_id, Py_EQ));
+    if (!here) return -1;
+    if (here.get() == Py_None) return 2;
+    return PyObject_IsTrue(here.get());
+}
+
+// _excluded_mission(): the current mission's `_module_name` (its __dict__'s)
+// is in _EXCLUDED_MISSIONS. 1, 0, or -1.
+int excluded_mission() {
+    Ref game(call_app("Game_GetCurrentGame", {}));
+    if (!game) return -1;
+    Ref episode(game.get() == Py_None ? Py_NewRef(Py_None)
+                                      : call(game.get(), F.GetCurrentEpisode));
+    if (!episode) return -1;
+    Ref mission(episode.get() == Py_None ? Py_NewRef(Py_None)
+                                         : call(episode.get(), F.GetCurrentMission));
+    if (!mission) return -1;
+    Ref name(Py_NewRef(Py_None));
+    if (mission.get() != Py_None) {
+        Ref d(PyObject_GetAttr(mission.get(), F.dict));
+        if (!d) return -1;
+        name.reset(call_attr(d.get(), F.get, {F.module_name}));
+        if (!name) return -1;
+    }
+    return PySequence_Contains(g_excluded, name.get());
+}
+
+// _forget_restore_records(): every shuttle out of BC's docking restore
+// record (only a module BC has loaded: sys.modules.get). 0, or -1.
+int forget_restore_records() {
+    PyObject* modules = PySys_GetObject("modules");   // borrowed
+    if (modules == nullptr) {
+        PyErr_SetString(PyExc_RuntimeError, "lost sys.modules");
+        return -1;
+    }
+    Ref dock_mod(call_attr(modules, F.get, {F.dock_module}));
+    if (!dock_mod) return -1;
+    Ref record(Py_NewRef(Py_None));
+    if (dock_mod.get() != Py_None) {
+        record.reset(PyObject_GetAttr(dock_mod.get(), F.restore_dict));
+        if (!record) {
+            if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+            PyErr_Clear();   // getattr(..., None)
+            record.reset(Py_NewRef(Py_None));
+        }
+    }
+    const int any = PyObject_IsTrue(record.get());
+    if (any <= 0) return any;
+    Ref ids(PySet_New(nullptr));
+    if (!ids) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (need_record(o.get()) < 0) return -1;
+        if (is_none(rec(o.get())->ship)) continue;
+        Ref ship(got(rec(o.get())->ship));
+        Ref id(call(ship.get(), n.GetObjID));
+        if (!id || PySet_Add(ids.get(), id.get()) < 0) return -1;
+    }
+    Ref vals(call_attr(record.get(), F.values));
+    if (!vals) return -1;
+    Ref it(PyObject_GetIter(vals.get()));
+    if (!it) return -1;
+    while (true) {
+        Ref pushed(PyIter_Next(it.get()));
+        if (!pushed) break;
+        if (!PyDict_Check(pushed.get())) continue;
+        Ref both(call_attr(ids.get(), F.intersection, {pushed.get()}));
+        if (!both) return -1;
+        Ref bi(PyObject_GetIter(both.get()));
+        if (!bi) return -1;
+        while (true) {
+            Ref id(PyIter_Next(bi.get()));
+            if (!id) break;
+            if (PyObject_DelItem(pushed.get(), id.get()) < 0) return -1;
+        }
+        if (PyErr_Occurred()) return -1;
+    }
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// _in_the_world(ship): in a set the set manager still holds (an identity
+// scan of GetAllSets()). 1, 0, or -1.
+int in_the_world(PyObject* ship) {
+    Ref pset(call(ship, n.GetContainingSet));
+    if (!pset) return -1;
+    if (pset.get() == Py_None) return 0;
+    Ref sm(sh::mod_attr("App", "g_kSetManager"));
+    if (!sm) return -1;
+    Ref all(call_attr(sm.get(), L.GetAllSets));
+    if (!all) return -1;
+    Ref it(PyObject_GetIter(all.get()));
+    if (!it) return -1;
+    while (true) {
+        Ref x(PyIter_Next(it.get()));
+        if (!x) break;
+        if (x.get() == pset.get()) return 1;
+    }
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// _step(s, dt). 0, or -1.
+int step(PyObject* shp, PyObject* dt) {
+    if (need_record(shp) < 0) return -1;
+    Record* r = rec(shp);
+    if (r->phase == kDocked) {
+        double d;
+        if (as_double(dt, &d) < 0) return -1;
+        r->timer = r->timer - d;
+        if (r->timer <= 0.0) {
+            // A due shuttle waits docked while the bay is the player's or
+            // another shuttle's, and while an arrival holds outside it.
+            int go = bay_free(shp);
+            if (go < 0) return -1;
+            if (go) {
+                const int held = arrival_held();
+                if (held < 0) return -1;
+                go = !held;
+            }
+            if (go) return launch(shp);
+        }
+        return 0;
+    }
+    if (!has_check(r->phase)) return 0;
+    {
+        Ref ship(got(r->ship));
+        const int out = death::out_of_action(ship.get());
+        if (out != 0) return out < 0 ? -1 : 0;   // dying: "destroyed" ends it
+    }
+    {
+        Ref ship(got(r->ship));
+        const int in = in_the_world(ship.get());
+        if (in < 0) return -1;
+        if (!in) return dock(shp);   // its set was deleted (E8M2 deletes Starbase12)
+    }
+    if (!is_none(r->bay_station)) {
+        Ref station(home_station());
+        if (!station) return -1;
+        if (station.get() != Py_None && station.get() != r->bay_station &&
+            hold_bay(shp, station.get()) < 0)   // Starbase 12 rebuilt: a new ObjID
+            return -1;
+    }
+    if (r->leg != r->phase) return enter(shp, r->phase);   // a hand-over: start its leg
+    return check(shp);
+}
+
+// The tick's `try` body. 1: go on to the steps; 0: return; -1: an error.
+int tick_head() {
+    cxx_errors::fault_point("shuttle.tick");
+    if (!g.started) {
+        if (start_if_ready() < 0) return -1;
+        if (!g.started) return 0;
+    }
+    const int excluded = excluded_mission();
+    if (excluded < 0) return -1;
+    const int present = excluded ? 0 : player_presence();
+    if (present < 0) return -1;
+    if (present == 2) return 0;
+    if (!present) {
+        if (!g.away) {
+            g.away = true;
+            for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+                Ref o(roster_item(i));
+                if (need_record(o.get()) < 0) return -1;
+                if (flying(o.get()) && dock(o.get()) < 0) return -1;
+            }
+        }
+        return 0;
+    }
+    if (g.away) {
+        g.away = false;
+        if (restart() < 0) return -1;
+    }
+    Ref owns(owns_bay_step());
+    if (!owns) return -1;
+    const int busy = PyObject_IsTrue(owns.get());
+    if (busy < 0) return -1;
+    g.bay_busy = busy == 1;
+    if (g.bay_busy && forget_restore_records() < 0) return -1;
+    return 1;
+}
+
+// The tick's `except Exception as exc`: a persistent failure prints once;
+// varying ones at most _TICK_ERRORS_MAX times in all. 0, or -1.
+int tick_failed(PyObject* exc) {
+    Ref type_s(type_name(exc));
+    if (!type_s) return -1;
+    Ref text(PyObject_Str(exc));
+    if (!text) return -1;
+    const Py_ssize_t len = PyUnicode_GET_LENGTH(text.get());
+    Ref cut(PyUnicode_Substring(text.get(), 0, len < 120 ? len : 120));
+    if (!cut) return -1;
+    Ref cut_s(fmt(cut.get()));
+    if (!cut_s) return -1;
+    Ref msg(PyUnicode_FromFormat("[shuttles] tick failed: %U: %U", type_s.get(), cut_s.get()));
+    if (!msg) return -1;
+    const int seen = PySet_Contains(g.tick_errors, msg.get());
+    if (seen < 0) return -1;
+    if (seen || PySet_GET_SIZE(g.tick_errors) >= kTickErrorsMax) return 0;
+    if (PySet_Add(g.tick_errors, msg.get()) < 0) return -1;
+    return print_line(msg.get());
+}
+
+// tick(dt): never raises an Exception (it runs inside the unguarded
+// GameLoop.tick). NOT under THE GUARD (Ruling T19b-3): its own catch routes
+// a C++ error through the same `except Exception` paths. 0, or -1 (a
+// BaseException, or an error inside a handler, propagates as in Python).
+int tick(PyObject* dt) {
+    if (!g.enabled) return 0;
+    const int head = cxx_try([] { return tick_head(); });
+    if (head < 0) {
+        Ref exc(catch_exception());
+        if (!exc) return -1;
+        return cxx_try([&] { return tick_failed(exc.get()); });
+    }
+    if (head == 0) return 0;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        Ref o(roster_item(i));
+        if (or_park(o.get(), [&] { return step(o.get(), dt); }) < 0) return -1;
+    }
+    return 0;
+}
+
 // ── S7b bindings ─────────────────────────────────────────────────────────
 
 // A `fn(shuttle)` binding: the shuttle must be a record.
@@ -2400,28 +3194,8 @@ PyObject* leg_entry(PyObject*, PyObject* shp) {
     Py_RETURN_NONE;
 }
 
-template <int (*F)(PyObject*)>
-PyObject* bool_entry(PyObject*, PyObject* shp) {
-    if (need_record(shp) < 0) return nullptr;
-    const int t = F(shp);
-    if (t < 0) return nullptr;
-    return PyBool_FromLong(t);
-}
-
 PyObject* py_stop_warp(PyObject*, PyObject* ship) {
     if (stop_warp(ship) < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-PyObject* py_remove_from_sets(PyObject*, PyObject* ship) {
-    if (remove_from_sets(ship) < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-PyObject* py_hold_bay(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_hold_bay(shuttle, station)", nargs, 2) < 0 ||
-        need_record(args[0]) < 0 || hold_bay(args[0], args[1]) < 0)
-        return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2430,17 +3204,72 @@ PyObject* py_plain(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return plain(args[0], args[1], args[2]);
 }
 
-// `phase in _CHECKS` for a phase (a non-member: False).
-PyObject* py_has_check(PyObject*, PyObject* phase) {
-    const int code = phase_code(phase);
-    if (code < 0) return nullptr;
-    return PyBool_FromLong(has_check(code) ? 1 : 0);
+// ── S7d bindings ─────────────────────────────────────────────────────────
+
+template <int (*F)()>
+PyObject* void_entry(PyObject*, PyObject*) {
+    if (F() < 0) return nullptr;
+    Py_RETURN_NONE;
 }
 
-PyObject* py_arrival_held(PyObject*, PyObject*) {
-    const int t = arrival_held();
-    if (t < 0) return nullptr;
-    return PyBool_FromLong(t);
+// tick(dt): NOT under THE GUARD (Ruling T19b-3); tick's own catches route a
+// C++ error through the Python `except` paths, and this last one keeps any
+// other from crossing the boundary (an error inside a handler propagates,
+// as in Python).
+PyObject* py_tick(PyObject*, PyObject* dt) noexcept {
+    try {
+        if (tick(dt) < 0) return nullptr;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* py_enabled(PyObject*, PyObject*) { return PyBool_FromLong(g.enabled ? 1 : 0); }
+
+PyObject* py_set_enabled(PyObject*, PyObject* flag) {
+    if (set_enabled(flag) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_tick_errors(PyObject*, PyObject*) { return Py_NewRef(g.tick_errors); }
+
+PyObject* py_on_region_built(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_on_region_built(pSet, set_name)", nargs, 2) < 0 ||
+        on_region_built(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_owner_rebuild(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_owner_rebuild(old, record)", nargs, 2) < 0 ||
+        owner_rebuild(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_object_exploding(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("ObjectExploding(pObject, pEvent)", nargs, 2) < 0 ||
+        object_exploding(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_on_lifecycle(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_on_lifecycle(event, ship)", nargs, 2) < 0 ||
+        on_lifecycle(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_battle_running(PyObject*, PyObject*) {
+    return PyBool_FromLong(g.battle_start != nullptr ? 1 : 0);
+}
+
+PyObject* py_battle_drop(PyObject*, PyObject*) {
+    battle_drop();
+    Py_RETURN_NONE;
 }
 
 // ── the bindings ─────────────────────────────────────────────────────────
@@ -2476,7 +3305,6 @@ PyObject* py_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
-PyObject* py_state(PyObject*, PyObject*) { return Py_NewRef(g_state_obj); }
 PyObject* py_roster(PyObject*, PyObject*) { return Py_NewRef(g.roster); }
 
 PyObject* py_losses(PyObject*, PyObject*) {
@@ -2565,20 +3393,6 @@ PyObject* py_choice_index(PyObject*, PyObject* n_obj) {
 
 PyObject* py_lane_name(PyObject*, PyObject* sh_) { return point_name(kLaneName, sh_); }
 PyObject* py_approach_name(PyObject*, PyObject* sh_) { return point_name(kApproachPoint, sh_); }
-
-PyObject* py_add_lane(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_add_lane(pSet, set_name)", nargs, 2) < 0) return nullptr;
-    if (add_lane(args[0], args[1]) < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-PyObject* py_both_regions(PyObject*, PyObject*) {
-    Ref home(get_set(s.home_set));
-    if (!home) return nullptr;
-    Ref far(get_set(s.far_set));
-    if (!far) return nullptr;
-    return PyTuple_Pack(2, home.get(), far.get());
-}
 
 PyObject* py_home_station(PyObject*, PyObject*) { return home_station(); }
 
@@ -2702,12 +3516,23 @@ PyObject* py_step_observer(PyObject*, PyObject*) {
     return Py_NewRef(g_step_observer != nullptr ? g_step_observer : Py_None);
 }
 
+// The player_owns_bay step's body (the observer's third argument): body(),
+// never observed.
+PyObject* py_owns_bay_body(PyObject*, PyObject*) {
+    const int t = player_owns_bay();
+    return t < 0 ? nullptr : PyBool_FromLong(t);
+}
+
+PyMethodDef g_owns_bay_body_def = {
+    "shuttle_player_owns_bay_body", &guarded<&py_owns_bay_body>, METH_NOARGS,
+    "The player_owns_bay step's C body (the step observer's third argument): body()."};
+
+PyObject* py_player_owns_bay(PyObject*, PyObject*) { return owns_bay_step(); }
+
 PyMethodDef g_defs[] = {
     {"shuttle_install", fast(&guarded<&py_install>), METH_FASTCALL,
      "shuttle_install(Phase, Loss): cache the Phase members by value and Loss "
      "(shuttle_service at import)."},
-    {"shuttle_state", &guarded<&py_state>, METH_NOARGS,
-     "shuttle_state(): the module state object (shuttle_service._st)."},
     {"shuttle_roster", &guarded<&py_roster>, METH_NOARGS,
      "shuttle_roster(): the roster, the C-owned list itself."},
     {"shuttle_losses", &guarded<&py_losses>, METH_NOARGS,
@@ -2723,10 +3548,6 @@ PyMethodDef g_defs[] = {
      "shuttle_lane_name(s): 'SB12 Shuttle Lane <index>'."},
     {"shuttle_approach_name", &guarded<&py_approach_name>, METH_O,
      "shuttle_approach_name(s): 'SB12 Shuttle Approach <index>'."},
-    {"shuttle_add_lane", fast(&guarded<&py_add_lane>), METH_FASTCALL,
-     "shuttle_add_lane(pSet, set_name): the lane point and its ten ring points."},
-    {"shuttle_both_regions", &guarded<&py_both_regions>, METH_NOARGS,
-     "shuttle_both_regions(): (the Starbase12 set, the DryDock set), each or None."},
     {"shuttle_home_station", &guarded<&py_home_station>, METH_NOARGS,
      "shuttle_home_station(): Starbase 12 if in its set and alive, else None."},
     {"shuttle_hardpoint_world", fast(&guarded<&py_hardpoint_world>), METH_FASTCALL,
@@ -2746,33 +3567,53 @@ PyMethodDef g_defs[] = {
     // S7b: the Starbase 12 half.
     {"shuttle_stop_warp", &guarded<&py_stop_warp>, METH_O,
      "shuttle_stop_warp(ship): stop the NPC warp the ship is flying, if any."},
-    {"shuttle_remove_from_sets", &guarded<&py_remove_from_sets>, METH_O,
-     "shuttle_remove_from_sets(ship): out of every set that holds it."},
     {"shuttle_dock", &guarded<&leg_entry<&dock>>, METH_O,
      "shuttle_dock(s): out of its set, no AI, no warp; DOCKED for DOCK_S."},
     {"shuttle_launch", &guarded<&leg_entry<&launch>>, METH_O,
      "shuttle_launch(s): create or re-add at Starbase 12's bay exit and undock."},
-    {"shuttle_hold_bay", fast(&guarded<&py_hold_bay>), METH_FASTCALL,
-     "shuttle_hold_bay(s, station): collisions with the station off (a bay leg)."},
     {"shuttle_release_bay", &guarded<&leg_entry<&release_bay>>, METH_O,
      "shuttle_release_bay(s): collisions with the bay leg's station back on."},
-    {"shuttle_release_dock", &guarded<&leg_entry<&release_dock>>, METH_O,
-     "shuttle_release_dock(s): collisions with the dry dock back on."},
     {"shuttle_plain", fast(&guarded<&py_plain>), METH_FASTCALL,
      "shuttle_plain(ship, name, module): an interruptable PlainAI."},
     {"shuttle_start_departing", &guarded<&leg_entry<&start_departing>>, METH_O,
      "shuttle_start_departing(s): the DEPARTING leg."},
-    {"shuttle_bay_free", &guarded<&bool_entry<&bay_free>>, METH_O,
-     "shuttle_bay_free(s): neither the player's nor another shuttle's bay."},
-    {"shuttle_arrival_held", &guarded<&py_arrival_held>, METH_NOARGS,
-     "shuttle_arrival_held(): a shuttle holds outside the bay, waiting to enter."},
     // S7c: the dispatch.
     {"shuttle_enter", fast(&guarded<&py_enter>), METH_FASTCALL,
      "shuttle_enter(s, phase): move to `phase` and start its leg (the step \"enter\")."},
-    {"shuttle_has_check", &guarded<&py_has_check>, METH_O,
-     "shuttle_has_check(phase): the phase has a check (DOCKED and LOST have none)."},
-    {"shuttle_check", &guarded<&leg_entry<&check>>, METH_O,
-     "shuttle_check(s): the check of the shuttle's phase, if it has one."},
+    {"shuttle_player_owns_bay", &guarded<&py_player_owns_bay>, METH_NOARGS,
+     "shuttle_player_owns_bay(): the player docks at, is docked in or undocks from "
+     "Starbase 12 (the step \"player_owns_bay\")."},
+    // S7d: the frame.
+    {"shuttle_tick", reinterpret_cast<PyCFunction>(&py_tick), METH_O,
+     "shuttle_tick(dt): the service's tick (never raises an Exception)."},
+    {"shuttle_reset", &guarded<&void_entry<&reset>>, METH_NOARGS,
+     "shuttle_reset(): forget the roster and everything running (a mission change)."},
+    {"shuttle_enabled", &guarded<&py_enabled>, METH_NOARGS,
+     "shuttle_enabled(): the dev-only off switch's state."},
+    {"shuttle_set_enabled", &guarded<&py_set_enabled>, METH_O,
+     "shuttle_set_enabled(flag): the dev-only off switch (off: every flying shuttle docks)."},
+    {"shuttle_tick_errors", &guarded<&py_tick_errors>, METH_NOARGS,
+     "shuttle_tick_errors(): the tick-failure lines printed (the C-owned set)."},
+    {"shuttle_on_region_built", fast(&guarded<&py_on_region_built>), METH_FASTCALL,
+     "shuttle_on_region_built(pSet, set_name): the lane point; a rebuilt set docks its "
+     "shuttles; start when both regions are there."},
+    {"shuttle_restart", &guarded<&void_entry<&restart>>, METH_NOARGS,
+     "shuttle_restart(): every shuttle docked, staggered one a minute from the first."},
+    {"shuttle_owner_rebuild", fast(&guarded<&py_owner_rebuild>), METH_FASTCALL,
+     "shuttle_owner_rebuild(old, record): _ShuttleOwner.rebuild's body."},
+    {"shuttle_object_exploding", fast(&guarded<&py_object_exploding>), METH_FASTCALL,
+     "ObjectExploding(pObject, pEvent): remember who fired the blow that started a "
+     "shuttle's death, then CallNextHandler."},
+    {"shuttle_on_lifecycle", fast(&guarded<&py_on_lifecycle>), METH_FASTCALL,
+     "shuttle_on_lifecycle(event, ship): a shuttle's ship destroyed: LOST, the loss recorded."},
+    {"shuttle_battle_running", &guarded<&py_battle_running>, METH_NOARGS,
+     "shuttle_battle_running(): a Quick Battle is running (as far as the shuttles go)."},
+    {"shuttle_battle_started", &guarded<&void_entry<&battle_started>>, METH_NOARGS,
+     "shuttle_battle_started(): note the battle start (merges into a running one)."},
+    {"shuttle_battle_ended", &guarded<&void_entry<&battle_ended>>, METH_NOARGS,
+     "shuttle_battle_ended(): every shuttle the battle damaged or destroyed docks."},
+    {"shuttle_battle_drop", &guarded<&py_battle_drop>, METH_NOARGS,
+     "shuttle_battle_drop(): no battle started (StartSimulation2 raised on a fresh start)."},
     // S7c: the step observer (TEST-ONLY).
     {"shuttle_set_step_observer", fast(&guarded<&py_set_step_observer>), METH_FASTCALL,
      "shuttle_set_step_observer(fn_or_None=None): TEST-ONLY. With a callable, every named "
@@ -2874,8 +3715,6 @@ int install(PyObject* module) {
         {&L.AddAI, "AddAI"},
         {&L.SetDestinationSetName, "SetDestinationSetName"},
         {&L.SetDestinationPlacementName, "SetDestinationPlacementName"},
-        {&L.setdefault, "setdefault"},
-        {&L.start, "start"},
         {&L.CreateAI, "CreateAI"},
         {&L.AvoidObstacles, "AvoidObstacles"},
         {&L.CreateShip, "CreateShip"},
@@ -2917,6 +3756,47 @@ int install(PyObject* module) {
     for (const auto& e : dock_names)
         if ((*e.slot = str(e.text)) == nullptr) return -1;
     if ((D.f_settle_speed = PyFloat_FromDouble(kSettleCircleSpeed)) == nullptr) return -1;
+    const struct {
+        PyObject** slot;
+        const char* text;
+    } frame_names[] = {
+        {&F.GetPlayer, "GetPlayer"},
+        {&F.GetCurrentEpisode, "GetCurrentEpisode"},
+        {&F.GetCurrentMission, "GetCurrentMission"},
+        {&F.GetAllAIsInTree, "GetAllAIsInTree"},
+        {&F.GetScriptModule, "GetScriptModule"},
+        {&F.script_instance, "_script_instance"},
+        {&F.dict, "__dict__"},
+        {&F.get, "get"},
+        {&F.values, "values"},
+        {&F.intersection, "intersection"},
+        {&F.key, "key"},
+        {&F.GetFiringPlayerID, "GetFiringPlayerID"},
+        {&F.CallNextHandler, "CallNextHandler"},
+        {&F.GetGameTime, "GetGameTime"},
+        {&F.GetCondition, "GetCondition"},
+        {&F.phase, "phase"},
+        {&F.timer, "timer"},
+        {&F.sModuleName, "sModuleName"},
+        {&F.module_name, "_module_name"},
+        {&F.RunScript, "RunScript"},
+        {&F.dot, "."},
+        {&F.destroyed, "destroyed"},
+        {&F.system_id, kSystemId},
+        {&F.empty, ""},
+        {&F.restore_dict, "g_kRestoreTranslateDict"},
+        {&F.dock_module, "AI.Compound.DockWithStarbase"},
+        {&F.step_owns_bay, "player_owns_bay"},
+    };
+    for (const auto& e : frame_names)
+        if ((*e.slot = str(e.text)) == nullptr) return -1;
+    if ((F.loss_kw = Py_BuildValue("(sssss)", "index", "name", "set_name", "game_time",
+                                   "killer")) == nullptr ||
+        (F.flush_kw = Py_BuildValue("(s)", "flush")) == nullptr ||
+        (F.exc_info_kw = Py_BuildValue("(s)", "exc_info")) == nullptr ||
+        (F.f_tolerance = PyFloat_FromDouble(kDamageTolerance)) == nullptr ||
+        (g_owns_bay_body = PyCFunction_New(&g_owns_bay_body_def, nullptr)) == nullptr)
+        return -1;
     if ((g_step_enter = str("enter")) == nullptr ||
         (g_enter_body = PyCFunction_New(&g_enter_body_def, nullptr)) == nullptr)
         return -1;
@@ -2945,8 +3825,6 @@ int install(PyObject* module) {
     if ((g.roster = PyList_New(0)) == nullptr || (g.losses = PyList_New(0)) == nullptr ||
         (g.tick_errors = PySet_New(nullptr)) == nullptr)
         return -1;
-    PyTypeObject* st = state_type();
-    if (st == nullptr || (g_state_obj = PyObject_New(PyObject, st)) == nullptr) return -1;
     PyTypeObject* rt = record_type();
     if (rt == nullptr) return -1;
     if (PyModule_AddObjectRef(module, "ShuttleRecord", reinterpret_cast<PyObject*>(rt)) < 0)
