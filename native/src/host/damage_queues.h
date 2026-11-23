@@ -36,8 +36,16 @@
 //                                detonate; body(ship, ship_instances) runs
 //                                it. Cleared by tests/conftest.py.
 //
-// The drain calls the C detonate directly (Ruling OVR-1 option A): a patch
-// of warp_core_breach.detonate is seen by Python callers only.
+//   dq_set_hit_vfx_observer(fn | None)  TEST-ONLY (OVR-1 fix round 2 F4d):
+//                                an internal blast's exit flash becomes
+//                                fn(position, kwargs, body) in place of the
+//                                C spawn; body(position, **kwargs) makes it.
+//                                Cleared by tests/conftest.py.
+//
+// The drain calls the C detonate directly, and an internal blast's exit
+// flash is hit_vfx.spawn's C body (vfx_bindings.h hit_spawn_body), called
+// directly (Ruling OVR-1 option A): a patch of warp_core_breach.detonate or
+// hit_vfx.spawn is seen by Python callers only.
 //
 // THE RECORD LAYING is the host's own binding bodies (mesh_queries.h:
 // ray_trace_mesh, hull_damage_add, damage_decal_add, breach_burst,
@@ -62,7 +70,6 @@
 //                                         Python-owned frame state; one call
 //                                         per realised use)
 //   engine.appc.damage_decals.current_game_time   a scuff decal's time
-//   engine.appc.hit_vfx.spawn             an internal blast's exit flash
 //   builtins.print                        internal_blast's two log lines
 // No native context is pushed (Stage 8 ruling; spec §6.2).
 //

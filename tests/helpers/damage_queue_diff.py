@@ -46,9 +46,9 @@ AS PORTED (Task C3): :func:`tables` reads the native readbacks
 :func:`install` observes the mesh queries, records and shockwave through
 ``_dauntless_host.dq_set_observer`` (called after each REAL binding body,
 with the arguments the deleted Python passed host_io / shockwaves.spawn),
-producing the old spies' rows; the native callouts are looked up by name at
-every call, so the ``hit_vfx.spawn`` / ``after_wear`` spies need no
-re-install; swallows are seen at the C log's observer (OVR-1 slice 4f: native
+producing the old spies' rows; an exit flash through the blast's
+``dq_set_hit_vfx_observer`` seam (OVR-1 fix round 2 F4d); ``after_wear`` is
+looked up by name at every call, so its spy needs no re-install; swallows are seen at the C log's observer (OVR-1 slice 4f: native
 code calls the log directly). :func:`tick` is unchanged.
 """
 from __future__ import annotations
@@ -220,9 +220,12 @@ def install(w):
     host's REAL binding bodies; ``_dauntless_host.dq_set_observer`` reports
     each call after it (with the arguments the deleted Python passed host_io
     and shockwaves.spawn), and the rows are the old host_io spies' (run()
-    clears the observer). ``hit_vfx.spawn`` and ``hull_breakup.after_wear`` are looked up by name
-    at each call, so their spies are plain module patches; every swallow is
-    seen at the C log's observer (tests/helpers/swallow_observer.py)."""
+    clears the observer). An exit flash is seen through the blast's
+    TEST-ONLY seam (``dq_set_hit_vfx_observer``; the blast calls the C spawn
+    directly, OVR-1 fix round 2 F4d), a Python ``hit_vfx.spawn`` call at its
+    module patch; ``hull_breakup.after_wear`` is looked up by name at each
+    call, so its spy is a plain module patch; every swallow is seen at the C
+    log's observer (tests/helpers/swallow_observer.py)."""
     import _dauntless_host as _h
     from engine.appc import hit_vfx, hull_breakup
     from engine.appc.math import TGPoint3
@@ -263,6 +266,11 @@ def install(w):
         w.row("hit_vfx", point, normal, getattr(severity, "name", severity),
               sorted((k, cv.norm(v, w.labels)) for k, v in kw.items()
                      if k != "pSet"))
+    # An internal blast's exit flash: the C spawn, called directly (OVR-1
+    # fix round 2 F4d), seen through the blast's TEST-ONLY seam IN PLACE of
+    # it (as the module patch stood in for it); a Python caller of
+    # hit_vfx.spawn still meets the module patch.
+    _h.dq_set_hit_vfx_observer(lambda point, kw, body: vfx(point, **kw))
     mp.setattr(hit_vfx, "spawn", vfx)
 
     def after_wear(ship, iid, ship_instances=None):
@@ -374,6 +382,7 @@ def run(mp, ops) -> list:
     finally:
         import _dauntless_host as _h
         _h.dq_set_observer(None)
+        _h.dq_set_hit_vfx_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
     return cv.canon(w.trace)

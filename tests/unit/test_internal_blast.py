@@ -145,3 +145,63 @@ def test_a_contained_blast_lays_nothing(rig):
     ib.advance(0.0, ship_instances=rig.instances)
     assert rig.named("hull_damage_add") == []
     assert rig.wear == []
+
+
+def test_the_exit_flash_is_the_c_spawn_not_the_module_patch(rig, monkeypatch):
+    """Option A (Ruling OVR-1; fix round 2 F4d): each exit's flash goes into
+    the native hit VFX table through hit_vfx.spawn's C body, called
+    directly, so a patch of the module's ``spawn`` is not called by the
+    blast; a Python caller of ``hit_vfx.spawn`` reaches the patch."""
+    from engine.appc import hit_vfx
+    from engine.appc.math import TGPoint3
+    import _dauntless_host as _h
+    seen = []
+    monkeypatch.setattr(hit_vfx, "spawn",
+                        lambda *a, **k: seen.append((a, k)))
+    ship = rig.ship()
+    rig.realise(ship)
+    sensors = _sensors(ship)
+    sensors.SetRadius(2.0)
+    before = len(_h.hit_vfx_rows())
+    ib.queue(sensors)
+    ib.advance(0.0, ship_instances=rig.instances)
+    adds = rig.named("hull_damage_add")
+    assert adds and seen == []
+    rows = _h.hit_vfx_rows()[before:]
+    assert len(rows) == len(adds)
+    assert all(r[7] == 1 and r[9] is ship.GetContainingSet() for r in rows)
+    hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0))
+    assert len(seen) == 1
+
+
+def test_the_flash_observer_stands_in_for_each_exit_flash(rig):
+    """The TEST-ONLY seam (``dq_set_hit_vfx_observer``): each exit flash is
+    ``fn(position, kwargs, body)`` in place of the C spawn, in exit order;
+    ``body(position, **kwargs)`` makes it. Not calling it suppresses it."""
+    import _dauntless_host as _h
+    seen = []
+
+    def observer(position, kw, body):
+        seen.append((position, dict(kw)))
+        if len(seen) == 1:
+            body(position, **kw)
+    ship = rig.ship()
+    rig.realise(ship)
+    sensors = _sensors(ship)
+    sensors.SetRadius(2.0)
+    before = len(_h.hit_vfx_rows())
+    _h.dq_set_hit_vfx_observer(observer)
+    try:
+        ib.queue(sensors)
+        ib.advance(0.0, ship_instances=rig.instances)
+    finally:
+        _h.dq_set_hit_vfx_observer(None)
+    adds = rig.named("hull_damage_add")
+    assert len(seen) == len(adds) >= 1
+    assert sorted(seen[0][1]) == [
+        "body_normal", "body_point", "instance_id", "normal", "pSet",
+        "severity", "spark_count", "weapon_kind"]
+    assert all(k["pSet"] is ship.GetContainingSet() for _, k in seen)
+    (row,) = _h.hit_vfx_rows()[before:]
+    p = seen[0][0]
+    assert row[0] == pytest.approx((p.x, p.y, p.z))

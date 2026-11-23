@@ -479,6 +479,14 @@ py::tuple v3f(const glm::vec3& a) {
 
 }  // namespace
 
+void hit_spawn_body(py::handle position, py::handle normal, py::handle severity,
+                    py::handle instance_id, py::handle body_point,
+                    py::handle body_normal, py::handle weapon_kind,
+                    py::handle spark_count, py::handle pset) {
+    hit_spawn(position, normal, severity, instance_id, body_point, body_normal,
+              weapon_kind, spark_count, pset);
+}
+
 // shockwaves.spawn(center, max_radius, lifetime, pSet) for a C caller (Stage
 // 9+10 Task C3: warp_core_breach.detonate): the values already converted, the
 // set as its row handle (-1 None, -2 no row), the tint white (None).

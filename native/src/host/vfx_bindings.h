@@ -77,6 +77,18 @@ void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
 // presentation_observer.h); the binding's Python calls are not.
 void hit_append(const HitVfx& e);
 
+// hit_vfx.spawn's BODY for a C caller holding Python values (OVR-1 fix
+// round 2 F4d: internal_blast's exit flash, damage_queues.h): exactly the
+// hit_vfx_spawn binding's body (SHIELD a no-op, the arguments converted as
+// the binding converts them; throws as it raises). NOT reported to the
+// presentation observer (the binding's Python calls are not either), which
+// hit_append is.
+void hit_spawn_body(pybind11::handle position, pybind11::handle normal,
+                    pybind11::handle severity, pybind11::handle instance_id,
+                    pybind11::handle body_point, pybind11::handle body_normal,
+                    pybind11::handle weapon_kind, pybind11::handle spark_count,
+                    pybind11::handle pset);
+
 // camera_shake.apply_kick(damage) for a C caller (Stage 9+10 Task D5:
 // HIT_PRESENT's player kick).
 void camera_kick(double damage);

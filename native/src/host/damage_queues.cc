@@ -96,6 +96,11 @@ struct State {
     // the dq_breach_detonate binding, held from install().
     Obj detonate_observer;
     Obj detonate_body;
+    // TEST-ONLY (dq_set_hit_vfx_observer): an internal blast's exit flash
+    // becomes hit_vfx_observer(position, kwargs, hit_vfx_body). The body is
+    // the hit_vfx_spawn binding, held from install().
+    Obj hit_vfx_observer;
+    Obj hit_vfx_body;
 };
 
 State& st() {
@@ -839,8 +844,19 @@ void blast(const dq::BlastEntry<Obj>& e, const Obj& iid) {
         kw["weapon_kind"] = 1;
         kw["spark_count"] = conv ? 60 : 0;
         kw["pSet"] = pset;
-        attr_of("engine.appc.hit_vfx", "spawn")(point_cls(p_set[0], p_set[1], p_set[2]),
-                                                **kw);
+        const Obj position = point_cls(p_set[0], p_set[1], p_set[2]);
+        if (st().hit_vfx_observer) {
+            Obj fn = st().hit_vfx_observer;  // held across the call
+            fn(position, kw, st().hit_vfx_body);
+        } else {
+            // hit_vfx.spawn's C body, called directly (Ruling OVR-1 option
+            // A; fix round 2 F4d): a patch of the module's spawn is seen
+            // by Python callers only. Not vfx::hit_append: the binding's
+            // body, which the presentation observer does not see.
+            vfx::hit_spawn_body(position, kw["normal"], kw["severity"], kw["instance_id"],
+                                kw["body_point"], kw["body_normal"], kw["weapon_kind"],
+                                kw["spark_count"], kw["pSet"]);
+        }
         io_breach_burst(iid, body_gu, radius * 0.5);
     }
     // The blow-out's wear is in the store: it may have cut a part off.
@@ -1003,6 +1019,8 @@ void install(py::module_& m) {
         detonate(ship, ship_instances);
     }, py::arg("ship"), py::arg("ship_instances") = py::none());
     st().detonate_body = m.attr("dq_breach_detonate");
+    // vfx_bindings.h installs first (host_bindings.cc).
+    st().hit_vfx_body = m.attr("hit_vfx_spawn");
     m.def("dq_breach_reset", [] { dq::breach_reset(st().breach); });
     m.def("dq_breach_rows", &breach_rows,
           "(armed ships, breached ships, [{ship, age, next}]): the tables.");
@@ -1124,6 +1142,15 @@ void install(py::module_& m) {
           "TEST-ONLY: every detonation the breach drain makes becomes "
           "fn(ship, ship_instances, body) in place of the C detonate; "
           "body(ship, ship_instances) runs it (None, or no argument: off; "
+          "tests/conftest.py clears it).");
+    m.def("dq_set_hit_vfx_observer",
+          [](const py::object& fn) {
+              st().hit_vfx_observer = fn.is_none() ? Obj() : fn;
+          },
+          py::arg("fn") = py::none(),
+          "TEST-ONLY: each exit flash an internal blast makes becomes "
+          "fn(position, kwargs, body) in place of the C spawn; "
+          "body(position, **kwargs) makes it (None, or no argument: off; "
           "tests/conftest.py clears it).");
     m.def("dq_observer", [] { return st().observer ? st().observer : py::none(); },
           "TEST-ONLY: the observer set (None: off), a readback.");

@@ -1862,6 +1862,10 @@ def _reset_leakable_engine_globals_body():
         # handed on.
         if hasattr(_h_phase, "dq_set_detonate_observer"):
             _h_phase.dq_set_detonate_observer(None)
+        # ... and the internal blast's TEST-ONLY exit-flash seam (F4d): set
+        # by the damage-queue recorder and the blast tests.
+        if hasattr(_h_phase, "dq_set_hit_vfx_observer"):
+            _h_phase.dq_set_hit_vfx_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.
