@@ -809,7 +809,15 @@ def test_get_ai_rebinds_the_roster_ai_after_its_call(monkeypatch):
     b = ShipClass()
     b.SetName("B")
     b._ai = _Duck()                         # ai_root -2
-    b.GetAI = lambda: log.append("B.GetAI")  # answers None: no walk
+    # The roster calls ShipClass's C GetAI (Ruling OVR-1 slice 3e), never
+    # an instance attribute: the TEST-ONLY App-call observer stands in for
+    # it at the call, answering None (no walk).
+
+    def route(obj, name, args, body):
+        if obj is b and name == "GetAI":
+            return log.append("B.GetAI")
+        return body(obj, *args)
+    _h.method_table_set_call_observer(route)    # the conftest reset clears it
     roster_sets(monkeypatch, [("S", [a, b])])
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)

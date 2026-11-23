@@ -16313,7 +16313,8 @@ PyMethodDef field_native_def = {
 
 // ── The FireScript target-subsystem sync, in C (Stage 5b Task 7, spec B8) ───
 // ai_driver._sync_fire_script_target_subsystem IS fire_sync_target_subsystem
-// (the module binds the name to it: the walk loads that global, 5a R8 ii).
+// (the module binds the name to it, for Python callers); the AI walk calls
+// its C function directly (host_bindings.h fire_sync; OVR-1 slice 3e).
 // The body is the frozen Python one (tests/helpers/fire_glue_oracle.py),
 // statement for statement, with its reads made in place:
 //   * the FireScript gate (`lWeapons`, `idTargetedSubsystem` in __dict__),
@@ -16583,19 +16584,54 @@ void sync(PyObject* inst) {
         own(PyObject_CallMethodOneArg(ship.p, h.s_SetTargetSubsystem, chosen.p));
 }
 
-PyObject* sync_fn(PyObject*, PyObject* inst) {
+// The body: 0, or -1 with the error set.
+int sync_body(PyObject* inst) {
     try {
         nativectx::Scope scope(nativectx::kEngine);
         sync(inst);
-        Py_RETURN_NONE;
+        return 0;
     } catch (py::error_already_set& e) {
         e.restore();
-        return nullptr;
+        return -1;
     } catch (...) {
         py::detail::try_translate_exceptions();
-        return nullptr;
+        return -1;
     }
 }
+
+// The TEST-ONLY observer (OVR-1 slice 3e; the ensure_select seam's shape,
+// Ruling OVR-6), owned: set and cleared through
+// `fire_sync_set_observer`, never in production.
+PyObject* g_sync_observer = nullptr;
+
+// The body as the observer's second argument: body(inst) -> None.
+PyObject* sync_body_fn(PyObject*, PyObject* inst) {
+    if (sync_body(inst) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef sync_body_def = {"fire_sync_body", &sync_body_fn, METH_O,
+                             "The FireScript sync's C body (the observer's second argument)."};
+
+PyObject* sync_fn(PyObject*, PyObject* inst) {
+    if (dauntless::host::fire_sync::sync_target_subsystem(inst) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_sync_observer_fn(PyObject*, PyObject* fn) {
+    if (fn != Py_None && !PyCallable_Check(fn)) {
+        PyErr_SetString(PyExc_TypeError, "fire_sync_set_observer(fn_or_None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_sync_observer, fn == Py_None ? nullptr : Py_NewRef(fn));
+    Py_RETURN_NONE;
+}
+
+PyMethodDef set_sync_observer_def = {
+    "fire_sync_set_observer", &set_sync_observer_fn, METH_O,
+    "fire_sync_set_observer(fn_or_None): TEST-ONLY. With a callable, every "
+    "FireScript target-subsystem sync (the AI walk's or a Python caller's) calls "
+    "fn(inst, body) in place of its body; fn calls body(inst) (host_bindings.h)."};
 
 // THE TWIN PROBE (test only; tests/unit/test_ai_id_registry.py, B6 review
 // M1): `object_by_id(id)` above, the C twin of engine.core.ids'
@@ -16625,6 +16661,23 @@ PyMethodDef sync_def = {
 
 }  // namespace firesync
 }  // namespace
+
+// Every caller, native (the AI walk's preprocess step) or Python (the
+// binding, ai_driver's `_sync_fire_script_target_subsystem`), comes here.
+// With the TEST-ONLY observer set, it is called as observer(inst, body) in
+// place of the body, and calls body(inst) itself.
+int dauntless::host::fire_sync::sync_target_subsystem(PyObject* inst) {
+    if (firesync::g_sync_observer == nullptr) return firesync::sync_body(inst);
+    static PyObject* const body = PyCFunction_New(&firesync::sync_body_def, nullptr);
+    if (body == nullptr) return -1;
+    PyObject* fn = Py_NewRef(firesync::g_sync_observer);  // the call may clear the hook
+    PyObject* a[2] = {inst, body};
+    PyObject* r = PyObject_Vectorcall(fn, a, 2, nullptr);
+    Py_DECREF(fn);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
 
 // ── The mesh-query bodies (mesh_queries.h; Stage 9+10 Task C3) ─────────────
 // ONE body each for the binding of the same name and damage_queues.cc's
@@ -22677,6 +22730,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          def, nullptr, m.attr("__name__").ptr())));
     // The FireScript target-subsystem sync in C (Stage 5b Task 7, spec B8).
+    m.add_object(firesync::set_sync_observer_def.ml_name,
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &firesync::set_sync_observer_def, nullptr, m.attr("__name__").ptr())));
     m.add_object(firesync::sync_def.ml_name,
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &firesync::sync_def, nullptr, m.attr("__name__").ptr())));

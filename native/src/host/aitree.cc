@@ -171,7 +171,6 @@ struct Names {
     PyObject* positional_only;       // "POSITIONAL_ONLY"
     PyObject* positional_or_keyword; // "POSITIONAL_OR_KEYWORD"
     PyObject* last_preprocess_status; // "_last_preprocess_status"
-    PyObject* sync_fire;             // "_sync_fire_script_target_subsystem"
     PyObject* codeaiset_done;        // "_dauntless_codeaiset_done"
     PyObject* lweapons;              // "lWeapons"
     PyObject* id_targeted_sub;       // "idTargetedSubsystem"
@@ -284,7 +283,6 @@ const Names* names() {
         {&n->positional_only, "POSITIONAL_ONLY"},
         {&n->positional_or_keyword, "POSITIONAL_OR_KEYWORD"},
         {&n->last_preprocess_status, "_last_preprocess_status"},
-        {&n->sync_fire, "_sync_fire_script_target_subsystem"},
         {&n->codeaiset_done, "_dauntless_codeaiset_done"},
         {&n->lweapons, "lWeapons"},
         {&n->id_targeted_sub, "idTargetedSubsystem"},
@@ -1228,10 +1226,11 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    kind (Stage 5c P5); glue whose body is C runs that C function
 //    directly (`_activate_builder` since Stage 9+10 Task B5, ai_mutators.h;
 //    `_ensure_select_target_initialized` and `fire_ai_done` since Ruling
-//    OVR-1, ai_native_objects.h), and glue with a Python body of its own
-//    (`_sync_fire_script_target_subsystem`, `_report_script_error`, the
-//    breakdown's `_timed_dispatch`, `_resolve_dispatch`) is still called by
-//    its module-global name at the call (R8 class ii);
+//    OVR-1, ai_native_objects.h; `_sync_fire_script_target_subsystem`
+//    since OVR-1 slice 3e, host_bindings.h fire_sync), and glue with a
+//    Python body of its own (`_report_script_error`, the breakdown's
+//    `_timed_dispatch`, `_resolve_dispatch`) is still called by its
+//    module-global name at the call (R8 class ii);
 //  - each Python local is an owned slot at function scope, rebound by
 //    move-assignment where Python rebinds it, released in co_varnames order
 //    at return (cells after plain locals).
@@ -2915,7 +2914,7 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
     // _sync_fire_script_target_subsystem(inst)
     // Stage 5a Task 3: the callee's first two statements decided here
     // (`hasattr(inst, "lWeapons")`, then `"idTargetedSubsystem" in
-    // getattr(inst, "__dict__", {})`); the body stays Python.
+    // getattr(inst, "__dict__", {})`); the body is C (Stage 5b Task 7).
     {
         int go;
         {
@@ -2933,10 +2932,11 @@ int preprocess_step_impl(const Ctx& c, PyObject* ai, PyObject* gt, PreFrame& f,
             if (go < 0) return -1;
         }
         if (go) {
-            Ref fn(load_global(c.g, n->sync_fire));
-            if (!fn) return -1;
-            Ref r(py_call(PyObject_CallOneArg(fn.get(), f.inst.get())));
-            if (!r) return -1;
+            // Its C function, called directly (Ruling OVR-1 slice 3e: a
+            // patched module global is not consulted; its TEST-ONLY
+            // observer, host_bindings.h fire_sync, sees the call).
+            ++g_python_calls;  // its body may call Python (THE PYTHON CALL COUNT)
+            if (dauntless::host::fire_sync::sync_target_subsystem(f.inst.get()) < 0) return -1;
         }
     }
     // Stage 5a Task 5: ManagePower's GetNextUpdateTime is 3.0; phased
@@ -3711,17 +3711,27 @@ int HostBridge::get_ai(std::int64_t, std::int64_t* root) {
     if (s == nullptr) return -1;
     Frame& f = *s->f;
     // ai = ship.GetAI() if hasattr(ship, "GetAI") else None
+    // Ruling OVR-1 (slice 3e): an App ship's GetAI is its C function
+    // (call_native: a patch, an override or an instance attribute is not
+    // seen; the TEST-ONLY App-call observer sees the call); only a ship no
+    // App class of whose declares it (a test double) is asked by attribute.
     {
-        PyObject* probe = nullptr;
-        const int has = lookup_attr(f.ship.get(), c_.n->get_ai, &probe);
-        if (has < 0) return -1;
-        Py_XDECREF(probe);
         Ref value;
-        if (has) {
-            value = Ref(py_call(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai)));
+        if (dauntless::host::method_table::resolve_fixed(f.ship.get(), "GetAI") != nullptr) {
+            value = Ref(dauntless::host::method_table::call_native(f.ship.get(), "GetAI",
+                                                                   c_.n->get_ai, nullptr, 0));
             if (!value) return -1;
         } else {
-            value = Ref(Py_NewRef(Py_None));
+            PyObject* probe = nullptr;
+            const int has = lookup_attr(f.ship.get(), c_.n->get_ai, &probe);
+            if (has < 0) return -1;
+            Py_XDECREF(probe);
+            if (has) {
+                value = Ref(py_call(PyObject_CallMethodNoArgs(f.ship.get(), c_.n->get_ai)));
+                if (!value) return -1;
+            } else {
+                value = Ref(Py_NewRef(Py_None));
+            }
         }
         f.ai = std::move(value);
     }

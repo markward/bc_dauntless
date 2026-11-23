@@ -3236,11 +3236,11 @@ def _glue_escape_scene(mp):
                 raise _Boom(name)
             return None if orig is None else orig(*a)
         return fn
-    mp.setattr(drv, "_sync_fire_script_target_subsystem",
-               flaky("_sync_fire", 5, "_sync_fire_script_target_subsystem",
-                     drv._sync_fire_script_target_subsystem))
-    # The walk calls the C body directly (Ruling OVR-1): the stand-in runs
-    # in its place through the recorder's C observer.
+    # The walk calls both C bodies directly (Ruling OVR-1; the sync since
+    # slice 3e): each stand-in runs in its place through the recorder's C
+    # observer.
+    awv.sync_stand_in(mp, lambda inst, body: flaky(
+        "_sync_fire", 5, "_sync_fire_script_target_subsystem", body)(inst))
     ensure = flaky("_ensure_select", 9, "_ensure_select_target_initialized",
                    None)
     awv.select_stand_in(mp, lambda inst, body: ensure(inst))

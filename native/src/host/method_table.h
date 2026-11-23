@@ -60,7 +60,11 @@
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
 //   aitree.cc        the root-done op's `ship.ClearAI()` (getattr, then
-//                    the call; the AI walk vectors record it)          T20
+//                    the call; the AI walk vectors record it: their
+//                    scenes give ships instance / class ClearAI
+//                    overrides -- None, raising, releasing -- so the C
+//                    call moves test_ai_walk_vectors' vectors, OVR-1
+//                    slice 3e)                                         T20
 //   ships_native.cc  the target menu fallback's GetName (a UI walk)  T20
 // (Ruling OVR-1 slice 3e removed the native target rating's and
 // TestCourseOverride's `self.pCodeAI.GetShip()` attribute call: the AI

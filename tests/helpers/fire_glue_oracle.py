@@ -72,6 +72,8 @@ import contextlib
 import importlib
 import sys
 
+import _dauntless_host as _h
+
 from tests.helpers import oracle_bodies as _ob
 
 
@@ -593,6 +595,11 @@ def installed(mutations=None):
         if fire_script is not None and \
                 fire_script.__dict__.get("TargetVisible") is live_gate:
             binder.bind(fire_script, "TargetVisible", gate)
+        # The AI walk calls the sync's C function directly (OVR-1 slice 3e),
+        # never the module global bound above: the oracle body (or its
+        # mutant) runs in its place through the TEST-ONLY observer.
+        sync = built[SYNC_KEY]
+        _h.fire_sync_set_observer(lambda inst, _body: sync(inst))
         built[UPDATE_KEY] = []
         for base, cls in list(ao._NON_LETHAL_CLASSES.items()):
             update = _make_update(base, built[FIRE_UPDATE_KEY], update_edits)
@@ -603,6 +610,7 @@ def installed(mutations=None):
         with _ob.installed(_MODULE_ENTRIES, mutations, extra) as built:
             yield built
     finally:
+        _h.fire_sync_set_observer(None)
         for base in set(ao._NON_LETHAL_CLASSES) - cache_before:
             if base.__name__ == "FireScript":
                 del ao._NON_LETHAL_CLASSES[base]

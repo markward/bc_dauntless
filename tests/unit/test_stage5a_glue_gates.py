@@ -67,16 +67,21 @@ def _ticks(pp, n=10):
 
 
 def _count(monkeypatch, name, real=None):
-    """The walk's calls of `name`: _ensure_select_target_initialized through
-    its TEST-ONLY C observer (Ruling OVR-1: the walk calls the C body
+    """The walk's calls of `name`: _ensure_select_target_initialized and
+    (OVR-1 slice 3e) _sync_fire_script_target_subsystem through their
+    TEST-ONLY C observers (Ruling OVR-1: the walk calls the C body
     directly, never the ai_driver name), the body run when `real`."""
     calls = []
-    if name == "_ensure_select_target_initialized":
+    observe = {"_ensure_select_target_initialized":
+               glue_observers.observe_select,
+               "_sync_fire_script_target_subsystem":
+               glue_observers.observe_sync}.get(name)
+    if observe is not None:
         def observer(inst, body):
             calls.append(inst)
             if real is not None:
                 return body(inst)
-        glue_observers.observe_select(observer)
+        observe(observer)
         return calls
 
     def fn(inst):

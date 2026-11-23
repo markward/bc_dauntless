@@ -1415,18 +1415,25 @@ int fire_ai_done_body(PyObject* ship, PyObject* ai) {
         if (!evt) return -1;
         Ref et(PyObject_GetAttr(app.get(), n->et_ai_done));
         if (!et) return -1;
-        Ref r1(PyObject_CallMethodOneArg(evt.get(), n->set_event_type, et.get()));
+        // The event's setters as native code calls them (method_table.h THE
+        // RULE, Ruling OVR-1 slice 3e): the C function where an App class
+        // declares one, else by attribute.
+        auto set = [&](const char* name, PyObject* pyname, PyObject* v) -> Ref {
+            PyObject* a[1] = {v};
+            return Ref(method_table::call_native(evt.get(), name, pyname, a, 1));
+        };
+        Ref r1(set("SetEventType", n->set_event_type, et.get()));
         if (!r1) return -1;
         Ref idv(fixed != nullptr ? method_table::call_fixed0(*fixed, ai)
                                  : PyObject_CallNoArgs(gid.get()));
         if (!idv) return -1;
         Ref idi(PyNumber_Long(idv.get()));
         if (!idi) return -1;
-        Ref r2(PyObject_CallMethodOneArg(evt.get(), n->set_int, idi.get()));
+        Ref r2(set("SetInt", n->set_int, idi.get()));
         if (!r2) return -1;
-        Ref r3(PyObject_CallMethodOneArg(evt.get(), n->set_source, ship));
+        Ref r3(set("SetSource", n->set_source, ship));
         if (!r3) return -1;
-        Ref r4(PyObject_CallMethodOneArg(evt.get(), n->set_destination, ship));
+        Ref r4(set("SetDestination", n->set_destination, ship));
         if (!r4) return -1;
         Ref mgr(PyObject_GetAttr(app.get(), n->event_manager));
         if (!mgr) return -1;
@@ -1563,12 +1570,18 @@ int ensure_select_body(PyObject* inst) {
     if (!code_ai) return -1;
     if (code_ai.get() == Py_None) return 0;
     // pShip = pCodeAI.GetShip() if hasattr(pCodeAI, "GetShip") else None
+    // Ruling OVR-1 (slice 3e): an App AI node's GetShip is its C function
+    // (sdk_get_ship: a patch or an instance attribute is not seen; its
+    // TEST-ONLY observer sees the call); only a `pCodeAI` no App class of
+    // whose declares it (a test double) is tested with hasattr first.
     Ref ship;
     {
-        const int has = has_attr(code_ai.get(), n->get_ship);
-        if (has < 0) return -1;
-        ship = Ref(has ? PyObject_CallMethodNoArgs(code_ai.get(), n->get_ship)
-                       : Py_NewRef(Py_None));
+        int has = 1;
+        if (method_table::resolve_fixed(code_ai.get(), "GetShip") == nullptr) {
+            has = has_attr(code_ai.get(), n->get_ship);
+            if (has < 0) return -1;
+        }
+        ship = Ref(has ? sdk_get_ship(code_ai.get()) : Py_NewRef(Py_None));
         if (!ship) return -1;
     }
     if (ship.get() == Py_None) return 0;
@@ -1667,7 +1680,9 @@ int ensure_select_body(PyObject* inst) {
             if (t) {
                 Ref target(PyObject_GetAttr(inst, n->current_target));
                 if (!target) return -1;
-                Ref r(PyObject_CallMethodOneArg(ship.get(), n->set_target, target.get()));
+                // The ship's C SetTarget (Ruling OVR-1 slice 3e).
+                PyObject* a[1] = {target.get()};
+                Ref r(method_table::call_native(ship.get(), "SetTarget", n->set_target, a, 1));
                 if (!r) return -1;
             }
         }

@@ -440,3 +440,94 @@ def test_the_get_ship_observer_sees_the_native_sdk_calls_only_while_set(
     assert seen == [node]
     with pytest.raises(TypeError):
         _h.ai_set_get_ship_observer(1)
+
+
+# ── The off-list arms (slice 3e, Mark's rule "everywhere") ───────────────
+
+def test_ensure_select_reads_the_c_get_ship_and_calls_the_c_set_target(
+        monkeypatch):
+    """Slice 3e: ``_ensure_select_target_initialized``'s body reads the AI
+    node's C GetShip (a patched None is not seen: the registrations run)
+    and sets the target through the ship's C SetTarget (a class patch is
+    not called); a Python caller reaches both patches."""
+    from engine.appc import ai_native
+    from tests.unit.test_native_target_rating import _pair
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    _pset, ours, them, inst = _pair()
+    inst.__dict__.pop("_dauntless_codeaiset_done", None)
+    inst.bSetShipTarget = 1
+    inst.sCurrentTarget = "Them"
+    _patch_node_get_ship(monkeypatch, inst.pCodeAI)
+    targets = []
+    monkeypatch.setattr(ShipClass, "SetTarget",
+                        lambda self, t: targets.append((self, t)))
+    _h.ai_ensure_select_target_initialized(inst)
+    assert inst._dauntless_codeaiset_done is True
+    assert targets == []
+    assert ours.GetTarget() is them
+    ours.SetTarget("Them")                           # a Python caller
+    assert targets == [(ours, "Them")]
+
+
+def test_the_walk_calls_the_c_fire_sync_never_a_patched_global(monkeypatch):
+    """Slice 3e: the preprocess step's FireScript sync is its C function,
+    never a patched ``ai_driver._sync_fire_script_target_subsystem``; the
+    TEST-ONLY observer (``fire_sync_set_observer``) sees the walk's call
+    and a Python caller's; a Python caller reaches the patch."""
+    from engine.appc import ai_driver
+    from engine.appc.ai import PreprocessingAI_Create
+    from tests.helpers import ai_fields
+
+    class _Fire:
+        def __init__(self):
+            self.lWeapons = []
+            self.idTargetedSubsystem = None
+
+        def Update(self, dt):
+            return None
+
+    patched, observed = [], []
+    monkeypatch.setattr(ai_driver, "_sync_fire_script_target_subsystem",
+                        lambda inst: patched.append(inst))
+    ship = ShipClass()
+    node = PreprocessingAI_Create(ship, "Fire")
+    inst = _Fire()
+    ai_fields.set(node, "_preprocessing_instance", inst)
+    ai_fields.set(node, "_preprocessing_method", "Update")
+
+    def observer(i, body):
+        observed.append(i)
+        return body(i)
+    _h.fire_sync_set_observer(observer)
+    try:
+        ai_driver.tick_ai(node, 0.0)
+        _h.fire_sync_target_subsystem(inst)          # a Python caller
+    finally:
+        _h.fire_sync_set_observer(None)
+    assert patched == []
+    assert observed == [inst, inst]
+    ai_driver._sync_fire_script_target_subsystem(inst)
+    assert patched == [inst]
+    with pytest.raises(TypeError):
+        _h.fire_sync_set_observer(1)
+
+
+def test_the_roster_reads_a_ships_c_get_ai_for_a_rowless_slot(monkeypatch):
+    """Slice 3e: an AI slot holding an object with no AI node row is read
+    through ShipClass's C GetAI (the roster's ``get_ai`` op), never an
+    instance attribute: the slot's own object reaches the walk's handle
+    check (R3: TypeError naming its type), where a patched GetAI answering
+    None would have skipped the ship."""
+    from engine.appc import ai_driver
+    from tests.helpers.ai_rows import roster_sets
+
+    class _NotANode:
+        pass
+    ship = ShipClass()
+    ship.SetName("Rowless")
+    roster_sets(monkeypatch, [("OvrRowless", [ship])])
+    ship._ai = _NotANode()
+    ship.GetAI = lambda: None
+    assert ship.GetAI() is None                      # a Python caller
+    with pytest.raises(TypeError, match="_NotANode"):
+        ai_driver.tick_all_ai(1.0 / 60.0)

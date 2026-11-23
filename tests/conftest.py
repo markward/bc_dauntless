@@ -1829,6 +1829,10 @@ def _reset_leakable_engine_globals_body():
         # recorder sets and clears it.
         if hasattr(_h_phase, "ai_set_get_ship_observer"):
             _h_phase.ai_set_get_ship_observer(None)
+        # The FireScript sync's TEST-ONLY observer (OVR-1 slice 3e): the AI
+        # walk recorder and the fire oracle harness set and clear it.
+        if hasattr(_h_phase, "fire_sync_set_observer"):
+            _h_phase.fire_sync_set_observer(None)
         # The native App-call TEST-ONLY observer (OVR-1 slice 3e,
         # method_table::call_native): never handed on.
         if hasattr(_h_phase, "method_table_set_call_observer"):
