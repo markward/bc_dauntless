@@ -121,6 +121,30 @@ def _put(obj, name, ret=None, effect=None):
                                         _Holder(obj, ret, effect)))
 
 
+def _route_to_stand_ins(obj, name, args, body):
+    """The TEST-ONLY App-call observer (``method_table_set_call_observer``,
+    OVR-1 slice 3e): a native App call on an object carrying a stand-in for
+    that method (_put) runs the stand-in, as a Python caller does, so the
+    recorder logs it (sys.setprofile) and its effect stays the scene's;
+    every other call runs its C function (body). Installed for both builds
+    alike (_stand_ins_for_native_calls)."""
+    own = getattr(obj, "__dict__", None)
+    m = own.get(name) if isinstance(own, dict) else None
+    if isinstance(m, types.MethodType) and isinstance(m.__self__, _Holder):
+        return m(*args)
+    return body(obj, *args)
+
+
+@pytest.fixture(autouse=True)
+def _stand_ins_for_native_calls():
+    """The native Update calls the App methods' C functions (method_table::
+    call_native), never an instance attribute: the stand-ins reach it
+    through the TEST-ONLY App-call observer instead (_route_to_stand_ins)."""
+    _h.method_table_set_call_observer(_route_to_stand_ins)
+    yield
+    _h.method_table_set_call_observer(None)
+
+
 # ── The call recorder ───────────────────────────────────────────────────────
 
 #: Every call both paths must make, by name: the side effects, the FireScript

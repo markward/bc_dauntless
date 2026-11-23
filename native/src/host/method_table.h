@@ -217,6 +217,14 @@ PyObject* call_fixed(const Entry& e, PyObject* obj, PyObject* const* args, Py_ss
 PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObject* const* args,
                       Py_ssize_t nargs);
 
+// The TEST-ONLY App-call observer (OVR-1 slice 3e; the AddEvent seam's
+// shape, Ruling OVR-6): with `fn` set, every call_native call is handed to
+// fn(obj, name, args, body) in place of its body (`args` a tuple) and fn
+// calls body(obj, *args); nullptr clears it (one null check). Python:
+// method_table_set_call_observer(fn_or_None); the conftest per-test reset
+// clears it.
+void set_call_observer(PyObject* fn);
+
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
 

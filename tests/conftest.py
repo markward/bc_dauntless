@@ -1829,6 +1829,10 @@ def _reset_leakable_engine_globals_body():
         # recorder sets and clears it.
         if hasattr(_h_phase, "ai_set_get_ship_observer"):
             _h_phase.ai_set_get_ship_observer(None)
+        # The native App-call TEST-ONLY observer (OVR-1 slice 3e,
+        # method_table::call_native): never handed on.
+        if hasattr(_h_phase, "method_table_set_call_observer"):
+            _h_phase.method_table_set_call_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

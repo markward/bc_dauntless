@@ -215,6 +215,59 @@ def test_a_class_patch_of_start_firing_is_not_seen_by_native_update(
     assert hits, "the SDK path never called the patched StartFiring"
 
 
+def test_a_class_patch_of_set_power_level_is_not_seen_by_native_update(
+        one_fire, monkeypatch):
+    """OVR-1 slice 3e (programme §3.2): the native Update's App calls are
+    the C functions (method_table::call_native): a SetPowerLevel patched
+    onto PhaserSystem is not called by it, and the phasers' level is set;
+    the SDK's own Update, a Python caller, calls the patch."""
+    hits = []
+
+    def patched(self, level):
+        hits.append(level)
+    scene = one_fire()
+    phasers = scene.w.galaxy.GetPhaserSystem()
+    phasers.SetPowerLevel(App.PhaserSystem.PP_MEDIUM)
+    want = (App.PhaserSystem.PP_HIGH if scene.inst.bHighPower
+            else App.PhaserSystem.PP_LOW)
+    monkeypatch.setattr(ws.PhaserSystem, "SetPowerLevel", patched)
+    scene.update(4)
+    assert ai_native.stats()["fire"]["native"] == 4
+    assert hits == []
+    assert phasers.GetPowerLevel() == want            # the C function ran
+    monkeypatch.setattr(ai_native, "_force_python", True)
+    scene.update(4)
+    assert hits, "the SDK path never called the patched SetPowerLevel"
+
+
+def test_the_app_call_observer_sees_native_update_calls_only_while_set(
+        one_fire):
+    """The TEST-ONLY App-call observer (``method_table_set_call_observer``,
+    the AddEvent seam's shape) is handed every native App call in place of
+    call_native's body, (receiver, name, args); it calls body(obj, *args).
+    Cleared, nothing sees the calls."""
+    seen = []
+
+    def observer(obj, name, args, body):
+        seen.append((obj, name, args))
+        return body(obj, *args)
+    scene = one_fire()
+    phasers = scene.w.galaxy.GetPhaserSystem()
+    _h.method_table_set_call_observer(observer)
+    try:
+        scene.update(4)
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert [a for o, name, a in seen
+            if o is phasers and name == "SetPowerLevel"], seen
+    assert (scene.node, "GetShip", ()) in seen
+    n = len(seen)
+    scene.update(1)
+    assert len(seen) == n
+    with pytest.raises(TypeError):
+        _h.method_table_set_call_observer(1)
+
+
 def test_a_patch_of_ai_sensor_gate_can_detect_is_not_seen_with_rows(
         one_fire, monkeypatch):
     """B3: with rows, the gate's can_detect is the native one; a patch of
@@ -235,6 +288,23 @@ def test_a_patch_of_ai_sensor_gate_can_detect_is_not_seen_with_rows(
     assert len(hits) == 1
     assert scene.inst.bTargetVisible == 0            # the patch answered
     assert _fallbacks()["target_visible_python"] == 1
+
+
+def _tree_with(monkeypatch, scene, hook):
+    """``scene.node.GetAllAIsInTree()`` answering the real tree plus
+    `hook`, for a UsingWeaponType callback. The SDK's Update (a Python
+    caller) reaches the instance attribute; the native Update calls the
+    node's C GetAllAIsInTree (OVR-1 slice 3e), so the same answer reaches
+    it through the TEST-ONLY App-call observer instead."""
+    real_tree = scene.node.GetAllAIsInTree
+    tree = lambda: list(real_tree()) + [hook]               # noqa: E731
+    monkeypatch.setattr(scene.node, "GetAllAIsInTree", tree, raising=False)
+
+    def route(obj, name, args, body):
+        if obj is scene.node and name == "GetAllAIsInTree":
+            return tree()
+        return body(obj, *args)
+    _h.method_table_set_call_observer(route)    # the conftest reset clears it
 
 
 class _ShiftyAI:
@@ -270,11 +340,7 @@ def test_target_visible_without_a_ship_writes_one(how, one_fire,
             class _Hook:
                 def CallExternalFunction(self, name, weapons):
                     del inst.pCodeAI
-            hook = _Hook()
-            real_tree = scene.node.GetAllAIsInTree
-            monkeypatch.setattr(scene.node, "GetAllAIsInTree",
-                                lambda: list(real_tree()) + [hook],
-                                raising=False)
+            _tree_with(monkeypatch, scene, _Hook())
             inst.bCallUsingWeaponTypeFunc = 1
         else:
             scene.inst.pCodeAI = _ShiftyAI(scene.w.galaxy)
@@ -310,10 +376,7 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
     class _Hook:
         def CallExternalFunction(self, name, weapons):
             _CONTEXTS.append(("hook", _h.native_context()))
-    hook = _Hook()
-    real_tree = scene.node.GetAllAIsInTree
-    monkeypatch.setattr(scene.node, "GetAllAIsInTree",
-                        lambda: list(real_tree()) + [hook], raising=False)
+    _tree_with(monkeypatch, scene, _Hook())
     real_offline = ws._is_offline
     real_detect = ai_sensor_gate.can_detect
     monkeypatch.setattr(

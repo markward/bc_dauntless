@@ -414,6 +414,17 @@ PyObject* method_table_call(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
                                                                              nullptr);
 }
 
+// method_table_set_call_observer(fn_or_None): TEST-ONLY (OVR-1 slice 3e).
+// The conftest per-test reset clears it.
+PyObject* set_call_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || (args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "method_table_set_call_observer(fn_or_None)");
+        return nullptr;
+    }
+    mt::set_call_observer(args[0] == Py_None ? nullptr : args[0]);
+    Py_RETURN_NONE;
+}
+
 template <auto F>
 PyCFunction fast() {
     return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
@@ -438,6 +449,10 @@ PyMethodDef kDefs[] = {
     {"method_table_call", fast<method_table_call>(), METH_FASTCALL,
      "method_table_call(id, obj, *args): TEST ONLY. Call the entry's C "
      "function on `obj` directly, as native code does."},
+    {"method_table_set_call_observer", fast<set_call_observer>(), METH_FASTCALL,
+     "method_table_set_call_observer(fn_or_None): TEST-ONLY. With a callable, "
+     "every native App call (call_native) calls fn(obj, name, args, body) in "
+     "place of its body; fn calls body(obj, *args) (method_table.h)."},
 };
 
 }  // namespace
@@ -554,8 +569,35 @@ const Entry* resolve_remembered(PyObject* obj, const char* name) {
 }
 }  // namespace
 
-PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObject* const* args,
-                      Py_ssize_t nargs) {
+namespace {
+
+// The TEST-ONLY App-call observer (OVR-1 slice 3e, Ruling OVR-8; the
+// fire_ai_done / AddEvent seam shape, Ruling OVR-6), owned: set and cleared
+// through `method_table_set_call_observer`, never in production.
+PyObject* g_call_observer = nullptr;
+
+PyObject* call_native_body(PyObject* obj, const char* name, PyObject* pyname,
+                           PyObject* const* args, Py_ssize_t nargs);
+
+// The body as the observer's fourth argument: body(obj, *args), bound to
+// the name (its `__self__`).
+PyObject* py_call_body(PyObject* pyname, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs < 1) {
+        PyErr_SetString(PyExc_TypeError, "call_native body(obj, *args)");
+        return nullptr;
+    }
+    const char* name = PyUnicode_AsUTF8(pyname);
+    if (name == nullptr) return nullptr;
+    return call_native_body(args[0], name, pyname, args + 1, nargs - 1);
+}
+
+PyMethodDef g_call_body_def = {
+    "call_native_body",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_call_body)), METH_FASTCALL,
+    "call_native's body (the App-call observer's fourth argument): body(obj, *args)."};
+
+PyObject* call_native_body(PyObject* obj, const char* name, PyObject* pyname,
+                           PyObject* const* args, Py_ssize_t nargs) {
     if (const Entry* e = resolve_remembered(obj, name)) return call_fixed(*e, obj, args, nargs);
     // `obj.<name>(*args)`, the method lookup without a bound method.
     PyObject* small[8];
@@ -570,11 +612,38 @@ PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObjec
     return PyObject_VectorcallMethod(pyname, argv, static_cast<std::size_t>(nargs + 1), nullptr);
 }
 
+}  // namespace
+
+// With the TEST-ONLY observer set, every call is handed to
+// observer(obj, name, args, body) in place of the body (`args` a tuple),
+// and the observer calls body(obj, *args) itself; unset, one null check.
+PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObject* const* args,
+                      Py_ssize_t nargs) {
+    if (g_call_observer == nullptr) return call_native_body(obj, name, pyname, args, nargs);
+    PyObject* body = PyCFunction_New(&g_call_body_def, pyname);
+    if (body == nullptr) return nullptr;
+    PyObject* tuple = PyTuple_New(nargs);
+    if (tuple == nullptr) {
+        Py_DECREF(body);
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < nargs; ++i) PyTuple_SET_ITEM(tuple, i, Py_NewRef(args[i]));
+    PyObject* fn = Py_NewRef(g_call_observer);  // the call may clear the hook
+    PyObject* a[4] = {obj, pyname, tuple, body};
+    PyObject* r = PyObject_Vectorcall(fn, a, 4, nullptr);
+    Py_DECREF(fn);
+    Py_DECREF(tuple);
+    Py_DECREF(body);
+    return r;
+}
+
 const Entry* find_fixed(const char* id) {
     for (const Entry& e : entries())
         if (e.impl.kind == Kind::kFixed && std::strcmp(e.id, id) == 0) return &e;
     return nullptr;
 }
+
+void set_call_observer(PyObject* fn) { Py_XSETREF(g_call_observer, Py_XNewRef(fn)); }
 
 std::span<PyMethodDef> method_defs() { return method_getters::kDefs; }
 

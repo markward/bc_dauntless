@@ -11550,8 +11550,12 @@ py::object rate_or_reason(PyObject* inst, PyObject* target, PyObject* app) {
 // Update reaches, and the module surface). It is those bodies statement for
 // statement, as the SDK loader compiled them (WeaponTooDangerous' __import__
 // is the loader's `_sdk_importlib.import_module` lambda):
-//   * every call the SDK makes is made here, in its order, through the same
-//     attribute lookup -- side effects (StopFiringAtTarget, FireDumb,
+//   * every call the SDK makes is made here, in its order; an App method
+//     as its C function (fire::ncall: method_table::call_native, THE RULE,
+//     Ruling OVR-1 slice 3e: a Python patch, override or instance
+//     attribute reaches Python callers only; `self.pCodeAI.GetShip()` is
+//     sdk_get_ship), any other callee by attribute -- side effects
+//     (StopFiringAtTarget, FireDumb,
 //     SetPowerLevel, SetMode, SetAmmoType via ChooseTorpType,
 //     CallExternalFunction("UsingWeaponType")), StopFiring, the App casts
 //     and lookups, the RNG, the fuzzy logic, the torpedo scripts, and every
@@ -11887,10 +11891,22 @@ Host& host() {
 }
 
 py::object attr(PyObject* o, PyObject* name) { return own(PyObject_GetAttr(o, name)); }
-py::object call0(PyObject* o, PyObject* name) { return own(PyObject_CallMethodNoArgs(o, name)); }
-py::object call1(PyObject* o, PyObject* name, PyObject* a) {
-    return own(PyObject_CallMethodOneArg(o, name, a));
+// `o.<name>(*args)` AS NATIVE CODE CALLS IT (method_table::call_native;
+// method_table.h THE RULE, Ruling OVR-1 slice 3e): the C function the
+// method table installed on the first App class of o's MRO that declares
+// `name`, so a Python patch, override or instance attribute of it reaches
+// Python callers only; by attribute for an object no App class of whose
+// declares it (the FireScript instance's own methods, a torpedo script
+// module, a TGPoint3, a dict, a test double). `name` is an interned str
+// the Host holds.
+py::object ncall(PyObject* o, PyObject* name, std::initializer_list<PyObject*> args) {
+    const char* n = PyUnicode_AsUTF8(name);
+    if (n == nullptr) throw py::error_already_set();
+    return own(dauntless::host::method_table::call_native(
+        o, n, name, args.begin(), static_cast<Py_ssize_t>(args.size())));
 }
+py::object call0(PyObject* o, PyObject* name) { return ncall(o, name, {}); }
+py::object call1(PyObject* o, PyObject* name, PyObject* a) { return ncall(o, name, {a}); }
 py::object call_fn(PyObject* fn, std::initializer_list<PyObject*> args) {
     PyObject* argv[4];
     std::size_t n = 0;
@@ -12280,10 +12296,17 @@ void for_range(const Ctx& c, py::object n, F&& body) {
 
 py::object code_ai(const Ctx& c) { return attr(c.self, host().s_pCodeAI); }
 
+// `self.pCodeAI.GetShip()`: the AI node's C GetShip (AI_NODE_GETSHIP;
+// ai_native_objects.h sdk_get_ship, whose TEST-ONLY observer the AI walk
+// recorder reads).
+py::object node_ship(PyObject* code_ai) {
+    return own(dauntless::host::ai_objects::sdk_get_ship(code_ai));
+}
+
 // FireScript.GetTarget
 py::object get_target(const Ctx& c) {
     auto& h = host();
-    py::object ship = call0(code_ai(c).ptr(), h.s_GetShip);
+    py::object ship = node_ship(code_ai(c).ptr());
     if (eq(ship.ptr(), Py_None)) return py::none();
     py::object pset = call0(ship.ptr(), h.s_GetContainingSet);
     if (eq(pset.ptr(), Py_None)) return py::none();
@@ -12306,7 +12329,7 @@ bool sqr_within(double sqr, PyObject* r1, PyObject* r2) {
 // FireScript.TargetInRange's truth (the SDK returns 1 / 0).
 bool target_in_range(const Ctx& c, PyObject* target) {
     auto& h = host();
-    py::object ship = call0(code_ai(c).ptr(), h.s_GetShip);
+    py::object ship = node_ship(code_ai(c).ptr());
     if (!truth(ship.ptr())) return false;
     // Both locations mirrored: the composite (ai_fire.h), nothing else runs.
     cb::FireVec t, s;
@@ -12444,7 +12467,7 @@ Vec predict_target_location(const Ctx& c, PyObject* target, PyObject* subsystem,
         py::object cai = code_ai(c);
         in.speed = PyFloat_AS_DOUBLE(speed);
         const PredictReads ready = predict_reads(target, subsystem, in);
-        py::object ship = call0(cai.ptr(), h.s_GetShip);
+        py::object ship = node_ship(cai.ptr());
         if (eq(ship.ptr(), Py_None)) return vec_native(in.target_pos);  // return vDiff
         if (!quiet_location(ship.ptr(), in.our_pos))
             return predict_after_ship(c, target, subsystem, speed, vec_native(in.target_pos),
@@ -12473,7 +12496,7 @@ Vec predict_target_location(const Ctx& c, PyObject* target, PyObject* subsystem,
                                   has_subsystem);
     }
     Vec diff = world_location(target);
-    py::object ship = call0(code_ai(c).ptr(), h.s_GetShip);
+    py::object ship = node_ship(code_ai(c).ptr());
     if (eq(ship.ptr(), Py_None)) return diff;
     return predict_after_ship(c, target, subsystem, speed, diff, ship.ptr());
 }
@@ -12515,7 +12538,7 @@ void weapon_info(const Ctx& c, PyObject* system, std::vector<Vec>& dirs, py::obj
 bool check_good_shot(const Ctx& c, PyObject* system, PyObject* target, PyObject* subsystem) {
     auto& h = host();
     if (!truth(call0(system, h.s_ShouldBeAimed).ptr())) return true;
-    py::object ship = call0(code_ai(c).ptr(), h.s_GetShip);
+    py::object ship = node_ship(code_ai(c).ptr());
     if (eq(ship.ptr(), Py_None)) return true;
     std::vector<Vec> dirs;
     py::object speed;
@@ -13222,7 +13245,7 @@ void choose_target_subsystem(const Ctx& c, PyObject* target) {
     count_choice(h.s_subsystem_choice);
     py::object ship_target = app_call(c, h.s_ShipClass_Cast, target);
     if (!truth(ship_target.ptr())) return;
-    py::object ours = call0(code_ai(c).ptr(), h.s_GetShip);
+    py::object ours = node_ship(code_ai(c).ptr());
     if (!truth(ours.ptr())) return;
     py::object chosen = py::none();
     py::object lts = attr(c.self, h.s_lTargetSubsystems);
@@ -13234,7 +13257,7 @@ void choose_target_subsystem(const Ctx& c, PyObject* target) {
         chosen = choose_by_rating(c, ours.ptr(), ship_target.ptr());
     } else {
         // The ship's own target subsystem (the player's).
-        py::object ship = call0(code_ai(c).ptr(), h.s_GetShip);
+        py::object ship = node_ship(code_ai(c).ptr());
         chosen = call0(ship.ptr(), h.s_GetTargetSubsystem);
         if (truth(chosen.ptr()) && truth(call0(chosen.ptr(), h.s_IsDisabled).ptr()) &&
             !truth(attr(c.self, h.s_bAttackDisabledSubsystems).ptr()))
@@ -13333,10 +13356,7 @@ void choose_torp_type(const Ctx& c, PyObject* torp, PyObject* location, PyObject
     if (types.empty()) return;
     if (types.size() == 1) {
         py::object now = call0(torp, h.s_GetAmmoTypeNumber);
-        if (ne(now.ptr(), types[0].first.ptr())) {
-            py::object set_ammo = attr(torp, h.s_SetAmmoType);
-            own(PyObject_CallOneArg(set_ammo.ptr(), types[0].first.ptr()));
-        }
+        if (ne(now.ptr(), types[0].first.ptr())) call1(torp, h.s_SetAmmoType, types[0].first.ptr());
         return;
     }
     count_choice(h.s_torp_rated);  // two or more types: the rating below
@@ -13458,10 +13478,7 @@ void choose_torp_type(const Ctx& c, PyObject* torp, PyObject* location, PyObject
         }
     }
     py::object now = call0(torp, h.s_GetAmmoTypeNumber);
-    if (ne(now.ptr(), chosen.ptr())) {
-        py::object set_ammo = attr(torp, h.s_SetAmmoType);
-        own(PyObject_CallOneArg(set_ammo.ptr(), chosen.ptr()));
-    }
+    if (ne(now.ptr(), chosen.ptr())) call1(torp, h.s_SetAmmoType, chosen.ptr());
 }
 
 // FireScript.ConfigureWeaponSystem's truth.
@@ -13493,10 +13510,9 @@ bool configure_weapon_system(const Ctx& c, PyObject* system, PyObject* target,
                     keep = eq(mine.ptr(), stage1.ptr());
                 }
                 if (!keep) {
-                    // pTractor.SetMode(self.eTractorBeamMode): the method first
-                    py::object set_mode = attr(tractor.ptr(), h.s_SetMode);
+                    // pTractor.SetMode(self.eTractorBeamMode): the C SetMode
                     py::object mine = attr(c.self, h.s_eTractorBeamMode);
-                    own(PyObject_CallOneArg(set_mode.ptr(), mine.ptr()));
+                    call1(tractor.ptr(), h.s_SetMode, mine.ptr());
                 }
             }
         }
@@ -13506,10 +13522,9 @@ bool configure_weapon_system(const Ctx& c, PyObject* system, PyObject* target,
     py::object phaser = app_call(c, h.s_PhaserSystem_Cast, system);
     if (truth(phaser.ptr())) {
         const bool high = truth(attr(c.self, h.s_bHighPower).ptr());
-        py::object method = attr(phaser.ptr(), h.s_SetPowerLevel);
         py::object klass = attr(c.app.ptr(), h.s_PhaserSystem);
         py::object level = attr(klass.ptr(), high ? h.s_PP_HIGH : h.s_PP_LOW);
-        own(PyObject_CallOneArg(method.ptr(), level.ptr()));
+        call1(phaser.ptr(), h.s_SetPowerLevel, level.ptr());
         return true;
     }
 
@@ -13558,8 +13573,7 @@ void fire_system_at_target(const Ctx& c, PyObject* system, PyObject* target, PyO
             py::object rough = call0(tube.ptr(), h.s_CalculateRoughDirection);
             py::object dot = own(PyObject_CallOneArg(dot_m.ptr(), rough.ptr()));
             if (cmp(dot.ptr(), zero.ptr(), Py_GT)) {
-                py::object fire = attr(tube.ptr(), h.s_FireDumb);
-                call_fn(fire.ptr(), {zero.ptr(), one.ptr()});
+                ncall(tube.ptr(), h.s_FireDumb, {zero.ptr(), one.ptr()});
             }
         });
         return;
@@ -13804,9 +13818,8 @@ py::object update(PyObject* self, PyObject* globals) {
         py::object it = own(PyObject_GetIter(rest.ptr()));
         while (PyObject* e = PyIter_Next(it.ptr())) {
             py::object ai = py::reinterpret_steal<py::object>(e);
-            py::object method = attr(ai.ptr(), h.s_CallExternalFunction);
             py::object weapons = attr(self, h.s_lWeapons);
-            call_fn(method.ptr(), {h.s_UsingWeaponType, weapons.ptr()});
+            ncall(ai.ptr(), h.s_CallExternalFunction, {h.s_UsingWeaponType, weapons.ptr()});
         }
         if (PyErr_Occurred()) throw py::error_already_set();
         set_attr(self, h.s_bCallUsingWeaponTypeFunc, pyint(0).ptr());
