@@ -23,6 +23,7 @@
 #include "native_base.h"
 #include "objects_native.h"
 #include "ship_motion_native.h"
+#include "store_offmain.h"     // require_main
 
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/motion_step.h"
@@ -1860,6 +1861,20 @@ double parts_warp_time(py::handle ship) {
     return t + 1.0 / 60.0 + boost;
 }
 
+// A flythrough registry door with no object of its own to name (every
+// ship's end, the leak guard, the mission-swap reset): THE MAIN-THREAD RULE
+// first (store_offmain::require_main, ruling AB-2: RuntimeError, nothing
+// written), then the compute tripwire (checkpoint A sweep M3).
+void may_write_registry(const char* door) {
+    store_offmain::require_main(door);
+    try {
+        cb::refuse_during_compute(door);
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        throw py::error_already_set();
+    }
+}
+
 void end_flythrough(py::object ship) {
     auto& v = flythrough();
     if (ship.is_none()) {
@@ -1933,11 +1948,16 @@ void install_warp_state(py::module_& m) {
           "Release a flythrough ship (WES_NOT_WARPING); with None, every one.");
     m.def("warp_sync_flythrough",
           [](bool warp_active) {
+              may_write_registry("warp_state.sync_flythrough");
               if (!warp_active && !flythrough().empty()) end_flythrough(py::none());
           },
           py::arg("warp_active"),
           "Leak guard: once the warp animator is inactive, release every registered ship.");
-    m.def("warp_flythrough_reset", [] { flythrough().clear(); },
+    m.def("warp_flythrough_reset",
+          [] {
+              may_write_registry("warp_state.reset");
+              flythrough().clear();
+          },
           "Drop every registration without touching any ship (mission swap).");
     m.def("warp_align_duration",
           [](py::object ship, py::object heading) {
@@ -1972,7 +1992,10 @@ bool warp_is_arriving(PyObject* ship) {
 }
 
 void warp_end_flythrough(PyObject* ship) {
-    if (ship != Py_None) may_write(ship, "warp_state.end_flythrough");
+    if (ship != Py_None)
+        may_write(ship, "warp_state.end_flythrough");
+    else
+        may_write_registry("warp_state.end_flythrough");
     end_flythrough(py::reinterpret_borrow<py::object>(ship));
 }
 
