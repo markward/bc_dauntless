@@ -157,3 +157,41 @@ def test_enable_collisions_with_names_the_peer_by_its_own_id(monkeypatch):
     b = type("OddShip", (_OtherId, ShipClass), {})()
     a.EnableCollisionsWith(b, 0)
     assert seen == [b._obj_id]
+
+
+# ── F3 (OVR-1 fix round 1; Ruling OVR-16): a class-faking object ─────────
+
+def _faked_planet():
+    """A Mock(spec=Planet): `isinstance(m, Planet)` is True (its
+    `__class__` says Planet), but it is no native object -- it has no
+    record. Each App method answers a known value."""
+    from unittest import mock
+    from engine.appc.planet import Planet
+    m = mock.Mock(spec=Planet)
+    m.GetWorldLocation.return_value = TGPoint3(1.0, 2.0, 3.0)
+    m.GetRadius.return_value = 5.0
+    m.IsHidden.return_value = 1
+    m.GetContainingSet.return_value = None
+    return m
+
+
+@pytest.mark.parametrize("getter, want", [
+    ("k2_planet_location", (1.0, 2.0, 3.0)),
+    ("k2_planet_world_radius", 5.0),
+    ("k2_planet_hidden", True),
+])
+def test_a_class_faking_object_is_never_read_as_a_record(getter, want):
+    """The planet rows' readers (getters_rosters.cc) read an ObjectClass's
+    record through its C functions. An object that only CLAIMS the class
+    (a `__class__` that says Planet, no native object behind it) must not
+    reach those C reads (a record read from memory that is no record):
+    the real type decides, so it takes the non-object path and its own
+    methods answer."""
+    m = _faked_planet()
+    got = _h._test_getter_fast_path(m, getter)[0]
+    assert got == want
+    name = {"k2_planet_location": "GetWorldLocation",
+            "k2_planet_world_radius": "GetRadius",
+            "k2_planet_hidden": "IsHidden"}[getter]
+    assert getattr(m, name).call_count == 1
+

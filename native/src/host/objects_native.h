@@ -147,8 +147,12 @@ int guard_generic_write(dauntless::combat::Field f, const char* binding);
 
 // 1 when `o` is an ObjectClass (so its App methods are this family's C
 // functions, called directly by native readers: THE BLOCKER's planet rows,
-// getters_rosters.cc), 0 when not, -1 with an error. No override is looked
+// getters_rosters.cc), 0 when not (never an error). No override is looked
 // for (Ruling OVR-1 retired is_stock_method, the last reader that did).
+// The REAL type decides (a native object of ObjectClass or a subclass): an
+// object that only claims the class through `__class__` or
+// `__instancecheck__` (a Mock(spec=Planet)) has no record, so it is 0 and
+// its own methods answer (OVR-1 fix round 1 F3, Ruling OVR-16).
 int is_object_class(PyObject* o);
 
 // `o`'s containing set as GetContainingSet answers it, a NEW reference

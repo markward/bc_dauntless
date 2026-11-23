@@ -259,10 +259,20 @@ bool wrec(PyObject* self, Write* w, const char* what) {
     return w->r != nullptr;
 }
 
-// Is `o` an ObjectClass? 1, 0, -1.
+// Is `o` an ObjectClass? 1, 0 (never an error). Its REAL type decides --
+// a native object whose type is ObjectClass or a subclass -- never
+// PyObject_IsInstance, which honours a `__class__` that claims the class
+// or a metaclass `__instancecheck__`: such an object (a Mock(spec=Planet))
+// has no record, and every caller reads one through rec() (a
+// reinterpret_cast of its memory). OVR-1 fix round 1 F3 (Ruling OVR-16,
+// memory safety). A real object whose `__class__` is reassigned to
+// another ObjectClass (reclassify) changes Py_TYPE, so it stays one.
 int is_object(PyObject* o) {
-    if (g_object_cls == nullptr) return 0;
-    return PyObject_IsInstance(o, g_object_cls);
+    if (g_object_cls == nullptr || !PyType_Check(g_object_cls)) return 0;
+    return native_base::check(o) &&
+                   PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(g_object_cls))
+               ? 1
+               : 0;
 }
 
 // The family's fields a kernel reads (the row's) and the members, copied.
