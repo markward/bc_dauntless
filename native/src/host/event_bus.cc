@@ -2533,7 +2533,58 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event) {
     Py_RETURN_NONE;
 }
 
+namespace {
+
+// The TEST-ONLY post observer (Ruling OVR-5, OVR-1 slice 2b; the
+// ai_set_fire_ai_done_observer shape), owned: set and cleared through
+// `event_set_post_observer`, never in production.
+PyObject* g_post_observer = nullptr;
+
+PyObject* add_event_body(PyObject* self, PyObject* event);
+
+// The body as the observer's third argument: body(manager, event).
+PyObject* py_add_event_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "AddEvent body(manager, event)");
+        return nullptr;
+    }
+    return add_event_body(args[0], args[1]);
+}
+
+PyMethodDef g_add_event_body_def = {
+    "add_event_body",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_add_event_body)),
+    METH_FASTCALL, "TGEventManager.AddEvent's C body (the post observer's third argument)."};
+
+}  // namespace
+
+// Every post, native or Python, in post order: with the TEST-ONLY observer
+// set it is called as observer(manager, event, body) before anything of the
+// post runs, and calls body(manager, event) itself (the point and order at
+// which an instance-patched AddEvent saw the post).
 PyObject* add_event(PyObject* self, PyObject* event) {
+    if (g_post_observer == nullptr) return add_event_body(self, event);
+    static PyObject* const body = PyCFunction_New(&g_add_event_body_def, nullptr);
+    if (body == nullptr) return nullptr;
+    PyObject* fn = Py_NewRef(g_post_observer);  // the call may clear the hook
+    PyObject* a[3] = {self, event, body};
+    PyObject* r = PyObject_Vectorcall(fn, a, 3, nullptr);
+    Py_DECREF(fn);
+    return r;
+}
+
+PyObject* set_post_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || (args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "event_set_post_observer(fn_or_None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_post_observer, args[0] == Py_None ? nullptr : Py_NewRef(args[0]));
+    Py_RETURN_NONE;
+}
+
+namespace {
+
+PyObject* add_event_body(PyObject* self, PyObject* event) {
     if (g_bus.globals == nullptr) {
         PyErr_SetString(PyExc_SystemError,
                         "TGEventManager.AddEvent: event_bus_register was never called "
@@ -2567,6 +2618,8 @@ PyObject* add_event(PyObject* self, PyObject* event) {
     restore_exception(exc);
     return nullptr;
 }
+
+}  // namespace
 
 PyObject* add_func_handler(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                            PyObject* kwnames) {

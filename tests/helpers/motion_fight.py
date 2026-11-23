@@ -32,6 +32,7 @@ each (the cast is in set order, which decides the kernel's segments):
 (golden_fight._pose_rows) then ``motion`` rows (``motion_rows``), then every
 AddEvent row (all but the queued kinds), as golden_fight's scenes do.
 """
+from tests.helpers import event_posts
 from tests.helpers import sub_members as _sm
 import math
 
@@ -373,7 +374,7 @@ def run(mp, env, ticks):
             events.append(row)
         return _orig(evt)
 
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(mp, add_event)
     _seed_every_rng(20261110)
     loop = game_loop.GameLoop(owns_boundary=False)
 

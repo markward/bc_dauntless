@@ -33,6 +33,7 @@ from __future__ import annotations
 import App
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import event_posts
 
 FACES = tuple(range(6))
 
@@ -531,7 +532,7 @@ class Events:
                 row.append(self.extra(evt))
             self.rows.append(row)
             return _orig(evt)
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def _lab(self, obj):
         """By label, else by SDK name (enc), never by type."""

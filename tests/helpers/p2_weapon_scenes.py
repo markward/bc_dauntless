@@ -67,6 +67,7 @@ import sys
 import App
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import event_posts
 from tests.helpers import p2_surface as ps
 from tests.helpers import state_probe
 from tests.helpers.p2_subsystem_scenes import Script, World
@@ -494,7 +495,7 @@ def _install_trace(mp, w, labels, module_names):
             _TRACE.append(["post", kind, _lab(labels, src),
                            _lab(labels, dst)])
         return _orig(evt)
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(mp, add_event)
     for name in module_names:
         mod = sys.modules.get(name) or __import__(name, fromlist=["x"])
         orig_create = mod.Create

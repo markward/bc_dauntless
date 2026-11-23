@@ -884,6 +884,10 @@ PyMethodDef kDefs[] = {
      "event_bus_register(events_globals, wrapper_cls): hold events' namespace "
      "and the wrapper's stock GetPyWrapper / _owner_gone for the C AddEvent "
      "(event_bus.h; c_getters.register_event_bus)."},
+    {"event_set_post_observer", fast<event_bus::set_post_observer>(), METH_FASTCALL,
+     "event_set_post_observer(fn_or_None): TEST-ONLY. With a callable, every "
+     "TGEventManager.AddEvent post (native or Python) calls fn(manager, event, "
+     "body) before it runs; fn calls body(manager, event) (event_bus.h)."},
     {"_test_getter_fast_path", fast<test_getter_fast_path>(), METH_FASTCALL,
      "_test_getter_fast_path(obj, getter_id, *args) -> (result, sites): TEST "
      "ONLY. Calls the fixed getter (or roster read) `getter_id` on `obj` and "

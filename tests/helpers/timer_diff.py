@@ -95,6 +95,7 @@ Never hand-edit them.
 from __future__ import annotations
 
 from tests.helpers import obj_ids  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 import contextlib
 import gc
 import gzip
@@ -934,6 +935,27 @@ def _handler_module():
             sys.modules[_HANDLER_MODULE] = old
 
 
+def _observers(w):
+    """Under ``real_bus``, each manager's instance ``AddEvent`` variant
+    (:meth:`World._patch`) as seen by the timer walk once it posts to a
+    real TGEventManager through the C AddEvent directly (Ruling OVR-1: an
+    instance patch is then not consulted). The TEST-ONLY post observer
+    (tests/helpers/event_posts.py, Ruling OVR-5) stands in: a post to a
+    manager whose variant is not ``"bus"`` is that variant's fire, not
+    delivered, as the instance patch made it (while the walk still posts by
+    attribute the patch fires first and the observer never sees it)."""
+    stack = contextlib.ExitStack()
+    if w.mode == "real_bus":
+        for key, em in w.ems.items():
+            def spy(ev, _orig, key=key, em=em):
+                variant = em.__dict__["variant"]
+                if variant == "bus":
+                    return _orig(ev)
+                return _W.fire(key, variant, ev)
+            stack.enter_context(event_posts.observing(spy, em))
+    return stack
+
+
 def run(seed, impl, n_ops=DEFAULT_OPS, reach=None, mode="plain"):
     """The trace of fuzz sequence `seed` under `impl` (``"live"``) in
     `mode` (:data:`MODES`). `reach`, a dict, accumulates
@@ -941,7 +963,7 @@ def run(seed, impl, n_ops=DEFAULT_OPS, reach=None, mode="plain"):
     global _W
     with _handler_module():
         w = World(seed, impl, mode)
-        with _installed(w.mgrs["G"], w.mgrs["R"], mode):
+        with _installed(w.mgrs["G"], w.mgrs["R"], mode), _observers(w):
             _W = w
             try:
                 w.fuzz(n_ops)

@@ -57,6 +57,7 @@ from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
+from tests.helpers import event_posts
 from tests.helpers import bc_assets, effect_split, headless_mission
 from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
@@ -267,7 +268,7 @@ class _Scene:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
         # The presentation (round trips Task 5): every hit as its
         # HIT_PRESENT is delivered (k3_fight.spy_hits: a spy on

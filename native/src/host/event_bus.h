@@ -127,7 +127,16 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event);
 // events.py, holds them; our design). Globals
 // (_freed_types, _SWEEP_SMALL, _release_id ...) are read from events'
 // namespace at each use (spec R5).
+// With the TEST-ONLY post observer set (`event_set_post_observer`, Ruling OVR-5),
+// every post, native or Python, is handed to observer(manager, event, body)
+// before anything above runs, and the observer calls body(manager, event);
+// unset, one null check.
 PyObject* add_event(PyObject* self, PyObject* event);
+
+// event_set_post_observer(fn_or_None), METH_FASTCALL: TEST-ONLY (Ruling
+// OVR-5; tests/helpers/event_posts.py). The conftest per-test reset clears
+// it.
+PyObject* set_post_observer(PyObject* module, PyObject* const* args, Py_ssize_t nargs);
 
 // Registration (Task 4), each METH_FASTCALL | METH_KEYWORDS with the
 // Python signature, statement for statement the bodies they replaced:

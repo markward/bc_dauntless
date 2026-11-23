@@ -26,6 +26,7 @@ from engine.appc.subsystems import ShipSubsystem, iter_subsystems
 from engine.core import loop as game_loop
 from engine.core.ids import TGObject
 from engine.core.loop import TICK_DELTA
+from tests.helpers import event_posts
 from tests.helpers import golden_rows, headless_mission, state_probe
 
 SHIPS = "16"
@@ -181,7 +182,7 @@ class _World:
                                 self.label(evt.GetDestination()), payload))
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def _install_handler(self):
         self.et = App.Game_GetNextEventType()

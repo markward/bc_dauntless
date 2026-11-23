@@ -41,6 +41,7 @@ posed counters.
 A differential arm's audio and crew throttles are isolated by
 tests/helpers/fight_audio.isolate_fight_audio.
 """
+from tests.helpers import event_posts
 from tests.helpers import sub_members as _sm
 import math
 import random
@@ -774,7 +775,7 @@ class Recorder:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     # ── Record ───────────────────────────────────────────────────────────────
 

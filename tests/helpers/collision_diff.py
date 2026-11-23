@@ -17,6 +17,7 @@ and the recorder (:func:`record`), and the damage observer
 """
 from __future__ import annotations
 from tests.helpers import sub_members as _sm
+from tests.helpers import event_posts
 
 import random
 
@@ -317,7 +318,7 @@ def record(mp, build, frames, dt=DT):
         label(o)
     for name in EMITS:
         spy(name)
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(mp, add_event)
     observe_damage(mp, calls, label)
     rows = []
     for f in range(frames):

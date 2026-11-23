@@ -1821,6 +1821,14 @@ def _reset_leakable_engine_globals_body():
         # recorder sets and clears it; never handed on.
         if hasattr(_h_phase, "ai_set_fire_ai_done_observer"):
             _h_phase.ai_set_fire_ai_done_observer(None)
+        # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
+        # tests/helpers/event_posts.py): its spies go with their
+        # MonkeyPatch; the hook is never handed on.
+        if hasattr(_h_phase, "event_set_post_observer"):
+            _h_phase.event_set_post_observer(None)
+        _posts = sys.modules.get("tests.helpers.event_posts")
+        if _posts is not None:
+            _posts._SPIES = ()
     except ImportError:
         pass
     # Pending timers on the game-time and wall-clock timer managers. A test that

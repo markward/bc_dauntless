@@ -87,6 +87,7 @@ import gc
 import hashlib
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import event_posts
 from tests.helpers import ai_fields
 
 FORMAT = 1
@@ -401,7 +402,7 @@ def install(w):
             in_end[0] -= 1
     mp.setattr(_hm, "warp_end_in_system_warp", end_w)
 
-    def add_event_w(evt):
+    def add_event_w(evt, _orig=add_event):
         t = evt.GetEventType()
         if (t == App.ET_IN_SYSTEM_WARP and not in_end[0]
                 and not evt.GetBool()):
@@ -412,8 +413,8 @@ def install(w):
         name = names.get(t, t)
         w.row("event", w.label(src), name, w.label(dst))
         w.fire("event:%s" % name, w.label(src))
-        return add_event(evt)
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event_w)
+        return _orig(evt)
+    event_posts.observe(mp, add_event_w)
 
     cv.install_p_log(mp, w.trace)
 

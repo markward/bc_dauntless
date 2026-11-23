@@ -31,6 +31,7 @@ from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc.math import TGMatrix3
 from engine.core import step_memo
+from tests.helpers import event_posts
 from tests.helpers.attr_view import AttrView
 from tests.helpers import game_clock
 
@@ -124,7 +125,7 @@ class World:
                 hook(evt)
             return result
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:

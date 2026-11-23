@@ -30,9 +30,12 @@ THE OPS (spec §4, 8d; review fixes I1, I2, M1, L3):
   ``("swap_sdk",)`` / ``("swap_mission",)``: the two mission-swap reset
   sites (the live side calls the real ``host_loop.reset_sdk_globals`` /
   ``reset_mission_state``), also from inside a handler mid-drain (I2);
-  ``("swap_add_event",)``: replace ``App.g_kEventManager.AddEvent`` (tag
-  A <-> B), also mid-drain, so a drain that caches the bound method shows
-  (L3).
+  ``("swap_add_event",)``: swap the post spy's tag (A <-> B), also
+  mid-drain. The spy is on the TEST-ONLY post observer
+  (tests/helpers/event_posts.py, Ruling OVR-5), which sees every post
+  whether a drain posts by attribute or through the C AddEvent directly
+  (Ruling OVR-1; then there is no bound method to cache, L3's concern); the
+  tag a row carries is the one current at its post.
 
 THE TRACE, plain values, objects by label (``S0`` ships, ``G0`` groups,
 ``C0`` creators, ``E0`` their events, ``F<n>.<kind>`` fresh objects), never
@@ -80,6 +83,8 @@ from __future__ import annotations
 import gc
 import random
 import weakref
+
+from tests.helpers import event_posts
 
 SHIPS = ("S0", "S1", "S2")
 GROUPS = ("G0", "G1", "G2")          # G2 is an ObjectGroupWithInfo
@@ -416,12 +421,15 @@ class LiveImpl:
                 cr.SetEvent(self.events["E" + c[1:]])
             self.creators[c] = cr
         self._cond = App.TGCondition()
-        self._mgr = mgr = App.g_kEventManager
-        self._real_add_event = mgr.AddEvent
-        self._dispatch = {tag: self._make_dispatch(tag) for tag in "AB"}
+        self._mgr = App.g_kEventManager
         self._tag = "A"
-        monkeypatch.setattr(mgr, "AddEvent", self._dispatch["A"])
-        monkeypatch.setattr(mgr, "_log_broadcast_failure",
+        # Every post to the manager, native or Python, before dispatch
+        # (Ruling OVR-5): a queued event is traced and NOT delivered, as the
+        # retired instance patch did; anything else goes on.
+        event_posts.observe(monkeypatch,
+                            lambda evt, _orig: self._add_event(
+                                evt, self._tag, _orig))
+        monkeypatch.setattr(self._mgr, "_log_broadcast_failure",
                             self._log_broadcast_failure)
         monkeypatch.setattr(_dev, "log_swallowed", self._log_swallowed)
 
@@ -462,22 +470,17 @@ class LiveImpl:
         self.world.trace.append(
             ("cond_fail", context, type(exc).__name__, str(exc)))
 
-    def _make_dispatch(self, tag):
-        def AddEvent(evt):
-            return self._add_event(evt, tag)
-        return AddEvent
-
-    def _add_event(self, evt, tag):
+    def _add_event(self, evt, tag, through):
         et = evt.GetEventType()
         if et == self._et_alert:
-            return self._real_add_event(evt)
+            return through(evt)
         label = getattr(evt, "_tq_label", None)
         kind = "cond"
         if label is None and et == self.et_group_changed:
             kind, label = "group", self._label(evt.GetDestination())
         if label is None:
             # Anything else (an engine-internal post) goes on untouched.
-            return self._real_add_event(evt)
+            return through(evt)
         self.world.delivered(
             (kind, label, et, self._label(evt.GetDestination()),
              self._label(evt.GetSource()), self._payload(evt), tag), label)
@@ -560,7 +563,6 @@ class LiveImpl:
 
     def swap_add_event(self):
         self._tag = "B" if self._tag == "A" else "A"
-        self._mgr.AddEvent = self._dispatch[self._tag]
 
     def snapshot(self):
         import _dauntless_host as _h
@@ -575,7 +577,6 @@ class LiveImpl:
         for kind in ("alerts", "groups", "conditions"):
             _h.tickq_clear(kind)
         self._tag = "A"
-        self._mgr.AddEvent = self._dispatch["A"]
 
 
 # -- recorded vectors (spec §4: oracle -> vectors; the oracle retired at 8.end) --
