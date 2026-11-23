@@ -78,18 +78,27 @@ def test_a_linked_placement_still_wins_in_a_tunnel_warp(drydock):
     assert _xyz(player.GetWorldLocation()) == (1.0, 1.0, 1.0)
 
 
-def test_a_dash_plans_to_the_point(drydock, monkeypatch):
-    # The dash is C (C runtime phase 2 Task 15): it asks the destination for
-    # the placement arrival_points chose, by the set's GetObject.
-    seen = []
+def test_a_dash_plans_to_the_point(drydock):
+    """Checkpoint A sweep (AUD-2): a Set Course dash into DryDock's default
+    placement is planned to the arrival point, not to "Player Start" one
+    unit from the Dry Dock: the dash's waypoint is the point and its planned
+    end is the point's system position."""
+    from engine.systems import frames
     point = drydock.GetObject(ap.NAME)
-    assert point is not None
-
-    def get_object(name):
-        seen.append(name)
-        return None                  # stop before planning: no dash starts
-
-    monkeypatch.setattr(drydock, "GetObject", get_object)
+    start = drydock.GetObject("Player Start")
     player = App.ShipClass_Create()
-    assert dash.start_set_course(player, drydock, "Player Start", {}) is False
-    assert seen[0] == ap.NAME
+    player.SetName("player")
+    drydock.AddObjectToSet(player, "player")
+    player.SetTranslateXYZ(400.0, -300.0, 50.0)
+    try:
+        assert dash.start_set_course(player, drydock, "Player Start", {}) is True
+        st = dash._state(player)
+        assert st.placement == ap.NAME
+        assert st.waypoint is point
+        want = frames.system_position(point)[1:]
+        assert st.end == pytest.approx(want, abs=1e-9)
+        assert st.path.end == pytest.approx(want, abs=1e-9)
+        assert st.end != pytest.approx(frames.system_position(start)[1:],
+                                       abs=1.0)
+    finally:
+        dash.abandon(player)
