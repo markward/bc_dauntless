@@ -1546,6 +1546,13 @@ double align_duration(py::handle ship, py::handle heading);  // below (the warp 
 bool dash_start_set_course(py::handle player, py::handle dest_set, py::object placement_name,
                            py::handle queues, py::handle button, py::handle course) {
     if (dest_set.is_none()) return false;
+    // The destination is read through SetClass's own lookup
+    // (set_iteration::get_object): a destination that is no SetClass is
+    // refused as SetClass.GetObject refuses one, TypeError, before anything
+    // is read (checkpoint A sweep M4, ruling CPA-1).
+    if (!py::isinstance(dest_set, py::module_::import("engine.appc.sets").attr("SetClass")))
+        throw py::type_error("dash.start_set_course: dest_set must be a SetClass, not " +
+                             std::string(Py_TYPE(dest_set.ptr())->tp_name));
     py::object placement = py::module_::import("engine.systems.arrival_points")
                                .attr("placement_in")(dest_set,
                                                      py::bool_(placement_name)

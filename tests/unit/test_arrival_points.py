@@ -102,3 +102,29 @@ def test_a_dash_plans_to_the_point(drydock):
                                        abs=1.0)
     finally:
         dash.abandon(player)
+
+
+class _NotASet:
+    """Answers GetObject as a set would, but is no SetClass."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def GetObject(self, name):
+        return self._inner.GetObject(name)
+
+
+@pytest.mark.parametrize("make", [lambda s: object(), _NotASet],
+                         ids=["plain", "duck"])
+def test_a_dash_to_a_non_set_is_a_type_error(drydock, make):
+    """Checkpoint A sweep (M4, ruling CPA-1): the C dash reads the
+    destination through SetClass's own lookup, so a destination that is no
+    SetClass is refused as SetClass.GetObject refuses one, TypeError, before
+    anything is read or stored."""
+    player = App.ShipClass_Create()
+    player.SetName("player")
+    drydock.AddObjectToSet(player, "player")
+    with pytest.raises(TypeError):
+        dash.start_set_course(player, make(drydock), "Player Start", {})
+    assert dash._state(player) is None
+    assert not dash.is_dashing(player)
