@@ -18,9 +18,9 @@ runtime-phase2-native-objects.md). Five fixtures, recorded by
 * ``p2_hull_breakup_vectors.json.gz`` (G, :data:`BREAKUP_CASES`):
   ``hull_breakup.after_wear`` / ``drain`` on a stock Galaxy, with the
   native side faked at ``host_io`` (``hull_split_parts``,
-  ``structure_part_at``, ``breach_burst``), ``renderer.destroy_instance``
-  and ``particles.active`` (controllers emitting from a subsystem and from
-  the ship): per step its return (chunks by label with their App answers),
+  ``structure_part_at``, ``breach_burst``) and ``renderer.destroy_instance``,
+  with scripted controllers (emitting from a subsystem and from the ship)
+  registered in the C particle registry: per step its return (chunks by label with their App answers),
   the fake calls in order, the subsystems it destroyed, the emitters it
   stopped, the events posted. Steps: a worker-queued check (None) polled
   by ``drain``, a piece with an instance (chunk) and one without (burst),
@@ -70,9 +70,10 @@ be replayed and moves:
 
 * hull_breakup: ``engine.host_io.hull_split_parts``,
   ``engine.host_io.structure_part_at``, ``engine.host_io.breach_burst``
-  (faked), ``engine.renderer.destroy_instance`` (faked),
-  ``engine.appc.particles.active()`` (faked: a list of controllers) and
-  each controller's ``stop_emitting()``, with the controller's
+  (faked), ``engine.renderer.destroy_instance`` (faked), the C particle
+  registry (the scene's controllers registered in it, each holding a real
+  ParticleRecord; the silencer reads the registry directly, OVR-1 fix
+  round 2 F4e) and each controller's ``stop_emitting()``, with the controller's
   ``_emit_from`` / ``_emit_pos`` read as attributes; ``debris_chunk.live()``
   lists the spawned chunks.
 * splash, rocks, chunk impact: ``App.g_kEventManager.AddEvent`` (looked up
@@ -235,7 +236,6 @@ class _Fakes:
 
     def __init__(self, mp, labels):
         from engine import host_io, renderer
-        from engine.appc import particles
         self.log = []
         self.replies = []
         self.labels = labels
@@ -244,7 +244,6 @@ class _Fakes:
         mp.setattr(host_io, "structure_part_at", self._part_at)
         mp.setattr(host_io, "breach_burst", self._burst)
         mp.setattr(renderer, "destroy_instance", self._destroy)
-        mp.setattr(particles, "active", lambda: list(self.controllers))
 
     def _split(self, iid):
         reply = self.replies.pop(0) if self.replies else []
@@ -274,9 +273,14 @@ class _Fakes:
 
 class _Controller:
     """A particle controller as hull_breakup reads one: what it emits from
-    (a subsystem or the ship, with a body point in model units)."""
+    (a subsystem or the ship, with a body point in model units). It holds
+    a real ParticleRecord (``_prec``), so it registers in the C particle
+    registry, which the native silencer walks (OVR-1 fix round 2 F4e: no
+    ``particles.active`` lookup to fake)."""
 
     def __init__(self, fakes, name, emit_from, emit_pos):
+        import _dauntless_host as _h
+        self._prec = _h.particle_record()
         self._emit_from = emit_from
         self._emit_pos = emit_pos
         self.name = name
@@ -335,6 +339,11 @@ def _breakup(mp, _arg):
         _Controller(fakes, "ship_port_point", ship, (-150.0, 0.0, 0.0)),
         _Controller(fakes, "ship_centre_point", ship, (0.0, 0.0, 0.0)),
         _Controller(fakes, "from_starboard_sub", starboard[0], None)]
+    # Registered in the C registry the silencer walks; deregistered at the
+    # end (the scene's footprint only).
+    from engine.appc import particles
+    for c in fakes.controllers:
+        particles.register(c)
     IID = 101
     before = _conditions([ship], labels)
     steps = []
@@ -384,6 +393,8 @@ def _breakup(mp, _arg):
     step("after_wear no iid", lambda: hull_breakup.after_wear(
         ship, None, now=40.0))
     step("severed_mask", lambda: hull_breakup.severed_mask(None))
+    for c in fakes.controllers:
+        particles.deregister(c)
     return steps
 
 

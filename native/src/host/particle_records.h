@@ -71,6 +71,12 @@ namespace dauntless::host::particles {
 // (pybind) on failure.
 void install(pybind11::module_& m);
 
+// particles.active() for a C caller (OVR-1 fix round 2 F4e: the breakup
+// silencer calls it directly, so a patch of particles.active is seen by
+// Python callers only): the registered controllers in order, a NEW list,
+// or nullptr with an error. No C++ exception.
+PyObject* active_list();
+
 // ── The C method descriptors (methods/particle.def) ────────────────────────
 // Each reads `self._prec` (TypeError: not a ParticleRecord). The numbers
 // take float() (int() for the counts), at the call: our design, the copy at

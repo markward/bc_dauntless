@@ -1287,4 +1287,16 @@ void install(py::module_& m) {
           "False for the unattached sentinel).");
 }
 
+// particles.active()'s list for a C caller (OVR-1 fix round 2 F4e: the
+// breakup silencer): the registered controllers in order, a NEW list. Raw
+// CPython, no C++ (a raw C caller); nullptr with MemoryError.
+PyObject* active_list() {
+    const std::vector<Entry>& live = reg().live;
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(live.size()));
+    if (out == nullptr) return nullptr;
+    for (std::size_t i = 0; i < live.size(); ++i)
+        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(i), Py_NewRef(live[i].controller));
+    return out;
+}
+
 }  // namespace dauntless::host::particles

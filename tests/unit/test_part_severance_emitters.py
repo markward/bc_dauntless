@@ -288,3 +288,22 @@ def test_an_emitter_on_a_DEFLECTED_wingtip_stops_when_that_wing_is_severed():
     assert not c.is_emitting(), (
         "a plume on the outer half of a deflected wing must be silenced "
         "when that wing detaches")
+
+
+def test_the_silencer_walks_the_c_registry_not_the_module_patch(monkeypatch):
+    """Option A (Ruling OVR-1; fix round 2 F4e): the native silencer reads
+    the C particle registry directly, so a patch of ``particles.active`` is
+    not what it walks; a Python caller of ``particles.active`` reaches the
+    patch."""
+    particles.reset()
+    star = _Sub("Star Cannon", STAR_CANNON)
+    ship = _Ship([star])
+    c = particles.AnimTSParticleController_Create()
+    c.SetEmitFromObject(star)
+    particles.register(c)
+    monkeypatch.setattr(particles, "active", lambda: [])
+
+    ps.sever(ship, None, "left wing01")
+
+    assert not c.is_emitting()
+    assert particles.active() == []

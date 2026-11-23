@@ -12,6 +12,7 @@
 #include "death_native.h"
 #include "dev_log.h"
 #include "method_table.h"
+#include "particle_records.h"
 #include "subsystems_native.h"
 
 #include <cstring>
@@ -342,12 +343,15 @@ int in_ids(PyObject* obj, PyObject* subs) {
     return 0;
 }
 
-// One silencer's walk over particles.active(): `on(controller, emit_from)`
+// One silencer's walk over the C particle registry (particles.active()'s
+// list): `on(controller, emit_from)`
 // answers whether a ship-attached controller's emit point is on the lost
 // piece (1 / 0 / -1). `what` names the swallows.
 template <class On>
 int silence(PyObject* ship, PyObject* dead, const char* what, On on) {
-    Ref live(call_mod("engine.appc.particles", "active", {}));
+    // The C registry, read directly (Ruling OVR-1 option A; fix round 2
+    // F4e): a patch of particles.active is seen by Python callers only.
+    Ref live(particles::active_list());
     if (!live) return swallow(what);
     const int any = PyObject_IsTrue(live.get());
     if (any <= 0) return any;

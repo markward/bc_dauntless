@@ -46,12 +46,14 @@
 // damage_geometry.breakables_allowed_for (the rock flag is rocks_native.h's),
 // damage_decals.current_game_time, host_io.hull_split_parts /
 // structure_part_at / instance_severed_parts / breach_burst (the renderer
-// facade), renderer.destroy_instance, particles.active, debris_chunk.spawn,
+// facade), renderer.destroy_instance, debris_chunk.spawn,
 // physical_parents.property_of, native_combat.push_posed_parts /
 // push_art_detached and hull_bounds.push_native_pieces (the bridge's glue,
 // Task 20), part_detach_render.detach, engine.core.ids.implements, print.
 // The swallow log and the --developer flag are C (dev_log.h log_swallowed /
-// developer_mode; Ruling OVR-1 slice 4f: no lookup).
+// developer_mode; Ruling OVR-1 slice 4f: no lookup); so is the particle
+// registry the silencers walk (particle_records.h active_list; fix round 2
+// F4e).
 //
 // The state (the window, the pending and awaiting ships, the per-ship
 // guard, the labels, the announced quarters) is C-held; `breakup_state()`
