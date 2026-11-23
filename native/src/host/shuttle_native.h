@@ -5,8 +5,9 @@
 // four slices; its module docstring stays the authority (home-stations.md).
 // S7a: the record, the module state, the private RNG stream, the
 // constants and the geometry / bay-point helpers. S7b: the Starbase 12
-// half (THE LEGS below). The Python Dry Docks legs, the dispatch and the
-// frame (S7c-S7d) call the bindings below by their old module names.
+// half (THE LEGS below). S7c: the Dry Docks half, the phase dispatch and
+// THE STEP OBSERVER. The Python frame (S7d) calls the bindings below by
+// their old module names.
 //
 // THE RECORD (D7-1): `_dauntless_host.ShuttleRecord`, bound as
 // shuttle_service.Shuttle: the deleted dataclass's fields, in its order and
@@ -32,9 +33,11 @@
 // stream. shuttle_set_rng(r) COPIES r.getstate() into it (Stream::
 // set_getstate; `r` is never drawn from or kept); unset, it is seeded from
 // entropy on first use, as the deleted module-level random.Random() was.
-// shuttle_rng_choice_index(n) is the index random.Random.choice draws for a
-// length-n list (_randbelow(n): n = 1 still draws). reset() never touches
-// it (the p2 recorder and a mission change rely on that).
+// _start_to_dock draws random.Random.choice's index for a length-n list
+// (_randbelow(n): n = 1 still draws) in C; shuttle_rng_choice_index(n) is
+// that draw as a TEST-ONLY binding (test_shuttle_rng.py) since S7c.
+// reset() never touches the stream (the p2 recorder and a mission change
+// rely on that).
 //
 // THE CONSTANTS (D7-3): kConstants in shuttle_native.cc is their one
 // source, each documented there; shuttle_constants() returns them as a
@@ -42,29 +45,49 @@
 // _EXCLUDED_MISSIONS are C-owned objects (the same object every call).
 //
 // THE HELPERS (bindings keep the Python names): _lane_name, _approach_name,
-// _lane_axis, _add_lane, _both_regions, _home_station, _hardpoint_world,
-// _bay_pose, _placement, _entry_points, _exit_point, _dry_dock, _bands,
-// _distance, _radial, _turned; C-internal only (no Python caller left,
-// Ruling T19b-3 D7-13): _ring, _put_waypoint, _anchor_pose,
-// _place_from_hardpoint, _approach_clear_gu, _standing_stations,
-// _hull_radius. A helper calling another calls its C body: a patch of the
-// Python name is not consulted (the Python callers still call the module
-// name, so a test's patch of e.g. `_bay_pose` reaches _launch).
+// _add_lane, _both_regions, _home_station, _hardpoint_world, _entry_points,
+// _exit_point, _bands, _distance, _radial, _turned; C-internal only (no
+// Python caller left, Ruling T19b-3 D7-13): _ring, _put_waypoint,
+// _anchor_pose, _place_from_hardpoint, _approach_clear_gu,
+// _standing_stations, _hull_radius, and since S7c _dry_dock. A helper
+// calling another calls its C body: a patch of the Python name is not
+// consulted (the Python callers still call the module name, so a test's
+// patch of e.g. `_launch` reaches the Python _step).
 //
-// THE LEGS (S7b; bindings keep the Python names): _stop_warp, _remove_from_sets,
-// _dock, _launch, _hold_bay, _release_bay, _mask_dock, _release_dock,
-// _avoiding, _give_ai, _leg_done, _plain, _intercept (distance defaults
-// to _POINT_GU), the starts _start_undocking / _departing / _warping_out /
-// _warping_back / _approaching / _entering / _waiting, the checks
-// _check_undocking / _departing / _warping_out / _warping_back /
-// _approaching / _entering / _waiting, and the bay queue's _bay_free(s) and
-// _arrival_held(); C-internal only: _follow, _round_point, _warp_to,
-// _check_warp, _pushed_from_bay, _hold, _next_arrival, and since S7b
-// _bay_pose, _placement, _lane_axis. Each AI node is built statement for
-// statement in the deleted Python's order (the object-id counter is part of
-// the p2_small_systems:shuttles vector). A leg that enters a phase calls
-// engine.systems.shuttle_service._enter BY NAME at each call (D7-5,
-// temporary until S7c ports the dispatch; a test's patch stays live).
+// THE LEGS (S7b, S7c; bindings keep the Python names, only those Python
+// code or a test still calls, D7-13): _stop_warp, _remove_from_sets, _dock,
+// _launch, _hold_bay, _release_bay, _release_dock, _plain,
+// _start_departing, and the bay queue's _bay_free(s) and _arrival_held();
+// C-internal only: _mask_dock, _avoiding, _give_ai, _leg_done, _intercept,
+// _follow, _round_point, _warp_to, _check_warp, _pushed_from_bay, _hold,
+// _next_arrival, every other start and every check, and since S7b
+// _bay_pose, _placement, _lane_axis. S7c, the Dry Docks half: _bound_for,
+// _leaving_near, _done_circling, _free_orbit (`1 + max(slots, default=-1)`),
+// _may_leave, _start_to_dock (the dock choice: `free` / `count` ordered as
+// the deleted dicts, from `standing` in _DRY_DOCKS order; the fewest bound,
+// then one draw from the private stream), _orbit_gone, _start_circling,
+// _start_leaving_docks, _check_to_dock, _full_circle_speed
+// (`getattr(script, "SetCircleSpeed", None)`: only AttributeError reads as
+// none), _check_circling, _check_leaving_docks. Each AI node is built
+// statement for statement in the deleted Python's order (the object-id
+// counter is part of the p2_small_systems:shuttles vector).
+//
+// THE DISPATCH (S7c; the deleted _enter, _STARTS, _CHECKS): _enter(s,
+// phase) sets the phase and runs its start (DOCKED and LOST have none);
+// _has_check(phase) / _check(s) are the deleted `_CHECKS.get(s.phase)` and
+// its call, for the Python _step (until S7d). A leg entering a phase calls
+// the C enter directly: no Python name is consulted (option A; D7-5's
+// by-name callout is gone).
+//
+// THE STEP OBSERVER (TEST-ONLY; D7-7, Ruling OVR-6's shape):
+// shuttle_set_step_observer(fn_or_None=None): with a callable, every call
+// of a NAMED step, C's and the binding's alike, is fn(step, args, body) in
+// place of its body, `args` the tuple the body takes; body(*args) runs it
+// (never observed), so fn may observe, alter or suppress. Steps: "enter"
+// (args (shuttle, phase)). shuttle_step_observer() reads it. Unset, one
+// null check. tests/helpers/shuttle_steps.py holds the spies; the conftest
+// per-test reset and tests/helpers/in_flight.py IN_FLIGHT_RESETS clear it.
+//
 // _launch reads _st.battle.start.setdefault and calls
 // shuttle_service._conditions by name (Python until S7d), owners.tag,
 // loadspacehelper.CreateShip (its `_dauntless_home_station_orig` if set),
@@ -88,10 +111,14 @@
 // GetObjID, InsertAfterObj; S7b: GetWarpEngineSubsystem, GetWarpSequence,
 // IsPlaying, Abort, ClearAI, SetAI, GetAI, EnableCollisionsWith,
 // AddPythonFuncHandlerForInstance, the AI nodes' Set* / AddAI /
-// GetScriptInstance and their script instances' Set*. SetClass /
+// GetScriptInstance and their script instances' Set* (S7c: CircleObject's
+// SetFollowObjectName, SetNearFacingVector, SetRoughDistances,
+// SetCircleSpeed; _full_circle_speed reads SetCircleSpeed by attribute, as
+// getattr). SetClass /
 // SetManager methods are Python (sets.py): GetObject, AddObjectToSet,
 // RemoveObjectFromSet, GetName (a set's), GetSet, GetAllSets by attribute. Called BY NAME at each call (Python, no C body):
 // App.g_kSetManager, App.Waypoint_Create, App.Waypoint_Cast,
+// App.TGPoint3_GetModelLeft (S7c),
 // App.PlacementObject_GetObject, MissionLib.
 // GetPositionOrientationFromProperty (the SDK),
 // engine.systems.home_stations.stations_for_set / read_point / is_standing,
@@ -110,7 +137,8 @@
 // tests/unit/test_shuttle_geometry.py (the deleted Python as the oracle)
 // and the p2_small_systems:shuttles vector.
 //
-// THREADS: set_rng and the choice index check the main thread FIRST
+// THREADS: set_rng and the choice index (the binding's and the dock
+// choice's) check the main thread FIRST
 // (D7-4; RuntimeError, nothing drawn). Everything with the GIL held.
 #pragma once
 

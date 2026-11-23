@@ -99,15 +99,15 @@ deleted outright docks only the shuttles that were in it.
 The record, the module state, the service's own random stream, the
 constants and the geometry / bay-point helpers are C (C runtime phase 2 T19b
 S7a: native/src/host/shuttle_native.{h,cc}, whose header states the rules),
-and so is the Starbase 12 half: launch, dock, the bay legs, the AI builders
-and the bay queue (S7b); the names below bind them. A C helper calling
-another calls its C body; a C leg entering a phase calls `_enter` by name.
+and so are the Starbase 12 half: launch, dock, the bay legs, the AI
+builders and the bay queue (S7b), and the Dry Docks half with the phase
+dispatch, `_enter` and the checks (S7c); the names below bind them. A C
+helper calling another calls its C body.
 """
 from __future__ import annotations
 
 import enum
 import logging
-import math
 from dataclasses import dataclass
 
 import _dauntless_host as _h
@@ -582,262 +582,36 @@ _exit_point = _h.shuttle_exit_point
 
 # ── Legs ─────────────────────────────────────────────────────────────────────
 
-# The legs are C (shuttle_native.h, S7b): the bay / dock collision masks,
-# the AI builders (_avoiding: R10, every open-space leg and hold avoids
-# obstacles; _plain, _intercept), _give_ai, _leg_done and the Starbase 12
-# legs' starts. A C leg entering a phase calls `_enter` below by name.
+# The legs are C (shuttle_native.h): the Starbase 12 half (S7b: the bay /
+# dock collision masks, the AI builders, the bay legs, the bay queue) and
+# the Dry Docks half (S7c: to a random dock with a free orbit, the circles,
+# out to the lane), with the phase dispatch: `_enter(s, phase)` moves to
+# `phase` and starts its leg, `_has_check(phase)` / `_check(s)` run the
+# phase's check. Every enter, C's and this binding's, is the step "enter"
+# of the TEST-ONLY step observer (tests/helpers/shuttle_steps.py). The
+# bindings below are those Python code or a test still calls; the dock
+# choice draws from the service's own stream (set_rng).
 _hold_bay = _h.shuttle_hold_bay
 _release_bay = _h.shuttle_release_bay
-_mask_dock = _h.shuttle_mask_dock
 _release_dock = _h.shuttle_release_dock
-_avoiding = _h.shuttle_avoiding
-_give_ai = _h.shuttle_give_ai
-_leg_done = _h.shuttle_leg_done
 _plain = _h.shuttle_plain
-_intercept = _h.shuttle_intercept
-_start_undocking = _h.shuttle_start_undocking
 _start_departing = _h.shuttle_start_departing
-_start_warping_out = _h.shuttle_start_warping_out
-
-
-# C (shuttle_native.h): _dry_dock(name) -> the named dry dock if it is a
-# standing home station, in DryDock and alive, else None; _bands(dock_name)
-# -> the dock's orbit bands, (near, far) innermost first (see
-# _ORBIT_FLOOR_GU): disjoint, and none reaching half way to another
-# standing station. Empty for a dock that is not standing.
-_dry_dock = _h.shuttle_dry_dock
-_bands = _h.shuttle_bands
-
-
-def _bound_for(name, s: Shuttle) -> list:
-    """The other shuttles flying to or circling dock `name`."""
-    return [o for o in _roster if o is not s and o.dock_name == name
-            and o.phase in (Phase.TO_DOCK, Phase.CIRCLING)]
-
-
-def _leaving_near(name, s: Shuttle) -> bool:
-    """Another shuttle that left dock `name` is still near it, on its way
-    out along the corridor towards the lane."""
-    dock = _dry_dock(name)
-    return dock is not None and any(
-        o is not s and o.phase is Phase.LEAVING_DOCKS and o.dock_name == name
-        and o.ship is not None and _distance(o.ship, dock) < _DOCK_CLEAR_GU
-        for o in _roster)
-
-
-def _done_circling(o: Shuttle) -> bool:
-    return o.phase is Phase.CIRCLING and \
-        o.bearing_accum >= CIRCLES * 2.0 * math.pi
-
-
-def _free_orbit(name, s: Shuttle):
-    """The orbit `s` may take at dock `name`, or None. Orbits fill outwards
-    and empty inwards, so no shuttle ever crosses another's orbit: a newcomer
-    takes the orbit outside every occupied one, if the dock has it, and only
-    while nobody is flying in to or out from that dock (they share the
-    corridor towards the lane) or waiting there to leave."""
-    others = _bound_for(name, s)
-    if (any(o.phase is Phase.TO_DOCK or _done_circling(o) for o in others)
-            or _leaving_near(name, s)):
-        return None
-    k = 1 + max((o.orbit_slot for o in others), default=-1)
-    return k if k < len(_bands(name)) else None
-
-
-def _may_leave(s: Shuttle) -> bool:
-    """Only the outermost shuttle at a dock leaves, and only while nobody is
-    flying in to or out from it."""
-    return (all(o.phase is Phase.CIRCLING and o.orbit_slot < s.orbit_slot
-                for o in _bound_for(s.dock_name, s))
-            and not _leaving_near(s.dock_name, s))
-
-
-def _start_to_dock(s: Shuttle) -> None:
-    """Fly to a random standing dry dock with a free orbit, one of those the
-    fewest other shuttles are bound for; the intercept stops at the orbit's
-    outer edge. None standing: leave. None with a free orbit: hold at the
-    shuttle's own lane point until one frees."""
-    s.dock_name = None
-    _release_dock(s)
-    standing = [n for n in _DRY_DOCKS if _dry_dock(n) is not None]
-    if not standing:
-        _enter(s, Phase.LEAVING_DOCKS)
-        return
-    free = {}
-    for n in standing:
-        k = _free_orbit(n, s)
-        if k is not None:
-            free[n] = k
-    if not free:
-        _give_ai(s, _avoiding(s.ship, _intercept(s.ship, _lane_name(s))))
-        s.held = True
-        return
-    count = {n: len(_bound_for(n, s)) for n in free}
-    fewest = min(count.values())
-    fewest_free = [n for n in free if count[n] == fewest]
-    # random.Random.choice on the service's own stream (Ruling T19b-1).
-    s.dock_name = fewest_free[_h.shuttle_rng_choice_index(len(fewest_free))]
-    s.orbit_slot = free[s.dock_name]
-    far = _bands(s.dock_name)[s.orbit_slot][1]
-    _mask_dock(s, _dry_dock(s.dock_name))
-    _give_ai(s, _avoiding(s.ship, _intercept(s.ship, s.dock_name, far)))
-
-
-def _orbit_gone(s: Shuttle) -> bool:
-    """The shuttle's orbit no longer exists: the dock's bands shrank (a
-    neighbouring station came back to standing)."""
-    return s.orbit_slot >= len(_bands(s.dock_name))
-
-
-def _start_circling(s: Shuttle) -> None:
-    import App
-    if _orbit_gone(s):
-        _enter(s, Phase.TO_DOCK)            # choose again
-        return
-    near, far = _bands(s.dock_name)[s.orbit_slot]
-    ai = _plain(s.ship, "SB12ShuttleCircle", "CircleObject")
-    script = ai.GetScriptInstance()
-    script.SetFollowObjectName(s.dock_name)
-    # E1M1's shuttles circle with their left side to the station.
-    script.SetNearFacingVector(App.TGPoint3_GetModelLeft())
-    script.SetRoughDistances(near, far)
-    if s.bearing_accum < _SETTLE_RAD:
-        script.SetCircleSpeed(_SETTLE_CIRCLE_SPEED)
-    _give_ai(s, ai)
-
-
-def _start_leaving_docks(s: Shuttle) -> None:
-    _release_dock(s)
-    _give_ai(s, _avoiding(s.ship, _intercept(s.ship, _lane_name(s))))
-
-
-_start_warping_back = _h.shuttle_start_warping_back
-_start_approaching = _h.shuttle_start_approaching
-_start_entering = _h.shuttle_start_entering
-_start_waiting = _h.shuttle_start_waiting
-
-
-_STARTS = {
-    Phase.UNDOCKING: _start_undocking,
-    Phase.DEPARTING: _start_departing,
-    Phase.WARPING_OUT: _start_warping_out,
-    Phase.TO_DOCK: _start_to_dock,
-    Phase.CIRCLING: _start_circling,
-    Phase.LEAVING_DOCKS: _start_leaving_docks,
-    Phase.WARPING_BACK: _start_warping_back,
-    Phase.APPROACHING: _start_approaching,
-    Phase.ENTERING: _start_entering,
-    Phase.WAITING: _start_waiting,
-}
-
-
-def _enter(shuttle: Shuttle, phase: Phase) -> None:
-    """Move to `phase` and start its leg."""
-    shuttle.phase = phase
-    start = _STARTS.get(phase)
-    if start is not None:
-        start(shuttle)
-
-
-# C (shuttle_native.h): the world distance between two objects.
-_distance = _h.shuttle_distance
-
-
-# C (S7b): the Starbase 12 checks.
-_check_undocking = _h.shuttle_check_undocking
-_check_departing = _h.shuttle_check_departing
-_check_warping_out = _h.shuttle_check_warping_out
-_check_warping_back = _h.shuttle_check_warping_back
-
-
-def _check_to_dock(s: Shuttle) -> None:
-    if s.dock_name is None:
-        # Holding at its lane point for a free orbit.
-        standing = [n for n in _DRY_DOCKS if _dry_dock(n) is not None]
-        if not standing or any(_free_orbit(n, s) is not None
-                               for n in standing):
-            _enter(s, Phase.TO_DOCK)        # choose (or leave: none standing)
-        elif _leg_done(s):
-            _give_ai(s, _avoiding(s.ship,
-                                  _plain(s.ship, "SB12ShuttleHold", "Stay")))
-            s.held = True
-    elif _dry_dock(s.dock_name) is None:
-        _enter(s, Phase.TO_DOCK)            # destroyed or gone: choose again
-    elif _leg_done(s):
-        s.bearing_accum = 0.0
-        s.bearing_prev = None
-        s.leave_at = CIRCLES * 2.0 * math.pi
-        _enter(s, Phase.CIRCLING)
-
-
-# C (shuttle_native.h): _radial(ship, dock) -> dock -> ship in the dock's
-# frame; _turned(a, b) -> the angle between directions a and b, 0..pi.
-_radial = _h.shuttle_radial
-_turned = _h.shuttle_turned
-
-
-def _full_circle_speed(s: Shuttle) -> None:
-    """Side-on after _SETTLE_RAD: CircleObject's default speed. Nothing if
-    the leg's AI is not (or no longer) a CircleObject."""
-    script = None if s.ai is None else s.ai.GetScriptInstance()
-    set_speed = getattr(script, "SetCircleSpeed", None)
-    if set_speed is not None:
-        set_speed()
-
-
-def _check_circling(s: Shuttle) -> None:
-    dock = _dry_dock(s.dock_name)
-    if dock is None or _orbit_gone(s):
-        _enter(s, Phase.TO_DOCK)            # destroyed, gone or no orbit
-        return
-    # The bearing change is the angle the dock -> shuttle direction turned
-    # this tick, not a planar atan2: CircleObject's orbit plane follows the
-    # shuttle's approach and can stand nearly on edge to the dock's XY plane
-    # (measured round Dry Dock2), where a planar bearing degenerates.
-    radial = _radial(s.ship, dock)
-    if s.bearing_prev is not None:
-        settling = s.bearing_accum < _SETTLE_RAD
-        s.bearing_accum += _turned(s.bearing_prev, radial)
-        if settling and s.bearing_accum >= _SETTLE_RAD:
-            _full_circle_speed(s)
-    s.bearing_prev = radial
-    if s.bearing_accum >= s.leave_at:
-        # Back where it started circling (on the lane side) after whole
-        # turns. Not the outermost, or the corridor is in use: one more turn.
-        if _may_leave(s):
-            _enter(s, Phase.LEAVING_DOCKS)
-        else:
-            s.leave_at += 2.0 * math.pi
-    elif _leg_done(s):
-        _enter(s, Phase.CIRCLING)           # AI dropped: circle on, count kept
-
-
-def _check_leaving_docks(s: Shuttle) -> None:
-    if _leg_done(s):
-        _enter(s, Phase.WARPING_BACK)
-
-
-# C (S7b): the bay queue (_bay_free(s), _arrival_held(); _hold and
-# _next_arrival are C-internal) and the bay checks.
 _bay_free = _h.shuttle_bay_free
 _arrival_held = _h.shuttle_arrival_held
-_check_approaching = _h.shuttle_check_approaching
-_check_entering = _h.shuttle_check_entering
-_check_waiting = _h.shuttle_check_waiting
+_enter = _h.shuttle_enter
+_has_check = _h.shuttle_has_check
+_check = _h.shuttle_check
 
-
-_CHECKS = {
-    Phase.UNDOCKING: _check_undocking,
-    Phase.DEPARTING: _check_departing,
-    Phase.WARPING_OUT: _check_warping_out,
-    Phase.TO_DOCK: _check_to_dock,
-    Phase.CIRCLING: _check_circling,
-    Phase.LEAVING_DOCKS: _check_leaving_docks,
-    Phase.WARPING_BACK: _check_warping_back,
-    Phase.APPROACHING: _check_approaching,
-    Phase.ENTERING: _check_entering,
-    Phase.WAITING: _check_waiting,
-}
+# C (shuttle_native.h): _bands(dock_name) -> the dock's orbit bands, (near,
+# far) innermost first (see _ORBIT_FLOOR_GU): disjoint, and none reaching
+# half way to another standing station. Empty for a dock that is not
+# standing. _distance(a, b) the world distance between two objects;
+# _radial(ship, dock) dock -> ship in the dock's frame; _turned(a, b) the
+# angle between directions a and b, 0..pi.
+_bands = _h.shuttle_bands
+_distance = _h.shuttle_distance
+_radial = _h.shuttle_radial
+_turned = _h.shuttle_turned
 
 
 # ── The tick ─────────────────────────────────────────────────────────────────
@@ -955,8 +729,7 @@ def _step(s: Shuttle, dt: float) -> None:
             # frees, before the arrival checked earlier in the tick sees it).
             _launch(s)
         return
-    check = _CHECKS.get(s.phase)
-    if check is None:
+    if not _has_check(s.phase):
         return
     from engine.appc import ship_death
     if ship_death._out_of_action(s.ship):
@@ -972,7 +745,7 @@ def _step(s: Shuttle, dt: float) -> None:
         # Put into this phase from outside (a hand-over): start its leg.
         _enter(s, s.phase)
     else:
-        check(s)
+        _check(s)
 
 
 def _park(s: Shuttle, exc) -> None:

@@ -1879,6 +1879,14 @@ def _reset_leakable_engine_globals_body():
         _posts = sys.modules.get("tests.helpers.event_posts")
         if _posts is not None:
             _posts._SPIES = ()
+        # The shuttle service's TEST-ONLY step observer (T19b S7c,
+        # shuttle_native.h; tests/helpers/shuttle_steps.py): its spies go
+        # with their MonkeyPatch; the hook is never handed on.
+        if hasattr(_h_phase, "shuttle_set_step_observer"):
+            _h_phase.shuttle_set_step_observer(None)
+        _steps = sys.modules.get("tests.helpers.shuttle_steps")
+        if _steps is not None:
+            _steps._SPIES = ()
     except ImportError:
         pass
     # Pending timers on the game-time and wall-clock timer managers. A test that

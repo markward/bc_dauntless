@@ -120,6 +120,24 @@ def test_h2_the_damage_queue_observer_did_not_leak():
     assert _h.dq_observer() is None
 
 
+def test_g9_a_shuttle_step_observer_and_spy_are_left_set():
+    """T19b S7c: the shuttle service's TEST-ONLY step observer and the
+    helper's spies are process state; left set, a finished test's spy would
+    stand in for every later shuttle's phase change."""
+    import _dauntless_host as _h
+    from tests.helpers import shuttle_steps
+    _h.shuttle_set_step_observer(lambda step, args, body: body(*args))
+    shuttle_steps._SPIES = (("enter", lambda args, _orig: None),)
+    assert _h.shuttle_step_observer() is not None
+
+
+def test_h9_the_shuttle_step_observer_and_spy_did_not_leak():
+    import _dauntless_host as _h
+    from tests.helpers import shuttle_steps
+    assert _h.shuttle_step_observer() is None
+    assert shuttle_steps._SPIES == ()
+
+
 def test_g4_a_presentation_observer_is_left_set():
     """Stage 9+10 Task E1: the TEST-ONLY presentation observer is process
     state too; left set, it would call a dead test's callback on every

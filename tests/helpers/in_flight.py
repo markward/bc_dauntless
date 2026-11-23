@@ -121,4 +121,9 @@ IN_FLIGHT_RESETS = (
     # reset_mission_state: the table survives a mission swap, as the
     # Python dict did.)
     ("_dauntless_host", "audio_attach_clear"),
+    # The shuttle service's TEST-ONLY step observer (C runtime phase 2
+    # T19b S7c, shuttle_native.h; `shuttle_set_step_observer()`, no
+    # argument: off; Ruling CPA-3 D4): left set, a finished test's spy would
+    # stand in for every later shuttle's phase change.
+    ("_dauntless_host", "shuttle_set_step_observer"),
 )

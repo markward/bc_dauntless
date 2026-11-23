@@ -81,7 +81,7 @@ Legend: **PRES** = no effect on game state. **GAME** = affects damage, AI choice
 | X6 | SDK `DynamicMusic.py:163` music pick (driven by SDK events, `engine/appc/music_manager.py`) | S1 | PRES |
 | X7 | NanoFX compat `engine/compat/fx_api/NanoFX_Lib.py:45,57`, `NanoFX_ScriptActions.py:51,83` | S1 | PRES (mods only) |
 | X8 | `objects.RandomOrientation` `objects.py:427` (mission setup, Multi*) | S1 | GAME (setup, not per tick) |
-| X9 | `late_arrivals.py:33,124,262`; the shuttle service's dock pick: a private C `rng::Stream` in `native/src/host/shuttle_native.cc` (was `shuttle_service.py` `_rng` `:284`, drawn `:1216`), the `choice` index from `_h.shuttle_rng_choice_index` (T19b S7a) | private, unseeded (shuttles: seeded by copying `set_rng(r)`'s `r.getstate()`) | GAME |
+| X9 | `late_arrivals.py:33,124,262`; the shuttle service's dock pick: a private C `rng::Stream` in `native/src/host/shuttle_native.cc` (was `shuttle_service.py` `_rng` `:284`, drawn `:1216`), the `choice` index drawn in C by `_start_to_dock` (`choice_index`; T19b S7c), `_h.shuttle_rng_choice_index` its TEST-ONLY binding | private, unseeded (shuttles: seeded by copying `set_rng(r)`'s `r.getstate()`) | GAME |
 | X10 | `native_combat._self_check` `native_combat.py:380` | private, fixed | test harness only |
 
 **Counts (call sites on the shared streams in or near a combat tick):**
@@ -144,7 +144,7 @@ Not reached by the engine: `Effects.ObjectExploding/CreateObjectExplosion/Torped
 - **Tests pinning exact sequences:**
   - `tests/unit/test_ai_driver.py:308-322` (`random.choice` on S2: breaks if A1 moves off S2).
   - `test_system_wrapper.py:26-28`, `test_random_orientation.py:21-37` (S1 reproducibility, unaffected).
-  - `test_shuttle_service.py:58,1771`, `test_ai_intercept_smoke.py:44`, `test_dormant_priority_child_recovers.py:58` (S1-seeded AI scenes; may shift if presentation draws are removed from their path, **inferred**).
+  - `test_shuttle_service.py:58,2025`, `test_ai_intercept_smoke.py:44`, `test_dormant_priority_child_recovers.py:58` (S1-seeded AI scenes; may shift if presentation draws are removed from their path, **inferred**).
   - `test_death_cascade.py` injects `rand=` (`:102-103, 257`), so it is unaffected unless the signatures change.
   - `test_damage_preview_impulse_steps.py:82,121` (fake wrapper).
 - **Differentials:** each compares a native arm with a Python arm on the same seed. **There are no stored golden traces** (find over `tests/` for json/txt/pkl differential files returned nothing). The "re-record" in the roadmap amounts to:

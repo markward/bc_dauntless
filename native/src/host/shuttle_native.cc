@@ -1255,8 +1255,8 @@ int turned(PyObject* a, PyObject* b, double* out) {
 // bay queue; the deleted Python, statement for statement) ────────────────
 
 constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
-              kLeavingDocks = 7, kApproaching = 9, kEntering = 10,
-              kWaiting = 11;
+              kCircling = 6, kLeavingDocks = 7, kWarpingBack = 8, kApproaching = 9,
+              kEntering = 10, kWaiting = 11;
 
 // Interned names and strings the legs use (shuttle_native.h, S7b).
 struct LegNames {
@@ -1291,11 +1291,24 @@ void put(PyObject*& slot, PyObject* v) {
 // The record's field, NEW.
 PyObject* got(PyObject* slot) { return Py_NewRef(slot != nullptr ? slot : Py_None); }
 
-// shuttle_service._enter(shuttle, phase), BY NAME at each call (D7-5: one
-// slice only, until S7c ports the dispatch; a test's patch of `_enter`
-// stays live). 0, or -1.
+// THE STEP OBSERVER (TEST-ONLY; D7-7, Ruling OVR-6's shape;
+// shuttle_native.h): while set, each named step is fn(step, args, body) in
+// place of its body, `args` the tuple the body gets; body(*args) runs it.
+PyObject* g_step_observer = nullptr;
+PyObject* g_step_enter = nullptr;   // "enter"
+PyObject* g_enter_body = nullptr;   // the enter body as a callable (install)
+
+int enter_raw(PyObject* shp, int phase);
+
+// _enter(shuttle, phase): every enter, C's and the binding's, comes here
+// (`phase` a code, 1..12). 0, or -1.
 int enter(PyObject* shp, int phase) {
-    Ref r(sh::call_mod("engine.systems.shuttle_service", "_enter", {shp, g_phase[phase]}));
+    if (g_step_observer == nullptr) return enter_raw(shp, phase);
+    Ref fn(Py_NewRef(g_step_observer));   // the call may clear the hook
+    Ref args(PyTuple_Pack(2, shp, g_phase[phase]));
+    if (!args) return -1;
+    PyObject* const a[3] = {g_step_enter, args.get(), g_enter_body};
+    Ref r(PyObject_Vectorcall(fn.get(), a, 3, nullptr));
     return r ? 0 : -1;
 }
 
@@ -1979,6 +1992,405 @@ int launch(PyObject* shp) {
     return enter(shp, kUndocking);
 }
 
+// ── S7c: the Dry Docks half and the phase dispatch (the deleted Python,
+// statement for statement) ───────────────────────────────────────────────
+
+// Interned names and objects the Dry Docks legs use (shuttle_native.h, S7c).
+struct DockNames {
+    PyObject *SetFollowObjectName, *SetNearFacingVector, *SetRoughDistances, *SetCircleSpeed;
+    PyObject *ai_circle, *mod_circle;
+    PyObject* f_settle_speed;   // _SETTLE_CIRCLE_SPEED
+} D{};
+
+constexpr Py_ssize_t kDryDocks = 3;   // len(_DRY_DOCKS)
+
+bool is_none(PyObject* slot) { return slot == nullptr || slot == Py_None; }
+
+// `CIRCLES * 2.0 * math.pi`, left to right.
+double full_turns() { return static_cast<double>(kCircles) * 2.0 * kPi; }
+
+// random.Random.choice's index for a length-n list from the service's own
+// stream (_randbelow(n): n = 1 still draws), the main thread first (D7-4):
+// 0 with *out, or -1.
+int choice_index(Py_ssize_t len, Py_ssize_t* out) {
+    if (main_thread("shuttle_rng_choice_index") < 0) return -1;
+    if (len <= 0) {
+        PyErr_SetString(PyExc_IndexError, "Cannot choose from an empty sequence");
+        return -1;
+    }
+    *out = static_cast<Py_ssize_t>(stream().randbelow(static_cast<std::uint64_t>(len)));
+    return 0;
+}
+
+// `len(_bands(name))`: 0 with *out, or -1.
+int band_count(PyObject* name, Py_ssize_t* out) {
+    Ref b(bands(name));
+    if (!b) return -1;
+    *out = PyList_GET_SIZE(b.get());
+    return 0;
+}
+
+// `_bands(s.dock_name)[s.orbit_slot]`: NEW, or nullptr (Python's indexing:
+// a negative slot counts from the end, one past it is IndexError).
+PyObject* own_band(PyObject* shp) {
+    Ref name(got(rec(shp)->dock_name));
+    Ref b(bands(name.get()));
+    if (!b) return nullptr;
+    Ref slot(PyLong_FromLongLong(rec(shp)->orbit_slot));
+    if (!slot) return nullptr;
+    return PyObject_GetItem(b.get(), slot.get());
+}
+
+// The standing dry docks' names, in _DRY_DOCKS order (borrowed from the
+// tuple): `[n for n in _DRY_DOCKS if _dry_dock(n) is not None]`. The
+// count, or -1.
+Py_ssize_t standing_docks(PyObject* out[kDryDocks]) {
+    Py_ssize_t count = 0;
+    for (Py_ssize_t i = 0; i < kDryDocks; ++i) {
+        PyObject* name = PyTuple_GET_ITEM(g_dry_docks, i);
+        Ref dock(dry_dock(name));
+        if (!dock) return -1;
+        if (dock.get() != Py_None) out[count++] = name;
+    }
+    return count;
+}
+
+// _bound_for(name, s): NEW list, the other shuttles flying to or circling
+// dock `name`.
+PyObject* bound_for(PyObject* name, PyObject* shp) {
+    Ref out(PyList_New(0));
+    if (!out) return nullptr;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        PyObject* o = roster_at(i);
+        if (o == nullptr) return nullptr;
+        if (o == shp) continue;
+        Ref keep(Py_NewRef(o));
+        Ref dock_name(got(rec(o)->dock_name));
+        const int same = compare_true(dock_name.get(), name, Py_EQ);
+        if (same < 0) return nullptr;
+        if (!same) continue;
+        const int ph = rec(o)->phase;
+        if ((ph == kToDock || ph == kCircling) && PyList_Append(out.get(), o) < 0) return nullptr;
+    }
+    return out.release();
+}
+
+// _leaving_near(name, s): 1, 0, or -1.
+int leaving_near(PyObject* name, PyObject* shp) {
+    Ref dock(dry_dock(name));
+    if (!dock) return -1;
+    if (dock.get() == Py_None) return 0;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        PyObject* o = roster_at(i);
+        if (o == nullptr) return -1;
+        if (o == shp || rec(o)->phase != kLeavingDocks) continue;
+        Ref keep(Py_NewRef(o));
+        Ref dock_name(got(rec(o)->dock_name));
+        const int same = compare_true(dock_name.get(), name, Py_EQ);
+        if (same < 0) return -1;
+        if (!same || is_none(rec(o)->ship)) continue;
+        Ref ship(got(rec(o)->ship));
+        double d;
+        if (distance(ship.get(), dock.get(), &d) < 0) return -1;
+        if (d < kDockClearGu) return 1;
+    }
+    return 0;
+}
+
+// _done_circling(o).
+bool done_circling(PyObject* o) {
+    return rec(o)->phase == kCircling && rec(o)->bearing_accum >= full_turns();
+}
+
+// _free_orbit(name, s): 1 with *out (the orbit), 0 (None), or -1.
+int free_orbit(PyObject* name, PyObject* shp, long long* out) {
+    Ref others(bound_for(name, shp));
+    if (!others) return -1;
+    const Py_ssize_t n_others = PyList_GET_SIZE(others.get());
+    for (Py_ssize_t i = 0; i < n_others; ++i) {
+        PyObject* o = PyList_GET_ITEM(others.get(), i);
+        if (rec(o)->phase == kToDock || done_circling(o)) return 0;
+    }
+    const int near = leaving_near(name, shp);
+    if (near < 0) return -1;
+    if (near) return 0;
+    long long top = -1;   // max(..., default=-1)
+    for (Py_ssize_t i = 0; i < n_others; ++i) {
+        const long long slot = rec(PyList_GET_ITEM(others.get(), i))->orbit_slot;
+        if (i == 0 || slot > top) top = slot;
+    }
+    Py_ssize_t count;
+    if (band_count(name, &count) < 0) return -1;
+    // `k = 1 + top; k < len(bands)`, without overflowing at the top.
+    if (top >= static_cast<long long>(count) - 1) return 0;
+    *out = top + 1;
+    return 1;
+}
+
+// _may_leave(s): 1, 0, or -1.
+int may_leave(PyObject* shp) {
+    Ref name(got(rec(shp)->dock_name));
+    Ref others(bound_for(name.get(), shp));
+    if (!others) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(others.get()); ++i) {
+        PyObject* o = PyList_GET_ITEM(others.get(), i);
+        if (!(rec(o)->phase == kCircling && rec(o)->orbit_slot < rec(shp)->orbit_slot)) return 0;
+    }
+    name.reset(got(rec(shp)->dock_name));
+    const int near = leaving_near(name.get(), shp);
+    if (near < 0) return -1;
+    return near ? 0 : 1;
+}
+
+// _start_to_dock(s): 0, or -1.
+int start_to_dock(PyObject* shp) {
+    put(rec(shp)->dock_name, Py_None);
+    if (release_dock(shp) < 0) return -1;
+    PyObject* standing[kDryDocks];
+    const Py_ssize_t n_standing = standing_docks(standing);
+    if (n_standing < 0) return -1;
+    if (n_standing == 0) return enter(shp, kLeavingDocks);
+    // `free` / `count`: ordered as the dict, from `standing`.
+    PyObject* free_name[kDryDocks];
+    long long free_slot[kDryDocks];
+    Py_ssize_t n_free = 0;
+    for (Py_ssize_t i = 0; i < n_standing; ++i) {
+        long long k;
+        const int t = free_orbit(standing[i], shp, &k);
+        if (t < 0) return -1;
+        if (t) {
+            free_name[n_free] = standing[i];
+            free_slot[n_free] = k;
+            ++n_free;
+        }
+    }
+    if (n_free == 0) {
+        if (give_avoiding_intercept(shp, kLaneName) < 0) return -1;
+        rec(shp)->held = true;
+        return 0;
+    }
+    Py_ssize_t count[kDryDocks];
+    for (Py_ssize_t i = 0; i < n_free; ++i) {
+        Ref others(bound_for(free_name[i], shp));
+        if (!others) return -1;
+        count[i] = PyList_GET_SIZE(others.get());
+    }
+    Py_ssize_t fewest = count[0];   // min(count.values())
+    for (Py_ssize_t i = 1; i < n_free; ++i)
+        if (count[i] < fewest) fewest = count[i];
+    PyObject* pick_name[kDryDocks];
+    long long pick_slot[kDryDocks];
+    Py_ssize_t n_pick = 0;
+    for (Py_ssize_t i = 0; i < n_free; ++i) {
+        if (count[i] != fewest) continue;
+        pick_name[n_pick] = free_name[i];
+        pick_slot[n_pick] = free_slot[i];
+        ++n_pick;
+    }
+    // random.Random.choice on the service's own stream (Ruling T19b-1).
+    Py_ssize_t idx;
+    if (choice_index(n_pick, &idx) < 0) return -1;
+    Record* r = rec(shp);
+    put(r->dock_name, pick_name[idx]);
+    r->orbit_slot = pick_slot[idx];
+    Ref band(own_band(shp));
+    if (!band) return -1;
+    Ref far(PyObject_GetItem(band.get(), g_one));
+    if (!far) return -1;
+    Ref name(got(r->dock_name));
+    Ref dock(dry_dock(name.get()));
+    if (!dock || mask_dock(shp, dock.get()) < 0) return -1;
+    Ref ship(got(r->ship));
+    name.reset(got(r->dock_name));
+    return give_avoiding(shp, intercept(ship.get(), name.get(), far.get()));
+}
+
+// _orbit_gone(s): 1, 0, or -1.
+int orbit_gone(PyObject* shp) {
+    Ref name(got(rec(shp)->dock_name));
+    Py_ssize_t count;
+    if (band_count(name.get(), &count) < 0) return -1;
+    return rec(shp)->orbit_slot >= static_cast<long long>(count) ? 1 : 0;
+}
+
+// _start_circling(s): 0, or -1.
+int start_circling(PyObject* shp) {
+    Ref app(PyImport_ImportModule("App"));
+    if (!app) return -1;
+    const int gone = orbit_gone(shp);
+    if (gone < 0) return -1;
+    if (gone) return enter(shp, kToDock);   // choose again
+    Ref band(own_band(shp));
+    if (!band) return -1;
+    PyObject* nf[2];
+    if (unpack(band.get(), 2, nf) < 0) return -1;
+    Ref near(nf[0]), far(nf[1]);
+    Ref ship(got(rec(shp)->ship));
+    Ref ai(plain(ship.get(), D.ai_circle, D.mod_circle));
+    if (!ai) return -1;
+    Ref script(call(ai.get(), L.GetScriptInstance));
+    if (!script) return -1;
+    Ref name(got(rec(shp)->dock_name));
+    if (call_void(script.get(), D.SetFollowObjectName, {name.get()}) < 0) return -1;
+    // E1M1's shuttles circle with their left side to the station.
+    Ref left(call_app("TGPoint3_GetModelLeft", {}));
+    if (!left || call_void(script.get(), D.SetNearFacingVector, {left.get()}) < 0) return -1;
+    if (call_void(script.get(), D.SetRoughDistances, {near.get(), far.get()}) < 0) return -1;
+    if (rec(shp)->bearing_accum < kSettleRad &&
+        call_void(script.get(), D.SetCircleSpeed, {D.f_settle_speed}) < 0)
+        return -1;
+    return give_ai(shp, ai.get());
+}
+
+// _start_leaving_docks(s): 0, or -1.
+int start_leaving_docks(PyObject* shp) {
+    if (release_dock(shp) < 0) return -1;
+    return give_avoiding_intercept(shp, kLaneName);
+}
+
+// _check_to_dock(s): 0, or -1.
+int check_to_dock(PyObject* shp) {
+    if (is_none(rec(shp)->dock_name)) {
+        // Holding at its lane point for a free orbit.
+        PyObject* standing[kDryDocks];
+        const Py_ssize_t n_standing = standing_docks(standing);
+        if (n_standing < 0) return -1;
+        bool choose = n_standing == 0;
+        for (Py_ssize_t i = 0; !choose && i < n_standing; ++i) {
+            long long k;
+            const int t = free_orbit(standing[i], shp, &k);
+            if (t < 0) return -1;
+            choose = t == 1;
+        }
+        if (choose) return enter(shp, kToDock);   // choose (or leave: none standing)
+        const int done = leg_done(shp);
+        if (done <= 0) return done;
+        Ref ship(got(rec(shp)->ship));
+        if (give_avoiding(shp, plain(ship.get(), L.ai_hold, L.mod_stay)) < 0) return -1;
+        rec(shp)->held = true;
+        return 0;
+    }
+    Ref name(got(rec(shp)->dock_name));
+    Ref dock(dry_dock(name.get()));
+    if (!dock) return -1;
+    if (dock.get() == Py_None) return enter(shp, kToDock);   // destroyed or gone: choose again
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    Record* r = rec(shp);
+    r->bearing_accum = 0.0;
+    put(r->bearing_prev, Py_None);
+    r->leave_at = full_turns();
+    return enter(shp, kCircling);
+}
+
+// _full_circle_speed(s): side-on after _SETTLE_RAD, CircleObject's default
+// speed; nothing if the leg's AI is not (or no longer) a CircleObject.
+// `getattr(script, "SetCircleSpeed", None)`: only AttributeError means
+// "none". 0, or -1.
+int full_circle_speed(PyObject* shp) {
+    Ref ai(got(rec(shp)->ai));
+    Ref script(ai.get() == Py_None ? Py_NewRef(Py_None) : call(ai.get(), L.GetScriptInstance));
+    if (!script) return -1;
+    Ref set_speed(PyObject_GetAttr(script.get(), D.SetCircleSpeed));
+    if (!set_speed) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    if (set_speed.get() == Py_None) return 0;
+    Ref done(PyObject_CallNoArgs(set_speed.get()));
+    return done ? 0 : -1;
+}
+
+// _check_circling(s): 0, or -1.
+int check_circling(PyObject* shp) {
+    Ref name(got(rec(shp)->dock_name));
+    Ref dock(dry_dock(name.get()));
+    if (!dock) return -1;
+    int to_dock = dock.get() == Py_None;
+    if (!to_dock) {
+        to_dock = orbit_gone(shp);
+        if (to_dock < 0) return -1;
+    }
+    if (to_dock) return enter(shp, kToDock);   // destroyed, gone or no orbit
+    // The bearing change is the angle the dock -> shuttle direction turned
+    // this tick, not a planar atan2 (the module docstring; Dry Dock2).
+    Ref ship(got(rec(shp)->ship));
+    Ref here(radial(ship.get(), dock.get()));
+    if (!here) return -1;
+    Record* r = rec(shp);
+    if (!is_none(r->bearing_prev)) {
+        const bool settling = r->bearing_accum < kSettleRad;
+        const double before = r->bearing_accum;
+        Ref prev(got(r->bearing_prev));
+        double t;
+        if (turned(prev.get(), here.get(), &t) < 0) return -1;
+        r->bearing_accum = before + t;
+        if (settling && r->bearing_accum >= kSettleRad && full_circle_speed(shp) < 0) return -1;
+    }
+    put(r->bearing_prev, here.get());
+    if (r->bearing_accum >= r->leave_at) {
+        // Back where it started circling (on the lane side) after whole
+        // turns. Not the outermost, or the corridor is in use: one more turn.
+        const int leave = may_leave(shp);
+        if (leave < 0) return -1;
+        if (leave) return enter(shp, kLeavingDocks);
+        r->leave_at = r->leave_at + 2.0 * kPi;
+        return 0;
+    }
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    return enter(shp, kCircling);   // AI dropped: circle on, count kept
+}
+
+// _check_leaving_docks(s): 0, or -1.
+int check_leaving_docks(PyObject* shp) {
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    return enter(shp, kWarpingBack);
+}
+
+// THE DISPATCH (the deleted _enter, _STARTS, _CHECKS).
+
+// _enter's body: `shuttle.phase = phase`, then its start, if it has one.
+// 0, or -1.
+int enter_raw(PyObject* shp, int phase) {
+    rec(shp)->phase = phase;
+    switch (phase) {
+        case kUndocking: return start_undocking(shp);
+        case kDeparting: return start_departing(shp);
+        case kWarpingOut: return start_warping_out(shp);
+        case kToDock: return start_to_dock(shp);
+        case kCircling: return start_circling(shp);
+        case kLeavingDocks: return start_leaving_docks(shp);
+        case kWarpingBack: return start_warping_back(shp);
+        case kApproaching: return start_approaching(shp);
+        case kEntering: return start_entering(shp);
+        case kWaiting: return start_waiting(shp);
+        default: return 0;   // DOCKED, LOST: no leg
+    }
+}
+
+// `phase in _CHECKS` (a code).
+bool has_check(int phase) { return phase >= kUndocking && phase <= kWaiting; }
+
+// `_CHECKS[s.phase](s)`; nothing for a phase with no check. 0, or -1.
+int check(PyObject* shp) {
+    switch (rec(shp)->phase) {
+        case kUndocking: return check_undocking(shp);
+        case kDeparting: return check_departing(shp);
+        case kWarpingOut: return check_warping_out(shp);
+        case kToDock: return check_to_dock(shp);
+        case kCircling: return check_circling(shp);
+        case kLeavingDocks: return check_leaving_docks(shp);
+        case kWarpingBack: return check_warping_back(shp);
+        case kApproaching: return check_approaching(shp);
+        case kEntering: return check_entering(shp);
+        case kWaiting: return check_waiting(shp);
+        default: return 0;
+    }
+}
+
 // ── S7b bindings ─────────────────────────────────────────────────────────
 
 // A `fn(shuttle)` binding: the shuttle must be a record.
@@ -2013,37 +2425,16 @@ PyObject* py_hold_bay(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
-PyObject* py_mask_dock(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_mask_dock(shuttle, dock)", nargs, 2) < 0 || need_record(args[0]) < 0 ||
-        mask_dock(args[0], args[1]) < 0)
-        return nullptr;
-    Py_RETURN_NONE;
-}
-
-PyObject* py_avoiding(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_avoiding(ship, ai)", nargs, 2) < 0) return nullptr;
-    return avoiding(args[0], args[1]);
-}
-
-PyObject* py_give_ai(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_give_ai(shuttle, ai)", nargs, 2) < 0 || need_record(args[0]) < 0 ||
-        give_ai(args[0], args[1]) < 0)
-        return nullptr;
-    Py_RETURN_NONE;
-}
-
 PyObject* py_plain(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs_is("shuttle_plain(ship, name, module)", nargs, 3) < 0) return nullptr;
     return plain(args[0], args[1], args[2]);
 }
 
-PyObject* py_intercept(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2 && nargs != 3) {
-        PyErr_Format(PyExc_TypeError,
-                     "shuttle_intercept(ship, target, distance=_POINT_GU): %zd given", nargs);
-        return nullptr;
-    }
-    return intercept(args[0], args[1], nargs == 3 ? args[2] : L.f_point);
+// `phase in _CHECKS` for a phase (a non-member: False).
+PyObject* py_has_check(PyObject*, PyObject* phase) {
+    const int code = phase_code(phase);
+    if (code < 0) return nullptr;
+    return PyBool_FromLong(has_check(code) ? 1 : 0);
 }
 
 PyObject* py_arrival_held(PyObject*, PyObject*) {
@@ -2161,15 +2552,15 @@ PyObject* py_set_rng(PyObject*, PyObject* r) {
     Py_RETURN_NONE;
 }
 
+// TEST-ONLY since S7c (test_shuttle_rng.py: _start_to_dock draws through
+// choice_index in C).
 PyObject* py_choice_index(PyObject*, PyObject* n_obj) {
     if (main_thread("shuttle_rng_choice_index") < 0) return nullptr;
     const Py_ssize_t len = PyNumber_AsSsize_t(n_obj, PyExc_OverflowError);
     if (len == -1 && PyErr_Occurred()) return nullptr;
-    if (len <= 0) {
-        PyErr_SetString(PyExc_IndexError, "Cannot choose from an empty sequence");
-        return nullptr;
-    }
-    return PyLong_FromUnsignedLongLong(stream().randbelow(static_cast<std::uint64_t>(len)));
+    Py_ssize_t idx;
+    if (choice_index(len, &idx) < 0) return nullptr;
+    return PyLong_FromSsize_t(idx);
 }
 
 PyObject* py_lane_name(PyObject*, PyObject* sh_) { return point_name(kLaneName, sh_); }
@@ -2206,7 +2597,6 @@ PyObject* py_exit_point(PyObject*, PyObject* station) {
     Py_RETURN_NONE;
 }
 
-PyObject* py_dry_dock(PyObject*, PyObject* name) { return dry_dock(name); }
 PyObject* py_bands(PyObject*, PyObject* name) { return bands(name); }
 
 PyObject* py_distance(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -2255,6 +2645,63 @@ PyObject* guarded(PyObject* m, PyObject* const* args, Py_ssize_t nargs) noexcept
 using FastFn = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t);
 PyCFunction fast(FastFn f) { return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f)); }
 
+// ── THE STEP OBSERVER's bindings (TEST-ONLY) ─────────────────────────────
+
+// `(shuttle, phase)` as the enter step takes them: 0 with *code, or -1
+// (TypeError: not a record; a phase that is not a member, as the setter).
+int enter_args(const char* sig, PyObject* const* args, Py_ssize_t nargs, int* code) {
+    if (nargs_is(sig, nargs, 2) < 0 || need_record(args[0]) < 0) return -1;
+    *code = phase_code(args[1]);
+    if (*code < 0) return -1;
+    if (*code == 0) {
+        PyErr_Format(PyExc_TypeError, "a shuttle's phase is a Phase member, not %.200s",
+                     Py_TYPE(args[1])->tp_name);
+        return -1;
+    }
+    return 0;
+}
+
+// The enter step's body (the observer's third argument): body(shuttle,
+// phase), never observed.
+PyObject* py_enter(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    int code;
+    if (enter_args("shuttle_enter(shuttle, phase)", args, nargs, &code) < 0 ||
+        enter(args[0], code) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_enter_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    int code;
+    if (enter_args("enter body(shuttle, phase)", args, nargs, &code) < 0 ||
+        enter_raw(args[0], code) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef g_enter_body_def = {
+    "shuttle_enter_body", fast(&guarded<&py_enter_body>), METH_FASTCALL,
+    "The enter step's C body (the step observer's third argument): body(shuttle, phase)."};
+
+PyObject* py_set_step_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1) {
+        PyErr_SetString(PyExc_TypeError, "shuttle_set_step_observer(fn_or_None=None)");
+        return nullptr;
+    }
+    PyObject* fn = nargs == 1 ? args[0] : Py_None;
+    if (fn != Py_None && !PyCallable_Check(fn)) {
+        PyErr_Format(PyExc_TypeError, "shuttle_set_step_observer: %.200s is not callable",
+                     Py_TYPE(fn)->tp_name);
+        return nullptr;
+    }
+    Py_XSETREF(g_step_observer, fn == Py_None ? nullptr : Py_NewRef(fn));
+    Py_RETURN_NONE;
+}
+
+PyObject* py_step_observer(PyObject*, PyObject*) {
+    return Py_NewRef(g_step_observer != nullptr ? g_step_observer : Py_None);
+}
+
 PyMethodDef g_defs[] = {
     {"shuttle_install", fast(&guarded<&py_install>), METH_FASTCALL,
      "shuttle_install(Phase, Loss): cache the Phase members by value and Loss "
@@ -2288,8 +2735,6 @@ PyMethodDef g_defs[] = {
      "shuttle_entry_points(station): the bay entry waypoints and the approach ring."},
     {"shuttle_exit_point", &guarded<&py_exit_point>, METH_O,
      "shuttle_exit_point(station): the clearance point beyond 'Docking Exit End'."},
-    {"shuttle_dry_dock", &guarded<&py_dry_dock>, METH_O,
-     "shuttle_dry_dock(name): the named dry dock if standing and alive, else None."},
     {"shuttle_bands", &guarded<&py_bands>, METH_O,
      "shuttle_bands(dock_name): the dock's orbit bands, (near, far) innermost first."},
     {"shuttle_distance", fast(&guarded<&py_distance>), METH_FASTCALL,
@@ -2311,52 +2756,30 @@ PyMethodDef g_defs[] = {
      "shuttle_hold_bay(s, station): collisions with the station off (a bay leg)."},
     {"shuttle_release_bay", &guarded<&leg_entry<&release_bay>>, METH_O,
      "shuttle_release_bay(s): collisions with the bay leg's station back on."},
-    {"shuttle_mask_dock", fast(&guarded<&py_mask_dock>), METH_FASTCALL,
-     "shuttle_mask_dock(s, dock): collisions with the dry dock off."},
     {"shuttle_release_dock", &guarded<&leg_entry<&release_dock>>, METH_O,
      "shuttle_release_dock(s): collisions with the dry dock back on."},
-    {"shuttle_avoiding", fast(&guarded<&py_avoiding>), METH_FASTCALL,
-     "shuttle_avoiding(ship, ai): `ai` inside BC's AvoidObstacles preprocessor."},
-    {"shuttle_give_ai", fast(&guarded<&py_give_ai>), METH_FASTCALL,
-     "shuttle_give_ai(s, ai): the ship's AI (None: none) and the leg remembered."},
-    {"shuttle_leg_done", &guarded<&bool_entry<&leg_done>>, METH_O,
-     "shuttle_leg_done(s): the leg's AI finished (the ship no longer runs it)."},
     {"shuttle_plain", fast(&guarded<&py_plain>), METH_FASTCALL,
      "shuttle_plain(ship, name, module): an interruptable PlainAI."},
-    {"shuttle_intercept", fast(&guarded<&py_intercept>), METH_FASTCALL,
-     "shuttle_intercept(ship, target, distance=_POINT_GU): the Intercept PlainAI."},
-    {"shuttle_start_undocking", &guarded<&leg_entry<&start_undocking>>, METH_O,
-     "shuttle_start_undocking(s): the UNDOCKING leg."},
     {"shuttle_start_departing", &guarded<&leg_entry<&start_departing>>, METH_O,
      "shuttle_start_departing(s): the DEPARTING leg."},
-    {"shuttle_start_warping_out", &guarded<&leg_entry<&start_warping_out>>, METH_O,
-     "shuttle_start_warping_out(s): the WARPING_OUT leg."},
-    {"shuttle_start_warping_back", &guarded<&leg_entry<&start_warping_back>>, METH_O,
-     "shuttle_start_warping_back(s): the WARPING_BACK leg."},
-    {"shuttle_start_approaching", &guarded<&leg_entry<&start_approaching>>, METH_O,
-     "shuttle_start_approaching(s): the APPROACHING leg."},
-    {"shuttle_start_entering", &guarded<&leg_entry<&start_entering>>, METH_O,
-     "shuttle_start_entering(s): the ENTERING leg."},
-    {"shuttle_start_waiting", &guarded<&leg_entry<&start_waiting>>, METH_O,
-     "shuttle_start_waiting(s): the WAITING leg."},
-    {"shuttle_check_undocking", &guarded<&leg_entry<&check_undocking>>, METH_O,
-     "shuttle_check_undocking(s): the UNDOCKING check."},
-    {"shuttle_check_departing", &guarded<&leg_entry<&check_departing>>, METH_O,
-     "shuttle_check_departing(s): the DEPARTING check."},
-    {"shuttle_check_warping_out", &guarded<&leg_entry<&check_warping_out>>, METH_O,
-     "shuttle_check_warping_out(s): the WARPING_OUT check."},
-    {"shuttle_check_warping_back", &guarded<&leg_entry<&check_warping_back>>, METH_O,
-     "shuttle_check_warping_back(s): the WARPING_BACK check."},
-    {"shuttle_check_approaching", &guarded<&leg_entry<&check_approaching>>, METH_O,
-     "shuttle_check_approaching(s): the APPROACHING check (the bay queue)."},
-    {"shuttle_check_entering", &guarded<&leg_entry<&check_entering>>, METH_O,
-     "shuttle_check_entering(s): the ENTERING check."},
-    {"shuttle_check_waiting", &guarded<&leg_entry<&check_waiting>>, METH_O,
-     "shuttle_check_waiting(s): the WAITING check."},
     {"shuttle_bay_free", &guarded<&bool_entry<&bay_free>>, METH_O,
      "shuttle_bay_free(s): neither the player's nor another shuttle's bay."},
     {"shuttle_arrival_held", &guarded<&py_arrival_held>, METH_NOARGS,
      "shuttle_arrival_held(): a shuttle holds outside the bay, waiting to enter."},
+    // S7c: the dispatch.
+    {"shuttle_enter", fast(&guarded<&py_enter>), METH_FASTCALL,
+     "shuttle_enter(s, phase): move to `phase` and start its leg (the step \"enter\")."},
+    {"shuttle_has_check", &guarded<&py_has_check>, METH_O,
+     "shuttle_has_check(phase): the phase has a check (DOCKED and LOST have none)."},
+    {"shuttle_check", &guarded<&leg_entry<&check>>, METH_O,
+     "shuttle_check(s): the check of the shuttle's phase, if it has one."},
+    // S7c: the step observer (TEST-ONLY).
+    {"shuttle_set_step_observer", fast(&guarded<&py_set_step_observer>), METH_FASTCALL,
+     "shuttle_set_step_observer(fn_or_None=None): TEST-ONLY. With a callable, every named "
+     "step (C's and the binding's) calls fn(step, args, body) in place of its body; "
+     "body(*args) runs it (shuttle_native.h)."},
+    {"shuttle_step_observer", &guarded<&py_step_observer>, METH_NOARGS,
+     "shuttle_step_observer(): TEST-ONLY. The step observer, or None."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -2480,6 +2903,23 @@ int install(PyObject* module) {
     };
     for (const auto& e : leg_names)
         if ((*e.slot = str(e.text)) == nullptr) return -1;
+    const struct {
+        PyObject** slot;
+        const char* text;
+    } dock_names[] = {
+        {&D.SetFollowObjectName, "SetFollowObjectName"},
+        {&D.SetNearFacingVector, "SetNearFacingVector"},
+        {&D.SetRoughDistances, "SetRoughDistances"},
+        {&D.SetCircleSpeed, "SetCircleSpeed"},
+        {&D.ai_circle, "SB12ShuttleCircle"},
+        {&D.mod_circle, "CircleObject"},
+    };
+    for (const auto& e : dock_names)
+        if ((*e.slot = str(e.text)) == nullptr) return -1;
+    if ((D.f_settle_speed = PyFloat_FromDouble(kSettleCircleSpeed)) == nullptr) return -1;
+    if ((g_step_enter = str("enter")) == nullptr ||
+        (g_enter_body = PyCFunction_New(&g_enter_body_def, nullptr)) == nullptr)
+        return -1;
     if ((L.f_point = PyFloat_FromDouble(kPointGu)) == nullptr ||
         (L.f_in_system_warp = PyFloat_FromDouble(kInSystemWarpGu)) == nullptr)
         return -1;

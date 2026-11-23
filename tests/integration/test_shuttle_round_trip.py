@@ -19,6 +19,7 @@ import pytest
 pytest.importorskip("_dauntless_host")
 
 from tests.helpers import headless_mission as hm  # noqa: E402
+from tests.helpers import shuttle_steps  # noqa: E402
 from tests.integration.test_home_stations_free_roam import (  # noqa: E402
     _warp_to_starbase_12)
 from tests.integration.test_quickbattle_setup_e2e import world  # noqa: E402,F401
@@ -70,14 +71,16 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
     first = ss.roster()[0]
     assert first.name == "SB12 Shuttle 1"
     seen = [first.phase.name]   # phase changes, in order, as entered: a
-    enter = ss._enter           # headless warp can start and end in one tick
+    # headless warp can start and end in one tick. Every enter, the C legs'
+    # and the binding's, through the step observer (T19b S7c).
 
-    def _recording_enter(shuttle, phase):
+    def _recording_enter(args, _orig):
+        shuttle, phase = args
         if shuttle is first:
             seen.append(phase.name)
-        enter(shuttle, phase)
+        _orig(*args)
 
-    monkeypatch.setattr(ss, "_enter", _recording_enter)
+    shuttle_steps.observe(monkeypatch, "enter", _recording_enter)
     docks = set()
     leg_s = {}         # seconds flown in each phase (sampled each second)
     held_s = 0         # seconds held outside the bay (APPROACHING, held)

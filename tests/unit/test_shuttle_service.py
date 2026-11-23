@@ -1188,6 +1188,129 @@ def test_a_destroyed_dock_mid_circle(world, capsys):
     assert "[shuttles]" not in capsys.readouterr().out
 
 
+def test_a_circling_shuttle_whose_ai_dropped_circles_on_with_its_count(world):
+    """A CIRCLING shuttle whose leg AI dropped short of its leave_at starts
+    the circle again, its turn count and leave_at kept (T19b S7c pin)."""
+    s = _only_the_first()
+    _occupy(s, "Dry Dock", 0)
+    s.bearing_accum = 1.0
+    s.bearing_prev = ss._radial(s.ship, _far().GetObject("Dry Dock"))
+    old = s.ai
+    s.ship.ClearAI()
+    _sim(DT)
+    assert s.phase is ss.Phase.CIRCLING and s.leg is ss.Phase.CIRCLING
+    assert s.ai is not None and s.ai is not old
+    assert s.ship.GetAI() is s.ai
+    assert 1.0 <= s.bearing_accum < 1.1
+    assert s.leave_at == ss.CIRCLES * 2.0 * math.pi
+
+
+def test_the_settle_speed_ends_only_on_a_script_that_has_it(world, capsys):
+    """Crossing _SETTLE_RAD sets CircleObject's default speed through
+    getattr(script, "SetCircleSpeed", None): a script without it is left
+    alone; a lookup failing any other way raises, and the shuttle is
+    parked (T19b S7c pin)."""
+    s = _only_the_first()
+    _occupy(s, "Dry Dock", 0)
+    dock = _far().GetObject("Dry Dock")
+
+    class _Ai:
+        def __init__(self, script):
+            self.script = script
+
+        def GetScriptInstance(self):
+            return self.script
+
+    class _Bare:
+        pass
+
+    class _Counting:
+        def __init__(self):
+            self.calls = []
+
+        def SetCircleSpeed(self, *args):
+            self.calls.append(args)
+
+    class _Broken:
+        @property
+        def SetCircleSpeed(self):
+            raise LookupError("no speed")
+
+    def cross(script):
+        # Half a turn in one tick from a standing start: settling ends.
+        s.ai = _Ai(script)
+        s.bearing_accum = 0.0
+        r = ss._radial(s.ship, dock)
+        s.bearing_prev = (-r[0], -r[1], -r[2])
+        _sim(DT)
+
+    counting = _Counting()
+    cross(counting)
+    assert counting.calls == [()]
+    assert s.phase is ss.Phase.CIRCLING     # not its AI: circles on
+    assert s.bearing_accum > ss._SETTLE_RAD
+    cross(_Bare())
+    assert s.phase is ss.Phase.CIRCLING
+    cross(None)
+    assert s.phase is ss.Phase.CIRCLING
+    assert "[shuttles]" not in capsys.readouterr().out
+    cross(_Broken())
+    assert s.phase is ss.Phase.DOCKED
+    assert "not launched: LookupError: no speed" in capsys.readouterr().out
+
+
+def test_entering_a_phase_with_no_leg_only_sets_it(world):
+    """_enter into DOCKED or LOST (no start) sets the phase and nothing
+    else; a phase that is not a member is TypeError, the phase kept (T19b
+    S7c pin)."""
+    s = _only_the_first()
+    _occupy(s, "Dry Dock", 0)
+    ai = s.ai
+    ss._enter(s, ss.Phase.LOST)
+    assert s.phase is ss.Phase.LOST
+    assert s.ai is ai and s.leg is ss.Phase.CIRCLING
+    assert s.ship.GetAI() is ai
+    with pytest.raises(TypeError):
+        ss._enter(s, ss.Phase.CIRCLING.value)
+    assert s.phase is ss.Phase.LOST
+
+
+def test_every_enter_goes_through_the_step_observer(world, monkeypatch):
+    """T19b S7c (D7-7): the step "enter" reaches the TEST-ONLY observer from
+    the C legs (a check entering TO_DOCK, whose start enters LEAVING_DOCKS)
+    and from the binding, in order, with the body's own (shuttle, phase)
+    tuple; an intercepting spy stands in for the body (nothing runs)."""
+    from tests.helpers import shuttle_steps
+    s = _only_the_first()
+    _arrive_far(s)
+    assert s.phase is ss.Phase.TO_DOCK and s.dock_name in DOCKS
+    seen = []
+
+    def spy(args, _orig):
+        assert type(args) is tuple and len(args) == 2
+        seen.append(args)
+        _orig(*args)
+
+    shuttle_steps.observe(monkeypatch, "enter", spy)
+    for name in DOCKS:
+        _far().GetObject(name).SetDead(1)
+    _sim(DT)
+    assert seen == [(s, ss.Phase.TO_DOCK), (s, ss.Phase.LEAVING_DOCKS)]
+    assert s.phase is ss.Phase.LEAVING_DOCKS and s.dock_name is None
+    ss._enter(s, ss.Phase.LOST)
+    assert seen[-1] == (s, ss.Phase.LOST) and s.phase is ss.Phase.LOST
+    stood_in = []
+    shuttle_steps.intercept(monkeypatch, "enter",
+                            lambda sh, ph: stood_in.append((sh, ph)))
+    ai = s.ai
+    ss._enter(s, ss.Phase.TO_DOCK)
+    assert stood_in == [(s, ss.Phase.TO_DOCK)]
+    assert len(seen) == 3                 # the newest spy is outermost
+    assert s.phase is ss.Phase.LOST and s.ai is ai
+    with pytest.raises(ValueError):
+        shuttle_steps.observe(monkeypatch, "entr", spy)
+
+
 # ── Losses ───────────────────────────────────────────────────────────────────
 
 def _kill(s, killer=None):
