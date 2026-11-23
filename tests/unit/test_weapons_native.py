@@ -567,3 +567,92 @@ def test_setup_properties_calls_the_weapons_c_functions_not_a_patch(
     assert _sm.get(tube, "_immediate_delay") == 0.25
     assert _sm.get(tube, "_reload_delay") == 40.0
     assert tube.GetProperty() is not None
+
+
+def test_an_off_main_ref_write_is_refused_before_the_stale_check(world):
+    """A reference write (WeaponSystem.SetTarget) checks the thread FIRST
+    (ruling T11-R1 b): off the main thread, a stale referent gets the
+    main-thread RuntimeError, not the stale-referent ValueError; nothing is
+    written either way."""
+    from _dauntless_host import handle_of, native_set_handle
+    phasers = world.ships["Galaxy"].GetPhaserSystem()
+    stale = App.ShipClass_Create("RefWriteStale")
+    h = handle_of(stale)
+    before = phasers.GetTarget()
+    _h.combat_unregister(h)                    # its handle: stale
+    errors = []
+
+    def run():
+        try:
+            phasers.SetTarget(stale)
+        except Exception as e:                 # the one it raises
+            errors.append(e)
+    try:
+        th = threading.Thread(target=run)
+        th.start()
+        th.join()
+        assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+        assert "main thread" in str(errors[0])
+        assert phasers.GetTarget() is before
+        with pytest.raises(ValueError):        # on the main thread: stale
+            phasers.SetTarget(stale)
+    finally:
+        native_set_handle(stale, -1)
+
+
+def test_a_handler_deleting_the_pulse_bolt_mid_launch_frees_nothing_used(
+        world, monkeypatch):
+    """Ruling T11-R1 c, the pulse twin of the tube case above: the SPAWN
+    body holds the bolt across the set join, so when the ENTERED_SET
+    handler deletes it mid-launch the launch goes on as the tube's does --
+    the damage scale on the held bolt's record (its parked record: out of
+    flight, in no set), then ET_WEAPON_FIRED for the cannon -- and the bolt
+    is freed once the launch lets it go."""
+    _LOG.clear()
+    fired = []
+    orig = App.g_kEventManager.AddEvent
+    cannons = set(id(c) for c in world.weapons("Vorcha", PULSE))
+
+    def add_event(evt, _orig=orig):
+        if evt.GetEventType() == App.ET_WEAPON_FIRED and \
+                id(evt.GetSource()) in cannons and _LOG:
+            bolt = _LOG[0][1]()
+            # At the post: the bolt the handler deleted, alive (the launch
+            # holds it), in no set, out of flight, its record readable.
+            fired.append((bolt is not None,
+                          bolt is not None and bolt.GetContainingSet(),
+                          bolt is not None and bolt in _active(),
+                          bolt is not None
+                          and type(_h.torpedo_member(bolt, "_damage"))))
+        return _orig(evt)
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_TORPEDO_ENTERED_SET, None,
+        __name__ + ".on_entered_set_delete")
+    try:
+        vorcha = world.ships["Vorcha"]
+        pulse = vorcha.GetPulseWeaponSystem()
+        pulse.TurnOn()
+        pulse.StartFiring(world.ships["Galaxy"])
+        for _t in range(120):
+            world.tick()
+            if fired:
+                break
+    finally:
+        App.g_kEventManager.RemoveBroadcastHandler(
+            App.ET_TORPEDO_ENTERED_SET, None,
+            __name__ + ".on_entered_set_delete")
+    assert _LOG, "no bolt reached the set join"
+    assert fired, "the launch did not go on after the handler"
+    assert fired[0] == (True, None, False, float), fired
+    entered = _LOG[0][1]
+    _LOG.clear()
+    del fired[:]
+    world.tick()
+    gc.collect()
+    assert entered() is None, "the deleted bolt outlived its launch"
+
+
+def _active():
+    from engine.appc import projectiles
+    return projectiles._active

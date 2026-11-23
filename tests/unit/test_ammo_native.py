@@ -114,3 +114,23 @@ def test_a_patched_ammo_method_reaches_python_callers_only(monkeypatch):
     monkeypatch.setattr(TorpedoAmmoType, "GetAvailable", lambda self: 99)
     assert a.GetAvailable() == 99
     assert _member(a, "_available") == 0
+
+
+def test_an_off_main_script_write_is_refused_first():
+    """SetTorpedoScript writes the type's slot and pushes its launch: off the
+    main thread it is refused FIRST (RuntimeError; ruling T11-R1 b), the
+    script unchanged and nothing pushed."""
+    a = TorpedoAmmoType("Photon", max_torpedoes=4)
+    a.SetTorpedoScript("Tactical.Projectiles.PhotonTorpedo")
+    errors = []
+
+    def run():
+        try:
+            a.SetTorpedoScript("Tactical.Projectiles.QuantumTorpedo")
+        except RuntimeError as e:
+            errors.append(str(e))
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    assert errors and "main thread" in errors[0]
+    assert a.GetTorpedoScript() == "Tactical.Projectiles.PhotonTorpedo"

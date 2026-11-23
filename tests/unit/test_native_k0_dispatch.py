@@ -605,7 +605,7 @@ def test_index_beyond_int64_raises_and_keeps_the_row():
     system = ws.PhaserSystem("p")
     h = handle_of(system)
     level = _sm.get(system, '_power_level')
-    with pytest.raises((TypeError, OverflowError)):
+    with pytest.raises(TypeError):
         _sm.put(system, _power_level=2 ** 64)
     assert handle_of(system) == h
     assert _sm.get(system, '_power_level') == level

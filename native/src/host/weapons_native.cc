@@ -265,6 +265,8 @@ PyObject* ref_read(PyObject* self, std::int64_t h, const char* keep) {
 // (liveness, the -2 read). A stale referent raises, nothing written.
 template <class Set>
 int ref_write(PyObject* self, const char* method, const char* keep, PyObject* value, Set set) {
+    // The thread first (the header's rule), then the referent's liveness.
+    if (sh::main_only(self, method) < 0) return -1;
     const std::int64_t h = sh::ref_handle(value, static_cast<int>(cb::Kind::Object));
     if (h >= 0 && !sh::ref_live(h, static_cast<int>(cb::Kind::Object))) {
         PyErr_Format(PyExc_ValueError, "%.200s.%s: the referent's row %lld is gone",
@@ -2594,7 +2596,11 @@ int b_spawn(PyObject* ops) {
     if (play_launch_sound(mod, torp.get()) < 0) return -1;
     if (kind == kSpawnPulse) {
         // The bolt's damage scaled after the set join (its handlers saw the
-        // module's), then the shot's ET_WEAPON_FIRED.
+        // module's), then the shot's ET_WEAPON_FIRED. As the tube's
+        // ET_TORPEDO_FIRED: an ENTERED_SET handler that deleted the bolt
+        // left it out of flight with its record parked, and `torp` still
+        // holds it, so both run on a live object (ruling T11-R1 c;
+        // test_a_handler_deleting_the_pulse_bolt_mid_launch_frees_nothing_used).
         double dmg;
         if (torpedoes::read_damage(torp.get(), &dmg) < 0 ||
             torpedoes::write_damage(torp.get(), dmg * scale) < 0)

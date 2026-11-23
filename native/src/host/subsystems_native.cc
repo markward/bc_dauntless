@@ -1428,6 +1428,25 @@ int to_int64(PyObject* v, std::int64_t* out) {
     return 0;
 }
 
+// An int member's write: int(v) (int()'s own error), then the int64 check
+// the deleted descriptors made -- TypeError past it (Stage 3e; the member's
+// contract, test_index_beyond_int64_raises_and_keeps_the_row).
+int to_int64_member(PyObject* v, std::int64_t* out) {
+    PyObject* i = PyNumber_Long(v);
+    if (i == nullptr) return -1;
+    int overflow = 0;
+    const long long x = PyLong_AsLongLongAndOverflow(i, &overflow);
+    Py_DECREF(i);
+    if (x == -1 && PyErr_Occurred()) return -1;
+    if (overflow != 0) {
+        PyErr_SetString(PyExc_TypeError,
+                        "a subsystem's int member holds a 64-bit signed int");
+        return -1;
+    }
+    *out = x;
+    return 0;
+}
+
 int to_truth(PyObject* v, std::int64_t* out) {
     const int t = PyObject_IsTrue(v);
     if (t < 0) return -1;
@@ -4409,7 +4428,7 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
             x = v == Py_True ? 1 : 0;
             break;
         case T::I:
-            if (to_int64(v, &x) < 0) return -1;
+            if (to_int64_member(v, &x) < 0) return -1;
             break;
         case T::P:
             if (properties::point_attrs(v, xyz) < 0) return -1;

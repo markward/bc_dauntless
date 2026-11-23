@@ -242,3 +242,36 @@ def test_spawn_writes_the_record_never_an_attribute(monkeypatch):
     assert (v.x, v.y, v.z) == (4.0, 5.0, 6.0)
     o = torp.GetTargetOffset()
     assert (o.x, o.y, o.z) == (0.5, 0.5, 0.5)
+
+
+def test_an_off_main_expire_is_refused_first():
+    """projectiles.expire (the C torpedo_expire) writes the registry, the
+    set and the ids: off the main thread it is refused FIRST (RuntimeError,
+    the header's main-thread rule; ruling T11-R1 b), nothing written -- the
+    torpedo still in flight, in its set, its id still resolving."""
+    nc.configure({})
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "ExpireOffMain")
+    try:
+        t = Torpedo()
+        projectiles.register(t, pset)
+        tid = t.GetObjID()
+        errors = []
+
+        def run():
+            try:
+                projectiles.expire(t)
+            except RuntimeError as e:
+                errors.append(e)
+        th = threading.Thread(target=run)
+        th.start()
+        th.join()
+        assert errors and "main thread" in str(errors[0])
+        assert "Torpedo.expire" in str(errors[0])   # expire's own check
+        assert t in projectiles._active
+        assert t.GetContainingSet() is pset
+        assert projectiles.get_by_id(tid) is t
+        projectiles.expire(t)                   # the main thread still can
+        assert t not in projectiles._active
+    finally:
+        App.g_kSetManager.DeleteSet("ExpireOffMain")

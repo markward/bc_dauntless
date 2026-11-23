@@ -335,6 +335,9 @@ PyObject* set_max_torpedoes(PyObject* self, PyObject* v) {
 PyObject* get_torpedo_script(PyObject* self, PyObject*) { return slot(self, n.script); }
 
 PyObject* set_torpedo_script(PyObject* self, PyObject* script) {
+    // THE MAIN-THREAD RULE first: refused off the main thread, nothing
+    // written and nothing pushed.
+    if (objects::main_only(self, "SetTorpedoScript") < 0) return nullptr;
     if (dict_set(self, n.script, script) < 0) return nullptr;
     PyObject* nc = PyImport_ImportModule("engine.appc.native_combat");
     if (nc == nullptr) return nullptr;

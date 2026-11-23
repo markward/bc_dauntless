@@ -2166,6 +2166,9 @@ PyObject* register_torpedo(PyObject* t, PyObject* kset) {
 }
 
 PyObject* expire_torpedo(PyObject* t) {
+    // THE MAIN-THREAD RULE first (it writes the registry, the set and the
+    // ids): refused off the main thread, nothing written.
+    if (objects::main_only(t, "expire") < 0) return nullptr;
     Ref active(mod_attr(kProj, "_active"));
     if (!active) return nullptr;
     Ref r(PyObject_CallMethod(active.get(), "remove", "O", t));
