@@ -16,6 +16,7 @@
 #include "aitree.h"
 #include "combat_write_apply.h"
 #include "game_rng.h"
+#include "method_table.h"
 #include "native_base.h"
 #include "store_offmain.h"
 #include "tick_queues.h"
@@ -1393,10 +1394,17 @@ PyObject* g_ai_done_observer = nullptr;
 int fire_ai_done_body(PyObject* ship, PyObject* ai) {
     const Names* n = names();
     // get_id = getattr(ai, "GetID", None); if not callable(get_id): return
-    PyObject* get_id = nullptr;
-    if (_PyObject_LookupAttr(ai, n->get_id, &get_id) < 0) return -1;
-    Ref gid(get_id);
-    if (!gid || !PyCallable_Check(gid.get())) return 0;
+    // Ruling OVR-1: an App object's GetID is its C function (a patch, an
+    // override or an instance attribute is not seen); only an object no App
+    // class of whose declares it (a test double) is asked by attribute.
+    const method_table::Entry* fixed = method_table::resolve_fixed(ai, "GetID");
+    Ref gid;
+    if (fixed == nullptr) {
+        PyObject* get_id = nullptr;
+        if (_PyObject_LookupAttr(ai, n->get_id, &get_id) < 0) return -1;
+        gid = Ref(get_id);
+        if (!gid || !PyCallable_Check(gid.get())) return 0;
+    }
     // try: the event, through App, each step as the Python body made it.
     auto body = [&]() -> int {
         Ref app(import("App"));
@@ -1409,7 +1417,8 @@ int fire_ai_done_body(PyObject* ship, PyObject* ai) {
         if (!et) return -1;
         Ref r1(PyObject_CallMethodOneArg(evt.get(), n->set_event_type, et.get()));
         if (!r1) return -1;
-        Ref idv(PyObject_CallNoArgs(gid.get()));
+        Ref idv(fixed != nullptr ? method_table::call_fixed0(*fixed, ai)
+                                 : PyObject_CallNoArgs(gid.get()));
         if (!idv) return -1;
         Ref idi(PyNumber_Long(idv.get()));
         if (!idi) return -1;

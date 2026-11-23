@@ -446,8 +446,10 @@ def _activate_builder(ai: BuilderAI) -> None:
 # instance handler on the player). An AI with no callable GetID (a bare test
 # double) posts nothing; an Exception building or posting the event is
 # logged (dev_mode.log_swallowed "fire ET_AI_DONE") and swallowed. The name
-# stays a module global: the roster's root end calls it by name, and
-# ShipClass's C SetAI / ClearAI call it by that name (ships_native.cc).
+# stays a module global for Python callers; the roster's root end and
+# ShipClass's C SetAI / ClearAI call the C function directly (Ruling OVR-1:
+# a patch of the name is not seen; tests observe through
+# `_dauntless_host.ai_set_fire_ai_done_observer`).
 fire_ai_done = _aitree("ai_fire_ai_done")
 
 

@@ -1283,22 +1283,30 @@ def test_a_done_root_replaced_by_its_own_update_makes_no_op(monkeypatch):
     assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]
 
 
-def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_by_name(
+def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_through_c(
         monkeypatch):
+    """Ruling OVR-1 slice 3: the root end calls fire_ai_done's C function
+    (seen through its TEST-ONLY observer), never a patched
+    ``ai_driver.fire_ai_done``."""
     log = []
     s = _done_ship(monkeypatch, "N", log)
     root = s.GetAI()
     s.ClearAI = None
-    fired = []
+    fired, patched = [], []
     monkeypatch.setattr(ai_driver, "fire_ai_done",
-                        lambda ship, ai: fired.append((ship, ai)))
+                        lambda ship, ai: patched.append((ship, ai)))
+
+    def observer(ship, ai, body):
+        fired.append((ship, ai))
+        return body(ship, ai)
+    _h.ai_set_fire_ai_done_observer(observer)
     ai_driver.tick_all_ai(1.0)
-    assert fired == [(s, root)]
+    assert fired == [(s, root)] and patched == []
     assert s.GetAI() is root and ai_fields.attr(root, "_done_event_fired") is True
     # Fired once: the next done walk makes no op at all.
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(2.0)
-    assert fired == [(s, root)]
+    assert fired == [(s, root)] and patched == []
     assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]
 
 

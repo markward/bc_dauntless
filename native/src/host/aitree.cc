@@ -119,7 +119,6 @@ struct Names {
     PyObject* clear_ai;             // "ClearAI"
     PyObject* max_sleep;            // "AI_MAX_SLEEP_TICKS"
     PyObject* tick_seconds;         // "_TICK_SECONDS"
-    PyObject* fire_ai_done;         // "fire_ai_done"
     PyObject* ai_breakdown;         // "_AI_BREAKDOWN"
     PyObject* ai_ticks;             // "_AI_TICKS"
     PyObject* builtins;             // "__builtins__"
@@ -235,7 +234,6 @@ const Names* names() {
         {&n->clear_ai, "ClearAI"},
         {&n->max_sleep, "AI_MAX_SLEEP_TICKS"},
         {&n->tick_seconds, "_TICK_SECONDS"},
-        {&n->fire_ai_done, "fire_ai_done"},
         {&n->ai_breakdown, "_AI_BREAKDOWN"},
         {&n->ai_ticks, "_AI_TICKS"},
         {&n->builtins, "__builtins__"},
@@ -1227,10 +1225,13 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    handlers, the helpers above, the reconcilers, the S2 names) run their
 //    native bodies directly, with no lookup of their module globals (Stage
 //    5a Task 6a, spec R1 / R8 class i), and a node's handler is its row's
-//    kind (Stage 5c P5); glue with a Python body of its own
-//    (`fire_ai_done`, ...) is still called by its module-global name at
-//    the call (R8 class ii; `_activate_builder`'s body is C since Stage
-//    9+10 Task B5, ai_mutators.h, run directly);
+//    kind (Stage 5c P5); glue whose body is C runs that C function
+//    directly (`_activate_builder` since Stage 9+10 Task B5, ai_mutators.h;
+//    `_ensure_select_target_initialized` and `fire_ai_done` since Ruling
+//    OVR-1, ai_native_objects.h), and glue with a Python body of its own
+//    (`_sync_fire_script_target_subsystem`, `_report_script_error`, the
+//    breakdown's `_timed_dispatch`, `_resolve_dispatch`) is still called by
+//    its module-global name at the call (R8 class ii);
 //  - each Python local is an owned slot at function scope, rebound by
 //    move-assignment where Python rebinds it, released in co_varnames order
 //    at return (cells after plain locals).
@@ -3753,11 +3754,11 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
         Ref r(py_call(PyObject_CallNoArgs(f.clear.get())));
         return r ? 0 : -1;
     }
-    Ref fn(load_global(c_.g, n->fire_ai_done));
-    if (!fn) return -1;
-    PyObject* a[2] = {f.ship.get(), f.ai.get()};
-    Ref r(py_call(PyObject_Vectorcall(fn.get(), a, 2, nullptr)));
-    return r ? 0 : -1;
+    // fire_ai_done's C function, called directly (Ruling OVR-1: a patched
+    // `ai_driver.fire_ai_done` is not consulted; its TEST-ONLY observer,
+    // ai_native_objects.h, sees the call)
+    ++g_python_calls;  // its body calls Python (THE PYTHON CALL COUNT)
+    return ai_objects::fire_ai_done(f.ship.get(), f.ai.get()) < 0 ? -1 : 0;
 }
 
 // THE TREE DETACH's op (Stage 9+10 Task B4): `get_tree = getattr(root,

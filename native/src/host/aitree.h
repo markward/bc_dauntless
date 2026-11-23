@@ -255,9 +255,10 @@
 // of their module globals: a patch, wrapper or reassigned `__code__` of one
 // of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
-// `_sync_fire_script_target_subsystem` behind its C gate, `fire_ai_done`,
+// `_sync_fire_script_target_subsystem` behind its C gate,
 // `_report_script_error`, `_resolve_dispatch`, `_timed_dispatch`) is still
-// called by its module-global name at the call. `_memoisable_evalfunc` left
+// called by its module-global name at the call. `fire_ai_done` (the root
+// end's) is C, called directly since Ruling OVR-1 (ai_native_objects.h). `_memoisable_evalfunc` left
 // class ii in Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run
 // directly; the name is a forwarder for test callers. `_activate_builder`
 // left it in Task B5 the same way (ai_mutators.h), and

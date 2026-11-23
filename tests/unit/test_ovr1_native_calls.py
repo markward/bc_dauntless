@@ -11,10 +11,11 @@ Covered here:
     through TGEventHandlerObject's C CallNextHandler.
   * articulation.leaf_for (articulation_native.cc): the script name is
     ObjectClass's C GetScript.
-  * ShipClass.SetAI / ClearAI announce the retired tree through
-    fire_ai_done's C function (slice 2b), never a patched
-    ``ai_driver.fire_ai_done``; its TEST-ONLY observer
-    (``ai_set_fire_ai_done_observer``, Ruling OVR-5) sees every call.
+  * ShipClass.SetAI / ClearAI (slice 2b) and the roster's root end
+    (slice 3) announce the retired tree through fire_ai_done's C function,
+    never a patched ``ai_driver.fire_ai_done``; its TEST-ONLY observer
+    (``ai_set_fire_ai_done_observer``, Ruling OVR-5) sees every call; its
+    body reads the AI node's C GetID (slice 3).
   * Native posts go to TGEventManager's C AddEvent (slice 2c), never an
     instance attribute or a class patch of it; a Python caller still sees
     either; the TEST-ONLY post observer (tests/helpers/event_posts.py) sees
@@ -277,6 +278,68 @@ def test_the_fire_ai_done_observer_sees_python_callers_only_while_set(
     assert ai_done_events == [(ship, ai.GetID())] * 2
     with pytest.raises(TypeError):
         _h.ai_set_fire_ai_done_observer(1)
+
+
+class _DoneScript:
+    """A PlainAI script that ends at once (US_DONE)."""
+
+    def Update(self):
+        from engine.appc.ai import ArtificialIntelligence
+        return ArtificialIntelligence.US_DONE
+
+    def GetNextUpdateTime(self):
+        return 0.02
+
+
+def test_the_root_end_announces_through_the_c_fire_ai_done(
+        monkeypatch, ai_done_events):
+    """Slice 3: a root ending US_DONE on a ship whose ClearAI is not
+    callable is announced by fire_ai_done's C function (the roster's root
+    end, aitree.cc root_done), never a patched ``ai_driver.fire_ai_done``;
+    the TEST-ONLY observer sees the call; a Python caller reaches the
+    patch."""
+    from engine.appc import ai_driver
+    from tests.helpers import ai_fields
+    from tests.helpers.ai_rows import roster_sets
+    patched = []
+    monkeypatch.setattr(ai_driver, "fire_ai_done",
+                        lambda ship, ai: patched.append((ship, ai)))
+    ship = ShipClass()
+    ship.SetName("Done")
+    roster_sets(monkeypatch, [("OvrDone", [ship])])
+    root = PlainAI_Create(ship, "Root")
+    ai_fields.set(root, "_script_instance", _DoneScript())
+    ship.SetAI(root)
+    ship.ClearAI = None          # not callable: the root end announces
+    observed = []
+
+    def observer(s, a, body):
+        observed.append((s, a))
+        return body(s, a)
+    _h.ai_set_fire_ai_done_observer(observer)
+    try:
+        ai_driver.tick_all_ai(1.0 / 60.0)
+    finally:
+        _h.ai_set_fire_ai_done_observer(None)
+    assert patched == []
+    assert observed == [(ship, root)]
+    assert ai_done_events == [(ship, root.GetID())]
+    ai_driver.fire_ai_done(ship, root)
+    assert patched == [(ship, root)]
+
+
+def test_fire_ai_done_reads_the_c_get_id(monkeypatch, ai_done_events):
+    """Slice 3: fire_ai_done's body reads the AI node's C GetID; a patch of
+    the class or an instance attribute changes Python callers only."""
+    from engine.appc.ai import ArtificialIntelligence
+    ship = ShipClass()
+    ai = PlainAI_Create(ship, "Node")
+    real = ai.GetID()
+    monkeypatch.setattr(ArtificialIntelligence, "GetID", lambda self: real + 1000)
+    ai.GetID = lambda: real + 2000
+    assert ai.GetID() == real + 2000                     # a Python caller
+    _h.ai_fire_ai_done(ship, ai)
+    assert ai_done_events == [(ship, real)]
 
 
 def test_a_native_post_ignores_a_patched_add_event_a_python_caller_sees_it(

@@ -556,8 +556,9 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     # the scan found the call sites (43 until Ruling OVR-1 slice 3 deleted
     # five: the activation_hook, condition_activate and condition_super ops'
     # calls and the by-name call of _ensure_select_target_initialized; and
-    # one more, phase_key's GetObjID: the ONE C read, Ruling OVR-2)
-    assert total >= 37, total
+    # one more, phase_key's GetObjID: the ONE C read, Ruling OVR-2; and the
+    # root end's by-name call of fire_ai_done)
+    assert total >= 36, total
     assert bare == [], bare
     # The roster's lookup of a ship that left every set (host_bindings.cc
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row
