@@ -14,7 +14,7 @@
 //     double). set_rock(o, flag) writes it as the deleted `__class__` swap +
 //     native_combat.reclassify did for a flag change: the record (THE
 //     MAIN-THREAD RULE; a row's write bumps the mirror's epoch), the set
-//     index's flag (set_index_set_rock), proximity_cache.bump().
+//     index's flag (index_set_rock, a C call), proximity_cache.bump().
 //   BECOME (the deleted RockClass._become_rock, run on every rock-making):
 //     `_model_override` None, `_rock_family` "silicate" (instance-dict
 //     setdefaults: a re-run keeps them), the spin's frame (object_init
@@ -77,6 +77,11 @@ bool is_rock(PyObject* o);
 // THE FLAG written. 0, or -1 with the error (TypeError for an object with no
 // record; off the main thread).
 int set_rock(PyObject* o, bool flag);
+// The set index's copy of the flag (set_rock's push; a no-op when no set
+// holds `o`, the door reads the flag at add). Defined in host_bindings.cc
+// beside the set index (namespace si), as set_iteration.h's getters are.
+// No error, no Python.
+void index_set_rock(PyObject* o, bool is_rock);
 // The flag, then BECOME. 0, or -1.
 int become_rock(PyObject* ship);
 // MAYBE BECOME: 1 / 0, or -1.

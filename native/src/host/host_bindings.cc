@@ -5851,7 +5851,8 @@ PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
     // isinstance(sub, ShipSubsystem): an object of another class (an SDK
     // call can pass anything) is not the chain's: False, uncounted (C runtime
     // phase 2 Task 12 deleted the `class` reason), and DamageableObject.
-    // DamageSystem runs its own body on it (until Task 12 slice 3). The
+    // DamageSystem's C body writes it (death_native.h THE CONDITION WRITE,
+    // its refusal branch). The
     // type's MRO answers the common case without calling Python.
     if (!PyObject_TypeCheck(sub,
                             reinterpret_cast<PyTypeObject*>(ship_subsystem))) {
@@ -7592,6 +7593,15 @@ void contact_ships(PyObject* set, std::vector<PyObject*>& out) {
 }
 
 }  // namespace dauntless::host::native_roster
+
+// ── The rock flag's index copy (rocks_native.h index_set_rock) ─────────────
+namespace dauntless::host::rocks {
+
+void index_set_rock(PyObject* obj, bool is_rock) {
+    si::host().ix.set_is_rock(si::key_of(py::handle(obj)), is_rock);
+}
+
+}  // namespace dauntless::host::rocks
 
 // ── SDK set iteration and lookup (set_iteration.h; Stage 7d Task 4) ─────────
 namespace dauntless::host::set_iteration {
@@ -23034,14 +23044,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("obj"), py::arg("delete_me"),
           "ObjectClass.SetDeleteMe wrote obj's flag: the delete_me roster's "
           "(a no-op when no set holds obj; the door reads it at add).");
-    m.def("set_index_set_rock",
-          [](py::handle obj, bool is_rock) {
-              si::host().ix.set_is_rock(si::key_of(obj), is_rock);
-          },
-          py::arg("obj"), py::arg("is_rock"),
-          "The rock flag of obj's record was written (rocks_native.h THE "
-          "FLAG): the index's copy (a no-op when no set holds obj; the door "
-          "reads it at add).");
     // THE ROSTERS' HANDLES (native App layer Stage 3e Task 7, spec
     // 2026-11-14-native-app-stage3e-close section 5; our design): one per
     // object in the index, read by the native rosters instead of the dict.
@@ -25502,6 +25504,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                                           ship, use_memo));
               },
               py::arg("sub"), py::arg("ship"), py::arg("use_memo"));
+        // THE FACE RULE (damage.h shield_face, the authority comment in
+        // damage.cc): the face index a world point belongs to on the ship
+        // row `ship`, as THE DAMAGE ENTRY chooses it. ValueError for a stale
+        // handle or a degenerate scaled box.
+        m.def("combat_test_shield_face",
+              [](std::int64_t ship, const std::array<double, 3>& point) {
+                  return cb::shield_face(cb::mirror(), ship,
+                                         cb::Vec3{point[0], point[1], point[2]});
+              },
+              py::arg("ship"), py::arg("point"));
         m.def("combat_test_mount_memo_size", [] {
             return cb::mirror().sensor_state().mounts.size();
         });

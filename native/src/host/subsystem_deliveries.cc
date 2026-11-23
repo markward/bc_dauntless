@@ -470,7 +470,9 @@ int b_repair_add(PyObject* ops) {
 }
 
 // ── THE DAMAGE KINDS' BODIES (C runtime phase 2 Task 12, carry T10-1) ──────
-// Each the deleted effect_queue delivery, its callout by name at each call.
+// Each the deleted effect_queue delivery: ZERO_CROSS and SPLASH are C calls
+// (death_native.h); WEAPON_HIT's event callouts are Python, by name at each
+// call.
 
 // ZERO_CROSS(ship, subsystem, crossed, killer): THE CHECK
 // (death_native.h), bool(crossed).
@@ -481,11 +483,11 @@ int b_zero_cross(PyObject* ops) {
     return death::check(op(ops, 0), op(ops, 1), crossed != 0, op(ops, 3));
 }
 
-// SPLASH(ship): ship_death.deliver_splash(ship) (ship_death stays Python
-// until slice 3 of Task 12).
+// SPLASH(ship): the death splash's delivery (death_native.h THE THROES,
+// raise-safe), a C call: a patched ship_death.deliver_splash is never called.
 int b_splash(PyObject* ops) {
     if (need(ops, 1, "SPLASH") < 0) return -1;
-    return call_mod("engine.appc.ship_death", "deliver_splash", {op(ops, 0)});
+    return death::deliver_splash(op(ops, 0));
 }
 
 // `TGPoint3(x, y, z)` from three operands: NEW, or nullptr.

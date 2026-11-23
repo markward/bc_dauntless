@@ -417,7 +417,77 @@ bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship) {
     return live(row->_hull);
 }
 
-// ── combat.py _shield_face_from_hit_point (DM H5) ───────────────────────────
+// ── THE FACE RULE: which shield face a hit belongs to (DM H5) ───────────────
+//
+// THE AUTHORITY for the face choice (CLAUDE.md "Shield face + impact
+// splash"). The Python combat._shield_face_from_hit_point this ports was
+// deleted from engine/ by C runtime phase 2 Task 12 fix round 1; its frozen
+// copy is tests/helpers/oracle_apply_hit.py, the damage differential's
+// reference. Read through the binding combat_test_shield_face (tests).
+//
+// Hull-box dominant-axis selection in the body frame. Face indices follow
+// the ShieldSubsystem class constants: FRONT/REAR <-> +/-body-Y, TOP/BOTTOM
+// <-> +/-body-Z, LEFT/RIGHT <-> -/+body-X, per CLAUDE.md's column-vector
+// rotation convention (GetCol(0) = ship-right, GetCol(1) = ship-forward,
+// GetCol(2) = ship-up).
+//
+// The delta is measured from the hull AABB CENTRE and normalised by the hull
+// HALF-EXTENTS before the dominant-axis compare: the hull box is mapped to a
+// unit cube, where "largest component" and "which face of the box" are the
+// same question. Comparing raw components instead applies a 45 degree cone
+// to a hull that is 4-8x longer than it is tall: on a Galaxy that labels
+// only 6.6% of the dorsal surface TOP (Sovereign 4.2%, Keldon 5.7%), billing
+// every other dorsal hit to FRONT/REAR/LEFT/RIGHT -- and on hulls whose model
+// origin sits off the AABB centre (Sovereign -0.07 in Z, Keldon +0.14) it
+// inverts the dorsal/ventral call outright for hits near the mid-plane. The
+// cached box is stored at GetScale() == 1; the current scale multiplies its
+// centre and half-extents, so a rescaled ship's centre offset stays in step
+// with its instance matrix.
+//
+// The normalisation is OUR design. Checked against the clean-room reference
+// 2026-08-11 -- what it settles, and what it does not:
+//
+// * CONFIRMED, and it is why this approach is sound: ShieldClass holds NO
+//   geometry at all. Its object model (sizeof 0x15C, reviewed-not-tested) is
+//   six per-facing scalars -- m_curShields[6], m_fraction[6], m_breached[6]
+//   -- plus a seventh "combined" fraction and a FloatRangeWatcher[7]; the
+//   caps live on the companion ShieldProperty. No extents, offsets, normals
+//   or bounding box anywhere in the class, so BC's facing decision is
+//   necessarily made from hull geometry held elsewhere, exactly as here.
+// * CONFIRMED: the facing set and order are front, rear, top, bottom, left,
+//   right, with GetNumShields() a fixed 6 -- matching ShieldSubsystem's
+//   constants -- and the seventh combined watcher slot matches our
+//   _shield_watchers array of NUM_SHIELDS + 1.
+// * CONFIRMED: of the 20 scripted ShieldClass_ entries, every facing-taking
+//   one takes an ALREADY-RESOLVED index. No scripted entry applies damage to
+//   a shield or maps a point or direction to a facing. The chooser is
+//   engine-internal and was never script-visible, so this rule fills a
+//   genuine engine gap rather than duplicating SDK surface.
+// * SETTLED 2026-08-16 -- stbc_reference spec/ShieldFacingDamage.md
+//   (reviewed-not-tested; the routines are unreconstructed -- read from the
+//   original, never executed). The chooser is ShipClass::TestHit
+//   (0x005AE730), NOT ShieldClass, and it runs at collision-detection time.
+//   The bubble lives on ShipClass (+0x24C..+0x254 semi-axes, +0x258..+0x260
+//   centre), built from the MODEL bound half-extents x sqrt(3). The
+//   normalisation here is VINDICATED: dividing by the semi-axes rather than
+//   the raw half-extents differs only by uniform scalars (sqrt(3) and two
+//   node scales), which cannot change which axis dominates. The axis -> index
+//   table and the y -> z -> x tie order both match the binary exactly.
+//
+// CLOSED 2026-08-19 -- the input matches too. BC takes the dominant axis not
+// of the impact point but of the point where the shot's SEGMENT ENTERS the
+// ellipsoid. The damage entry (apply_hit below) passes that entry point
+// (`shield_point`, from combat.shield_bubble_entry, which mirrors
+// ShieldFacingDamage.md section 2.3 steps 4-6) instead of the hull impact,
+// falling back to the hull point for callers with no segment. Measured
+// impact: sampling 400k shots at a Galaxy, entry and impact chose different
+// facings on 6.0% of them. (A note this replaced once said closing it "needs
+// the segment plumbed", which went stale: re-check what the callers already
+// pass before believing a comment about what is missing.)
+//
+// Ships with no cached box (not yet realized, headless, a box of a zero or
+// negative extent) fall back to the raw-component compare, which is exact
+// for an isotropic hull.
 
 int shield_face(const Mirror& m, int64_t ship, const Vec3& p) {
     const ObjectRow& o = obj(m, ship);

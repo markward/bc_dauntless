@@ -92,6 +92,29 @@ def test_the_debris_reads_its_dials_at_use(monkeypatch):
             oracle.debris_specs(*args)), dial
 
 
+def test_the_debris_leaves_the_builtins_module_alone():
+    """THE DEBRIS's sort key is a C function (Task 12 fix round 1): it
+    compiles no source per call, and so (unlike PyRun_String with the
+    builtins dict as globals, which the first version ran on every call)
+    never inserts `__builtins__` into the builtins module."""
+    import builtins
+    ns = vars(builtins)
+    had = "__builtins__" in ns
+    saved = ns.pop("__builtins__", None)
+    try:
+        pieces = oracle.plan("Rock", 7.44, 1)
+        at = [(0.0, 0.0, 0.0)] * len(pieces)
+        out = death.debris_specs("Rock", pieces, at, (0.0, 0.0, 0.0),
+                                 (0.0, 0.0, 0.0), at, 7.44)
+        assert len(out) > 1          # the sort ran on a real list
+        assert "__builtins__" not in ns
+    finally:
+        if had:
+            ns["__builtins__"] = saved
+        else:
+            ns.pop("__builtins__", None)
+
+
 def test_strip_inward_is_the_deleted_pythons():
     cases = [((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0)),
              ((-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0)),

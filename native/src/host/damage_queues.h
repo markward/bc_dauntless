@@ -15,8 +15,9 @@
 //     dq_breach_arm(ship), dq_breach_advance(dt, ship_instances=None),
 //     dq_breach_detonate(ship, ship_instances=None), dq_breach_reset(),
 //     dq_breach_rows(), dq_breach_configure(...)
-//   engine.appc.visible_damage (queue_* keep their checks in Python and
-//   call; clear_for, reset, advance; readback entries):
+//   engine.appc.visible_damage (queue_* are death_native.h's, their checks
+//   included, since C runtime phase 2 Task 12 slice 3, and call vd_queue;
+//   clear_for, reset, advance; readback entries):
 //     dq_vd_queue_body / _world / _scuff, dq_vd_clear_for(ship),
 //     dq_vd_reset(), dq_vd_rows(), dq_vd_advance(dt=0.0,
 //     ship_instances=None, budget_ms=None, clock=None),

@@ -80,9 +80,19 @@
 // THE RULE (method_table.h): an App method these bodies ask is the C
 // function the method table installed (a patch or an instance attribute is
 // never called: programme spec §3.2); a test double is asked by attribute.
-// Python called out, by name at each call: native_combat.damage_system,
-// engine.core.ids.implements (through the type lookup it caches),
-// rocks.death.begin, ship_death.begin.
+// `implements(obj, name)` is the C type-MRO lookup standing for
+// engine.core.ids.implements (no Python call; it does not test for an
+// app_surface stub). The bodies call each other directly (ship_begin,
+// deliver_splash, check, ...: no lookup by name). Python called out, by name
+// at each call (the bridge's glue and the SDK-facing callouts):
+//   native_combat.damage_system / push_posed_parts / push_art_detached,
+//   rocks.death.begin, combat.apply_hit / _resolve_hit_point,
+//   collisions.world_radius, frames.containing_set / offset_between,
+//   ship_iter.iter_ships, objects.broadcast_object_deleted,
+//   death_cascade._debris_explosion / _light / _death_sound (in the
+//   presentation scope), dev_mode.log_swallowed;
+// and module attributes read at use: death_cascade.BLAST_SIZE_TIERS,
+// ships.ShipClass, math.TGPoint3.
 //
 // THE RECORDER'S SEAM (TEST ONLY): `_test_death_spy(fn)` (None clears):
 // while set, the hull cascade's fire calls `fn("DestroySystem", ship, sub)`

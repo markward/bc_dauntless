@@ -371,14 +371,27 @@ def test_a_kernel_entry_whose_subjects_row_was_freed_is_skipped(monkeypatch):
     row resolves to nothing and the entry is skipped like a gone one. (The
     reference holds its subject, so the native arm must not let one be freed
     before delivery that the reference would deliver: see the contract.)"""
+    # SPLASH's body calls the death splash as C: seen through the death
+    # bodies' seam (Task 12 fix round 1; a module patch is never called).
     splashed = []
-    monkeypatch.setattr(ship_death, "deliver_splash", splashed.append)
+    _h._test_death_spy(lambda kind, *a: splashed.append(a)
+                       if kind == "splash" else NotImplemented)
     ship = _ship()
-    _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
-                                handle_of(ship))
-    _popped = handle_of(ship)
-    native_set_handle(ship, -1)
-    nc.unregister_handle(_popped)    # its row freed
-    eq.boundary()
+    try:
+        # The seam sees a live subject's SPLASH (so the empty list below is
+        # the skip, not a seam that never fires).
+        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+                                    handle_of(ship))
+        eq.boundary()
+        assert splashed == [(ship,)]
+        del splashed[:]
+        _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
+                                    handle_of(ship))
+        _popped = handle_of(ship)
+        native_set_handle(ship, -1)
+        nc.unregister_handle(_popped)    # its row freed
+        eq.boundary()
+    finally:
+        _h._test_death_spy(None)
     assert splashed == []
     assert eq.counts()["skipped_gone"] == 1

@@ -1,5 +1,9 @@
-"""_shield_face_from_hit_point maps a world hit-point to a shield-face
-index in the ship's body frame.
+"""THE FACE RULE maps a world hit-point to a shield-face index in the ship's
+body frame. It is C (native/src/combat/src/damage.cc shield_face, whose
+comment is the authority; C runtime phase 2 Task 12 fix round 1 deleted the
+Python twin combat._shield_face_from_hit_point from engine/), read here
+through the test binding combat_test_shield_face on a real ShipClass row --
+the face THE DAMAGE ENTRY drains.
 
 Face index conventions (ShieldSubsystem class constants):
     0 FRONT  ↔ body +Y
@@ -13,36 +17,34 @@ import math
 
 import pytest
 
-from engine.appc.combat import _shield_face_from_hit_point
+import App
+from _dauntless_host import combat_test_shield_face, handle_of
 from engine.appc.math import TGMatrix3, TGPoint3
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────
 
 
-class _ShipWithRotation:
-    """Minimal ship: world location + world rotation."""
-
-    def __init__(self, loc: TGPoint3, R: TGMatrix3):
-        self._loc = loc
-        self._R = R
-
-    def GetWorldLocation(self) -> TGPoint3:
-        return self._loc
-
-    def GetWorldRotation(self) -> TGMatrix3:
-        return self._R
+def _shield_face_from_hit_point(ship, hit_point) -> int:
+    """The C face rule on `ship`'s row (damage.h shield_face)."""
+    return combat_test_shield_face(handle_of(ship),
+                                   (hit_point.x, hit_point.y, hit_point.z))
 
 
-class _ShipNoRotation:
-    """Legacy fixture: no GetWorldRotation — body == world via identity
-    fallback in _body_frame_delta."""
+def _ShipWithRotation(loc: TGPoint3, R: TGMatrix3):
+    """A real ShipClass at world location `loc` with world rotation `R`."""
+    ship = App.ShipClass_Create("FaceTarget")
+    ship.SetTranslate(loc)
+    ship.SetMatrixRotation(R)
+    return ship
 
-    def __init__(self, loc: TGPoint3):
-        self._loc = loc
 
-    def GetWorldLocation(self) -> TGPoint3:
-        return self._loc
+def _ShipNoRotation(loc: TGPoint3):
+    """A real ShipClass whose rotation was never set: identity, so body ==
+    world (the old legacy fake with no GetWorldRotation)."""
+    ship = App.ShipClass_Create("FaceTarget")
+    ship.SetTranslate(loc)
+    return ship
 
 
 def _hit(ship_loc: TGPoint3, world_offset: tuple[float, float, float]) -> TGPoint3:
@@ -194,7 +196,7 @@ def test_non_axis_aligned_rotation_all_faces(face):
     assert _shield_face_from_hit_point(ship, _hit(loc, world_offset)) == face
 
 
-# ── legacy fixture: no GetWorldRotation ─────────────────────────────────────
+# ── a ship whose rotation was never set ─────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -233,17 +235,13 @@ GALAXY_BOX = ((0.0, 0.0, 0.0), (2.3206, 3.2217, 0.7050))
 SOVEREIGN_BOX = ((0.0, -0.1853, -0.0698), (1.1543, 3.4988, 0.4140))
 
 
-class _ShipWithHullBox(_ShipWithRotation):
-    """Ship carrying the cached hull box the renderer registers at spawn:
-    (centre, half_extents) in body frame, world units at scale 1."""
-
-    def __init__(self, loc, R, box, scale=1.0):
-        super().__init__(loc, R)
-        self._shield_hull_box = box
-        self._scale = scale
-
-    def GetScale(self) -> float:
-        return self._scale
+def _ShipWithHullBox(loc, R, box, scale=1.0):
+    """A real ship carrying the cached hull box the renderer registers at
+    spawn: (centre, half_extents) in body frame, world units at scale 1."""
+    ship = _ShipWithRotation(loc, R)
+    ship._shield_hull_box = box
+    ship.SetScale(scale)
+    return ship
 
 
 def _boxed_ship(box, scale=1.0):
@@ -290,6 +288,12 @@ def test_hull_box_scales_with_get_scale():
     ship = _boxed_ship(SOVEREIGN_BOX, scale=2.0)
     # Same relative point as the test above, doubled.
     assert _shield_face_from_hit_point(ship, TGPoint3(0.0, -0.3706, -0.04)) == TOP
+    # The point above reads TOP with the box unscaled too, so it cannot tell.
+    # This one sits on the SCALED box's y centre, between the scaled centre z
+    # (-0.1396) and the unscaled one (-0.0698): above the scaled mid-plane
+    # (TOP), below the unscaled one (it would read BOTTOM), and raw axes
+    # would read REAR.
+    assert _shield_face_from_hit_point(ship, TGPoint3(0.0, -0.3706, -0.1)) == TOP
 
 
 def test_missing_hull_box_falls_back_to_raw_axes():
@@ -300,12 +304,25 @@ def test_missing_hull_box_falls_back_to_raw_axes():
     assert _shield_face_from_hit_point(ship, TGPoint3(1.5, 2.0, 0.65)) == FRONT
 
 
-@pytest.mark.parametrize("bad_box", [None, (), ((0.0, 0.0),), ((0, 0, 0), (0, 0, 0))])
+@pytest.mark.parametrize("bad_box", [
+    None, ((0, 0, 0), (0, 0, 0)), ((0.0, 0.0, 0.0), (2.3, 0.0, 0.7)),
+    ((0.0, 0.0, 0.0), (2.3, -3.2, 0.7))])
 def test_malformed_hull_box_falls_back(bad_box):
-    """A short/zero/None box must degrade to the raw-axis rule, never divide
-    by zero or raise inside a combat tick."""
+    """A None box, or one with a zero or negative extent, must degrade to the
+    raw-axis rule, never divide by zero or raise inside a combat tick."""
     ship = _ShipWithHullBox(TGPoint3(0.0, 0.0, 0.0), TGMatrix3(), bad_box)
     assert _shield_face_from_hit_point(ship, TGPoint3(1.5, 2.0, 0.65)) == FRONT
+
+
+@pytest.mark.parametrize("bad_box", [(), ((0.0, 0.0),)])
+def test_a_short_hull_box_is_refused_at_the_write(bad_box):
+    """A short box never reaches the face rule: the row owns the box
+    (native_combat.OwnedHullBox) and refuses any shape but (centre, half),
+    leaving the box it had."""
+    ship = _ShipWithHullBox(TGPoint3(0.0, 0.0, 0.0), TGMatrix3(), GALAXY_BOX)
+    with pytest.raises(TypeError):
+        ship._shield_hull_box = bad_box
+    assert _shield_face_from_hit_point(ship, TGPoint3(1.5, 2.0, 0.65)) == TOP
 
 
 # ── spawn-path integration: the cached box comes from the renderer AABB ─────

@@ -6,9 +6,10 @@ damage specs), the native side has already made a renderer instance that
 draws only that piece (host_io.hull_split_parts). This module is the BODY:
 position, orientation, velocity, tumble, mass and radius, registered with the
 collision system so a chunk can be struck and can strike. Deliberately NOT a
-ShipClass -- it carries exactly the surface collisions._resolve_body reads,
-and GetHull() returns None so combat.apply_hit on a chunk is a no-op: it
-never takes damage and never dies.
+ShipClass -- it carries exactly the surface collisions._resolve_body reads.
+combat.apply_hit on a chunk only REPORTS the hit (THE DAMAGE ENTRY takes a
+row-less target first, damage.h apply_hit_rowless: HIT_PRESENT, then
+ET_WEAPON_HIT): a chunk never takes damage and never dies.
 
 NATIVE (native App layer Stage 11+12 Task C2; spec docs/superpowers/specs/
 2026-11-20-native-app-stage11-12-design.md §6.2 C2, ruling 19; C runtime

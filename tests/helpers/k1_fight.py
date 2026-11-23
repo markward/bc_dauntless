@@ -72,9 +72,10 @@ SEED = 20261031
 ON = {}
 #: The oracle arm (Stage 3b, Task 5): K0, K2, K3 and K4 run by their frozen
 #: Python oracles (tests/helpers/oracle_k*.py) where the engine runs the
-#: kernels, and the engine's live Python damage path in place of the native
-#: hit and condition chain (install_oracles); fire control and everything
-#: else as in ON.
+#: kernels, and the damage reference arm in place of the native hit
+#: (install_oracles: the frozen oracle of the deleted combat._apply_hit,
+#: DamageSystem refusing into its C refusal branch); fire control and
+#: everything else as in ON.
 ORACLE = {}
 
 #: The native hit and condition chain's entries, which the oracle arm makes
@@ -94,11 +95,12 @@ NATIVE_DAMAGE_ENTRIES = ("apply_hit", "damage_system")
 def install_oracles(mp):
     """The Python reference, for the life of `mp` (a pytest monkeypatch):
     the four kernels' frozen oracles in place of the kernels, and the
-    native damage chain's entries refusing every call, so every hit and
-    condition write takes the engine's live Python body -- the path a call
-    the native chain refuses takes (spec 2026-11-13-native-app-stage3b-
-    weapons-design.md §5: the damage Python path is not frozen in 3b; the
-    kernel differentials keep comparing native damage against it)."""
+    damage reference arm (refuse_native_damage): every hit through the
+    frozen oracle of the deleted combat._apply_hit, every DamageSystem
+    through DamageableObject.DamageSystem's refusal branch (C since C
+    runtime phase 2 Task 12) -- the kernel differentials keep comparing
+    native damage against it (spec 2026-11-13-native-app-stage3b-weapons-
+    design.md §5)."""
     from tests.helpers import oracle_k0, oracle_k2, oracle_k3, oracle_k4
     for oracle in (oracle_k0, oracle_k2, oracle_k3, oracle_k4):
         oracle.install(mp)
@@ -109,7 +111,9 @@ def refuse_native_damage(mp):
     """The Python damage arm, for the life of `mp`: every hit takes the
     frozen oracle of the deleted combat._apply_hit (tests/helpers/
     oracle_apply_hit.py; C runtime phase 2 Task 12 deleted it from engine/)
-    and every DamageSystem the engine's live Python body (native refusing).
+    and every DamageSystem DamageableObject.DamageSystem's refusal branch
+    (native_combat.damage_system refusing; the branch is C since Task 12
+    slice 3: its one condition write).
     The condition write is the one native chain's in both arms (Task 9).
     The Python damage arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
     from tests.helpers import oracle_apply_hit

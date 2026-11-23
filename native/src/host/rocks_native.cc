@@ -462,6 +462,27 @@ PyObject* debris_entry(PyObject* offset, PyObject* v0, PyObject* radius, std::ui
                          "seed", s.get());
 }
 
+// The debris sort's key, `lambda d: -d["radius"]`, as a C function: no
+// source compiled per call and nothing written into the builtins module
+// (PyRun_String with the builtins dict as its globals inserts
+// `__builtins__` there).
+PyObject* neg_radius(PyObject*, PyObject* d) {
+    static PyObject* key = nullptr;  // interned, held for good
+    if (key == nullptr && (key = PyUnicode_InternFromString("radius")) == nullptr)
+        return nullptr;
+    Ref r(PyObject_GetItem(d, key));
+    return r ? PyNumber_Negative(r.get()) : nullptr;
+}
+
+PyMethodDef kNegRadiusDef = {"_neg_radius", &neg_radius, METH_O, nullptr};
+
+// The key callable, made once (held for good). Borrowed, or nullptr.
+PyObject* neg_radius_key() {
+    static PyObject* key = nullptr;
+    if (key == nullptr) key = PyCFunction_New(&kNegRadiusDef, nullptr);
+    return key;
+}
+
 // THE DEBRIS (the deleted death.debris_specs). NEW tuple of dicts.
 PyObject* debris_specs(PyObject* const* a, PyObject* centre_obj) {
     PyObject *name_in = a[0], *pieces = a[1], *at = a[2], *loc = a[3], *parent_v = a[4],
@@ -538,9 +559,8 @@ PyObject* debris_specs(PyObject* const* a, PyObject* centre_obj) {
         if (!e || PyList_Append(out.get(), e.get()) < 0) return nullptr;
     }
     // out.sort(key=lambda d: -d["radius"]): stable, ties keep plan order.
-    Ref sort_key(PyRun_String("lambda d: -d['radius']", Py_eval_input,
-                              PyEval_GetBuiltins(), PyEval_GetBuiltins()));
-    Ref sort_kw(sort_key ? Py_BuildValue("{s:O}", "key", sort_key.get()) : nullptr);
+    PyObject* sort_key = neg_radius_key();
+    Ref sort_kw(sort_key ? Py_BuildValue("{s:O}", "key", sort_key) : nullptr);
     Ref sort_fn(sort_kw ? PyObject_GetAttrString(out.get(), "sort") : nullptr);
     Ref empty(sort_fn ? PyTuple_New(0) : nullptr);
     Ref sorted(empty ? PyObject_Call(sort_fn.get(), empty.get(), sort_kw.get()) : nullptr);
@@ -699,7 +719,7 @@ int set_rock(PyObject* o, bool flag) {
     }
     r->is_rock = flag ? 1 : 0;
     if (row) objects::wrote();
-    if (call_own("set_index_set_rock", {o, flag ? Py_True : Py_False}) < 0) return -1;
+    index_set_rock(o, flag);
     return call_mod_void("engine.appc.proximity_cache", "bump", {});
 }
 

@@ -113,8 +113,8 @@ def test_set_ai_on_a_rock_installs_nothing_and_logs(monkeypatch):
 
 def test_the_flag_reaches_the_set_index():
     """The native rosters read the index's copy, which the flag's writer
-    pushes (set_index_set_rock): a rock made after it joined its set leaves
-    the non-rock roster at once."""
+    pushes (rocks_native.h index_set_rock, a C call): a rock made after it
+    joined its set leaves the non-rock roster at once."""
     from engine.appc.sets import SetClass
     sets = App.g_kSetManager._sets
     saved = dict(sets)

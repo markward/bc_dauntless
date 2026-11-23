@@ -17,7 +17,8 @@ import sys
 import pytest
 
 import App
-from engine.appc.combat import _subsystem_world_position, apply_hit
+from engine.appc.combat import apply_hit
+from engine.appc.subsystems import subsystem_world_position
 from engine.appc.math import TGPoint3
 
 
@@ -91,7 +92,7 @@ def test_phaser_at_sensor_array_damages_hull_and_sensors(galaxy_ship):
 
     # Fire at the sensors' world-space position; weight should be 1.0
     # (impact distance = 0 → _splash_weight clamps to 1.0).
-    hit_point = _subsystem_world_position(galaxy_ship, sensors)
+    hit_point = subsystem_world_position(sensors, galaxy_ship)
 
     apply_hit(galaxy_ship, damage=100.0, hit_point=hit_point,
               source=None, normal=TGPoint3(0.0, 1.0, 0.0))

@@ -24,13 +24,20 @@ import math
 
 import pytest
 
-from engine.appc.combat import apply_hit, _shield_face_from_hit_point
+from _dauntless_host import combat_test_shield_face, handle_of
+from engine.appc.combat import apply_hit
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import obj_members  # noqa: E402
 
 FRONT, REAR, TOP, BOTTOM, LEFT, RIGHT = 0, 1, 2, 3, 4, 5
+
+
+def _shield_face_from_hit_point(ship, p):
+    """THE FACE RULE, the C the damage entry chooses by (damage.h
+    shield_face), on the ship's row."""
+    return combat_test_shield_face(handle_of(ship), (p.x, p.y, p.z))
 
 # Real Galaxy hull AABB half-extents in the units combat works in — world
 # units at GetScale() == 1, i.e. NIF x BC_MODEL_SCALE. Bubble semi-axes are

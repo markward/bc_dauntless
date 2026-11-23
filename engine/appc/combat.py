@@ -174,21 +174,6 @@ def _body_frame_delta(ship, hit_point):
     )
 
 
-def _subsystem_world_position(ship, subsystem):
-    """Return the world-space position of `subsystem` on `ship` -- the
-    splash catchment centre.
-
-    Delegates to `subsystems.subsystem_world_position`, the one mount
-    formula. This used to be a private copy of it, and when articulation
-    taught the shared one to follow a moving part the copy was missed: with
-    a Bird of Prey's wings up a wingtip cannon's catchment stayed ~0.9 ship
-    units away at its rest mount, against a hit point taken off the POSED
-    hull, so a direct hit on the drawn gun reached nothing.
-    """
-    from engine.appc.subsystems import subsystem_world_position
-    return subsystem_world_position(subsystem, ship)
-
-
 #: _splash_weight(r_sub, r_hit, d): the linear splash falloff -- 1.0 inside
 #: (or on) the subsystem sphere, linear to 0 at the combined edge, 0 at or
 #: beyond, 0.0 for a zero r_hit (no division). C (dauntless/combat/damage.h
@@ -388,101 +373,6 @@ def shield_bubble_entry(ship, ray_origin, ray_direction, max_dist: float):
     p.y += ship_pos.y
     p.z += ship_pos.z
     return p
-
-
-def _shield_face_from_hit_point(ship, hit_point) -> int:
-    """Hull-box dominant-axis selection via :func:`_body_frame_delta`.
-
-    Face indices follow the ``ShieldSubsystem`` class constants:
-    FRONT/REAR ↔ ±body-Y, TOP/BOTTOM ↔ ±body-Z, LEFT/RIGHT ↔ ∓body-X,
-    per CLAUDE.md's column-vector rotation convention
-    (``R.GetCol(0)`` = ship-right, ``R.GetCol(1)`` = ship-forward,
-    ``R.GetCol(2)`` = ship-up). Ships lacking ``GetWorldRotation``
-    receive identity R from :func:`_body_frame_delta`, so legacy
-    fixtures keep their pre-rotation behaviour.
-
-    The delta is measured from the hull AABB **centre** and normalised by the
-    hull **half-extents** before the dominant-axis compare — i.e. the hull box
-    is mapped to a unit cube, where "largest component" and "which face of the
-    box" are the same question. Comparing raw components instead applies a 45°
-    cone to a hull that is 4–8× longer than it is tall: on a Galaxy that labels
-    only 6.6% of the dorsal surface TOP (Sovereign 4.2%, Keldon 5.7%), billing
-    every other dorsal hit to FRONT/REAR/LEFT/RIGHT — and on hulls whose model
-    origin sits off the AABB centre (Sovereign −0.07 in Z, Keldon +0.14) it
-    inverts the dorsal/ventral call outright for hits near the mid-plane.
-
-    The normalisation is OUR design. Checked against the clean-room reference
-    2026-08-11 — what it settles, and what it does not:
-
-    * CONFIRMED, and it is why this approach is sound: ``ShieldClass`` holds
-      **no geometry at all**. Its object model (``sizeof 0x15C``,
-      reviewed-not-tested) is six per-facing scalars — ``m_curShields[6]``,
-      ``m_fraction[6]``, ``m_breached[6]`` — plus a seventh "combined" fraction
-      and a ``FloatRangeWatcher[7]``; the caps live on the companion
-      ShieldProperty. No extents, offsets, normals or bounding box anywhere in
-      the class. So BC's facing decision is necessarily made from hull geometry
-      held elsewhere, exactly as it is here.
-    * CONFIRMED: the facing set and order are front, rear, top, bottom, left,
-      right, with ``GetNumShields()`` a fixed 6 — matching ShieldSubsystem's
-      constants — and the seventh combined watcher slot matches our
-      ``_shield_watchers`` array of ``NUM_SHIELDS + 1``.
-    * CONFIRMED: of the 20 scripted ``ShieldClass_`` entries, every
-      facing-taking one takes an ALREADY-RESOLVED index. There is no scripted
-      entry that applies damage to a shield, and none that maps a point or a
-      direction to a facing. The chooser is engine-internal and was never
-      script-visible, so this function is filling a genuine engine gap rather
-      than duplicating surface the SDK could have called.
-    * ✅ SETTLED 2026-08-16 — ``stbc_reference`` ``spec/ShieldFacingDamage.md``
-      (``reviewed-not-tested``; the routines are unreconstructed — read from
-      the original, never executed). The chooser is **ShipClass::TestHit**
-      (``0x005AE730``), NOT ShieldClass, and it runs at collision-detection
-      time. The bubble lives on ShipClass (``+0x24C..+0x254`` semi-axes,
-      ``+0x258..+0x260`` centre), built from the MODEL bound half-extents × √3.
-
-      The normalisation here is **vindicated**: dividing by the semi-axes
-      rather than the raw half-extents differs only by uniform scalars (√3 and
-      two node scales), which cannot change which axis dominates. The axis →
-      index table and the y → z → x tie order both match the binary exactly.
-
-    ✅ **CLOSED 2026-08-19 — the input now matches too.** BC does not take the
-    dominant axis of the impact point; it takes it of the point where the
-    shot's SEGMENT ENTERS the ellipsoid. `apply_hit` now passes that entry
-    point (`shield_point`, from :func:`shield_bubble_entry`, which mirrors
-    §2.3 steps 4-6) instead of the hull impact, falling back to the hull point
-    for callers with no segment.
-
-    This function is unchanged — it always took a point and applied the right
-    rule; only what it is fed moved. Measured impact: sampling 400k shots at a
-    Galaxy, entry and impact chose different facings on **6.0%** of them.
-
-    ⚠️ The note this replaced said closing it "needs the segment plumbed to
-    this function, which no caller currently passes". That was true when
-    written and went stale: `shield_point` arrived later with the shield-impact
-    pipeline work, already computed by both weapon families, and sat unused by
-    the facing choice for weeks. If you are estimating work here, re-check what
-    the callers already pass before believing a comment about what is missing.
-
-    Two related divergences live elsewhere and are NOT this function's
-    problem, but belong in the same change: absorption is a pass-through ramp
-    rather than the strict cascade in ``ShieldSubsystem.ApplyDamage``, and
-    beams apply damage in 0.5 s pulses rather than per tick.
-
-    Ships with no cached box (not yet realized, headless, test fakes) fall back
-    to the raw-component compare, which is exact for an isotropic hull.
-    """
-    bx, by, bz = _body_frame_delta(ship, hit_point)
-    box = _hull_box_for(ship)
-    if box is not None:
-        (cx, cy, cz), (hx, hy, hz) = box
-        bx = (bx - cx) / hx
-        by = (by - cy) / hy
-        bz = (bz - cz) / hz
-    abs_x, abs_y, abs_z = abs(bx), abs(by), abs(bz)
-    if abs_y >= abs_x and abs_y >= abs_z:
-        return 0 if by >= 0 else 1
-    if abs_z >= abs_x:
-        return 2 if bz >= 0 else 3
-    return 4 if bx <= 0 else 5
 
 
 def cloak_shields_suspended(ship) -> bool:

@@ -5906,7 +5906,8 @@ def _model_extent_from_aabb(center: tuple, half_extents: tuple) -> float:
 def _cache_shield_hull_box(ship, center: tuple, half_extents: tuple) -> None:
     """Cache the ship's hull AABB on the ship for shield-face selection.
 
-    `combat._shield_face_from_hit_point` needs the hull's proportions to decide
+    THE FACE RULE (damage.h shield_face; its authority comment is in
+    native/src/combat/src/damage.cc) needs the hull's proportions to decide
     which shield face a world hit point belongs to: comparing raw body-frame
     components applies a 45° cone to a hull that is 4-8x longer than it is
     tall, so dorsal/ventral hits get billed to FRONT/REAR/LEFT/RIGHT. It also

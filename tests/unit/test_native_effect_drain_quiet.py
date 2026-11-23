@@ -315,12 +315,17 @@ def test_a_native_body_keeps_its_kinds_hold_and_gone_rule(monkeypatch):
                                "failed": 0, "damage": 1}
     finally:
         _h.effect_drain_set_test_body()
-    from engine.appc import ship_death
+    # The production body calls the death splash as C: seen through the
+    # death bodies' seam (Task 12 fix round 1).
     seen = []
-    monkeypatch.setattr(ship_death, "deliver_splash", seen.append)
-    eq.post(eq.SPLASH, ship)
-    eq.boundary()
-    assert seen == [ship]                   # the production body is back
+    _h._test_death_spy(lambda kind, *a: seen.append(a)
+                       if kind == "splash" else NotImplemented)
+    try:
+        eq.post(eq.SPLASH, ship)
+        eq.boundary()
+    finally:
+        _h._test_death_spy(None)
+    assert seen == [(ship,)]                # the production body is back
 
 
 def _subsystem_chains():

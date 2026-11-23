@@ -82,7 +82,8 @@ def _hit_and_deliver(target, damage=7.0, source=None, **kw):
 def test_the_python_hit_bodies_are_gone():
     for name in ("_apply_hit", "post_weapon_hit",
                  "_pick_primary_subsystem_for_dispatch",
-                 "_subsystem_state_flags", "_diff_state"):
+                 "_subsystem_state_flags", "_diff_state",
+                 "_shield_face_from_hit_point", "_subsystem_world_position"):
         assert not hasattr(combat, name), name
     for klass in ShieldSubsystem.__mro__:
         assert "ApplyDamage" not in vars(klass), klass.__name__
@@ -304,14 +305,23 @@ def _sm_hull_zero(hull):
     _sm.put(hull, _condition=0.0)
 
 
-def test_splash_calls_deliver_splash_from_c(monkeypatch):
+def test_splash_calls_the_c_splash_directly(monkeypatch):
+    """SPLASH's body calls the death splash as C (death_native.h
+    deliver_splash), seen through the death bodies' seam; a patched
+    ship_death.deliver_splash is never called (Option A)."""
     from engine.appc import ship_death
-    seen = []
-    monkeypatch.setattr(ship_death, "deliver_splash", lambda s: seen.append(s))
-    ship = App.ShipClass_Create()
-    eq.emit(eq.SPLASH, ship)
-    eq.boundary()
-    assert seen == [ship]
+    patched, seen = [], []
+    monkeypatch.setattr(ship_death, "deliver_splash", patched.append)
+    _h._test_death_spy(lambda kind, *a: seen.append(a)
+                       if kind == "splash" else NotImplemented)
+    try:
+        ship = App.ShipClass_Create()
+        eq.emit(eq.SPLASH, ship)
+        eq.boundary()
+    finally:
+        _h._test_death_spy(None)
+    assert seen == [(ship,)]
+    assert patched == []
 
 
 def test_weapon_hit_posts_the_event_from_c(monkeypatch):

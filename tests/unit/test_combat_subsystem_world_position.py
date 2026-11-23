@@ -1,6 +1,9 @@
-"""Tests for combat._subsystem_world_position — body->world via column R."""
+"""The splash catchment centre, subsystems.subsystem_world_position --
+body->world via column R. (combat._subsystem_world_position, the forwarder
+these tests were written against, was deleted from engine/ by C runtime
+phase 2 Task 12 fix round 1; its frozen copy is the damage oracle's.)"""
 
-from engine.appc.combat import _subsystem_world_position
+from engine.appc.subsystems import subsystem_world_position
 from engine.appc.math import TGMatrix3, TGPoint3
 
 
@@ -29,7 +32,7 @@ def test_identity_rotation_passes_position_through_plus_ship_origin():
                      rotation=TGMatrix3())  # identity
     sub = _FakeSub(TGPoint3(1.0, 2.0, 3.0))
 
-    p = _subsystem_world_position(ship, sub)
+    p = subsystem_world_position(sub, ship)
 
     assert p.x == 11.0
     assert p.y == 22.0
@@ -46,7 +49,7 @@ def test_y_rotation_90deg_maps_body_x_to_world_minus_z():
     ship = _FakeShip(location=TGPoint3(0.0, 0.0, 0.0), rotation=R)
     sub = _FakeSub(TGPoint3(1.0, 0.0, 0.0))
 
-    p = _subsystem_world_position(ship, sub)
+    p = subsystem_world_position(sub, ship)
 
     assert abs(p.x - 0.0) < 1e-6
     assert abs(p.y - 0.0) < 1e-6
@@ -60,7 +63,7 @@ def test_no_rotation_attribute_treats_R_as_identity():
             return TGPoint3(5.0, 5.0, 5.0)
 
     sub = _FakeSub(TGPoint3(1.0, 1.0, 1.0))
-    p = _subsystem_world_position(_NoRotShip(), sub)
+    p = subsystem_world_position(sub, _NoRotShip())
 
     assert p.x == 6.0
     assert p.y == 6.0

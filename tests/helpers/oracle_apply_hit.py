@@ -12,14 +12,93 @@ combat.py at a413d4e67, statement for statement, with two substitutions:
   subsystems_native.cc sh_apply_damage) is shield_apply_damage below, the
   face written raw (the record, no watcher: as that body wrote it); a test
   double's own ApplyDamage is still called, as the body called it;
-* the module-level helpers it called (weapon_splash_radius, shields_block,
-  the subsystem walk, the mount formula, the splash weight, the shield
-  face, _WEAPON_TYPE_IDS) are combat's own, read at call time.
+* the module-level helpers it called are FROZEN here too wherever their
+  engine name is now the C under test (fix round 1): the subsystem walk
+  (_iter_subsystems, the deleted Python walk; combat._iter_subsystems is
+  the C walk that builds the native arm's mount order), the splash weight
+  (oracle_death._splash_weight, the deleted Python falloff;
+  combat._splash_weight is damage.h splash_falloff), and the shield face
+  (_shield_face_from_hit_point, the deleted Python face rule; the C is
+  damage.cc shield_face). The reference arm therefore reads none of the
+  native damage code it is held against. weapon_splash_radius,
+  shields_block, _WEAPON_TYPE_IDS and the face rule's body frame and hull
+  box (_body_frame_delta, _hull_box_for) stay combat's own (Python, the
+  engine's live readers, read at call time), and the
+  mount formula is subsystems.subsystem_world_position (Python, the
+  engine's readers'; the native hit reads the C mount).
 
 install(mp) routes combat.apply_hit through this oracle for the life of
 `mp` (the reference arm). Never imported by engine/. Our design.
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers.oracle_death import _splash_weight
+
+
+# ── Frozen helpers (C runtime phase 2 Task 12 fix round 1) ──────────────────
+
+def _iter_subsystems(ship):
+    """The deleted combat._iter_subsystems (a413d4e67), FROZEN: every leaf
+    subsystem on `ship`, the hull excluded -- each top-level subsystem
+    (GetSubsystems) followed by its children; the legacy GetNumChildSubsystems
+    / GetChildSubsystem(i) pair for a ship without GetSubsystems; none for a
+    TGObject whose class does not implement GetSubsystems (a plain
+    DamageableObject) or an object with neither surface (a debris chunk)."""
+    import _dauntless_host as _host
+    from engine.core.ids import TGObject, implements
+    if isinstance(ship, TGObject) and not implements(ship, "GetSubsystems"):
+        return
+    hull = ship.GetHull()
+
+    if hasattr(ship, "GetSubsystems"):
+        for s in ship.GetSubsystems():
+            if s is None or s is hull:
+                continue
+            yield s
+            children = _host.subsystem_children(s)
+            if children:
+                for c in children:
+                    if c is not None and c is not hull:
+                        yield c
+        return
+
+    if not hasattr(ship, "GetNumChildSubsystems"):
+        return
+
+    n = ship.GetNumChildSubsystems()
+    for i in range(n):
+        s = ship.GetChildSubsystem(i)
+        if s is not None and s is not hull:
+            yield s
+
+
+def _subsystem_world_position(ship, subsystem):
+    """The deleted combat._subsystem_world_position forwarder: the splash
+    catchment centre, subsystems.subsystem_world_position (the one Python
+    mount formula, articulation included)."""
+    from engine.appc.subsystems import subsystem_world_position
+    return subsystem_world_position(subsystem, ship)
+
+
+def _shield_face_from_hit_point(ship, hit_point) -> int:
+    """The deleted combat._shield_face_from_hit_point (a413d4e67), FROZEN:
+    the hull-box dominant-axis face rule. Its authority text moved to the C
+    it was ported to (native/src/combat/src/damage.cc shield_face). The body
+    frame and the scaled hull box are combat's live Python readers'
+    (_body_frame_delta, _hull_box_for: shield_bubble_entry's), not C."""
+    from engine.appc import combat
+    bx, by, bz = combat._body_frame_delta(ship, hit_point)
+    box = combat._hull_box_for(ship)
+    if box is not None:
+        (cx, cy, cz), (hx, hy, hz) = box
+        bx = (bx - cx) / hx
+        by = (by - cy) / hy
+        bz = (bz - cz) / hz
+    abs_x, abs_y, abs_z = abs(bx), abs(by), abs(bz)
+    if abs_y >= abs_x and abs_y >= abs_z:
+        return 0 if by >= 0 else 1
+    if abs_z >= abs_x:
+        return 2 if bz >= 0 else 3
+    return 4 if bx <= 0 else 5
 
 
 def shield_apply_damage(shields, face, amount):
@@ -271,7 +350,7 @@ def apply_hit(ship, damage: float, hit_point, source, *,
         # None — collisions, splash damage, any caller without a segment —
         # falls back to the hull point. BC runs the hull test first in that
         # case too (§2.3 step 5).
-        face = combat._shield_face_from_hit_point(
+        face = _shield_face_from_hit_point(
             ship, hit_point if shield_point is None else shield_point)
         before = remaining
         if _commit:
@@ -330,19 +409,19 @@ def apply_hit(ship, damage: float, hit_point, source, *,
         #
         #    `w` is still recorded in `allocations`: it ranks which subsystem
         #    the impact VFX names as primary, which must stay distance-based.
-        for sub in combat._iter_subsystems(ship):
+        for sub in _iter_subsystems(ship):
             pos = sub.GetPosition() if hasattr(sub, "GetPosition") else None
             if pos is None:
                 continue
             r_sub = sub.GetRadius() if hasattr(sub, "GetRadius") else 0.0
-            h_world = combat._subsystem_world_position(ship, sub)
+            h_world = _subsystem_world_position(ship, sub)
             dx = hit_point.x - h_world.x
             dy = hit_point.y - h_world.y
             dz = hit_point.z - h_world.z
             d = (dx * dx + dy * dy + dz * dz) ** 0.5
             if d >= r_sub + r_hit:
                 continue
-            w = combat._splash_weight(r_sub, r_hit, d)
+            w = _splash_weight(r_sub, r_hit, d)
             if w <= 0.0:
                 continue
             allocations.append((sub, w))

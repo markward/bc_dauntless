@@ -228,9 +228,10 @@ bool dmg_target_representable(const Mirror& m, int64_t ship);
 // generator is a ShipSubsystem row).
 bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship);
 
-// combat._shield_face_from_hit_point (the hull-box rule, DM H5): the face
-// index (ShieldSubsystem.FRONT_SHIELDS .. RIGHT_SHIELDS) `point` belongs to.
-// Exposed for the tests (damage_test.cc).
+// THE FACE RULE (the hull-box rule, DM H5; the authority comment is above
+// its definition in damage.cc): the face index (ShieldSubsystem.FRONT_SHIELDS
+// .. RIGHT_SHIELDS) `point` belongs to. Exposed for the tests (damage_test.cc
+// and the binding combat_test_shield_face).
 int shield_face(const Mirror& m, int64_t ship, const Vec3& point);
 
 // combat._splash_weight (DM H3): the linear falloff, 1 inside the

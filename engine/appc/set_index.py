@@ -28,7 +28,8 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   points push each object's ship, ROCK and TORPEDO flags, which the
   native rosters (and the add door's `_non_torpedo` rebuild, Stage 7d) read
   (native App layer Stage 3c). The rock flag is the object record's
-  (rocks_native.h THE FLAG); its writer pushes it too (set_index_set_rock).
+  (rocks_native.h THE FLAG); its writer pushes it too (rocks_native.h
+  index_set_rock, a C call).
 - **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
   write of that dict (`push_set_order`, from sets._SetDict): the native
   rosters walk the sets in it.

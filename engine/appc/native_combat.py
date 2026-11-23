@@ -8773,8 +8773,9 @@ def _dmg_class_of(cls) -> int:
 # -- and raises what the deleted body raised (None, float()'s error) or a
 # RuntimeError naming a case the native hit cannot answer. The `class` and
 # `by_design` reasons went with the Python bodies (a DamageSystem on an
-# object that is no ShipSubsystem answers False, uncounted: the caller's
-# own body writes it, until slice 3 of Task 12). The fast entry's
+# object that is no ShipSubsystem answers False, uncounted: DamageableObject.
+# DamageSystem's C body writes it, death_native.h THE CONDITION WRITE). The
+# fast entry's
 # None (the reused context already installed by an enclosing call) retries
 # with a fresh context (_dmg_fresh_context), as the deleted Python steps
 # did. A call made before configure() raises (_require_live; configure()
@@ -9104,8 +9105,9 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
         return True
     if done is False:
         # Not a ShipSubsystem: not the chain's (no reason counted since C
-        # runtime phase 2 Task 12 deleted `class`); the caller's own body
-        # writes it (DamageableObject.DamageSystem, until Task 12 slice 3).
+        # runtime phase 2 Task 12 deleted `class`); DamageableObject.
+        # DamageSystem's C body writes it (death_native.h THE CONDITION
+        # WRITE, its refusal branch).
         return False
     return _dmg_refused(done, "DamageSystem", ship)
 

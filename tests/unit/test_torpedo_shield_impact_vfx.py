@@ -22,7 +22,7 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers.one_set import share_one_set
 
 # Galaxy AABB half-extents x BC_MODEL_SCALE, as _cache_shield_hull_box leaves
-# them. Values from native model_aabb (see combat._shield_face_from_hit_point).
+# them. Values from native model_aabb (see damage.h shield_face, the face rule).
 from engine.host_loop import BC_MODEL_SCALE
 from tests.helpers import obj_members  # noqa: E402
 
