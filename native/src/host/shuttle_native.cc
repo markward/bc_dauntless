@@ -6,6 +6,7 @@
 #include "method_table.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
+#include "travel_native.h"
 
 #include "dauntless/combat/py_math.h"
 
@@ -1250,6 +1251,807 @@ int turned(PyObject* a, PyObject* b, double* out) {
     return 0;
 }
 
+// ── S7b: the Starbase 12 half (launch, dock, bay legs, AI builders, the
+// bay queue; the deleted Python, statement for statement) ────────────────
+
+constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToDock = 5,
+              kLeavingDocks = 7, kApproaching = 9, kEntering = 10,
+              kWaiting = 11;
+
+// Interned names and strings the legs use (shuttle_native.h, S7b).
+struct LegNames {
+    PyObject *GetWarpEngineSubsystem, *GetWarpSequence, *IsPlaying, *Abort, *is_dewarp_driving,
+        *_end_dewarp_drive, *GetAllSets, *RemoveObjectFromSet, *ClearAI, *SetAI, *GetAI,
+        *EnableCollisionsWith, *AddPythonFuncHandlerForInstance, *SetInterruptable,
+        *SetPreprocessingMethod, *SetContainedAI, *SetScriptModule, *GetScriptInstance,
+        *SetTargetObjectName, *SetInterceptDistance, *SetInSystemWarpDistance,
+        *SetTargetWaypointName, *SetLoopCount, *SetResetIfInterrupted, *SetDoubleCheckAllDone,
+        *SetSkipDormant, *AddAI, *SetDestinationSetName, *SetDestinationPlacementName,
+        *setdefault, *start, *CreateAI, *AvoidObstacles, *CreateShip, *home_station_orig;
+    // strings
+    PyObject *ai_avoid, *ai_intercept, *ai_waypoints, *ai_undock, *ai_round, *ai_warp, *ai_enter,
+        *ai_hold, *ai_wait, *mod_intercept, *mod_follow, *mod_warp, *mod_stay, *warp_far,
+        *warp_home, *round_point, *script, *owner_name, *exploding, *empty;
+    PyObject *f_point, *f_in_system_warp;   // _POINT_GU, _IN_SYSTEM_WARP_GU
+} L{};
+
+int need_record(PyObject* o) {
+    if (is_record(o)) return 0;
+    PyErr_Format(PyExc_TypeError, "a shuttle record, not %.200s", Py_TYPE(o)->tp_name);
+    return -1;
+}
+
+// `field = v` on a record (the old value released after).
+void put(PyObject*& slot, PyObject* v) {
+    PyObject* old = slot;
+    slot = Py_NewRef(v);
+    Py_XDECREF(old);
+}
+
+// The record's field, NEW.
+PyObject* got(PyObject* slot) { return Py_NewRef(slot != nullptr ? slot : Py_None); }
+
+// shuttle_service._enter(shuttle, phase), BY NAME at each call (D7-5: one
+// slice only, until S7c ports the dispatch; a test's patch of `_enter`
+// stays live). 0, or -1.
+int enter(PyObject* shp, int phase) {
+    Ref r(sh::call_mod("engine.systems.shuttle_service", "_enter", {shp, g_phase[phase]}));
+    return r ? 0 : -1;
+}
+
+// isinstance(obj, module.<cls>) as a REAL type test (X3: never
+// __class__ / __instancecheck__); the class read at the call. 1, 0, -1.
+int real_isinstance(PyObject* obj, const char* module, const char* cls) {
+    Ref c(sh::mod_attr(module, cls));
+    if (!c) return -1;
+    if (!PyType_Check(c.get())) {
+        PyErr_Format(PyExc_TypeError, "%s.%s is not a class", module, cls);
+        return -1;
+    }
+    return PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(c.get())) ? 1 : 0;
+}
+
+// A travel body (pybind: it throws) as a C helper: 0, or -1 with the
+// Python error (cxx_errors.h).
+template <class F>
+int travel_call(F&& f) {
+    try {
+        f();
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+// _stop_warp(ship): 0, or -1.
+int stop_warp(PyObject* ship) {
+    Ref sub(call(ship, L.GetWarpEngineSubsystem));
+    if (!sub) return -1;
+    int t = real_isinstance(sub.get(), "engine.appc.warp_state", "WarpEngineSubsystem");
+    if (t <= 0) return t;
+    Ref seq(call(sub.get(), L.GetWarpSequence));
+    if (!seq) return -1;
+    t = real_isinstance(seq.get(), "engine.appc.warp", "WarpSequence");
+    if (t < 0) return -1;
+    if (t) {
+        const int playing = truth_of_call(seq.get(), L.IsPlaying);
+        if (playing < 0) return -1;
+        if (playing && call_void(seq.get(), L.Abort) < 0) return -1;
+    }
+    Ref driving(call_attr(sub.get(), L.is_dewarp_driving));   // a Python method
+    if (!driving) return -1;
+    t = PyObject_IsTrue(driving.get());
+    if (t < 0) return -1;
+    if (t && call_attr_void(sub.get(), L._end_dewarp_drive, {}) < 0) return -1;
+    return travel_call([&] { travel::warp_end_flythrough(ship); });
+}
+
+// _remove_from_sets(ship): 0, or -1.
+int remove_from_sets(PyObject* ship) {
+    Ref sm(sh::mod_attr("App", "g_kSetManager"));
+    if (!sm) return -1;
+    Ref all(call_attr(sm.get(), L.GetAllSets));
+    if (!all) return -1;
+    Ref sets(PySequence_List(all.get()));
+    if (!sets) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(sets.get()); ++i) {
+        PyObject* pset = PyList_GET_ITEM(sets.get(), i);   // the list holds it
+        Ref name(call(ship, n.GetName));
+        if (!name) return -1;
+        Ref held(get_object(pset, name.get()));
+        if (!held) return -1;
+        if (held.get() == ship && call_attr_void(pset, L.RemoveObjectFromSet, {name.get()}) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+// _release_bay(shuttle): 0, or -1.
+int release_bay(PyObject* shp) {
+    Record* r = rec(shp);
+    // `station, shuttle.bay_station = shuttle.bay_station, None`
+    Ref station(r->bay_station != nullptr ? r->bay_station : Py_NewRef(Py_None));
+    r->bay_station = Py_NewRef(Py_None);
+    if (station.get() != Py_None && r->ship != Py_None) {
+        Ref ship(got(r->ship));
+        return call_void(ship.get(), L.EnableCollisionsWith, {station.get(), g_one});
+    }
+    return 0;
+}
+
+// _release_dock(shuttle): 0, or -1.
+int release_dock(PyObject* shp) {
+    Record* r = rec(shp);
+    Ref dock(r->dock_mask != nullptr ? r->dock_mask : Py_NewRef(Py_None));
+    r->dock_mask = Py_NewRef(Py_None);
+    if (dock.get() != Py_None && r->ship != Py_None) {
+        Ref ship(got(r->ship));
+        return call_void(ship.get(), L.EnableCollisionsWith, {dock.get(), g_one});
+    }
+    return 0;
+}
+
+// _hold_bay(shuttle, station): 0, or -1.
+int hold_bay(PyObject* shp, PyObject* station) {
+    Record* r = rec(shp);
+    if (r->bay_station != Py_None && r->bay_station != station && release_bay(shp) < 0)
+        return -1;
+    Ref ship(got(r->ship));
+    if (call_void(ship.get(), L.EnableCollisionsWith, {station, g_zero}) < 0) return -1;
+    put(r->bay_station, station);
+    return 0;
+}
+
+// _mask_dock(shuttle, dock): 0, or -1.
+int mask_dock(PyObject* shp, PyObject* dock) {
+    Record* r = rec(shp);
+    if (r->dock_mask != dock && release_dock(shp) < 0) return -1;
+    Ref ship(got(r->ship));
+    if (call_void(ship.get(), L.EnableCollisionsWith, {dock, g_zero}) < 0) return -1;
+    put(r->dock_mask, dock);
+    return 0;
+}
+
+// _dock(shuttle): 0, or -1.
+int dock(PyObject* shp) {
+    if (release_bay(shp) < 0 || release_dock(shp) < 0) return -1;
+    Record* r = rec(shp);
+    Ref ship(got(r->ship));
+    if (ship.get() != Py_None) {
+        if (stop_warp(ship.get()) < 0) return -1;
+        Ref pset(call(ship.get(), n.GetContainingSet));
+        if (!pset) return -1;
+        if (pset.get() != Py_None) {
+            Ref cleared(call(ship.get(), L.ClearAI));
+            if (!cleared) {   // `except Exception: pass`: a dead ship has no AI
+                if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+                PyErr_Clear();
+            }
+            Ref name(got(r->name));
+            if (call_attr_void(pset.get(), L.RemoveObjectFromSet, {name.get()}) < 0) return -1;
+        }
+    }
+    r->phase = kDocked;
+    r->timer = kDockS;
+    put(r->dock_name, Py_None);
+    r->bearing_accum = 0.0;
+    put(r->bearing_prev, Py_None);
+    put(r->ai, Py_None);
+    r->leg = 0;
+    return 0;
+}
+
+// _avoiding(ship, ai): NEW, the AvoidObstacles preprocessor round `ai`.
+PyObject* avoiding(PyObject* ship, PyObject* ai) {
+    Ref pre_mod(PyImport_ImportModule("AI.Preprocessors"));
+    if (!pre_mod) return nullptr;
+    Ref pre(call_app("PreprocessingAI_Create", {ship, L.ai_avoid}));
+    if (!pre || call_void(pre.get(), L.SetInterruptable, {g_one}) < 0) return nullptr;
+    Ref avoid(call_attr(pre_mod.get(), L.AvoidObstacles));
+    if (!avoid) return nullptr;
+    if (call_void(pre.get(), L.SetPreprocessingMethod, {avoid.get(), n.Update}) < 0) return nullptr;
+    if (call_void(pre.get(), L.SetContainedAI, {ai}) < 0) return nullptr;
+    return pre.release();
+}
+
+// _give_ai(shuttle, ai): 0, or -1.
+int give_ai(PyObject* shp, PyObject* ai) {
+    Record* r = rec(shp);
+    Ref ship(got(r->ship));
+    if (ai == Py_None) {
+        if (call_void(ship.get(), L.ClearAI) < 0) return -1;
+    } else if (call_void(ship.get(), L.SetAI, {ai}) < 0) {
+        return -1;
+    }
+    put(r->ai, ai);
+    r->leg = r->phase;
+    r->held = false;
+    return 0;
+}
+
+// _leg_done(shuttle): 1, 0, or -1.
+int leg_done(PyObject* shp) {
+    Record* r = rec(shp);
+    Ref ship(got(r->ship));
+    Ref ai(call(ship.get(), L.GetAI));
+    if (!ai) return -1;
+    return ai.get() != r->ai ? 1 : 0;
+}
+
+// _plain(ship, name, module): NEW.
+PyObject* plain(PyObject* ship, PyObject* name, PyObject* module) {
+    Ref ai(call_app("PlainAI_Create", {ship, name}));
+    if (!ai || call_void(ai.get(), L.SetScriptModule, {module}) < 0 ||
+        call_void(ai.get(), L.SetInterruptable, {g_one}) < 0)
+        return nullptr;
+    return ai.release();
+}
+
+// _intercept(ship, target, distance): NEW.
+PyObject* intercept(PyObject* ship, PyObject* target, PyObject* distance) {
+    Ref ai(plain(ship, L.ai_intercept, L.mod_intercept));
+    if (!ai) return nullptr;
+    Ref script(call(ai.get(), L.GetScriptInstance));
+    if (!script || call_void(script.get(), L.SetTargetObjectName, {target}) < 0 ||
+        call_void(script.get(), L.SetInterceptDistance, {distance}) < 0 ||
+        call_void(script.get(), L.SetInSystemWarpDistance, {L.f_in_system_warp}) < 0)
+        return nullptr;
+    return ai.release();
+}
+
+// _follow(ship, waypoint): NEW.
+PyObject* follow(PyObject* ship, PyObject* waypoint) {
+    Ref ai(plain(ship, L.ai_waypoints, L.mod_follow));
+    if (!ai) return nullptr;
+    Ref script(call(ai.get(), L.GetScriptInstance));
+    if (!script || call_void(script.get(), L.SetTargetWaypointName, {waypoint}) < 0)
+        return nullptr;
+    return ai.release();
+}
+
+// App.SequenceAI_Create(ship, name) set up as every leg's sequence: NEW.
+PyObject* sequence(PyObject* ship, PyObject* name) {
+    Ref seq(call_app("SequenceAI_Create", {ship, name}));
+    if (!seq || call_void(seq.get(), L.SetInterruptable, {g_one}) < 0 ||
+        call_void(seq.get(), L.SetLoopCount, {g_one}) < 0 ||
+        call_void(seq.get(), L.SetResetIfInterrupted, {g_one}) < 0 ||
+        call_void(seq.get(), L.SetDoubleCheckAllDone, {g_zero}) < 0 ||
+        call_void(seq.get(), L.SetSkipDormant, {g_zero}) < 0)
+        return nullptr;
+    return seq.release();
+}
+
+// `_give_ai(s, _avoiding(s.ship, <leg>))`, `leg` NEW (stolen): 0, or -1.
+int give_avoiding(PyObject* shp, PyObject* leg_new) {
+    Ref leg(leg_new);
+    if (!leg) return -1;
+    Ref ship(got(rec(shp)->ship));
+    Ref ai(avoiding(ship.get(), leg.get()));
+    if (!ai) return -1;
+    return give_ai(shp, ai.get());
+}
+
+// `_give_ai(s, _avoiding(s.ship, _intercept(s.ship, <point>(s))))`.
+int give_avoiding_intercept(PyObject* shp, const char* base) {
+    Ref ship(got(rec(shp)->ship));
+    Ref point(point_name(base, shp));
+    if (!point) return -1;
+    return give_avoiding(shp, intercept(ship.get(), point.get(), L.f_point));
+}
+
+// _start_undocking(s): 0, or -1.
+int start_undocking(PyObject* shp) {
+    Ref undock(PyImport_ImportModule("AI.Compound.UndockFromStarbase"));
+    if (!undock) return -1;
+    Ref station(home_station());
+    if (!station) return -1;
+    if (station.get() == Py_None) {
+        PyErr_SetString(PyExc_RuntimeError, "no Starbase 12 to undock from");
+        return -1;
+    }
+    Ref ship(got(rec(shp)->ship));
+    Ref undock_ai(call_attr(undock.get(), L.CreateAI, {ship.get(), station.get()}));
+    if (!undock_ai) return -1;
+    if (undock_ai.get() == Py_None) {
+        PyErr_SetString(PyExc_RuntimeError, "Starbase 12 has no docking exit");
+        return -1;
+    }
+    if (exit_point(station.get()) < 0) return -1;
+    Ref seq(sequence(ship.get(), L.ai_undock));
+    if (!seq || call_void(seq.get(), L.AddAI, {undock_ai.get()}) < 0) return -1;
+    Ref out(follow(ship.get(), s.exit_point));
+    if (!out || call_void(seq.get(), L.AddAI, {out.get()}) < 0) return -1;
+    if (hold_bay(shp, station.get()) < 0) return -1;
+    return give_ai(shp, seq.get());
+}
+
+// _round_point(s): NEW, the waypoint's name or None.
+PyObject* round_point(PyObject* shp) {
+    Ref station(home_station());
+    if (!station) return nullptr;
+    Ref pset(get_set(s.home_set));
+    if (!pset) return nullptr;
+    Ref lane(Py_NewRef(Py_None));
+    if (pset.get() != Py_None) {
+        Ref name(point_name(kLaneName, shp));
+        if (!name) return nullptr;
+        lane.reset(get_object(pset.get(), name.get()));
+        if (!lane) return nullptr;
+    }
+    if (station.get() == Py_None || lane.get() == Py_None) Py_RETURN_NONE;
+    Ref ship(got(rec(shp)->ship));
+    Ref held(call(ship.get(), n.GetContainingSet));
+    if (!held) return nullptr;
+    if (held.get() != pset.get()) Py_RETURN_NONE;
+    double p[3], c[3], q[3];
+    Ref lp(call(ship.get(), n.GetWorldLocation));
+    if (!lp || xyz(lp.get(), p) < 0) return nullptr;
+    Ref lc(call(station.get(), n.GetWorldLocation));
+    if (!lc || xyz(lc.get(), c) < 0) return nullptr;
+    Ref lq(call(lane.get(), n.GetWorldLocation));
+    if (!lq || xyz(lq.get(), q) < 0) return nullptr;
+    const double ahead = 0.0 + (c[0] - p[0]) * (q[0] - p[0]) + (c[1] - p[1]) * (q[1] - p[1]) +
+                         (c[2] - p[2]) * (q[2] - p[2]);
+    if (ahead <= 0.0) Py_RETURN_NONE;
+    Ref axis(lane_axis(pset.get(), s.home_set));
+    if (!axis) return nullptr;
+    if (axis.get() == Py_None) Py_RETURN_NONE;
+    PyObject* parts[4];
+    if (unpack(axis.get(), 4, parts) < 0) return nullptr;
+    Ref origin(parts[0]), fwd(parts[1]), side_t(parts[2]), up(parts[3]);
+    double b[3];
+    for (int i = 0; i < 3; ++i) {
+        Ref v(PySequence_GetItem(side_t.get(), i));
+        if (!v || as_double(v.get(), &b[i]) < 0) return nullptr;
+    }
+    const double sign =
+        0.0 + (p[0] - c[0]) * b[0] + (p[1] - c[1]) * b[1] + (p[2] - c[2]) * b[2] >= 0.0 ? 1.0
+                                                                                      : -1.0;
+    Ref radius(call(station.get(), n.GetRadius));
+    double rad;
+    if (!radius || as_double(radius.get(), &rad) < 0) return nullptr;
+    const double r = (kStationClearGu > rad ? kStationClearGu : rad) + kRoundMarginGu;
+    Ref wp(placement(pset.get(), L.round_point, g_f4));
+    if (!wp) return nullptr;
+    Ref x(PyFloat_FromDouble(c[0] + sign * r * b[0]));
+    Ref y(PyFloat_FromDouble(c[1] + sign * r * b[1]));
+    Ref z(PyFloat_FromDouble(c[2] + sign * r * b[2]));
+    if (!x || !y || !z) return nullptr;
+    if (call_void(wp.get(), n.SetTranslateXYZ, {x.get(), y.get(), z.get()}) < 0 ||
+        call_void(wp.get(), n.AlignToVectors, {fwd.get(), up.get()}) < 0 ||
+        call_void(wp.get(), n.UpdateNodeOnly) < 0)
+        return nullptr;
+    return Py_NewRef(L.round_point);
+}
+
+// _start_departing(s): 0, or -1.
+int start_departing(PyObject* shp) {
+    Ref ship(got(rec(shp)->ship));
+    Ref lane(point_name(kLaneName, shp));
+    if (!lane) return -1;
+    Ref leg(intercept(ship.get(), lane.get(), L.f_point));
+    if (!leg) return -1;
+    Ref out(avoiding(ship.get(), leg.get()));
+    if (!out) return -1;
+    Ref rp(round_point(shp));
+    if (!rp) return -1;
+    if (rp.get() == Py_None) return give_ai(shp, out.get());
+    Ref seq(sequence(ship.get(), L.ai_round));
+    if (!seq) return -1;
+    Ref round(follow(ship.get(), rp.get()));
+    if (!round || call_void(seq.get(), L.AddAI, {round.get()}) < 0 ||
+        call_void(seq.get(), L.AddAI, {out.get()}) < 0)
+        return -1;
+    return give_ai(shp, seq.get());
+}
+
+// _warp_to(s, module): 0, or -1.
+int warp_to(PyObject* shp, PyObject* module) {
+    Ref ship(got(rec(shp)->ship));
+    Ref ai(plain(ship.get(), L.ai_warp, L.mod_warp));
+    if (!ai) return -1;
+    Ref script(call(ai.get(), L.GetScriptInstance));
+    if (!script || call_void(script.get(), L.SetDestinationSetName, {module}) < 0) return -1;
+    Ref lane(point_name(kLaneName, shp));
+    if (!lane || call_void(script.get(), L.SetDestinationPlacementName, {lane.get()}) < 0)
+        return -1;
+    return give_ai(shp, ai.get());
+}
+
+int start_warping_out(PyObject* shp) { return warp_to(shp, L.warp_far); }
+int start_warping_back(PyObject* shp) { return warp_to(shp, L.warp_home); }
+
+// _start_approaching(s): 0, or -1.
+int start_approaching(PyObject* shp) {
+    Ref station(home_station());
+    if (!station) return -1;
+    if (station.get() == Py_None) return enter(shp, kWaiting);
+    if (entry_points(station.get()) < 0) return -1;
+    return give_avoiding_intercept(shp, kApproachPoint);
+}
+
+// _start_entering(s): 0, or -1.
+int start_entering(PyObject* shp) {
+    Ref station(home_station());
+    if (!station) return -1;
+    if (station.get() == Py_None) return enter(shp, kWaiting);
+    if (entry_points(station.get()) < 0) return -1;
+    Ref ship(got(rec(shp)->ship));
+    Ref seq(sequence(ship.get(), L.ai_enter));
+    if (!seq) return -1;
+    Ref to_approach(follow(ship.get(), s.approach_point));
+    if (!to_approach || call_void(seq.get(), L.AddAI, {to_approach.get()}) < 0) return -1;
+    Ref to_entry(follow(ship.get(), s.entry));
+    if (!to_entry || call_void(seq.get(), L.AddAI, {to_entry.get()}) < 0) return -1;
+    if (hold_bay(shp, station.get()) < 0) return -1;
+    return give_ai(shp, seq.get());
+}
+
+// _start_waiting(s): 0, or -1.
+int start_waiting(PyObject* shp) {
+    if (release_bay(shp) < 0) return -1;
+    return give_avoiding_intercept(shp, kLaneName);
+}
+
+// `_distance(s.ship, other) > / <= limit`: 1, 0, or -1.
+int farther(PyObject* shp, PyObject* other, double limit) {
+    Ref ship(got(rec(shp)->ship));
+    double d;
+    if (distance(ship.get(), other, &d) < 0) return -1;
+    return d > limit ? 1 : 0;
+}
+
+// _pushed_from_bay(s): 1, 0, or -1.
+int pushed_from_bay(PyObject* shp) {
+    Ref ship(got(rec(shp)->ship));
+    Ref pset(call(ship.get(), n.GetContainingSet));
+    if (!pset) return -1;
+    if (pset.get() == Py_None) return 0;
+    Ref mouth(get_object(pset.get(), s.exit_end));
+    if (!mouth) return -1;
+    if (mouth.get() == Py_None) return 0;
+    return farther(shp, mouth.get(), kPushedGu);
+}
+
+// _check_undocking(s): 0, or -1.
+int check_undocking(PyObject* shp) {
+    const int done = leg_done(shp);
+    if (done < 0) return -1;
+    if (done) {
+        if (release_bay(shp) < 0) return -1;
+        return enter(shp, kDeparting);
+    }
+    if (g.bay_busy) return enter(shp, kDeparting);
+    const int pushed = pushed_from_bay(shp);
+    if (pushed < 0) return -1;
+    return pushed ? enter(shp, kDeparting) : 0;
+}
+
+// _check_departing(s): 0, or -1.
+int check_departing(PyObject* shp) {
+    Record* r = rec(shp);
+    if (r->bay_station != Py_None) {
+        Ref station(got(r->bay_station));
+        const int clear = farther(shp, station.get(), kStationClearGu);
+        if (clear < 0 || (clear && release_bay(shp) < 0)) return -1;
+    }
+    const int done = leg_done(shp);
+    if (done < 0) return -1;
+    if (!done) return 0;
+    if (release_bay(shp) < 0) return -1;
+    return enter(shp, kWarpingOut);
+}
+
+// _check_warp(s, src, dest, arrived, retry): 0, or -1.
+int check_warp(PyObject* shp, PyObject* src, PyObject* dest, int arrived, int retry) {
+    Ref ship(got(rec(shp)->ship));
+    Ref pset(call(ship.get(), n.GetContainingSet));
+    if (!pset) return -1;
+    if (pset.get() == Py_None) return 0;
+    bool busy = false;
+    if (travel_call([&] { busy = travel::warp_is_ship_warping(ship.get()); }) < 0) return -1;
+    if (busy) return 0;
+    if (travel_call([&] { busy = travel::warp_is_arriving(ship.get()); }) < 0) return -1;
+    if (busy) return 0;
+    Ref name(call_attr(pset.get(), n.GetName));
+    if (!name) return -1;
+    int t = compare_true(name.get(), dest, Py_EQ);
+    if (t < 0) return -1;
+    if (t) return enter(shp, arrived);
+    name.reset(call_attr(pset.get(), n.GetName));
+    if (!name) return -1;
+    t = compare_true(name.get(), src, Py_EQ);
+    if (t <= 0) return t;
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    return enter(shp, retry);
+}
+
+int check_warping_out(PyObject* shp) {
+    return check_warp(shp, s.home_set, s.far_set, kToDock, kDeparting);
+}
+
+int check_warping_back(PyObject* shp) {
+    return check_warp(shp, s.far_set, s.home_set, kApproaching, kLeavingDocks);
+}
+
+// _hold(s): 0, or -1.
+int hold(PyObject* shp) {
+    if (release_bay(shp) < 0) return -1;
+    Ref ship(got(rec(shp)->ship));
+    if (give_avoiding(shp, plain(ship.get(), L.ai_hold, L.mod_stay)) < 0) return -1;
+    Record* r = rec(shp);
+    r->held = true;
+    g.hold_seq += 1;
+    r->held_seq = g.hold_seq;
+    return 0;
+}
+
+// The roster's i-th record, BORROWED (the list holds it), or nullptr with
+// TypeError for an entry that is not a record.
+PyObject* roster_at(Py_ssize_t i) {
+    PyObject* o = PyList_GET_ITEM(g.roster, i);
+    return need_record(o) < 0 ? nullptr : o;
+}
+
+// _bay_free(s): 1, 0, or -1.
+int bay_free(PyObject* shp) {
+    if (g.bay_busy) return 0;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        PyObject* o = roster_at(i);
+        if (o == nullptr) return -1;
+        const int ph = rec(o)->phase;
+        if (o != shp && (ph == kEntering || ph == kUndocking)) return 0;
+    }
+    return 1;
+}
+
+// _arrival_held(): 1, 0, or -1.
+int arrival_held() {
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        PyObject* o = roster_at(i);
+        if (o == nullptr) return -1;
+        if (rec(o)->phase == kApproaching && rec(o)->held) return 1;
+    }
+    return 0;
+}
+
+// _next_arrival(): BORROWED, the held arrival with the lowest held_seq (the
+// first of equals, as min), Py_None, or nullptr.
+PyObject* next_arrival() {
+    PyObject* best = Py_None;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(g.roster); ++i) {
+        PyObject* o = roster_at(i);
+        if (o == nullptr) return nullptr;
+        if (rec(o)->phase != kApproaching || !rec(o)->held) continue;
+        if (best == Py_None || rec(o)->held_seq < rec(best)->held_seq) best = o;
+    }
+    return best;
+}
+
+// `_home_station() is None`: 1, 0, or -1.
+int no_home_station() {
+    Ref station(home_station());
+    if (!station) return -1;
+    return station.get() == Py_None ? 1 : 0;
+}
+
+// _check_approaching(s): 0, or -1.
+int check_approaching(PyObject* shp) {
+    const int gone = no_home_station();
+    if (gone < 0) return -1;
+    if (gone) return enter(shp, kWaiting);
+    if (rec(shp)->held) {
+        const int bay = bay_free(shp);
+        if (bay <= 0) return bay;
+        PyObject* next = next_arrival();
+        if (next == nullptr) return -1;
+        return next == shp ? enter(shp, kEntering) : 0;
+    }
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    int go = bay_free(shp);
+    if (go < 0) return -1;
+    if (go) {
+        const int held = arrival_held();
+        if (held < 0) return -1;
+        go = !held;
+    }
+    return go ? enter(shp, kEntering) : hold(shp);
+}
+
+// _check_entering(s): 0, or -1.
+int check_entering(PyObject* shp) {
+    const int gone = no_home_station();
+    if (gone < 0) return -1;
+    if (gone) return enter(shp, kWaiting);
+    if (g.bay_busy) return enter(shp, kApproaching);
+    Ref ship(got(rec(shp)->ship));
+    Ref pset(call(ship.get(), n.GetContainingSet));
+    if (!pset) return -1;
+    Ref entry(Py_NewRef(Py_None)), end(Py_NewRef(Py_None));
+    if (pset.get() != Py_None) {
+        entry.reset(get_object(pset.get(), s.entry));
+        if (!entry) return -1;
+        end.reset(get_object(pset.get(), s.entry_end));
+        if (!end) return -1;
+    }
+    int off = entry.get() == Py_None || end.get() == Py_None;
+    if (!off) {
+        off = farther(shp, entry.get(), kPushedGu);
+        if (off < 0) return -1;
+    }
+    if (off) return enter(shp, kApproaching);
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    const int short_of = farther(shp, end.get(), kDockedGu);
+    if (short_of < 0) return -1;
+    return short_of ? enter(shp, kApproaching) : dock(shp);
+}
+
+// _check_waiting(s): 0, or -1.
+int check_waiting(PyObject* shp) {
+    const int gone = no_home_station();
+    if (gone < 0) return -1;
+    if (!gone) return enter(shp, kApproaching);
+    const int done = leg_done(shp);
+    if (done <= 0) return done;
+    Ref ship(got(rec(shp)->ship));
+    return give_avoiding(shp, plain(ship.get(), L.ai_wait, L.mod_stay));
+}
+
+// _launch(shuttle): 0, or -1.
+int launch(PyObject* shp) {
+    Ref station(home_station());
+    if (!station) return -1;
+    if (station.get() == Py_None) return 0;
+    Ref pset(call(station.get(), n.GetContainingSet));
+    if (!pset) return -1;
+    Ref pose(hardpoint_world(station.get(), s.bay_exit));
+    if (!pose) return -1;
+    PyObject* pfu[3];
+    if (unpack(pose.get(), 3, pfu) < 0) return -1;
+    Ref pos(pfu[0]), fwd(pfu[1]), up(pfu[2]);
+    Record* r = rec(shp);
+    Ref ship(got(r->ship));
+    if (ship.get() == Py_None) {
+        Ref lsh(PyImport_ImportModule("loadspacehelper"));
+        if (!lsh) return -1;
+        Ref create_ship(PyObject_GetAttr(lsh.get(), L.CreateShip));
+        if (!create_ship) return -1;
+        Ref create(PyObject_GetAttr(create_ship.get(), L.home_station_orig));
+        if (!create) {
+            if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+            PyErr_Clear();   // getattr(..., default)
+            create.reset(Py_NewRef(create_ship.get()));
+        }
+        Ref name(got(r->name));
+        PyObject* const args[6] = {L.script, pset.get(), name.get(), L.empty, g_zero, g_zero};
+        ship.reset(PyObject_Vectorcall(create.get(), args, 6, nullptr));
+        if (!ship) return -1;
+        put(r->ship, ship.get());
+        if (ship.get() == Py_None) {
+            PyErr_SetString(PyExc_RuntimeError, "CreateShip returned no ship");
+            return -1;
+        }
+        Ref et(sh::mod_attr("App", "ET_OBJECT_EXPLODING"));
+        if (!et ||
+            call_void(ship.get(), L.AddPythonFuncHandlerForInstance, {et.get(), L.exploding}) < 0)
+            return -1;
+    } else {
+        Ref name(got(r->name));
+        Ref held(get_object(pset.get(), name.get()));
+        if (!held) return -1;
+        if (held.get() != ship.get()) {
+            if (remove_from_sets(ship.get()) < 0) return -1;
+            name.reset(got(r->name));
+            if (call_attr_void(pset.get(), n.AddObjectToSet, {ship.get(), name.get()}) < 0)
+                return -1;
+        }
+    }
+    if (call_void(ship.get(), n.SetTranslate, {pos.get()}) < 0 ||
+        call_void(ship.get(), n.AlignToVectors, {fwd.get(), up.get()}) < 0 ||
+        call_void(ship.get(), n.UpdateNodeOnly) < 0)
+        return -1;
+    {
+        Ref index(PyLong_FromLongLong(r->index));
+        if (!index) return -1;
+        Ref tagged(sh::call_mod("engine.systems.owners", "tag", {ship.get(), L.owner_name,
+                                                                 index.get()}));
+        if (!tagged) return -1;
+    }
+    if (g.battle != nullptr) {
+        Ref battle(Py_NewRef(g.battle));
+        Ref start(PyObject_GetAttr(battle.get(), L.start));
+        if (!start) return -1;
+        Ref setdefault(PyObject_GetAttr(start.get(), L.setdefault));
+        if (!setdefault) return -1;
+        Ref index(PyLong_FromLongLong(r->index));
+        if (!index) return -1;
+        Ref conds(sh::call_mod("engine.systems.shuttle_service", "_conditions", {ship.get()}));
+        if (!conds) return -1;
+        PyObject* const args[2] = {index.get(), conds.get()};
+        Ref done(PyObject_Vectorcall(setdefault.get(), args, 2, nullptr));
+        if (!done) return -1;
+    }
+    r->bearing_accum = 0.0;
+    return enter(shp, kUndocking);
+}
+
+// ── S7b bindings ─────────────────────────────────────────────────────────
+
+// A `fn(shuttle)` binding: the shuttle must be a record.
+template <int (*F)(PyObject*)>
+PyObject* leg_entry(PyObject*, PyObject* shp) {
+    if (need_record(shp) < 0 || F(shp) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+template <int (*F)(PyObject*)>
+PyObject* bool_entry(PyObject*, PyObject* shp) {
+    if (need_record(shp) < 0) return nullptr;
+    const int t = F(shp);
+    if (t < 0) return nullptr;
+    return PyBool_FromLong(t);
+}
+
+PyObject* py_stop_warp(PyObject*, PyObject* ship) {
+    if (stop_warp(ship) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_remove_from_sets(PyObject*, PyObject* ship) {
+    if (remove_from_sets(ship) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_hold_bay(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_hold_bay(shuttle, station)", nargs, 2) < 0 ||
+        need_record(args[0]) < 0 || hold_bay(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_mask_dock(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_mask_dock(shuttle, dock)", nargs, 2) < 0 || need_record(args[0]) < 0 ||
+        mask_dock(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_avoiding(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_avoiding(ship, ai)", nargs, 2) < 0) return nullptr;
+    return avoiding(args[0], args[1]);
+}
+
+PyObject* py_give_ai(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_give_ai(shuttle, ai)", nargs, 2) < 0 || need_record(args[0]) < 0 ||
+        give_ai(args[0], args[1]) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_plain(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs_is("shuttle_plain(ship, name, module)", nargs, 3) < 0) return nullptr;
+    return plain(args[0], args[1], args[2]);
+}
+
+PyObject* py_intercept(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 && nargs != 3) {
+        PyErr_Format(PyExc_TypeError,
+                     "shuttle_intercept(ship, target, distance=_POINT_GU): %zd given", nargs);
+        return nullptr;
+    }
+    return intercept(args[0], args[1], nargs == 3 ? args[2] : L.f_point);
+}
+
+PyObject* py_arrival_held(PyObject*, PyObject*) {
+    const int t = arrival_held();
+    if (t < 0) return nullptr;
+    return PyBool_FromLong(t);
+}
+
 // ── the bindings ─────────────────────────────────────────────────────────
 
 PyObject* py_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -1373,11 +2175,6 @@ PyObject* py_choice_index(PyObject*, PyObject* n_obj) {
 PyObject* py_lane_name(PyObject*, PyObject* sh_) { return point_name(kLaneName, sh_); }
 PyObject* py_approach_name(PyObject*, PyObject* sh_) { return point_name(kApproachPoint, sh_); }
 
-PyObject* py_lane_axis(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_lane_axis(pSet, set_name)", nargs, 2) < 0) return nullptr;
-    return lane_axis(args[0], args[1]);
-}
-
 PyObject* py_add_lane(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs_is("shuttle_add_lane(pSet, set_name)", nargs, 2) < 0) return nullptr;
     if (add_lane(args[0], args[1]) < 0) return nullptr;
@@ -1397,13 +2194,6 @@ PyObject* py_home_station(PyObject*, PyObject*) { return home_station(); }
 PyObject* py_hardpoint_world(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs_is("shuttle_hardpoint_world(station, hardpoint)", nargs, 2) < 0) return nullptr;
     return hardpoint_world(args[0], args[1]);
-}
-
-PyObject* py_bay_pose(PyObject*, PyObject* station) { return hardpoint_world(station, s.bay_exit); }
-
-PyObject* py_placement(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_placement(pSet, name, speed)", nargs, 3) < 0) return nullptr;
-    return placement(args[0], args[1], args[2]);
 }
 
 PyObject* py_entry_points(PyObject*, PyObject* station) {
@@ -1486,8 +2276,6 @@ PyMethodDef g_defs[] = {
      "shuttle_lane_name(s): 'SB12 Shuttle Lane <index>'."},
     {"shuttle_approach_name", &guarded<&py_approach_name>, METH_O,
      "shuttle_approach_name(s): 'SB12 Shuttle Approach <index>'."},
-    {"shuttle_lane_axis", fast(&guarded<&py_lane_axis>), METH_FASTCALL,
-     "shuttle_lane_axis(pSet, set_name): (origin, forward, side, up) or None."},
     {"shuttle_add_lane", fast(&guarded<&py_add_lane>), METH_FASTCALL,
      "shuttle_add_lane(pSet, set_name): the lane point and its ten ring points."},
     {"shuttle_both_regions", &guarded<&py_both_regions>, METH_NOARGS,
@@ -1496,10 +2284,6 @@ PyMethodDef g_defs[] = {
      "shuttle_home_station(): Starbase 12 if in its set and alive, else None."},
     {"shuttle_hardpoint_world", fast(&guarded<&py_hardpoint_world>), METH_FASTCALL,
      "shuttle_hardpoint_world(station, hardpoint): world (location, forward, up)."},
-    {"shuttle_bay_pose", &guarded<&py_bay_pose>, METH_O,
-     "shuttle_bay_pose(station): world (location, forward, up) of 'Docking Exit Start'."},
-    {"shuttle_placement", fast(&guarded<&py_placement>), METH_FASTCALL,
-     "shuttle_placement(pSet, name, speed): get or create the waypoint."},
     {"shuttle_entry_points", &guarded<&py_entry_points>, METH_O,
      "shuttle_entry_points(station): the bay entry waypoints and the approach ring."},
     {"shuttle_exit_point", &guarded<&py_exit_point>, METH_O,
@@ -1514,6 +2298,65 @@ PyMethodDef g_defs[] = {
      "shuttle_radial(ship, dock): dock -> ship in the dock's frame."},
     {"shuttle_turned", fast(&guarded<&py_turned>), METH_FASTCALL,
      "shuttle_turned(a, b): the angle between directions a and b, 0..pi."},
+    // S7b: the Starbase 12 half.
+    {"shuttle_stop_warp", &guarded<&py_stop_warp>, METH_O,
+     "shuttle_stop_warp(ship): stop the NPC warp the ship is flying, if any."},
+    {"shuttle_remove_from_sets", &guarded<&py_remove_from_sets>, METH_O,
+     "shuttle_remove_from_sets(ship): out of every set that holds it."},
+    {"shuttle_dock", &guarded<&leg_entry<&dock>>, METH_O,
+     "shuttle_dock(s): out of its set, no AI, no warp; DOCKED for DOCK_S."},
+    {"shuttle_launch", &guarded<&leg_entry<&launch>>, METH_O,
+     "shuttle_launch(s): create or re-add at Starbase 12's bay exit and undock."},
+    {"shuttle_hold_bay", fast(&guarded<&py_hold_bay>), METH_FASTCALL,
+     "shuttle_hold_bay(s, station): collisions with the station off (a bay leg)."},
+    {"shuttle_release_bay", &guarded<&leg_entry<&release_bay>>, METH_O,
+     "shuttle_release_bay(s): collisions with the bay leg's station back on."},
+    {"shuttle_mask_dock", fast(&guarded<&py_mask_dock>), METH_FASTCALL,
+     "shuttle_mask_dock(s, dock): collisions with the dry dock off."},
+    {"shuttle_release_dock", &guarded<&leg_entry<&release_dock>>, METH_O,
+     "shuttle_release_dock(s): collisions with the dry dock back on."},
+    {"shuttle_avoiding", fast(&guarded<&py_avoiding>), METH_FASTCALL,
+     "shuttle_avoiding(ship, ai): `ai` inside BC's AvoidObstacles preprocessor."},
+    {"shuttle_give_ai", fast(&guarded<&py_give_ai>), METH_FASTCALL,
+     "shuttle_give_ai(s, ai): the ship's AI (None: none) and the leg remembered."},
+    {"shuttle_leg_done", &guarded<&bool_entry<&leg_done>>, METH_O,
+     "shuttle_leg_done(s): the leg's AI finished (the ship no longer runs it)."},
+    {"shuttle_plain", fast(&guarded<&py_plain>), METH_FASTCALL,
+     "shuttle_plain(ship, name, module): an interruptable PlainAI."},
+    {"shuttle_intercept", fast(&guarded<&py_intercept>), METH_FASTCALL,
+     "shuttle_intercept(ship, target, distance=_POINT_GU): the Intercept PlainAI."},
+    {"shuttle_start_undocking", &guarded<&leg_entry<&start_undocking>>, METH_O,
+     "shuttle_start_undocking(s): the UNDOCKING leg."},
+    {"shuttle_start_departing", &guarded<&leg_entry<&start_departing>>, METH_O,
+     "shuttle_start_departing(s): the DEPARTING leg."},
+    {"shuttle_start_warping_out", &guarded<&leg_entry<&start_warping_out>>, METH_O,
+     "shuttle_start_warping_out(s): the WARPING_OUT leg."},
+    {"shuttle_start_warping_back", &guarded<&leg_entry<&start_warping_back>>, METH_O,
+     "shuttle_start_warping_back(s): the WARPING_BACK leg."},
+    {"shuttle_start_approaching", &guarded<&leg_entry<&start_approaching>>, METH_O,
+     "shuttle_start_approaching(s): the APPROACHING leg."},
+    {"shuttle_start_entering", &guarded<&leg_entry<&start_entering>>, METH_O,
+     "shuttle_start_entering(s): the ENTERING leg."},
+    {"shuttle_start_waiting", &guarded<&leg_entry<&start_waiting>>, METH_O,
+     "shuttle_start_waiting(s): the WAITING leg."},
+    {"shuttle_check_undocking", &guarded<&leg_entry<&check_undocking>>, METH_O,
+     "shuttle_check_undocking(s): the UNDOCKING check."},
+    {"shuttle_check_departing", &guarded<&leg_entry<&check_departing>>, METH_O,
+     "shuttle_check_departing(s): the DEPARTING check."},
+    {"shuttle_check_warping_out", &guarded<&leg_entry<&check_warping_out>>, METH_O,
+     "shuttle_check_warping_out(s): the WARPING_OUT check."},
+    {"shuttle_check_warping_back", &guarded<&leg_entry<&check_warping_back>>, METH_O,
+     "shuttle_check_warping_back(s): the WARPING_BACK check."},
+    {"shuttle_check_approaching", &guarded<&leg_entry<&check_approaching>>, METH_O,
+     "shuttle_check_approaching(s): the APPROACHING check (the bay queue)."},
+    {"shuttle_check_entering", &guarded<&leg_entry<&check_entering>>, METH_O,
+     "shuttle_check_entering(s): the ENTERING check."},
+    {"shuttle_check_waiting", &guarded<&leg_entry<&check_waiting>>, METH_O,
+     "shuttle_check_waiting(s): the WAITING check."},
+    {"shuttle_bay_free", &guarded<&bool_entry<&bay_free>>, METH_O,
+     "shuttle_bay_free(s): neither the player's nor another shuttle's bay."},
+    {"shuttle_arrival_held", &guarded<&py_arrival_held>, METH_NOARGS,
+     "shuttle_arrival_held(): a shuttle holds outside the bay, waiting to enter."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -1575,6 +2418,71 @@ int install(PyObject* module) {
     };
     for (const auto& e : names_)
         if ((*e.slot = str(e.text)) == nullptr) return -1;
+    const struct {
+        PyObject** slot;
+        const char* text;
+    } leg_names[] = {
+        {&L.GetWarpEngineSubsystem, "GetWarpEngineSubsystem"},
+        {&L.GetWarpSequence, "GetWarpSequence"},
+        {&L.IsPlaying, "IsPlaying"},
+        {&L.Abort, "Abort"},
+        {&L.is_dewarp_driving, "is_dewarp_driving"},
+        {&L._end_dewarp_drive, "_end_dewarp_drive"},
+        {&L.GetAllSets, "GetAllSets"},
+        {&L.RemoveObjectFromSet, "RemoveObjectFromSet"},
+        {&L.ClearAI, "ClearAI"},
+        {&L.SetAI, "SetAI"},
+        {&L.GetAI, "GetAI"},
+        {&L.EnableCollisionsWith, "EnableCollisionsWith"},
+        {&L.AddPythonFuncHandlerForInstance, "AddPythonFuncHandlerForInstance"},
+        {&L.SetInterruptable, "SetInterruptable"},
+        {&L.SetPreprocessingMethod, "SetPreprocessingMethod"},
+        {&L.SetContainedAI, "SetContainedAI"},
+        {&L.SetScriptModule, "SetScriptModule"},
+        {&L.GetScriptInstance, "GetScriptInstance"},
+        {&L.SetTargetObjectName, "SetTargetObjectName"},
+        {&L.SetInterceptDistance, "SetInterceptDistance"},
+        {&L.SetInSystemWarpDistance, "SetInSystemWarpDistance"},
+        {&L.SetTargetWaypointName, "SetTargetWaypointName"},
+        {&L.SetLoopCount, "SetLoopCount"},
+        {&L.SetResetIfInterrupted, "SetResetIfInterrupted"},
+        {&L.SetDoubleCheckAllDone, "SetDoubleCheckAllDone"},
+        {&L.SetSkipDormant, "SetSkipDormant"},
+        {&L.AddAI, "AddAI"},
+        {&L.SetDestinationSetName, "SetDestinationSetName"},
+        {&L.SetDestinationPlacementName, "SetDestinationPlacementName"},
+        {&L.setdefault, "setdefault"},
+        {&L.start, "start"},
+        {&L.CreateAI, "CreateAI"},
+        {&L.AvoidObstacles, "AvoidObstacles"},
+        {&L.CreateShip, "CreateShip"},
+        {&L.home_station_orig, "_dauntless_home_station_orig"},
+        {&L.ai_avoid, "SB12ShuttleAvoid"},
+        {&L.ai_intercept, "SB12ShuttleIntercept"},
+        {&L.ai_waypoints, "SB12ShuttleWaypoints"},
+        {&L.ai_undock, "SB12ShuttleUndock"},
+        {&L.ai_round, "SB12ShuttleRound"},
+        {&L.ai_warp, "SB12ShuttleWarp"},
+        {&L.ai_enter, "SB12ShuttleEnter"},
+        {&L.ai_hold, "SB12ShuttleHold"},
+        {&L.ai_wait, "SB12ShuttleWait"},
+        {&L.mod_intercept, "Intercept"},
+        {&L.mod_follow, "FollowWaypoints"},
+        {&L.mod_warp, "Warp"},
+        {&L.mod_stay, "Stay"},
+        {&L.warp_far, "Systems.DryDock.DryDock"},
+        {&L.warp_home, "Systems.Starbase12.Starbase12"},
+        {&L.round_point, kRoundPoint},
+        {&L.script, kScript},
+        {&L.owner_name, kOwnerName},
+        {&L.exploding, "engine.systems.shuttle_service.ObjectExploding"},
+        {&L.empty, ""},
+    };
+    for (const auto& e : leg_names)
+        if ((*e.slot = str(e.text)) == nullptr) return -1;
+    if ((L.f_point = PyFloat_FromDouble(kPointGu)) == nullptr ||
+        (L.f_in_system_warp = PyFloat_FromDouble(kInSystemWarpGu)) == nullptr)
+        return -1;
     if ((g_zero = PyLong_FromLong(0)) == nullptr || (g_one = PyLong_FromLong(1)) == nullptr ||
         (g_two = PyLong_FromLong(2)) == nullptr || (g_f2 = PyFloat_FromDouble(2.0)) == nullptr ||
         (g_f4 = PyFloat_FromDouble(4.0)) == nullptr || (g_f5 = PyFloat_FromDouble(5.0)) == nullptr)

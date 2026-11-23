@@ -98,8 +98,10 @@ deleted outright docks only the shuttles that were in it.
 
 The record, the module state, the service's own random stream, the
 constants and the geometry / bay-point helpers are C (C runtime phase 2 T19b
-S7a: native/src/host/shuttle_native.{h,cc}, whose header states the rules);
-the names below bind them. A C helper calling another calls its C body.
+S7a: native/src/host/shuttle_native.{h,cc}, whose header states the rules),
+and so is the Starbase 12 half: launch, dock, the bay legs, the AI builders
+and the bay queue (S7b); the names below bind them. A C helper calling
+another calls its C body; a C leg entering a phase calls `_enter` by name.
 """
 from __future__ import annotations
 
@@ -265,17 +267,12 @@ def reset() -> None:
 # ── Lanes ────────────────────────────────────────────────────────────────────
 
 # The lane helpers are C (shuttle_native.h, THE HELPERS): _lane_name(s),
-# _approach_name(s), _lane_axis(pSet, set_name) -> (origin, forward, side,
-# up) or None, _add_lane(pSet, set_name), _both_regions().
+# _approach_name(s), _add_lane(pSet, set_name), _both_regions() (_lane_axis
+# is C-internal since S7b).
 _lane_name = _h.shuttle_lane_name
 _approach_name = _h.shuttle_approach_name
-_lane_axis = _h.shuttle_lane_axis
 _add_lane = _h.shuttle_add_lane
 _both_regions = _h.shuttle_both_regions
-
-
-def _xyz(p) -> tuple:
-    return (p.x, p.y, p.z)
 
 
 def on_region_built(pSet, set_name: str) -> None:
@@ -322,58 +319,14 @@ def _restart() -> None:
 
 # ── Docking in and out of the world ──────────────────────────────────────────
 
-def _stop_warp(ship) -> None:
-    """Stop the NPC warp `ship` is flying, if any. With the renderer on, a
-    warp is a flythrough: the ship waits in BC's "warp" set for the transit
-    and a later step of its WarpSequence (_PlacePlayerAction) drops it into
-    the destination set, whatever the AI or the service did meanwhile. The
-    playing sequence is the one the ship's warp engine holds
-    (WarpSequence.Play attaches it); Abort cancels its pending steps. The
-    warp state goes back to not warping and any warp-in slide ends."""
-    from engine.appc import warp, warp_state
-    sub = ship.GetWarpEngineSubsystem()
-    if not isinstance(sub, warp_state.WarpEngineSubsystem):
-        return
-    seq = sub.GetWarpSequence()
-    if isinstance(seq, warp.WarpSequence) and seq.IsPlaying():
-        seq.Abort()
-    if sub.is_dewarp_driving():
-        sub._end_dewarp_drive()
-    warp_state.end_flythrough(ship)
-
-
-def _remove_from_sets(ship) -> None:
-    """Take `ship` out of every set that holds it (as _PlacePlayerAction
-    does before it places a ship)."""
-    import App
-    for pSet in list(App.g_kSetManager.GetAllSets()):
-        name = ship.GetName()
-        if pSet.GetObject(name) is ship:
-            pSet.RemoveObjectFromSet(name)
-
-
-def _dock(shuttle: Shuttle) -> None:
-    """Take the shuttle out of its set, drop its AI and stop any warp it is
-    flying; it waits DOCK_S."""
-    _release_bay(shuttle)
-    _release_dock(shuttle)
-    ship = shuttle.ship
-    if ship is not None:
-        _stop_warp(ship)
-        pSet = ship.GetContainingSet()
-        if pSet is not None:
-            try:
-                ship.ClearAI()
-            except Exception:  # noqa: BLE001 - a dead ship has no AI to drop
-                pass
-            pSet.RemoveObjectFromSet(shuttle.name)
-    shuttle.phase = Phase.DOCKED
-    shuttle.timer = DOCK_S
-    shuttle.dock_name = None
-    shuttle.bearing_accum = 0.0
-    shuttle.bearing_prev = None
-    shuttle.ai = None
-    shuttle.leg = None
+# C (shuttle_native.h, S7b): _stop_warp(ship) stops the NPC warp `ship`
+# is flying, if any (its WarpSequence aborted, any warp-in slide ended,
+# the flythrough released); _remove_from_sets(ship) takes it out of every
+# set that holds it; _dock(shuttle) takes the shuttle out of its set, drops
+# its AI and stops any warp it is flying: it waits DOCK_S.
+_stop_warp = _h.shuttle_stop_warp
+_remove_from_sets = _h.shuttle_remove_from_sets
+_dock = _h.shuttle_dock
 
 
 # C (shuttle_native.h): _home_station() -> Starbase 12 if it is in its set
@@ -381,43 +334,15 @@ def _dock(shuttle: Shuttle) -> None:
 # (location, forward, up) of a position / orientation hardpoint, the way
 # DockWithStarbase.MakeWaypoints turns a bay point into a pose
 # (AttributeError when the station has none); _bay_pose(station) -> that of
-# "Docking Exit Start".
+# "Docking Exit Start" (C-internal since S7b: _launch reads it C to C).
 _home_station = _h.shuttle_home_station
 _hardpoint_world = _h.shuttle_hardpoint_world
-_bay_pose = _h.shuttle_bay_pose
 
 
-def _launch(shuttle: Shuttle) -> None:
-    """Create (first time) or re-add the shuttle at Starbase 12's exit point
-    and start the undock. No live Starbase 12: it stays docked."""
-    station = _home_station()
-    if station is None:
-        return
-    pSet = station.GetContainingSet()
-    pos, fwd, up = _bay_pose(station)
-    ship = shuttle.ship
-    if ship is None:
-        import loadspacehelper
-        create = getattr(loadspacehelper.CreateShip,
-                         "_dauntless_home_station_orig", loadspacehelper.CreateShip)
-        ship = create(SCRIPT, pSet, shuttle.name, "", 0, 0)
-        shuttle.ship = ship
-        if ship is None:
-            raise RuntimeError("CreateShip returned no ship")
-        import App
-        ship.AddPythonFuncHandlerForInstance(
-            App.ET_OBJECT_EXPLODING, __name__ + ".ObjectExploding")
-    elif pSet.GetObject(shuttle.name) is not ship:
-        _remove_from_sets(ship)
-        pSet.AddObjectToSet(ship, shuttle.name)
-    ship.SetTranslate(pos)
-    ship.AlignToVectors(fwd, up)
-    ship.UpdateNodeOnly()
-    owners.tag(ship, OWNER_NAME, shuttle.index)
-    if _st.battle is not None:
-        _st.battle.start.setdefault(shuttle.index, _conditions(ship))
-    shuttle.bearing_accum = 0.0
-    _enter(shuttle, Phase.UNDOCKING)
+# C (S7b): _launch(shuttle) creates (first time) or re-adds the shuttle at
+# Starbase 12's exit point and starts the undock; no live Starbase 12: it
+# stays docked.
+_launch = _h.shuttle_launch
 
 
 class _ShuttleOwner:
@@ -644,190 +569,35 @@ def install(qb) -> bool:
 
 # ── Bay points ───────────────────────────────────────────────────────────────
 
-# C (shuttle_native.h): _placement(pSet, name, speed) gets or creates a
-# waypoint as DockWithStarbase.MakeWaypoints does; _entry_points(station)
+# C (shuttle_native.h): _entry_points(station)
 # builds "Docking Entry" -> "Docking Entry End", the approach point
 # _CLEAR_GU outside the bay mouth (farther: _ROUND_MARGIN_GU outside the
 # station's radius) and round it one approach / holding point per shuttle;
 # _exit_point(station) the clearance point _CLEAR_GU beyond "Docking Exit
-# End".
-_placement = _h.shuttle_placement
+# End". (_placement, which gets or creates a waypoint as
+# DockWithStarbase.MakeWaypoints does, is C-internal since S7b.)
 _entry_points = _h.shuttle_entry_points
 _exit_point = _h.shuttle_exit_point
 
 
 # ── Legs ─────────────────────────────────────────────────────────────────────
 
-def _hold_bay(shuttle: Shuttle, station) -> None:
-    """Collisions between the shuttle and the station off (a bay leg)."""
-    if shuttle.bay_station is not None and shuttle.bay_station is not station:
-        _release_bay(shuttle)
-    shuttle.ship.EnableCollisionsWith(station, 0)
-    shuttle.bay_station = station
-
-
-def _release_bay(shuttle: Shuttle) -> None:
-    """Collisions with the bay leg's station back on."""
-    station, shuttle.bay_station = shuttle.bay_station, None
-    if station is not None and shuttle.ship is not None:
-        shuttle.ship.EnableCollisionsWith(station, 1)
-
-
-def _mask_dock(shuttle: Shuttle, dock) -> None:
-    """Collisions between the shuttle and the dry dock it flies to and
-    circles off, so the AvoidObstacles preprocessor (which reads the same
-    per-pair mask) never steers it away from its own dock."""
-    if shuttle.dock_mask is not dock:
-        _release_dock(shuttle)
-    shuttle.ship.EnableCollisionsWith(dock, 0)
-    shuttle.dock_mask = dock
-
-
-def _release_dock(shuttle: Shuttle) -> None:
-    """Collisions with the dry dock back on."""
-    dock, shuttle.dock_mask = shuttle.dock_mask, None
-    if dock is not None and shuttle.ship is not None:
-        shuttle.ship.EnableCollisionsWith(dock, 1)
-
-
-def _avoiding(ship, ai):
-    """`ai` inside BC's AvoidObstacles preprocessor, built as the SDK's own
-    compound AIs build it (E1M1_AI_Shuttle1.py; the engine swaps in its optimised
-    node, engine/appc/ai_optimized.py, in place of the Python class).
-    Controller ruling R10: every open-space leg and hold avoids obstacles;
-    the bay and circling legs do not (the target station's collision mask
-    keeps it out of the scan where a wrapped leg flies at it). Finishes
-    when `ai` does."""
-    import App
-    import AI.Preprocessors
-    pre = App.PreprocessingAI_Create(ship, "SB12ShuttleAvoid")
-    pre.SetInterruptable(1)
-    pre.SetPreprocessingMethod(AI.Preprocessors.AvoidObstacles(), "Update")
-    pre.SetContainedAI(ai)
-    return pre
-
-
-def _give_ai(shuttle: Shuttle, ai) -> None:
-    """Hand the ship this leg's AI (None: no AI) and remember the leg."""
-    if ai is None:
-        shuttle.ship.ClearAI()
-    else:
-        shuttle.ship.SetAI(ai)
-    shuttle.ai = ai
-    shuttle.leg = shuttle.phase
-    shuttle.held = False
-
-
-def _leg_done(shuttle: Shuttle) -> bool:
-    """The leg's AI finished: the AI driver clears a finished tree."""
-    return shuttle.ship.GetAI() is not shuttle.ai
-
-
-def _plain(ship, name: str, module: str):
-    import App
-    ai = App.PlainAI_Create(ship, name)
-    ai.SetScriptModule(module)
-    ai.SetInterruptable(1)
-    return ai
-
-
-def _intercept(ship, target: str, distance: float = _POINT_GU):
-    ai = _plain(ship, "SB12ShuttleIntercept", "Intercept")
-    script = ai.GetScriptInstance()
-    script.SetTargetObjectName(target)
-    script.SetInterceptDistance(distance)
-    script.SetInSystemWarpDistance(_IN_SYSTEM_WARP_GU)
-    return ai
-
-
-def _follow(ship, waypoint: str):
-    ai = _plain(ship, "SB12ShuttleWaypoints", "FollowWaypoints")
-    ai.GetScriptInstance().SetTargetWaypointName(waypoint)
-    return ai
-
-
-def _start_undocking(s: Shuttle) -> None:
-    import App
-    import AI.Compound.UndockFromStarbase as undock
-    station = _home_station()
-    if station is None:
-        raise RuntimeError("no Starbase 12 to undock from")
-    undock_ai = undock.CreateAI(s.ship, station)
-    if undock_ai is None:
-        raise RuntimeError("Starbase 12 has no docking exit")
-    _exit_point(station)
-    seq = App.SequenceAI_Create(s.ship, "SB12ShuttleUndock")
-    seq.SetInterruptable(1)
-    seq.SetLoopCount(1)
-    seq.SetResetIfInterrupted(1)
-    seq.SetDoubleCheckAllDone(0)
-    seq.SetSkipDormant(0)
-    seq.AddAI(undock_ai)
-    seq.AddAI(_follow(s.ship, _EXIT_POINT))
-    _hold_bay(s, station)
-    _give_ai(s, seq)
-
-
-def _round_point(s: Shuttle):
-    """The name of the waypoint a departing shuttle flies round Starbase 12
-    by, or None when the station is not between it and its lane (the usual
-    case: it leaves the bay along the bay axis, the station behind it)."""
-    import App
-    station = _home_station()
-    pSet = App.g_kSetManager.GetSet(HOME_SET)
-    lane = None if pSet is None else pSet.GetObject(_lane_name(s))
-    if station is None or lane is None or \
-            s.ship.GetContainingSet() is not pSet:
-        return None
-    p = _xyz(s.ship.GetWorldLocation())
-    c = _xyz(station.GetWorldLocation())
-    q = _xyz(lane.GetWorldLocation())
-    ahead = sum((ci - pi) * (qi - pi) for ci, pi, qi in zip(c, p, q))
-    if ahead <= 0.0:
-        return None
-    axis = _lane_axis(pSet, HOME_SET)
-    if axis is None:
-        return None
-    _origin, fwd, side, up = axis
-    sign = 1.0 if sum((pi - ci) * bi
-                      for pi, ci, bi in zip(p, c, side)) >= 0.0 else -1.0
-    r = max(station.GetRadius(), _STATION_CLEAR_GU) + _ROUND_MARGIN_GU
-    wp = _placement(pSet, _ROUND_POINT, 4.0)
-    wp.SetTranslateXYZ(*(ci + sign * r * bi for ci, bi in zip(c, side)))
-    wp.AlignToVectors(fwd, up)
-    wp.UpdateNodeOnly()
-    return _ROUND_POINT
-
-
-def _start_departing(s: Shuttle) -> None:
-    import App
-    out = _avoiding(s.ship, _intercept(s.ship, _lane_name(s)))
-    round_point = _round_point(s)
-    if round_point is None:
-        _give_ai(s, out)
-        return
-    seq = App.SequenceAI_Create(s.ship, "SB12ShuttleRound")
-    seq.SetInterruptable(1)
-    seq.SetLoopCount(1)
-    seq.SetResetIfInterrupted(1)
-    seq.SetDoubleCheckAllDone(0)
-    seq.SetSkipDormant(0)
-    seq.AddAI(_follow(s.ship, round_point))
-    seq.AddAI(out)
-    _give_ai(s, seq)
-
-
-def _warp_to(s: Shuttle, module: str) -> None:
-    """BC's Warp to the shuttle's own lane point in region `module`."""
-    ai = _plain(s.ship, "SB12ShuttleWarp", "Warp")
-    script = ai.GetScriptInstance()
-    script.SetDestinationSetName(module)
-    script.SetDestinationPlacementName(_lane_name(s))
-    _give_ai(s, ai)
-
-
-def _start_warping_out(s: Shuttle) -> None:
-    _warp_to(s, "Systems.DryDock.DryDock")
+# The legs are C (shuttle_native.h, S7b): the bay / dock collision masks,
+# the AI builders (_avoiding: R10, every open-space leg and hold avoids
+# obstacles; _plain, _intercept), _give_ai, _leg_done and the Starbase 12
+# legs' starts. A C leg entering a phase calls `_enter` below by name.
+_hold_bay = _h.shuttle_hold_bay
+_release_bay = _h.shuttle_release_bay
+_mask_dock = _h.shuttle_mask_dock
+_release_dock = _h.shuttle_release_dock
+_avoiding = _h.shuttle_avoiding
+_give_ai = _h.shuttle_give_ai
+_leg_done = _h.shuttle_leg_done
+_plain = _h.shuttle_plain
+_intercept = _h.shuttle_intercept
+_start_undocking = _h.shuttle_start_undocking
+_start_departing = _h.shuttle_start_departing
+_start_warping_out = _h.shuttle_start_warping_out
 
 
 # C (shuttle_native.h): _dry_dock(name) -> the named dry dock if it is a
@@ -941,43 +711,10 @@ def _start_leaving_docks(s: Shuttle) -> None:
     _give_ai(s, _avoiding(s.ship, _intercept(s.ship, _lane_name(s))))
 
 
-def _start_warping_back(s: Shuttle) -> None:
-    _warp_to(s, "Systems.Starbase12.Starbase12")
-
-
-def _start_approaching(s: Shuttle) -> None:
-    station = _home_station()
-    if station is None:
-        _enter(s, Phase.WAITING)
-        return
-    _entry_points(station)
-    _give_ai(s, _avoiding(s.ship, _intercept(s.ship, _approach_name(s))))
-
-
-def _start_entering(s: Shuttle) -> None:
-    """From the shuttle's own approach point to the shared one on the bay
-    axis, then the bay waypoints (one shuttle in the bay at a time)."""
-    import App
-    station = _home_station()
-    if station is None:
-        _enter(s, Phase.WAITING)
-        return
-    _entry_points(station)
-    seq = App.SequenceAI_Create(s.ship, "SB12ShuttleEnter")
-    seq.SetInterruptable(1)
-    seq.SetLoopCount(1)
-    seq.SetResetIfInterrupted(1)
-    seq.SetDoubleCheckAllDone(0)
-    seq.SetSkipDormant(0)
-    seq.AddAI(_follow(s.ship, _APPROACH_POINT))
-    seq.AddAI(_follow(s.ship, _ENTRY))
-    _hold_bay(s, station)
-    _give_ai(s, seq)
-
-
-def _start_waiting(s: Shuttle) -> None:
-    _release_bay(s)
-    _give_ai(s, _avoiding(s.ship, _intercept(s.ship, _lane_name(s))))
+_start_warping_back = _h.shuttle_start_warping_back
+_start_approaching = _h.shuttle_start_approaching
+_start_entering = _h.shuttle_start_entering
+_start_waiting = _h.shuttle_start_waiting
 
 
 _STARTS = {
@@ -1006,59 +743,11 @@ def _enter(shuttle: Shuttle, phase: Phase) -> None:
 _distance = _h.shuttle_distance
 
 
-def _pushed_from_bay(s: Shuttle) -> bool:
-    """The undocking shuttle is farther than _PUSHED_GU from the bay mouth
-    ("Docking Exit End", 2.3 GU from "Docking Entry"): BC's player docking
-    moved it (it clears 300 GU round "Docking Entry"). Its own leg never
-    takes it past ~160 GU (the exit point is _CLEAR_GU beyond the mouth)."""
-    pSet = s.ship.GetContainingSet()
-    mouth = None if pSet is None else pSet.GetObject("Docking Exit End")
-    return mouth is not None and _distance(s.ship, mouth) > _PUSHED_GU
-
-
-def _check_undocking(s: Shuttle) -> None:
-    if _leg_done(s):
-        _release_bay(s)
-        _enter(s, Phase.DEPARTING)
-    elif _st.bay_busy or _pushed_from_bay(s):
-        # The player has taken the bay, or pushed the shuttle out of it:
-        # following the bay waypoints would fly it back in through the
-        # docking player. It departs from where it is; collisions with the
-        # station stay off until it is clear of it (_check_departing).
-        _enter(s, Phase.DEPARTING)
-
-
-def _check_departing(s: Shuttle) -> None:
-    if s.bay_station is not None and \
-            _distance(s.ship, s.bay_station) > _STATION_CLEAR_GU:
-        _release_bay(s)
-    if _leg_done(s):
-        _release_bay(s)
-        _enter(s, Phase.WARPING_OUT)
-
-
-def _check_warp(s: Shuttle, src: str, dest: str, arrived: Phase,
-                retry: Phase) -> None:
-    """A warp leg from region `src` to `dest`: done once in `dest` and out of
-    warp. The Warp AI finished or dropped while still in `src` (a refused
-    warp): fly back to the lane (`retry`) and try again."""
-    from engine.appc import warp_state
-    pSet = s.ship.GetContainingSet()
-    if (pSet is None or warp_state.is_ship_warping(s.ship)
-            or warp_state.is_arriving(s.ship)):
-        return
-    if pSet.GetName() == dest:
-        _enter(s, arrived)
-    elif pSet.GetName() == src and _leg_done(s):
-        _enter(s, retry)
-
-
-def _check_warping_out(s: Shuttle) -> None:
-    _check_warp(s, HOME_SET, FAR_SET, Phase.TO_DOCK, Phase.DEPARTING)
-
-
-def _check_warping_back(s: Shuttle) -> None:
-    _check_warp(s, FAR_SET, HOME_SET, Phase.APPROACHING, Phase.LEAVING_DOCKS)
+# C (S7b): the Starbase 12 checks.
+_check_undocking = _h.shuttle_check_undocking
+_check_departing = _h.shuttle_check_departing
+_check_warping_out = _h.shuttle_check_warping_out
+_check_warping_back = _h.shuttle_check_warping_back
 
 
 def _check_to_dock(s: Shuttle) -> None:
@@ -1128,77 +817,13 @@ def _check_leaving_docks(s: Shuttle) -> None:
         _enter(s, Phase.WARPING_BACK)
 
 
-def _hold(s: Shuttle) -> None:
-    """Wait at the shuttle's own point outside the bay while the bay is the
-    player's or another shuttle's, collisions with the station back on. It
-    takes the next place in the queue (first come, first served)."""
-    _release_bay(s)
-    _give_ai(s, _avoiding(s.ship, _plain(s.ship, "SB12ShuttleHold", "Stay")))
-    s.held = True
-    _st.hold_seq += 1
-    s.held_seq = _st.hold_seq
-
-
-def _bay_free(s: Shuttle) -> bool:
-    """The bay is neither the player's nor another shuttle's (ENTERING or
-    UNDOCKING): one shuttle in the bay at a time."""
-    return not _st.bay_busy and not any(
-        o is not s and o.phase in (Phase.ENTERING, Phase.UNDOCKING)
-        for o in _roster)
-
-
-def _arrival_held() -> bool:
-    """A shuttle holds outside the bay, waiting to enter."""
-    return any(o.phase is Phase.APPROACHING and o.held for o in _roster)
-
-
-def _next_arrival():
-    """The held arrival that began holding first, or None."""
-    held = [o for o in _roster if o.phase is Phase.APPROACHING and o.held]
-    return min(held, key=lambda o: o.held_seq, default=None)
-
-
-def _check_approaching(s: Shuttle) -> None:
-    if _home_station() is None:
-        _enter(s, Phase.WAITING)
-    elif s.held:
-        if _bay_free(s) and _next_arrival() is s:
-            _enter(s, Phase.ENTERING)
-    elif _leg_done(s):
-        if _bay_free(s) and not _arrival_held():
-            _enter(s, Phase.ENTERING)
-        else:
-            _hold(s)
-
-
-def _check_entering(s: Shuttle) -> None:
-    if _home_station() is None:
-        _enter(s, Phase.WAITING)
-        return
-    if _st.bay_busy:
-        # The player has taken the bay: back out to the clearance point and
-        # hold there (collisions stay off until the shuttle is clear).
-        _enter(s, Phase.APPROACHING)
-        return
-    pSet = s.ship.GetContainingSet()
-    entry = None if pSet is None else pSet.GetObject(_ENTRY)
-    end = None if pSet is None else pSet.GetObject(_ENTRY_END)
-    if entry is None or end is None or _distance(s.ship, entry) > _PUSHED_GU:
-        # Moved off the bay path: approach again. Still the bay leg, so
-        # collisions with the station stay off until it docks.
-        _enter(s, Phase.APPROACHING)
-    elif _leg_done(s):
-        if _distance(s.ship, end) <= _DOCKED_GU:
-            _dock(s)
-        else:
-            _enter(s, Phase.APPROACHING)
-
-
-def _check_waiting(s: Shuttle) -> None:
-    if _home_station() is not None:
-        _enter(s, Phase.APPROACHING)
-    elif _leg_done(s):
-        _give_ai(s, _avoiding(s.ship, _plain(s.ship, "SB12ShuttleWait", "Stay")))
+# C (S7b): the bay queue (_bay_free(s), _arrival_held(); _hold and
+# _next_arrival are C-internal) and the bay checks.
+_bay_free = _h.shuttle_bay_free
+_arrival_held = _h.shuttle_arrival_held
+_check_approaching = _h.shuttle_check_approaching
+_check_entering = _h.shuttle_check_entering
+_check_waiting = _h.shuttle_check_waiting
 
 
 _CHECKS = {

@@ -1885,22 +1885,12 @@ void install_warp_state(py::module_& m) {
           py::arg("ship"), py::arg("state"),
           "Set the ship's warp state, outright (SetWarpState); nothing with no warp engine.");
     m.def("warp_is_ship_warping",
-          [](py::object obj) {
-              if (!is_ship(obj)) return false;
-              std::int64_t ref;
-              const cb::SubsystemRow* s = warp_engine_row(obj, "warp_state.is_ship_warping", &ref);
-              return s != nullptr && s->warp()._warp_state != kWesNotWarping;
-          },
+          [](py::object obj) { return warp_is_ship_warping(obj.ptr()); },
           py::arg("obj"),
           "True only for a ShipClass whose warp state is not WES_NOT_WARPING (isinstance-"
           "guarded: a planet's stub GetWarpEngineSubsystem is never asked).");
     m.def("warp_is_arriving",
-          [](py::object ship) {
-              if (!is_ship(ship)) return false;
-              std::int64_t ref;
-              const cb::SubsystemRow* s = warp_engine_row(ship, "warp_state.is_arriving", &ref);
-              return s != nullptr && !s->warp()._dewarp_drive.empty();
-          },
+          [](py::object ship) { return warp_is_arriving(ship.ptr()); },
           py::arg("ship"), "True while the ship's warp engine slides it onto its warp-in placement.");
     m.def("warp_begin_flythrough",
           [](py::object ship) {
@@ -1931,10 +1921,7 @@ void install_warp_state(py::module_& m) {
           },
           py::arg("ship"), "Whether `ship` (identity) is registered.");
     m.def("warp_end_flythrough",
-          [](py::object ship) {
-              if (!ship.is_none()) may_write(ship.ptr(), "warp_state.end_flythrough");
-              end_flythrough(ship);
-          },
+          [](py::object ship) { warp_end_flythrough(ship.ptr()); },
           py::arg("ship") = py::none(),
           "Release a flythrough ship (WES_NOT_WARPING); with None, every one.");
     m.def("warp_sync_flythrough",
@@ -1958,6 +1945,29 @@ void install_warp_state(py::module_& m) {
 }
 
 }  // namespace
+
+// THE WARP-STATE BODIES other C calls directly (shuttle_native.cc's
+// _stop_warp / _check_warp; option A: never the module attribute).
+bool warp_is_ship_warping(PyObject* obj) {
+    const py::handle h(obj);
+    if (!is_ship(h)) return false;
+    std::int64_t ref;
+    const cb::SubsystemRow* s = warp_engine_row(h, "warp_state.is_ship_warping", &ref);
+    return s != nullptr && s->warp()._warp_state != kWesNotWarping;
+}
+
+bool warp_is_arriving(PyObject* ship) {
+    const py::handle h(ship);
+    if (!is_ship(h)) return false;
+    std::int64_t ref;
+    const cb::SubsystemRow* s = warp_engine_row(h, "warp_state.is_arriving", &ref);
+    return s != nullptr && !s->warp()._dewarp_drive.empty();
+}
+
+void warp_end_flythrough(PyObject* ship) {
+    if (ship != Py_None) may_write(ship, "warp_state.end_flythrough");
+    end_flythrough(py::reinterpret_borrow<py::object>(ship));
+}
 
 // WarpEngineSubsystem.GetWarpState().
 PyObject* we_get_warp_state(PyObject* self, PyObject*) {

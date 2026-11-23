@@ -298,18 +298,24 @@ def test_no_two_shuttles_ever_share_a_pose(world):
 
 
 def test_a_failing_launch_parks_the_shuttle_and_never_raises(world, monkeypatch, capsys):
-    real = ss._bay_pose
-    calls = []
+    # The launch's bay pose is "Docking Exit Start" (no other caller asks
+    # for that hardpoint): shuttle 1's first launch finds none, by a real
+    # SDK fault (the C launch reads the pose C to C).
+    import MissionLib
+    real = MissionLib.GetPositionOrientationFromProperty
+    failed = []
 
-    def bad(station):
-        calls.append(1)
-        if len(calls) == 1:
-            raise AttributeError("no bay")
-        return real(station)
-    monkeypatch.setattr(ss, "_bay_pose", bad)
+    def bad(obj, hardpoint):
+        if hardpoint == "Docking Exit Start" and not failed:
+            failed.append(hardpoint)
+            return (None, None, None)
+        return real(obj, hardpoint)     # its own points: mutated in place
+    monkeypatch.setattr(MissionLib, "GetPositionOrientationFromProperty", bad)
     _sim(125.0)                 # the real loop: launches wait for the bay
+    assert failed == ["Docking Exit Start"]
     out = capsys.readouterr().out
     assert out.count("[shuttles]") == 1
+    assert "has no position/orientation property" in out
     r = ss.roster()
     assert r[0].ship is None and r[0].phase is ss.Phase.DOCKED
     assert r[0].timer == pytest.approx(ss.DOCK_S - (125.0 - 1 * DT), abs=1.0)
@@ -493,6 +499,55 @@ def test_an_arriving_shuttle_enters_the_bay_and_docks(world):
     assert all(n != s.name for _set, n in _sets_holding_shuttles())
     assert s.timer == ss.DOCK_S
 
+
+
+def test_an_undock_with_no_docking_exit_raises_before_its_leg(
+        world, monkeypatch):
+    """UndockFromStarbase.CreateAI returning None (no docking exit): the
+    launch raises after placing the ship, the undock leg never given."""
+    import AI.Compound.UndockFromStarbase as undock
+    monkeypatch.setattr(undock, "CreateAI", lambda ship, station: None)
+    s = ss.roster()[0]
+    with pytest.raises(RuntimeError, match="Starbase 12 has no docking exit"):
+        ss._launch(s)
+    assert s.ship is not None and s.ship.GetContainingSet() is _home()
+    assert s.phase is ss.Phase.UNDOCKING
+    assert s.leg is None and s.ai is None and s.bay_station is None
+
+
+def test_an_approach_with_no_starbase_waits_at_the_lane(world):
+    """APPROACHING entered with Starbase 12 dead: the shuttle WAITs (its
+    leg the avoided intercept to its own lane point)."""
+    s = ss.roster()[0]
+    ss._launch(s)
+    ss._release_bay(s)
+    _starbase().SetDead(1)
+    ss._enter(s, ss.Phase.APPROACHING)
+    assert s.phase is ss.Phase.WAITING and s.leg is ss.Phase.WAITING
+    assert s.ai is s.ship.GetAI() and s.ai.GetName() == "SB12ShuttleAvoid"
+    assert s.bay_station is None and not s.held
+
+
+def test_an_entry_finished_short_of_the_bay_approaches_again(world):
+    """ENTERING whose leg finished more than _DOCKED_GU short of "Docking
+    Entry End" (still on the bay path): it approaches again, collisions
+    with the station still off."""
+    s = ss.roster()[0]
+    for o in ss.roster()[1:]:
+        o.timer = 1e9
+    _arrive_home(s)
+    assert _sim(300.0, until=lambda: s.phase is ss.Phase.ENTERING) is not None
+    entry = _home().GetObject(ss._ENTRY)
+    end = _home().GetObject(ss._ENTRY_END)
+    assert ss._distance(s.ship, entry) <= ss._PUSHED_GU
+    assert ss._distance(s.ship, end) > ss._DOCKED_GU
+    ss.tick(DT)
+    assert s.phase is ss.Phase.ENTERING         # its leg still runs
+    s.ship.ClearAI()                            # the leg finished
+    ss.tick(DT)
+    assert s.phase is ss.Phase.APPROACHING and s.leg is ss.Phase.APPROACHING
+    assert s.bay_station is _starbase()
+    assert s.ai.GetName() == "SB12ShuttleAvoid"
 
 def test_starbase_destroyed_shuttles_wait(world, capsys):
     s = ss.roster()[0]
@@ -1601,6 +1656,82 @@ def test_a_shuttle_pushed_behind_the_station_goes_round_it(world):
     print("pushed behind the station: lane in %.0f s, closest to the player "
           "%.1f GU" % (took, closest[0]))
 
+
+
+def _round_point_oracle(ship, station, lane, exit_end):
+    """The deleted Python _round_point's arithmetic (T19b S7b), from the
+    world locations and the "Docking Exit End" pose: the round point's
+    (x, y, z), or None when the station is not ahead."""
+    def xyz(v):
+        return (v.x, v.y, v.z)
+    p, c, q = (xyz(o.GetWorldLocation()) for o in (ship, station, lane))
+    ahead = sum((ci - pi) * (qi - pi) for ci, pi, qi in zip(c, p, q))
+    if ahead <= 0.0:
+        return None
+    _pos, fwd, up = exit_end
+    f, u = xyz(fwd), xyz(up)
+    side = (f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2],
+            f[0] * u[1] - f[1] * u[0])
+    sign = 1.0 if sum((pi - ci) * bi
+                      for pi, ci, bi in zip(p, c, side)) >= 0.0 else -1.0
+    r = max(station.GetRadius(), 200.0) + 50.0
+    return tuple(ci + sign * r * bi for ci, bi in zip(c, side))
+
+
+def test_the_round_point_is_the_deleted_pythons_bit_for_bit(world):
+    """T19b S7b: the C _start_departing's round point against the deleted
+    Python's arithmetic, over random shuttle positions round Starbase 12
+    and station radii either side of _STATION_CLEAR_GU."""
+    s = _only_the_first()
+    ss._launch(s)
+    sb = _starbase()
+    lane = _home().GetObject(ss._lane_name(s))
+    rng = random.Random(20261123)
+    c = sb.GetWorldLocation()
+    rounds = straight = 0
+    for i in range(400):
+        sb.SetRadius(rng.choice((150.0, 199.99, 200.0, 296.0, 412.5)))
+        s.ship.SetTranslateXYZ(c.x + rng.uniform(-450.0, 450.0),
+                               c.y + rng.uniform(-450.0, 450.0),
+                               c.z + rng.uniform(-450.0, 450.0))
+        s.ship.UpdateNodeOnly()
+        want = _round_point_oracle(s.ship, sb, lane,
+                                   ss._hardpoint_world(sb, "Docking Exit End"))
+        ss._start_departing(s)
+        if want is None:
+            assert s.ai.GetName() == "SB12ShuttleAvoid", i
+            straight += 1
+            continue
+        assert s.ai.GetName() == "SB12ShuttleRound", i
+        got = _home().GetObject("SB12 Shuttle Round").GetWorldLocation()
+        assert (got.x, got.y, got.z) == want, i
+        rounds += 1
+    assert rounds > 50 and straight > 50
+
+
+def test_a_warp_engine_double_claiming_the_class_is_not_one(world):
+    """X3 (F3): _stop_warp's isinstance gates are real type tests: an
+    object whose __class__ claims WarpEngineSubsystem is not one, so
+    nothing past GetWarpEngineSubsystem is asked."""
+    from engine.appc.subsystems import WarpEngineSubsystem
+    calls = []
+
+    class Claims:
+        @property
+        def __class__(self):
+            return WarpEngineSubsystem
+
+        def __getattr__(self, name):
+            calls.append(name)
+            raise AttributeError(name)
+
+    class Ship:
+        def GetWarpEngineSubsystem(self):
+            calls.append("GetWarpEngineSubsystem")
+            return Claims()
+    assert isinstance(Claims(), WarpEngineSubsystem)   # Python's would pass
+    assert ss._stop_warp(Ship()) is None
+    assert calls == ["GetWarpEngineSubsystem"]
 
 def test_bc_never_teleports_a_shuttle_back_after_the_player_undocks(world):
     """DockWithStarbase records objects it pushed from inside the starbase in

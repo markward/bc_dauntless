@@ -80,4 +80,19 @@ std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* shi
 // warp_state.set_state(ship, state) over the warp engine's row.
 void ship_set_warp_state(PyObject* ship, std::int64_t state);
 
+// ── The ship-level warp-state facade's bodies (engine.appc.warp_state;
+// shuttle_native.cc calls them C to C). Each throws pybind11::
+// error_already_set on a Python error (a ship with no native record:
+// RuntimeError, ruling T14-1).
+// warp_state.is_ship_warping(obj): a ShipClass whose warp state is not
+// WES_NOT_WARPING (isinstance-guarded).
+bool warp_is_ship_warping(PyObject* obj);
+// warp_state.is_arriving(ship): its warp engine slides it onto its
+// warp-in placement.
+bool warp_is_arriving(PyObject* ship);
+// warp_state.end_flythrough(ship): release a flythrough ship
+// (WES_NOT_WARPING); None releases every one. The main-thread rule and the
+// compute tripwire first (a ship only).
+void warp_end_flythrough(PyObject* ship);
+
 }  // namespace dauntless::host::travel

@@ -3,10 +3,10 @@
 // THE TAU CETI SHUTTLE SERVICE IN C (C runtime phase 2 T19b part A; Rulings
 // T19b-1..3). engine/systems/shuttle_service.py moves here bottom-up in
 // four slices; its module docstring stays the authority (home-stations.md).
-// This is slice S7a: the record, the module state, the private RNG stream,
-// the constants and the geometry / bay-point helpers. The Python legs,
-// checks and the frame (S7b-S7d) call the bindings below by their old
-// module names.
+// S7a: the record, the module state, the private RNG stream, the
+// constants and the geometry / bay-point helpers. S7b: the Starbase 12
+// half (THE LEGS below). The Python Dry Docks legs, the dispatch and the
+// frame (S7c-S7d) call the bindings below by their old module names.
 //
 // THE RECORD (D7-1): `_dauntless_host.ShuttleRecord`, bound as
 // shuttle_service.Shuttle: the deleted dataclass's fields, in its order and
@@ -51,15 +51,46 @@
 // Python name is not consulted (the Python callers still call the module
 // name, so a test's patch of e.g. `_bay_pose` reaches _launch).
 //
+// THE LEGS (S7b; bindings keep the Python names): _stop_warp, _remove_from_sets,
+// _dock, _launch, _hold_bay, _release_bay, _mask_dock, _release_dock,
+// _avoiding, _give_ai, _leg_done, _plain, _intercept (distance defaults
+// to _POINT_GU), the starts _start_undocking / _departing / _warping_out /
+// _warping_back / _approaching / _entering / _waiting, the checks
+// _check_undocking / _departing / _warping_out / _warping_back /
+// _approaching / _entering / _waiting, and the bay queue's _bay_free(s) and
+// _arrival_held(); C-internal only: _follow, _round_point, _warp_to,
+// _check_warp, _pushed_from_bay, _hold, _next_arrival, and since S7b
+// _bay_pose, _placement, _lane_axis. Each AI node is built statement for
+// statement in the deleted Python's order (the object-id counter is part of
+// the p2_small_systems:shuttles vector). A leg that enters a phase calls
+// engine.systems.shuttle_service._enter BY NAME at each call (D7-5,
+// temporary until S7c ports the dispatch; a test's patch stays live).
+// _launch reads _st.battle.start.setdefault and calls
+// shuttle_service._conditions by name (Python until S7d), owners.tag,
+// loadspacehelper.CreateShip (its `_dauntless_home_station_orig` if set),
+// App.PreprocessingAI_Create / PlainAI_Create / SequenceAI_Create /
+// ET_OBJECT_EXPLODING, AI.Preprocessors.AvoidObstacles and AI.Compound.
+// UndockFromStarbase.CreateAI by name. _stop_warp's isinstance gates
+// (warp_state.WarpEngineSubsystem, warp.WarpSequence, read at the call) are
+// REAL type tests (X3: an object whose __class__ claims the class is not
+// one); sub.is_dewarp_driving() / sub._end_dewarp_drive() are Python
+// methods (by attribute); warp_state.end_flythrough / is_ship_warping /
+// is_arriving are their C bodies (travel_native.h), whose C++ errors become
+// the Python error at the call. A roster entry that is not a record is
+// TypeError (only records are ever added).
+//
 // THE RULE (Mark's option A; D7-12): every ship / station / waypoint / point
 // / matrix App method is called as native code calls it (method_table::
 // call_native): GetWorldLocation, GetWorldRotation, GetCol, GetName,
 // GetRadius, GetHull, IsDead, IsDying, GetContainingSet, SetStatic,
 // SetNavPoint, SetSpeed, SetTranslate, SetTranslateXYZ, SetXYZ,
 // AlignToVectors, Update, UpdateNodeOnly, MultMatrixLeft, Add, GetNext,
-// GetObjID, InsertAfterObj. SetClass / SetManager methods are Python
-// (sets.py): GetObject, AddObjectToSet, GetName (a set's), GetSet by
-// attribute. Called BY NAME at each call (Python, no C body):
+// GetObjID, InsertAfterObj; S7b: GetWarpEngineSubsystem, GetWarpSequence,
+// IsPlaying, Abort, ClearAI, SetAI, GetAI, EnableCollisionsWith,
+// AddPythonFuncHandlerForInstance, the AI nodes' Set* / AddAI /
+// GetScriptInstance and their script instances' Set*. SetClass /
+// SetManager methods are Python (sets.py): GetObject, AddObjectToSet,
+// RemoveObjectFromSet, GetName (a set's), GetSet, GetAllSets by attribute. Called BY NAME at each call (Python, no C body):
 // App.g_kSetManager, App.Waypoint_Create, App.Waypoint_Cast,
 // App.PlacementObject_GetObject, MissionLib.
 // GetPositionOrientationFromProperty (the SDK),
