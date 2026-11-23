@@ -1,7 +1,9 @@
-"""impulse_online_fraction: online-pod ratio that drives flight degradation."""
-from engine.appc.subsystems import (
-    impulse_online_fraction, ImpulseEngineSubsystem, ShipSubsystem,
-)
+"""impulse_online_fraction: online-pod ratio that drives flight degradation.
+
+The Python body is the frozen oracle (tests/helpers/impulse_oracle.py;
+checkpoint A sweep, AUD-1): the engine's is impulse.cc's."""
+from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
+from tests.helpers.impulse_oracle import impulse_online_fraction
 
 
 def _pod(name, max_condition=100.0, disabled_pct=0.5):

@@ -39,11 +39,12 @@ import math
 import App
 
 from engine import host_loop
-from engine.appc import subsystems, warp_state
+from engine.appc import warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.placement import PlacementObject
 from engine.appc.ship_iter import iter_ships
+from tests.helpers.impulse_oracle import impulse_fractions
 from tests.helpers.ship_motion_oracle import _effective_motion
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ImpulseEngineSubsystem
@@ -116,7 +117,7 @@ def _motion_row(ship):
     def a(name):
         return state_probe.read(ship, name, None)
     ies = ship.GetImpulseEngineSubsystem()
-    online, output = subsystems.impulse_fractions(ies)
+    online, output = impulse_fractions(ies)
     em = _effective_motion(ship)
     consumed = a("_warp_consumed")
     # Owned since Stage 4d Task 4: through the descriptor, None while absent
@@ -419,7 +420,7 @@ def run(mp, env, ticks):
         if ramp_speed < 0.0 and "neg" not in seen:
             seen["neg"] = t
         if t == RAD_IES[0] + 1 or t == RAD_IES[1] - 1:
-            seen.setdefault("rad", []).append(subsystems.impulse_fractions(
+            seen.setdefault("rad", []).append(impulse_fractions(
                 cast["ZeroLimits"].GetImpulseEngineSubsystem()))
         if t == TICK_BARE:      # written at the start of this very tick
             bare = cast["Bare"]

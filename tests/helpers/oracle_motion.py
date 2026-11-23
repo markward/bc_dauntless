@@ -19,9 +19,10 @@ tests/helpers/ship_motion_oracle.py (``step_vector_velocity``,
 the engine's to C), and so is the stored turn goal's steer
 (``steer_turn_goal`` below: ``ShipClass._steer_turn_goal`` and its
 helpers, frozen by the same task). What the row reads at AI time or from
-other stages stays live: ``subsystems.impulse_fractions``,
-the native flight (``_dauntless_host.warp_flight_step``: travel_native.h),
-``warp_state.is_arriving``.
+other stages stays live: the native flight
+(``_dauntless_host.warp_flight_step``: travel_native.h),
+``warp_state.is_arriving``. The fused pod walk ``impulse_fractions`` is
+frozen too since the checkpoint A sweep (tests/helpers/impulse_oracle.py).
 
 ``install(mp)`` runs the whole motion stage here, in Python, in
 ``iter_non_rock_ships`` order, as the stage ran before kernel M
@@ -46,7 +47,7 @@ from tests.helpers.ship_motion_oracle import (
     _effective_motion, _no_thrust, _ramp_toward, law_step_vector,
     step_vector_velocity,
 )
-from engine.appc.subsystems import impulse_fractions
+from tests.helpers.impulse_oracle import impulse_fractions
 from engine.core.ids import implements
 from tests.helpers import state_probe
 

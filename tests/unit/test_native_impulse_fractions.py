@@ -1,6 +1,7 @@
 """Native impulse_fractions (impulse.cc) against the Python fused walk.
 
-The C++ is a line-for-line port of ``subsystems.impulse_fractions``; every
+The C++ is a line-for-line port of ``subsystems.impulse_fractions``, now the
+frozen oracle tests/helpers/impulse_oracle.py (checkpoint A sweep, AUD-1); every
 float compares by ``.hex()``, never a tolerance. Real engine objects are
 built through their real setters so the mirror sees every change as it would
 in play.
@@ -26,8 +27,9 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems  # noqa: E402
 from engine.appc.properties import SensorProperty  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
-    ImpulseEngineSubsystem, ShipSubsystem, impulse_fractions,
-    impulse_online_fraction)
+    ImpulseEngineSubsystem, ShipSubsystem)
+from tests.helpers.impulse_oracle import (  # noqa: E402
+    impulse_fractions, impulse_online_fraction)
 from tests.helpers import obj_members  # noqa: E402
 
 
@@ -133,3 +135,12 @@ def test_unrepresentable_child_raises():
     ies.AddChildSubsystem(_Alien())
     with pytest.raises(ValueError):
         _h.combat_impulse_fractions(_slot(ies))
+
+
+def test_the_engine_keeps_no_python_copy():
+    """Checkpoint A sweep (AUD-1, anti-goal 3): the online fraction and the
+    fused walk are impulse.cc's; their Python bodies are the frozen oracle
+    in tests/helpers/impulse_oracle.py, not engine names.
+    (impulse_output_fraction stays: the C live limits call it by name.)"""
+    for name in ("impulse_online_fraction", "impulse_fractions"):
+        assert not hasattr(subsystems, name), name

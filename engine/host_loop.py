@@ -2324,10 +2324,11 @@ class _PlayerControl:
     """
 
     # Legacy fallbacks — used when the live impulse subsystem isn't populated
-    # (the C law's kTurnRate / kImpulseUnit / kFallbackMaxAccel: change both).
+    # (the C law's kTurnRate / kImpulseUnit: change both). The snap accel is
+    # the C law's alone (motion_step.h kFallbackMaxAccel, pinned against the
+    # frozen tests/helpers/ship_motion_oracle.py).
     TURN_RATE_RAD_PER_S = 1.5    # ~86°/s
     IMPULSE_UNIT        = 50.0   # BC units/s per level
-    FALLBACK_MAX_ACCEL  = 1.0e9  # effectively instant — preserves legacy semantics
     REVERSE_LEVEL       = -2
 
     def __init__(self, input_map=None):
