@@ -62,6 +62,10 @@ IN_FLIGHT_RESETS = (
     # splash / plan, its stream every later death's rolls.
     ("_dauntless_host", "_test_death_spy"),
     ("_dauntless_host", "_test_death_stream"),
+    # ... and the final barrage's TEST-ONLY observer (Ruling OVR-1 slice
+    # 4d, `death_set_final_observer()`, no argument: off): left set, a
+    # finished test's observer would replace every later final barrage.
+    ("_dauntless_host", "death_set_final_observer"),
     # The TEST-ONLY presentation observer (Stage 9+10 Task E1,
     # `presentation_set_observer()`, no argument: off): the same leak.
     ("_dauntless_host", "presentation_set_observer"),

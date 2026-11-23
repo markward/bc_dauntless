@@ -212,7 +212,9 @@ def test_final_barrage_fires_near_the_end_of_the_window():
 
 def test_final_barrage_fires_once_only(monkeypatch):
     finals = []
-    monkeypatch.setattr(death_cascade, "_fire_final", finals.append)
+    # The C barrage's TEST-ONLY observer (Ruling OVR-1 slice 4d): it
+    # replaces the barrage; conftest clears it.
+    _h.death_set_final_observer(lambda ship, body: finals.append(ship))
     ship = FakeShip()
     _begin(ship, 10.0)
     for _ in range(int(12.0 * 60)):

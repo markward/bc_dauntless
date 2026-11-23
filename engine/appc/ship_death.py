@@ -53,15 +53,15 @@ MAX_THROES_DURATION = death_cascade.THROES_MAX
 # Stage 9+10 Task C1; spec 2026-11-19-native-app-stage9-10-design.md §6.2):
 # native/src/host/death_walk{,_core}.h own the table and walk it at
 # advance()'s call site (cb.death, before K1 / K2): per blast the C
-# _fire_blast, death_cascade._fire_final for the barrage, and, at the
+# _fire_blast, the C final barrage (death_cascade._fire_final's body), and, at the
 # throes' end, _mark_dead's sequence (SetDead, the AI teardown with
 # ai_teardown.release_tree, _end_in_system_warp, the C _broadcast_destroyed)
-# and the lock scan in C; the C _remove for an evicted hulk. The two
-# Python callouts (_fire_final, release_tree) are looked up by name at every
-# call (death_walk.h); the blast, the broadcast and the removal are direct C
-# calls (Task 12 slice 3d), and so is the swallow log (the C
-# log_swallowed, Ruling OVR-1 slice 4c), so replacing those module
-# attributes changes Python callers only.
+# and the lock scan in C; the C _remove for an evicted hulk. The one
+# Python callout (release_tree) is looked up by name at every call
+# (death_walk.h); the blast, the broadcast and the removal are direct C
+# calls (Task 12 slice 3d), and so are the swallow log (the C
+# log_swallowed, Ruling OVR-1 slice 4c) and the final barrage (slice 4d), so
+# replacing those module attributes changes Python callers only.
 #
 # entries() reads the table back: [{"ship", "phase" ("throes" | "hulk"),
 # "time_left", "cascade": None | {"duration", "elapsed", "blasts",
@@ -196,11 +196,10 @@ def reset() -> None:
 
 
 def install_walk() -> None:
-    """Register the death walk's callouts (death_walk.h death_install): each
-    a (holder, name) pair the C walk looks up at every call. Called once,
+    """Register the death walk's callout (death_walk.h death_install): a
+    (holder, name) pair the C walk looks up at every call. Called once,
     below."""
-    _h.death_install((death_cascade, "_fire_final"),
-                     (ai_teardown, "release_tree"))
+    _h.death_install((ai_teardown, "release_tree"))
 
 
 install_walk()

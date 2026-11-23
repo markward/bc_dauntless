@@ -349,6 +349,10 @@ class _Probe:
         self.codes = {}
         self._kinds = {}
         self._drivers = {}
+        # The C final barrage's _tune callouts (Ruling OVR-1 slice 4d: no
+        # Python _fire_final frame left): a _tune not entered from the
+        # blast's _debris_explosion.
+        self.final_tunes = 0
 
     def _kind_of(self, code):
         k = self._kinds.get(code)
@@ -388,6 +392,10 @@ class _Probe:
         code = frame.f_code
         if self._kind_of(code) != "engine":
             return None
+        if code.co_name == "_tune" and (
+                frame.f_back is None
+                or frame.f_back.f_code.co_name != "_debris_explosion"):
+            self.final_tunes += 1
         own = self._driver_of(code)
         origin = self._origin(frame)
         # A driver's own body is attributed to itself.
@@ -611,8 +619,8 @@ def test_the_scene_reaches_every_stage(runs):
     "delivery" native context (Stage 9+10 Task D4) -- the 1 Hz sweep
     runs, and the death window ran whole in both runs (Stage 9+10 Task D6):
     exactly DEATH_SHIPS died, each is dead and a hulk at the window's end,
-    and the death's Python bodies (the blast's fireball and the native
-    walk's final-barrage callouts) ran in it."""
+    and the death's Python bodies (the blast's fireball and the C final
+    barrage's _tune callouts, 2 or 4 a death) ran in it."""
     small, large = runs
     assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
     for probe in runs:
@@ -622,9 +630,12 @@ def test_the_scene_reaches_every_stage(runs):
                     # The begin and the blast are C since C runtime phase
                     # 2 Task 12 slice 3 (death_native.h): the blast's
                     # presentation callout is the Python it reaches.
-                    ("engine/appc/death_cascade.py", "_debris_explosion"),
-                    ("engine/appc/death_cascade.py", "_fire_final")):
+                    ("engine/appc/death_cascade.py", "_debris_explosion")):
             assert key in seen, key
+        # The final barrage is C (Ruling OVR-1 slice 4d): each death's
+        # tunes its explosions (2, or 4 at MEDIUM and above) by name.
+        assert probe.final_tunes in (2 * len(DEATH_SHIPS),
+                                     4 * len(DEATH_SHIPS)), probe.final_tunes
         assert probe.deaths == sorted((n, "hulk") for n in DEATH_SHIPS), (
             probe.deaths)
         assert probe.doomed_dead == [True] * len(DEATH_SHIPS)

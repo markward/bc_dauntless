@@ -219,8 +219,8 @@ class _Dying:
 
 
 def test_a_reset_mid_walk_ends_it_and_the_survivors_come_back(monkeypatch):
-    from engine.appc import death_cascade
-    monkeypatch.setattr(death_cascade, "_fire_final", lambda *a: None)
+    # The C final barrage's TEST-ONLY observer (Ruling OVR-1 slice 4d).
+    _h.death_set_final_observer(lambda ship, body: None)
     keep, dies, after = _Dying(), _Dying(ship_death.reset), _Dying()
     for ship, d in ((keep, 5.0), (dies, 0.25), (after, 0.25)):
         _h.death_begin(ship, d, [], None)

@@ -34,9 +34,10 @@ blast index, the sound throttle, the final barrage), calling `_fire_blast`
 per due blast and `_fire_final` once; `begin` returns the plan for the
 native entry. Since C runtime phase 2 Task 12 slice 3 the rolls, the plan
 and the blast are C too (native/src/host/death_native.h THE THROES); the
-presentation the blast calls out to (the fireball, the light, the sound,
-the final barrage) stays here: SDK Effects calls in the presentation
-scope.
+presentation the blast calls out to (the fireball, the light, the sound)
+stays here: SDK Effects calls in the presentation scope. The final
+barrage is C since Ruling OVR-1 slice 4d (death_native.h THE FINAL
+BARRAGE), calling the same three back by name.
 
 The damage call goes straight to `ship.AddDamage` rather than through BC's
 `DamageableObject_GetObjectByID(...)` round-trip: that lookup exists only
@@ -62,7 +63,6 @@ before it.
 """
 import _dauntless_host as _h
 
-import engine.dev_mode as dev_mode
 from engine.appc import presentation_rng
 
 # ── BC constants (Effects.py): their C home is death_native.cc ──────────────
@@ -121,7 +121,7 @@ def reset_blast_size_tiers() -> None:
     BLAST_SIZE_TIERS = DEFAULT_BLAST_SIZE_TIERS
 
 
-BLAST_LIFE = 1.5             # fLife argument to CreateDebrisExplosion
+BLAST_LIFE = _h.DEATH_BLAST_LIFE  # fLife argument to CreateDebrisExplosion (1.5)
 
 # ── Fireball timing: OVERRIDES of the SDK helper, tuned by eye ───────────────
 # `Effects.CreateDebrisExplosion` hardcodes SetEmitLife(1.5) and emits every
@@ -142,7 +142,7 @@ PUFF_LIFE = 1.0            # per-puff life = the ANIMATION duration. The rendere
                            # doubles the frame rate.
 PUFF_EMIT_INTERVAL = 0.2   # SDK CreateDebrisExplosion's own emit frequency
 PUFFS_MIN = 1              # puffs per blast, rolled per blast so explosions
-PUFFS_MAX = 5              # vary between small pops and fuller bursts
+PUFFS_MAX = _h.DEATH_PUFFS_MAX  # (5) vary between small pops and fuller bursts
 # "don't play a sound for every explosion, or we end up flooding all the 3D
 # sound handles" (0.4 s), and the big finish at fTotalLifeLeft - 2.5: the C
 # walk's constants (death_walk_core.h kSoundMinGap, kFinalBarrageLead).
@@ -173,42 +173,13 @@ roll_blast_scale = _h.death_roll_blast_scale
 _fire_blast = _h.death_fire_blast
 
 
-def _fire_final(ship) -> None:
-    """BC's closing barrage: sparks plus full-ship-radius explosions at fresh
-    points, two more of them above the MEDIUM effect level. Presentation
-    only, so every draw in it (the points, the SDK sparks and sound) is the
-    presentation generator's. The native walk calls it once per death."""
-    try:
-        radius = float(ship.GetRadius())
-        import App
-        import Effects
-
-        pSet = ship.GetContainingSet()
-        root = pSet.GetEffectRoot() if pSet is not None else None
-
-        count = 2
-        if App.EffectController_GetEffectLevel() >= App.EffectController.MEDIUM:
-            count = 4
-        # The points and the SDK builders draw in the scope; the actions
-        # play outside it, so nothing Play() dispatches inline draws from P.
-        with presentation_rng.scope():
-            point = ship.GetRandomPointOnModel()
-            actions = [Effects.CreateDebrisSparks(1.0, point, 0, root)]
-            for _ in range(count):
-                actions.append(Effects.CreateDebrisExplosion(
-                    radius, BLAST_LIFE, ship.GetRandomPointOnModel(), 1, root))
-        for action in actions[1:]:
-            # Same animation speed as every other blast — a finale that
-            # plays at a different frame rate reads as a different effect.
-            # It does get the full puff count: this is the one that should
-            # be big.
-            _tune(action, PUFFS_MAX)
-        for action in actions:
-            action.Play()
-        _light(ship, radius)
-        _death_sound(ship)
-    except Exception as _e:
-        dev_mode.log_swallowed("death cascade final barrage", _e)
+# The final barrage is C too (Ruling OVR-1 slice 4d; death_native.h THE
+# FINAL BARRAGE): BC's closing sparks plus full-ship-radius explosions at
+# fresh points, two more above the MEDIUM effect level, built in the
+# presentation scope and played outside it, then this module's _tune /
+# _light / _death_sound by name; raise-safe ("death cascade final barrage").
+# The death walk calls the C function; this name is its binding.
+_fire_final = _h.death_fire_final
 
 
 def _debris_explosion(ship, point, size, rand=None) -> None:

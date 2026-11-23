@@ -8,18 +8,19 @@
 // (names kept: advance, forget, entries, is_targetable_wreck, _mark_dead,
 // _clear_target_locks):
 //
-//   death_install(fire_final, release_tree)
-//       each a (holder, name) pair: the callout is `getattr(holder, name)`
+//   death_install(release_tree)
+//       a (holder, name) pair: the callout is `getattr(holder, name)`
 //       looked up AT EVERY CALL (our design; the timers' AddEvent (T10)
 //       and fire_ai_done, once cited here, are direct C calls since Ruling
 //       OVR-1 slice 2b), so a module attribute replaced later (a test, the
 //       R6 harness's spies) is the one called. ship_death installs
-//       death_cascade._fire_final, ai_teardown.release_tree. The blast, the
+//       ai_teardown.release_tree. The blast, the final barrage, the
 //       ET_OBJECT_DESTROYED broadcast and an evicted hulk's removal are C
-//       calls (death_native.h fire_blast / broadcast_destroyed_ship /
-//       remove_ship; C runtime phase 2 Task 12 slice 3d), and so is the
-//       swallow log (dev_log.h log_swallowed; Ruling OVR-1 slice 4c): a
-//       module attribute replaced later is never called by the walk.
+//       calls (death_native.h fire_blast / fire_final /
+//       broadcast_destroyed_ship / remove_ship; C runtime phase 2 Task 12
+//       slice 3d, Ruling OVR-1 slice 4d), and so is the swallow log
+//       (dev_log.h log_swallowed; slice 4c): a module attribute replaced
+//       later is never called by the walk.
 //   death_begin(ship, duration, blasts, rand)
 //       `_active.append(...)`: throes for `duration` s, the cascade's plan
 //       `blasts` (float() each), `rand` the blasts' stream (None: S1).

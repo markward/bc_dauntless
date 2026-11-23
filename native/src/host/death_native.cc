@@ -475,6 +475,9 @@ constexpr double kDamageRadiusFraction = 0.25;
 constexpr double kDamageStrength = 600.0;
 constexpr double kBlastSizeFraction = 0.25;
 constexpr std::size_t kMaxBlasts = 200;
+// The final barrage's (death_cascade.py BLAST_LIFE / PUFFS_MAX: C homes).
+constexpr double kBlastLife = 1.5;
+constexpr long kPuffsMax = 5;
 
 // visible_damage's `hole_scale`: the death cascade's blast size tier on the
 // VISIBLE half of AddDamage (its gameplay half never sees it).
@@ -785,6 +788,119 @@ int fire_blast_body(PyObject* ship, bool sound_ok, const Rand& rand) {
     return 0;
 }
 
+// The final barrage's frame (the deleted Python _fire_final's locals), so
+// they live through the swallow's log and are released in that frame's
+// slot order: radius, App, Effects, pSet, root, point, then the actions
+// list (last to first), then `action` (the loop variable's last value).
+struct FinalFrame {
+    Ref radius, app, effects, pset, root, point, action;
+    std::vector<PyObject*> actions;  // owned
+
+    FinalFrame() = default;
+    FinalFrame(const FinalFrame&) = delete;
+    FinalFrame& operator=(const FinalFrame&) = delete;
+    ~FinalFrame() { clear(); }
+
+    void clear() {
+        radius.reset(nullptr);
+        app.reset(nullptr);
+        effects.reset(nullptr);
+        pset.reset(nullptr);
+        root.reset(nullptr);
+        point.reset(nullptr);
+        while (!actions.empty()) {
+            PyObject* a = actions.back();
+            actions.pop_back();
+            Py_DECREF(a);
+        }
+        action.reset(nullptr);
+    }
+};
+
+// `<module>.<fn>(*args)`: NEW, or nullptr.
+PyObject* call_attr(PyObject* module, const char* fn, std::initializer_list<PyObject*> args) {
+    Ref f(PyObject_GetAttrString(module, fn));
+    if (!f) return nullptr;
+    return PyObject_Vectorcall(f.get(), const_cast<PyObject**>(args.begin()), args.size(),
+                               nullptr);
+}
+
+// _fire_final's body (death_cascade.py, deleted; Ruling OVR-1 slice 4d),
+// statement for statement: 0, or -1 (the caller swallows an Exception).
+int fire_final_body(PyObject* ship, FinalFrame& f) {
+    {
+        Ref r(ncall(ship, "GetRadius", {}));
+        if (!r) return -1;
+        f.radius.reset(PyNumber_Float(r.get()));
+        if (!f.radius) return -1;
+    }
+    f.app.reset(PyImport_ImportModule("App"));
+    if (!f.app) return -1;
+    f.effects.reset(PyImport_ImportModule("Effects"));
+    if (!f.effects) return -1;
+    f.pset.reset(ncall(ship, "GetContainingSet", {}));
+    if (!f.pset) return -1;
+    f.root.reset(f.pset.get() != Py_None ? ncall(f.pset.get(), "GetEffectRoot", {})
+                                         : Py_NewRef(Py_None));
+    if (!f.root) return -1;
+    long count = 2;
+    {
+        Ref level(call_attr(f.app.get(), "EffectController_GetEffectLevel", {}));
+        if (!level) return -1;
+        Ref ec(PyObject_GetAttrString(f.app.get(), "EffectController"));
+        if (!ec) return -1;
+        Ref medium(PyObject_GetAttrString(ec.get(), "MEDIUM"));
+        if (!medium) return -1;
+        const int ge = PyObject_RichCompareBool(level.get(), medium.get(), Py_GE);
+        if (ge < 0) return -1;
+        if (ge) count = 4;
+    }
+    // The points and the SDK builders draw in the scope; the actions play
+    // outside it, so nothing Play() dispatches inline draws from P.
+    {
+        presrng::Scope p;
+        f.point.reset(ncall(ship, "GetRandomPointOnModel", {}));
+        if (!f.point) return -1;
+        Ref one(PyFloat_FromDouble(1.0)), zero(PyLong_FromLong(0));
+        if (!one || !zero) return -1;
+        PyObject* sparks = call_attr(f.effects.get(), "CreateDebrisSparks",
+                                     {one.get(), f.point.get(), zero.get(), f.root.get()});
+        if (sparks == nullptr) return -1;
+        f.actions.push_back(sparks);
+        Ref life(PyFloat_FromDouble(kBlastLife)), flag(PyLong_FromLong(1));
+        if (!life || !flag) return -1;
+        for (long i = 0; i < count; ++i) {
+            // The builder is read, then the point (Python's argument order).
+            Ref build(PyObject_GetAttrString(f.effects.get(), "CreateDebrisExplosion"));
+            if (!build) return -1;
+            Ref at(ncall(ship, "GetRandomPointOnModel", {}));
+            if (!at) return -1;
+            PyObject* const a[5] = {f.radius.get(), life.get(), at.get(), flag.get(),
+                                    f.root.get()};
+            PyObject* blast = PyObject_Vectorcall(build.get(), a, 5, nullptr);
+            if (blast == nullptr) return -1;
+            f.actions.push_back(blast);
+        }
+    }
+    // The finale's explosions get the full puff count (_tune, by name).
+    Ref puffs(PyLong_FromLong(kPuffsMax));
+    if (!puffs) return -1;
+    for (std::size_t i = 1; i < f.actions.size(); ++i) {
+        f.action.reset(Py_NewRef(f.actions[i]));
+        if (present("_tune", {f.action.get(), puffs.get()}) < 0) return -1;
+    }
+    for (std::size_t i = 0; i < f.actions.size(); ++i) {
+        f.action.reset(Py_NewRef(f.actions[i]));
+        Ref r(ncall(f.action.get(), "Play", {}));
+        if (!r) return -1;
+    }
+    if (present("_light", {ship, f.radius.get()}) < 0) return -1;
+    return present("_death_sound", {ship});
+}
+
+// The final observer (TEST ONLY; a strong reference, or nullptr).
+PyObject* g_final_observer = nullptr;
+
 // ── ship_death ─────────────────────────────────────────────────────────────
 
 int out_of_action(PyObject* ship) {
@@ -1072,6 +1188,21 @@ PyObject* py_fire_blast(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
     Py_RETURN_NONE;
 }
 
+PyObject* py_fire_final(PyObject*, PyObject* ship) {
+    if (fire_final(ship) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_set_final_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1) {
+        PyErr_SetString(PyExc_TypeError, "death_set_final_observer(fn_or_None=None)");
+        return nullptr;
+    }
+    PyObject* fn = nargs == 1 ? args[0] : Py_None;
+    Py_XSETREF(g_final_observer, fn == Py_None ? nullptr : Py_NewRef(fn));
+    Py_RETURN_NONE;
+}
+
 PyObject* py_ship_begin(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
     static const char* const kN[] = {"ship", "killer"};
     PyObject* a[2] = {nullptr, Py_None};
@@ -1235,6 +1366,11 @@ PyMethodDef kThroesDefs[] = {
      "death_cascade.roll_blast_scale(rand)."},
     {"death_fire_blast", fc(&py_fire_blast), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade._fire_blast(ship, sound_ok, rand=None): one blast (raise-safe)."},
+    {"death_fire_final", &py_fire_final, METH_O,
+     "death_cascade._fire_final(ship): the final barrage (raise-safe)."},
+    {"death_set_final_observer", fc(&py_set_final_observer), METH_FASTCALL,
+     "TEST ONLY: every final barrage becomes fn(ship, body); None or no argument "
+     "clears it (death_native.h THE FINAL OBSERVER)."},
     {"death_ship_begin", fc(&py_ship_begin), METH_FASTCALL | METH_KEYWORDS,
      "ship_death.begin(ship, killer=None)."},
     {"death_deliver_splash", &py_deliver_splash, METH_O, "ship_death.deliver_splash(ship)."},
@@ -1331,6 +1467,44 @@ int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand) {
     return 0;
 }
 
+namespace {
+
+// The barrage, raise-safe: its frame lives through the swallow's log.
+int fire_final_raw(PyObject* ship) {
+    FinalFrame f;
+    int rc = fire_final_body(ship, f);
+    if (rc < 0) rc = swallow("death cascade final barrage");
+    if (rc < 0) {
+        PyObject *t, *v, *tb;
+        PyErr_Fetch(&t, &v, &tb);
+        f.clear();
+        PyErr_Restore(t, v, tb);
+    }
+    return rc;
+}
+
+// The body as the observer's second argument: body(ship).
+PyObject* py_final_body(PyObject*, PyObject* ship) {
+    if (fire_final_raw(ship) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef g_final_body_def = {"fire_final_body", &py_final_body, METH_O,
+                                "death_cascade._fire_final's C body (the final observer's "
+                                "second argument)."};
+
+}  // namespace
+
+int fire_final(PyObject* ship) {
+    if (g_final_observer == nullptr) return fire_final_raw(ship);
+    static PyObject* const body_fn = PyCFunction_New(&g_final_body_def, nullptr);
+    if (body_fn == nullptr) return -1;
+    Ref fn(Py_NewRef(g_final_observer));  // the call may clear the hook
+    PyObject* const a[2] = {ship, body_fn};
+    Ref r(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
+    return r ? 0 : -1;
+}
+
 int broadcast_destroyed_ship(PyObject* ship) { return broadcast_destroyed(ship); }
 int remove_ship(PyObject* ship) { return remove(ship); }
 
@@ -1419,7 +1593,8 @@ int install(PyObject* module) {
                          {"DEATH_BLAST_SPACING_UNIT", kBlastSpacingUnit},
                          {"DEATH_DAMAGE_RADIUS_FRACTION", kDamageRadiusFraction},
                          {"DEATH_DAMAGE_STRENGTH", kDamageStrength},
-                         {"DEATH_BLAST_SIZE_FRACTION", kBlastSizeFraction}};
+                         {"DEATH_BLAST_SIZE_FRACTION", kBlastSizeFraction},
+                         {"DEATH_BLAST_LIFE", kBlastLife}};
     for (const auto& f : kFloats) {
         PyObject* v = PyFloat_FromDouble(f.v);
         if (v == nullptr || PyModule_AddObject(module, f.name, v) < 0) {
@@ -1432,7 +1607,8 @@ int install(PyObject* module) {
         long v;
     } const kInts[] = {{"DEATH_BLAST_SPACING_STEPS", kBlastSpacingSteps},
                        {"DEATH_DAMAGE_CHANCE_IN_10", kDamageChanceIn10},
-                       {"DEATH_MAX_BLASTS", static_cast<long>(kMaxBlasts)}};
+                       {"DEATH_MAX_BLASTS", static_cast<long>(kMaxBlasts)},
+                       {"DEATH_PUFFS_MAX", kPuffsMax}};
     for (const auto& f : kInts)
         if (PyModule_AddIntConstant(module, f.name, f.v) < 0) return -1;
     return 0;

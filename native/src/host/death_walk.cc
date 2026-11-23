@@ -47,16 +47,16 @@ Table& table() {
     return *t;
 }
 
-// The Python callouts (fire_blast, broadcast_destroyed and remove are C
+// The Python callout (fire_blast, broadcast_destroyed and remove are C
 // calls: death_native.h; C runtime phase 2 Task 12 slice 3d; log_swallowed
-// is C: dev_log.h, Ruling OVR-1 slice 4c).
+// is C: dev_log.h, Ruling OVR-1 slice 4c; fire_final is C: death_native.h,
+// slice 4d).
 enum Callout : int {
-    kFireFinal = 0,
-    kReleaseTree,
+    kReleaseTree = 0,
     kCallouts,
 };
 
-const char* const kCalloutNames[kCallouts] = {"fire_final", "release_tree"};
+const char* const kCalloutNames[kCallouts] = {"release_tree"};
 
 ws::Callout* callouts() {
     static ws::Callout* c = new ws::Callout[kCallouts];
@@ -229,7 +229,7 @@ struct Hooks {
         return dauntless::host::death::fire_blast(e.ship.ptr(), sound_ok,
                                                   rand ? rand.ptr() : Py_None);
     }
-    int fire_final(const Entry& e) { return call(kFireFinal, e.ship.ptr()); }
+    int fire_final(const Entry& e) { return dauntless::host::death::fire_final(e.ship.ptr()); }
     int mark_dead(const Obj& ship) { return death_walk::mark_dead(ship.ptr()); }
     int clear_locks(const Obj& ship) { return death_walk::clear_locks(ship.ptr()); }
     int remove(const Obj& ship) { return dauntless::host::death::remove_ship(ship.ptr()); }
@@ -281,19 +281,19 @@ void install(py::module_& m) {
 
     m.def(
         "death_install",
-        [](py::tuple fire_final, py::tuple release_tree) {
-            const py::tuple in[kCallouts] = {fire_final, release_tree};
+        [](py::tuple release_tree) {
+            const py::tuple in[kCallouts] = {release_tree};
             ws::Callout next[kCallouts];
             for (int k = 0; k < kCallouts; ++k)
                 next[k] = ws::parse_callout(in[k], std::string("death_install: ") +
                                                        kCalloutNames[k] +
                                                        " must be a (holder, name) pair");
-            // Both in place before any old pair is released (`next`
+            // In place before the old pair is released (`next`
             // holds them to the end of the call).
             for (int k = 0; k < kCallouts; ++k) std::swap(callouts()[k], next[k]);
         },
-        "Install the death walk's callouts: two (holder, name) pairs, each "
-        "looked up at every call (death_walk.h).");
+        "Install the death walk's callout: one (holder, name) pair, looked up "
+        "at every call (death_walk.h).");
     m.def(
         "death_begin",
         [](py::object ship, py::object duration, py::iterable blasts, py::object rand) {

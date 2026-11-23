@@ -83,8 +83,9 @@ def test_dying_ships_and_hulks_with_nothing_due_walk_without_python(
     fired = []
     _quiet_presentation(
         monkeypatch, lambda ship, point, size, rand=None: fired.append(ship))
-    monkeypatch.setattr(death_cascade, "_fire_final",
-                        lambda ship: fired.append(("final", ship)))
+    # The C final barrage's TEST-ONLY observer (Ruling OVR-1 slice 4d).
+    _h.death_set_final_observer(
+        lambda ship, body: fired.append(("final", ship)))
     hulk, a, b = _Ship("hulk"), _Ship("a"), _Ship("b")
     _begin(hulk, 0.1, [])
     _begin(a, 10.0, [0.0, 5.0])
@@ -106,7 +107,7 @@ def test_the_probe_sees_a_due_blast(monkeypatch):
     def blast(ship, point, size, rand=None):
         pass
     _quiet_presentation(monkeypatch, blast)
-    monkeypatch.setattr(death_cascade, "_fire_final", lambda ship: None)
+    _h.death_set_final_observer(lambda ship, body: None)
     _begin(_Ship("a"), 10.0, [0.0])
     assert "test_the_probe_sees_a_due_blast.<locals>.blast" in \
         _python_frames(lambda: ship_death.advance(0.25))
@@ -117,8 +118,8 @@ def test_the_walk_pushes_no_native_context(monkeypatch):
     _quiet_presentation(
         monkeypatch, lambda ship, point, size, rand=None: seen.append(
             ("blast", _h.native_context())))
-    monkeypatch.setattr(death_cascade, "_fire_final",
-                        lambda ship: seen.append(("final", _h.native_context())))
+    _h.death_set_final_observer(
+        lambda ship, body: seen.append(("final", _h.native_context())))
     # ET_OBJECT_DESTROYED is the C broadcast (Task 12 slice 3d): seen at
     # the event manager it posts to.
     import App

@@ -325,3 +325,196 @@ def test_the_walk_calls_the_c_blast_destroyed_and_remove(monkeypatch):
     assert destroyed == ships
     assert pset.GetObject("Hulk0") is None          # the oldest, evicted
     assert pset.GetObject(ships[-1].GetName()) is ships[-1]
+
+
+# ── The final barrage (Ruling OVR-1 slice 4d: death_native.h fire_final) ─────
+
+class _FinalSet:
+    def __init__(self, log):
+        self.log = log
+
+    def GetEffectRoot(self):
+        self.log.append(("GetEffectRoot",))
+        return "root"
+
+
+class _FinalShip:
+    """A double: native code calls its attributes (no App class)."""
+
+    def __init__(self, log, radius=4):
+        self.log = log
+        self.radius = radius
+        self.points = 0
+
+    def GetRadius(self):
+        self.log.append(("GetRadius",))
+        return self.radius
+
+    def GetContainingSet(self):
+        self.log.append(("GetContainingSet",))
+        return _FinalSet(self.log)
+
+    def GetRandomPointOnModel(self):
+        self.points += 1
+        self.log.append(("point", self.points, presentation_rng.in_scope()))
+        return "p%d" % self.points
+
+
+def _final_effects(monkeypatch, log, level):
+    import sys
+    import types
+    made = []
+
+    def builder(kind):
+        def build(*args):
+            made.append(len(made) + 1)
+            n = made[-1]
+            log.append((kind, n, args, tuple(type(a).__name__ for a in args),
+                        presentation_rng.in_scope()))
+            return types.SimpleNamespace(
+                n=n, Play=lambda: log.append(("Play", n,
+                                              presentation_rng.in_scope())))
+        return build
+    monkeypatch.setitem(sys.modules, "Effects", types.SimpleNamespace(
+        CreateDebrisSparks=builder("sparks"),
+        CreateDebrisExplosion=builder("explosion")))
+    monkeypatch.setattr(App, "EffectController_GetEffectLevel",
+                        lambda: log.append(("level",)) or level)
+    monkeypatch.setattr(death_cascade, "_tune",
+                        lambda a, puffs: log.append(("tune", a.n, puffs)))
+    monkeypatch.setattr(death_cascade, "_light",
+                        lambda s, size: log.append(("light", size,
+                                                    type(size).__name__)))
+    monkeypatch.setattr(death_cascade, "_death_sound",
+                        lambda s: log.append(("sound", s.radius)))
+
+
+@pytest.mark.parametrize("level,count", [
+    (App.EffectController.LOW, 2), (App.EffectController.MEDIUM, 4),
+    (App.EffectController.HIGH, 4)])
+def test_the_final_barrage_calls_in_the_python_bodys_order(
+        monkeypatch, level, count):
+    """The deleted Python _fire_final, call for call: the radius, the set's
+    effect root, the level, then in the presentation scope the sparks and
+    `count` explosions (each point read before its builder), then outside it
+    _tune(PUFFS_MAX) per explosion, Play in list order, _light, _death_sound."""
+    log = []
+    _final_effects(monkeypatch, log, level)
+    death_cascade._fire_final(_FinalShip(log))
+    expected = [("GetRadius",), ("GetContainingSet",), ("GetEffectRoot",),
+                ("level",), ("point", 1, True),
+                ("sparks", 1, (1.0, "p1", 0, "root"),
+                 ("float", "str", "int", "str"), True)]
+    for i in range(count):
+        expected += [("point", i + 2, True),
+                     ("explosion", i + 2, (4.0, 1.5, "p%d" % (i + 2), 1, "root"),
+                      ("float", "float", "str", "int", "str"), True)]
+    expected += [("tune", n, death_cascade.PUFFS_MAX) for n in range(2, count + 2)]
+    expected += [("Play", n, False) for n in range(1, count + 2)]
+    expected += [("light", 4.0, "float"), ("sound", 4)]
+    assert log == expected
+    assert not presentation_rng.in_scope()
+
+
+def test_a_setless_ship_builds_with_no_effect_root(monkeypatch):
+    log = []
+    _final_effects(monkeypatch, log, App.EffectController.LOW)
+    ship = _FinalShip(log)
+    ship.GetContainingSet = lambda: None
+    death_cascade._fire_final(ship)
+    built = [e for e in log if e[0] in ("sparks", "explosion")]
+    assert [e[2][-1] for e in built] == [None, None, None]
+
+
+def test_the_final_barrage_draws_only_the_presentation_stream(monkeypatch):
+    """Every draw the barrage makes (the points, the SDK builders) is P's:
+    BC's stream is untouched."""
+    monkeypatch.setattr(death_cascade, "_light", lambda s, size: None)
+    monkeypatch.setattr(death_cascade, "_death_sound", lambda s: None)
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "throes_final")
+    ship = _ship("Finale")
+    pset.AddObjectToSet(ship, "Finale")
+    logged = []
+    _h.dev_set_swallow_observer(lambda ctx, e, body: logged.append((ctx, e)))
+    before = _h.rng_state()
+    p_before = presentation_rng.state()
+    try:
+        death_cascade._fire_final(ship)
+    finally:
+        _h.dev_set_swallow_observer(None)
+        App.g_kSetManager.DeleteSet("throes_final")
+    assert logged == []
+    assert _h.rng_state() == before
+    assert presentation_rng.state() != p_before
+
+
+def test_the_final_barrage_is_the_c_function():
+    assert death_cascade._fire_final is _h.death_fire_final
+
+
+def test_a_final_barrage_that_raises_is_swallowed(monkeypatch):
+    """One swallow, "death cascade final barrage", through the C
+    log_swallowed (a patch of dev_mode.log_swallowed is not called)."""
+    from engine import dev_mode
+    log = []
+    _final_effects(monkeypatch, log, App.EffectController.LOW)
+    ship = _FinalShip(log)
+
+    def boom():
+        raise RuntimeError("no radius")
+    ship.GetRadius = boom
+    patched, logged = [], []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda ctx, e=None: patched.append(ctx))
+    _h.dev_set_swallow_observer(
+        lambda ctx, e, body: logged.append((ctx, type(e).__name__)))
+    try:
+        death_cascade._fire_final(ship)
+    finally:
+        _h.dev_set_swallow_observer(None)
+    assert logged == [("death cascade final barrage", "RuntimeError")]
+    assert patched == []
+    assert log == []
+
+
+def test_the_final_observer_sees_every_call_around_the_body(monkeypatch):
+    """TEST ONLY (death_set_final_observer): fn(ship, body) replaces the
+    barrage; body(ship) is the real one. It sees the walk's call and a
+    Python caller's; None clears it."""
+    log = []
+    _final_effects(monkeypatch, log, App.EffectController.LOW)
+    seen = []
+    _h.death_set_final_observer(lambda ship, body: seen.append(ship))
+    try:
+        a, b = _FinalShip(log), _FinalShip(log)
+        _h.death_begin(a, 0.25, [], None)
+        ship_death.advance(0.25)
+        death_cascade._fire_final(b)
+        assert seen == [a, b]
+        assert log == []
+        _h.death_set_final_observer(lambda ship, body: body(ship))
+        death_cascade._fire_final(b)
+        assert ("light", 4.0, "float") in log
+    finally:
+        _h.death_set_final_observer(None)
+    del log[:]
+    death_cascade._fire_final(b)
+    assert seen == [a, b] and ("sound", 4) in log
+
+
+def test_the_walk_calls_the_c_final_barrage(monkeypatch):
+    """Option A: a patch of death_cascade._fire_final is never called by
+    the walk, which runs the C barrage (seen by its effects)."""
+    log = []
+    _final_effects(monkeypatch, log, App.EffectController.LOW)
+    patched = []
+    monkeypatch.setattr(death_cascade, "_fire_final",
+                        lambda ship: patched.append(ship))
+    ship = _FinalShip(log)
+    _h.death_begin(ship, 0.25, [], None)
+    ship_death.advance(0.25)
+    assert patched == []
+    assert ("sparks", 1, (1.0, "p1", 0, "root"),
+            ("float", "str", "int", "str"), True) in log
+    assert ("sound", 4) in log

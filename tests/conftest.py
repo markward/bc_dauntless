@@ -1841,6 +1841,11 @@ def _reset_leakable_engine_globals_body():
         # the death-schedule recorder sets and clears it; never handed on.
         if hasattr(_h_phase, "dev_set_swallow_observer"):
             _h_phase.dev_set_swallow_observer(None)
+        # The C final barrage's TEST-ONLY observer (OVR-1 slice 4d,
+        # death_native.h): set by the death-schedule recorder and the death
+        # tests; never handed on.
+        if hasattr(_h_phase, "death_set_final_observer"):
+            _h_phase.death_set_final_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

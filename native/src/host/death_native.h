@@ -89,8 +89,8 @@
 //   rocks.death.begin, combat.apply_hit / _resolve_hit_point,
 //   collisions.world_radius, frames.containing_set / offset_between,
 //   ship_iter.iter_ships, objects.broadcast_object_deleted,
-//   death_cascade._debris_explosion / _light / _death_sound (in the
-//   presentation scope);
+//   death_cascade._debris_explosion / _tune / _light / _death_sound (in
+//   the presentation scope);
 // and module attributes read at use: death_cascade.BLAST_SIZE_TIERS,
 // ships.ShipClass, math.TGPoint3. A swallow logs through the C
 // log_swallowed (dev_log.h; Ruling OVR-1 slice 4c: no lookup).
@@ -148,6 +148,25 @@ int deliver_splash(PyObject* ship);
 // swallowed as "death cascade blast"; `rand` None is BC's stream),
 // ship_death._broadcast_destroyed and ship_death._remove. 0, or -1.
 int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand);
+// THE FINAL BARRAGE (the deleted death_cascade._fire_final; Ruling OVR-1
+// slice 4d), the death walk's direct call (no lookup by name) and the
+// `death_cascade._fire_final` binding's, raise-safe: float(GetRadius()),
+// `import App`, `import Effects` (sys.modules at each call), the set's
+// GetEffectRoot (None set-less), 4 explosions at
+// App.EffectController_GetEffectLevel() >= App.EffectController.MEDIUM else
+// 2; in the presentation scope the point, Effects.CreateDebrisSparks(1.0,
+// point, 0, root), then per explosion a fresh point and
+// Effects.CreateDebrisExplosion(radius, 1.5, point, 1, root); outside it
+// death_cascade._tune(action, PUFFS_MAX) per explosion, every action's Play()
+// in list order, death_cascade._light(ship, radius) and _death_sound(ship)
+// (by name, as the blast's). An Exception anywhere: ONE
+// `log_swallowed("death cascade final barrage", _e)`, the frame's locals
+// alive through the log and released after it in the deleted frame's slot
+// order. 0, or -1 (a BaseException, or the log's error).
+// THE FINAL OBSERVER (TEST ONLY): `death_set_final_observer(fn)` (None or
+// no argument clears): every call is `fn(ship, body)` in place of the
+// barrage; `body(ship)` runs the real one.
+int fire_final(PyObject* ship);
 int broadcast_destroyed_ship(PyObject* ship);
 int remove_ship(PyObject* ship);
 

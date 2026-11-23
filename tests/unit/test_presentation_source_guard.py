@@ -47,10 +47,12 @@ GAMEPLAY_FUNCTIONS = {
 # The presentation functions of modules that also hold gameplay draws.
 # (death_cascade's roll_blast_scale is C since C runtime phase 2 Task 12
 # slice 3: its stream choice -- S1 for a damaging blast, P for one that only
-# shows -- is pinned by test_native_death_throes and test_death_cascade.)
+# shows -- is pinned by test_native_death_throes and test_death_cascade. Its
+# final barrage is C since Ruling OVR-1 slice 4d: that it leaves BC's stream
+# untouched is pinned by test_native_death_throes
+# test_the_final_barrage_draws_only_the_presentation_stream.)
 PRESENTATION_FUNCTIONS = {
-    "engine/appc/death_cascade.py": ("_fire_final",
-                                     "_debris_explosion", "_death_sound",
+    "engine/appc/death_cascade.py": ("_debris_explosion", "_death_sound",
                                      "_light", "_tune"),
     "engine/appc/hit_feedback.py": ("_play_audio", "_pick_sound"),
 }

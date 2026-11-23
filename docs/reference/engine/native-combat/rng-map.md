@@ -199,7 +199,7 @@ Pitfalls:
 - Wrap:
   - `_play_audio`'s picker calls (`hit_feedback.py:470-492`);
   - `hull_hit_smoke._emit_smoke` (`:121-127`);
-  - `death_cascade._fire_final` (`:263-288`), `_debris_explosion` (`:293-305`), `_death_sound` (`:322-332`);
+  - `death_cascade._fire_final` (`:263-288`; C since Ruling OVR-1 slice 4d, `death_native.h` THE FINAL BARRAGE, the same scope: `presrng::Scope`), `_debris_explosion` (`:293-305`), `_death_sound` (`:322-332`);
   - `build_sequence_clips` (`bridge_idle_gestures.py:28-31`), which covers both hit reactions and idle gestures;
   - `crew_speech._rand5` → `presentation_rng.rand`;
   - NanoFX compat draws;

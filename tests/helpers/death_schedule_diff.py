@@ -27,7 +27,8 @@ THE WORLD (per case, built fresh): ships ``S0``, ``S1``, ... (and rocks
 
 WHAT IS STUBBED (presentation, not schedule): a blast's
 ``death_cascade._debris_explosion`` / ``_light`` / ``_death_sound``, the
-final barrage ``_fire_final`` (any signature: a cascade state or a ship),
+final barrage (the C barrage's TEST-ONLY observer,
+``death_set_final_observer``, since Ruling OVR-1 slice 4d),
 ``rocks.death._break_up``; a ``("plan", times)`` op scripts
 ``death_cascade.plan``'s next answer; each ship's the blast's
 ``AddDamage``, the hull cascade's ``DestroySystem``, the SPLASH body's
@@ -70,12 +71,13 @@ can hold a stock ConditionTimer and ConditionAttacked).
 
 WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
 (:func:`tick`) and the spies (:func:`install`). C1's walk looks its Python
-callouts up by name at every call (``death_install``'s (holder, name)
-pairs: ``death_cascade._fire_final``, ``ai_teardown.release_tree``; the
-blast, ``ship_death._broadcast_destroyed`` / ``_remove`` are C since Task 12
-slice 3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c, observed
-at its TEST-ONLY observer), so the module attributes :func:`install`
-replaces are the ones that walk calls and nothing is re-installed. C2's walks call C (the cascade's fire since C runtime phase 2
+callout up by name at every call (``death_install``'s (holder, name)
+pair: ``ai_teardown.release_tree``; the blast,
+``ship_death._broadcast_destroyed`` / ``_remove`` are C since Task 12 slice
+3d, ``dev_mode.log_swallowed`` since Ruling OVR-1 slice 4c and the final
+barrage since slice 4d, each observed at its TEST-ONLY observer), so the
+module attribute :func:`install` replaces is the one that walk calls and
+nothing is re-installed. C2's walks call C (the cascade's fire since C runtime phase 2
 Task 10, the ship's C DestroySystem, which the death bodies' seam replaces;
 the lifetime expiry and the rock retire since Ruling OVR-1 slice 4b, the
 expiry's splash seen at that seam). Only :func:`tables` moved, to the native
@@ -337,7 +339,11 @@ def install(w):
         label = w.label(ship_of(state_or_ship))
         w.row("final", label)
         w.fire("final", label)
-    mp.setattr(death_cascade, "_fire_final", final)
+    # The C final barrage's TEST-ONLY observer (death_native.h; Ruling
+    # OVR-1 slice 4d): it replaces the barrage (the body is never called),
+    # cleared by run()'s finally.
+    import _dauntless_host as _hf
+    _hf.death_set_final_observer(lambda ship, body: final(ship))
 
     def plan_w(duration):
         # ship_death.begin's plan (C): a scripted one, else drawn.
@@ -656,6 +662,7 @@ def run(mp, ops) -> list:
         import _dauntless_host as _hd
         _hd._test_death_spy(None)
         _hd.dev_set_swallow_observer(None)
+        _hd.death_set_final_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
         if gc_was:

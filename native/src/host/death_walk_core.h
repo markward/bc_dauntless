@@ -212,7 +212,7 @@ int evict_excess_hulks(Table<S>& t, Hooks& h) {
 
 // ship_death.advance(dt). Hooks (each 0, or -1 to abort):
 //   fire_blast(entry, sound_ok, rand)  death_cascade._fire_blast
-//   fire_final(entry)                  death_cascade._fire_final
+//   fire_final(entry)                  the C final barrage (death_native.h)
 //   mark_dead(ship)                    _mark_dead's sequence
 //   clear_locks(ship)                  the lock scan
 //   remove(ship)                       ship_death._remove
