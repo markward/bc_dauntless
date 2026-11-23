@@ -56,21 +56,16 @@
 // until then):
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
 //                    (:96, :127)                                       T19
-//   host_bindings.cc  the native target rating and the native
-//                    TestCourseOverride (ppentry) call the AI node's
-//                    GetShip (`self.pCodeAI.GetShip()`) by attribute,
-//                    as Task 17's AI edges honour an AI node override:
-//                    calling the C function moves the walk vector
-//                    test_stage5a_preprocessor_kinds/test_both_kinds_
-//                    walk_identically (its recorder logs an avoidance
-//                    root's GetShip through an instance attribute)
-//                                                       T8-1/T17-1 (ruling)
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
 //   aitree.cc        the root-done op's `ship.ClearAI()` (getattr, then
 //                    the call; the AI walk vectors record it)          T20
 //   ships_native.cc  the target menu fallback's GetName (a UI walk)  T20
+// (Ruling OVR-1 slice 3e removed the native target rating's and
+// TestCourseOverride's `self.pCodeAI.GetShip()` attribute call: the AI
+// node's C GetShip, ai_native_objects.h sdk_get_ship; the AI walk recorder
+// sees it through that function's TEST-ONLY observer.)
 // (Ruling OVR-1 slice 2b removed every native post's attribute call:
 // AddEvent is TGEventManager's C function, event_bus.h post; only a manager
 // no App class declares it on -- a test's stand-in -- is asked by

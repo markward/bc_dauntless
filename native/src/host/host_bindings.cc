@@ -11230,7 +11230,7 @@ PyMethodDef test_read_radius_def = {
 //     their C functions (ncall0 / ncall1: method_table::call_native; C
 //     runtime phase 2 Task 18, method_table.h THE RULE), so a Python
 //     override or patch of one reaches Python callers only; the AI node's
-//     GetShip by attribute (ppentry's AI_NODE_GETSHIP); App's functions and
+//     GetShip too (ppentry's AI_NODE_GETSHIP); App's functions and
 //     constants read off the App the caller hands in (the gated SDK
 //     function's __globals__["App"], as its body reads them; the binding
 //     holds no App): ShipClass_Cast, CT_WEAPON_SYSTEM,
@@ -11306,10 +11306,6 @@ Host& host() {
 }
 
 py::object attr(PyObject* o, PyObject* name) { return avoid::own(PyObject_GetAttr(o, name)); }
-
-py::object call0(PyObject* o, PyObject* name) {
-    return avoid::own(PyObject_CallMethodNoArgs(o, name));
-}
 
 py::object call1(PyObject* o, PyObject* name, PyObject* arg) {
     return avoid::own(PyObject_CallMethodOneArg(o, name, arg));
@@ -11410,8 +11406,8 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     auto& h = host();
     // pOurShip = self.pCodeAI.GetShip(); if (pOurShip == None): return -1
     py::object code_ai = attr(inst, h.s_pCodeAI);
-    // The AI node's GetShip by attribute (ppentry's AI_NODE_GETSHIP).
-    py::object ship = call0(code_ai.ptr(), h.s_GetShip);
+    // The AI node's GetShip (ppentry's AI_NODE_GETSHIP).
+    py::object ship = avoid::own(dauntless::host::ai_objects::sdk_get_ship(code_ai.ptr()));
     if (py_eq(ship.ptr(), Py_None)) return py::int_(-1);
     dauntless::combat::RatingInputs in{};
     // vDifference = pTarget.GetWorldLocation() - pOurShip.GetWorldLocation();
@@ -14726,12 +14722,12 @@ PyMethodDef rng_draws_def = {
 // functions in this tree). The SDK's NeedToAvoid / AvoidObjects are SDK
 // Python, called by attribute.
 // AI_NODE_GETSHIP: `self.pCodeAI.GetShip()` -- the AI node's own GetShip,
-// here and in the rating -- stays an attribute call, as Task 17's native AI
-// edges still honour a Python override of an AI node's methods (rulings
-// T8-1 / T17-1, open with Mark). Calling the C function instead moves the
-// walk vector test_stage5a_preprocessor_kinds/test_both_kinds_walk_
-// identically (its recorder logs an avoidance root's GetShip through an
-// instance attribute), which is not this task's to move. The callables run under the native context
+// here and in the rating -- is its C function (ai_native_objects.h
+// sdk_get_ship; Ruling OVR-1 slice 3e): a patch of the node's class or an
+// instance attribute reaches Python callers only; a `pCodeAI` no App class
+// declares GetShip on (a test double) is asked by attribute. The AI walk
+// recorder sees the call through sdk_get_ship's TEST-ONLY observer. The
+// callables run under the native context
 // "engine"; the avoidance body, the SDK body's stand-in, pushes
 // "stand-in" (B11), as fire::update does.
 // Both bind like functions (tp_descr_get, Py_TPFLAGS_METHOD_DESCRIPTOR) and
@@ -15039,9 +15035,9 @@ py::object course_body(const fireupd::Names& f, const Names& n, PyObject* self) 
     // The SDK body's stand-in (B11).
     const nativectx::Scope scope(nativectx::kStandIn);
     // pShip = self.pCodeAI.GetShip(); if (pShip == None): return (None, None)
-    // The AI node's GetShip by attribute (AI_NODE_GETSHIP, below).
+    // The AI node's GetShip (AI_NODE_GETSHIP, above).
     py::object code_ai = fireupd::getattr(self, n.pCodeAI);
-    py::object ship = sdk_call(code_ai.ptr(), n.GetShip, {});
+    py::object ship = avoid::own(dauntless::host::ai_objects::sdk_get_ship(code_ai.ptr()));
     if (rating::py_eq(ship.ptr(), Py_None)) return none_pair();
     PyObject* s = ship.ptr();
     // pSet = pShip.GetContainingSet(); if (pSet == None): return (None, None)

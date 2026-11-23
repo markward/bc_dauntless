@@ -1678,6 +1678,45 @@ int ensure_select_body(PyObject* inst) {
 
 }  // namespace
 
+namespace {
+
+// The TEST-ONLY observer of the SDK's `self.pCodeAI.GetShip()` as native
+// code makes it (OVR-1 slice 3e, Ruling OVR-8; fire_ai_done's seam shape,
+// Ruling OVR-6), owned: set and cleared through `ai_set_get_ship_observer`,
+// never in production.
+PyObject* g_get_ship_observer = nullptr;
+
+// The AI node's C GetShip (method_table.h THE RULE): a patch of the class
+// or an instance attribute is never called; by attribute only for a
+// `pCodeAI` no App class declares GetShip on (a test double).
+PyObject* get_ship_body(PyObject* code_ai) {
+    static PyObject* const s_get_ship = PyUnicode_InternFromString("GetShip");
+    if (s_get_ship == nullptr) return nullptr;
+    return method_table::call_native(code_ai, "GetShip", s_get_ship, nullptr, 0);
+}
+
+// The body as the observer's second argument: body(code_ai) -> the ship.
+PyObject* py_get_ship_body(PyObject*, PyObject* code_ai) { return get_ship_body(code_ai); }
+
+PyMethodDef g_get_ship_body_def = {
+    "get_ship_body",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_get_ship_body)), METH_O,
+    "The AI node's GetShip as native code calls it (the observer's second argument)."};
+
+}  // namespace
+
+// Every native stand-in of an SDK body's `self.pCodeAI.GetShip()` comes
+// here. With the TEST-ONLY observer set, it is called as observer(code_ai,
+// body) in place of the body, and calls body(code_ai) itself.
+PyObject* sdk_get_ship(PyObject* code_ai) {
+    if (g_get_ship_observer == nullptr) return get_ship_body(code_ai);
+    static PyObject* const body = PyCFunction_New(&g_get_ship_body_def, nullptr);
+    if (body == nullptr) return nullptr;
+    Ref fn(Py_NewRef(g_get_ship_observer));  // the call may clear the hook
+    PyObject* a[2] = {code_ai, body};
+    return PyObject_Vectorcall(fn.get(), a, 2, nullptr);
+}
+
 }  // namespace dauntless::host::ai_objects
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3507,6 +3546,17 @@ PyObject* py_set_select_observer(PyObject*, PyObject* const* args, Py_ssize_t na
     Py_RETURN_NONE;
 }
 
+// ai_set_get_ship_observer(fn_or_None): TEST-ONLY (OVR-1 slice 3e). The
+// conftest per-test reset clears it.
+PyObject* py_set_get_ship_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || (args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "ai_set_get_ship_observer(fn_or_None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_get_ship_observer, args[0] == Py_None ? nullptr : Py_NewRef(args[0]));
+    Py_RETURN_NONE;
+}
+
 PyObject* py_ensure_select(PyObject*, PyObject* inst) {
     if (ensure_select_target_initialized(inst) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -3611,6 +3661,10 @@ PyMethodDef kDefs[] = {
      "ai_set_ensure_select_observer(fn_or_None): TEST-ONLY. With a callable, every "
      "_ensure_select_target_initialized (the walk's gate or a Python caller) calls "
      "fn(inst, body) in place of its body; fn calls body(inst) (ai_native_objects.h)."},
+    {"ai_set_get_ship_observer", fast<py_set_get_ship_observer>(), METH_FASTCALL,
+     "ai_set_get_ship_observer(fn_or_None): TEST-ONLY. With a callable, every native "
+     "stand-in of an SDK body's self.pCodeAI.GetShip() calls fn(code_ai, body) in "
+     "place of its body; fn calls body(code_ai) (ai_native_objects.h)."},
     {"ai_ensure_select_target_initialized", py_ensure_select, METH_O,
      "ai_driver._ensure_select_target_initialized's body (the native CodeAISet's "
      "registrations for a SelectTarget instance)."},

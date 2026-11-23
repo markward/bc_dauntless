@@ -1825,6 +1825,10 @@ def _reset_leakable_engine_globals_body():
         # OVR-1 slice 3): the AI walk recorder sets and clears it.
         if hasattr(_h_phase, "ai_set_ensure_select_observer"):
             _h_phase.ai_set_ensure_select_observer(None)
+        # The SDK GetShip's TEST-ONLY observer (OVR-1 slice 3e): the AI walk
+        # recorder sets and clears it.
+        if hasattr(_h_phase, "ai_set_get_ship_observer"):
+            _h_phase.ai_set_get_ship_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

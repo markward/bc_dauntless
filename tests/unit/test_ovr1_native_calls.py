@@ -370,3 +370,73 @@ def test_a_native_post_ignores_a_patched_add_event_a_python_caller_sees_it(
     other = TGEvent_Create()
     em.AddEvent(other)                         # a Python caller
     assert patched == [("instance", other)] and observed == [evt]
+
+
+# ── AI_NODE_GETSHIP: the SDK's `self.pCodeAI.GetShip()` (slice 3e) ────────
+
+def _patch_node_get_ship(monkeypatch, node):
+    """Replace the AI node's GetShip on its class and on the instance; the
+    instance patch is what a Python caller reaches."""
+    from engine.appc.ai import ArtificialIntelligence
+    monkeypatch.setattr(ArtificialIntelligence, "GetShip", lambda self: None)
+    node.GetShip = lambda: None
+    assert node.GetShip() is None                     # a Python caller
+
+
+def test_the_rating_reads_the_ai_nodes_c_get_ship(monkeypatch):
+    """Slice 3e: the native GetTargetRating reads the AI node's C GetShip
+    (``self.pCodeAI.GetShip()``); a patch of the class or an instance
+    attribute reaches Python callers only (the SDK body rates -1)."""
+    import AI.Preprocessors as pp
+    from engine.appc import ai_native
+    from tests.unit.test_native_target_rating import _pair
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    _pset, ours, them, inst = _pair()
+    want = inst.GetTargetRating(them)
+    assert inst.pCodeAI.GetShip() is ours
+    _patch_node_get_ship(monkeypatch, inst.pCodeAI)
+    assert pp.SelectTarget.GetTargetRating(inst, them) == -1
+    assert inst.GetTargetRating(them).hex() == want.hex()
+
+
+def test_test_course_override_reads_the_ai_nodes_c_get_ship(monkeypatch):
+    """Slice 3e: the native TestCourseOverride reads the AI node's C
+    GetShip; a patched one (None: the SDK body's early return) is not
+    seen, so the scan runs."""
+    from engine.appc import ai_native
+    from tests.unit.test_native_avoid_scan import _inst, _scene_in_a_set
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    ship, _others = _scene_in_a_set()
+    inst = _inst(ship)
+    inst.pCodeAI = PlainAI_Create(ship, "Avoid")
+    _patch_node_get_ship(monkeypatch, inst.pCodeAI)
+    ai_native.reset_stats()
+    inst.TestCourseOverride()
+    assert ai_native.stats()["avoid"]["native"] == 1
+
+
+def test_the_get_ship_observer_sees_the_native_sdk_calls_only_while_set(
+        monkeypatch):
+    """The TEST-ONLY observer (``ai_set_get_ship_observer``, fire_ai_done's
+    seam shape) is handed each native stand-in's ``self.pCodeAI.GetShip()``
+    in place of the C call; it calls body(node). Cleared, nothing sees it."""
+    from engine.appc import ai_native
+    from tests.unit.test_native_target_rating import _pair
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    _pset, ours, them, inst = _pair()
+    node = inst.pCodeAI
+    seen = []
+
+    def observer(n, body):
+        seen.append(n)
+        return body(n)
+    _h.ai_set_get_ship_observer(observer)
+    try:
+        want = inst.GetTargetRating(them)
+    finally:
+        _h.ai_set_get_ship_observer(None)
+    assert seen == [node]
+    assert inst.GetTargetRating(them).hex() == want.hex()
+    assert seen == [node]
+    with pytest.raises(TypeError):
+        _h.ai_set_get_ship_observer(1)

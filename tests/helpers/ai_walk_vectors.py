@@ -64,7 +64,11 @@ game stream, so it has no Python call to log). ``ClearAI`` /
 (:func:`walked_ticks`) is ``("mark", "root.walk", <ship>)``: ``GetShip`` on
 each ship's current root is wrapped to carry it, and the TEST-ONLY walk
 observer (``aitree_set_walk_observer``), which the walk calls where it
-dispatches a node, logs the mark for a node carrying that wrapper.
+dispatches a node, logs the mark for a node carrying that wrapper; so does
+the TEST-ONLY observer of the SDK's ``self.pCodeAI.GetShip()`` as native
+code makes it (``ai_set_get_ship_observer``, OVR-1 slice 3e: the target
+rating and TestCourseOverride call the node's C GetShip, never the
+wrapper).
 Entries are ``("call", name, who, args, kwargs)``, then ``("ret", name, who,
 value)`` or ``("raise", name, who, exception type)``: nesting is visible.
 
@@ -621,6 +625,15 @@ class _Recorder:
                           (inst,), {})
         _dauntless_host.ai_set_ensure_select_observer(observe_select)
 
+        # The SDK's `self.pCodeAI.GetShip()` as native code makes it (OVR-1
+        # slice 3e): the C observer, called in place of the C GetShip; a
+        # root carrying the walk marker (_wrap_root) logs the mark, as the
+        # wrapper did when native code called it by attribute.
+        def observe_get_ship(node, body):
+            self._observe(node)
+            return body(node)
+        _dauntless_host.ai_set_get_ship_observer(observe_get_ship)
+
         # Stage 5a Task 4: the walk reports a script step's Exception
         # through this module global. Logged as (type name, message), never
         # the traceback (a script raised from C, a wrong-arity call, has
@@ -1070,6 +1083,7 @@ def run_scene(scene, ticks, bases=None):
             _dauntless_host.aitree_set_walk_observer(None)
             _dauntless_host.ai_set_fire_ai_done_observer(None)
             _dauntless_host.ai_set_ensure_select_observer(None)
+            _dauntless_host.ai_set_get_ship_observer(None)
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]
