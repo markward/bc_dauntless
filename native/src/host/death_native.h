@@ -100,8 +100,8 @@
 // ship, point, radius, strength)` in place of AddDamage, the SPLASH body
 // `fn("splash", ship)` in place of the splash, and begin `fn("duration",
 // ship)` / `fn("plan", duration)` (the answer is the window / the plan);
-// an answer of NotImplemented runs the real call -- the death-schedule
-// recorder
+// an answer of NotImplemented runs the real call (the lifetime EXPIRY's
+// splash asks the same "splash" kind) -- the death-schedule recorder
 // (tests/helpers/death_schedule_diff.py) records the cascade's walk there,
 // as its per-ship wrap of the deleted Python method did.
 // `_test_death_stream(fn)`: while set, BC's stream in these bodies (the
@@ -149,6 +149,20 @@ int deliver_splash(PyObject* ship);
 int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand);
 int broadcast_destroyed_ship(PyObject* ship);
 int remove_ship(PyObject* ship);
+
+// ship_death.retire(ship): nothing for None; the death walk's _mark_dead
+// (death_walk.h mark_dead_ship), then _remove. 0, or -1. The rock walk calls
+// it directly (countdown_walks.h; Ruling OVR-1 slice 4b: no callout).
+int retire(PyObject* ship);
+// THE EXPIRY (the deleted object_lifetime._expire; Ruling OVR-1 slice 4b),
+// the lifetime walk's call for an object whose life ran out, raise-safe:
+// `hasattr(obj, "IsDead") and obj.IsDead()` (the C IsDead: THE RULE) ->
+// nothing; else the splash -- the seam's `fn("splash", obj)`, else
+// splash_damage.apply(obj) (splash_apply(obj, None): never deliver_splash,
+// whose swallow is SPLASH's) -- then retire(obj); an Exception anywhere in
+// it ONE `log_swallowed("expire lifetime object", _e)`. 0, or -1 (a
+// BaseException, or the log's error).
+int expire(PyObject* obj);
 
 // The methods (methods/object.def).
 PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t nargs,

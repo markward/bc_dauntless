@@ -7,9 +7,10 @@ R6's (tests/unit/test_death_schedule_vectors.py: the "lifetimes",
 "subsystem_cascade", "rock_deaths" and every other case that sets a
 lifetime). Here: each walk with entries but nothing due enters no Python at
 all (the lifetime walk reads AND writes the owned `_life_time` row in C);
-the callouts are looked up by name at every call, so a replaced module
-attribute is the one called; no native context is pushed around them; the
-readbacks answer the tables' state."""
+an expiry and a rock's retire are C calls (Ruling OVR-1 slice 4b: no
+callout, so a replaced module attribute changes Python callers only); no
+native context is pushed around them; the readbacks answer the tables'
+state."""
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import functools
 import sys
@@ -83,18 +84,94 @@ def test_register_dedupes_by_identity_and_ignores_none():
     assert object_lifetime.entries() == [a]
 
 
-def test_a_due_lifetime_calls_expire_by_name_with_no_native_context(
-        monkeypatch):
+def _splash_spy(seen, answer=None):
+    """The C death bodies' TEST seam (death_native.h THE RECORDER'S SEAM):
+    each "splash" (the expiry's, SPLASH's) recorded with the native context
+    and answered `answer()` (None: the real splash does not run); every other
+    kind runs the real call."""
+    def spy(kind, *args):
+        if kind != "splash":
+            return NotImplemented
+        seen.append((args[0], _h.native_context()))
+        return answer() if answer is not None else None
+    _h._test_death_spy(spy)
+
+
+@pytest.fixture
+def _no_spy():
+    yield
+    _h._test_death_spy(None)
+
+
+def test_a_due_lifetime_expires_in_c_with_no_native_context(_no_spy):
+    """The expiry is C (Ruling OVR-1 slice 4b): IsDead, the splash (the
+    seam's "splash", else the C splash), then the C retire (SetDead,
+    ET_OBJECT_DESTROYED, removal); no native context around it."""
     seen = []
-    monkeypatch.setattr(object_lifetime, "_expire",
-                        lambda obj: seen.append((obj, _h.native_context())))
+    _splash_spy(seen)
     a, b = DamageableObject(), DamageableObject()
     a.SetLifeTime(0.25)
     b.SetLifeTime(1.0)
     object_lifetime.advance(0.25)            # `life > 0.0` strict: 0.0 expires
     assert seen == [(a, _h.native_context())]
     assert a.GetLifeTime() == 0.0
+    assert a.IsDead() == 1 and b.IsDead() == 0   # retired in C
     assert object_lifetime.entries() == [b]
+
+
+def test_the_expiry_has_no_python_callout_to_patch(monkeypatch, _no_spy):
+    """Option A (Ruling OVR-1): `object_lifetime._expire` is gone (no
+    callout, no binding: no Python caller), and a patch of
+    `ship_death.retire` changes Python callers only -- the walk retires in C."""
+    assert not hasattr(object_lifetime, "_expire")
+    assert not hasattr(_h, "lifetime_install")
+    patched = []
+    monkeypatch.setattr(ship_death, "retire", patched.append)
+    seen = []
+    _splash_spy(seen)
+    a = DamageableObject()
+    a.SetLifeTime(0.25)
+    object_lifetime.advance(0.25)
+    assert patched == [] and seen == [(a, _h.native_context())]
+    assert a.IsDead() == 1                   # the C retire ran
+    ship_death.retire(a)                     # a Python caller sees the patch
+    assert patched == [a]
+
+
+def test_an_already_dead_object_expires_without_a_splash(_no_spy):
+    seen = []
+    _splash_spy(seen)
+    a = DamageableObject()
+    a.SetLifeTime(0.25)
+    a.SetDead()
+    object_lifetime.advance(0.25)
+    assert seen == [] and object_lifetime.entries() == []
+
+
+def test_an_expiry_failure_is_swallowed_as_expire_lifetime_object(
+        monkeypatch, _no_spy):
+    """`except Exception as _e: log_swallowed("expire lifetime object", _e)`
+    around the splash AND the retire: a raising splash skips the retire."""
+    from engine import dev_mode
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    dev_mode.reset_swallowed()
+
+    def boom():
+        raise RuntimeError("splash")
+    seen = []
+    _splash_spy(seen, boom)
+    a, b = DamageableObject(), DamageableObject()
+    a.SetLifeTime(0.25)
+    b.SetLifeTime(0.25)
+    try:
+        object_lifetime.advance(0.25)
+        counts = dev_mode.swallowed_counts()
+    finally:
+        dev_mode.reset_swallowed()
+    assert seen == [(a, _h.native_context()), (b, _h.native_context())]
+    assert counts == {("expire lifetime object", "RuntimeError"): 2}
+    assert a.IsDead() == 0 and b.IsDead() == 0   # the retire never ran
+    assert object_lifetime.entries() == []
 
 
 def test_a_row_less_object_and_a_lost_field():
@@ -129,7 +206,7 @@ class _Life:
 
 
 def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
-        monkeypatch):
+        _no_spy):
     """C2 review m2: a life that is not an exact float takes Python's
     operators, in the deleted body's order (`life -= dt`, the write, then
     `life > 0.0`); an int life comes back a float, as `2 - 0.25` does."""
@@ -147,9 +224,9 @@ def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
     assert obj_members.get(q, "_life_time") == 1.75 and type(obj_members.get(q, "_life_time")) is float
     assert object_lifetime.entries() == [p, q]
     seen = []
-    monkeypatch.setattr(object_lifetime, "_expire", seen.append)
+    _splash_spy(seen)
     object_lifetime.advance(0.25)            # p: 0.0, `> 0.0` false
-    assert seen == [p]
+    assert seen == [(p, _h.native_context())]
     assert object_lifetime.entries() == [q]
 
 
@@ -292,16 +369,36 @@ def test_dying_rocks_with_nothing_due_walk_without_python():
     assert rock_death.is_dying_rock(a) and rock_death.is_dying_rock(b)
 
 
-def test_a_due_rock_retires_by_name_unless_setless_or_dead(monkeypatch):
-    seen = []
-    monkeypatch.setattr(ship_death, "retire",
-                        lambda rock: seen.append((rock, _h.native_context())))
+def test_a_due_rock_retires_in_c_unless_setless_or_dead(monkeypatch):
+    """The rock walk calls the C retire (Ruling OVR-1 slice 4b): the live
+    rock is marked dead (ET_OBJECT_DESTROYED, posted with no native
+    context) and leaves its set; the set-less and the dead are skipped.
+    Option A: a patch of `ship_death.retire` is not called by the walk; a
+    Python caller still sees it."""
+    import App
+    from tests.helpers import event_posts
+    patched = []
+    monkeypatch.setattr(ship_death, "retire", patched.append)
+    destroyed = []
+
+    def spy(evt, _orig):
+        if evt.GetEventType() == App.ET_OBJECT_DESTROYED:
+            destroyed.append((evt.GetDestination(), _h.native_context()))
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
+    assert not hasattr(_h, "rock_death_install")
     pSet = _set()
     live, setless, dead = _rock("L", pSet), _rock("S"), _rock("D", pSet)
     dead.SetDead()
     for r in (live, setless, dead):
         _h.rock_death_begin(r, 0.25)
     _h.rock_death_advance(0.25)
-    assert seen == [(live, _h.native_context())]
+    assert patched == []
+    assert destroyed == [(live, _h.native_context())]
+    assert live.IsDead() == 1 and live.GetContainingSet() is None
+    assert setless.IsDead() == 0
+    assert dead.GetContainingSet() is pSet
     assert rock_death.entries() == []
     assert not rock_death.is_dying_rock(live)
+    ship_death.retire(setless)               # a Python caller sees the patch
+    assert patched == [setless]

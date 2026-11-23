@@ -7,8 +7,8 @@
 // the ONE process-wide table of each and binds it into _dauntless_host,
 // where the Python modules take their functions (names kept):
 //
-//   engine.appc.object_lifetime (register, advance, reset, entries):
-//     lifetime_install((holder, name))  the expiry callout, `_expire`
+//   engine.appc.object_lifetime (register, advance, reset, entries; the
+//   expiry is C, death_native.h expire):
 //     lifetime_register(obj)   `if obj is None: return`, identity dedupe,
 //                              append
 //     lifetime_advance(dt)     the walk (below)
@@ -23,18 +23,18 @@
 //     SUBSYS_CASCADE_DELAY     1.5 (CASCADE_DELAY)
 //   engine.rocks.death (is_dying_rock, entries; begin and advance stay
 //   Python and call; the ghost pairs, Python here, are rock_ghosts.h since
-//   Stage 11+12 Task C3):
-//     rock_death_install((holder, name))  the callout, ship_death.retire
+//   Stage 11+12 Task C3; the retire is C, death_native.h retire):
 //     rock_death_begin(rock, life)  `_dying.append(...)` (float(life))
 //     rock_death_is_dying(rock), rock_death_advance(dt),
 //     rock_death_reset()
 //     rock_death_entries()     [{"rock", "time_left"}], fresh dicts
 //
-// Each callout is `getattr(holder, name)` looked up AT EVERY CALL (C1's
-// death_install precedent), so a module attribute replaced later (a test,
-// the R6 harness's spies) is the one called. (The timers' AddEvent (T10)
-// and fire_ai_done were once cited here too: Ruling OVR-1 made both direct
-// C calls, slice 2b.)
+// NO CALLOUT (Ruling OVR-1 slice 4b, option A): the lifetime walk's expiry
+// and the rock walk's retire are C calls (death_native.h expire / retire),
+// as the cascade's fire is (subsystem_deliveries.h), so a replaced module
+// attribute (`ship_death.retire`) changes Python callers only. The deleted
+// `object_lifetime._expire` had no other caller; the R6 harness observes
+// the expiry's splash at the C death bodies' seam (death_native.h).
 //
 // THE LIFETIME STEP (the deleted body, statement for statement): `life =
 // getattr(obj, "_life_time", None)` (the C getters' owned-scalar replica:
@@ -44,7 +44,7 @@
 // OwnedScalar(float)'s store made in C for a float (the row on the main
 // thread, the instance dict for a row-less object), else PyObject_SetAttr
 // (the descriptor runs); `life > 0.0` (C for a float, else the rich
-// compare) keeps it, else `_expire(obj)`.
+// compare) keeps it, else the C expiry (death_native.h expire).
 //
 // THE ROCK SKIP: `rock.GetContainingSet() is None or rock.IsDead()` read as
 // the state those C getters read (spec §6.2: `_containing_set`, an OwnedRef
@@ -52,11 +52,11 @@
 // row, else the dict, else PyObject_GetAttr): a patch of GetContainingSet
 // or IsDead is not seen (the patch rule: a state read; spec §5.4).
 //
-// NO NATIVE CONTEXT is pushed around any callout (Stage 8 ruling: these
+// NO NATIVE CONTEXT is pushed around any C call above (Stage 8 ruling: these
 // walks were never Stage 4 exit drivers; spec §6.2). Their profiler scopes
 // (death.lifetime, dmg.cascade, gl.rock_death) are the callers' and stay.
 //
-// GC (our design; Review Focus 3): each table and callout pair is a
+// GC (our design; Review Focus 3): each table is a
 // process-wide C root, never reachable from a Python object, exactly as the
 // deleted module lists (`_timed`, `_active`, `_dying`, reachable from their
 // modules) were roots: an entry's object is kept alive by the table either

@@ -8,7 +8,7 @@
 // schedule / advance and rocks.death's `_dying` countdown in advance /
 // _remove_entries); native/tests/host/countdown_walks_test.cc pins each
 // re-entrancy quirk here. The CPython side (the owned references, the
-// lifetime field's read and write, the callouts) is countdown_walks.cc.
+// lifetime field's read and write, the C calls) is countdown_walks.cc.
 //
 //   LifetimeTable  object_lifetime's `_timed`: the objects themselves.
 //   CascadeTable   subsystem_cascade's `_active`: {"ship", "time_left"}.
@@ -82,13 +82,13 @@ void lifetime_reset(LifetimeTable<S>& t) {
 
 // Hooks::step(obj)'s answers: the lifetime read (`getattr(obj,
 // "_life_time", None)`), `life -= dt`, the write back and `life > 0.0`.
-constexpr int kLifeExpire = 0;  // written, not > 0.0: _expire(obj)
+constexpr int kLifeExpire = 0;  // written, not > 0.0: the expiry
 constexpr int kLifeKeep = 1;    // written, > 0.0: a survivor
 constexpr int kLifeDrop = 2;    // the field reads None: dropped, unwritten
 
 // object_lifetime.advance(dt). Hooks (each -1 to abort):
 //   step(obj)    kLifeExpire / kLifeKeep / kLifeDrop
-//   expire(obj)  object_lifetime._expire; 0
+//   expire(obj)  the expiry (death_native.h expire); 0
 template <class S, class Hooks>
 int lifetime_advance(LifetimeTable<S>& t, Hooks& h) {
     if (t.live.empty()) return 0;
@@ -205,7 +205,7 @@ void rock_reset(RockTable<S>& t) {
 // rocks.death.advance's countdown (after the ghosts, which stay Python).
 // Hooks (each -1 to abort):
 //   skip(rock)    `rock.GetContainingSet() is None or rock.IsDead()`: 1 / 0
-//   retire(rock)  ship_death.retire; 0
+//   retire(rock)  ship_death.retire (death_native.h retire); 0
 template <class S, class Hooks>
 int rock_advance(RockTable<S>& t, double dt, Hooks& h) {
     if (t.live.empty()) return 0;

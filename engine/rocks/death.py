@@ -17,7 +17,9 @@ from dataclasses import dataclass
 import _dauntless_host as _h
 
 import engine.dev_mode as dev_mode
-from engine.appc import ship_death as _ship_death
+# The death walk's Python callouts are installed by ship_death's import
+# (death_install) until they are C; the rock walk's C retire reaches it.
+from engine.appc import ship_death as _ship_death  # noqa: F401
 from engine.appc.math import TGPoint3
 from engine.rocks import breakup, stats
 
@@ -287,8 +289,8 @@ def advance(dt: float) -> None:
     `time_left -= dt`, each rock at `<= 0.0` dropped and, unless a mission
     removed it first (no containing set) or object_lifetime already retired
     it (dead: a death script's SetLifeTime also registers the rock there),
-    `ship_death.retire(rock)` (looked up by name at every call); then only
-    what it processed is removed, by identity."""
+    ship_death.retire's C body (a direct C call: Ruling OVR-1 slice 4b);
+    then only what it processed is removed, by identity."""
     _h.ghosts_advance(dt)
     _h.rock_death_advance(dt)
 
@@ -306,5 +308,3 @@ def reset() -> None:
     _h.ghosts_clear()
     _vfx_specs.clear()
 
-
-_h.rock_death_install((_ship_death, "retire"))

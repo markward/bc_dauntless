@@ -1,6 +1,6 @@
 // native/src/host/countdown_walks.cc -- the countdown walks' bindings
-// (countdown_walks.h): the three tables, their callouts, the lifetime step
-// and the rock skip. Built with -ffp-contract=off
+// (countdown_walks.h): the three tables, the lifetime step, the rock skip
+// and the C calls they make (the expiry, the cascade's fire, the retire). Built with -ffp-contract=off
 // (DAUNTLESS_HOST_EXACT_FP_SOURCES): countdown_walks_core.h's `-= dt` and
 // compares, and the lifetime's `life -= dt`, compile here.
 #if defined(__clang__)
@@ -9,12 +9,11 @@
 
 #include "objects_native.h"
 #include "countdown_walks.h"
+#include "death_native.h"
 #include "subsystem_deliveries.h"
 
 #include <Python.h>
 
-#include <stdexcept>
-#include <string>
 #include <utility>
 
 #include "countdown_walks_core.h"
@@ -53,29 +52,6 @@ cw::RockTable<Obj>& rocks() {
 }
 
 bool same(const Obj& a, const Obj& b) { return a.is(b); }
-
-// ── the callouts ────────────────────────────────────────────────────────────
-
-enum Callout : int { kExpire = 0, kRetire, kCallouts };
-
-const char* const kCalloutNames[kCallouts] = {"lifetime expire", "rock death retire"};
-
-ws::Callout* callouts() {
-    static ws::Callout* c = new ws::Callout[kCallouts];
-    return c;
-}
-
-// callout(k)(arg), the callout looked up NOW: 0, or -1 with the error set.
-int call(int k, PyObject* arg) {
-    return ws::call_owned(
-        ws::lookup(callouts()[k], "countdown walks", kCalloutNames[k], "its install"), arg);
-}
-
-void install_pair(int k, py::tuple pair) {
-    ws::install_callout(callouts()[k],
-                        ws::parse_callout(pair, std::string(kCalloutNames[k]) +
-                                                    ": the callout must be a (holder, name) pair"));
-}  // the old pair released in install_callout, after the new one is in place
 
 // ── the record (C runtime phase 2 Task 8: objects_native.h) ───────────────
 
@@ -136,7 +112,8 @@ struct LifetimeHooks {
         return keep ? cw::kLifeKeep : cw::kLifeExpire;
     }
 
-    int expire(const Obj& o) { return call(kExpire, o.ptr()); }
+    // THE EXPIRY is C (death_native.h expire; Ruling OVR-1 slice 4b).
+    int expire(const Obj& o) { return death::expire(o.ptr()); }
 };
 
 // The cascade's fire is C (C runtime phase 2 Task 10:
@@ -160,7 +137,8 @@ struct RockHooks {
         }
         return r->_dead != 0 ? 1 : 0;
     }
-    int retire(const Obj& rock) { return call(kRetire, rock.ptr()); }
+    // ship_death.retire is C (death_native.h retire; Ruling OVR-1 slice 4b).
+    int retire(const Obj& rock) { return death::retire(rock.ptr()); }
 };
 
 }  // namespace
@@ -178,11 +156,6 @@ void install(py::module_& m) {
     m.attr("SUBSYS_CASCADE_DELAY") = py::float_(cw::kCascadeDelay);
 
     // object_lifetime
-    m.def(
-        "lifetime_install", [](py::tuple expire) { install_pair(kExpire, expire); },
-        py::arg("expire"),
-        "Install object_lifetime's expiry callout: a (holder, name) pair "
-        "looked up at every call (countdown_walks.h).");
     m.def(
         "lifetime_register",
         [](py::object obj) {
@@ -252,11 +225,6 @@ void install(py::module_& m) {
         "The subsystem cascade table, read back: fresh {ship, time_left} dicts.");
 
     // rocks.death
-    m.def(
-        "rock_death_install", [](py::tuple retire) { install_pair(kRetire, retire); },
-        py::arg("retire"),
-        "Install rocks.death's retire callout: a (holder, name) pair looked up "
-        "at every call (countdown_walks.h).");
     m.def(
         "rock_death_begin",
         [](py::object rock, py::object life) {

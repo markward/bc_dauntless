@@ -22,7 +22,7 @@ that damaged nothing at all.
 
 WHY THIS IS REIMPLEMENTED RATHER THAN CALLED. `Effects.ObjectExploding` would be
 the faithful thing to invoke, but it calls `SetLifeTime`, which registers the
-ship with `engine.appc.object_lifetime`, whose `_expire` calls
+ship with `engine.appc.object_lifetime`, whose C expiry calls
 `ship_death.retire` -> `_mark_dead` -> a SECOND `ET_OBJECT_DESTROYED` broadcast
 racing the one `ship_death` fires at the end of its own throes. 24 SDK missions
 do kill-detection on those events, so double-firing them is a correctness bug,

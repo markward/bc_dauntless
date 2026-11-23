@@ -1138,8 +1138,7 @@ PyObject* py_remove(PyObject*, PyObject* ship) {
 }
 
 PyObject* py_retire(PyObject*, PyObject* ship) {
-    if (ship == Py_None) Py_RETURN_NONE;
-    if (death_walk::mark_dead_ship(ship) < 0 || remove(ship) < 0) return nullptr;
+    if (retire(ship) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1332,6 +1331,35 @@ int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand) {
 
 int broadcast_destroyed_ship(PyObject* ship) { return broadcast_destroyed(ship); }
 int remove_ship(PyObject* ship) { return remove(ship); }
+
+int retire(PyObject* ship) {
+    if (ship == Py_None) return 0;
+    return death_walk::mark_dead_ship(ship) < 0 || remove(ship) < 0 ? -1 : 0;
+}
+
+namespace {
+
+// THE EXPIRY's body (the deleted _expire's `try`): 0, or -1 with the error.
+int expire_body(PyObject* obj) {
+    const int has = has_attr(obj, "IsDead");
+    if (has < 0) return -1;
+    if (has) {
+        const int dead = truthy_call(obj, "IsDead");
+        if (dead != 0) return dead < 0 ? -1 : 0;
+    }
+    PyObject* out = nullptr;
+    const int rc = spy("splash", {obj}, &out);
+    Py_XDECREF(out);
+    if (rc < 0) return -1;
+    if (rc == 0 && splash_apply(obj, Py_None) < 0) return -1;
+    return retire(obj);
+}
+
+}  // namespace
+
+int expire(PyObject* obj) {
+    return expire_body(obj) < 0 ? swallow("expire lifetime object") : 0;
+}
 
 int deliver_splash(PyObject* ship) {
     PyObject* out = nullptr;

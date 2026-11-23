@@ -14,11 +14,11 @@ This is a bounded, script-driven subset of the DEFERRED
 DamageableObject::update() (DamageableObject.md sec 4.4); the full per-frame
 damage-pool servicing is not reconstructed.
 """
-import sys as _sys
-
 import _dauntless_host as _h
 
-import engine.dev_mode as dev_mode
+# The death walk's Python callouts are installed by ship_death's import
+# (death_install) until they are C; the C expiry's retire reaches that walk.
+from engine.appc import ship_death as _ship_death  # noqa: F401
 
 # The registry is native (native App layer Stage 9+10 Task C2; spec
 # docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §6.2 "C2
@@ -26,8 +26,13 @@ import engine.dev_mode as dev_mode
 # themselves (not id()), so identity/strong-ref semantics match ship_death /
 # warp_core_breach and CPython id-reuse cannot skip a recycled address. The
 # walk reads and writes a DamageableObject's life time in its native record
-# (objects_native.h; C runtime phase 2 Task 8) and calls `_expire` (looked up
-# by name at every call) for each object that runs out.
+# (objects_native.h; C runtime phase 2 Task 8) and EXPIRES each object that
+# runs out in C (native/src/host/death_native.h expire; Ruling OVR-1 slice
+# 4b, the deleted `_expire`): nothing for an object already dead
+# (`hasattr(obj, "IsDead") and obj.IsDead()`, the C IsDead), else its
+# faithful death splash (splash_damage.apply) then ship_death.retire, an
+# Exception swallowed as "expire lifetime object". No callout: a patch of
+# splash_damage.apply or ship_death.retire changes Python callers only.
 #
 #   register(obj)  `if obj is None: return`; idempotent by identity -- a
 #                  re-issued SetLifeTime just refreshes the object's own
@@ -37,7 +42,7 @@ import engine.dev_mode as dev_mode
 #                  other object's `getattr(obj, "_life_time", None)` (None:
 #                  dropped),
 #                  `life -= dt`, written back, `life > 0.0` keeps it, else
-#                  `_expire(obj)`; the table walked LIVE (an object registered
+#                  the expiry; the table walked LIVE (an object registered
 #                  by an expiry is visited in the same walk), then only the
 #                  survivors kept
 #   reset()        clear the registry (mission swap / test teardown)
@@ -46,20 +51,3 @@ register = _h.lifetime_register
 advance = _h.lifetime_advance
 reset = _h.lifetime_reset
 entries = _h.lifetime_entries
-
-
-def _expire(obj) -> None:
-    """Retire an object whose lifetime ran out: faithful death splash, then
-    removal from the world. Raise-safe; a no-op on an already-dead object."""
-    try:
-        if hasattr(obj, "IsDead") and obj.IsDead():
-            return
-        from engine.appc import splash_damage
-        splash_damage.apply(obj)
-        from engine.appc import ship_death
-        ship_death.retire(obj)
-    except Exception as _e:
-        dev_mode.log_swallowed("expire lifetime object", _e)
-
-
-_h.lifetime_install((_sys.modules[__name__], "_expire"))

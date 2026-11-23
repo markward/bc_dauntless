@@ -28,14 +28,14 @@ THE WORLD (per case, built fresh): ships ``S0``, ``S1``, ... (and rocks
 WHAT IS STUBBED (presentation, not schedule): a blast's
 ``death_cascade._debris_explosion`` / ``_light`` / ``_death_sound``, the
 final barrage ``_fire_final`` (any signature: a cascade state or a ship),
-``rocks.death._break_up``; ``splash_damage.apply``; a ``("plan",
-times)`` op scripts ``death_cascade.plan``'s next answer; each ship's
-the blast's ``AddDamage``, the hull cascade's ``DestroySystem``, the SPLASH
-body's splash and begin's plan (the C death bodies' TEST seam,
-``_dauntless_host._test_death_spy``, since C runtime phase 2 Task 12 slice
-3 made them C; ``splash_damage.apply`` stays patched for the lifetime
-path's Python call). Each records a row and then runs the actions armed on
-it.
+``rocks.death._break_up``; a ``("plan", times)`` op scripts
+``death_cascade.plan``'s next answer; each ship's the blast's
+``AddDamage``, the hull cascade's ``DestroySystem``, the SPLASH body's
+splash, the lifetime expiry's splash and begin's plan (the C death bodies'
+TEST seam, ``_dauntless_host._test_death_spy``, since C runtime phase 2
+Task 12 slice 3 made them C; the expiry is C since Ruling OVR-1 slice 4b
+and asks the same "splash" kind). Each records a row and then runs the
+actions armed on it.
 
 THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
 
@@ -73,12 +73,13 @@ WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
 callouts up by name at every call (``death_install``'s (holder, name)
 pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
 ``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
-``_remove``, ``dev_mode.log_swallowed``), and so do C2's
-(``object_lifetime._expire``, ``ship_death.retire``; the cascade's fire is
-C since C runtime phase 2 Task 10 and calls the ship's C DestroySystem, which
-the death bodies' seam replaces), so the module attributes :func:`install` replaces
-are the ones the native walks call and nothing is re-installed; only
-:func:`tables` moved, to the native readbacks; the rows must not change.
+``_remove``, ``dev_mode.log_swallowed``), so the module attributes
+:func:`install` replaces are the ones that walk calls and nothing is
+re-installed. C2's walks call C (the cascade's fire since C runtime phase 2
+Task 10, the ship's C DestroySystem, which the death bodies' seam replaces;
+the lifetime expiry and the rock retire since Ruling OVR-1 slice 4b, the
+expiry's splash seen at that seam). Only :func:`tables` moved, to the native
+readbacks; the rows must not change.
 """
 from __future__ import annotations
 
@@ -312,8 +313,7 @@ def install(w):
     """Module-level stubs and spies for the run (undone with `w.mp`)."""
     import App
     from engine import dev_mode
-    from engine.appc import (death_cascade, splash_damage, ai_teardown,
-                             presentation_rng)
+    from engine.appc import death_cascade, ai_teardown, presentation_rng
     from engine.rocks import death as rock_death
     mp = w.mp
 
@@ -351,10 +351,10 @@ def install(w):
     mp.setattr(rock_death, "_break_up", breakup)
 
     def splash(obj):
+        # SPLASH's and the lifetime expiry's splash (the seam, below).
         label = w.label(obj)
         w.row("splash", label)
         w.fire("splash", label)
-    mp.setattr(splash_damage, "apply", splash)
 
     release = ai_teardown.release_tree
 
