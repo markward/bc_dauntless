@@ -75,7 +75,7 @@ Timing facts that matter for a hook:
 | `engine/rocks/promotion.py:132`, :172 | field rock demote / promote | pop / append | per frame (`_pump_rock_promotion`, HL:12914), in rock fields |
 | `engine/rocks/death.py:274` | breakup pieces | append | yes (`gl.rock_death`, LP:113) |
 | `engine/quickbattle/sim_restore.py:161`, :168, :312 | battle-end restore (remove, then `AddObjectToSet` back home) | pop / append | at battle end |
-| `engine/systems/shuttle_service.py:357`, :510, :527, :592, :726, :837 | Tau Ceti shuttles and their waypoints | pop / append | per tick (`gl.shuttles`, LP:101), Tau Ceti only |
+| `native/src/host/shuttle_native.cc:691`, :884, :1305, :1373, :1894, :2869 (the service moved from `engine/systems/shuttle_service.py`) | Tau Ceti shuttles and their waypoints | pop / append | per tick (`gl.shuttles`, LP:101), Tau Ceti only |
 | `engine/systems/apply_map.py:249`, `arrival_points.py:41`, `appc/asteroid_field.py:62`, `appc/lights.py:103`, `appc/placement.py:163`, :184, `bridge_set.py:791` | system bodies, markers, lights, viewscreen | append | set build only (**inferred**) |
 | SDK `QuickBattle.py:2700-2702` (region change) | every ship: remove from old set, add to new, then `UpdateObject` (§2) | pop + append | QB region change |
 

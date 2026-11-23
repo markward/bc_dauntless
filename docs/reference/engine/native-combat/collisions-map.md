@@ -121,7 +121,7 @@ All N GameLoop ticks (AI, motion) run **before** any combat tick (inventory §0.
 Tests that drive `tick_collisions` **already step it per tick with 1/60 dt**, interleaved with `GameLoop.tick()`, so none assumes wall-clock dt:
 
 - `tests/integration/test_e1m2_rocks.py:80-110` (Haven, R1; mutation-proven, inventory line 240), `:113-156` (Facility), `:159-218` (no cascade), `:221-292` (breakup grind, with `debris_chunk.tick(dt)`): `loop.tick(); collisions.tick_collisions(1.0 / 60.0)`.
-- `tests/unit/test_shuttle_service.py:349-380`: `loop.tick(); tick_collisions(DT)`.
+- `tests/unit/test_shuttle_service.py:389-398` (`_sim`): `loop.tick(); tick_collisions(DT)`.
 - `tests/oracle/conftest.py:74-86`: loop, `_advance_weapons`, `_advance_combat`, `tick_collisions(TICK_DELTA)` per tick.
 - Unit tests (`test_collisions.py:272-355`, `test_collision_sustained_contact.py` (`FRAME = 1/60`, :31, :62-66), `test_collision_event.py`, `test_planet_collision_event.py`, `test_collision_scuff.py`, `test_collision_hull_wear.py`, `test_collision_radius_scale.py`, `test_collision_broadphase.py`, `test_rock_shield_collision.py`, `test_cross_set_interaction_gate.py`, `test_debris_chunk.py:148-173`, `test_scenery_contact.py`, `test_part_detach_render.py` (docstring about order, :10-14)) call `tick_collisions` / `resolve_collisions` / `_respond_pair` with an explicit dt. They are placement-agnostic.
 - `tests/integration/test_e1m1_dock_immobility.py:40-118`: `resolve_collisions` with dt 0, placement-agnostic.

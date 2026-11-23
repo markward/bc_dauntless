@@ -103,3 +103,20 @@ def test_a_mission_swap_forgets_the_battle_snapshot():
     h._drain_pending_swap()
     assert sim_restore._snapshot == []
     assert sim_restore._pre_sim == {}
+
+
+def test_apply_condition_calls_ammo_set_available_by_name_at_call_time(monkeypatch):
+    """Option A: `kind.SetAvailable(value)` is an App method call resolved at
+    call time (the C `ammo::set_available` behind the method table), so a
+    class-level patch is seen by apply_condition and nothing in the restore
+    needed to move to C."""
+    from engine.appc.weapon_subsystems import TorpedoAmmoType
+    from engine.quickbattle.sim_restore import apply_condition, condition_of
+    ship = _galaxy()
+    cond = condition_of(ship)
+    seen = []
+    monkeypatch.setattr(TorpedoAmmoType, "SetAvailable",
+                        lambda self, v: seen.append(v))
+    apply_condition(ship, cond)
+    expected = [v for v in cond["ammo"] if v is not None]
+    assert expected and seen == expected

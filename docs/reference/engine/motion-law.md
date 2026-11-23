@@ -279,7 +279,7 @@ None of this has been seen in a live game yet. Things to watch for:
   finish the approach (the intercept smoke test now checks the slowdown
   after the warp, not the final speed).
 - **Shuttles are slower for the first ~10 s of each circle.** The Tau Ceti
-  dry-dock shuttles (`engine/systems/shuttle_service.py`) run
+  dry-dock shuttles (`native/src/host/shuttle_native.cc`; `engine/systems/shuttle_service.py` binds it) run
   `CircleObject` at `SetCircleSpeed(0.4)` until the bearing has turned
   0.5 rad, so the lagging course does not slide them inside the band; then
   the default speed.
