@@ -7,6 +7,7 @@
 #include "aitree.h"
 #include "app_rows.h"
 #include "combat_write_apply.h"
+#include "cxx_errors.h"
 #include "dev_log.h"
 #include "event_bus.h"
 #include "method_table.h"
@@ -571,6 +572,10 @@ int retire_ai_tree(PyObject* self, PyObject* old, bool release, PyObject* spare)
 // ET_IN_SYSTEM_WARP False announced, at most once, and nothing without a
 // flight. THE COMPUTE TRIPWIRE first, as the binding checked it (the
 // caller has checked the main thread). 0, or -1 with the Python error.
+// SetAI / ClearAI are raw CPython methods, so EVERY C++ exception the
+// travel body throws (error_already_set, a pybind type_error / cast_error,
+// bad_alloc, a mirror's) becomes the Python error pybind's dispatcher made
+// of it (cxx_errors.h; OVR-1 fix round 1 F2), never std::terminate.
 int end_in_system_warp(PyObject* self) {
     try {
         cb::refuse_during_compute("warp_end_in_system_warp");
@@ -580,8 +585,8 @@ int end_in_system_warp(PyObject* self) {
     }
     try {
         travel::end_in_system_warp(self, "aborted");
-    } catch (pybind11::error_already_set& e) {
-        e.restore();
+    } catch (...) {
+        cxx_errors::set_from_current();
         return -1;
     }
     return 0;

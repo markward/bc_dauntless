@@ -5,6 +5,7 @@
 #include "rocks_native.h"
 
 #include "combat_effect_queue.h"
+#include "cxx_errors.h"
 #include "countdown_walks.h"
 #include "damage_queues.h"
 #include "death_walk.h"
@@ -828,6 +829,9 @@ PyObject* call_attr(PyObject* module, const char* fn, std::initializer_list<PyOb
 // _fire_final's body (death_cascade.py, deleted; Ruling OVR-1 slice 4d),
 // statement for statement: 0, or -1 (the caller swallows an Exception).
 int fire_final_body(PyObject* ship, FinalFrame& f) {
+    // Room for every action first (sparks + at most 4 explosions), so no
+    // push_back below can throw with a new action not yet held.
+    f.actions.reserve(5);
     {
         Ref r(ncall(ship, "GetRadius", {}));
         if (!r) return -1;
@@ -1469,10 +1473,20 @@ int fire_blast(PyObject* ship, bool sound_ok, PyObject* rand) {
 
 namespace {
 
-// The barrage, raise-safe: its frame lives through the swallow's log.
+// The barrage, raise-safe: its frame lives through the swallow's log. A
+// C++ exception in the body (the actions vector's std::bad_alloc) is its
+// Python error (cxx_errors.h; OVR-1 fix round 1 F2), swallowed as any
+// Exception the body raises.
 int fire_final_raw(PyObject* ship) {
     FinalFrame f;
-    int rc = fire_final_body(ship, f);
+    int rc;
+    try {
+        cxx_errors::fault_point("death.fire_final");
+        rc = fire_final_body(ship, f);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        rc = -1;
+    }
     if (rc < 0) rc = swallow("death cascade final barrage");
     if (rc < 0) {
         PyObject *t, *v, *tb;
@@ -1508,9 +1522,17 @@ int fire_final(PyObject* ship) {
 int broadcast_destroyed_ship(PyObject* ship) { return broadcast_destroyed(ship); }
 int remove_ship(PyObject* ship) { return remove(ship); }
 
+// No C++ exception leaves it (cxx_errors.h; OVR-1 fix round 1 F2): its
+// callers are raw C (the binding, the expiry, the rock countdown).
 int retire(PyObject* ship) {
     if (ship == Py_None) return 0;
-    return death_walk::mark_dead_ship(ship) < 0 || remove(ship) < 0 ? -1 : 0;
+    try {
+        cxx_errors::fault_point("death.retire");
+        return death_walk::mark_dead_ship(ship) < 0 || remove(ship) < 0 ? -1 : 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 namespace {
@@ -1533,8 +1555,18 @@ int expire_body(PyObject* obj) {
 
 }  // namespace
 
+// A C++ exception in the body is its Python error (cxx_errors.h; OVR-1
+// fix round 1 F2), swallowed as any Exception the body raises.
 int expire(PyObject* obj) {
-    return expire_body(obj) < 0 ? swallow("expire lifetime object") : 0;
+    int rc;
+    try {
+        cxx_errors::fault_point("death.expire");
+        rc = expire_body(obj);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        rc = -1;
+    }
+    return rc < 0 ? swallow("expire lifetime object") : 0;
 }
 
 int deliver_splash(PyObject* ship) {

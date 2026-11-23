@@ -1853,6 +1853,10 @@ def _reset_leakable_engine_globals_body():
         # teardown tests; never handed on.
         if hasattr(_h_phase, "ai_set_release_tree_observer"):
             _h_phase.ai_set_release_tree_observer(None)
+        # The C++ fault seam (OVR-1 fix round 1 F2, cxx_errors.h): armed by
+        # tests/unit/test_ovr1_cxx_errors.py only; never handed on.
+        if hasattr(_h_phase, "cxx_set_fault"):
+            _h_phase.cxx_set_fault(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

@@ -12,6 +12,7 @@
 
 #include "getters_internal.h"  // the store/row/condition/relpos getters, install cores
 #include "instance_dict.h"     // type_tag (call_native's remembered resolve)
+#include "cxx_errors.h"        // call_native_body's C++ exceptions
 
 #include "ai_native_objects.h"    // the AI nodes and conditions
 #include "articulation_native.h"  // the articulation templates
@@ -596,20 +597,32 @@ PyMethodDef g_call_body_def = {
     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_call_body)), METH_FASTCALL,
     "call_native's body (the App-call observer's fourth argument): body(obj, *args)."};
 
+// Both paths (the direct call and the observer's body, a PyCFunction)
+// run here, under raw C callers: a C++ exception (resolve_fixed's key
+// string, the argument vector: std::bad_alloc) is the Python error
+// (cxx_errors.h; OVR-1 fix round 1 F2), never one out of the caller.
 PyObject* call_native_body(PyObject* obj, const char* name, PyObject* pyname,
                            PyObject* const* args, Py_ssize_t nargs) {
-    if (const Entry* e = resolve_remembered(obj, name)) return call_fixed(*e, obj, args, nargs);
-    // `obj.<name>(*args)`, the method lookup without a bound method.
-    PyObject* small[8];
-    std::vector<PyObject*> big;
-    PyObject** argv = small;
-    if (nargs + 1 > static_cast<Py_ssize_t>(std::size(small))) {
-        big.resize(static_cast<std::size_t>(nargs + 1));
-        argv = big.data();
+    try {
+        cxx_errors::fault_point("method_table.call_native");
+        if (const Entry* e = resolve_remembered(obj, name))
+            return call_fixed(*e, obj, args, nargs);
+        // `obj.<name>(*args)`, the method lookup without a bound method.
+        PyObject* small[8];
+        std::vector<PyObject*> big;
+        PyObject** argv = small;
+        if (nargs + 1 > static_cast<Py_ssize_t>(std::size(small))) {
+            big.resize(static_cast<std::size_t>(nargs + 1));
+            argv = big.data();
+        }
+        argv[0] = obj;
+        for (Py_ssize_t i = 0; i < nargs; ++i) argv[i + 1] = args[i];
+        return PyObject_VectorcallMethod(pyname, argv, static_cast<std::size_t>(nargs + 1),
+                                         nullptr);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
     }
-    argv[0] = obj;
-    for (Py_ssize_t i = 0; i < nargs; ++i) argv[i + 1] = args[i];
-    return PyObject_VectorcallMethod(pyname, argv, static_cast<std::size_t>(nargs + 1), nullptr);
 }
 
 }  // namespace

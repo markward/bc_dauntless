@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ai_native_objects.h"
+#include "cxx_errors.h"
 #include "event_bus.h"
 #include "method_table.h"
 #include "native_base.h"
@@ -91,8 +92,12 @@ struct Frame {
         for (PyObject* x : wrappers) Py_DECREF(x);
     }
 
+    // (may throw std::bad_alloc: the reference is taken only once both
+    // containers hold the wrapper, so a throw leaks none)
     void add_wrapper(PyObject* x) {
-        if (wrapper_ids.insert(x).second) wrappers.push_back(Py_NewRef(x));
+        if (!wrapper_ids.insert(x).second) return;
+        wrappers.push_back(x);
+        Py_INCREF(x);
     }
 };
 
@@ -105,9 +110,23 @@ int owned(const Frame& f, PyObject* py) {
     return d.get() != Py_None && f.owner_dicts.count(d.get()) != 0 ? 1 : 0;
 }
 
-// The deleted closure `teardown(w, _method)`: 1 drop / 0 keep / -1.
+int teardown_body(Frame& f, PyObject* w);
+
+// The deleted closure `teardown(w, _method)`: 1 drop / 0 keep / -1. A C
+// callback event_bus's C filter calls: a C++ exception never unwinds
+// through the filter (cxx_errors.h; OVR-1 fix round 1 F2) -- it is a -1
+// with its Python error, so the filter keeps that list as it was.
 int teardown(void* ctx, PyObject* w, PyObject* /*method*/) {
-    Frame& f = *static_cast<Frame*>(ctx);
+    try {
+        cxx_errors::fault_point("ai_teardown.teardown");
+        return teardown_body(*static_cast<Frame*>(ctx), w);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+int teardown_body(Frame& f, PyObject* w) {
     if (f.wrapper_ids.count(w) != 0) return 1;
     static PyObject* const get_name = PyUnicode_InternFromString("GetPyWrapper");
     Ref get(getattr_or_none(reinterpret_cast<PyObject*>(Py_TYPE(w)), get_name));
@@ -134,8 +153,8 @@ int silence_body(PyObject* owners, Frame& f) {
         Ref it(PyObject_GetIter(owners));
         if (!it) return -1;
         while (PyObject* x = PyIter_Next(it.get())) {
+            Ref held(x);  // the owners hold it (released even on a throw)
             f.owner_ids.insert(x);
-            Py_DECREF(x);  // the owners hold it
         }
         if (PyErr_Occurred()) return -1;
     }
@@ -405,8 +424,10 @@ int release_event_creator_children(PyObject* owners, const Ids& in_tree, const C
                 if (!found) return -1;
                 for (Py_ssize_t j = 0; j < PyList_GET_SIZE(found.get()); ++j) {
                     f.c.reset(Py_NewRef(PyList_GET_ITEM(found.get(), j)));
-                    if (f.creator_ids.insert(f.c.get()).second)
-                        f.creators.push_back(Py_NewRef(f.c.get()));
+                    if (f.creator_ids.insert(f.c.get()).second) {
+                        f.creators.push_back(f.c.get());  // may throw: no ref yet
+                        Py_INCREF(f.c.get());
+                    }
                 }
             }
         }
@@ -591,10 +612,18 @@ int main_first(const char* method) {
     return -1;
 }
 
+// The body's C++ containers may throw std::bad_alloc: the Python error
+// (cxx_errors.h; OVR-1 fix round 1 F2), the frame released by the unwind.
 int release_tree_raw(PyObject* root, PyObject* spare) {
     if (main_first("release_tree") < 0) return -1;   // the body called alone
-    ReleaseFrame f;
-    return release_tree_body(root, spare, f);
+    try {
+        cxx_errors::fault_point("ai_teardown.release_tree");
+        ReleaseFrame f;
+        return release_tree_body(root, spare, f);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 // The body as the observer's third argument: body(root, spare=None).
@@ -668,11 +697,19 @@ PyMethodDef kDefs[] = {
 
 }  // namespace
 
+// The body's C++ containers may throw std::bad_alloc: the Python error
+// (cxx_errors.h; OVR-1 fix round 1 F2), the frame released by the unwind.
 int silence(PyObject* owners) {
     const int any = PyObject_IsTrue(owners);
     if (any <= 0) return any;
-    Frame f;
-    return silence_body(owners, f);
+    try {
+        cxx_errors::fault_point("ai_teardown.silence");
+        Frame f;
+        return silence_body(owners, f);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 int release_tree(PyObject* root, PyObject* spare) {

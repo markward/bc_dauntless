@@ -1,0 +1,258 @@
+"""OVR-1 fix round 1, F2 (Ruling END-1 crash class): no C++ exception may
+escape a raw CPython entry point that OVR-1 added or made a direct C call.
+
+Before AUD-4, SetAI / ClearAI ended the in-system flight through the pybind
+binding, whose dispatcher turned every C++ exception into a Python error.
+Since AUD-4 the raw METH_FASTCALL SetAI / ClearAI call travel's C end
+directly, so a C++ exception thrown in it (a cast_error for a flight slot
+that holds no Flight, a type_error, a bad_alloc) must be translated there,
+not reach std::terminate.
+"""
+import pytest
+
+import App
+import _dauntless_host as _h
+from engine.appc.ai import PlainAI_Create
+from engine.appc.ships import ShipClass
+
+
+@pytest.fixture(autouse=True)
+def _clean_sets():
+    App.g_kSetManager._sets.clear()
+    yield
+    App.g_kSetManager._sets.clear()
+
+
+# travel_native.cc flight_key(): the ship's in-system flight slot.
+_FLIGHT_KEY = "_insystem_warp_flight"
+
+
+@pytest.mark.parametrize("how", ["SetAI", "ClearAI"])
+def test_a_cxx_exception_in_the_flight_end_is_a_python_error(how):
+    """A flight slot holding no Flight makes travel's C end throw a pybind
+    cast_error (travel_native.cc flight_of). SetAI / ClearAI raise it as
+    a Python RuntimeError (pybind's own mapping of cast_error) instead of
+    aborting the process, and the ship stays usable."""
+    ship = ShipClass()
+    ship.SetName("Bad")
+    ship.__dict__[_FLIGHT_KEY] = object()
+    with pytest.raises(RuntimeError):
+        if how == "SetAI":
+            ship.SetAI(PlainAI_Create(ship, "New"))
+        else:
+            ship.ClearAI()
+    del ship.__dict__[_FLIGHT_KEY]
+    ship.SetAI(PlainAI_Create(ship, "Again"))
+    ship.ClearAI()
+    assert ship.GetAI() is None
+
+
+# ── THE FAULT SEAM: each guarded raw entry point (cxx_errors.h) ─────────────
+#
+# `_h.cxx_set_fault(name)` (TEST ONLY) arms one fault point: the next one
+# reached throws std::bad_alloc, once. Each test proves that point's guard:
+# without it the process aborts (the mutation table, OVR-1 report).
+
+@pytest.fixture
+def fault():
+    def arm(name):
+        _h.cxx_set_fault(name)
+    yield arm
+    _h.cxx_set_fault(None)
+
+
+class _Owner:
+    def Event(self, _evt):
+        pass
+
+
+def _watched_owner():
+    """An owner whose wrapper holds a broadcast method handler, so the
+    silence's C filter calls its `teardown` test."""
+    from engine.appc.events import TGPythonInstanceWrapper
+    owner = _Owner()
+    w = TGPythonInstanceWrapper()
+    owner.pEventHandler = w
+    w.SetPyWrapper(owner)
+    App.g_kEventManager.AddBroadcastPythonMethodHandler(
+        App.ET_OBJECT_DESTROYED, w, "Event")
+    return owner, w
+
+
+def _handlers(w):
+    return [e for e in App.g_kEventManager.GetBroadcastMethodHandlers().get(
+        App.ET_OBJECT_DESTROYED, []) if e[0] is w]
+
+
+def test_the_fault_seam_fires_once_and_only_where_armed(fault):
+    """The seam itself: an armed name that no point reaches changes
+    nothing; a fired fault disarms."""
+    fault("no.such.point")
+    assert _h.ai_teardown_silence([_Owner()]) is None
+    fault("ai_teardown.silence")
+    with pytest.raises(MemoryError):
+        _h.ai_teardown_silence([_Owner()])
+    assert _h.ai_teardown_silence([_Owner()]) is None   # one shot
+    with pytest.raises(TypeError):
+        _h.cxx_set_fault(1)
+
+
+def test_a_cxx_exception_in_silence_is_a_memory_error(fault):
+    owner, w = _watched_owner()
+    fault("ai_teardown.silence")
+    with pytest.raises(MemoryError):
+        _h.ai_teardown_silence([owner])
+    assert w.GetPyWrapper() is owner and len(_handlers(w)) == 1
+    _h.ai_teardown_silence([owner])
+    assert w.GetPyWrapper() is None and _handlers(w) == []
+
+
+def test_a_cxx_exception_in_the_filter_test_leaves_the_list_as_it_was(fault):
+    """The silence's `teardown` test runs inside event_bus's C filter: a
+    C++ exception there is a -1 from the test (the filter keeps that list
+    as it was and propagates), never an unwind through the filter."""
+    import sys
+    owner, w = _watched_owner()
+    entry = _handlers(w)[0]
+    held = sys.getrefcount(entry)
+    fault("ai_teardown.teardown")
+    with pytest.raises(MemoryError):
+        _h.ai_teardown_silence([owner])
+    assert _handlers(w) == [entry]
+    assert sys.getrefcount(entry) == held    # the filter's refs released
+    _h.ai_teardown_silence([owner])
+    assert _handlers(w) == []
+
+
+def test_a_cxx_exception_in_release_tree_is_a_memory_error(fault):
+    ship = ShipClass()
+    root = PlainAI_Create(ship, "Root")
+    fault("ai_teardown.release_tree")
+    with pytest.raises(MemoryError):
+        _h.ai_teardown_release_tree(root)
+    _h.ai_teardown_release_tree(root)
+
+
+def test_a_cxx_exception_in_the_release_tree_observers_body(fault):
+    """The release observer's body (a PyCFunction) is guarded too."""
+    ship = ShipClass()
+    root = PlainAI_Create(ship, "Root")
+    seen = []
+
+    def observe(r, spare, body):
+        seen.append(r)
+        return body(r, spare)
+    _h.ai_set_release_tree_observer(observe)
+    try:
+        fault("ai_teardown.release_tree")
+        with pytest.raises(MemoryError):
+            _h.ai_teardown_release_tree(root)
+    finally:
+        _h.ai_set_release_tree_observer()
+    assert seen == [root]
+
+
+def _repair_chain(monkeypatch):
+    """A RepairSubsystem whose own (C) priority handler passes the event to
+    an older Python handler through call_native's C CallNextHandler
+    (subsystems_native.cc): a raw C path with no other C++ guard."""
+    import sys
+    import types
+    from engine.appc.subsystems import RepairSubsystem
+    seen = []
+    mod = types.ModuleType("_cxx_older_handler")
+    mod.older = lambda obj, evt: seen.append(evt)
+    monkeypatch.setitem(sys.modules, "_cxx_older_handler", mod)
+    bay = RepairSubsystem("Repair")
+    bay.AddOldestPythonFuncHandlerForInstance(
+        App.ET_REPAIR_INCREASE_PRIORITY, "_cxx_older_handler.older")
+    evt = App.TGEvent_Create()
+    evt.SetEventType(App.ET_REPAIR_INCREASE_PRIORITY)
+    evt.SetDestination(bay)
+    return bay, evt, seen
+
+
+@pytest.mark.parametrize("path", ["direct", "observer"])
+def test_a_cxx_exception_in_call_native_is_a_memory_error(
+        fault, monkeypatch, path):
+    """call_native's body (method_table.cc), by the direct path and by the
+    App-call observer's body (a PyCFunction): a MemoryError out of the
+    handler, the older handler not reached; the chain works after."""
+    bay, evt, seen = _repair_chain(monkeypatch)
+    names = []
+
+    def observe(obj, name, args, body):
+        names.append(name)
+        return body(obj, *args)
+    if path == "observer":
+        _h.method_table_set_call_observer(observe)
+    try:
+        fault("method_table.call_native")
+        with pytest.raises(MemoryError):
+            bay.ProcessEvent(evt)
+        assert seen == []
+        bay.ProcessEvent(evt)
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert seen == [evt]
+    assert names == ([] if path == "direct"
+                     else ["CallNextHandler", "CallNextHandler"])
+
+
+def test_a_cxx_exception_in_retire_is_a_memory_error(fault):
+    from engine.appc.objects import DamageableObject
+    a = DamageableObject()
+    fault("death.retire")
+    with pytest.raises(MemoryError):
+        _h.death_retire(a)
+    assert a.IsDead() == 0
+    _h.death_retire(a)
+    assert a.IsDead() == 1
+
+
+def _swallowed(monkeypatch):
+    from tests.helpers import swallow_observer
+    seen = []
+    swallow_observer.intercept(
+        monkeypatch, lambda context, exc: seen.append((context, type(exc))))
+    return seen
+
+
+def test_a_cxx_exception_in_the_final_barrage_is_swallowed(fault, monkeypatch):
+    """The final barrage swallows an Exception (`except Exception`): a
+    C++ exception in its body is a MemoryError, swallowed the same way."""
+    seen = _swallowed(monkeypatch)
+    ship = ShipClass()
+    fault("death.fire_final")
+    assert _h.death_fire_final(ship) is None
+    assert seen == [("death cascade final barrage", MemoryError)]
+
+
+def test_a_cxx_exception_in_an_expiry_is_swallowed(fault, monkeypatch):
+    from engine.appc import object_lifetime
+    from engine.appc.objects import DamageableObject
+    seen = _swallowed(monkeypatch)
+    a = DamageableObject()
+    a.SetLifeTime(0.25)
+    fault("death.expire")
+    object_lifetime.advance(0.25)
+    assert seen == [("expire lifetime object", MemoryError)]
+    assert object_lifetime.entries() == []
+
+
+def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
+        fault, monkeypatch):
+    """The summary's one C++ allocation (dev_log.cc summary_lines), with a
+    swallow counted so the summary has lines to rank."""
+    from engine import dev_mode
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    dev_mode.reset_swallowed()
+    try:
+        _h.dev_log_swallowed("cxx fault", RuntimeError("x"))
+        fault("dev_log.summary")
+        with pytest.raises(MemoryError):
+            _h.dev_swallowed_summary_lines()
+        lines = _h.dev_swallowed_summary_lines()
+    finally:
+        dev_mode.reset_swallowed()
+    assert len(lines) == 2 and "cxx fault" in lines[1]

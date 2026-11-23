@@ -2,6 +2,7 @@
 // engine/dev_mode.py log_swallowed, its table and readers, and the TEST-ONLY
 // observer.
 #include "dev_log.h"
+#include "cxx_errors.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -47,7 +48,17 @@ PyObject* summary_lines() {
         long long count;
     };
     std::vector<Item> items;
-    items.reserve(static_cast<std::size_t>(PyDict_GET_SIZE(g_counts)));
+    // The one allocation that can throw (the push_backs below fit; a
+    // stable_sort short of memory sorts in place): std::bad_alloc is a
+    // MemoryError, never an exception out of this raw entry point
+    // (cxx_errors.h; OVR-1 fix round 1 F2).
+    try {
+        cxx_errors::fault_point("dev_log.summary");
+        items.reserve(static_cast<std::size_t>(PyDict_GET_SIZE(g_counts)));
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
     Py_ssize_t pos = 0;
     PyObject *k = nullptr, *v = nullptr;
     bool failed = false;
