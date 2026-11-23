@@ -36,10 +36,14 @@
 //   THE SHIP'S LEAF (the deleted ObjectClass._articulation_leaf
 //   PartLeafField): a member of the ship's record (ObjectMembers art_leaf;
 //   unset = not resolved, "" = resolved with no rig), its row's interned
-//   leaf id kept with it. leaf_for resolves it once, calling the ship
-//   script's GetShipStats through engine.appc.override_routing (SDK script
-//   code). A write calls native_combat._art_leaf_written (the part-slot
-//   resolution's bookkeeping, the bridge's: Task 20).
+//   leaf id kept with it. leaf_for resolves it once: the script name from
+//   ObjectClass's C GetScript (Ruling OVR-1: a patched or overridden
+//   GetScript is not consulted), its GetShipStats called through
+//   engine.appc.override_routing.hardpoint_leaf_for_script (SDK script
+//   code); an object no App class declares GetScript on (a test double)
+//   through override_routing.hardpoint_leaf_for_ship. A write calls
+//   native_combat._art_leaf_written (the part-slot resolution's
+//   bookkeeping, the bridge's: Task 20).
 //
 //   THE QUERIES (the deleted articulation.py bodies): posed_part_names,
 //   pose_for_part, transitions_of, time_to_reach, detachable_for,
@@ -60,7 +64,7 @@
 //
 // Python still called, by name at call time (each the engine's own Python
 // or SDK script code, not an App method): override_routing.
-// hardpoint_leaf_for_ship (the leaf), part_severance.is_detached (the
+// hardpoint_leaf_for_script / _for_ship (the leaf), part_severance.is_detached (the
 // severed parts: Task 12's), native_combat.bump_part_gen / _log_once /
 // _art_leaf_written (the bridge's part-slot bookkeeping: Task 20). A part
 // or property given by the caller that is no template / native property is

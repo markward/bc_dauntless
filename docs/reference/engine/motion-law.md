@@ -206,11 +206,10 @@ included). Per tick:
 - **Kernel M does not fly an arriving ship**: the row's `arriving` flag
   (`warp_state.is_arriving`) gives it `_no_thrust` and returns
   (`motion_step.cc`), so the law never fights the slide.
-- **Refusals (R4)**: a row-less ship, a parent class not keeping the hold's
-  stock methods (`warp_hold_stock`, R5, decided per type when its first row
-  registers; Ruling OVR-1 retired R5 for the warp engine's own members and
-  the ship's warp-engine lookup: those are the step's C bodies, whatever a
-  class overrides), an unnamed ref, an unwritable pose: nothing
+- **Refusals (R4)**: a row-less ship, an unnamed ref, an unwritable pose
+  (Rulings OVR-1 and OVR-3 retired R5: the warp engine's own members, the
+  ship's warp-engine lookup and the parent's hold and guard methods are the
+  step's C bodies, whatever a class overrides or a patch assigns): nothing
   of that ship is written this tick (counted, `native_motion.counts()
   ["warp_refusals"]`). A parent whose own warp-engine slot is unnamed (-2) or
   freed refuses the slide's END: the slide never lands, every later landing

@@ -13,6 +13,7 @@
 #define PY_SSIZE_T_CLEAN
 #include "articulation_native.h"
 #include "death_native.h"
+#include "method_table.h"
 
 #include "mesh_queries.h"
 #include "native_base.h"
@@ -707,9 +708,23 @@ PyObject* leaf_for(PyObject* ship) {
     if (cached == nullptr) return nullptr;
     if (cached != Py_None) return cached;
     Py_DECREF(cached);
-    // override_routing.hardpoint_leaf_for_ship(ship) or "": the ship
-    // script's GetShipStats (SDK script code); any error is "".
-    PyObject* got = call_module("engine.appc.override_routing", "hardpoint_leaf_for_ship", &ship, 1);
+    // The ship script's GetShipStats (SDK script code), any error "": the
+    // script name is ObjectClass's C GetScript (method_table.h THE RULE;
+    // Ruling OVR-1: a patch or override of it is seen by Python callers
+    // only), handed to override_routing.hardpoint_leaf_for_script; an
+    // object no App class of whose declares GetScript (a test double) goes
+    // through override_routing.hardpoint_leaf_for_ship, which asks it.
+    PyObject* got = nullptr;
+    if (const method_table::Entry* e = method_table::resolve_fixed(ship, "GetScript")) {
+        PyObject* script = method_table::call_fixed0(*e, ship);
+        if (script != nullptr) {
+            got = call_module("engine.appc.override_routing", "hardpoint_leaf_for_script",
+                              &script, 1);
+            Py_DECREF(script);
+        }
+    } else {
+        got = call_module("engine.appc.override_routing", "hardpoint_leaf_for_ship", &ship, 1);
+    }
     PyObject* leaf = nullptr;
     if (got == nullptr) {
         PyErr_Clear();

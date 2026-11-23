@@ -3493,7 +3493,8 @@ PyObject* rp_clear_repair_queue(PyObject* self, PyObject*) {
 // HandleRepairPriorityEvent(pObject, pEvent): the bay's instance handler for
 // ET_REPAIR_INCREASE_PRIORITY (EngRepairPane's click): `sub =
 // pEvent.GetObjPtr() if hasattr(...) else None`; a RepairSubsystem with a
-// sub toggles it (the C function); then `pObject.CallNextHandler(pEvent)`.
+// sub toggles it (the C function); then `pObject.CallNextHandler(pEvent)`,
+// the C function.
 PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "HandleRepairPriorityEvent(pObject, pEvent)");
@@ -3526,7 +3527,12 @@ PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
         Py_DECREF(r);
     }
     Py_DECREF(sub);
-    PyObject* r = PyObject_CallMethod(obj, "CallNextHandler", "O", evt);
+    // TGEventHandlerObject's C CallNextHandler (method_table.h THE RULE;
+    // Ruling OVR-1): a patch or override of it is seen by Python callers
+    // only.
+    static PyObject* next_name = PyUnicode_InternFromString("CallNextHandler");
+    if (next_name == nullptr) return nullptr;
+    PyObject* r = method_table::call_native(obj, "CallNextHandler", next_name, &evt, 1);
     if (r == nullptr) return nullptr;
     Py_DECREF(r);
     Py_RETURN_NONE;

@@ -8,8 +8,10 @@
 //
 //   alerts      (ship, level): ET_SET_ALERT_LEVEL levels whose ship chain
 //               passed (ShipClass.ProcessEvent). Drained by taking the
-//               batch, then ship.SetAlertLevel(level) for each; no try: an
-//               exception drops the rest of the batch and propagates (Q1).
+//               batch, then ship.SetAlertLevel(level) for each, the C
+//               function (Ruling OVR-1: an override or patch is not
+//               called); no try: an exception drops the rest of the batch
+//               and propagates (Q1).
 //   groups      ObjectGroups changed since the last drain, deduplicated by
 //               identity, in first-mark order (ObjectGroup._mark_changed).
 //               Drained by taking the batch, then the Python body

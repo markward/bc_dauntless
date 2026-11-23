@@ -68,14 +68,13 @@
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
-//   tick_queues.cc   the alert drain's `ship.SetAlertLevel(level)` (the
-//                    queued ET_SET_ALERT_LEVEL step; tick_queue_vectors
-//                    record it)                                        T20
 //   aitree.cc        the root-done op's `ship.ClearAI()` (getattr, then
 //                    the call; the AI walk vectors record it)          T20
 //   ships_native.cc  SetTarget's App.g_kEventManager.AddEvent and the
 //                    target menu fallback's GetName (the event post and
 //                    a UI walk, as objects_native.cc's posts)          T20
+// (Ruling OVR-1 removed the tick queues' alert drain's attribute call: a
+// queued level is applied by ShipClass's C SetAlertLevel (call_native).)
 // (Ruling OVR-1 removed THE BLOCKER's planet rows' override arms
 // (getters_rosters.cc, objects::is_stock_method): a planet that is an
 // ObjectClass is read through its C functions; k2_planets_vectors was

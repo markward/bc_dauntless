@@ -440,18 +440,6 @@ _C_GET_POWER_SUBSYSTEM = ShipClass.__dict__["GetPowerSubsystem"]
 _C_GET_CLOAKING_SUBSYSTEM = ShipClass.__dict__["GetCloakingSubsystem"]
 _C_GET_REPAIR_SUBSYSTEM = ShipClass.__dict__["GetRepairSubsystem"]
 
-# R5's stock identities for the native warp-state step (native App layer
-# Stage 4d Task 5; our design): the methods its slide's guards and hold
-# stand in for, as ShipClass resolves them at import (IsDead, IsDying and
-# GetContainingSet are C descriptors, c_getters), and PhysicsObjectClass's
-# SetAngularVelocity (a rock's too: rock-ness is a flag, C runtime phase 2
-# Task 12); native_combat._warp_hold_stock.
-_STOCK_WARP_HOLD = tuple(
-    (name, getattr(ShipClass, name))
-    for name in ("IsDead", "IsDying", "GetContainingSet", "SetTranslate",
-                 "SetMatrixRotation", "_publish_velocity"))
-_STOCK_SET_ANGULAR_VELOCITY = getattr(ShipClass, "SetAngularVelocity")
-
 
 def ShipClass_Create(class_name: str = "") -> ShipClass:
     """Construct a ShipClass with default empty subsystem instances.

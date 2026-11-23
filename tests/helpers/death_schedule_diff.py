@@ -378,12 +378,14 @@ def install(w):
             names.setdefault(v, k)
     add_event = App.g_kEventManager.AddEvent
     # The in-system warp's end (C runtime phase 2 Task 15: native, no
-    # ShipClass._end_in_system_warp to wrap). Python callers (SetAI, ClearAI)
-    # call `_dauntless_host.warp_end_in_system_warp` by module attribute: the
-    # spy logs each call there, as the per-ship wrap of the deleted method
-    # did (a call with no flight included). The death walk calls the C end
-    # directly, only when a flight is live, and that end posts
-    # ET_IN_SYSTEM_WARP False: its row is logged at that post, before the
+    # ShipClass._end_in_system_warp to wrap). A Python caller (host_loop's
+    # helm takeover) calls `_dauntless_host.warp_end_in_system_warp` by
+    # module attribute: the spy logs each call there, as the per-ship wrap of
+    # the deleted method did (a call with no flight included). SetAI /
+    # ClearAI (Ruling OVR-1, AUD-4: consented re-record #7, the ai_teardown
+    # case's three no-flight rows went) and the death walk call the C end
+    # directly, which does nothing without a live flight and with one posts
+    # ET_IN_SYSTEM_WARP False: that row is logged at the post, before the
     # event's (the order the wrap gave: the digests are the RNG streams',
     # which the end does not touch).
     import _dauntless_host as _hm

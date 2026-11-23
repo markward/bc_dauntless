@@ -590,21 +590,38 @@ def test_a_warp_engine_class_overriding_a_replaced_member_is_stepped_as_stock(
 
 
 @pytest.mark.parametrize("name", _SHIP_METHODS)
-def test_a_parent_class_overriding_a_replaced_method_is_refused(name):
-    """R5 for the parent ship the slide holds: refused while it slides."""
-    cls = _odd(ShipClass, name)
+def test_a_parent_class_overriding_a_replaced_method_slides_as_stock(name):
+    """Ruling OVR-3 (Mark's option A; R5's `_warp_hold_stock` retired):
+    the native step ignores the parent ship class's own hold and guard
+    methods -- it reads the record and writes the store -- so a ship of a
+    class overriding one slides exactly as a stock ShipClass, nothing
+    refused. (Before: refused while it slid, the slide left unmoved.)"""
+    stock, stock_refused = _dewarp_state(W, name="stock")
+    got, refused = _dewarp_state(W, ship_cls=_odd(ShipClass, name))
+    assert got == stock
+    assert stock[2] == 2 * DT
+    assert refused == stock_refused == 0
+
+
+def test_a_patch_of_a_parent_hold_method_is_not_consulted(monkeypatch):
+    """Ruling OVR-3: a patch of ShipClass's IsDead changes Python callers
+    only. A ship class first built under the patch (so no per-type verdict
+    could predate it) still slides; the patch is never called by the step,
+    and a Python caller still sees it."""
+    called = []
+
+    def dead(self):
+        called.append(self)
+        return True
+    monkeypatch.setattr(ShipClass, "IsDead", dead)
+    cls = type("Fresh_under_patch", (ShipClass,), {})
+    stock, _n = _dewarp_state(W, name="stock")
+    got, refused = _dewarp_state(W, ship_cls=cls)
+    assert got == stock and stock[2] == 2 * DT
+    assert refused == 0
+    assert called == []
     s = cls()
-    s.SetWarpEngineSubsystem(W("Warp"))
-    _set("A").AddObjectToSet(s, "odd")
-    sub = s.GetWarpEngineSubsystem()
-    sub.SetPlacement(PlacementObject())
-    sub.SetWarpState(W.WES_WARPING)
-    sub.TransitionToState(W.WES_DEWARP_INITIATED)
-    before = _dump(sub)
-    n = _refusals()["not_stock"]
-    warp_state.tick_warp_states(DT)
-    assert _refusals()["not_stock"] == n + 1
-    assert _dump(sub) == before
+    assert s.IsDead() is True and called == [s]
 
 
 def test_a_parent_class_overriding_set_velocity_still_slides():

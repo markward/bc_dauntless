@@ -38,7 +38,15 @@ THE TRACE, plain values, objects by label (``S0`` ships, ``G0`` groups,
 ``C0`` creators, ``E0`` their events, ``F<n>.<kind>`` fresh objects), never
 ``id()``:
 
-* ``("alert", ship, level, ship)`` per ``SetAlertLevel`` call;
+* ``("alert_applied", ship, queued level, level after)`` per entry of the
+  alert batch a tick drained, in batch order, read after the drain
+  (``GetAlertLevel``): the drain applies each queued level through
+  ShipClass's C ``SetAlertLevel`` and runs no Python (Ruling OVR-1: native
+  code ignores a Python override; the harness ships' own override, which
+  would trace ``("alert_override_called", ship, level)``, is never called),
+  so nothing can be observed or armed inside it. Before the re-record the
+  override itself traced ``("alert", ship, level, ship)`` per call and a
+  reaction armed on a ship ran there;
 * ``("group" | "cond", label, event type, destination, source, payload,
   AddEvent tag)`` per ``AddEvent`` of a queued event (payload: the int or
   string of a TGIntEvent / TGStringEvent, else None);
@@ -61,10 +69,11 @@ True)`` (the named lifetime cases) also runs ``gc.collect()`` before each
 that keeps a reference it should drop keeps a fresh object alive, and the
 ``alive`` rows differ.
 
-LIVE QUEUE ACCESS: the live lists are read only by :meth:`LiveImpl.snapshot`
-and :meth:`LiveImpl.clear_all`, and the live drains named only by
-:meth:`LiveImpl.tick`; 8d's port changes those (to ``_h.tickq_snapshot`` /
-``_h.tickq_clear`` / ``_h.tickq_drain``) and nothing else.
+LIVE QUEUE ACCESS: the live lists are read only by :meth:`LiveImpl.snapshot`,
+:meth:`LiveImpl.clear_all` and :meth:`LiveImpl.tick` (the alert batch it is
+about to drain), and the live drains named only by :meth:`LiveImpl.tick`;
+8d's port changes those (to ``_h.tickq_snapshot`` / ``_h.tickq_clear`` /
+``_h.tickq_drain``) and nothing else.
 """
 from __future__ import annotations
 
@@ -366,9 +375,11 @@ class LiveImpl:
         impl = self
 
         class _QShip(ShipClass):
+            # Never called by the drain (Ruling OVR-1: the C SetAlertLevel
+            # is); a Python caller still reaches it.
             def SetAlertLevel(self, level):
-                lab = self._tq_label
-                impl.world.delivered(("alert", lab, level, lab), lab)
+                impl.world.trace.append(
+                    ("alert_override_called", self._tq_label, level))
 
         self._ship_cls = _QShip
         self.ships = {}
@@ -516,9 +527,19 @@ class LiveImpl:
     def tick(self):
         # engine/core/loop.py's one drain (Stage 8d.2: the native TickQueues
         # drain alerts, then groups, then conditions; the differential's test
-        # file pins its position in loop.py).
+        # file pins its position in loop.py). The alert batch it takes is
+        # read first and each entry's level read back after the drain
+        # (raising or not), traced as ``alert_applied``; the copy is dropped
+        # before returning, so liveness is the queue's alone.
         import _dauntless_host as _h
-        _h.tickq_drain()
+        batch = _h.tickq_snapshot("alerts")
+        try:
+            _h.tickq_drain()
+        finally:
+            rows = [("alert_applied", self._label(s), lv, s.GetAlertLevel())
+                    for s, lv in batch]
+            del batch
+            self.world.trace.extend(rows)
 
     def boundary(self):
         from engine.appc import effect_queue

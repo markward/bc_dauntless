@@ -1045,6 +1045,38 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         assert "UnboundLocalError" in raised, raised
 
 
+def test_weapon_too_dangerous_reads_the_targets_c_containing_set(
+        monkeypatch):
+    """Ruling OVR-3 (Mark's option A): the native WeaponTooDangerous calls
+    the App methods it reaches on App objects -- here the target's
+    GetContainingSet -- as their C functions, so an instance attribute
+    shadowing one is never called by the native Update (the SDK body, a
+    Python caller, still calls it). The disable_only scene reaches the test
+    with torpedoes in flight at the target."""
+    scene = _Scene("Wtd", _SCENES["disable_only"])
+    real = scene.target.GetContainingSet
+    calls = []
+
+    def shadow():
+        calls.append(1)
+        return real()
+    scene.target.GetContainingSet = shadow
+    for seed in range(40):
+        scene.perturb(random.Random(seed))
+        scene.inst.bAttackDisabledSubsystems = 0
+        monkeypatch.setattr(ai_native, "_force_python", False)
+        scene.inst.Update(0.0)
+    native_calls = len(calls)
+    monkeypatch.setattr(ai_native, "_force_python", True)
+    for seed in range(40):
+        scene.perturb(random.Random(seed))
+        scene.inst.bAttackDisabledSubsystems = 0
+        scene.inst.Update(0.0)
+    monkeypatch.setattr(ai_native, "_force_python", False)
+    assert native_calls == 0
+    assert len(calls) > 0          # the SDK body reaches the shadow
+
+
 def test_a_target_destroyed_by_the_volley_mid_update(monkeypatch):
     """Review Focus 4. The first StartFiring's first fire event (delivered
     before StartFiring returns, in the middle of FireSystemAtTarget) removes

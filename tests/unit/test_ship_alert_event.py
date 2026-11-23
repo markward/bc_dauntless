@@ -111,15 +111,28 @@ def test_queued_levels_apply_in_posting_order():
 
 
 def test_event_applies_the_alert_power_policy():
-    """The event goes through SetAlertLevel, not a bare field write."""
-    ship = ShipClass()
+    """The event goes through ShipClass's SetAlertLevel -- the alert power
+    policy (shields up at yellow), not a bare field write -- as its C
+    function: an instance attribute shadowing it is never called by the
+    drain (Ruling OVR-1, Mark's option A), and a Python caller still
+    reaches the shadow. (Before: the drain called the shadow by
+    attribute.)"""
+    ship = ShipClass_Create("Galaxy")
+    ship.SetAlertLevel(ShipClass.GREEN_ALERT)
+    shields = ship.GetShields()
+    assert not shields.IsOn()
     calls = []
     ship.SetAlertLevel = calls.append
 
     App.g_kEventManager.AddEvent(_alert_event(ship, ShipClass.YELLOW_ALERT))
     _h.tickq_drain()
 
-    assert calls == [ShipClass.YELLOW_ALERT]
+    assert calls == []
+    assert ship.GetAlertLevel() == ShipClass.YELLOW_ALERT
+    assert shields.IsOn()
+    assert shields.GetPowerPercentageWanted() == 1.0
+    ship.SetAlertLevel(ShipClass.RED_ALERT)
+    assert calls == [ShipClass.RED_ALERT]
 
 
 def test_xo_red_alert_button_puts_the_player_on_red_alert():

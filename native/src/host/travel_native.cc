@@ -2155,8 +2155,8 @@ void install(py::module_& m) {
         },
         py::arg("ship"), py::arg("reason") = "aborted",
         "End the ship's in-system warp flight and announce it (ET_IN_SYSTEM_WARP False), at "
-        "most once: the deleted ShipClass._end_in_system_warp (SetAI, ClearAI, the AI's "
-        "retirement, the helm's takeover).");
+        "most once: the deleted ShipClass._end_in_system_warp, for Python callers (the helm's "
+        "takeover). SetAI, ClearAI and the death walk call the C end directly (Ruling OVR-1).");
     m.def(
         "warp_arrive_at_rest",
         [](py::object ship) {

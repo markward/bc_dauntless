@@ -11,8 +11,13 @@ that Python is gone (its recorder went at CLEANUP-C). C runtime phase 2
 Task 4 rebuilt a recorder over today's native walks (``python -m
 tests.helpers.death_schedule_diff --record``) for its ONE consented
 re-record (Mark, spec 2026-11-21-c-runtime-phase2 §10): the game RNG became
-one C stream, digested by ``_h.rng_state()``. Never hand-edited; any other
-move is BLOCKED (diagnose, then Mark rules).
+one C stream, digested by ``_h.rng_state()``. Ruling OVR-1 (AUD-4, Mark
+2026-11-22, consented re-record #7) re-recorded the ``ai_teardown`` case
+alone (``DAUNTLESS_CONTRACT_RECORD=death_schedule_vectors.json.gz`` on its
+replay test): SetAI / ClearAI call the in-system warp's C end directly, so
+the recorder's module-attribute spy no longer logs their three no-flight
+``end_warp`` calls; every other case is byte-identical. Never hand-edited;
+any other move is BLOCKED (diagnose, then Mark rules).
 """
 import pytest
 

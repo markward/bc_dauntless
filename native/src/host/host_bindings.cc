@@ -12571,13 +12571,23 @@ bool check_good_shot(const Ctx& c, PyObject* system, PyObject* target, PyObject*
     return false;
 }
 
-// FireScript.WeaponTooDangerous's truth.
+// FireScript.WeaponTooDangerous's truth. The App methods it calls on App
+// objects -- the target's GetContainingSet, each torpedo's GetTargetID and
+// GetDamage, the system's GetCurrentAmmoType, the ammo type's
+// GetTorpedoScript, the subsystem's GetCondition / GetMaxCondition /
+// GetDisabledPercentage -- are their C functions (rating::ncall0:
+// method_table::call_native; method_table.h THE RULE, Ruling OVR-1/OVR-3):
+// a Python patch or override of one reaches Python callers only. By
+// attribute: the set's GetClassObjectList (no C function in this tree: the
+// bound method read before App.CT_TORPEDO, as the SDK reads it), App's
+// casts and constants, and the torpedo script module's GetDamage (SDK
+// script code).
 bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyObject* subsystem) {
     auto& h = host();
     if (truth(attr(c.self, h.s_bAttackDisabledSubsystems).ptr())) return false;
     py::object torp = app_call(c, h.s_TorpedoSystem_Cast, system);
     if (!truth(torp.ptr())) return false;
-    py::object pset = call0(target, h.s_GetContainingSet);
+    py::object pset = rating::ncall0(target, "GetContainingSet", h.s_GetContainingSet);
     py::object target_id = avoid::own(dauntless::host::object_ids::obj_id(target));
     if (!truth(pset.ptr())) return false;
     py::object incoming = pyfloat(0.0);
@@ -12588,18 +12598,18 @@ bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyOb
     py::object it = own(PyObject_GetIter(torps.ptr()));
     while (PyObject* e = PyIter_Next(it.ptr())) {
         py::object t = py::reinterpret_steal<py::object>(e);
-        py::object tid = call0(t.ptr(), h.s_GetTargetID);
+        py::object tid = rating::ncall0(t.ptr(), "GetTargetID", h.s_GetTargetID);
         if (eq(tid.ptr(), target_id.ptr())) {
-            py::object dmg = call0(t.ptr(), h.s_GetDamage);
+            py::object dmg = rating::ncall0(t.ptr(), "GetDamage", h.s_GetDamage);
             incoming = own(PyNumber_Add(incoming.ptr(), dmg.ptr()));
         }
     }
     if (PyErr_Occurred()) throw py::error_already_set();
     py::object torp_damage = pyfloat(0.0);
-    py::object ammo = call0(torp.ptr(), h.s_GetCurrentAmmoType);
+    py::object ammo = rating::ncall0(torp.ptr(), "GetCurrentAmmoType", h.s_GetCurrentAmmoType);
     // pScript = (lambda n: _sdk_importlib.import_module(n)
     //            if isinstance(n, str) else n)(pAmmoType.GetTorpedoScript())
-    py::object name = call0(ammo.ptr(), h.s_GetTorpedoScript);
+    py::object name = rating::ncall0(ammo.ptr(), "GetTorpedoScript", h.s_GetTorpedoScript);
     py::object script;
     const int is_str = PyObject_IsInstance(name.ptr(), reinterpret_cast<PyObject*>(&PyUnicode_Type));
     if (is_str < 0) throw py::error_already_set();
@@ -12611,11 +12621,12 @@ bool weapon_too_dangerous(const Ctx& c, PyObject* system, PyObject* target, PyOb
     }
     if (truth(script.ptr())) torp_damage = call0(script.ptr(), h.s_GetDamage);
     incoming = own(PyNumber_Add(incoming.ptr(), torp_damage.ptr()));
-    py::object cond = call0(subsystem, h.s_GetCondition);
+    py::object cond = rating::ncall0(subsystem, "GetCondition", h.s_GetCondition);
     py::object resulting = own(PyNumber_Subtract(cond.ptr(), incoming.ptr()));
-    py::object max_cond = call0(subsystem, h.s_GetMaxCondition);
+    py::object max_cond = rating::ncall0(subsystem, "GetMaxCondition", h.s_GetMaxCondition);
     py::object ratio = own(PyNumber_TrueDivide(resulting.ptr(), max_cond.ptr()));
-    py::object disabled = call0(subsystem, h.s_GetDisabledPercentage);
+    py::object disabled =
+        rating::ncall0(subsystem, "GetDisabledPercentage", h.s_GetDisabledPercentage);
     return cmp(ratio.ptr(), disabled.ptr(), Py_LT);
 }
 

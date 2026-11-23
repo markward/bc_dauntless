@@ -13,6 +13,7 @@
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
 #include "tick_queues.h"
+#include "travel_native.h"
 
 #include "dauntless/combat/mirror.h"
 
@@ -564,16 +565,26 @@ int retire_ai_tree(PyObject* self, PyObject* old, bool release, PyObject* spare)
     return r ? 0 : -1;
 }
 
-// The in-system flight's end (Task 15's C function, travel_native.h
-// end_in_system_warp): ET_IN_SYSTEM_WARP False announced, at most once, and
-// nothing without a flight. Called by its binding's module name,
-// `_dauntless_host.warp_end_in_system_warp`, as the deleted Python SetAI /
-// ClearAI called it: death_schedule_vectors records that call (as the AI
-// walk vectors record `fire_ai_done`'s). 0, or -1 with the Python error.
+// The in-system flight's end: Task 15's C function (travel_native.h
+// end_in_system_warp), called directly (Ruling OVR-1, AUD-4; no lookup of
+// the `_dauntless_host.warp_end_in_system_warp` binding):
+// ET_IN_SYSTEM_WARP False announced, at most once, and nothing without a
+// flight. THE COMPUTE TRIPWIRE first, as the binding checked it (the
+// caller has checked the main thread). 0, or -1 with the Python error.
 int end_in_system_warp(PyObject* self) {
-    Ref why(PyUnicode_FromString("aborted"));
-    if (!why) return -1;
-    return call_mod_void("_dauntless_host", "warp_end_in_system_warp", {self, why.get()});
+    try {
+        cb::refuse_during_compute("warp_end_in_system_warp");
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return -1;
+    }
+    try {
+        travel::end_in_system_warp(self, "aborted");
+    } catch (pybind11::error_already_set& e) {
+        e.restore();
+        return -1;
+    }
+    return 0;
 }
 
 // ── Torpedo ammo (SetupProperties' pass 2) ──────────────────────────────────

@@ -493,11 +493,11 @@ enum class Field : int32_t {
     // WarpEngineSubsystem, 1 one (Ruling OVR-1 retired R5's value 2 for a
     // class overriding a member the step ports, AUD-3: the step runs its C
     // body and constants; 2 is reached only by a raw test write).
-    // Object: warp_hold_stock, a class flag: 1 for a ShipClass keeping the
-    // stock IsDead, IsDying, GetContainingSet, SetTranslate,
-    // SetMatrixRotation, SetVelocity and SetAngularVelocity (PhysicsObject-
-    // Class's or RockClass's), the methods the slide's hold and guards
-    // stand in for; else 0.
+    // Object: warp_hold_stock, a class flag: 1 for a ShipClass, else 0
+    // (Ruling OVR-3 retired R5's check of the methods the slide's hold and
+    // guards stand in for: the step reads the record and writes the store,
+    // whatever a class overrides; 0 on a ShipClass only by a raw test
+    // write, the field goes with Task 20's field ids).
     _transition_remaining, _transition_remaining_set, _dewarp_drive,
     _placement, warp_in_kind, warp_hold_stock,
     // Native App layer Stage 5c Task 1 (spec R1, plan P5; our design).

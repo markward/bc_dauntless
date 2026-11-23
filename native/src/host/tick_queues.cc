@@ -8,11 +8,15 @@
 //                                          stays Python: _post_changed)
 //   ai.deliver_condition_events         -> drain_conditions
 // Each attribute read and call is made where the body made it, through the
-// generic C API, so a subclass, a stub or a patched manager behaves as it
-// did (an ordinary attribute call is not a gate: the Appc contract).
+// generic C API, so a stub or a patched manager behaves as it did (an
+// ordinary attribute call is not a gate: the Appc contract) -- except the
+// alert drain's `ship.SetAlertLevel(level)`, an App method native code calls
+// as its C function (method_table.h THE RULE; Ruling OVR-1): a subclass's
+// override or a patch is seen by Python callers only.
 // Released batches are freed last to first, as the Python lists were
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
+#include "method_table.h"
 #include "walk_support.h"  // while_handling
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 
@@ -96,9 +100,11 @@ PyObject* take_exception() {
 using dauntless::host::walk_support::while_handling;
 
 // Q1: `pending = list(_pending_alert_levels); del _pending_alert_levels[:];
-// for ship, level in pending: ship.SetAlertLevel(level)`. No try: a raise
-// drops the rest of the batch and propagates. A level queued while these
-// run waits for the next drain. 0, or -1 with the error set.
+// for ship, level in pending: ship.SetAlertLevel(level)`, SetAlertLevel
+// being ShipClass's C function (method_table::call_native; an object no App
+// class of whose declares it, by attribute). No try: a raise drops the rest
+// of the batch and propagates. A level queued while these run waits for the
+// next drain. 0, or -1 with the error set.
 int drain_alerts() {
     Store& s = store();
     if (s.alerts.empty()) return 0;
@@ -106,7 +112,8 @@ int drain_alerts() {
     batch.swap(s.alerts);
     int rc = 0;
     for (auto& [ship, level] : batch) {
-        PyObject* r = PyObject_CallMethodOneArg(ship, g_set_alert_level, level);
+        PyObject* r = method_table::call_native(ship, "SetAlertLevel", g_set_alert_level,
+                                                &level, 1);
         if (r == nullptr) {
             rc = -1;
             break;

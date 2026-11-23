@@ -27,7 +27,9 @@
 //      parent (GetParentShip: _parent_ship, else the climb by
 //      _parent_subsystem, ShipSubsystem._climb_to_ship); None (-1) ends the
 //      slide unmoved. A parent the mirror cannot name or whose row is gone
-//      is DroppedRef; one whose class is not warp_hold_stock is NotStock;
+//      is DroppedRef; one whose warp_hold_stock is not 1 (only a raw test
+//      write since Ruling OVR-3 retired R5's override check: the field goes
+//      with Task 20's field ids) is NotStock;
 //      dead (_dead), dying (_dying, or _life_time < DYING_THRESHOLD) or in
 //      no set (_containing_set -1) ends the slide unmoved; a containing set
 //      the mirror cannot name (-2) or whose row is gone is DroppedRef (our

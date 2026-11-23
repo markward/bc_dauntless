@@ -1,10 +1,19 @@
 """Recorded tick-queue vectors (native App layer Stage 8d, Task 3).
 
-``tests/fixtures/tick_queue_vectors.json`` is the retired ORACLE's trace (the
+``tests/fixtures/tick_queue_vectors.json`` was the retired ORACLE's trace (the
 frozen Python tick queues, deleted at Stage 8.end) over seeded op streams,
 seeds chosen by coverage, so the native queues stay pinned now the oracle is
-gone (spec §4). It cannot be re-recorded; never hand-edit it. No path, time
-or address is stored.
+gone (spec §4). No path, time or address is stored; never hand-edit it.
+
+Re-recorded ONCE from the live engine under Ruling OVR-1 (C runtime phase 2,
+consented re-record #5, Mark 2026-11-22): the alert drain applies a level
+through ShipClass's C SetAlertLevel, never the harness ships' Python
+override, so the trace's per-call ``alert`` rows and the reactions armed on
+ships became ``alert_applied`` rows (tick_queue_diff's THE TRACE). The
+recorder: this file's replay test run with ``DAUNTLESS_CONTRACT_RECORD=
+tick_queue_vectors.json`` (tests/helpers/contract_vectors.py), the same
+seeds and op streams (each checked against ``gen_ops``), traced live. Any
+other move is BLOCKED (diagnose, then Mark rules).
 """
 from __future__ import annotations
 
@@ -13,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import contract_vectors as cv
 from tests.helpers import tick_queue_diff as diff
 from tests.unit.test_tick_queue_differential import _REQUIRED
 
@@ -42,7 +52,24 @@ def test_the_file_is_clean_and_covers_the_rules():
     assert _REQUIRED <= seen, sorted(_REQUIRED - seen)
 
 
+def _record(live):
+    """The consented re-record: the file's seeds, their op streams
+    regenerated (and checked equal to the stored ones), traced live."""
+    doc = _load()
+    vectors = []
+    for vec in doc["vectors"]:
+        ops = diff.gen_ops(vec["seed"], doc["n_ops"])
+        assert diff._listify(ops) == vec["ops"], vec["seed"]
+        vectors.append({"ops": vec["ops"], "seed": vec["seed"],
+                        "trace": diff._listify(diff.run(ops, live))})
+    out = {"format": doc["format"], "n_ops": doc["n_ops"], "vectors": vectors}
+    _FILE.write_text(json.dumps(out, separators=(",", ":")) + "\n")
+
+
 def test_live_engine_replays_every_vector(live):
+    if cv.recording(_FILE):
+        _record(live)
+        return
     for vec in _load()["vectors"]:
         expected, actual = diff.replay_vector(vec, live)
         where = diff.first_difference(expected, actual)
