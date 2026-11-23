@@ -553,7 +553,10 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     pin's ``python_calls == 0`` covers every one (plan PF10): each
     PyObject_Call* / PyObject_Vectorcall* site is wrapped in py_call()."""
     bare, total = _uncounted_calls(_AITREE_CC.read_text(encoding="utf-8"))
-    assert total >= 39, total               # the scan found the call sites
+    # the scan found the call sites (43 until Ruling OVR-1 slice 3 deleted
+    # five: the activation_hook, condition_activate and condition_super ops'
+    # calls and the by-name call of _ensure_select_target_initialized)
+    assert total >= 38, total
     assert bare == [], bare
     # The roster's lookup of a ship that left every set (host_bindings.cc
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row

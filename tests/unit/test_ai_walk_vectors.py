@@ -2647,12 +2647,13 @@ def test_walk_locals_are_released_where_python_releases_them():
 
 # ── a driver function patched (Review Focus 5), one at a time ────────────────
 
-def _sink_scene(patched=None, breakdown=False):
+def _sink_scene(patched=None, breakdown=False, keep=None):
     """One tree per stock handler path: a priority list with a dormant
     preprocessing probe (rollback) over a gated sequence holding a random
     node; a builder; a SKIP_ACTIVE preprocessor; a condition-only gate. With
     `patched`, that ai_driver global is replaced by a pass-through that marks
-    each call, so the walk must call it where Python did (the oracle)."""
+    each call (a mark shows where the walk called the name). `keep`, a
+    list, receives the SelectTarget-shaped preprocessor instance."""
     def build(mp):
         drv = _driver()
         owner = awv.current()
@@ -2697,6 +2698,8 @@ def _sink_scene(patched=None, breakdown=False):
         skip = _spre(s3, "Skip", [0, 1, 1, 0], _plist(s3, "SkipInner", (
             1, _sleaf(s3, "SkipLeaf", owner=owner, interval=0.03))),
             owner=owner, interval=0.04, cls=SelectShapedPre)
+        if keep is not None:
+            keep.append(ai_fields.attr(skip, "_preprocessing_instance"))
         _install(s3, _plist(s3, "KRoot", (1, skip)))
 
         s4 = _ship("N")
@@ -2716,28 +2719,40 @@ def test_every_stock_handler_runs_natively():
     assert _draws(rec) >= 2 and _count(rec, "eval") > 0
 
 
-#: The glue with a Python body of its own that the walk still calls by its
-#: module-global name (spec R8 class ii). The forwarders whose body is the
-#: native walk (class i: tick_ai, the `_tick_*` handlers, the focus helpers,
-#: the reconcilers, the S2 names, `_note_due` / `_note_due_ret`) are not
-#: looked up by the walk since Stage 5a Task 6a, so a patch of one is not
-#: seen (tests/unit/test_stage5a_walk_seams.py); `_resolve_dispatch` is
-#: class ii but this scene's node types are all stock, which the native walk
-#: dispatches by kind without it (test_ai_scheduler_invariants.py patches
-#: it for a foreign type). `_memoisable_evalfunc` left this list in Stage
-#: 9+10 Task B3: its body is C, which the walk runs directly, so a patch of
-#: the name is not seen (test_evalfunc_verdict_native.py). `_activate_builder`
-#: left it in Stage 9+10 Task B5 for the same reason (its body is
-#: native/src/host/ai_mutators.cc; tests/unit/test_stage910_mutators.py
-#: test_the_walk_runs_the_builder_body_directly).
+#: The ai_driver glue names whose body is C and which the walk once called
+#: by their module-global name (spec R8 class ii). Ruling OVR-1 (Mark's
+#: option A, 2026-11-22): the walk calls the C body directly, so a patch of
+#: the name is never called by the walk; a Python caller of the name still
+#: reaches it. The forwarders whose body is the native walk (class i:
+#: tick_ai, the `_tick_*` handlers, the focus helpers, the reconcilers, the
+#: S2 names, `_note_due` / `_note_due_ret`) are not looked up by the walk
+#: since Stage 5a Task 6a (tests/unit/test_stage5a_walk_seams.py);
+#: `_resolve_dispatch` is class ii but this scene's node types are all
+#: stock, which the native walk dispatches by kind without it
+#: (test_ai_scheduler_invariants.py patches it for a foreign type).
+#: `_memoisable_evalfunc` (Stage 9+10 Task B3, test_evalfunc_verdict_
+#: native.py) and `_activate_builder` (Task B5, test_stage910_mutators.py
+#: test_the_walk_runs_the_builder_body_directly) went the same way earlier.
 _PATCHABLE = ("_ensure_select_target_initialized",)
 
 
 @pytest.mark.parametrize("name", _PATCHABLE)
-def test_a_patched_driver_function_is_called_by_both_walkers(name):
-    rec = awv.walk_case(_sink_scene(name), 90)
-    assert ("patched", name) in {e[1:3] for e in rec.log()
-                                 if e[0] == "mark"}, name
+def test_a_patched_driver_function_is_not_called_by_the_walk(name):
+    keep = []
+    rec = awv.walk_case(_sink_scene(name, keep=keep), 90)
+    assert ("patched", name) not in {e[1:3] for e in rec.log()
+                                     if e[0] == "mark"}, name
+    # The walk reached the glue: its C body initialised the instance.
+    assert keep and isinstance(keep[0].__dict__.get("dDamageReceived"), dict)
+
+
+@pytest.mark.parametrize("name", _PATCHABLE)
+def test_a_patched_driver_function_still_reaches_python_callers(monkeypatch, name):
+    drv = _driver()
+    seen = []
+    monkeypatch.setattr(drv, name, lambda *a: seen.append(a))
+    getattr(drv, name)("inst")
+    assert seen == [("inst",)]
 
 
 def test_a_stock_walk_never_enters_a_forwarder():
@@ -3224,9 +3239,11 @@ def _glue_escape_scene(mp):
     mp.setattr(drv, "_sync_fire_script_target_subsystem",
                flaky("_sync_fire", 5, "_sync_fire_script_target_subsystem",
                      drv._sync_fire_script_target_subsystem))
-    mp.setattr(drv, "_ensure_select_target_initialized",
-               flaky("_ensure_select", 9, "_ensure_select_target_initialized",
-                     None))
+    # The walk calls the C body directly (Ruling OVR-1): the stand-in runs
+    # in its place through the recorder's C observer.
+    ensure = flaky("_ensure_select", 9, "_ensure_select_target_initialized",
+                   None)
+    awv.select_stand_in(mp, lambda inst, body: ensure(inst))
     s1 = _ship("Sel")
     pre = _ai().PreprocessingAI_Create(s1, "SelPre")
     ai_fields.set(pre, "_preprocessing_instance", _SelectLike(pre, interval=0.05))

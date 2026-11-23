@@ -567,15 +567,15 @@ class _PlainCarrier(PlainAI):
     plain instance attribute (its class declares no such field)."""
 
 
-def test_a_plain_preprocessing_instance_attribute_is_the_focus_instance():
-    """Review M1: the focus instance is `getattr(node,
-    "_preprocessing_instance", None)` (the oracle's read). On a node whose
-    class does not declare the owned field the row has nothing to say, so
-    the attribute answers, as it does in Python."""
+def test_a_plain_preprocessing_instance_attribute_is_not_the_focus_instance():
+    """Ruling OVR-1 (was review M1, `getattr(node, "_preprocessing_instance",
+    None)`): a node's focus instance is its record's; on a node whose class
+    does not declare the owned field it has none, and a plain instance
+    attribute of that name is never consulted. The owned field's keep is."""
     node, probe = _PlainCarrier(None, "carrier"), _Focus()
     node.__dict__["_preprocessing_instance"] = probe  # owned-guard: a plain attribute (M1)
     ai_driver._dispatch_lost_focus(node)
-    assert probe.lost == 1
+    assert probe.lost == 0
     pre, kept = PreprocessingAI(None, "pre"), _Focus()
     ai_fields.set(pre, "_preprocessing_instance", kept)  # the owned field: the keep
     ai_driver._dispatch_lost_focus(pre)

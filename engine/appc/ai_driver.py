@@ -400,10 +400,10 @@ _sync_fire_script_target_subsystem = _aitree("fire_sync_target_subsystem")
 # ET_DECLOAK_BEGINNING -> ObjectDecloaked, unfiltered), then the initial
 # `pShip.SetTarget(sCurrentTarget)` the C++ CodeAISet made, and the sentinel
 # `_dauntless_codeaiset_done`. Duck-typed on a DamageEvent method and a bound
-# pCodeAI. The name stays a module global: the native walk loads it and
-# calls it (5a R8 ii), behind its C gate, and the walk vectors' glue
-# wrapper records the call (none of these registrations is removed on node
-# teardown: ai_teardown.silence removes them by owner).
+# pCodeAI. The name stays a module global for Python callers; the native
+# walk calls the C body directly, behind its C gate, so a patch of the name
+# is not seen by the walk (Ruling OVR-1; none of these registrations is
+# removed on node teardown: ai_teardown.silence removes them by owner).
 _ensure_select_target_initialized = _aitree("ai_ensure_select_target_initialized")
 
 

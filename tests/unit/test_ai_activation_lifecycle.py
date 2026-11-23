@@ -15,7 +15,8 @@ picking a sibling back up) is what re-arms a repeating timer.
 
 This file proves:
   1. The activation edge guard: the walk's activation (the
-     `_is_active_in_tree` row, then `_on_activated`) and SetInactive each
+     `_is_active_in_tree` row, then the C `_on_activated` of the node's kind;
+     a subclass's own is never called, Ruling OVR-1) and SetInactive each
      fire once per transition. (ArtificialIntelligence.SetActive is gone:
      no App surface and no caller; Stage 9+10 A+B review M-3.)
   2. ConditionalAI drives its condition list from real dispatch (no hand
@@ -28,8 +29,8 @@ This file proves:
 """
 import App
 from engine.appc.ai import (
-    ArtificialIntelligence, ConditionalAI, ConditionalAI_Create, PlainAI,
-    PriorityListAI_Create, TGCondition,
+    ArtificialIntelligence, ConditionalAI, ConditionalAI_Create, ConditionScript,
+    PlainAI, PriorityListAI_Create, TGCondition,
 )
 from engine.appc.ai_driver import tick_ai
 from tests.helpers import ai_fields
@@ -48,15 +49,33 @@ class _Idle:
         return 100.0
 
 
-def _probe(calls):
-    class Probe(PlainAI):
-        def _on_activated(self) -> None:
-            calls.append("activated")
+class _EdgeHooks:
+    """A condition's SDK script instance: its Activate / Deactivate log the
+    activation edges of the ConditionalAI holding it."""
 
-        def _on_deactivated(self) -> None:
-            calls.append("deactivated")
-    node = Probe(None, "probe")
-    ai_fields.set(node, "_script_instance", _Idle())
+    def __init__(self, calls):
+        self.calls = calls
+
+    def Activate(self):
+        self.calls.append("activated")
+
+    def Deactivate(self):
+        self.calls.append("deactivated")
+
+
+def _probe(calls):
+    """A node whose activation edge is observable. Ruling OVR-1: a node
+    subclass's own `_on_activated` is never called by the walk, so the probe
+    is a ConditionalAI: its C hook sets its one ConditionScript condition
+    active, whose SDK instance logs Activate / Deactivate."""
+    cond = ConditionScript()
+    ai_fields.set(cond, "_instance", _EdgeHooks(calls))
+    cond.SetStatus(1)
+    node = ConditionalAI_Create(None, "probe")
+    node.AddCondition(cond)
+    leaf = PlainAI(None, "leaf")
+    ai_fields.set(leaf, "_script_instance", _Idle())
+    node.SetContainedAI(leaf)
     return node
 
 

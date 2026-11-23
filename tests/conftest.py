@@ -1821,6 +1821,10 @@ def _reset_leakable_engine_globals_body():
         # recorder sets and clears it; never handed on.
         if hasattr(_h_phase, "ai_set_fire_ai_done_observer"):
             _h_phase.ai_set_fire_ai_done_observer(None)
+        # _ensure_select_target_initialized's TEST-ONLY observer (Ruling
+        # OVR-1 slice 3): the AI walk recorder sets and clears it.
+        if hasattr(_h_phase, "ai_set_ensure_select_observer"):
+            _h_phase.ai_set_ensure_select_observer(None)
         # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
         # tests/helpers/event_posts.py): its spies go with their
         # MonkeyPatch; the hook is never handed on.

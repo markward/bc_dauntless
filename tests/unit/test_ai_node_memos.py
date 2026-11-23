@@ -48,6 +48,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_fields
+from tests.helpers import glue_observers
 
 
 def slot(o) -> int:
@@ -467,11 +468,12 @@ def test_a_method_rebound_mid_visit_misses_the_arity_cache(monkeypatch):
     pre.SetPreprocessingMethod(inst, "Other")
     armed = []
 
-    def ensure(i):
+    def ensure(i, _body):
         if armed:
             ai_fields.set(pre, "_preprocessing_method", "Other")
-    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized",
-                        ensure)
+    # the walk calls the C body directly (Ruling OVR-1): its stand-in is
+    # the TEST-ONLY observer
+    glue_observers.observe_select(ensure)
     ai_driver.tick_ai(pre, 0.0)
     ai_fields.set(pre, "_preprocessing_method", "Update")
     armed.append(True)
@@ -550,13 +552,14 @@ def _select_pre(inst):
 
 
 def _spy_ensure(monkeypatch):
-    real = ai_driver._ensure_select_target_initialized
+    """The walk's calls of the C body (Ruling OVR-1: through its TEST-ONLY
+    observer, never a patch of the ai_driver name), each run."""
     calls = []
 
-    def ensure(inst):
+    def ensure(inst, body):
         calls.append(inst)
-        return real(inst)
-    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized", ensure)
+        return body(inst)
+    glue_observers.observe_select(ensure)
     return calls
 
 
@@ -647,8 +650,7 @@ def _script_instance_run(monkeypatch, n):
     so the gate passes every visit and the init returns early (no ship from
     the stub pCodeAI), never setting the sentinel."""
     calls = []
-    monkeypatch.setattr(ai_driver, "_ensure_select_target_initialized",
-                        lambda inst: calls.append(inst))
+    glue_observers.observe_select(lambda inst, _body: calls.append(inst))
     pre = PreprocessingAI_Create(_ship_in_set(), "Lazy")
     inst = pre.GetPreprocessingInstance()
     assert type(inst) is _AIScriptInstance

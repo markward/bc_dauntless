@@ -375,8 +375,6 @@ _h.ai_objects_install(TGCondition, ConditionScript, ArtificialIntelligence,
                       PlainAI, PriorityListAI, SequenceAI, RandomAI,
                       ConditionalAI, PreprocessingAI, BuilderAI,
                       _AIScriptInstance, ConditionEventCreator)
-# The stock hooks a record's hook verdict names, as defined (Stage 9+10 B1).
-native_combat.freeze_stock_hooks()
 
 
 # ── ProximityCheck ───────────────────────────────────────────────────────────

@@ -133,20 +133,18 @@ PyObject* ais_tuple(PyObject* ai);
 // observer(ship, ai, body) in place of the body; unset, one null check.
 int fire_ai_done(PyObject* ship, PyObject* ai);
 
-// `_ensure_select_target_initialized(inst)`'s body: 0 / -1.
+// `_ensure_select_target_initialized(inst)`'s body: 0 / -1. The walk's
+// SelectTarget gate calls it directly (Ruling OVR-1: a patched
+// `ai_driver._ensure_select_target_initialized` is not consulted). With the
+// TEST-ONLY observer set (`_dauntless_host.ai_set_ensure_select_observer`,
+// fire_ai_done's seam) every call, native or Python, is handed to
+// observer(inst, body) in place of the body; unset, one null check.
 int ensure_select_target_initialized(PyObject* inst);
 
-// The record's class facts for `type` (ain_kind, ain_isa, ain_hook /
-// cond_hook), decided at construction. 0 / -1.
+// The record's class facts for `type` (ain_kind, ain_isa, ain_hook: 1 for
+// the ConditionalAI kind, else 0), decided at construction. 0 / -1.
 int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa,
                 std::int64_t* hook);
-
-// The record's verdicts decided again from `o`'s classes as they are now
-// (the walk's refresh_verdict op, when its native check cannot confirm a
-// verdict that would let it skip a Python call): a node's `ain_hook` and
-// its focus instance's GotFocus / LostFocus flags; a condition's
-// `cond_hook` and its script instance's Activate / Deactivate flags. 0 / -1.
-int refresh_verdicts(PyObject* o);
 
 // The methods (methods/ai.def), the __init__s and the module functions.
 int install(PyObject* module);

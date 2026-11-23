@@ -23324,8 +23324,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── The native AI nodes and conditions (ai_native_objects.h; C runtime
     // phase 2 Task 17) ─────────────────────────────────────────────────────
     if (dauntless::host::ai_objects::install(m.ptr()) < 0) throw py::error_already_set();
-    // ── The activation edges' stock hooks (condition_edges.h; Stage 9+10 B1) ─
-    if (dauntless::host::condition_edges::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The focus edges' captures (focus_edges.h; Stage 9+10 B2) ─────────────
     if (dauntless::host::focus_edges::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The EvalFunc memo verdict (evalfunc_verdict.h; Stage 9+10 B3) ────────

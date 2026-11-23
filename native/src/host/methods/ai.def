@@ -141,10 +141,10 @@ DOC(ArtificialIntelligence, SetInactive,
 EXTENSION(ArtificialIntelligence, SetInactive, "ours: the tree detach's edge (BC's vtable call, no App binding)")
 METHOD(ArtificialIntelligence, _on_activated, ai_on_activated, METH_NOARGS)
 DOC(ArtificialIntelligence, _on_activated, "The tree-activation hook: nothing on the base.")
-EXTENSION(ArtificialIntelligence, _on_activated, "ours: the walk's activation edge hook (a subclass's own is called)")
+EXTENSION(ArtificialIntelligence, _on_activated, "ours: the walk's activation edge hook (its C body runs; a subclass's own is never called, Ruling OVR-1)")
 METHOD(ArtificialIntelligence, _on_deactivated, ai_on_deactivated, METH_NOARGS)
 DOC(ArtificialIntelligence, _on_deactivated, "The tree-deactivation hook: nothing on the base.")
-EXTENSION(ArtificialIntelligence, _on_deactivated, "ours: the walk's activation edge hook (a subclass's own is called)")
+EXTENSION(ArtificialIntelligence, _on_deactivated, "ours: the walk's activation edge hook (its C body runs; a subclass's own is never called, Ruling OVR-1)")
 METHOD(ArtificialIntelligence, ForceUpdate, ai_force_update, METH_NOARGS)
 DOC(ArtificialIntelligence, ForceUpdate,
     "Due at once: the next walk that reaches the node runs it (a sleeping\n"

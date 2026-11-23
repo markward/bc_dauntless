@@ -50,12 +50,13 @@ reaches:
 * BuilderAI: each ``BuilderCreateN`` in its module.
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
-``ai_driver._ensure_select_target_initialized``,
 ``ai_driver._sync_fire_script_target_subsystem`` and
-``ai_driver._report_script_error``. ``fire_ai_done`` is logged through its
-TEST-ONLY C observer (``ai_set_fire_ai_done_observer``, Ruling OVR-5): the
-native callers call its C body directly, never the module attribute, and
-the observer sees every call, native or Python, at the point the retired
+``ai_driver._report_script_error``. ``fire_ai_done`` and
+``_ensure_select_target_initialized`` are logged through their TEST-ONLY C
+observers (``ai_set_fire_ai_done_observer``, Ruling OVR-5;
+``ai_set_ensure_select_observer``, Ruling OVR-1 slice 3): the native
+callers call their C bodies directly, never the module attribute, and the
+observer sees every call, native or Python, at the point the retired
 module wrapper did (RandomAI's pick is no longer
 ``random.choice``: C runtime phase 2 Task 4 draws it natively from the C
 game stream, so it has no Python call to log). ``ClearAI`` /
@@ -270,6 +271,21 @@ class _EvalWrap:
 _NODE_METHODS = ("ForceUpdate", "Reset")
 #: Script-instance hooks.
 _HOOKS = ("Update", "GetNextUpdateTime", "GotFocus", "LostFocus", "Reset")
+
+
+#: A scene's stand-ins for C glue the walk calls directly (Ruling OVR-1
+#: slice 3): name -> fn(inst, body), run in place of the body by the
+#: recorder's observer (it holds the one C observer slot), logged as the
+#: retired module wrapper logged the scene's patch of the name.
+_STAND_INS = {}
+
+
+def select_stand_in(mp, fn):
+    """A scene's ``fn(inst, body)`` in place of
+    ``_ensure_select_target_initialized``'s C body during a recording run
+    (``body(inst)`` runs the body); removed with `mp`. Outside a run, use
+    ``tests.helpers.glue_observers.observe_select``."""
+    mp.setitem(_STAND_INS, "_ensure_select_target_initialized", fn)
 
 
 def glue_gate(name, args):
@@ -580,8 +596,6 @@ class _Recorder:
         # native walk decides the fact in C and never calls it, so it is
         # held by its effect: which nodes ran (their calls and states), and
         # `root.walk`, the walk marker (_wrap_root).
-        glue(ai_driver, "_ensure_select_target_initialized",
-             "_ensure_select_target_initialized", lambda a: None, gated=True)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
              "_sync_fire_script_target_subsystem", lambda a: None, gated=True)
         # fire_ai_done: the C observer (Ruling OVR-5), called in place of
@@ -593,6 +607,19 @@ class _Recorder:
         def observe_ai_done(ship, ai, body):
             return record("fire_ai_done", ai, body, (ship, ai), {})
         _dauntless_host.ai_set_fire_ai_done_observer(observe_ai_done)
+
+        # _ensure_select_target_initialized: the C observer (OVR-1 slice 3),
+        # called in place of the body by the walk's gate and every Python
+        # caller; logged as the gated module wrapper did (a call the C gate
+        # would have refused calls through unlogged).
+        def observe_select(inst, body):
+            stand = _STAND_INS.get("_ensure_select_target_initialized")
+            run = body if stand is None else (lambda i: stand(i, body))
+            if not glue_gate("_ensure_select_target_initialized", (inst,)):
+                return run(inst)
+            return record("_ensure_select_target_initialized", None, run,
+                          (inst,), {})
+        _dauntless_host.ai_set_ensure_select_observer(observe_select)
 
         # Stage 5a Task 4: the walk reports a script step's Exception
         # through this module global. Logged as (type name, message), never
@@ -1042,6 +1069,7 @@ def run_scene(scene, ticks, bases=None):
             _ACTIVE.remove(rec)
             _dauntless_host.aitree_set_walk_observer(None)
             _dauntless_host.ai_set_fire_ai_done_observer(None)
+            _dauntless_host.ai_set_ensure_select_observer(None)
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]

@@ -24,7 +24,7 @@ import _dauntless_host as _h
 
 from engine.appc import ai_driver
 from engine.appc.ai import (
-    ArtificialIntelligence, ConditionalAI_Create, PlainAI,
+    ArtificialIntelligence, ConditionalAI_Create, ConditionScript, PlainAI,
     PriorityListAI_Create, TGCondition)
 from tests.helpers import ai_fields
 
@@ -155,22 +155,28 @@ def test_a_rowless_condition_raises_type_error():
 
 # ── SetActive / SetInactive ──────────────────────────────────────────────────
 
-class _CountingCond(TGCondition):
-    """Counts the SetActive / SetInactive calls ConditionalAI's
-    ``_on_activated`` / ``_on_deactivated`` (Python) make on it."""
+class _CountingHooks:
+    """A ConditionScript's SDK instance: logs the Activate / Deactivate
+    ConditionalAI's C ``_on_activated`` / ``_on_deactivated`` reach through
+    the condition's C SetActive / SetInactive (Ruling OVR-1: a condition
+    subclass's own SetActive is never called by the walk)."""
 
-    def __init__(self, status):
-        super().__init__()
-        self.SetStatus(status)
-        self.calls = []
+    def __init__(self, calls):
+        self.calls = calls
 
-    def SetActive(self, *args):
+    def Activate(self):
         self.calls.append("on")
-        super().SetActive(*args)
 
-    def SetInactive(self, *args):
+    def Deactivate(self):
         self.calls.append("off")
-        super().SetInactive(*args)
+
+
+def _CountingCond(status):
+    cond = ConditionScript()
+    cond.calls = []
+    ai_fields.set(cond, "_instance", _CountingHooks(cond.calls))
+    cond.SetStatus(status)
+    return cond
 
 
 def test_an_edge_runs_on_activated_once():
@@ -208,8 +214,9 @@ def test_an_edge_runs_on_activated_once():
 def test_an_overriding_set_active_on_an_ai_node_is_not_called():
     """An ArtificialIntelligence subclass whose SetActive / SetInactive
     raise: the walk's reconciliation never calls them; the edge runs
-    natively and reaches the node's ``_on_activated`` / ``_on_deactivated``
-    (a method call, so a subclass hook runs)."""
+    natively and runs the C ``_on_activated`` / ``_on_deactivated`` of the
+    node's kind, never the subclass's own (Ruling OVR-1); a Python caller
+    still reaches them."""
     hooks = []
 
     class Loud(PlainAI):
@@ -233,10 +240,13 @@ def test_an_overriding_set_active_on_an_ai_node_is_not_called():
     root.AddAI(_leaf(name="fallback"), 1)
     ai_driver.tick_ai(root, 0.0)
     ai_driver.tick_ai(root, 1.0)
-    assert hooks == ["activated"] and ai_fields.attr(loud, "_is_active_in_tree") is True
+    assert hooks == [] and ai_fields.attr(loud, "_is_active_in_tree") is True
     cond.SetStatus(0)
     ai_driver.tick_ai(root, 2.0)
     ai_driver.tick_ai(root, 3.0)
+    assert hooks == [] and ai_fields.attr(loud, "_is_active_in_tree") is False
+    loud._on_activated()
+    loud._on_deactivated()
     assert hooks == ["activated", "deactivated"]
     assert ai_fields.attr(loud, "_is_active_in_tree") is False
 

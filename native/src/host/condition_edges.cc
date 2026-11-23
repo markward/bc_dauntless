@@ -1,13 +1,10 @@
 // native/src/host/condition_edges.cc -- see condition_edges.h.
 #include "condition_edges.h"
 
-#include <exception>
-
 #include "focus_edges.h"
 
 #include "combat_write_apply.h"  // rowobj: a row's object
 #include "dauntless/combat/mirror.h"
-#include "getters_internal.h"    // FieldRef, owned_scalar
 #include "instance_dict.h"       // k1_built_dict
 
 namespace dauntless::host::condition_edges {
@@ -15,23 +12,7 @@ namespace {
 
 namespace cb = dauntless::combat;
 
-// The stock hooks, as engine.appc.ai defined them (aitree_set_stock_hooks,
-// native_combat.freeze_stock_hooks; strong, for the process): per verdict
-// kind (0 the node's `_on_activated` / `_on_deactivated`, 1 the condition's
-// SetActive / SetInactive), per hook value (0 the base class's, 1 the stock
-// subclass's), the two methods.
-PyObject* g_stock[2][2][2] = {};
-PyObject* g_object_getattribute = nullptr;  // object.__dict__["__getattribute__"]
-// TGCondition and ConditionScript as defined (strong): ConditionScript's
-// super() target is the next definer after it in an instance's MRO.
-PyObject* g_tg_type = nullptr;
-PyObject* g_cs_type = nullptr;
-
 struct Names {
-    PyObject* on_activated;
-    PyObject* on_deactivated;
-    PyObject* set_active;
-    PyObject* set_inactive;
     PyObject* activate;
     PyObject* deactivate;
     PyObject* getattribute;
@@ -41,14 +22,11 @@ struct Names {
     PyObject* instance;
 };
 Names* g_names = nullptr;
+PyObject* g_object_getattribute = nullptr;  // object's __getattribute__, borrowed
 
 Names* names() {
     if (g_names != nullptr) return g_names;
     auto* n = new Names{
-        PyUnicode_InternFromString("_on_activated"),
-        PyUnicode_InternFromString("_on_deactivated"),
-        PyUnicode_InternFromString("SetActive"),
-        PyUnicode_InternFromString("SetInactive"),
         PyUnicode_InternFromString("Activate"),
         PyUnicode_InternFromString("Deactivate"),
         PyUnicode_InternFromString("__getattribute__"),
@@ -57,13 +35,16 @@ Names* names() {
         PyUnicode_InternFromString("__len__"),
         PyUnicode_InternFromString("_instance"),
     };
-    PyObject* const* all = &n->on_activated;
+    PyObject* const* all = &n->activate;
     for (std::size_t i = 0; i < sizeof(Names) / sizeof(PyObject*); ++i) {
         if (all[i] == nullptr) {
             PyErr_Clear();
             return nullptr;  // leaked: interning failed (out of memory)
         }
     }
+    // borrowed: object's type dict holds it for the process (the static
+    // type's dict is not tp_dict on 3.12+; _PyType_Lookup reads it)
+    g_object_getattribute = _PyType_Lookup(&PyBaseObject_Type, n->getattribute);
     g_names = n;
     return n;
 }
@@ -82,63 +63,9 @@ PyObject* row_object(std::int64_t h) {
     return rowobj::referent(e);  // borrowed
 }
 
-namespace {
-
-// The next class after ConditionScript in `t`'s MRO that defines `name` (in
-// its own dict) is TGCondition, and what it defines is `want` (the frozen
-// TGCondition method): ConditionScript's `super().<name>()` would run
-// TGCondition's own body (B1 review I-1). No Python code runs (dict reads
-// with a str key).
-bool super_is_stock(PyTypeObject* t, PyObject* name, PyObject* want) {
-    PyObject* mro = t->tp_mro;
-    if (mro == nullptr || !PyTuple_Check(mro) || g_cs_type == nullptr || want == nullptr)
-        return false;
-    const Py_ssize_t len = PyTuple_GET_SIZE(mro);
-    Py_ssize_t i = 0;
-    while (i < len && PyTuple_GET_ITEM(mro, i) != g_cs_type) ++i;
-    for (++i; i < len; ++i) {
-        PyObject* klass = PyTuple_GET_ITEM(mro, i);
-        // a static type's dict is not tp_dict on 3.12+: none of them
-        // defines these names
-        PyObject* d = reinterpret_cast<PyTypeObject*>(klass)->tp_dict;
-        if (d == nullptr) continue;
-        PyObject* v = PyDict_GetItemWithError(d, name);
-        if (v == nullptr) {
-            if (PyErr_Occurred()) {
-                PyErr_Clear();
-                return false;
-            }
-            continue;
-        }
-        return klass == g_tg_type && v == want;
-    }
-    return false;
-}
-
-// native_combat._hook_kind's verdict `hook` (0 / 1) still holds for `t`:
-// `__getattribute__` is object's, both hook methods are exactly the frozen
-// stock ones of that verdict, and for ConditionScript's (kind 1, hook 1)
-// its super() target is TGCondition's own for both.
-bool hook_holds(PyTypeObject* t, int kind, std::int64_t hook, const Names* n) {
-    if (hook != 0 && hook != 1) return false;
-    PyObject* const* want = g_stock[kind][hook];
-    if (want[0] == nullptr || g_object_getattribute == nullptr) return false;
-    if (class_attr(t, n->getattribute) != g_object_getattribute) return false;
-    PyObject* first = kind == 0 ? n->on_activated : n->set_active;
-    PyObject* second = kind == 0 ? n->on_deactivated : n->set_inactive;
-    if (class_attr(t, first) != want[0] || class_attr(t, second) != want[1]) return false;
-    if (kind == 1 && hook == 1)
-        return super_is_stock(t, first, g_stock[1][0][0]) &&
-               super_is_stock(t, second, g_stock[1][0][1]);
-    return true;
-}
-
-}  // namespace
-
-// `o`'s own instance dict has `name` (B1 review M-1: an instance-level hook
-// wins over the class's, as Python's attribute lookup lets it). For an AI
-// node or a condition: its dict is built at registration (the mirror
-// fields), so it is read, never built. No Python code runs.
+// `o`'s own instance dict has `name`. For an AI node or a condition: its
+// dict is built at registration (the mirror fields), so it is read, never
+// built. No Python code runs.
 bool own_dict_has(PyObject* o, PyObject* name) {
     PyObject* d = k1_built_dict(o);
     if (d == nullptr) return false;
@@ -183,12 +110,6 @@ bool none_holds(PyTypeObject* t, PyObject* name, const Names* n) {
 
 }  // namespace
 
-bool getattribute_is_objects(PyTypeObject* t) {
-    const Names* n = names();
-    return n != nullptr && g_object_getattribute != nullptr &&
-           class_attr(t, n->getattribute) == g_object_getattribute;
-}
-
 int instance_method_state(PyObject* inst, PyObject* name) {
     const Names* n = names();
     if (n == nullptr || !none_holds(Py_TYPE(inst), name, n)) return kStale;
@@ -198,27 +119,10 @@ int instance_method_state(PyObject* inst, PyObject* name) {
 int verdict_state(std::int64_t h, int which, bool on) {
     if (which == kFocus) return focus_edges::verdict_state(h, on);
     const Names* n = names();
-    if (n == nullptr) return kStale;
-    const cb::Mirror& m = cb::mirror();
-    if (which == kNodeHook) {
-        const cb::AiNodeRow* r = m.ai_node(h);
-        PyObject* o = r != nullptr ? row_object(h) : nullptr;
-        if (o == nullptr) return kStale;
-        if (own_dict_has(o, on ? n->on_activated : n->on_deactivated)) return kOverride;
-        return hook_holds(Py_TYPE(o), 0, r->ain_hook, n) ? kCurrent : kStale;
-    }
-    const cb::ConditionRow* r = m.condition(h);
+    if (n == nullptr || which != kCondInstance) return kStale;
+    const cb::ConditionRow* r = cb::mirror().condition(h);
     PyObject* o = r != nullptr ? row_object(h) : nullptr;
     if (o == nullptr) return kStale;
-    if (which == kCondHook) {
-        if (own_dict_has(o, on ? n->set_active : n->set_inactive)) return kOverride;
-        return hook_holds(Py_TYPE(o), 1, r->cond_hook, n) ? kCurrent : kStale;
-    }
-    if (which == kCondSuper)
-        return super_is_stock(Py_TYPE(o), on ? n->set_active : n->set_inactive,
-                              g_stock[1][0][on ? 0 : 1])
-                   ? kCurrent
-                   : kStale;
     // kCondInstance: the kept instance (the row says one is set) still has
     // no such method, in its class or its own dict.
     if (r->cond_inst_set != 1) return kStale;
@@ -246,71 +150,6 @@ PyObject* condition_instance(PyObject* cond, std::int64_t h) {
         }
     }
     return PyObject_GetAttr(cond, n->instance);
-}
-
-namespace {
-
-// aitree_set_stock_hooks(ai_on, ai_off, cai_on, cai_off, tg_on, tg_off,
-// cs_on, cs_off, TGCondition, ConditionScript): native_combat.
-// freeze_stock_hooks's objects, kept.
-PyObject* set_stock_hooks(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 10 || !PyType_Check(args[8]) || !PyType_Check(args[9])) {
-        PyErr_SetString(PyExc_TypeError,
-                        "aitree_set_stock_hooks(ai_on, ai_off, cai_on, cai_off, "
-                        "tg_on, tg_off, cs_on, cs_off, TGCondition, ConditionScript)");
-        return nullptr;
-    }
-    if (g_object_getattribute == nullptr) {
-        const Names* n = names();
-        if (n == nullptr) return PyErr_NoMemory();
-        // borrowed; the static type's dict is not tp_dict on 3.12+
-        PyObject* ga = _PyType_Lookup(&PyBaseObject_Type, n->getattribute);
-        if (ga == nullptr) {
-            PyErr_SetString(PyExc_SystemError, "object.__getattribute__ is missing");
-            return nullptr;
-        }
-        g_object_getattribute = Py_NewRef(ga);
-    }
-    PyObject** flat = &g_stock[0][0][0];
-    for (Py_ssize_t i = 0; i < 8; ++i) Py_XSETREF(flat[i], Py_NewRef(args[i]));
-    Py_XSETREF(g_tg_type, Py_NewRef(args[8]));
-    Py_XSETREF(g_cs_type, Py_NewRef(args[9]));
-    Py_RETURN_NONE;
-}
-
-PyMethodDef kDefs[] = {
-    {"aitree_set_stock_hooks", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)(void)>(&set_stock_hooks)), METH_FASTCALL,
-     "aitree_set_stock_hooks(ai_on, ai_off, cai_on, cai_off, tg_on, tg_off, cs_on, "
-     "cs_off, TGCondition, ConditionScript): the stock hook methods the edges' native verdict check compares "
-     "against (native_combat.freeze_stock_hooks; Stage 9+10 Task B1)."},
-};
-
-}  // namespace
-
-int install(PyObject* module) {
-    PyObject* modname = PyModule_GetNameObject(module);
-    if (modname == nullptr) return -1;
-    for (PyMethodDef& def : kDefs) {
-        PyObject* fn = PyCFunction_NewEx(&def, nullptr, modname);
-        if (fn == nullptr || PyModule_AddObject(module, def.ml_name, fn) < 0) {
-            Py_XDECREF(fn);
-            Py_DECREF(modname);
-            return -1;
-        }
-    }
-    Py_DECREF(modname);
-    return 0;
-}
-
-PyObject* condition_script_type() { return g_cs_type; }
-
-int hook_verdict(PyTypeObject* t, int kind) {
-    const Names* n = names();
-    if (n == nullptr) return 2;
-    for (std::int64_t hook = 0; hook <= 1; ++hook)
-        if (hook_holds(t, kind, hook, n)) return static_cast<int>(hook);
-    return 2;
 }
 
 }  // namespace dauntless::host::condition_edges

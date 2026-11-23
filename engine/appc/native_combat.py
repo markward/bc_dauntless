@@ -3640,36 +3640,6 @@ def _refuse_hidden(cls, refs, scalars) -> None:
            sorted([n for n, _ in refs] + list(scalars))))
 
 
-# ── Row plans: one init call per AI / condition row (Stage 9+10 Task A3) ─────
-
-#: The stock hook methods a row's hook verdict names (Stage 9+10 Task B1):
-#: frozen when engine.appc.ai finishes importing (`freeze_stock_hooks`), so
-#: a later patch of a STOCK class's own method reads as a class of its own
-#: (verdict 2: Python calls it), never as the stock body.
-_STOCK_HOOKS: dict = {}
-
-
-def freeze_stock_hooks() -> None:
-    """Take the stock classes' hook methods as they are now, for
-    `_hook_kind` and the native check (`_h.aitree_set_stock_hooks`, which
-    keeps the same objects). engine.appc.ai calls it once, at the end of
-    its import."""
-    from engine.appc import ai
-    pairs = {
-        "ai": (ai.ArtificialIntelligence, ai.ConditionalAI,
-               ("_on_activated", "_on_deactivated")),
-        "cond": (ai.TGCondition, ai.ConditionScript,
-                 ("SetActive", "SetInactive")),
-    }
-    for key, (base, stock, names) in pairs.items():
-        _STOCK_HOOKS[key] = tuple(
-            tuple(owner.__dict__[n] for n in names) for owner in (base, stock))
-    _STOCK_HOOKS["cond_classes"] = (ai.TGCondition, ai.ConditionScript)
-    _h.aitree_set_stock_hooks(*(f for key in ("ai", "cond")
-                                for pair in _STOCK_HOOKS[key] for f in pair),
-                              ai.TGCondition, ai.ConditionScript)
-
-
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
 def register(obj, kind: str) -> None:

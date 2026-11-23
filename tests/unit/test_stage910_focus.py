@@ -309,13 +309,12 @@ class _Probe:
 
 class _PlainCarrier(PlainAI):
     """A PlainAI carrying `_preprocessing_instance` as a plain instance
-    attribute: the row's flags cannot speak for it."""
+    attribute (its class declares no such field)."""
 
 
 class _PreCarrier(PreprocessingAI):
     """A PreprocessingAI carrying `_script_instance` as a plain instance
-    attribute (its class declares no such field): the oracle's focus
-    instance, which the row's flags cannot speak for."""
+    attribute (its class declares no such field)."""
 
 
 class _PreScript:
@@ -323,7 +322,14 @@ class _PreScript:
         return PS_NORMAL
 
 
-def test_a_node_the_rows_cannot_describe_takes_the_python_path():
+# Ruling OVR-1 (Mark's option A): a node's focus instance is its record's
+# (`_script_instance` on a PlainAI, `_preprocessing_instance` on a
+# PreprocessingAI); a plain instance attribute or a class attribute of a
+# focus field's name on a node class that declares no such field is never
+# consulted by the walk (it was the Python path: B2's "a node the rows cannot
+# describe").
+
+def test_a_plain_attribute_script_instance_on_a_preprocessing_node_is_not_seen():
     log = []
     on = [True]
     carrier = _PreCarrier(None, "carrier")
@@ -333,29 +339,57 @@ def test_a_node_the_rows_cannot_describe_takes_the_python_path():
     carrier.SetContainedAI(_leaf(_Bare(), "inner"))
     root = _switch(on, carrier, _leaf(_Bare(), "other"))
     ai_driver.tick_ai(root, 0.0)
+    assert carrier.HasFocus()            # the walk did focus the node
     on[0] = False
     ai_driver.tick_ai(root, 1.0)
-    assert log == ["got", "lost"]
+    assert not carrier.HasFocus()
+    assert log == []
     assert _h.aitree_focus_capture_count() == 0
 
 
-def test_a_plain_attribute_preprocessing_instance_on_a_plain_node_is_seen():
+def test_a_plain_attribute_preprocessing_instance_on_a_plain_node_is_not_seen():
     log = []
     carrier = _PlainCarrier(None, "carrier")
     carrier.__dict__["_preprocessing_instance"] = _Probe(log)  # owned-guard: a plain attribute (B2)
     ai_driver.tick_ai(carrier, 0.0)
-    assert log == ["got"]
+    assert carrier.HasFocus()
+    assert log == []
     assert _h.aitree_focus_capture_count() == 0
 
 
-def test_a_class_level_preprocessing_instance_on_a_plain_node_is_seen():
+def test_a_class_level_preprocessing_instance_on_a_plain_node_is_not_seen():
     log = []
 
     class Carrier(PlainAI):
         _preprocessing_instance = _Probe(log)
 
-    ai_driver.tick_ai(Carrier(None, "carrier"), 0.0)
-    assert log == ["got"]
+    carrier = Carrier(None, "carrier")
+    ai_driver.tick_ai(carrier, 0.0)
+    assert carrier.HasFocus()
+    assert log == []
+
+
+def test_a_focus_field_on_a_node_of_neither_focus_kind_is_not_seen():
+    """A ConditionalAI (neither PlainAI nor PreprocessingAI: the rows send
+    its focus question to the Python path) whose class carries a
+    `_preprocessing_instance` attribute and whose own dict a
+    `_script_instance`: neither is its focus instance (its record has
+    none; Ruling OVR-1)."""
+    log = []
+
+    class Carrier(ConditionalAI):
+        _preprocessing_instance = _Probe(log)
+
+    gate = Carrier(None, "carrier")
+    gate.__dict__["_script_instance"] = _Probe(log)  # owned-guard: a plain attribute (OVR-1)
+    cond = TGCondition()
+    cond.SetStatus(1)
+    gate.AddCondition(cond)
+    gate.SetContainedAI(_leaf(_Bare(), "inner"))
+    ai_driver.tick_ai(gate, 0.0)
+    ai_driver._dispatch_lost_focus(gate)
+    assert log == []
+    assert _h.aitree_focus_capture_count() == 0
 
 
 # ── `_dispatch_lost_focus` (ships._deactivate_ai_tree's) ─────────────────────
@@ -412,16 +446,14 @@ def test_dispatch_lost_focus_refuses_a_rowless_node():
 
 
 # ── A class change and an instance override together (regression guards) ──
-# B1 re-review R-1's re-ask after a refresh is pinned by the gtest
-# AiWalk.AnOverrideFoundAfterARefreshWinsOnThatEdge: on the real host these
-# reach Override on the FIRST ask (the own dict is checked before the class,
-# and a refreshed focus flag is not NONE), so they pass with or without it
-# (B2 review N-3).
+# On an SDK focus instance both reach the Python path on the FIRST ask (the
+# own attribute is checked before the class; Ruling OVR-1 retired the
+# refresh); on a node neither is consulted (Ruling OVR-1).
 
 def test_a_class_patch_and_an_instance_node_hook_on_the_same_edge(
         monkeypatch):
     """The class's hook is patched AND the node's own dict overrides it:
-    the override is what runs, on that very edge."""
+    the walk calls neither (Ruling OVR-1); the C hook of the kind runs."""
     seen = []
     gate = ConditionalAI_Create(None, "gate")
     gate.SetEvaluationFunction(lambda *_s: US_ACTIVE)
@@ -431,7 +463,8 @@ def test_a_class_patch_and_an_instance_node_hook_on_the_same_edge(
                         lambda self: seen.append("class"))
     gate._on_activated = lambda: seen.append("instance")
     ai_driver.tick_ai(gate, 0.0)
-    assert seen == ["instance"]
+    assert seen == []
+    assert gate.GetConditions()[0].IsActive() == 1
 
 
 def test_a_class_patch_and_an_instance_focus_hook_on_the_same_edge():

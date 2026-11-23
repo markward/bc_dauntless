@@ -8,8 +8,11 @@ for a SelectTarget-shaped preprocessor only while its
 falsy; ``ai_driver._sync_fire_script_target_subsystem`` only when the
 instance has ``lWeapons`` (getattr, AttributeError reads as absent) and
 ``idTargetedSubsystem`` in its own ``__dict__`` (the first two statements of
-the Python body). Both are still called by module-global name when the gate
-passes, so the tests count by patching the names.
+the Python body). ``_sync_fire_script_target_subsystem`` is still called by
+module-global name when the gate passes, so its tests count by patching the
+name; ``_ensure_select_target_initialized``'s body is C, which the walk calls
+directly since Ruling OVR-1 (a patch of the name is not seen), so its tests
+count through the TEST-ONLY C observer (tests/helpers/glue_observers.py).
 """
 import pytest
 
@@ -21,6 +24,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_fields
+from tests.helpers import glue_observers
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +67,17 @@ def _ticks(pp, n=10):
 
 
 def _count(monkeypatch, name, real=None):
+    """The walk's calls of `name`: _ensure_select_target_initialized through
+    its TEST-ONLY C observer (Ruling OVR-1: the walk calls the C body
+    directly, never the ai_driver name), the body run when `real`."""
     calls = []
+    if name == "_ensure_select_target_initialized":
+        def observer(inst, body):
+            calls.append(inst)
+            if real is not None:
+                return body(inst)
+        glue_observers.observe_select(observer)
+        return calls
 
     def fn(inst):
         calls.append(inst)

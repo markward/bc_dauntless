@@ -22,7 +22,6 @@ constexpr std::int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
 struct Names {
     PyObject* script_instance;
     PyObject* preprocessing_instance;
-    PyObject* getattr;
     PyObject* got_focus;
     PyObject* lost_focus;
 };
@@ -33,7 +32,6 @@ const Names* names() {
     auto* n = new Names{
         PyUnicode_InternFromString("_script_instance"),
         PyUnicode_InternFromString("_preprocessing_instance"),
-        PyUnicode_InternFromString("__getattr__"),
         PyUnicode_InternFromString("GotFocus"),
         PyUnicode_InternFromString("LostFocus"),
     };
@@ -73,18 +71,10 @@ int verdict_state(std::int64_t h, bool on) {
     const bool plain = (r->ain_isa & kIsaPlain) != 0;
     const bool pre = (r->ain_isa & kIsaPreprocessing) != 0;
     if (!plain && !pre) return ce::kStale;  // the core never trusts such a row
-    PyTypeObject* t = Py_TYPE(o);
-    if (!ce::getattribute_is_objects(t)) return ce::kOverride;
-    // script_inst = <the owned field> or __dict__.get("_script_instance")
-    if (!plain && ce::own_dict_has(o, n->script_instance)) return ce::kOverride;
+    // The node's focus instance is its record's (Ruling OVR-1): a node
+    // class's own `__getattribute__` / `__getattr__`, a class attribute or an
+    // instance-dict entry of a focus field's name is never consulted.
     const bool script = plain && r->ain_script_inst_set != 0;
-    // return getattr(node, "_preprocessing_instance", None): only the owned
-    // field may answer
-    if (!script && !pre &&
-        (ce::class_attr(t, n->preprocessing_instance) != nullptr ||
-         ce::class_attr(t, n->getattr) != nullptr ||
-         ce::own_dict_has(o, n->preprocessing_instance)))
-        return ce::kOverride;
     // the instance as the row names it: set, its slot unreadable -> the
     // Python path (the queue's capture and a departure alike: B2 review N-2)
     PyObject* inst = nullptr;
@@ -93,7 +83,7 @@ int verdict_state(std::int64_t h, bool on) {
     else return ce::kCurrent;  // no instance
     if (inst == nullptr) return ce::kOverride;
     if (on) return ce::kCurrent;
-    // a departure: the LostFocus flag of that instance
+    // a departure: the LostFocus flag of that instance (an SDK object)
     if (r->ain_focus_lost != kMethodNone) return ce::kCurrent;
     return ce::instance_method_state(inst, n->lost_focus);
 }

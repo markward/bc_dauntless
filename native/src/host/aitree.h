@@ -255,13 +255,15 @@
 // of their module globals: a patch, wrapper or reassigned `__code__` of one
 // of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
-// `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
-// behind their C gates, `fire_ai_done`, `_report_script_error`,
-// `_resolve_dispatch`, `_timed_dispatch`) is still called by its
-// module-global name at the call. `_memoisable_evalfunc` left class ii in
-// Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run directly; the
-// name is a forwarder for test callers. `_activate_builder` left it in Task
-// B5 the same way (ai_mutators.h).
+// `_sync_fire_script_target_subsystem` behind its C gate, `fire_ai_done`,
+// `_report_script_error`, `_resolve_dispatch`, `_timed_dispatch`) is still
+// called by its module-global name at the call. `_memoisable_evalfunc` left
+// class ii in Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run
+// directly; the name is a forwarder for test callers. `_activate_builder`
+// left it in Task B5 the same way (ai_mutators.h), and
+// `_ensure_select_target_initialized` behind its C gate under Ruling OVR-1
+// (ai_native_objects.h; tests observe it through
+// `ai_set_ensure_select_observer`).
 //
 // THE WALK CORE AND THE BRIDGE (native App layer Stage 5c Task 5; spec R4,
 // R5, R6, R12; plan P1-P3, P6-P8, P12, P19, P21; our design, the SDK sees
@@ -272,8 +274,8 @@
 // arm that needs Python is one op of `HostBridge` in aitree.cc, with the GIL
 // held: a NotStock node's `_DISPATCH_BY_TYPE` handler (`foreign`), the breakdown's
 // `_timed_dispatch` (`timed`), LostFocus (`lost_focus`), the GotFocus flush
-// (`flush_got_focus`), `_on_activated` / `_on_deactivated`
-// (`activation_hook`), the root list's keep (`store_root_keep`, Task 8; P21's
+// (`flush_got_focus`), a condition instance's Activate / Deactivate
+// (`condition_hook`), the root list's keep (`store_root_keep`, Task 8; P21's
 // transitional `root_list` op is gone), the pending list's truncation, the
 // TEST-ONLY observer and the pin release (`unpin`, which takes the pin step
 // first, as every op does: Task 7 review o4). The roster's own arms are two
@@ -459,10 +461,10 @@
 // from the row; spec §2 item 6, R1; our design). `node.SetActive()` /
 // `node.SetInactive()` is not called: the core runs the stock body, `if
 // [not] self._is_active_in_tree: return`, the store of True / False in the
-// node's row (owned since Stage 5c Task 2), then the `activation_hook` op,
-// `self._on_activated()` / `self._on_deactivated()` through Python's own
-// method lookup (a subclass's hook is called; ConditionalAI's is the
-// condition SetActive / Activate calls), on an edge only. Every node has a
+// node's row (owned since Stage 5c Task 2), then, on an edge only, the C
+// `_on_activated` / `_on_deactivated` of the node's kind (ConditionalAI's:
+// its conditions' C SetActive / SetInactive; a subclass's own hook is never
+// called, Ruling OVR-1). Every node has a
 // row (P7): 5a's arm calling a test double's own SetActive is gone.
 //
 // `DAUNTLESS_AI_BREAKDOWN`: with the breakdown on, `_dispatch_ai` hands each
@@ -951,8 +953,8 @@ int sets_manager_sync();
 int node_kind_of(PyObject* type);
 
 // `_h.condition_set_active(cond, on, body)` for C callers (the AI family's
-// C methods): body -1 the edge's dispatch (a class's own SetActive called),
-// 0 / 1 TGCondition's / ConditionScript's own body. 0 / -1.
+// C methods): body -1 the C body of the row's kind (cond_hook), 0 / 1
+// TGCondition's / ConditionScript's C body. 0 / -1.
 int condition_set_active(PyObject* cond, bool on, int body);
 
 // `aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed)` for C

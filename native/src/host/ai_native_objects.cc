@@ -15,7 +15,6 @@
 #include "ai_mutators.h"
 #include "aitree.h"
 #include "combat_write_apply.h"
-#include "condition_edges.h"
 #include "game_rng.h"
 #include "native_base.h"
 #include "store_offmain.h"
@@ -72,7 +71,7 @@ struct Names {
         *script_module, *module_name, *class_name, *args_, *init_error, *blocks,
         *dependencies, *dep_objects, *activation_error, *event, *obj_id, *id, *function_name,
         *name_key, *code_id, *get, *reset, *register_external_functions, *add_handler,
-        *remove_handler, *condition_changed, *on_activated, *on_deactivated,
+        *remove_handler, *condition_changed,
         *get_all_ais_in_tree, *has_focus_m, *set_active_m, *pcodeai, *code_ai_set,
         *optimized_version_of, *log_swallowed, *tgint_create, *set_event_type, *set_int,
         *set_source, *set_destination, *event_manager, *et_condition_changed,
@@ -160,8 +159,6 @@ const Names* names() {
                  {&n->add_handler, "AddHandler"},
                  {&n->remove_handler, "RemoveHandler"},
                  {&n->condition_changed, "ConditionChanged"},
-                 {&n->on_activated, "_on_activated"},
-                 {&n->on_deactivated, "_on_deactivated"},
                  {&n->get_all_ais_in_tree, "GetAllAIsInTree"},
                  {&n->has_focus_m, "HasFocus"},
                  {&n->set_active_m, "SetActive"},
@@ -1377,49 +1374,10 @@ int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa, std::
     const int k = aitree::node_kind_of(reinterpret_cast<PyObject*>(type));
     if (k < 0) return -1;
     *kind = k;
-    *hook = condition_edges::hook_verdict(type, 0);
+    // The C `_on_activated` / `_on_deactivated` of the kind (Ruling OVR-1: a
+    // class's own is never called): ConditionalAI's 1, the base's 0.
+    *hook = (*isa & kIsaConditional) != 0 ? 1 : 0;
     return 0;
-}
-
-int refresh_verdicts(PyObject* o) {
-    const Names* n = names();
-    std::int64_t h = node_handle(o);
-    if (h >= 0) {
-        cb::AiNodeRow* r = row_of(h);
-        if (r == nullptr) return 0;
-        r->ain_hook = condition_edges::hook_verdict(Py_TYPE(o), 0);
-        const std::int64_t isa = r->ain_isa;
-        if ((isa & (kIsaPlain | kIsaPreprocessing)) == 0) return 0;
-        Ref inst;
-        if ((isa & kIsaPlain) != 0) {
-            inst = Ref(slot(o, n->script_instance));
-            if (!inst) return -1;
-        }
-        if ((!inst || inst.get() == Py_None) && (isa & kIsaPreprocessing) != 0) {
-            inst = Ref(slot(o, n->pre_instance));
-            if (!inst) return -1;
-        }
-        std::int64_t got = 0, lost = 0;
-        if (ai_mutators::method_flag_of(inst.get(), "GotFocus", &got) < 0 ||
-            ai_mutators::method_flag_of(inst.get(), "LostFocus", &lost) < 0)
-            return -1;
-        r = row_of(h);
-        if (r == nullptr) return 0;
-        r->ain_focus_got = got;
-        r->ain_focus_lost = lost;
-        bump();
-        return 0;
-    }
-    h = condition_handle(o);
-    if (h < 0) return 0;
-    cb::ConditionRow* c = cb::mirror().condition_mut(h);
-    if (c == nullptr) return 0;
-    c->cond_hook = condition_edges::hook_verdict(Py_TYPE(o), 1);
-    bump();
-    if (!is_condition_script(o)) return 0;
-    Ref inst(slot(o, n->instance));
-    if (!inst) return -1;
-    return cond_instance_write(o, h, inst.get());
 }
 
 // ── fire_ai_done / _ensure_select_target_initialized (ai_driver's glue) ─────
@@ -1542,7 +1500,46 @@ PyObject* call_method(PyObject* o, PyObject* name, std::initializer_list<PyObjec
 
 }  // namespace
 
+namespace {
+
+// The TEST-ONLY _ensure_select_target_initialized observer (Ruling OVR-1
+// slice 3; fire_ai_done's seam, Ruling OVR-5), owned: set and cleared
+// through `ai_set_ensure_select_observer`, never in production.
+PyObject* g_select_observer = nullptr;
+
+int ensure_select_body(PyObject* inst);
+
+// The body as the observer's second argument: body(inst) -> None.
+PyObject* py_ensure_select_body(PyObject*, PyObject* inst) {
+    if (ensure_select_body(inst) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef g_select_body_def = {
+    "ensure_select_body",
+    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_ensure_select_body)),
+    METH_O, "_ensure_select_target_initialized's C body (the observer's second argument)."};
+
+}  // namespace
+
+// Every caller, native (the walk's SelectTarget gate) or Python (the
+// `ai_ensure_select_target_initialized` binding, ai_driver's name), comes
+// here. With the TEST-ONLY observer set, it is called as observer(inst,
+// body) in place of the body, and calls body(inst) itself, so a recorder
+// logs the call exactly as the retired module-attribute wrapper did.
 int ensure_select_target_initialized(PyObject* inst) {
+    if (g_select_observer == nullptr) return ensure_select_body(inst);
+    static PyObject* const body = PyCFunction_New(&g_select_body_def, nullptr);
+    if (body == nullptr) return -1;
+    Ref fn(Py_NewRef(g_select_observer));  // the call may clear the hook
+    PyObject* a[2] = {inst, body};
+    Ref r(PyObject_Vectorcall(fn.get(), a, 2, nullptr));
+    return r ? 0 : -1;
+}
+
+namespace {
+
+int ensure_select_body(PyObject* inst) {
     const Names* n = names();
     // if getattr(inst, "_dauntless_codeaiset_done", False): return
     int t = truth_attr(inst, n->codeaiset_done, Py_False);
@@ -1670,6 +1667,8 @@ int ensure_select_target_initialized(PyObject* inst) {
     return PyObject_SetAttr(inst, n->codeaiset_done, Py_True);
 }
 
+}  // namespace
+
 }  // namespace dauntless::host::ai_objects
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -1773,7 +1772,9 @@ int make_condition(PyObject* o) {
     }
     cb::ConditionRow* r = cb::mirror().condition_mut(h);
     *r = cb::ConditionRow{};
-    r->cond_hook = condition_edges::hook_verdict(Py_TYPE(o), 1);
+    // The C SetActive / SetInactive of the kind (Ruling OVR-1: a class's
+    // own is never called): ConditionScript's 1, TGCondition's 0.
+    r->cond_hook = is_condition_script(o) ? 1 : 0;
     bump();
     if (is_condition_script(o) && set_slot(o, n->instance, Py_None) < 0) return -1;
     return 0;
@@ -1931,9 +1932,9 @@ int all_in_tree(PyObject* self, PyObject* out) {
     return 0;
 }
 
-// The conditions' SetActive / SetInactive as the native edge dispatches them
-// (a class's own SetActive called), a condition with no record by its
-// attribute.
+// The conditions' SetActive / SetInactive as the native edge runs them (the
+// C body of the record's kind; Ruling OVR-1), an object with no Condition
+// record (no TGCondition: no C function) by its attribute.
 int cond_activate(PyObject* cond, bool on) {
     if (condition_handle(cond) >= 0) return aitree::condition_set_active(cond, on, -1);
     static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
@@ -2426,17 +2427,21 @@ PyObject* ai_get_external_functions(PyObject* self, PyObject*) {
     return out.steal();
 }
 
+namespace {
+PyObject* conditions_edge(PyObject* self, bool on);  // ConditionalAI's hooks, below
+}  // namespace
+
 PyObject* ai_set_inactive(PyObject* self, PyObject*) {
-    const Names* n = names();
     cb::AiNodeRow* r = checked_node(self);
     if (r == nullptr) return nullptr;
     if (r->ain_is_active_in_tree == 0) Py_RETURN_NONE;
     if (main_only(self, "SetInactive") < 0) return nullptr;
     r->ain_is_active_in_tree = 0;
     bump();
-    Ref rr(PyObject_CallMethodNoArgs(self, n->on_deactivated));
-    if (!rr) return nullptr;
-    Py_RETURN_NONE;
+    // self._on_deactivated(): the C hook of the node's kind (Ruling OVR-1: a
+    // subclass's own, a patch or an instance attribute is never called)
+    if ((r->ain_isa & kIsaConditional) == 0) Py_RETURN_NONE;
+    return conditions_edge(self, false);
 }
 
 PyObject* ai_on_activated(PyObject*, PyObject*) { Py_RETURN_NONE; }
@@ -3482,6 +3487,17 @@ PyObject* py_set_ai_done_observer(PyObject*, PyObject* const* args, Py_ssize_t n
     Py_RETURN_NONE;
 }
 
+// ai_set_ensure_select_observer(fn_or_None): TEST-ONLY (Ruling OVR-1 slice
+// 3). The conftest per-test reset clears it.
+PyObject* py_set_select_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1 || (args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "ai_set_ensure_select_observer(fn_or_None)");
+        return nullptr;
+    }
+    Py_XSETREF(g_select_observer, args[0] == Py_None ? nullptr : Py_NewRef(args[0]));
+    Py_RETURN_NONE;
+}
+
 PyObject* py_ensure_select(PyObject*, PyObject* inst) {
     if (ensure_select_target_initialized(inst) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -3582,6 +3598,10 @@ PyMethodDef kDefs[] = {
      "ai_set_fire_ai_done_observer(fn_or_None): TEST-ONLY. With a callable, every "
      "fire_ai_done (native or Python caller) calls fn(ship, ai, body) in place of "
      "its body; fn calls body(ship, ai) (ai_native_objects.h)."},
+    {"ai_set_ensure_select_observer", fast<py_set_select_observer>(), METH_FASTCALL,
+     "ai_set_ensure_select_observer(fn_or_None): TEST-ONLY. With a callable, every "
+     "_ensure_select_target_initialized (the walk's gate or a Python caller) calls "
+     "fn(inst, body) in place of its body; fn calls body(inst) (ai_native_objects.h)."},
     {"ai_ensure_select_target_initialized", py_ensure_select, METH_O,
      "ai_driver._ensure_select_target_initialized's body (the native CodeAISet's "
      "registrations for a SelectTarget instance)."},

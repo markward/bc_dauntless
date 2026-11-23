@@ -159,7 +159,6 @@ struct Names {
     PyObject* preprocessing_method;  // "_preprocessing_method"
     PyObject* damage_event;          // "DamageEvent"
     PyObject* pcodeai;               // "pCodeAI"
-    PyObject* ensure_select;         // "_ensure_select_target_initialized"
     PyObject* arity_cache;           // "_preprocess_arity_cache"
     PyObject* arity_cache_keep;      // "_preprocess_arity_cache_keep"
     PyObject* inspect;               // "inspect"
@@ -193,8 +192,6 @@ struct Names {
     PyObject* set_active;            // "SetActive"
     PyObject* set_inactive;          // "SetInactive"
     PyObject* is_active_in_tree;     // "_is_active_in_tree"
-    PyObject* on_activated;          // "_on_activated"
-    PyObject* on_deactivated;        // "_on_deactivated"
     // Stage 5a Task 5, the preprocessor kinds.
     PyObject* walk_kind;             // "_dauntless_walk_kind"
     PyObject* manage_power;          // "manage_power"
@@ -276,7 +273,6 @@ const Names* names() {
         {&n->preprocessing_method, "_preprocessing_method"},
         {&n->damage_event, "DamageEvent"},
         {&n->pcodeai, "pCodeAI"},
-        {&n->ensure_select, "_ensure_select_target_initialized"},
         {&n->arity_cache, "_preprocess_arity_cache"},
         {&n->arity_cache_keep, "_preprocess_arity_cache_keep"},
         {&n->inspect, "inspect"},
@@ -309,8 +305,6 @@ const Names* names() {
         {&n->set_active, "SetActive"},
         {&n->set_inactive, "SetInactive"},
         {&n->is_active_in_tree, "_is_active_in_tree"},
-        {&n->on_activated, "_on_activated"},
-        {&n->on_deactivated, "_on_deactivated"},
         {&n->walk_kind, "_dauntless_walk_kind"},
         {&n->manage_power, "manage_power"},
         {&n->avoid_base, "_dauntless_avoid_base"},
@@ -1691,7 +1685,6 @@ public:
     int init(int known = -1);
     int foreign(std::int64_t node, double gt, std::int64_t* status) override;
     int timed(std::int64_t node, aw::NodeKind kind, double gt, std::int64_t* status) override;
-    int activation_hook(std::int64_t node, bool activated) override;
     int store_root_keep(std::int64_t root, aw::RootList which) override;
     int observe_root(std::int64_t node) override;
     int unpin(std::span<const aw::PinRef> items, std::int64_t visit) override;
@@ -1713,15 +1706,12 @@ public:
     int get_ai(std::int64_t ship, std::int64_t* root) override;
     int root_done(std::int64_t ship, std::int64_t root) override;
     int tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) override;
-    int condition_activate(std::int64_t cond, bool on) override;
     int condition_hook(std::int64_t cond, bool on) override;
     aw::VerdictState verdict_state(std::int64_t h, aw::Verdict v, bool on) override {
         AllowPythonScope allow;
         return static_cast<aw::VerdictState>(
             condition_edges::verdict_state(h, static_cast<int>(v), on));
     }
-    int refresh_verdict(std::int64_t h) override;
-    int condition_super(std::int64_t cond, bool on) override;
     int focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t keep,
                    std::int64_t* captured) override;
     std::int64_t focus_capture(std::int64_t node) override;
@@ -1946,13 +1936,18 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
     std::int64_t h = carried_handle(node);
     // script_inst = node._script_instance   (Stage 9+10 Task A2: on a
     // PlainAI the field is an OwnedKeptInstance, read as its descriptor
-    // reads it -- the row's ain_script_inst_set, then the keep. Any other
-    // node's class declares no such field: its instance dict answers, as
+    // reads it -- the row's ain_script_inst_set, then the keep. A node with
+    // a record whose class declares no such field has none (Ruling OVR-1: a
+    // plain instance attribute of that name is never consulted). Only an
+    // object with no record answers through its instance dict, as
     // `getattr(node, "__dict__", {}).get("_script_instance")` did.)
+    const bool rowed = h >= 0 && cb::mirror().ai_node(h) != nullptr;
     Ref script_inst;
     if ((isa_of(h) & kIsaPlainNode) != 0) {
         script_inst = Ref(kept_value(node, h, cb::Field::ain_script_inst_set,
                                      n->script_instance));
+    } else if (rowed) {
+        script_inst = Ref(Py_NewRef(Py_None));
     } else {
         PyObject* got = nullptr;
         const int has = lookup_attr(node, n->dict, &got);
@@ -1968,13 +1963,15 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
     // return getattr(node, "_preprocessing_instance", None)   (Stage 7c
     // Task 3: on a PreprocessingAI the field is an OwnedKeptInstance, read
     // as its descriptor reads it -- the row's ain_pre_inst_set, then the
-    // keep. Any other node's class declares no such field, so the row has
-    // nothing to say: the attribute lookup answers, as Python's getattr
-    // does (a plain instance attribute of that name included; review M1).)
+    // keep. A node with a record whose class declares no such field has
+    // none (Ruling OVR-1: a class or instance attribute, a `__getattr__`,
+    // are never consulted). Only an object with no record answers through
+    // the attribute lookup, as Python's getattr does.)
     h = carried_handle(node);
     if ((isa_of(h) & kIsaPreprocessingNode) != 0) {
         return kept_value(node, h, cb::Field::ain_pre_inst_set, n->preprocessing_instance);
     }
+    if (h >= 0 && cb::mirror().ai_node(h) != nullptr) return Py_NewRef(Py_None);
     PyObject* v = nullptr;
     const int has = lookup_attr(node, n->preprocessing_instance, &v);
     if (has < 0) return nullptr;
@@ -2635,7 +2632,8 @@ bool is_update_method(const Names* n, PyObject* method) {
 // instance whose sentinel reads true is latched here, and while latched the
 // core reads nothing. Stage 5a Task 3: the callee's first statement, `if
 // getattr(inst, "_dauntless_codeaiset_done", False): return`, is decided
-// here; the body stays Python and is called by name when the gate passes.
+// here; the body (ai_native_objects.h ensure_select_target_initialized) is
+// called directly when the gate passes (Ruling OVR-1).
 // Owned None.
 PyObject* select_target_impl(const Ctx& c, PyObject* ai, PyObject* inst) {
     const Names* n = c.n;
@@ -2685,10 +2683,10 @@ PyObject* select_target_impl(const Ctx& c, PyObject* ai, PyObject* inst) {
         }
     }
     if (go) {
-        Ref fn(load_global(c.g, n->ensure_select));
-        if (!fn) return nullptr;
-        Ref r(py_call(PyObject_CallOneArg(fn.get(), inst)));
-        if (!r) return nullptr;
+        // its C body, called directly (Ruling OVR-1: a patched
+        // `ai_driver._ensure_select_target_initialized` is not consulted)
+        ++g_python_calls;  // its body calls Python (THE PYTHON CALL COUNT)
+        if (ai_objects::ensure_select_target_initialized(inst) < 0) return nullptr;
     }
     Py_RETURN_NONE;
 }
@@ -3218,34 +3216,7 @@ int HostBridge::timed(std::int64_t node, aw::NodeKind kind, double, std::int64_t
     return status_of(r.get(), h.get(), status);
 }
 
-int HostBridge::activation_hook(std::int64_t node, bool activated) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref ai(live_object(node));
-    if (!ai) return -1;
-    // self._on_activated() / self._on_deactivated()   (Python's own method
-    // lookup: a subclass's hook is called; ConditionalAI's is the
-    // conditions' SetActive / Activate)
-    Ref r(py_call(PyObject_CallMethodNoArgs(ai.get(), activated ? c_.n->on_activated
-                                                               : c_.n->on_deactivated)));
-    return r ? 0 : -1;
-}
-
 // ── Stage 9+10 Task B1: the activation edges' ops (spec §5.2 B-E1/E3) ──
-
-// `cond.SetActive()` / `cond.SetInactive()`: Python's own method lookup (a
-// condition class with its own; cond_hook 2).
-int HostBridge::condition_activate(std::int64_t cond, bool on) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(cond));
-    if (!o) return -1;
-    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
-    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
-    if (set_active == nullptr || set_inactive == nullptr) return -1;
-    Ref r(py_call(PyObject_CallMethodNoArgs(o.get(), on ? set_active : set_inactive)));
-    return r ? 0 : -1;
-}
 
 // ConditionScript.SetActive / SetInactive's tail, after the core wrote
 // `_active` (the deleted Python body, statement for statement):
@@ -3301,35 +3272,6 @@ int HostBridge::condition_hook(std::int64_t cond, bool on) {
     Ref inst(condition_edges::condition_instance(o.get(), cond));
     if (!inst) return -1;
     return instance_hook_call(inst.get(), on);
-}
-
-// `super(ConditionScript, cond).SetActive()` / `SetInactive()` (B1 review
-// I-1): ConditionScript's super() target is not TGCondition's own (a patch
-// on TGCondition, a mixin between them), so the old body's super() call is
-// made in Python. Its result is discarded, as the old body discarded it.
-int super_set_active(PyObject* cond, bool on) {
-    PyObject* cs = condition_edges::condition_script_type();
-    if (cs == nullptr) {
-        PyErr_SetString(PyExc_SystemError,
-                        "aitree: ConditionScript was not frozen (freeze_stock_hooks)");
-        return -1;
-    }
-    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
-    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
-    if (set_active == nullptr || set_inactive == nullptr) return -1;
-    Ref sup(py_call(PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject*>(&PySuper_Type),
-                                                 cs, cond, nullptr)));
-    if (!sup) return -1;
-    Ref r(py_call(PyObject_CallMethodNoArgs(sup.get(), on ? set_active : set_inactive)));
-    return r ? 0 : -1;
-}
-
-int HostBridge::condition_super(std::int64_t cond, bool on) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(cond));
-    if (!o) return -1;
-    return super_set_active(o.get(), on);
 }
 
 // ── Stage 9+10 Task B2: the focus edges' op (ai_walk.h THE FOCUS EDGES) ──
@@ -3390,20 +3332,6 @@ std::int64_t HostBridge::focus_capture(std::int64_t node) {
         return -1;
     }
     return focus_edges::capture_put(inst.get());
-}
-
-// A3 review M5: row `h`'s verdicts decided again from its classes as they
-// are now (native_combat.refresh_verdicts(obj), which rewrites the row's
-// verdicts and their tags).
-int HostBridge::refresh_verdict(std::int64_t h) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(h));
-    if (!o) return -1;
-    // The record's verdicts decided again from the classes as they are now
-    // (ai_native_objects.h refresh_verdicts; the old native_combat
-    // .refresh_verdicts).
-    return ai_objects::refresh_verdicts(o.get());
 }
 
 // R10, P20 (Task 8): the root's `<name>_keep` replaced by a tuple of its
@@ -4290,12 +4218,11 @@ int off_main_set_active(PyObject* cond, bool on, int) {
 }
 
 // `_h.condition_set_active(cond, on, body=-1)` (Stage 9+10 Task B1, spec
-// §5.2 B-E1/E3): with `body` -1, `cond.SetActive()` / `SetInactive()` as
-// the core dispatches it (the class's own method when its row's cond_hook is
-// 2, else its stock body); with `body` 0 / 1, that stock body itself
-// (TGCondition's / ConditionScript's): what the forwarders pass, so a
-// subclass's own SetActive calling super() never re-enters itself. A
-// condition with no Condition row is R3's TypeError.
+// §5.2 B-E1/E3; Ruling OVR-1): with `body` -1, `cond.SetActive()` /
+// `SetInactive()` as the core runs it (the C body of the row's kind,
+// cond_hook; a subclass's own SetActive is never called); with `body` 0 / 1,
+// that C body itself (TGCondition's / ConditionScript's): what the C
+// methods pass. A condition with no Condition row is R3's TypeError.
 PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs < 2 || nargs > 3) {
         PyErr_SetString(PyExc_TypeError, "condition_set_active(cond, on, body=-1)");
@@ -4898,8 +4825,9 @@ PyMethodDef kDefs[] = {
      "stashes the old content into an open loop's pin (Stage 7c §5)."},
     {"condition_set_active", fast<condition_set_active_py>(), METH_FASTCALL,
      "condition_set_active(cond, on, body=-1): cond.SetActive() (on) / "
-     "SetInactive() on the condition's row (Stage 9+10 Task B1); body 0 / 1 runs "
-     "TGCondition's / ConditionScript's stock body itself (the forwarders')."},
+     "SetInactive() on the condition's row, the C body of its kind (Stage 9+10 "
+     "Task B1; Ruling OVR-1); body 0 / 1 runs TGCondition's / ConditionScript's "
+     "C body itself."},
     {"aitree_deactivate_tree", fast<deactivate_tree_py>(), METH_FASTCALL,
      "aitree_deactivate_tree(root): ShipClass._deactivate_ai_tree (Stage 9+10 "
      "Task B4): per node of GetAllAIsInTree on the rows, LostFocus where it has "

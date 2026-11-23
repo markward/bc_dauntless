@@ -1,18 +1,23 @@
 """Native App layer Stage 9+10 Task B1: the activation edges are native.
 
 Spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §5.2
-B-E1/E3, §5.3 (the SDK-observable order) and the A3 review's M5 ruling (a
-method patched on after a verdict was cached is CALLED). The walk's
+B-E1/E3, §5.3 (the SDK-observable order), the A3 review's M5 ruling for SDK
+objects (a condition instance's Activate patched on after its flag was
+cached is CALLED) and Ruling OVR-1 (Mark's option A, 2026-11-22: native code
+calls the C function; a node's or a condition's own hook, a patch of it or
+an instance attribute reaches Python callers only). The walk's
 `activation()` (native/src/combat/src/ai_walk.cc) runs ConditionalAI's
-condition loop itself, and each condition's SetActive / SetInactive body,
-calling Python only for a hook the rows say exists (or cannot rule out).
+condition loop itself, and each condition's SetActive / SetInactive C body,
+calling Python only for an SDK instance hook the rows say exists (or cannot
+rule out).
 
 * `_active` is written before the instance's ``Activate`` runs;
 * a condition shared by two ConditionalAIs gets ``Activate`` twice;
 * the loop runs over the list as it was when the loop began;
-* a class patched after its verdict was decided is called on the next edge;
-* a foreign condition class's own SetActive is called, and its super() call
-  does not re-enter it;
+* an SDK instance class patched after its flag was decided is called on the
+  next edge;
+* a node's or a condition's own hook (a subclass's, a patch, an instance
+  attribute) is never called by the walk; a Python caller still reaches it;
 * ``Activate`` raising an Exception is swallowed through
   ``dev_mode.log_swallowed``; a BaseException propagates;
 * an edge on nodes and conditions with no hook makes no Python call.
@@ -167,10 +172,12 @@ def test_an_activate_patched_on_after_construction_is_called():
     assert calls == ["patched"]
 
 
-def test_a_stock_hook_patched_on_after_construction_is_called(monkeypatch):
-    """A3 review M5 for the class verdicts: TGCondition.SetActive and
-    ConditionalAI._on_activated patched after the tree was built are each
-    called on the next edge."""
+def test_a_stock_hook_patched_on_after_construction_is_not_called_by_the_walk(
+        monkeypatch):
+    """Ruling OVR-1 (was A3 review M5 for the class verdicts):
+    TGCondition.SetInactive and ConditionalAI._on_activated patched after
+    the tree was built are never called by the walk (its C bodies run); a
+    Python caller still reaches each patch."""
     seen = []
     cond = TGCondition()
     on = [True]
@@ -188,7 +195,7 @@ def test_a_stock_hook_patched_on_after_construction_is_called(monkeypatch):
     monkeypatch.setattr(TGCondition, "SetInactive", set_inactive)
     on[0] = False
     ai_driver.tick_ai(root, 1.0)
-    assert seen == [("SetInactive", cond)]
+    assert seen == []
     assert cond.IsActive() == 0
 
     stock_on_activated = ConditionalAI._on_activated
@@ -199,11 +206,20 @@ def test_a_stock_hook_patched_on_after_construction_is_called(monkeypatch):
     monkeypatch.setattr(ConditionalAI, "_on_activated", on_activated)
     on[0] = True
     ai_driver.tick_ai(root, 2.0)
-    assert seen[1:] == [("_on_activated", gate)]
+    assert seen == []
     assert cond.IsActive() == 1
+    # Python callers see both patches.
+    cond.SetInactive()
+    gate._on_activated()
+    assert seen == [("SetInactive", cond), ("_on_activated", gate)]
+    assert cond.IsActive() == 1   # the patched hook ran the stock loop
 
 
-def test_a_foreign_set_active_is_called_and_its_super_does_not_reenter():
+def test_a_foreign_set_active_is_not_called_by_the_walk():
+    """Ruling OVR-1: a ConditionScript subclass's own SetActive is never
+    called by the walk (ConditionScript's C body runs: `_active`, then the
+    instance's Activate); a Python caller reaches it, and its super() call
+    runs the C body without re-entering it."""
     calls = []
 
     class Own(ConditionScript):
@@ -216,8 +232,11 @@ def test_a_foreign_set_active_is_called_and_its_super_does_not_reenter():
     ai_fields.set(cond, "_instance", _Recorder(cond, log))
     gate = _gated([cond])
     ai_driver.tick_ai(gate, 0.0)
-    assert calls == ["own"]
+    assert calls == []
     assert log == [("Activate", 1)]
+    cond.SetActive()
+    assert calls == ["own"]
+    assert log == [("Activate", 1), ("Activate", 1)]
 
 
 def test_an_activate_exception_is_swallowed_and_a_base_exception_propagates(
@@ -272,8 +291,7 @@ def test_an_edge_with_no_hook_makes_no_python_call():
     on[0] = False
     ai_driver.tick_ai(root, 3.0)
     after = _h.aitree_bridge_counts()
-    for op in ("activation_hook", "condition_activate", "condition_hook",
-               "refresh_verdict"):
+    for op in ("condition_hook", "focus_hook"):
         assert after[op] == before[op], op
     assert all(c.IsActive() == 0 for c in conds)
 
@@ -293,31 +311,32 @@ def test_is_active_is_a_c_getter():
     assert cond.IsActive() == 0
 
 
-def test_a_patched_stock_hook_reaches_the_next_rows_plan(monkeypatch):
-    """A3 review M5: the stock hooks are the ones frozen at import, so a
-    STOCK class patched afterwards reads as a class with hooks of its own
-    (2): a node built after the patch carries the new verdict from its
-    construction (C runtime phase 2 Task 17: the record's class facts are
-    decided at its C __init__), and an existing node's verdict is found by
-    the edge's check."""
+def test_a_patched_stock_hook_never_reaches_a_rows_hook(monkeypatch):
+    """Ruling OVR-1 (was A3 review M5): a record's hook is its kind's
+    (ConditionalAI's 1), decided at its C __init__ and never again: a STOCK
+    class patched afterwards changes no record, old or new, and the walk
+    never calls the patch."""
     from engine.appc import native_combat as nc
     gate = _gated([TGCondition()])
     assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
                                 nc._push_code("PUSH_INT")) == 1
+    called = []
     monkeypatch.setattr(ConditionalAI, "_on_activated",
-                        lambda self: None)
+                        lambda self: called.append(self))
     fresh = ConditionalAI_Create(None, "fresh")
     assert _h.combat_get_scalar(handle_of(fresh), nc._fid("ain_hook"),
-                                nc._push_code("PUSH_INT")) == 2
-    ai_driver.tick_ai(gate, 0.0)      # the edge finds it
+                                nc._push_code("PUSH_INT")) == 1
+    ai_driver.tick_ai(gate, 0.0)
+    assert called == []
+    assert gate.GetConditions()[0].IsActive() == 1
     assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
-                                nc._push_code("PUSH_INT")) == 2
+                                nc._push_code("PUSH_INT")) == 1
 
 
-# ── B1 review I-1: ConditionScript's super() target is called when it is not
-#    TGCondition's own ─────────────────────────────────────────────────────────
+# ── B1 review I-1, re-anchored on Ruling OVR-1: ConditionScript's super()
+#    target is TGCondition's C body, whatever the MRO holds ─────────────────
 
-def test_a_patched_tgcondition_set_active_is_called_for_a_condition_script(
+def test_a_patched_tgcondition_set_active_is_never_called_for_a_condition_script(
         monkeypatch):
     from engine.appc.ai import TGCondition as TG
     log = []
@@ -338,16 +357,19 @@ def test_a_patched_tgcondition_set_active_is_called_for_a_condition_script(
     monkeypatch.setattr(TG, "SetActive", on)
     monkeypatch.setattr(TG, "SetInactive", off)
     ai_driver.tick_ai(root, 0.0)
-    assert log == [("TG.SetActive", cond), ("Activate", 1)]
+    assert log == [("Activate", 1)]
     gate_on[0] = False
     ai_driver.tick_ai(root, 1.0)
-    assert log[2:] == [("TG.SetInactive", cond), ("Deactivate", 0)]
-    # a direct Python call takes the same path
+    assert log[1:] == [("Deactivate", 0)]
+    # a Python call of ConditionScript's C SetActive takes the same path
     cond.SetActive()
-    assert log[4:] == [("TG.SetActive", cond), ("Activate", 1)]
+    assert log[2:] == [("Activate", 1)]
+    # a Python caller of the patched name reaches the patch
+    TG.SetActive(cond)
+    assert log[3:] == [("TG.SetActive", cond)]
 
 
-def test_a_mixin_between_condition_script_and_tgcondition_is_called():
+def test_a_mixin_between_condition_script_and_tgcondition_is_not_called():
     log = []
 
     class Mixin(TGCondition):
@@ -363,12 +385,16 @@ def test_a_mixin_between_condition_script_and_tgcondition_is_called():
     cond = Mixed()
     ai_fields.set(cond, "_instance", _Recorder(cond, log))
     ai_driver.tick_ai(_gated([cond]), 0.0)
-    assert log == ["Mixin.SetActive", ("Activate", 1)]
+    assert log == [("Activate", 1)]
+    Mixin.SetActive(cond)
+    assert log[1:] == ["Mixin.SetActive"]
 
 
-# ── B1 review M-1: an instance-dict hook is called ───────────────────────────
+# ── B1 review M-1, re-anchored on Ruling OVR-1: a node's or a condition's
+#    instance-dict hook reaches Python callers only; an SDK instance's own
+#    Activate is called ─────────────────────────────────────────────────────
 
-def test_an_instance_dict_node_hook_is_called():
+def test_an_instance_dict_node_hook_is_not_called_by_the_walk():
     seen = []
     gate = _gated([TGCondition()])
     gate._on_activated = lambda: seen.append("own _on_activated")
@@ -378,19 +404,44 @@ def test_an_instance_dict_node_hook_is_called():
     root.AddAI(gate, 0)
     gate.SetContainedAI(leaf)
     ai_driver.tick_ai(root, 0.0)
-    assert sorted(seen) == ["leaf _on_activated", "own _on_activated"]
-    assert gate.GetConditions()[0].IsActive() == 0   # its override ran instead
+    assert seen == []
+    assert gate.GetConditions()[0].IsActive() == 1   # the C hook ran
+    gate._on_activated()
+    leaf._on_activated()
+    assert seen == ["own _on_activated", "leaf _on_activated"]
 
 
-def test_an_instance_dict_condition_set_active_is_called():
+def test_set_inactive_runs_the_c_hook_never_an_instance_or_patched_one(
+        monkeypatch):
+    """Ruling OVR-1: ArtificialIntelligence.SetInactive (C) runs the C
+    `_on_deactivated` of the node's kind (ConditionalAI's: its conditions'
+    C SetInactive), never an instance attribute or a class patch of it."""
+    seen = []
+    cond = TGCondition()
+    gate = _gated([cond])
+    ai_driver.tick_ai(gate, 0.0)
+    assert cond.IsActive() == 1
+    gate._on_deactivated = lambda: seen.append("instance")
+    monkeypatch.setattr(ConditionalAI, "_on_deactivated",
+                        lambda self: seen.append("class"))
+    gate.SetInactive()
+    assert seen == []
+    assert cond.IsActive() == 0
+    assert not ai_fields.attr(gate, "_is_active_in_tree")
+
+
+def test_an_instance_dict_condition_set_active_is_not_called_by_the_walk():
     seen = []
     cond = TGCondition()
     cond.SetActive = lambda *a: seen.append("own SetActive")
     script = _script_cond([])
     script.SetActive = lambda *a: seen.append("own script SetActive")
     ai_driver.tick_ai(_gated([cond, script]), 0.0)
+    assert seen == []
+    assert cond.IsActive() == 1 and script.IsActive() == 1
+    cond.SetActive()
+    script.SetActive()
     assert seen == ["own SetActive", "own script SetActive"]
-    assert cond.IsActive() == 0 and script.IsActive() == 0
 
 
 def test_an_instance_dict_activate_is_called():
@@ -615,12 +666,10 @@ def test_the_detach_runs_lostfocus_before_setinactive_in_tree_order():
     ai_driver.tick_ai(root, 0.0)
     assert log == [("GotFocus", "leaf"), ("Activate", "C")]
     del log[:]
-    # the leaf's own SetInactive hook runs after its LostFocus (its focus
-    # already cleared)
+    # the leaf's own `_on_deactivated` is never called (Ruling OVR-1)
     leaf._on_deactivated = lambda: log.append(("deactivated", leaf.HasFocus()))
     _h.aitree_deactivate_tree(root)
-    assert log == [("Deactivate", "C"), ("LostFocus", "leaf"),
-                   ("deactivated", 0)]
+    assert log == [("Deactivate", "C"), ("LostFocus", "leaf")]
     assert leaf.HasFocus() == 0 and ai_fields.attr(leaf, "_got_focus_called") is False
     assert all(not ai_fields.attr(n, "_is_active_in_tree") for n in (root, gate, leaf))
     assert cond.IsActive() == 0
@@ -731,8 +780,10 @@ def test_hooks_patched_late_on_a_class_a_base_or_an_instance_are_called(
         assert log == ["Deactivate", "LostFocus"], (where, log)
 
 
-def test_a_node_hook_patched_on_after_construction_is_called_by_the_detach(
+def test_a_node_hook_patched_on_after_construction_is_not_called_by_the_detach(
         monkeypatch):
+    """Ruling OVR-1: the detach runs the C `_on_deactivated` of each node's
+    kind; a patch of the class or an instance attribute is never called."""
     seen = []
     gate = _gated([TGCondition()])
     ai_driver.tick_ai(gate, 0.0)
@@ -743,28 +794,36 @@ def test_a_node_hook_patched_on_after_construction_is_called_by_the_detach(
         stock(self)
     monkeypatch.setattr(ConditionalAI, "_on_deactivated", on_deactivated)
     _h.aitree_deactivate_tree(gate)
-    assert seen == [gate]
+    assert seen == []
+    assert gate.GetConditions()[0].IsActive() == 0   # the C hook ran
     leaf = _leaf("own")
     ai_driver.tick_ai(leaf, 0.0)
     leaf._on_deactivated = lambda: seen.append("own")
     _h.aitree_deactivate_tree(leaf)
-    assert seen == [gate, "own"]
+    assert seen == []
+    assert not ai_fields.attr(leaf, "_is_active_in_tree")
 
 
 def test_a_node_removed_by_a_hook_is_released_with_the_list(monkeypatch):
     """The tree list holds every node until the loop ends (Python's list):
     a node a LostFocus removed from the tree is still visited (its
-    SetInactive hook runs), outlives the LostFocus of the node after it, is
-    finalised when the list goes, before the root lists are cleared (whose
-    keep held a departed node, finalised then). Every object here is
-    acyclic and the collector is off: each finaliser runs at a refcount
-    drop, nowhere else."""
+    SetInactive edge runs: a ConditionalAI's C hook, whose condition's SDK
+    instance logs its Deactivate; Ruling OVR-1: a node's own
+    `_on_deactivated` is never called), outlives the LostFocus of the node
+    after it, is finalised when the list goes, before the root lists are
+    cleared (whose keep held a departed node, finalised then). Every object
+    here is acyclic and the collector is off: each finaliser runs at a
+    refcount drop, nowhere else."""
     import gc
     log = []
 
-    class Dropped(PlainAI):
+    class Dropped(ConditionalAI):
         def __del__(self):
             log.append("del B")
+
+    class EdgeLog:
+        def Deactivate(self):
+            log.append("SetInactive B")
 
     class Departed(PlainAI):
         def __del__(self):
@@ -789,7 +848,10 @@ def test_a_node_removed_by_a_hook_is_released_with_the_list(monkeypatch):
     holder = []
     a = _focus_leaf("A", log, Remover)
     b = Dropped(None, "B")
-    b._on_deactivated = lambda: log.append("SetInactive B")
+    b_cond = ConditionScript()
+    ai_fields.set(b_cond, "_instance", EdgeLog())
+    b.AddCondition(b_cond)
+    del b_cond
     c = _focus_leaf("C", log)
     root.AddAI(a, 1)
     root.AddAI(b, 2)

@@ -7,19 +7,17 @@
 // native/src/combat ai_walk.h THE FOCUS EDGES.
 //
 //  - verdict_state(h, on): ai_walk::Verdict::Focus for AiNode row `h`, with
-//    no Python code run. Override (the Python path) when the row's focus
-//    flags cannot speak for the object: its class's `__getattribute__` is
-//    not object's; a node with no PlainAI isa bit has `_script_instance` in
-//    its own dict (the oracle's `__dict__.get("_script_instance")`); a node
-//    with no PreprocessingAI isa bit, whose `_script_instance` is not set,
-//    answers `_preprocessing_instance` some other way (its class, its own
-//    dict, a `__getattr__`); or the row says an instance is set and its
-//    keep cannot be read (so the queue's non-op capture never falls back to
-//    the descriptor). `on` (the queue): Current then. Not `on` (a
-//    departure): also, when the instance's LostFocus flag is NONE, B1's
-//    instance check on it (condition_edges::instance_method_state): a
-//    LostFocus patched onto its class or a base is Stale, one of its own
-//    is Override.
+//    no Python code run. The node's focus instance is its record's (Ruling
+//    OVR-1: a node class's own `__getattribute__` / `__getattr__`, a class
+//    attribute or an instance-dict entry of a focus field's name is never
+//    consulted). Override (the Python path) only when the row says an
+//    instance is set and its keep cannot be read (so the queue's non-op
+//    capture never falls back to the descriptor). `on` (the queue):
+//    Current then. Not `on` (a departure): also, when the instance's
+//    LostFocus flag is NONE, B1's check on that SDK instance
+//    (condition_edges::instance_method_state): a LostFocus patched onto its
+//    class or a base is Stale, one of its own is Override (either: Python's
+//    path).
 //  - THE CAPTURES: a table of strong references, one per pending GotFocus
 //    entry with an instance (the oracle's `(node, inst)` tuple held it),
 //    by token. `capture_put` takes one (a new reference; -1 out of

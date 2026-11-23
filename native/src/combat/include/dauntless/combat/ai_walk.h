@@ -146,38 +146,27 @@
 //    a reached node sets it) and on an EDGE only runs the node's hook,
 //    then stores the reached-all list.
 //  - THE ACTIVATION EDGES (Stage 9+10 Task B1, spec
-//    2026-11-19-native-app-stage9-10 §5.2 B-E1/E3; our design unless
-//    labelled): on an edge the row's `ain_hook` decides the hook. 0
-//    (ArtificialIntelligence's empty `_on_activated` / `_on_deactivated`):
-//    nothing. 1 (ConditionalAI's, trusted only on a row with the
-//    ConditionalAI isa bit, A2 review M4): the condition loop here, over
-//    `ain_conditions` as it was when the loop began (Python iterated the
-//    tuple it read; each member held as that tuple held it), each member
-//    through condition_set_active (a member with no Condition row raises
-//    through bad_ref at its place, P7). 2: `activation_hook`, Python's own
-//    method lookup. A condition's SetActive / SetInactive: `cond_hook` 2 is
-//    the `condition_activate` op (its class's own method); 0 / 1 the stock
-//    body here: `_active` written FIRST (SDK-observable: an Activate reads
-//    it), then for 1 (ConditionScript's) the instance's Activate /
-//    Deactivate through `condition_hook` unless the row proves there is
-//    none (no instance, or a NONE flag). ConditionScript's body writes
-//    `_active` natively only while its super() target (the next
-//    SetActive / SetInactive in the MRO after ConditionScript) is
-//    TGCondition's own, as defined; else the `condition_super` op makes
-//    that super() call in Python (a patched TGCondition, a mixin between
-//    them; B1 review I-1). A condition shared by two nodes is set by each.
-//    Every SKIP (hook 0, the native loop for 1, a stock condition body, a
-//    NONE flag) is taken only after `verdict_state` says Current: the
-//    cached verdict holds for the class as it is NOW (else, Stale, the
-//    `refresh_verdict` op decides it again first: A3 review M5, a method
-//    patched on after the verdict was cached is CALLED), and the object's
-//    own instance dict does not override that hook name (else, Override,
-//    the Python path: the B1 review M-1 ruling). An in-place `__code__`
-//    swap of a stock hook keeps its identity and is not seen (accepted).
-//    So an edge on nodes and conditions with no hook makes no op and no
-//    CPython call. After a Stale verdict is decided again (`refresh_verdict`),
-//    the state is asked once more: an instance-dict override present then
-//    still wins (B1 re-review R-1).
+//    2026-11-19-native-app-stage9-10 §5.2 B-E1/E3; Ruling OVR-1; our design
+//    unless labelled): on an edge the node's C `_on_activated` /
+//    `_on_deactivated` of its kind runs. A row with the ConditionalAI isa
+//    bit: the condition loop here, over `ain_conditions` as it was when the
+//    loop began (Python iterated the tuple it read; each member held as
+//    that tuple held it), each member through condition_set_active (a
+//    member with no Condition row raises through bad_ref at its place, P7).
+//    Any other row: nothing (ArtificialIntelligence's empty hooks). A
+//    condition's SetActive / SetInactive: the C body of its kind,
+//    `cond_hook` (0 TGCondition's, 1 ConditionScript's): `_active` written
+//    FIRST (SDK-observable: an Activate reads it), then for 1 the
+//    instance's Activate / Deactivate through `condition_hook` unless the
+//    row proves there is none (no instance, or a NONE flag that
+//    `verdict_state` says is Current: the instance's class is unchanged
+//    since the flag was cached and the instance has no such attribute of
+//    its own; else the op, Python's own lookup). A condition shared by two
+//    nodes is set by each. A subclass's own `_on_activated` /
+//    `_on_deactivated` / `SetActive` / `SetInactive`, a patch of the class
+//    or an instance attribute of those names is never called (THE PATCH
+//    RULE). So an edge on nodes and conditions with no instance hook makes
+//    no op and no CPython call.
 //  - THE FOCUS EDGES (Stage 9+10 Task B2, spec §5.2 B-E4; our design unless
 //    labelled). A node's FOCUS instance is the oracle's
 //    `_focus_instance_of`: `_script_instance` when not None, else
@@ -259,28 +248,26 @@
 //    `tree_nodes`); pinned by test_stage910_edges.py. A row-less member raises R3's TypeError
 //    there on the main thread; off the main thread the host's attribute
 //    body duck-types it (aitree.h `deactivate_tree`; B4 review n-4).
-//  - THE PATCH RULE (controller ruling on the Stage 9+10 A+B review I-1;
-//    our design). It supersedes the B4 review m-3 premise, which called
-//    `GetAllAIsInTree` "App (SWIG) surface": the SDK's App.py binds none,
-//    though the retail App exposes one (tools/probes/results/
-//    q13b_method_surface.txt). EDGE / ACTION hooks are CALLED when
-//    patched, on the class, a base or the instance (THE ACTIVATION EDGES'
-//    and THE FOCUS EDGES' identity checks: Stale -> `refresh_verdict`,
-//    Override -> Python's path): a node's `_on_activated` /
-//    `_on_deactivated`; a condition's `SetActive` / `SetInactive`
-//    (TGCondition's, ConditionScript's) and its instance's `Activate` /
-//    `Deactivate`; a focus instance's `GotFocus` / `LostFocus`; the ship's
-//    `ClearAI` at the root end (`root_done`); builder and SDK block
-//    functions, EvalFuncs and script-instance hooks. Tree-STATE READS are
-//    read from the rows and a patch is NOT seen: `HasFocus`, `GetAI`,
+//  - THE PATCH RULE (Ruling OVR-1, Mark's option A, 2026-11-22; programme
+//    spec §3.2): native code calls the C function of an App method and
+//    never consults a Python override, a patch of the class or a base, or
+//    an instance attribute; a Python caller still sees one. So the walk
+//    never calls a node's own `_on_activated` / `_on_deactivated`, a
+//    condition's own `SetActive` / `SetInactive` (TGCondition's,
+//    ConditionScript's: the C bodies of the row's kind run), or a patched
+//    ai_driver glue name (`_dispatch_lost_focus`, `_memoisable_evalfunc`,
+//    `_activate_builder`, `_ensure_select_target_initialized`: C, called
+//    directly). Tree-STATE READS come from the rows: `HasFocus`, `GetAI`,
 //    `GetAllAIsInTree` (on a tree the rows can follow), `GetStatus`,
-//    `IsActive`, and a node's `_is_active_in_tree` latch (its own
-//    SetInactive is not called on the rows; ArtificialIntelligence's
-//    SetActive is gone, A+B review M-3): the stage-5 walk's rule for a
-//    stock GetStatus, extended. Internal ai_driver glue
-//    (`_dispatch_lost_focus`, `_memoisable_evalfunc`, `_activate_builder`)
-//    are forwarders into C, not patch points. The walk itself runs on the
-//    main thread only (the host's `require_main_walk`, A+B review M-1).
+//    `IsActive`, a node's `_is_active_in_tree` latch. SDK-forced Python is
+//    CALLED, through Python's own lookup: a condition instance's
+//    `Activate` / `Deactivate`, a focus instance's `GotFocus` /
+//    `LostFocus`, builder and SDK block functions, EvalFuncs, script
+//    instances, and a foreign node type's `_DISPATCH_BY_TYPE` handler (the
+//    extension point). Still by attribute (method_table.h's honour list,
+//    T20): the ship's `ClearAI` at the root end (`root_done`). The walk
+//    itself runs on the main thread only (the host's `require_main_walk`,
+//    A+B review M-1).
 //  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and
@@ -358,36 +345,33 @@ enum class NodeKind : int64_t {
 enum class RootList : int { Focused = 0, Active = 1 };
 enum class Op : int {
     Foreign, Timed,
-    ActivationHook, ObserveRoot, Unpin,
+    ObserveRoot, Unpin,
     /* Task 6 */ PlainStep, PreprocessStep,
     SelectTargetInit, ArityProbe, ActivateBuilder,
     /* Task 7 */ EvalConditional, RandomDraw, ChildEntry,
     /* Task 8 */ StoreRootKeep, GetAI, RootDone,
     /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef,
-    /* Stage 9+10 Task B1 */ ConditionActivate, ConditionHook, RefreshVerdict,
-    ConditionSuper, /* Stage 9+10 Task B2 */ FocusHook,
+    /* Stage 9+10 Task B1 */ ConditionHook, /* Stage 9+10 Task B2 */ FocusHook,
     /* Stage 9+10 Task B4 */ TreeNodes, kCount
 };
 
-// Stage 9+10 Task B1: a row's cached method verdict (spec §5.2 B-E1/E3;
-// A3 review M5): `ain_hook` (NodeHook, the node's class), `cond_hook`
-// (CondHook, the condition's class), and `cond_inst_activate` /
-// `cond_inst_deactivate` (CondInstance, the class of the condition's
-// `_instance`), each cached from the class as it was when written; and
-// CondSuper, not cached: whether ConditionScript's super() target for the
-// method is TGCondition's own, as defined (B1 review I-1). Focus (Stage 9+10
-// Task B2): the node row's focus instance and flags (`on` true: the
-// queue's question, the instance's identity; false: a departure's, also
-// its LostFocus flag when NONE) still describe the object (THE FOCUS EDGES).
-enum class Verdict : int {
-    NodeHook = 0, CondHook = 1, CondInstance = 2, CondSuper = 3, Focus = 4
-};
+// Stage 9+10 Task B1: a row's cached verdict on an SDK object (spec §5.2
+// B-E1/E3; A3 review M5): `cond_inst_activate` / `cond_inst_deactivate`
+// (CondInstance, the class of the condition's `_instance`), cached from the
+// class as it was when written. Focus (Stage 9+10 Task B2): the node row's
+// focus instance and flags (`on` true: the queue's question, the
+// instance's identity; false: a departure's, also its LostFocus flag when
+// NONE) still describe the object (THE FOCUS EDGES). The node's and the
+// condition's OWN hooks are no verdict (Ruling OVR-1, option A): they are
+// the C methods of the row's kind (THE PATCH RULE).
+enum class Verdict : int { CondInstance = 2, Focus = 4 };
 // The `focus_hook` op's arms (THE FOCUS EDGES): GotFocus on a captured
 // instance, LostFocus on the current one, the queue's Python path.
 enum class FocusHook : int { Got = 0, Lost = 1, Queue = 2 };
 // What `Bridge::verdict_state` found: the verdict holds (Current), its
-// class changed since it was cached (Stale: decide it again), or the
-// object's own instance dict overrides the hook (Override: Python).
+// class changed since it was cached (Stale), or the object's own instance
+// dict holds the hook (Override). Either of the last two takes Python's
+// path: the op makes Python's own lookup.
 enum class VerdictState : int { Current = 0, Stale = 1, Override = 2 };
 
 // The deepest walk the core recurses into (our design; Python's default
@@ -425,7 +409,6 @@ public:
     // A stock kind with the breakdown on: `_timed_dispatch(_tick_<kind>,
     // ai, game_time)`, *status as for foreign.
     virtual int timed(int64_t node, NodeKind kind, double gt, int64_t* status) = 0;
-    virtual int activation_hook(int64_t node, bool activated) = 0;  // _on_(de)activated
     // R10 (Task 8): the root's row list `which` (ain_focused / ain_active)
     // was just rewritten by the core -- its content or order changed, or it
     // was never set: `<name>_keep` in the root's instance dict replaced by a
@@ -519,33 +502,21 @@ public:
     // global name.
     virtual int root_done(int64_t ship, int64_t root) = 0;
 
-    // ── Stage 9+10 Task B1: the activation edges' Python arms (spec §5.2
+    // ── Stage 9+10 Task B1: the activation edges' Python arm (spec §5.2
     // B-E1/E3). `cond` is a Condition row handle. ──
-    // `cond.SetActive()` / `cond.SetInactive()` through Python's own method
-    // lookup: a condition whose class defines its own (cond_hook 2).
-    virtual int condition_activate(int64_t cond, bool on) = 0;
     // ConditionScript's instance hook after the core wrote `_active`:
     // `inst = self._instance`, `getattr(inst, "Activate" | "Deactivate",
     // None) if inst else None`, `callable`, the call under `except
     // Exception` -> `dev_mode.log_swallowed("condition Activate" |
     // "condition Deactivate", e)` (a BaseException propagates).
     virtual int condition_hook(int64_t cond, bool on) = 0;
-    // NOT an op (no Python code runs): whether row `h`'s verdict `v` (for
-    // CondInstance, the flag of Activate when `on`, else Deactivate; for
-    // the hooks, the method of `on`) still holds for its class as the class
-    // is NOW (the host: condition_edges.h), and no instance-dict entry of
-    // that hook's name overrides it. Asked only before the core SKIPS a
-    // Python call on that verdict. The A3 review M5 rule and the B1 review
-    // M-1 ruling (our design): a method patched onto the class or a base,
-    // or set on the object itself, is CALLED.
+    // NOT an op (no Python code runs): whether row `h`'s verdict `v` on an
+    // SDK object (for CondInstance, the flag of Activate when `on`, else
+    // Deactivate) still holds for its class as the class is NOW (the
+    // host: condition_edges.h), and the object has no attribute of that
+    // name of its own. Asked only before the core SKIPS a Python call on
+    // that verdict; anything but Current takes the Python path.
     virtual VerdictState verdict_state(int64_t h, Verdict v, bool on) = 0;
-    // The verdicts of row `h` decided again from its classes as they are
-    // now (native_combat.refresh_verdicts): a Python call, so an op.
-    virtual int refresh_verdict(int64_t h) = 0;
-    // ConditionScript's `super().SetActive()` / `SetInactive()` through
-    // Python (`super(ConditionScript, cond)`): its super() target is not
-    // TGCondition's own (B1 review I-1).
-    virtual int condition_super(int64_t cond, bool on) = 0;
 
     // ── Stage 9+10 Task B2: the focus edges (THE FOCUS EDGES). ──
     // The op. Got: `got = getattr(<capture keep>, "GotFocus", None)`,
@@ -597,9 +568,10 @@ struct Counts {
 int tick(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status);
 
 // Stage 9+10 Task B1 (spec §5.2 B-E1/E3): `cond.SetActive()` (`on`) /
-// `cond.SetInactive()` on Condition row `cond`: its class's own method
-// through `condition_activate` when the row's `cond_hook` is 2, else that
-// stock body here (condition_body). -1 with error() set for a stale handle.
+// `cond.SetInactive()` on Condition row `cond`: the C body of the row's
+// kind, `cond_hook` (1 ConditionScript's, else TGCondition's; condition_
+// body). A subclass's own SetActive is never called (Ruling OVR-1). -1
+// with error() set for a stale handle.
 int condition_set_active(Mirror& m, Bridge& b, int64_t cond, bool on);
 // The stock body `body` of SetActive / SetInactive on `cond`: 0
 // TGCondition's (`self._active = on`), 1 ConditionScript's (that, then the
