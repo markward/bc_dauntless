@@ -5,10 +5,12 @@ Ruling T19b-1; native/src/host/shuttle_native.h): a private game_rng Stream.
 so a seeded run draws exactly as the deleted module-global Random did."""
 import copy
 import random
+import threading
 
 import pytest
 
 import _dauntless_host as _h
+from engine.appc import native_combat as nc
 from engine.systems import shuttle_service as ss
 
 _SEEDS = (0, 7, 1701, 2 ** 40 + 3)
@@ -112,3 +114,33 @@ def test_a_bad_state_raises_and_keeps_the_stream(bad, exc):
 def test_an_empty_choice_raises():
     with pytest.raises(IndexError):
         _h.shuttle_rng_choice_index(0)
+
+
+def test_off_main_set_rng_refuses_and_keeps_the_stream(monkeypatch):
+    """D7-4: the thread FIRST. Off `native_combat._MAIN_IDENT` set_rng
+    raises before it reads the new Random, and the stream is as it was."""
+    r = random.Random(11)
+    ss.set_rng(r)
+    ref = copy.deepcopy(r)
+    other = random.Random(12)
+    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    with pytest.raises(RuntimeError, match="main thread"):
+        ss.set_rng(other)
+    monkeypatch.undo()
+    assert [_h.shuttle_rng_choice_index(4) for _ in range(10)] == \
+        [ref._randbelow(4) for _ in range(10)]
+
+
+@pytest.mark.parametrize("n", (4, "four"), ids=("n", "not-a-number"))
+def test_off_main_choice_index_refuses_and_draws_nothing(monkeypatch, n):
+    """The thread before the argument: a length that is no number is still
+    the refusal, not its TypeError."""
+    r = random.Random(13)
+    ss.set_rng(r)
+    ref = copy.deepcopy(r)
+    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    with pytest.raises(RuntimeError, match="main thread"):
+        _h.shuttle_rng_choice_index(n)
+    monkeypatch.undo()
+    assert [_h.shuttle_rng_choice_index(4) for _ in range(10)] == \
+        [ref._randbelow(4) for _ in range(10)]

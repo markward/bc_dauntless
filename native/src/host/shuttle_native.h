@@ -187,9 +187,13 @@
 // differential (the deleted Python as the oracle) and the
 // p2_small_systems:shuttles vector.
 //
-// THREADS: set_rng and the choice index (the binding's and the dock
-// choice's) check the main thread FIRST
-// (D7-4; RuntimeError, nothing drawn). Everything with the GIL held.
+// THREADS: the module entry points check the main thread FIRST (D7-4):
+// set_rng and the choice index (the binding's and the dock choice's;
+// RuntimeError, nothing drawn) and tick, reset, set_enabled and
+// on_region_built (RuntimeError, nothing read or written). tick's check
+// sits before its `enabled` early-out and outside its `except Exception`
+// paths: the refusal propagates (the deleted Python tick had no check).
+// Everything with the GIL held.
 #pragma once
 
 #include <Python.h>

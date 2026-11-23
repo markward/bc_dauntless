@@ -351,13 +351,14 @@ int unpack(PyObject* seq, Py_ssize_t want, PyObject** out) {
     return 0;
 }
 
-int main_thread(const char* who) {
+// D7-4: the thread FIRST. 0, or -1 (RuntimeError off the main thread,
+// `nothing` naming what was not done).
+int main_thread(const char* who, const char* nothing = "nothing was drawn") {
     const int on = store_offmain::on_main_thread();
     if (on < 0) return -1;
     if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: the main thread only (native_combat._MAIN_IDENT); nothing was drawn",
-                     who);
+        PyErr_Format(PyExc_RuntimeError, "%s: the main thread only (native_combat._MAIN_IDENT); %s",
+                     who, nothing);
         return -1;
     }
     return 0;
@@ -3206,6 +3207,9 @@ PyObject* py_plain(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // ── S7d bindings ─────────────────────────────────────────────────────────
 
+// The refusal's tail for the frame's entries (D7-4).
+constexpr const char* kNothingDone = "nothing was read or written";
+
 template <int (*F)()>
 PyObject* void_entry(PyObject*, PyObject*) {
     if (F() < 0) return nullptr;
@@ -3218,6 +3222,10 @@ PyObject* void_entry(PyObject*, PyObject*) {
 // as in Python).
 PyObject* py_tick(PyObject*, PyObject* dt) noexcept {
     try {
+        // D7-4: before the `enabled` early-out and outside tick's `except
+        // Exception` paths (the deleted Python had no check; its swallow
+        // began after the early-out), so the refusal propagates.
+        if (main_thread("shuttle_tick", kNothingDone) < 0) return nullptr;
         if (tick(dt) < 0) return nullptr;
     } catch (...) {
         cxx_errors::set_from_current();
@@ -3226,17 +3234,24 @@ PyObject* py_tick(PyObject*, PyObject* dt) noexcept {
     Py_RETURN_NONE;
 }
 
+PyObject* py_reset(PyObject*, PyObject*) {
+    if (main_thread("shuttle_reset", kNothingDone) < 0 || reset() < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyObject* py_enabled(PyObject*, PyObject*) { return PyBool_FromLong(g.enabled ? 1 : 0); }
 
 PyObject* py_set_enabled(PyObject*, PyObject* flag) {
-    if (set_enabled(flag) < 0) return nullptr;
+    if (main_thread("shuttle_set_enabled", kNothingDone) < 0 || set_enabled(flag) < 0)
+        return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* py_tick_errors(PyObject*, PyObject*) { return Py_NewRef(g.tick_errors); }
 
 PyObject* py_on_region_built(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs_is("shuttle_on_region_built(pSet, set_name)", nargs, 2) < 0 ||
+    if (main_thread("shuttle_on_region_built", kNothingDone) < 0 ||
+        nargs_is("shuttle_on_region_built(pSet, set_name)", nargs, 2) < 0 ||
         on_region_built(args[0], args[1]) < 0)
         return nullptr;
     Py_RETURN_NONE;
@@ -3586,7 +3601,7 @@ PyMethodDef g_defs[] = {
     // S7d: the frame.
     {"shuttle_tick", reinterpret_cast<PyCFunction>(&py_tick), METH_O,
      "shuttle_tick(dt): the service's tick (never raises an Exception)."},
-    {"shuttle_reset", &guarded<&void_entry<&reset>>, METH_NOARGS,
+    {"shuttle_reset", &guarded<&py_reset>, METH_NOARGS,
      "shuttle_reset(): forget the roster and everything running (a mission change)."},
     {"shuttle_enabled", &guarded<&py_enabled>, METH_NOARGS,
      "shuttle_enabled(): the dev-only off switch's state."},
