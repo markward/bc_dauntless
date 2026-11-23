@@ -770,8 +770,12 @@ PyObject* anchor_for(PyObject* set_name) {
 
 // _lane_axis(pSet, set_name): NEW (origin, forward, side, up) or None.
 PyObject* lane_axis(PyObject* pset, PyObject* set_name) {
-    PyObject* anchor_name = anchor_for(set_name);
-    if (anchor_name == nullptr) return nullptr;
+    PyObject* borrowed = anchor_for(set_name);
+    if (borrowed == nullptr) return nullptr;
+    // Held STRONGLY across the Python calls below (the station lookup, the
+    // hardpoint, home_stations): `ss._ANCHORS` is this dict, mutable.
+    Ref anchor(Py_NewRef(borrowed));
+    PyObject* anchor_name = anchor.get();
     const int home = compare_true(set_name, s.home_set, Py_EQ);
     if (home < 0) return nullptr;
     if (home) {

@@ -103,6 +103,39 @@ def test_both_regions_get_a_lane_point(world):
         assert lf.x * fwd.x + lf.y * fwd.y + lf.z * fwd.z == pytest.approx(1.0, abs=1e-4)
 
 
+def test_the_lane_axis_holds_its_anchor_across_python_calls(world, monkeypatch):
+    """The C `_lane_axis` holds its `_ANCHORS` entry STRONGLY across the
+    Python calls it makes (the station lookup, the hardpoint, home_stations)
+    before `_anchor_pose` reads it again: a caller that replaces the entry
+    mid-call (`ss._ANCHORS` is the C dict) must not free it under the C."""
+    finalized = []
+
+    class _Anchor(str):
+        def __del__(self):
+            finalized.append(True)
+
+    pSet = App.g_kSetManager.GetSet("Starbase12")
+    pSet.DeleteObjectFromSet(ss.LANE_NAME)
+    assert pSet.GetObject(ss.LANE_NAME) is None
+    monkeypatch.setitem(ss._ANCHORS, "Starbase12", _Anchor("Starbase 12"))
+    orig = pSet.GetObject
+    seen = []
+
+    def get_object(name):
+        found = orig(name)
+        if isinstance(name, _Anchor) and not seen:
+            ss._ANCHORS["Starbase12"] = "Starbase 12"
+            del name                        # the frame's own reference
+            seen.append(bool(finalized))    # freed now = the C held none
+        return found
+
+    monkeypatch.setattr(pSet, "GetObject", get_object)
+    ss.on_region_built(pSet, "Starbase12")
+    assert seen == [False]
+    assert orig(ss.LANE_NAME) is not None
+    assert finalized == [True]
+
+
 def test_starbase_12_is_behind_a_shuttle_leaving_for_its_lane(world):
     """From the bay's clearance point, every shuttle's own lane point lies
     away from the station's centre: BC's Intercept only detours round a ship
