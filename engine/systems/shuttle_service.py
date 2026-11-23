@@ -95,14 +95,20 @@ simulation (`install(qb)`): a loss during it is never recorded, and when it
 ends every shuttle it damaged or destroyed is DOCKED again, wherever it was,
 with a fresh ship at its next launch. A set rebuilt (`on_region_built`) or
 deleted outright docks only the shuttles that were in it.
+
+The record, the module state, the service's own random stream, the
+constants and the geometry / bay-point helpers are C (C runtime phase 2 T19b
+S7a: native/src/host/shuttle_native.{h,cc}, whose header states the rules);
+the names below bind them. A C helper calling another calls its C body.
 """
 from __future__ import annotations
 
 import enum
 import logging
 import math
-import random
 from dataclasses import dataclass
+
+import _dauntless_host as _h
 
 from engine.appc import ship_lifecycle
 from engine.core.ids import implements
@@ -110,107 +116,42 @@ from engine.systems import owners
 
 _log = logging.getLogger(__name__)
 
-COUNT = 10
-DOCK_S = 600.0
-CIRCLES = 2
-LANE_GU = 2000.0
-LANE_NAME = "SB12 Shuttle Lane"
-OWNER_NAME = "tau_ceti_shuttles"
-SCRIPT = "Shuttle"
-SYSTEM_ID = "tauceti"
-HOME_SET = "Starbase12"
-FAR_SET = "DryDock"
-# set name -> the home station its lane point is measured from
-_ANCHORS = {HOME_SET: "Starbase 12", FAR_SET: "Dry Dock"}
-_BAY_EXIT = "Docking Exit Start"
-_STAGGER_S = 60.0
-# Intercepts to a shuttle's own point (lane, hold, approach) end this close:
-# that point is where it arrives, departs and holds.
-_POINT_GU = 10.0
-_IN_SYSTEM_WARP_GU = 150.0
-# Each shuttle's own point is on a ring of this radius round the region's
-# lane point (and round the bay's outside clearance point): ten points 31 GU
-# apart, so two shuttles never share an arrival, departure or holding spot.
-_RING_GU = 50.0
-# Clearance points, this far out along the bay axis from the bay mouth. The
-# bay is a radial slot 68-108 GU from Starbase 12's centre; a shuttle leaves
-# and arrives on the bay axis, and Starbase 12's lane lies on it too
-# (_lane_axis).
-_CLEAR_GU = 150.0
-_EXIT_POINT = "SB12 Shuttle Exit"
-_APPROACH_POINT = "SB12 Shuttle Approach"
-_ENTRY = "Docking Entry"
-_ENTRY_END = "Docking Entry End"
-# An ENTERING shuttle farther than this from "Docking Entry" was moved off the
-# bay path (BC's player docking clears 300 GU round it): it approaches again.
-# The approach ends within _POINT_GU of a ring point ~158 GU from it (~244 GU
-# with Starbase 12's live 296 GU radius: _approach_clear_gu).
-_PUSHED_GU = 275.0
-# A shuttle leaving the bay early (pushed, or the player took the bay) keeps
-# collisions with Starbase 12 off until this far from its centre: clear of
-# its ~150 GU hull bound.
-_STATION_CLEAR_GU = 200.0
-# A departing shuttle with Starbase 12 between it and its lane (pushed out
-# of the bay through to the far side) first flies at impulse to this point,
-# abreast of the station on the shuttle's side, square to the bay axis, this
-# far beyond the station's radius (no less than _STATION_CLEAR_GU, so the
-# station's collisions are back on by the time it gets there). From there
-# the line to its lane misses the station, so BC's Intercept never detours
-# round it (_lane_axis).
-_ROUND_POINT = "SB12 Shuttle Round"
-_ROUND_MARGIN_GU = 50.0
-# FollowWaypoints is done within 8 GU of its last waypoint.
-_DOCKED_GU = 20.0
-# The player this close to the bay mouth ("Docking Entry Start") owns the bay
-# even with no docking AI: just undocked and coasting out along the bay axis
-# (BC's FinishedUndocking hands the player FlyForward), or parked there.
-# Below BC's 300 GU docking clear on purpose: Starbase12's "Player Start" is
-# ~225 GU from the mouth, and a free-roam start must not stop the service.
-_BAY_NEAR_GU = 200.0
-# The AI.Compound modules whose tree on the player means the bay is in use.
-_BAY_AI_MODULES = ("DockWithStarbase", "UndockFromStarbase")
-# The dry docks a shuttle circles (home stations in DryDock).
-_DRY_DOCKS = ("Dry Dock", "Dry Dock2", "Dry Dock3")
-# Orbit bands round a dry dock, from the layout (controller ruling R7; the
-# plan's 40 / 60 GU floors are superseded -- Dry Dock and Dry Dock3 are 89 GU
-# apart, so orbits that wide would cross). No orbit inside max(2 x the dock's
-# hull radius, _ORBIT_FLOOR_GU); none beyond half the distance to the nearest
-# other standing station in DryDock minus _ORBIT_CAP_MARGIN_GU, so orbits
-# round two docks never meet. Bands are _BAND_GU wide, _BAND_GAP_GU apart,
-# the first _BAND_INSET_GU outside the floor: CircleObject dips inside a
-# band's near edge while it settles in from the far edge (then holds near +
-# 1.2) -- up to 1.63 GU over 30 seeds of the AI's random draws with the
-# settle speed below (2026-11-06, vector motion law) -- and an intercept
-# stopping at the far edge stops ~0.5 GU inside it (measured).
-_ORBIT_FLOOR_GU = 20.0
-_ORBIT_CAP_MARGIN_GU = 5.0
-_BAND_GU = 7.0
-_BAND_GAP_GU = 3.0
-_BAND_INSET_GU = 2.5
-# CircleObject's entry: the intercept leaves the shuttle at the far edge,
-# nose on the dock, and CircleObject's fuzzy rules (its "buggy code" branch)
-# go fast while it is still turning side-on. Under BC's vector motion law the
-# course lags the nose (tau = 1 s), so at CircleObject's default speed (1.0)
-# it slid in to 18.05 GU on a 22.5-29.5 band, 4.45 GU inside the near edge
-# (2026-11-06). It circles at _SETTLE_CIRCLE_SPEED until its bearing has
-# turned _SETTLE_RAD (side-on by then; the lowest point comes at ~0.25 rad),
-# then at the default speed: the same orbit at the same speed after that.
-# Measured over 30 seeds: 0.5 still dipped 2.36 GU; 0.4 at most 1.63 GU.
-_SETTLE_CIRCLE_SPEED = 0.4
-_SETTLE_RAD = 0.5
-# A shuttle that left a dock is still on its way out (in the corridor towards
-# the lane) this close to it.
-_DOCK_CLEAR_GU = 200.0
-# Missions the service stays out of (controller ruling R9): while one is
-# current every shuttle stays docked, as when the player is away. A mission
-# is listed when its own set handlers act on ships they do not filter by
-# name or group in Starbase12 or DryDock. E8M2: EnterSet (E8M2.py:1533-1537)
-# targets, for the player, every ship but the Chairo entering Starbase12
-# before Omega Draconis 5. Audit of the other missions using the two sets:
-# docs/reference/engine/home-stations.md, "Mission exclusions".
-_EXCLUDED_MISSIONS = frozenset({"Maelstrom.Episode8.E8M2.E8M2"})
-# Distinct tick-failure lines printed at most (type + first 120 characters).
-_TICK_ERRORS_MAX = 16
+# The constants are C's (shuttle_native.cc, each documented there: their one
+# source, D7-3); these names bind the ones Python code or a test reads (the
+# lane, ring, clearance and orbit-band distances are read only by C).
+_C = _h.shuttle_constants()
+COUNT = _C["COUNT"]
+DOCK_S = _C["DOCK_S"]
+CIRCLES = _C["CIRCLES"]
+LANE_NAME = _C["LANE_NAME"]
+OWNER_NAME = _C["OWNER_NAME"]
+SCRIPT = _C["SCRIPT"]
+SYSTEM_ID = _C["SYSTEM_ID"]
+HOME_SET = _C["HOME_SET"]
+FAR_SET = _C["FAR_SET"]
+_ANCHORS = _C["_ANCHORS"]
+_STAGGER_S = _C["_STAGGER_S"]
+_POINT_GU = _C["_POINT_GU"]
+_IN_SYSTEM_WARP_GU = _C["_IN_SYSTEM_WARP_GU"]
+_EXIT_POINT = _C["_EXIT_POINT"]
+_APPROACH_POINT = _C["_APPROACH_POINT"]
+_ENTRY = _C["_ENTRY"]
+_ENTRY_END = _C["_ENTRY_END"]
+_PUSHED_GU = _C["_PUSHED_GU"]
+_STATION_CLEAR_GU = _C["_STATION_CLEAR_GU"]
+_ROUND_POINT = _C["_ROUND_POINT"]
+_ROUND_MARGIN_GU = _C["_ROUND_MARGIN_GU"]
+_DOCKED_GU = _C["_DOCKED_GU"]
+_BAY_NEAR_GU = _C["_BAY_NEAR_GU"]
+_BAY_AI_MODULES = _C["_BAY_AI_MODULES"]
+_DRY_DOCKS = _C["_DRY_DOCKS"]
+_SETTLE_CIRCLE_SPEED = _C["_SETTLE_CIRCLE_SPEED"]
+_SETTLE_RAD = _C["_SETTLE_RAD"]
+_DOCK_CLEAR_GU = _C["_DOCK_CLEAR_GU"]
+_EXCLUDED_MISSIONS = _C["_EXCLUDED_MISSIONS"]
+_TICK_ERRORS_MAX = _C["_TICK_ERRORS_MAX"]
+_DAMAGE_TOLERANCE = _C["_DAMAGE_TOLERANCE"]
+del _C
 
 
 class Phase(enum.Enum):
@@ -226,29 +167,6 @@ class Phase(enum.Enum):
     ENTERING = 10
     WAITING = 11
     LOST = 12
-
-
-@dataclass
-class Shuttle:
-    index: int
-    name: str
-    phase: Phase = Phase.DOCKED
-    ship: object = None
-    timer: float = 0.0
-    dock_name: str | None = None
-    bearing_accum: float = 0.0
-    bearing_prev: tuple | None = None   # dock -> shuttle last tick (dock frame)
-    orbit_slot: int = 0          # which of the dock's orbits it circles on
-    leave_at: float = 0.0        # bearing_accum at which it may next leave
-    ai: object = None            # the AI the current leg gave the ship
-    leg: Phase | None = None     # the phase `ai` was given for
-    bay_station: object = None   # collisions with it are off (a bay leg)
-    dock_mask: object = None     # the dry dock it is bound for or circles:
-                                 # collisions (and so avoidance) with it off
-    held: bool = False           # holding: outside the bay, or for a dock
-    held_seq: int = 0            # holding outside the bay: its place in the
-                                 # queue (lower began holding first)
-    killer: str | None = None    # who fired the blow that started its death
 
 
 @dataclass
@@ -274,30 +192,34 @@ class _Battle:
         self.lost: dict = {}
 
 
-_roster: list = []
-_losses: list = []
-_battle = None   # a _Battle while a Quick Battle runs
-_started = False
-_away = False
-_bay_busy = False
-_hold_seq = 0     # the last queue place `_hold` handed out
-_rng = random.Random()
-_tick_errors: set = set()
-_enabled = True   # the dev-only off switch (dev_render_off "shuttle_service")
+# The record is C: Shuttle(index, name, phase=Phase.DOCKED, ship=None,
+# timer=0.0, dock_name=None, bearing_accum=0.0, bearing_prev=None,
+# orbit_slot=0, leave_at=0.0, ai=None, leg=None, bay_station=None,
+# dock_mask=None, held=False, held_seq=0, killer=None) (shuttle_native.h).
+_h.shuttle_install(Phase, Loss)
+Shuttle = _h.ShuttleRecord
 
+# The module state is C (shuttle_native.h, THE STATE): `_st.battle` (a
+# _Battle while a Quick Battle runs), `.started`, `.away`, `.bay_busy`,
+# `.hold_seq` (the last queue place `_hold` handed out), `.enabled` (the
+# dev-only off switch, dev_render_off "shuttle_service"); the roster, the
+# losses and the printed tick failures are C-owned containers.
+_st = _h.shuttle_state()
+_roster = _st.roster
+_losses = _st.losses
+_tick_errors = _st.tick_errors
 
-def roster() -> list:
-    return _roster
-
-
-def losses() -> list:
-    """Every shuttle lost since the last reset() (mission change), oldest
-    first. A loss during a Quick Battle is never recorded."""
-    return list(_losses)
+# roster() is `_roster` itself; losses() every shuttle lost since the last
+# reset() (mission change), oldest first, a copy (a loss during a Quick
+# Battle is never recorded); set_rng(r) copies random.Random r's state into
+# the service's own stream (Ruling T19b-1), which reset() never touches.
+roster = _h.shuttle_roster
+losses = _h.shuttle_losses
+set_rng = _h.shuttle_set_rng
 
 
 def enabled() -> bool:
-    return _enabled
+    return _st.enabled
 
 
 def set_enabled(flag: bool) -> None:
@@ -305,9 +227,8 @@ def set_enabled(flag: bool) -> None:
     (DAUNTLESS_DEV_RENDER_OFF=shuttle_service, engine/dev_render_off.py).
     Off: every flying shuttle docks and tick does nothing. Kept across
     reset() (a mission change); never persisted."""
-    global _enabled
-    _enabled = bool(flag)
-    if _enabled:
+    _st.enabled = bool(flag)
+    if _st.enabled:
         return
     for s in _roster:
         if s.phase not in (Phase.DOCKED, Phase.LOST):
@@ -317,17 +238,11 @@ def set_enabled(flag: bool) -> None:
                 _park(s, exc)
 
 
-def set_rng(rng: random.Random) -> None:
-    global _rng
-    _rng = rng
-
-
 def reset() -> None:
     """Forget the roster and everything running. The owner stays registered.
     A ship still in the world (a mission change keeps BC's "warp" set, so a
     shuttle mid warp would be orphaned there) has its warp stopped, its AI
     dropped and is taken out of every set."""
-    global _started, _away, _bay_busy, _battle, _hold_seq
     for s in _roster:
         if s.ship is None:
             continue
@@ -339,121 +254,28 @@ def reset() -> None:
             _log.exception("shuttles: taking %s out on reset failed", s.name)
     _roster.clear()
     _losses.clear()
-    _battle = None
-    _started = False
-    _away = False
-    _bay_busy = False
-    _hold_seq = 0
+    _st.battle = None
+    _st.started = False
+    _st.away = False
+    _st.bay_busy = False
+    _st.hold_seq = 0
     _tick_errors.clear()
 
 
 # ── Lanes ────────────────────────────────────────────────────────────────────
 
-def _lane_name(s: Shuttle) -> str:
-    return "%s %d" % (LANE_NAME, s.index)
-
-
-def _approach_name(s: Shuttle) -> str:
-    return "%s %d" % (_APPROACH_POINT, s.index)
-
-
-def _ring(index: int, a, b) -> tuple:
-    """Shuttle `index`'s offset on a _RING_GU ring spanned by unit vectors
-    `a` and `b`: ten points 31 GU apart."""
-    t = 2.0 * math.pi * (index - 1) / COUNT
-    c, s = _RING_GU * math.cos(t), _RING_GU * math.sin(t)
-    return (c * a[0] + s * b[0], c * a[1] + s * b[1], c * a[2] + s * b[2])
+# The lane helpers are C (shuttle_native.h, THE HELPERS): _lane_name(s),
+# _approach_name(s), _lane_axis(pSet, set_name) -> (origin, forward, side,
+# up) or None, _add_lane(pSet, set_name), _both_regions().
+_lane_name = _h.shuttle_lane_name
+_approach_name = _h.shuttle_approach_name
+_lane_axis = _h.shuttle_lane_axis
+_add_lane = _h.shuttle_add_lane
+_both_regions = _h.shuttle_both_regions
 
 
 def _xyz(p) -> tuple:
     return (p.x, p.y, p.z)
-
-
-def _put_waypoint(pSet, set_name: str, name: str, at: tuple, fwd, up) -> None:
-    import App
-    wp = pSet.GetObject(name)
-    if wp is None:
-        wp = App.Waypoint_Create(name, set_name, None)
-        if pSet.GetObject(name) is not wp:
-            pSet.AddObjectToSet(wp, name)
-        wp.SetStatic(1)
-        wp.SetNavPoint(0)
-    wp.SetTranslateXYZ(*at)
-    wp.AlignToVectors(fwd, up)
-    wp.Update(0)
-
-
-def _anchor_pose(pSet, anchor_name: str):
-    """World (location, rotation) of the region's home station: the station
-    itself when the set holds it, else its placement point (the pose a
-    rebuilt station gets), so a region built while the station is not
-    standing still has lanes. None when neither is known."""
-    station = pSet.GetObject(anchor_name)
-    if station is not None:
-        return station.GetWorldLocation(), station.GetWorldRotation()
-    from engine.systems import home_stations
-    for row in home_stations.stations_for_set(pSet.GetName()):
-        if row.name == anchor_name:
-            return home_stations.read_point(row, pSet)
-    return None
-
-
-def _lane_axis(pSet, set_name: str):
-    """(origin, forward, side, up) the region's lane is laid along.
-
-    Starbase 12: straight out of the bay, from "Docking Exit End" along the
-    exit axis, so its centre is BEHIND a departing shuttle all the way out
-    and BEYOND an arriving one's approach point. BC's Intercept steers round
-    any ship over 150 GU in the way (AdjustDestinationForLargeObstacles,
-    Intercept.py:286) and the station's radius is 296 GU live: a lane off
-    the bay axis put the station ahead of the fly-out, Intercept moved its
-    detour point every update, and the in-system warp chased it round the
-    station forever (live 2026-10-26). Any other region, or a Starbase 12
-    without its hardpoints (not standing): the home station's own forward.
-    None when neither is known."""
-    anchor_name = _ANCHORS.get(set_name)
-    if set_name == HOME_SET:
-        station = pSet.GetObject(anchor_name)
-        if station is not None:
-            try:
-                pos, fwd, up = _hardpoint_world(station, "Docking Exit End")
-            except AttributeError:
-                pos = None
-            if pos is not None:
-                f, u = _xyz(fwd), _xyz(up)
-                side = (f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2],
-                        f[0] * u[1] - f[1] * u[0])
-                return pos, fwd, side, up
-    pose = _anchor_pose(pSet, anchor_name)
-    if pose is None:
-        return None
-    loc, rot = pose
-    return loc, rot.GetCol(1), _xyz(rot.GetCol(0)), rot.GetCol(2)
-
-
-def _add_lane(pSet, set_name: str) -> None:
-    """A waypoint LANE_GU out along the region's lane axis (_lane_axis),
-    facing away from the station, and round it one point per shuttle (its
-    arrival, departure and holding point). Never "Player Start"."""
-    if _ANCHORS.get(set_name) is None or \
-            pSet.GetObject(LANE_NAME) is not None:
-        return
-    axis = _lane_axis(pSet, set_name)
-    if axis is None:
-        return
-    loc, fwd, side, up = axis
-    centre = (loc.x + LANE_GU * fwd.x, loc.y + LANE_GU * fwd.y,
-              loc.z + LANE_GU * fwd.z)
-    for i in range(1, COUNT + 1):
-        off = _ring(i, side, _xyz(up))
-        _put_waypoint(pSet, set_name, "%s %d" % (LANE_NAME, i),
-                      tuple(c + o for c, o in zip(centre, off)), fwd, up)
-    _put_waypoint(pSet, set_name, LANE_NAME, centre, fwd, up)
-
-
-def _both_regions():
-    import App
-    return (App.g_kSetManager.GetSet(HOME_SET), App.g_kSetManager.GetSet(FAR_SET))
 
 
 def on_region_built(pSet, set_name: str) -> None:
@@ -474,13 +296,12 @@ def on_region_built(pSet, set_name: str) -> None:
 
 
 def _start_if_ready() -> None:
-    global _started
-    if _started:
+    if _st.started:
         return
     home, far = _both_regions()
     if home is None or far is None:
         return
-    _started = True
+    _st.started = True
     _restart()
 
 
@@ -555,37 +376,15 @@ def _dock(shuttle: Shuttle) -> None:
     shuttle.leg = None
 
 
-def _home_station():
-    """Starbase 12 if it is in its set and alive, else None."""
-    import App
-    pSet = App.g_kSetManager.GetSet(HOME_SET)
-    station = None if pSet is None else pSet.GetObject(_ANCHORS[HOME_SET])
-    if station is None or station.IsDead() or station.IsDying():
-        return None
-    return station
-
-
-def _hardpoint_world(station, hardpoint: str):
-    """World (location, forward, up) of one of the station's position /
-    orientation hardpoints, the way DockWithStarbase.MakeWaypoints turns a
-    bay point into a pose."""
-    import MissionLib
-    pos, fwd, up = MissionLib.GetPositionOrientationFromProperty(
-        station, hardpoint)
-    if None in (pos, fwd, up):
-        raise AttributeError("%s has no position/orientation property (%s)"
-                             % (station.GetName(), hardpoint))
-    rot = station.GetWorldRotation()
-    pos.MultMatrixLeft(rot)
-    pos.Add(station.GetWorldLocation())
-    fwd.MultMatrixLeft(rot)
-    up.MultMatrixLeft(rot)
-    return pos, fwd, up
-
-
-def _bay_pose(station):
-    """World (location, forward, up) of the station's "Docking Exit Start"."""
-    return _hardpoint_world(station, _BAY_EXIT)
+# C (shuttle_native.h): _home_station() -> Starbase 12 if it is in its set
+# and alive, else None; _hardpoint_world(station, hardpoint) -> world
+# (location, forward, up) of a position / orientation hardpoint, the way
+# DockWithStarbase.MakeWaypoints turns a bay point into a pose
+# (AttributeError when the station has none); _bay_pose(station) -> that of
+# "Docking Exit Start".
+_home_station = _h.shuttle_home_station
+_hardpoint_world = _h.shuttle_hardpoint_world
+_bay_pose = _h.shuttle_bay_pose
 
 
 def _launch(shuttle: Shuttle) -> None:
@@ -615,8 +414,8 @@ def _launch(shuttle: Shuttle) -> None:
     ship.AlignToVectors(fwd, up)
     ship.UpdateNodeOnly()
     owners.tag(ship, OWNER_NAME, shuttle.index)
-    if _battle is not None:
-        _battle.start.setdefault(shuttle.index, _conditions(ship))
+    if _st.battle is not None:
+        _st.battle.start.setdefault(shuttle.index, _conditions(ship))
     shuttle.bearing_accum = 0.0
     _enter(shuttle, Phase.UNDOCKING)
 
@@ -686,8 +485,8 @@ def _lose(s: Shuttle) -> None:
     s.held = False
     s.dock_name = None
     killer, s.killer = s.killer, None
-    if _battle is not None:
-        _battle.lost[s.index] = ship      # a battle loss is never recorded
+    if _st.battle is not None:
+        _st.battle.lost[s.index] = ship      # a battle loss is never recorded
         return
     _losses.append(Loss(index=s.index, name=s.name,
                         set_name="" if pSet is None else pSet.GetName(),
@@ -754,19 +553,17 @@ def _battle_started() -> None:
     """A start with a battle already running (StartSimulation2 again, no End
     between) merges into it: the first start's conditions and the battle's
     losses so far are kept; only a shuttle not yet recorded is added."""
-    global _battle
-    if _battle is None:
-        _battle = _Battle()
+    if _st.battle is None:
+        _st.battle = _Battle()
     for s in _roster:
         if s.ship is not None and s.phase is not Phase.LOST:
-            _battle.start.setdefault(s.index, _conditions(s.ship))
+            _st.battle.start.setdefault(s.index, _conditions(s.ship))
 
 
 def _battle_ended() -> None:
     """Every shuttle the battle destroyed or damaged goes docked, its old ship
     discarded; the rest carry on. Each shuttle has its own try."""
-    global _battle
-    battle, _battle = _battle, None
+    battle, _st.battle = _st.battle, None
     if battle is None:
         return
     for s in _roster:
@@ -811,8 +608,7 @@ def _wrap(qb, name, make) -> bool:
 
 def _make_start(orig):
     def StartSimulation2(*args):
-        global _battle
-        fresh = _battle is None
+        fresh = _st.battle is None
         try:
             _battle_started()
         except Exception:  # noqa: BLE001 - never stop BC's start
@@ -821,7 +617,7 @@ def _make_start(orig):
             return orig(*args)
         except Exception:
             if fresh:
-                _battle = None     # no battle started
+                _st.battle = None     # no battle started
             raise
     return StartSimulation2
 
@@ -848,79 +644,16 @@ def install(qb) -> bool:
 
 # ── Bay points ───────────────────────────────────────────────────────────────
 
-def _placement(pSet, name: str, speed: float):
-    """Get or create the waypoint `name` in `pSet`, as
-    DockWithStarbase.MakeWaypoints does: an existing one is reused."""
-    import App
-    wp = App.Waypoint_Cast(App.PlacementObject_GetObject(pSet, name))
-    if wp is None:
-        wp = App.Waypoint_Create(name, pSet.GetName(), None)
-        wp.SetSpeed(speed)
-    if pSet.GetObject(name) is not wp:
-        pSet.AddObjectToSet(wp, name)
-    return wp
-
-
-def _place_from_hardpoint(wp, station, hardpoint: str,
-                          back_gu: float = 0.0) -> None:
-    """Pose `wp` at the station's hardpoint in world space, as
-    DockWithStarbase.PositionObjectFromLocalInfo does, then `back_gu` back
-    along the hardpoint's forward (negative: ahead of it)."""
-    pos, fwd, up = _hardpoint_world(station, hardpoint)
-    if back_gu:
-        pos.SetXYZ(pos.x - back_gu * fwd.x, pos.y - back_gu * fwd.y,
-                   pos.z - back_gu * fwd.z)
-    wp.SetTranslate(pos)
-    wp.AlignToVectors(fwd, up)
-    wp.UpdateNodeOnly()
-
-
-def _entry_points(station) -> None:
-    """"Docking Entry" -> "Docking Entry End", built as MakeWaypoints builds
-    them, the approach point _CLEAR_GU outside the bay mouth, and round it
-    (square to the bay axis) one approach / holding point per shuttle."""
-    pSet = station.GetContainingSet()
-    start = _placement(pSet, _ENTRY, 5.0)
-    end = _placement(pSet, _ENTRY_END, 2.0)
-    nxt = start.GetNext()
-    if nxt is None or nxt.GetObjID() != end.GetObjID():
-        start.InsertAfterObj(end)
-    _place_from_hardpoint(start, station, "Docking Entry Start")
-    _place_from_hardpoint(end, station, "Docking Entry End")
-    centre = _placement(pSet, _APPROACH_POINT, 4.0)
-    _pos, fwd, up = _hardpoint_world(station, "Docking Entry Start")
-    _place_from_hardpoint(centre, station, "Docking Entry Start",
-                          _approach_clear_gu(station, _pos))
-    f, u = _xyz(fwd), _xyz(up)
-    side = (f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2],
-            f[0] * u[1] - f[1] * u[0])
-    c = _xyz(centre.GetWorldLocation())
-    for i in range(1, COUNT + 1):
-        wp = _placement(pSet, "%s %d" % (_APPROACH_POINT, i), 4.0)
-        off = _ring(i, u, side)
-        wp.SetTranslateXYZ(c[0] + off[0], c[1] + off[1], c[2] + off[2])
-        wp.AlignToVectors(fwd, up)
-        wp.UpdateNodeOnly()
-
-
-def _approach_clear_gu(station, mouth) -> float:
-    """How far out along the (radial) bay axis the approach point sits:
-    _CLEAR_GU, or farther so it is _ROUND_MARGIN_GU outside the station's
-    radius. The approach and its hold run inside AvoidObstacles, whose SDK
-    scan finds the station by its surface (BC's size rule for near queries)
-    and steers away from anything within its radius: an approach point inside
-    Starbase 12's 296 GU sphere (~262 GU at _CLEAR_GU) is never reached. A
-    radius-0 station (headless) keeps _CLEAR_GU."""
-    c = _xyz(station.GetWorldLocation())
-    out = math.dist(_xyz(mouth), c)
-    return max(_CLEAR_GU, station.GetRadius() + _ROUND_MARGIN_GU - out)
-
-
-def _exit_point(station) -> None:
-    """The clearance point _CLEAR_GU beyond "Docking Exit End"."""
-    _place_from_hardpoint(
-        _placement(station.GetContainingSet(), _EXIT_POINT, 4.0), station,
-        "Docking Exit End", -_CLEAR_GU)
+# C (shuttle_native.h): _placement(pSet, name, speed) gets or creates a
+# waypoint as DockWithStarbase.MakeWaypoints does; _entry_points(station)
+# builds "Docking Entry" -> "Docking Entry End", the approach point
+# _CLEAR_GU outside the bay mouth (farther: _ROUND_MARGIN_GU outside the
+# station's radius) and round it one approach / holding point per shuttle;
+# _exit_point(station) the clearance point _CLEAR_GU beyond "Docking Exit
+# End".
+_placement = _h.shuttle_placement
+_entry_points = _h.shuttle_entry_points
+_exit_point = _h.shuttle_exit_point
 
 
 # ── Legs ─────────────────────────────────────────────────────────────────────
@@ -1097,55 +830,13 @@ def _start_warping_out(s: Shuttle) -> None:
     _warp_to(s, "Systems.DryDock.DryDock")
 
 
-def _standing_stations() -> dict:
-    """Name -> object for every home station in DryDock that is standing,
-    in the set and alive (the dry docks and the Station)."""
-    import App
-    from engine.systems import home_stations
-    pSet = App.g_kSetManager.GetSet(FAR_SET)
-    found = {}
-    if pSet is None:
-        return found
-    for row in home_stations.stations_for_set(FAR_SET):
-        if not home_stations.is_standing(row):
-            continue
-        obj = pSet.GetObject(row.name)
-        if obj is not None and not obj.IsDead() and not obj.IsDying():
-            found[row.name] = obj
-    return found
-
-
-def _dry_dock(name):
-    """The named dry dock if it is a standing home station, in DryDock and
-    alive, else None."""
-    return _standing_stations().get(name) if name in _DRY_DOCKS else None
-
-
-def _hull_radius(obj) -> float:
-    """The larger of the object's bound (0 headless) and its hardpoint hull
-    radius."""
-    hull = obj.GetHull()
-    return max(obj.GetRadius(), 0.0 if hull is None else hull.GetRadius())
-
-
-def _bands(dock_name) -> list:
-    """The dock's orbit bands, (near, far) innermost first (see
-    _ORBIT_FLOOR_GU): disjoint, and none reaching half way to another
-    standing station. Empty for a dock that is not standing."""
-    stations = _standing_stations()
-    dock = stations.get(dock_name)
-    if dock is None or dock_name not in _DRY_DOCKS:
-        return []
-    at = _xyz(dock.GetWorldLocation())
-    gaps = [math.dist(at, _xyz(o.GetWorldLocation()))
-            for n, o in stations.items() if n != dock_name]
-    cap = min(gaps) / 2.0 - _ORBIT_CAP_MARGIN_GU if gaps else math.inf
-    near = max(2.0 * _hull_radius(dock), _ORBIT_FLOOR_GU) + _BAND_INSET_GU
-    bands = []
-    while len(bands) < COUNT and near + _BAND_GU <= cap:
-        bands.append((near, near + _BAND_GU))
-        near += _BAND_GU + _BAND_GAP_GU
-    return bands
+# C (shuttle_native.h): _dry_dock(name) -> the named dry dock if it is a
+# standing home station, in DryDock and alive, else None; _bands(dock_name)
+# -> the dock's orbit bands, (near, far) innermost first (see
+# _ORBIT_FLOOR_GU): disjoint, and none reaching half way to another
+# standing station. Empty for a dock that is not standing.
+_dry_dock = _h.shuttle_dry_dock
+_bands = _h.shuttle_bands
 
 
 def _bound_for(name, s: Shuttle) -> list:
@@ -1213,7 +904,9 @@ def _start_to_dock(s: Shuttle) -> None:
         return
     count = {n: len(_bound_for(n, s)) for n in free}
     fewest = min(count.values())
-    s.dock_name = _rng.choice([n for n in free if count[n] == fewest])
+    fewest_free = [n for n in free if count[n] == fewest]
+    # random.Random.choice on the service's own stream (Ruling T19b-1).
+    s.dock_name = fewest_free[_h.shuttle_rng_choice_index(len(fewest_free))]
     s.orbit_slot = free[s.dock_name]
     far = _bands(s.dock_name)[s.orbit_slot][1]
     _mask_dock(s, _dry_dock(s.dock_name))
@@ -1309,10 +1002,8 @@ def _enter(shuttle: Shuttle, phase: Phase) -> None:
         start(shuttle)
 
 
-def _distance(a, b) -> float:
-    pa, pb = a.GetWorldLocation(), b.GetWorldLocation()
-    return ((pa.x - pb.x) ** 2 + (pa.y - pb.y) ** 2
-            + (pa.z - pb.z) ** 2) ** 0.5
+# C (shuttle_native.h): the world distance between two objects.
+_distance = _h.shuttle_distance
 
 
 def _pushed_from_bay(s: Shuttle) -> bool:
@@ -1329,7 +1020,7 @@ def _check_undocking(s: Shuttle) -> None:
     if _leg_done(s):
         _release_bay(s)
         _enter(s, Phase.DEPARTING)
-    elif _bay_busy or _pushed_from_bay(s):
+    elif _st.bay_busy or _pushed_from_bay(s):
         # The player has taken the bay, or pushed the shuttle out of it:
         # following the bay waypoints would fly it back in through the
         # docking player. It departs from where it is; collisions with the
@@ -1390,21 +1081,10 @@ def _check_to_dock(s: Shuttle) -> None:
         _enter(s, Phase.CIRCLING)
 
 
-def _radial(ship, dock):
-    """Dock -> ship, in the dock's frame."""
-    a, b, rot = ship.GetWorldLocation(), dock.GetWorldLocation(), \
-        dock.GetWorldRotation()
-    d = (a.x - b.x, a.y - b.y, a.z - b.z)
-    return tuple(d[0] * c.x + d[1] * c.y + d[2] * c.z
-                 for c in (rot.GetCol(0), rot.GetCol(1), rot.GetCol(2)))
-
-
-def _turned(a, b) -> float:
-    """The angle between directions `a` and `b`, 0..pi."""
-    cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-             a[0] * b[1] - a[1] * b[0])
-    return math.atan2(math.sqrt(sum(c * c for c in cross)),
-                      sum(x * y for x, y in zip(a, b)))
+# C (shuttle_native.h): _radial(ship, dock) -> dock -> ship in the dock's
+# frame; _turned(a, b) -> the angle between directions a and b, 0..pi.
+_radial = _h.shuttle_radial
+_turned = _h.shuttle_turned
 
 
 def _full_circle_speed(s: Shuttle) -> None:
@@ -1452,18 +1132,17 @@ def _hold(s: Shuttle) -> None:
     """Wait at the shuttle's own point outside the bay while the bay is the
     player's or another shuttle's, collisions with the station back on. It
     takes the next place in the queue (first come, first served)."""
-    global _hold_seq
     _release_bay(s)
     _give_ai(s, _avoiding(s.ship, _plain(s.ship, "SB12ShuttleHold", "Stay")))
     s.held = True
-    _hold_seq += 1
-    s.held_seq = _hold_seq
+    _st.hold_seq += 1
+    s.held_seq = _st.hold_seq
 
 
 def _bay_free(s: Shuttle) -> bool:
     """The bay is neither the player's nor another shuttle's (ENTERING or
     UNDOCKING): one shuttle in the bay at a time."""
-    return not _bay_busy and not any(
+    return not _st.bay_busy and not any(
         o is not s and o.phase in (Phase.ENTERING, Phase.UNDOCKING)
         for o in _roster)
 
@@ -1496,7 +1175,7 @@ def _check_entering(s: Shuttle) -> None:
     if _home_station() is None:
         _enter(s, Phase.WAITING)
         return
-    if _bay_busy:
+    if _st.bay_busy:
         # The player has taken the bay: back out to the clearance point and
         # hold there (collisions stay off until the shuttle is clear).
         _enter(s, Phase.APPROACHING)
@@ -1689,29 +1368,28 @@ def tick(dt: float) -> None:
     Pause rule: only a player in a system other than Tau Ceti, or an
     excluded mission (_EXCLUDED_MISSIONS), pauses the service; no live
     player, or the warp transit set, leaves it as it is."""
-    global _away, _bay_busy
-    if not _enabled:
+    if not _st.enabled:
         return
     try:
-        if not _started:
+        if not _st.started:
             _start_if_ready()
-            if not _started:
+            if not _st.started:
                 return
         present = False if _excluded_mission() else _player_presence()
         if present is None:
             return
         if not present:
-            if not _away:
-                _away = True
+            if not _st.away:
+                _st.away = True
                 for s in _roster:
                     if s.phase not in (Phase.DOCKED, Phase.LOST):
                         _dock(s)
             return
-        if _away:
-            _away = False
+        if _st.away:
+            _st.away = False
             _restart()
-        _bay_busy = _player_owns_bay()
-        if _bay_busy:
+        _st.bay_busy = _player_owns_bay()
+        if _st.bay_busy:
             _forget_restore_records()
     except Exception as exc:  # noqa: BLE001 - the loop must keep running
         # A persistent failure prints once; varying ones at most

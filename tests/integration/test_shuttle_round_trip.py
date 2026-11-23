@@ -62,7 +62,7 @@ def _fly_round_trip(capsys, monkeypatch, live=False):
     import App
     from engine.systems import shuttle_service as ss
     from engine.systems import system_loader
-    monkeypatch.setattr(ss, "_rng", random.Random(_SEED))
+    ss.set_rng(random.Random(_SEED))
     App.g_kSystemWrapper.SetRandomSeed(_SEED)
     player = _warp_to_starbase_12()
     system_loader.ensure_loaded(player)

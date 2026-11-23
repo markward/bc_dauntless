@@ -48,6 +48,64 @@ bool Stream::set_state(const unsigned char* p, std::size_t n) {
     return true;
 }
 
+// CPython 3.11 random_setstate + Random.setstate (Lib/random.py): the
+// version first, then the internal tuple, then gauss_next. Built into a
+// snapshot first, so a bad state leaves the stream as it was.
+int Stream::set_getstate(PyObject* state) {
+    if (!PyTuple_Check(state) || PyTuple_GET_SIZE(state) != 3) {
+        PyErr_SetString(PyExc_TypeError,
+                        "set_getstate(state): a random.Random.getstate() 3-tuple");
+        return -1;
+    }
+    PyObject* version = PyTuple_GET_ITEM(state, 0);
+    const long v = PyLong_Check(version) ? PyLong_AsLong(version) : -1;
+    if (v == -1 && PyErr_Occurred()) return -1;
+    if (v != 3) {
+        PyErr_Format(PyExc_ValueError,
+                     "state with version %R passed to Random.setstate() of version 3", version);
+        return -1;
+    }
+    PyObject* internal = PyTuple_GET_ITEM(state, 1);
+    if (!PyTuple_Check(internal)) {
+        PyErr_SetString(PyExc_TypeError, "state vector must be a tuple");
+        return -1;
+    }
+    if (PyTuple_GET_SIZE(internal) != kN + 1) {
+        PyErr_SetString(PyExc_ValueError, "state vector is the wrong size");
+        return -1;
+    }
+    std::array<std::uint32_t, kN> mt;
+    for (int i = 0; i < kN; ++i) {
+        const unsigned long w = PyLong_AsUnsignedLong(PyTuple_GET_ITEM(internal, i));
+        if (w == static_cast<unsigned long>(-1) && PyErr_Occurred()) return -1;
+        mt[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(w);
+    }
+    const Py_ssize_t index = PyLong_AsSsize_t(PyTuple_GET_ITEM(internal, kN));
+    if (index == -1 && PyErr_Occurred()) return -1;
+    if (index < 0 || index > kN) {
+        PyErr_SetString(PyExc_ValueError, "invalid state");
+        return -1;
+    }
+    PyObject* gauss = PyTuple_GET_ITEM(state, 2);
+    double g = 0.0;
+    if (gauss != Py_None) {
+        g = PyFloat_AsDouble(gauss);
+        if (g == -1.0 && PyErr_Occurred()) return -1;
+    }
+    mt_ = mt;
+    index_ = static_cast<int>(index);
+    gauss_valid_ = gauss != Py_None;
+    gauss_next_ = g;
+    return 0;
+}
+
+void seed_from_entropy(Stream& s) {
+    std::random_device dev;
+    std::vector<std::uint32_t> key(Stream::kN);
+    for (std::uint32_t& w : key) w = static_cast<std::uint32_t>(dev());
+    s.seed_words(key);
+}
+
 namespace {
 
 // A new reference, released at scope exit.
@@ -63,14 +121,6 @@ public:
 private:
     PyObject* p_;
 };
-
-// random.Random() / seed(None): 624 words of entropy into init_by_array.
-void seed_from_entropy(Stream& s) {
-    std::random_device dev;
-    std::vector<std::uint32_t> key(Stream::kN);
-    for (std::uint32_t& w : key) w = static_cast<std::uint32_t>(dev());
-    s.seed_words(key);
-}
 
 PyObject* g_zero = nullptr;
 

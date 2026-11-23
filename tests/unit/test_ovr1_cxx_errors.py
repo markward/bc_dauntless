@@ -265,3 +265,14 @@ def test_a_cxx_exception_in_a_promotion_entry_is_a_memory_error(fault):
     with pytest.raises(MemoryError):
         _h.promotion_field_name(1)
     assert _h.promotion_field_name(1) == "Field Rock 0001"
+
+
+def test_a_cxx_exception_in_a_shuttle_entry_is_a_memory_error(fault):
+    """T19b S7a, D7-11: the shuttle service's raw entries
+    (shuttle_native.cc) run inside one guard with one fault point,
+    "shuttle.entry"."""
+    from engine.systems import shuttle_service as ss
+    fault("shuttle.entry")
+    with pytest.raises(MemoryError):
+        ss._bands("Dry Dock")
+    assert ss._bands("Dry Dock") == []      # no DryDock set here

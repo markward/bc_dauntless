@@ -180,6 +180,14 @@ public:
     static constexpr std::size_t kStateBytes = kN * 4 + 4 + 1 + 8;
     std::vector<unsigned char> state() const;
     bool set_state(const unsigned char* p, std::size_t n);
+    // random.Random.setstate(state) for a getstate() value: (3, the 624
+    // words and the index as a 625-tuple of ints, gauss_next or None).
+    // 0, or -1 with CPython's error (ValueError: another version, the wrong
+    // size, an index outside 0..624; TypeError: not a tuple) and the stream
+    // unchanged. A word is truncated to 32 bits, as CPython's is. (The
+    // shuttle service's private stream copies a random.Random this way:
+    // shuttle_native.h.)
+    int set_getstate(PyObject* state);
 
 private:
     void init_genrand(std::uint32_t s) {
@@ -199,6 +207,10 @@ private:
 
 // The one game stream (entropy-seeded on first use).
 Stream& game_stream();
+
+// random.Random() / seed(None): 624 words of entropy into init_by_array
+// (a private stream seeded as an unseeded random.Random is: shuttle_native).
+void seed_from_entropy(Stream& s);
 
 // GetRandomNumber for native callers (the native FireScript pick): exactly
 // the binding rng_get_random_number(n). A new reference, or null with a

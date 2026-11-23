@@ -33,6 +33,7 @@ set(HOST_BINDINGS_SOURCES
     rocks_native.cc
     radiation_chunk.cc
     promotion_native.cc
+    shuttle_native.cc
     weapons_native.cc
     torpedoes_native.cc
     ammo_native.cc
@@ -156,6 +157,13 @@ set(HOST_BINDINGS_SOURCES
 #                        cap's min, the anchor sums, the tumble angle and
 #                        spin, the rate limit's compare: the deleted
 #                        Python's arithmetic
+#   shuttle_native.cc    the Tau Ceti shuttle service (C runtime phase 2
+#                        T19b S7a): the ring's cos / sin, the lane and
+#                        approach sums, the cross products, the orbit
+#                        bands' math.dist, min and max, _distance's
+#                        float_pow (pow of |x|, ** 0.5), _radial's dots and
+#                        _turned's sums and atan2: the deleted Python's
+#                        arithmetic
 #   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
 #                        dwell sums, the charge percentages, CanHit's
 #                        distance and aim, the deleted Python's arithmetic
@@ -273,6 +281,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     breakup_native.cc
     rocks_native.cc
     promotion_native.cc
+    shuttle_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
