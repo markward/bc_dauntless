@@ -12,6 +12,7 @@
 #include "method_table.h"
 #include "native_base.h"
 #include "ships_native.h"
+#include "store_offmain.h"
 
 namespace dauntless::host::ai_teardown {
 
@@ -574,7 +575,24 @@ int release_tree_body(PyObject* root, PyObject* spare, ReleaseFrame& f) {
 
 PyObject* g_release_observer = nullptr;
 
+// THE THREAD CHECK FIRST (Stage 11+12 AB-2, Task 7's pattern; Ruling OVR-1
+// slice 4f): 0 on native_combat._MAIN_IDENT's thread; off it -1 with
+// RuntimeError naming `method`, before anything is read or written (a
+// foreign node's own slot attribute is written by the release itself, not
+// by a node_release that would refuse).
+int main_first(const char* method) {
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "ai_teardown.%s: an AI tree is released on the main thread only "
+                 "(native_combat._MAIN_IDENT); nothing was written",
+                 method);
+    return -1;
+}
+
 int release_tree_raw(PyObject* root, PyObject* spare) {
+    if (main_first("release_tree") < 0) return -1;   // the body called alone
     ReleaseFrame f;
     return release_tree_body(root, spare, f);
 }
@@ -658,6 +676,7 @@ int silence(PyObject* owners) {
 }
 
 int release_tree(PyObject* root, PyObject* spare) {
+    if (main_first("release_tree") < 0) return -1;
     if (g_release_observer == nullptr) return release_tree_raw(root, spare);
     static PyObject* const body_fn = PyCFunction_New(&g_release_body_def, nullptr);
     if (body_fn == nullptr) return -1;
@@ -668,6 +687,7 @@ int release_tree(PyObject* root, PyObject* spare) {
 }
 
 int tear_down(PyObject* ship) {
+    if (main_first("tear_down") < 0) return -1;
     // The deleted body's `from engine.appc import ships` and
     // `ships._C_GET_AI(ship)`: ShipClass's GetAI descriptor, which refuses
     // any other object (its TypeError), then the C getter.

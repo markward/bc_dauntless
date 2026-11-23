@@ -729,6 +729,90 @@ def test_a_deleted_ship_is_torn_down_by_the_c_tear_down(
     assert patched == []
 
 
+# ── AB-2: release_tree and tear_down check the main thread FIRST ───────────
+# (Ruling OVR-1 slice 4f; Stage 11+12 AB-2, Task 7's pattern)
+
+class _ForeignNode:
+    """A node of no App class: its slot is a plain attribute, so the
+    release WRITES it (``_script_instance = None``) itself, before any
+    node_release could refuse. Every write and every tree read is
+    recorded."""
+
+    def __init__(self, inst):
+        object.__setattr__(self, "writes", [])
+        object.__setattr__(self, "reads", [])
+        object.__setattr__(self, "_script_instance", inst)
+
+    def __setattr__(self, key, value):
+        self.writes.append(key)
+        object.__setattr__(self, key, value)
+
+    def GetAllAIsInTree(self):
+        self.reads.append("GetAllAIsInTree")
+        return [self]
+
+
+def _off_main(fn):
+    """fn() on another thread: the exception it raised, or None."""
+    import threading
+    out = []
+
+    def run():
+        try:
+            fn()
+            out.append(None)
+        except BaseException as e:      # noqa: BLE001  the answer
+            out.append(e)
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return out[0]
+
+
+def test_release_tree_refuses_off_main_before_any_write(release_seen):
+    """Off the main thread the C release_tree raises RuntimeError before it
+    reads the tree or writes anything (not even the observer is called); on
+    the main thread the same release writes the foreign node's slot (the
+    write the refusal must precede)."""
+    from engine.appc import ai_teardown
+    inst = _Owner()
+    node = _ForeignNode(inst)
+    err = _off_main(lambda: ai_teardown.release_tree(node))
+    assert isinstance(err, RuntimeError) and "main thread" in str(err), err
+    assert "release_tree" in str(err)
+    assert node.writes == [] and node.reads == []
+    assert node._script_instance is inst
+    assert release_seen == []
+    ai_teardown.release_tree(node)                  # the control: on main
+    assert release_seen == [(node, None)]
+    assert node.reads == ["GetAllAIsInTree"]
+    assert node.writes == ["_script_instance"]
+    assert node._script_instance is None
+
+
+def test_tear_down_refuses_off_main_before_any_write(release_seen):
+    """Off the main thread the C tear_down raises RuntimeError first (even
+    for a non-ship, whose TypeError comes later on the main thread): the
+    ship keeps its AI, the leaf its instance, and release_tree never ran;
+    on the main thread it releases and detaches."""
+    from engine.appc import ai_teardown
+    ship = ShipClass()
+    a = _released_leaf(ship, "A")
+    ship.SetAI(a)
+    inst = a._script_instance
+    err = _off_main(lambda: ai_teardown.tear_down(ship))
+    assert isinstance(err, RuntimeError) and "main thread" in str(err), err
+    assert "tear_down" in str(err)
+    assert ship.GetAI() is a and a._script_instance is inst
+    assert release_seen == []
+    # FIRST: before even the GetAI descriptor's refusal of a non-ship.
+    err = _off_main(lambda: ai_teardown.tear_down(object()))
+    assert isinstance(err, RuntimeError) and "main thread" in str(err), err
+    ai_teardown.tear_down(ship)                     # the control: on main
+    assert release_seen == [(a, None)]
+    assert ship.GetAI() is None and a._script_instance is None
+
+
 # ── The swallow log and the developer flag are C at every native site ──────
 # (Ruling OVR-1 slice 4f)
 

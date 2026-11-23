@@ -78,8 +78,12 @@
 // fn calls body(root, spare). Unset, one null check. The conftest per-test
 // reset and tests/helpers/in_flight.py clear it.
 //
-// Main thread (node_release / condition_release refuse off it), the GIL
-// held.
+// THREADS (Stage 11+12 AB-2; Ruling OVR-1 slice 4f): release_tree, its
+// body and tear_down check the main thread FIRST; off it they raise
+// RuntimeError ("ai_teardown.<name>: ... main thread only") before reading
+// the tree or writing anything (node_release / condition_release refuse
+// too, but a foreign node's own slot attribute would be written first).
+// The GIL held.
 #pragma once
 
 #include <Python.h>
