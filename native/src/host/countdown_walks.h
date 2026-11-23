@@ -80,4 +80,9 @@ void install(pybind11::module_& m);
 // append. 0, or -1 with a Python error (the gate's).
 int cascade_schedule(PyObject* ship);
 
+// rocks.death.is_dying_rock(rock) for native callers (rock promotion's
+// _reap, promotion_native.h; C runtime phase 2 T19b S6): `rock` is in the
+// rock death table (by identity). No Python call, no error.
+bool rock_is_dying(PyObject* rock);
+
 }  // namespace dauntless::host::countdown_walks

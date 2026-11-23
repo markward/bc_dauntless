@@ -44,6 +44,7 @@
 #include "torpedoes_native.h"
 #include "ammo_native.h"
 #include "subsystems_native.h"
+#include "promotion_native.h"
 #include "radiation_chunk.h"
 #include "ships_native.h"
 #include "object_ids.h"
@@ -23384,6 +23385,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::breakup::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::rocks::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();
+    // Rock promotion (promotion_native.h; C runtime phase 2 T19b S6).
+    if (dauntless::host::promotion_native::install(m.ptr()) < 0) throw py::error_already_set();
     // The ship family's non-motion surface (ships_native.h; C runtime phase 2
     // Task 13).
     if (dauntless::host::ships::install(m.ptr()) < 0) throw py::error_already_set();

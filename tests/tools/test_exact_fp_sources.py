@@ -31,11 +31,13 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # script maps a value with hit_present_corpus.ScriptedP's arithmetic, Stage
 # 9+10 Task D1; hit_present.cc: HIT_PRESENT's body, the deleted dispatch's
 # arithmetic, Stage 9+10 Task D5; properties_native.cc: WeaponProperty.
-# SetOrientation's cross product, C runtime phase 2 Task 7).
+# SetOrientation's cross product, C runtime phase 2 Task 7;
+# promotion_native.cc: rock promotion's math.dist, demote cap and tumble,
+# C runtime phase 2 T19b S6).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
-    r"|properties_native)\.cc$")
+    r"|properties_native|promotion_native)\.cc$")
 
 
 def _code(text):

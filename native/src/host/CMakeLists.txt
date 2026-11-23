@@ -32,6 +32,7 @@ set(HOST_BINDINGS_SOURCES
     breakup_native.cc
     rocks_native.cc
     radiation_chunk.cc
+    promotion_native.cc
     weapons_native.cc
     torpedoes_native.cc
     ammo_native.cc
@@ -150,6 +151,11 @@ set(HOST_BINDINGS_SOURCES
 #                        4): the breakup plan's radii and spread distances
 #                        (CPython 3.11's math.dist), the debris offsets and
 #                        the inward strip, the deleted Python's arithmetic
+#   promotion_native.cc  rock promotion (C runtime phase 2 T19b S6): the
+#                        distances (CPython 3.11's math.dist), the demote
+#                        cap's min, the anchor sums, the tumble angle and
+#                        spin, the rate limit's compare: the deleted
+#                        Python's arithmetic
 #   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
 #                        dwell sums, the charge percentages, CanHit's
 #                        distance and aim, the deleted Python's arithmetic
@@ -266,6 +272,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     death_native.cc
     breakup_native.cc
     rocks_native.cc
+    promotion_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

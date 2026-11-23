@@ -10,6 +10,7 @@ The viewed set's anchor is the origin, so system == view coords here.
 import math
 
 import App
+import _dauntless_host as _h
 import pytest
 
 from engine.rocks import promotion
@@ -174,14 +175,29 @@ def test_dying_rock_is_reaped_without_a_set_call(world, monkeypatch):
     r = FakeR([hit(5, 100.0)])
     promotion.tick(player, pset, 0.0, r)
     rock = promotion.promoted()[5]
-    monkeypatch.setattr("engine.rocks.death.is_dying_rock",
-                        lambda x: x is rock)
+    # Really dying (the rock death table; reset_mission_state empties it):
+    # the C reap asks the table, never engine.rocks.death by name.
+    _h.rock_death_begin(rock, 10.0)
     _move_player(player, -600.0)
     r.hits = []
     promotion.tick(player, pset, 1.0, r)
     assert 5 not in promotion.promoted()
     assert pset.GetObject("Field Rock 0005") is rock   # death owns removal
     assert 5 in r.promoted_pushes[-1]
+
+
+def test_a_patched_is_dying_rock_is_not_consulted(world, monkeypatch):
+    """Option A (OVR-1 "The rule"): the reap asks the rock death table in
+    C; a patch of engine.rocks.death.is_dying_rock is seen by Python
+    callers only, so a live promoted rock stays promoted."""
+    pset, player = world
+    r = FakeR([hit(5, 100.0)])
+    promotion.tick(player, pset, 0.0, r)
+    rock = promotion.promoted()[5]
+    monkeypatch.setattr("engine.rocks.death.is_dying_rock", lambda x: True)
+    promotion.tick(player, pset, 1.0, r)
+    assert promotion.promoted().get(5) is rock
+    assert pset.GetObject("Field Rock 0005") is rock
 
 
 def test_a_nearer_candidate_replaces_the_farthest_when_full(world):
@@ -386,16 +402,19 @@ def test_a_rock_left_in_the_set_by_a_raising_add_is_not_orphaned(world, monkeypa
     is tracked (so it demotes and is excluded natively), never orphaned."""
     pset, player = world
     real_add = pset.AddObjectToSet
+    raised = []
 
     def add_then_raise(obj, name):
         real_add(obj, name)
         if name == promotion.field_name(6):
+            raised.append(name)
             raise RuntimeError("handler boom")
 
     monkeypatch.setattr(pset, "AddObjectToSet", add_then_raise)
     r = FakeR([hit(5, 50.0), hit(6, 60.0)])
     promotion.tick(player, pset, 0.0, r)
     rock6 = pset.GetObject(promotion.field_name(6))
+    assert raised == [promotion.field_name(6)]     # the patched add ran
     assert promotion.promoted().get(6) is rock6
     assert r.promoted_pushes[-1] == [5, 6]
 
@@ -405,9 +424,16 @@ def test_the_push_survives_a_raising_tick_body(world, monkeypatch):
     pset, player = world
     r = FakeR([hit(5, 50.0)])
     promotion.tick(player, pset, 0.0, r)
-    monkeypatch.setattr(promotion, "_demote_far",
-                        lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
-    promotion.tick(player, pset, 1.0, r)
+    monkeypatch.setattr("engine.rocks.far_tier.frame_for",
+                        lambda vs: (_ for _ in ()).throw(RuntimeError("boom")))
+    seen = []
+    _h.dev_set_swallow_observer(
+        lambda ctx, exc, body: seen.append((ctx, str(exc))))
+    try:
+        promotion.tick(player, pset, 1.0, r)
+    finally:
+        _h.dev_set_swallow_observer(None)
+    assert ("rock promotion tick", "boom") in seen   # the body did raise
     assert r.promoted_pushes == [[5], [5]]
 
 

@@ -152,6 +152,10 @@ int cascade_schedule(PyObject* ship) {
     return 0;
 }
 
+bool rock_is_dying(PyObject* rock) {
+    return cw::rock_is_dying(rocks(), py::reinterpret_borrow<Obj>(rock), same);
+}
+
 void install(py::module_& m) {
     m.attr("SUBSYS_CASCADE_DELAY") = py::float_(cw::kCascadeDelay);
 

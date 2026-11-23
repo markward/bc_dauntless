@@ -68,11 +68,12 @@ SEAMS -- BINDING on other tasks:
   repoints this recorder in the same commit.
 * Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
   posts an event this fixture observes): every event is observed by the
-  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
-  installed on the manager by attribute). Native code that posts (a
-  callout included) must post through ``App.g_kEventManager.AddEvent``,
-  looked up at call time, or the task repoints the spy in the same
-  commit, with the vectors unmoved.
+  post observer (tests/helpers/p2_surface.Events registers its spy with
+  ``tests.helpers.event_posts.observe``, Ruling OVR-5), which sees every
+  ``TGEventManager.AddEvent`` post, Python's and native code's, in post
+  order. Native code that posts keeps its posts on that path (the C
+  AddEvent), or the task repoints the spy in the same commit, with the
+  vectors unmoved.
 
 
 RNG: ``shuttles`` (the dock choice from the service's own seeded RNG and
