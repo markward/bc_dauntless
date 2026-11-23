@@ -52,8 +52,8 @@
 // (_game_time, the projectile module resolution), the event manager's
 // AddEvent, the sound manager, FloatRangeWatcher's _fire_crossed,
 // projectiles.register, dev_mode, subsystems.subsystem_world_position
-// (CanHit's mount) and frames.containing_set (the range gate's same-set
-// test).
+// (CanHit's mount, only where the twin cannot answer: below) and
+// frames.containing_set (the range gate's same-set test).
 //
 // THE WEAPON GEOMETRY (Task 11 fix round 1): CalculateRoughDirection,
 // PhaserBank.CanHit and PhaserSystem._can_engage compute through
@@ -65,6 +65,16 @@
 // functions weapon_emitter_world_direction / weapon_emitter_in_arc /
 // weapon_target_within_range_gu are those front-ends, bound to
 // weapon_subsystems' names for engine callers.
+//
+// CanHit's MOUNT (Task 11 fix round 2): the kernels' twin
+// subsystem_world_position(Mirror&, ...) (weapon_geometry.h; its memo while
+// step_memo is active) for a bank with a row and a ship that is None or has
+// one. The Python subsystems.subsystem_world_position answers, by name, for
+// a row-less bank or ship, a twin refusal (PartStale and every other
+// std::invalid_argument), and while the published-pose read window is open
+// (ruling T11-R4: the twin reads the published pose there, the SDK's CanHit
+// read the live store; stock code never calls CanHit inside the window, its
+// one SDK caller being a timer process).
 //
 // THREADS: every record write refuses off the main thread FIRST, nothing
 // written (subsystems_native.h main_only). Reads are any thread's (the GIL).

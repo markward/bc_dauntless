@@ -814,3 +814,151 @@ def test_a_patched_range_helper_reaches_python_callers_only(world,
     assert ws._target_within_range_gu(w.galaxy, w.vorcha, 700.0) is False
     assert w.galaxy.GetPhaserSystem()._can_engage(w.galaxy, w.vorcha) is True
     assert len(calls) == 1
+
+
+# ── CanHit's mount: the C++ twin (C runtime phase 2 Task 11 fix round 2) ──
+# PhaserBank.CanHit takes its mount from weapon_geometry.h's
+# subsystem_world_position (the kernels' mount) for a bank with a row. It
+# asks the Python subsystems.subsystem_world_position, by name, only for a
+# row-less bank or ship, a refusal of the twin (a posed ship whose part slot
+# is not current), or while the published-pose READ WINDOW is open (the
+# twin reads the published pose there, Python the live store; ruling
+# T11-R4). Stock code never calls CanHit inside the window: its one SDK
+# caller, ConditionInPhaserFiringArc.PeriodicCheck, is a timer process.
+
+def _can_hit_want(bank, ship, o, p):
+    """The deleted Python CanHit over the mount `o`."""
+    d = TGPoint3(p.x - o.x, p.y - o.y, p.z - o.z)
+    dist = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+    rng_max = bank.GetProperty().GetMaxDamageDistance()
+    return int(dist > 0.0 and not (rng_max > 0.0 and dist > rng_max)
+               and _owg._emitter_in_arc(
+                   bank, ship, TGPoint3(d.x / dist, d.y / dist, d.z / dist)))
+
+
+def _ahead(rng, bank, ship, o, frac):
+    """A point `frac` of the bank's reach along its world direction from
+    `o`, jittered by `rng` (None: exact)."""
+    f = _owg._emitter_world_direction(bank, ship)
+    k = frac * bank.GetProperty().GetMaxDamageDistance()
+    j = 0.0 if rng is None else 0.3 * k
+    jit = (lambda: rng.uniform(-j, j)) if rng is not None else (lambda: 0.0)
+    return TGPoint3(o.x + f.x * k + jit(), o.y + f.y * k + jit(),
+                    o.z + f.z * k + jit())
+
+
+def test_can_hit_takes_its_mount_from_the_c_twin(world, monkeypatch):
+    """Option A: a patch of subsystems.subsystem_world_position reaches
+    Python callers of the name only; CanHit on a rowed bank asks the twin."""
+    w, rng = world, random.Random(SEED + 53)
+    real = ss.subsystem_world_position
+    calls = []
+    monkeypatch.setattr(ss, "subsystem_world_position",
+                        lambda *a: calls.append(a) or TGPoint3(1e6, 1e6, 1e6))
+    seen = {0: 0, 1: 0}
+    for i in range(200):
+        _place(rng, w.galaxy)
+        bank = rng.choice(w.phasers)
+        o = real(bank, w.galaxy)
+        p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
+        want = _can_hit_want(bank, w.galaxy, o, p)
+        assert bank.CanHit(p) == want, i
+        seen[want] += 1
+    assert calls == []
+    assert seen[0] > 20 and seen[1] > 20
+    ss.subsystem_world_position(w.phasers[0], w.galaxy)
+    assert len(calls) == 1
+
+
+def test_can_hit_inside_a_step_uses_the_native_memo(world):
+    """Inside step_memo.combat_step() the twin's mount memo answers, keyed
+    (bank, ship) as Python's `_mounts` was; forget() empties it; outside a
+    step nothing is memoised."""
+    w, rng = world, random.Random(SEED + 59)
+    bank = w.phasers[0]
+    _h.combat_memo_clear()
+    with step_memo.combat_step():
+        for i in range(100):
+            _place(rng, w.galaxy)
+            o = ss.subsystem_world_position(bank, w.galaxy)   # Python's memo
+            p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
+            assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
+            assert _h.combat_test_mount_memo_size() == 1
+            if i % 5 == 4:
+                step_memo.forget()
+                assert _h.combat_test_mount_memo_size() == 0
+    assert _h.combat_test_mount_memo_size() == 0
+    bank.CanHit(TGPoint3(1.0, 2.0, 3.0))
+    assert _h.combat_test_mount_memo_size() == 0
+
+
+def test_can_hit_on_a_posed_ship_asks_python(world, monkeypatch):
+    """A posed ship whose part slot is not current: the twin refuses
+    (PartStale) and CanHit asks the Python helper, by name."""
+    w, rng = world, random.Random(SEED + 61)
+    from engine.appc import articulation, part_pose
+    real = ss.subsystem_world_position
+    calls = []
+    monkeypatch.setattr(ss, "subsystem_world_position",
+                        lambda *a: calls.append(a) or real(*a))
+    hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
+    articulation.force_part_pose(w.galaxy, "TestPart", hinge)
+    try:
+        bank = w.phasers[0]
+        with pytest.raises(ValueError):
+            _h.combat_test_subsystem_world_position(
+                _slot(bank), _slot(w.galaxy), False)
+        for i in range(20):
+            o = real(bank, w.galaxy)
+            p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
+            assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
+        assert len(calls) == 20
+        assert all(a[0] is bank and a[1] is w.galaxy for a in calls)
+    finally:
+        articulation.force_pose(w.galaxy, None)
+
+
+def test_can_hit_inside_the_read_window_reads_the_live_pose(world):
+    """Ruling T11-R4: inside the published-pose read window the twin would
+    read the PUBLISHED pose; the SDK's CanHit read the live store. A ship
+    moved after the publish: CanHit answers from where it is now."""
+    w = world
+    bank = w.phasers[0]
+    w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
+    w.galaxy.SetMatrixRotation(TGMatrix3())
+    assert bank.GetProperty().GetMaxDamageDistance() > 0.0
+    _h.combat_motion_publish([_slot(w.galaxy)], 1)
+    try:
+        assert _h.combat_motion_published_open()
+        w.galaxy.SetTranslateXYZ(0.0, 5000.0, 0.0)   # live != published
+        o = ss.subsystem_world_position(bank, w.galaxy)
+        p = _ahead(None, bank, w.galaxy, o, 0.5)
+        assert _can_hit_want(bank, w.galaxy, o, p) == 1
+        # The twin, asked alone, reads the published pose: out of range.
+        t = _h.combat_test_subsystem_world_position(
+            _slot(bank), _slot(w.galaxy), False)
+        assert _can_hit_want(bank, w.galaxy, TGPoint3(*t), p) == 0
+        assert bank.CanHit(p) == 1
+    finally:
+        _h.combat_motion_published_close()
+    assert bank.CanHit(p) == 1        # closed: the twin reads the live store
+
+
+def test_can_hit_on_a_rowless_bank_asks_python(world, monkeypatch):
+    """A bank with no row (row-less via forget_rows, 3e Task 6): CanHit asks
+    the Python helper, by name; the answer is the oracle's."""
+    from tests.helpers.rowless import forget_row
+    w, rng = world, random.Random(SEED + 67)
+    bank = w.phasers[0]
+    forget_row(bank)
+    assert _h.handle_of(bank) is None
+    real = ss.subsystem_world_position
+    calls = []
+    monkeypatch.setattr(ss, "subsystem_world_position",
+                        lambda *a: calls.append(a) or real(*a))
+    for i in range(20):
+        _place(rng, w.galaxy)
+        o = real(bank, w.galaxy)
+        p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
+        assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
+    assert len(calls) == 20

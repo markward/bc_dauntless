@@ -21,6 +21,7 @@
 
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/published_poses.h"
 #include "dauntless/combat/weapon_geometry.h"
 
 #include <algorithm>
@@ -504,6 +505,7 @@ PyObject* w_fire_dumb(PyObject* self, PyObject* const*, Py_ssize_t nargs, PyObje
 // _target_within_range_gu / _same_set) are frozen in
 // tests/helpers/oracle_weapon_geometry.py; the names are bound to the
 // module functions below.
+// CanHit's mount is the kernels' twin too (geom::mount, fix round 2).
 namespace geom {
 
 // `ship.GetWorldRotation()` when `ship` is not None, has one and it answers
@@ -619,6 +621,47 @@ int within_range_gu(PyObject* ship, PyObject* target, double max_range_gu) {
     const int b = world_location(target, &tp);
     if (b <= 0) return b < 0 ? -1 : 1;
     return cb::within_range(sp, tp, max_range_gu) ? 1 : 0;
+}
+
+// step_memo.active(): `_depth > 0` (the module from sys.modules). 1, 0, -1.
+int step_memo_active() {
+    Ref d(mattr("engine.core.step_memo", "_depth"));
+    if (!d) return -1;
+    Ref zero(PyLong_FromLong(0));
+    return zero ? PyObject_RichCompareBool(d.get(), zero.get(), Py_GT) : -1;
+}
+
+// `subsystems.subsystem_world_position(bank, ship)` (PhaserBank.CanHit's
+// mount; Task 11 fix round 2): the kernels' twin (weapon_geometry.h; its
+// memo while step_memo is active, as Python's `_mounts`) for a bank with a
+// row and a ship that is None or has one. The Python function, by name,
+// answers instead for a row-less bank or ship, a twin refusal (PartStale: a
+// posed ship's slot not current; any std::invalid_argument), and -- ruling
+// T11-R4 -- while the published-pose read window is open, where the twin
+// reads the published pose and Python the live store (stock code never
+// calls CanHit there). 0; 1 when the Python function answered None (the
+// deleted body's `if origin is None: return 0`); or -1.
+int mount(PyObject* bank, PyObject* ship, cb::Vec3* out) {
+    const std::int64_t bh = handle(bank);
+    const std::int64_t sh =
+        ship == Py_None ? -1 : native_base::handle_of(ship, cb::Kind::Object);
+    if (bh >= 0 && (ship == Py_None || sh >= 0) && !cb::published_poses().is_open()) {
+        const int memo = step_memo_active();
+        if (memo < 0) return -1;
+        try {
+            *out = cb::subsystem_world_position(cb::mirror(), bh, sh, memo == 1);
+            return 0;
+        } catch (const std::invalid_argument&) {
+            // the twin cannot answer: Python does
+        } catch (const std::exception& e) {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+            return -1;
+        }
+    }
+    Ref p(mcall("engine.appc.subsystems", "subsystem_world_position", {bank, ship}));
+    if (!p) return -1;
+    if (p.get() == Py_None) return 1;
+    return xyz(p.get(), out);
 }
 
 }  // namespace geom
@@ -1199,16 +1242,11 @@ PyObject* pb_can_hit(PyObject* self, PyObject* point) {
     if (!isp) return PyLong_FromLong(0);
     Ref ship(sub::get_parent_ship(self, nullptr));
     if (!ship) return nullptr;
-    Ref origin(mcall("engine.appc.subsystems", "subsystem_world_position", {self, ship.get()}));
-    if (!origin) return nullptr;
-    if (origin.get() == Py_None) return PyLong_FromLong(0);
-    double t[3], o[3];
-    const char* axes[3] = {"x", "y", "z"};
-    for (int i = 0; i < 3; ++i) {
-        Ref a(PyObject_GetAttrString(point, axes[i]));
-        Ref b(a ? PyObject_GetAttrString(origin.get(), axes[i]) : nullptr);
-        if (!b || to_double(a.get(), &t[i]) < 0 || to_double(b.get(), &o[i]) < 0) return nullptr;
-    }
+    cb::Vec3 o, t;
+    const int got = geom::mount(self, ship.get(), &o);
+    if (got < 0) return nullptr;
+    if (got == 1) return PyLong_FromLong(0);
+    if (geom::xyz(point, &t) < 0) return nullptr;
     const double dx = t[0] - o[0], dy = t[1] - o[1], dz = t[2] - o[2];
     const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (dist <= 0.0) return PyLong_FromLong(0);
