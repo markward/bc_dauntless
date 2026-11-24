@@ -8,8 +8,8 @@ tests/helpers/oracle_sensor_detection.py ``stand_in``) and once natively
 tolerance) step by step. World state changes only through real setters and
 public APIs, so the mirror sees every change the way it would in the game.
 
-The native arm also counts the kernel calls that ANSWERED (no fallback), so
-a test can never pass because the native arm quietly ran the Python.
+The native arm also counts the kernel's ANSWERS (a refusal is not one), so a
+test can never pass because the native arm quietly answered nothing.
 """
 from tests.helpers import sub_members as _sm
 import math
@@ -63,19 +63,19 @@ def _switch():
 
 
 @pytest.fixture
-def answered(monkeypatch):
-    """Counts the native queries that ANSWERED (a ValueError fallback is not
-    counted). The dispatch reads the binding at call time, so this sees it."""
-    counts = Counter()
-    for name in _QUERIES:
-        real = getattr(_h, name)
+def answered():
+    """The kernel's ANSWERS per query since the test began, read when
+    indexed (``_h.sensor_query_counts``: a refusal is not one; a query the
+    kernel asks itself -- can_detect's own range, concealment sample and
+    occlusion test, a probe's can_detect -- is counted too). The oracle arm
+    never reaches the kernel, so these are the native arm's."""
+    start = _h.sensor_query_counts()
 
-        def counted(*args, _real=real, _name=name, **kwargs):
-            out = _real(*args, **kwargs)
-            counts[_name] += 1
-            return out
-        monkeypatch.setattr(_h, name, counted)
-    return counts
+    class _Answered:
+        def __getitem__(self, name):
+            key = name[len("combat_"):].replace("occ_blocked", "blocked")
+            return _h.sensor_query_counts()[key] - start[key]
+    return _Answered()
 
 
 def _fresh(env):
@@ -257,32 +257,33 @@ def test_nebula_latch_sequence(answered):
             <= float.fromhex(step[2]) < sd.LOCK_BREAK_T]
     assert {step[0] for step in band} == {True, False}
     assert answered["combat_can_detect"] == 40
-    assert answered["combat_concealment_at"] == 40
-    assert not sd._broken                     # R7: one latch owner (native)
+    # can_detect's own sample and the trace's direct one, per step.
+    assert answered["combat_concealment_at"] == 80
 
 
-def test_can_detect_feeds_the_kernel_both_python_clocks(monkeypatch):
-    """The Python reads two clocks that are NOT the same value today: the
-    nebula drift reads sensor_detection._game_time() (App.g_kTimerManager.
-    GetGameTime, which the shim's TGTimerManager lacks: 0.0), the occlusion
-    cache sensor_occlusion._now() (the Utopia game time). The dense test
-    nebula is saturated, so a swapped drift clock barely moves its density;
-    the wiring is pinned here directly."""
+def test_can_detect_feeds_the_kernel_both_clocks(monkeypatch):
+    """Two clocks that are NOT the same value today: the nebula drift reads
+    App.g_kTimerManager.GetGameTime (which the shim's TGTimerManager lacks:
+    0.0), the occlusion cache the Utopia game time. The dense test nebula
+    is saturated, so a swapped drift clock barely moves its density; the
+    wiring is pinned by a drift clock the noise cannot take: only the
+    DRIFT clock may reach the noise (an infinity there raises, as the
+    Python's math.floor did), and only the occlusion clock is finite."""
     _fresh(ON)
     s = _set()
-    a, b = _ship(s, "A", 0.0), _bare(s, "B", 100.0)
+    _dense_nebula(s)
+    a, b = _ship(s, "A", 0.0, 0.0, 1000.0), _bare(s, "B", 0.0)
     App.g_kTimerManager.tick(42.5)
-    seen = []
-    real = _h.combat_can_detect
-
-    def spy(*args, **kw):
-        seen.append(args)
-        return real(*args, **kw)
-    monkeypatch.setattr(_h, "combat_can_detect", spy)
-    sd.can_detect(a, b)
-    (args,) = seen
-    assert _hex(args[2]) == _hex(sd._game_time()) == _hex(nc.now())
-    assert _hex(args[7]) == _hex(occ._now()) == _hex(42.5)
+    assert _h.sensor_clocks() == (0.0, 42.5)
+    assert sd.can_detect(a, b) is False                 # the dense core
+    monkeypatch.setattr(type(App.g_kTimerManager), "GetGameTime",
+                        lambda self: float("inf"), raising=False)
+    assert _h.sensor_clocks() == (float("inf"), 42.5)
+    with pytest.raises(OverflowError):
+        sd.can_detect(a, b)
+    with pytest.raises(OverflowError):
+        oracle.can_detect(a, b)
+    assert occ.blocked(a, b) is False                   # its clock is finite
 
 
 def test_rock_occlusion_and_probe(answered):
@@ -337,7 +338,8 @@ def test_occlusion_cache_shared_with_scan_blocked(answered):
         return trace
 
     assert _both(scenario) == [True, False, True]
-    assert answered["combat_occ_blocked"] == 1
+    # _scan_blocked's, and each can_detect's own occlusion test.
+    assert answered["combat_occ_blocked"] == 3
     assert answered["combat_can_detect"] == 2
 
 
@@ -380,7 +382,7 @@ def test_outermost_block_exit_clears_the_native_memo(answered):
 
 
 class _Fake:
-    """A plain object: no mirror row, so it takes the Python path."""
+    """A plain object: no mirror row."""
 
     def __init__(self, pSet, x):
         self._s, self._x = pSet, x
@@ -395,53 +397,56 @@ class _Fake:
         return App.TGPoint3(self._x, 0.0, 0.0)
 
 
-def test_unregistered_pair_uses_python(answered):
-    def scenario():
-        s = _set()
-        real = _ship(s, "real", 0.0)
-        fake = _Fake(s, 500.0)
-        assert nc.slot(fake) is None
-        return [sd.can_detect(real, fake), sd.can_detect(fake, real),
-                _hex(sd.concealment_at(fake)),
-                _hex(sd.effective_sensor_range(fake)),
-                _hex(sd.effective_sensor_range(None)),
-                sd.is_hidden_by_cloak(fake), sd.jammed(real, fake),
-                occ.blocked(real, fake)]
-
-    _both(scenario)
-    # The pair never reaches the kernel. The Python body's per-object pieces
-    # (the real ship's range and concealment) are native: one live rule.
-    assert answered["combat_can_detect"] == 0
+def test_an_unregistered_pair_is_refused(answered):
+    """A plain object has no row: every query about it is a counted refusal
+    (False / 0.0), where the frozen Python rule would have answered it
+    (Ruling T20-1 / T20k-1 K-4: a refusal, never a Python rule). The kernel
+    is not asked."""
+    _fresh(ON)
+    s = _set()
+    real = _ship(s, "real", 0.0)
+    fake = _Fake(s, 500.0)
+    assert nc.slot(fake) is None
+    assert oracle.can_detect(real, fake) is True        # what Python said
+    assert sd.can_detect(real, _ship(s, "twin", 500.0)) is True
+    got = [sd.can_detect(real, fake), sd.can_detect(fake, real),
+           _hex(sd.concealment_at(fake)),
+           _hex(sd.effective_sensor_range(fake)),
+           _hex(sd.effective_sensor_range(None)),
+           sd.is_hidden_by_cloak(fake), sd.jammed(real, fake),
+           occ.blocked(real, fake)]
+    assert got == [False, False, _hex(0.0), _hex(0.0), _hex(0.0), False,
+                   False, False]
+    assert sd.counts() == {"native": 1, "python_rowless": 8, "refused": 0}
+    assert answered["combat_can_detect"] == 1           # the twin's only
     assert answered["combat_jammed"] == 0
-    assert answered["combat_occ_blocked"] == 0
-    assert answered["combat_effective_sensor_range"] >= 1
+    assert answered["combat_occ_blocked"] == 1
 
 
-def test_a_torpedo_uses_python(answered):
-    """Torpedo hides the mirrored _containing_set and _radius behind its own
-    properties (projectiles.py), so a row would never see its set: native
-    would answer its concealment as 0.0 in a nebula. It takes the Python
-    path, with the Python's answer (final review, Important 2)."""
+def test_a_torpedo_is_refused(answered):
+    """A Torpedo carries no Object row: a sensor query about one is a
+    counted refusal in either role, where the frozen Python rule answered
+    (its concealment in a nebula, for one). No stock query asks about a
+    torpedo (T20 slice 20k-a's measurement)."""
     from engine.appc import projectiles
     from engine.appc.projectiles import Torpedo
-
-    def scenario():
-        s = _set()
-        _dense_nebula(s)
-        obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
-        torp = Torpedo()
-        s.AddObjectToSet(torp, "torp")
-        try:
-            assert torp.GetContainingSet() is s
-            return [_hex(sd.concealment_at(torp)), sd.can_detect(obs, torp),
-                    sd.can_detect(torp, obs),
-                    _hex(sd.effective_sensor_range(torp)),
-                    sd.is_hidden_by_cloak(torp), sd.jammed(obs, torp)]
-        finally:
-            projectiles.expire(torp)
-
-    trace = _both(scenario)
-    assert trace[0] != _hex(0.0)          # the nebula conceals the torpedo
+    _fresh(ON)
+    s = _set()
+    _dense_nebula(s)
+    obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
+    torp = Torpedo()
+    s.AddObjectToSet(torp, "torp")
+    try:
+        assert torp.GetContainingSet() is s
+        assert oracle.concealment_at(torp) > 0.0        # what Python said
+        got = [_hex(sd.concealment_at(torp)), sd.can_detect(obs, torp),
+               sd.can_detect(torp, obs),
+               _hex(sd.effective_sensor_range(torp)),
+               sd.is_hidden_by_cloak(torp), sd.jammed(obs, torp)]
+    finally:
+        projectiles.expire(torp)
+    assert got == [_hex(0.0), False, False, _hex(0.0), False, False]
+    assert sd.counts() == {"native": 0, "python_rowless": 6, "refused": 0}
     assert answered["combat_can_detect"] == 0
     assert answered["combat_jammed"] == 0
 
@@ -480,7 +485,7 @@ def test_a_dropped_set_member_is_skipped_natively(answered):
 class _PlainProperty:
     """A property the mirror cannot name (not a TGModelProperty): the
     sensor's `_property` reads -2, so any query reaching its max condition
-    falls back to the Python."""
+    is one the kernel refuses."""
 
     def GetMaxCondition(self):
         return 100.0
@@ -500,10 +505,16 @@ def _probe(pSet, owner_sensors, name, x, base_range=100.0):
 
 
 def test_a_python_probe_walk_stays_python(answered):
-    """Ruling R8. The observer's own query falls back, so the PYTHON walks
-    its probes. The probe's question must stay Python too: the kernel's own
-    probe guard is not the Python's, and native would walk the probe's
-    probes -- a second level the one-level rule forbids."""
+    """(The name is the generated gate-tier list's, tests/gate_tiers/
+    deep_pytest.txt, which may not be hand-edited: rename it to
+    test_a_refused_observer_walks_no_probes at the next regeneration. There
+    is no Python probe walk since T20 slice 20k-c.)
+
+    The observer's own question is one the kernel refuses (its sensors'
+    property is unnameable), so nothing walks ITS probes: the answer is
+    False, as the frozen Python rule's is here (P1 cannot reach the target
+    and the one-level rule stops at P1). P1 itself, asked directly, reaches
+    through its own probe P2: that is one level, and native answers it."""
     def scenario():
         s = _set()
         obs = _ship(s, "obs", 0.0, base_range=100.0)
@@ -514,11 +525,10 @@ def test_a_python_probe_walk_stays_python(answered):
         return [sd.can_detect(obs, tgt), sd.in_reach(obs, tgt),
                 sd.can_detect(p1, tgt), sd.in_reach(p1, tgt)]
 
-    # The observer sees nothing; P1 itself (asked directly) reaches through
-    # its own probe P2: that is one level, and native answers it.
     assert _both(scenario) == [False, False, True, True]
-    assert answered["combat_can_detect"] == 1
-    assert answered["combat_in_reach"] == 1
+    # The native arm (the last run): two refusals, two answers.
+    assert sd.counts() == {"native": 2, "python_rowless": 0, "refused": 2}
+    assert answered["combat_in_reach"] >= 1
 
 
 def test_reset_concealment_state_clears_native_latch():
@@ -534,21 +544,20 @@ def test_reset_concealment_state_clears_native_latch():
 
 
 def test_python_latch_writes_reach_the_native_latch():
-    """R7: _latched/_set_latched ARE the native latch for a registered pair,
-    and stay Python's for an unregistered one."""
+    """_latched/_set_latched ARE the native latch (one latch exists); a
+    pair without rows has none."""
     _fresh(ON)
     s = _set()
     a, b = _ship(s, "A", 0.0), _bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
     assert _h.combat_latched(nc.slot(a), nc.slot(b)) is True
     assert sd._latched(a, b) is True
-    assert not sd._broken
     sd._set_latched(a, b, False)
     assert _h.combat_latched(nc.slot(a), nc.slot(b)) is False
     fake = _Fake(s, 0.0)
     sd._set_latched(a, fake, True)
-    assert sd._latched(a, fake) is True
-    assert fake in sd._broken[a]
+    assert sd._latched(a, fake) is False
+    assert sd.counts()["python_rowless"] == 1
 
 
 def test_occlusion_begin_tick_and_reset_reach_native():
@@ -605,9 +614,9 @@ def _sensor_counts():
 
 
 def test_counts_native_answers_and_fallbacks():
-    """`counts()` names the dispatched queries the kernel ANSWERED and the
-    ones that fell back to the Python; `reset()` zeroes both, and a
-    row-less pair (the PY arm) counts nothing."""
+    """`counts()` names the sensor queries the kernel ANSWERED and the ones
+    it refused; `reset()` zeroes both, and the oracle arm (PY) counts
+    nothing."""
     _fresh(PY)
     s = _set()
     obs = _ship(s, "obs", 0.0)

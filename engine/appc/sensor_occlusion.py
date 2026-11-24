@@ -28,34 +28,27 @@ no observable behaviour there -- but tests/integration drive
 see Task 4) with a STATIC App game time while moving rocks or ships between
 ticks, and App time alone would then never invalidate either cache on a move.
 
-NATIVE (engine/appc/native_combat.py): with the mirror live, `blocked` for a
-registered pair is answered by the C++ kernel, which owns its own copy of
-both caches with the same signatures; `begin_tick` and `reset` reach both
-copies. A call the kernel cannot answer (ValueError) runs `_py_blocked`,
-which uses the Python caches (accepted divergence R9: a later native query at
-the same game time may recompute where the Python would have hit its cache).
+ONE IMPLEMENTATION, in C (C runtime phase 2 Task 20, slice 20k-c): `blocked`,
+`begin_tick` and `reset` ARE C entry points (native/src/host/
+sensor_queries.h) over the kernel's rule and its two caches
+(native/src/combat/src/sensor_detect.cc `occ_blocked`), bound below under
+their old names. There is no Python copy in the engine (the deleted one is a
+test oracle, tests/helpers/oracle_sensor_occlusion.py). A pair with an object
+that has no mirror row, or one the kernel cannot answer, is a counted refusal
+(sensor_detection.counts()): not blocked.
 
 Gated by a module flag, DEFAULT ON: `enabled()`/`set_enabled()`. Shipped Off
 during sub-project 2 and flipped On when it finished -- Mark 2026-10-06. The
 developer-only switch lives at Developer Options -> Combat ->
 "Sensor Occlusion" (`engine/ui/developer_options_panel.py`). `blocked()`
-returns False immediately when disabled, before any cache work.
+returns False immediately when disabled, before any cache work. The kernel
+reads the flag through native_combat's globals push (`_push_native`).
 """
-import weakref
-
-import App
-import engine.dev_mode as dev_mode
-from engine.appc import native_combat
-from engine.appc import sensor_dials
+import _dauntless_host as _h
 
 # On by default since sub-project 2 finished -- Mark 2026-10-06.
 DEFAULT_ENABLED = True
 
-# set -> (signature, {(id(a), id(b)): bool}); signature = (game_time,
-# tick_time, major-rock count) for that set.
-_pair_cache: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-_rock_cache: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-_tick_time = None                # last begin_tick() value; None until first call
 _enabled = DEFAULT_ENABLED
 
 
@@ -84,132 +77,14 @@ def _push_native() -> None:
     native_combat.push_globals()
 
 
-def begin_tick(now_gt: float) -> None:
-    """Record the manager's own tick time for this tick. See the module
-    docstring for why this is folded into the cache signatures rather than
-    relying on App's game time alone."""
-    global _tick_time
-    _tick_time = float(now_gt)
-    if native_combat.available():
-        native_combat._h.combat_occ_begin_tick(_tick_time)
+# begin_tick(now_gt): record the manager's own tick time for this tick. See
+# the module docstring for why it is folded into the cache signatures rather
+# than relying on App's game time alone.
+begin_tick = _h.sensor_begin_tick
 
+# reset(): both caches and the tick time (mission swap; the per-test reset).
+reset = _h.sensor_occ_reset
 
-def reset() -> None:
-    global _tick_time
-    _pair_cache.clear()
-    _rock_cache.clear()
-    _tick_time = None
-    if native_combat.available():
-        native_combat._h.combat_occ_reset()
-
-
-def _now() -> float:
-    try:
-        return float(App.g_kUtopiaModule.GetGameTime())
-    except Exception:
-        return 0.0
-
-
-def _major_rocks(pset, now):
-    """(rock, x, y, z, r) for every major rock in *pset*, cached per tick and
-    per bucket size."""
-    from engine.appc import contact_index
-    from engine.appc.subsystems import _get_xyz
-    from engine.rocks.rock import effective_radius, is_rock
-    ships = contact_index.ships_in(pset)
-    min_r = sensor_dials.get("min_blocker_radius_gu")
-    sig = (now, _tick_time, len(ships), min_r)
-    hit = _rock_cache.get(pset)
-    if hit is not None and hit[0] == sig:
-        return hit[1]
-    rocks = []
-    for s in ships:
-        if is_rock(s):
-            r = effective_radius(s)
-            if r >= min_r:
-                x, y, z = _get_xyz(s)
-                rocks.append((s, x, y, z, r))
-    rocks = tuple(rocks)
-    _rock_cache[pset] = (sig, rocks)
-    return rocks
-
-
-def _segment_hits(ax, ay, az, bx, by, bz, cx, cy, cz, r) -> bool:
-    dx, dy, dz = bx - ax, by - ay, bz - az
-    seg2 = dx * dx + dy * dy + dz * dz
-    px, py, pz = cx - ax, cy - ay, cz - az
-    t = 0.0 if seg2 <= 1e-12 else (px * dx + py * dy + pz * dz) / seg2
-    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
-    qx, qy, qz = px - t * dx, py - t * dy, pz - t * dz
-    return qx * qx + qy * qy + qz * qz < r * r
-
-
-def _contains(x, y, z, cx, cy, cz, r) -> bool:
-    dx, dy, dz = x - cx, y - cy, z - cz
-    return dx * dx + dy * dy + dz * dz < r * r
-
-
-# Bound to sensor_detection._COUNTS when that module loads (one dict).
-_COUNTS: dict = {"native": 0, "python_rowless": 0, "python_args": 0,
-                "python_probe_walk": 0, "fallbacks_valueerror": 0}
-
-
-def blocked(observer, target) -> bool:
-    """Native for a registered pair; counted on sensor_detection's dict
-    (the `sensor queries:` profiler line)."""
-    a = native_combat.slot(observer)
-    b = native_combat.slot(target) if a is not None else None
-    if b is None:
-        _COUNTS["python_rowless"] += 1
-    else:
-        try:
-            answer = native_combat._h.combat_occ_blocked(a, b, _now())
-        except ValueError:  # the mirror cannot answer: Python
-            native_combat._counts["fallbacks"] += 1
-            _COUNTS["fallbacks_valueerror"] += 1
-        else:
-            native_combat._counts["native_calls"] += 1
-            _COUNTS["native"] += 1
-            return answer
-    return _py_blocked(observer, target)
-
-
-def _py_blocked(observer, target) -> bool:
-    if not _enabled:
-        return False
-    try:
-        pset = observer.GetContainingSet()
-        if pset is None:
-            return False
-        now = _now()
-        rocks = _major_rocks(pset, now)
-        if not rocks:
-            return False
-        key_sig = (now, _tick_time, len(rocks))
-        entry = _pair_cache.get(pset)
-        if entry is None or entry[0] != key_sig:
-            entry = (key_sig, {})
-            _pair_cache[pset] = entry
-        pairs = entry[1]
-        pair = (id(observer), id(target))
-        hit = pairs.get(pair)
-        if hit is not None:
-            return hit
-        from engine.appc.subsystems import _get_xyz
-        ax, ay, az = _get_xyz(observer)
-        bx, by, bz = _get_xyz(target)
-        answer = False
-        for rock, cx, cy, cz, r in rocks:
-            if rock is observer or rock is target:
-                continue
-            if (_contains(ax, ay, az, cx, cy, cz, r)
-                    or _contains(bx, by, bz, cx, cy, cz, r)):
-                continue          # beside the rock, not behind it
-            if _segment_hits(ax, ay, az, bx, by, bz, cx, cy, cz, r):
-                answer = True
-                break
-        pairs[pair] = answer
-        return answer
-    except Exception as e:
-        dev_mode.log_swallowed("sensor_occlusion.blocked", e)
-        return False
+# blocked(observer, target) -> bool: a major rock is on the pair's line of
+# sight. False immediately when the flag is off, before any cache work.
+blocked = _h.sensor_blocked

@@ -11,11 +11,11 @@ from engine.appc import sensor_detection as sd
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
 from tests.helpers.native_push import setattr_pushed, setitem_pushed
 import _dauntless_host as _h
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
 # Every sensor query here is answered by the native kernel, whose caches
 # these tests read through _h.sensor_occ_state().
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 # This whole module is ABOUT occlusion, so enable it for every test here --

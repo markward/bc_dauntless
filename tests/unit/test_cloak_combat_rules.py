@@ -17,12 +17,26 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 
 # One set for shooter and target: the interim cross-set weapon guard
 # (system-frames Plan 2 Ruling 5) puts a setless target out of phaser range.
-_SHARED_SET = App.SetClass_Create()
+# A fresh one per test (the fixture below), and the ships are really ADDED
+# to it: a set reference with no list membership is a ship the sensor kernel
+# refuses to answer about (T20 slice 20k-c), which reads "not detectable".
+_SHARED_SET = None
 from engine.appc.subsystems import (
     PhaserSystem, PhaserBank, ShieldSubsystem, CloakingSubsystem,
 )
 from tests.helpers.subsystem_stage import tick_subsystem
-from tests.helpers import obj_members  # noqa: E402
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_shared_set():
+    global _SHARED_SET
+    _SHARED_SET = App.SetClass_Create()
+    yield
+    _SHARED_SET = None
 
 
 # ── shared setup (mirrors test_weapons_disabled_blocks_fire) ──────────────────
@@ -44,7 +58,7 @@ def _cloak_ship():
     """Firing-ready PhaserSystem ship that also carries a cloaking device."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    obj_members.set_containing_set(ship, _SHARED_SET)
+    _SHARED_SET.AddObjectToSet(ship, "shooter")
     sys_ = PhaserSystem("Phasers")
     _sm.put(sys_, _max_condition=100.0)
     _sm.put(sys_, _condition=100.0)
@@ -62,7 +76,7 @@ def _target():
     from engine.appc.ships import ShipClass
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 100.0, 0.0)
-    obj_members.set_containing_set(target, _SHARED_SET)
+    _SHARED_SET.AddObjectToSet(target, "target")
     return target
 
 

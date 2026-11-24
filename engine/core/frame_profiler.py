@@ -783,18 +783,19 @@ def _collisions_native_lines() -> list[str]:
 
 
 def _sensor_queries_lines() -> list[str]:
-    """`  sensor queries: native N, python rowless N, args N, probe N,
-    valueerror N`: which rule answered each sensor query (can_detect,
-    in_reach, jammed, concealment, cloak, range, occlusion) since the last
-    reset (engine.appc.sensor_detection.counts). `python rowless` is the
-    live Python path (torpedoes are row-less by design)."""
+    """`  sensor queries: native N, python rowless N, refused N`: how each
+    sensor query (can_detect, in_reach, jammed, concealment, cloak, range,
+    occlusion) since the last reset was answered
+    (engine.appc.sensor_detection.counts): by the native kernel, refused
+    because an object had no mirror row, or refused by the kernel. No stock
+    query is refused (measured 2026-11-24: fights, torpedoes in flight and a
+    launched probe all ask with two Object rows), so the last two read 0 in
+    play."""
     try:
         from engine.appc import sensor_detection
         c = sensor_detection.counts()
-        return ["  sensor queries: native %d, python rowless %d, args %d, "
-                "probe %d, valueerror %d"
-                % (c["native"], c["python_rowless"], c["python_args"],
-                   c["python_probe_walk"], c["fallbacks_valueerror"])]
+        return ["  sensor queries: native %d, python rowless %d, refused %d"
+                % (c["native"], c["python_rowless"], c["refused"])]
     except Exception:
         return []
 

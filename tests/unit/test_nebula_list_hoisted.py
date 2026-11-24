@@ -10,12 +10,12 @@ import pytest
 
 from engine.appc import contact_index
 from engine.appc.sets import SetClass
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
 import test_nebula_concealment as _tnc
 
 # Every sensor query here is answered by the native kernel.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def test_a_set_with_no_nebulae_reads_empty():

@@ -32,6 +32,7 @@ set(HOST_BINDINGS_SOURCES
     breakup_native.cc
     rocks_native.cc
     radiation_chunk.cc
+    sensor_queries.cc
     promotion_native.cc
     shuttle_native.cc
     weapons_native.cc
@@ -275,6 +276,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     travel_native.cc
     subsystems_native.cc
     radiation_chunk.cc
+    sensor_queries.cc
     weapons_native.cc
     ships_native.cc
     death_native.cc

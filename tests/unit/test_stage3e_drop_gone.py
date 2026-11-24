@@ -22,7 +22,6 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import collision_state as cs  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import sensor_detection  # noqa: E402
 
 _DELETED = ("_drop", "_drop_queued", "_hand_latch_to_python",
             "_hand_collision_state_to_python", "_repush_referrers",
@@ -43,9 +42,9 @@ def test_drop_is_gone():
         assert not hasattr(nc, name), name
     for cls in (nc.OwnedRef, nc.OwnedRefList):
         assert not hasattr(cls, "_unname"), cls.__name__
-    # The Python latch body stays: a row-less pair (a test fake) is still
-    # the Python's (spec §6 keeps the sensor _py_* bodies).
-    assert callable(sensor_detection._py_set_latched)
+    # (The spec §6 sentence that kept the sensor `_py_*` bodies for a
+    # row-less pair is superseded by Ruling T20-1 / T20 slice 20k-c: a
+    # row-less pair has no latch; tests/unit/test_sensor_rowless_counter.py.)
     assert not hasattr(_h, "combat_effect_rebind")
     assert "combat_effect_rebind" not in nc._REQUIRED_BINDINGS
     assert "dropped" not in nc.counts()["k1_no_fire"]

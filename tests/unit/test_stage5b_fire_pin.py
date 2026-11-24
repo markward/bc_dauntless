@@ -198,6 +198,14 @@ _NOW_C_T11 = frozenset({
     ("engine.appc.weapon_subsystems", "PhaserSystem._can_engage"),
     ("engine.appc.weapon_subsystems", "_HeldFireWeaponSystem._can_engage"),
 })
+#: C runtime phase 2 Task 20 slice 20k-c: the sensor rule's Python copies
+#: are deleted; the three names ARE the C entry points
+#: (native/src/host/sensor_queries.cc), no Python code.
+_NOW_C_T20K = frozenset({
+    ("engine.appc.sensor_detection", "can_detect"),
+    ("engine.appc.sensor_detection", "is_hidden_by_cloak"),
+    ("engine.appc.sensor_detection", "concealment_at"),
+})
 #: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
 #: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
 #: builds the ship list _k1_system_ships built (Task 2).
@@ -211,7 +219,7 @@ _GONE = frozenset({
 })
 #: Judged wherever entered (see the module docstring); _CLOSURE too, when
 #: its self is a FireScript.
-_ANYWHERE = _NOW_C | _NOW_C_STAGE910 | _GONE | {_SDK_TV}
+_ANYWHERE = _NOW_C | _NOW_C_STAGE910 | _NOW_C_T20K | _GONE | {_SDK_TV}
 
 _IS_STOCK = ("engine.appc.ai_native", "preprocessor_is_stock")
 
@@ -251,14 +259,15 @@ if not _MEMOS_LIVE:
     })
 
 #: The fire path's fallback counters (B13; nc.counts()["fire_fallbacks"]):
-#: the start-firing prescan's, the K1 session's target-list read, the
-#: TargetVisible gate's and subsystems_hidden's. ``hidden_belt_fill``
+#: the start-firing prescan's, the K1 session's target-list read and
+#: subsystems_hidden's (the TargetVisible gate hands nothing back since T20
+#: slice 20k-c). ``hidden_belt_fill``
 #: (combat_field_counts) is a cache fill, not a fallback (PF12), so not here.
 B13_COUNTERS = frozenset({
     "prescan_pending", "prescan_system_row",
-    "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
+    "prescan_ship_row", "prescan_target_row",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
-    "session_target_list", "target_visible_python",
+    "session_target_list",
     "hidden_view", "hidden_target_row", "hidden_frame_row",
     "hidden_source_stale", "hidden_belt_miss",
 })
@@ -478,6 +487,12 @@ def test_every_name_is_spelled_as_the_code_spells_it():
                 key)
             assert getattr(_h, obj.__name__, None) is obj, (
                 "a host function", key, obj)
+            continue
+        if key in _NOW_C_T20K:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 20 slice 20k-c replaced this Python "
+                "def with C", key)
+            assert type(obj).__name__ == "builtin_function_or_method", key
             continue
         if key in _NOW_C_T11F:
             assert getattr(obj, "__code__", None) is None, (

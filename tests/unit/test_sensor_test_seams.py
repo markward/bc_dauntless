@@ -34,12 +34,12 @@ from tests.helpers import sub_members as _sm
 from tests.helpers.art_ship import RowlessObject
 from tests.helpers.rocks import make_major_rock
 from tests.helpers.rowless import forget_row
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
 
 # Every sensor query here is answered by the native kernel
 # (tests/helpers/sensor_refusals.py); a test whose subject is a query it
 # does not answer is marked expects_sensor_refusal.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 QUERIES = ("blocked", "can_detect", "concealment_at",
            "effective_sensor_range", "in_reach", "is_hidden_by_cloak",
@@ -126,15 +126,22 @@ def test_sensor_test_clear_drops_every_override():
     assert sd.concealment_at(b) == 0.0
 
 
-def test_the_override_goes_with_the_mirror():
-    """Keyed by the row handle: combat_clear (here forget_row's wipe) drops
-    it, so the object's NEW row reads the real density."""
+def test_the_override_does_not_follow_an_object_to_a_new_row():
+    """Keyed by the row HANDLE, not the object: after a wipe (forget_row's)
+    the same object's NEW row reads the real density, and the value must be
+    set again. (That the wipe also ERASES the old entry cannot be seen from
+    Python -- the old handle is unreachable either way; it is pinned by the
+    kernel's gtest, SensorDetect.ConcealmentCombinesTheTestLocalValueWith
+    TheProfileTerm.)"""
     s, a, b = _pair()
     c = _ship(s, "C", 50.0)
     _h.sensor_test_set_local_concealment(b, 0.5)
+    assert sd.concealment_at(b) == 0.5              # the twin: it was set
     forget_row(c)
     assert nc.slot(b) is not None
     assert sd.concealment_at(b) == 0.0
+    _h.sensor_test_set_local_concealment(b, 0.25)
+    assert sd.concealment_at(b) == 0.25
 
 
 @pytest.mark.parametrize("make", (object, lambda: None, RowlessObject,
@@ -264,3 +271,22 @@ def test_occ_state_reads_the_caches_and_the_tick_time():
     occ.reset()
     assert _h.sensor_occ_state() == {"pair_sets": 0, "rock_sets": 0,
                                      "tick_time": None}
+
+
+def test_the_value_is_converted_before_the_row_is_read():
+    """A value whose __float__ runs Python that takes the object's row away
+    (row-less via forget_rows, 3e Task 6): the setter converts FIRST and
+    reads the handle after, so it refuses the now row-less object instead of
+    writing under a handle the wipe invalidated."""
+    _s, a, b = _pair()
+
+    class _Wipes:
+        def __float__(self):
+            forget_row(b)
+            return 0.5
+
+    with pytest.raises(ValueError) as e:
+        _h.sensor_test_set_local_concealment(b, _Wipes())
+    assert "no Object row" in str(e.value)
+    assert nc.slot(b) is None
+    assert sd.concealment_at(a) == 0.0

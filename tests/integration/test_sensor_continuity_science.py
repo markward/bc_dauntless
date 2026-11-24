@@ -25,11 +25,11 @@ from engine.appc import (contact_index, science_scan_labels, sensor_contacts,
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.rocks import far_tier
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import set_local_density
 
 # Every sensor query here is answered by the native kernel.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 SCAN_MENU = "Scan Object"
 _exited = []

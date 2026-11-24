@@ -44,9 +44,9 @@ _KINDS = {
 #: Every fallback counter, always present (zeros included).
 _FALLBACK_KEYS = frozenset({
     "prescan_pending", "prescan_system_row",
-    "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
+    "prescan_ship_row", "prescan_target_row",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
-    "target_visible_python", "hidden_target_row", "hidden_frame_row",
+    "hidden_target_row", "hidden_frame_row",
     "hidden_view", "hidden_belt_miss", "hidden_source_stale",
     # Task 2's carry (B13): the K1 session's target-list read made in
     # Python for a list the native read cannot stand for.
@@ -213,10 +213,6 @@ def _pending_push(which):
     return setup
 
 
-def _probe_walk(w, mp):
-    mp.setattr(sensor_detection, "_walking_probes", True)
-
-
 def _audit(w, mp):
     mp.setattr(nc, "_audit", True)
 
@@ -239,7 +235,11 @@ _FALLBACK_SCENES = {
                           "prescan_pending"),
     "pending_push_target": (lambda kind: _pending_push("target"),
                             "prescan_pending"),
-    "probe_walk": (lambda kind: _probe_walk, "prescan_probe_walk"),
+    # (RETIRED, T20 slice 20k-c: the "probe_walk" scene set the deleted
+    # Python probe-walk flag to force prescan_probe_walk. The key is gone:
+    # the kernel's own guard covers a nested call. The native path's cover
+    # is tests/unit/test_native_start_firing.py; a probe walk itself,
+    # tests/unit/test_sensor_probes.py.)
     "audit": (lambda kind: _audit, "prescan_audit"),
     "rowless_parent": (_rowless_parent, "prescan_gate_row"),
 }

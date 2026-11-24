@@ -3,7 +3,7 @@
 Tests are written against the REAL can_detect(observer, target) signature
 (no base_range= param), with real ships in a real set holding a real
 MetaNebula: every query is answered by the native kernel
-(no_python_sensor_rules).
+(no_sensor_refusals).
 
 The ships model no sensor subsystem (a bare ShipClass), so they get the
 `sensorless_range_gu` dial and a few-hundred-GU gap is always within range;
@@ -15,9 +15,9 @@ import pytest
 import App
 from engine.appc import sensor_detection as sd
 from engine.appc.ships import ShipClass
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _Ship(name, x, y, z, set_):

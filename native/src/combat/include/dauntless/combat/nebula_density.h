@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <stdexcept>
 
 // engine/appc/nebula_density.py in C++, bit for bit: the fbm density field a
 // MetaNebula conceals a ship with (sensor_detection._local_concealment).
@@ -24,8 +25,20 @@ struct Sphere {
 bool point_in_spheres(const Sphere* spheres, std::size_t n, double px,
                       double py, double pz);
 
+// A non-finite value reached the noise lattice, where Python's math.floor
+// RAISES (ruling R5): ValueError for a NaN, OverflowError for an infinity
+// (`nan` tells them apart). A std::invalid_argument, so every caller that
+// treats the kernel's invalid_argument as one class still does; the public
+// sensor entries (native/src/host/sensor_queries.cc) catch this one first
+// and raise as the Python did, never a silent answer.
+struct NonFiniteNoise : std::invalid_argument {
+    bool nan;
+    NonFiniteNoise(const char* what, bool is_nan)
+        : std::invalid_argument(what), nan(is_nan) {}
+};
+
 // nebula_density.fbm: 5 octaves of value noise, lacunarity 2.02, gain 0.5.
-// Throws std::invalid_argument where Python's math.floor raises: a non-finite
+// Throws NonFiniteNoise where Python's math.floor raises: a non-finite
 // value reaching the noise lattice.
 double fbm(double x, double y, double z);
 
@@ -35,7 +48,7 @@ void seed_for(double cx, double cy, double cz, double out[3]);
 
 // nebula_density.density: the sphere-union falloff times the saturated fbm.
 // `seed` is the nebula's (sx, sy, sz); `floor` is the Python's density_floor.
-// Throws std::invalid_argument (see fbm) when the point is inside a sphere
+// Throws NonFiniteNoise (see fbm) when the point is inside a sphere
 // and a non-finite drift_t, freq or seed reaches the noise.
 double density(double px, double py, double pz, const Sphere* spheres,
                std::size_t n, const double seed[3], double freq, double gain,

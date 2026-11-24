@@ -15,10 +15,10 @@ from engine.appc.sensor_detection import (
     effective_sensor_range, can_detect,
 )
 from tests.helpers.native_push import setitem_pushed
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
 # Every sensor query here is answered by the native kernel.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _ship_with_sensor(base_range, condition=100.0, max_condition=100.0,

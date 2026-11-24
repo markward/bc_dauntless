@@ -11,7 +11,8 @@ picks a branch:
   * density / fbm are engine.appc.nebula_density's;
   * the profile's sensors column is engine.systems.profile.evaluate's, on
     every checked-in system map;
-  * segment_hits / contains are engine.appc.sensor_occlusion's.
+  * segment_hits / contains are the frozen occlusion oracle's
+    (tests/helpers/oracle_sensor_occlusion.py).
 
 Floats are compared by float.hex(): no tolerance, ever.
 """
@@ -21,7 +22,7 @@ import random
 import pytest
 
 from engine.appc import nebula_density as nd
-from engine.appc import sensor_occlusion as occ
+from tests.helpers import oracle_sensor_occlusion as occ_oracle
 from engine.systems import map as system_map
 from engine.systems import profile, resolve
 
@@ -261,11 +262,11 @@ def test_occlusion_primitives_match():
     rng = random.Random(SEED)
     hits = 0
     for case in _occlusion_cases(rng):
-        expected = occ._segment_hits(*case)
+        expected = occ_oracle._segment_hits(*case)
         assert _h.combat_test_segment_hits(*case) == expected, case
         hits += expected
         ax, ay, az, bx, by, bz, cx, cy, cz, r = case
         for x, y, z in ((ax, ay, az), (bx, by, bz)):
             assert (_h.combat_test_contains(x, y, z, cx, cy, cz, r)
-                    == occ._contains(x, y, z, cx, cy, cz, r)), case
+                    == occ_oracle._contains(x, y, z, cx, cy, cz, r)), case
     assert hits > 100

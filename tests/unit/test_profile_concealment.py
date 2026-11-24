@@ -24,11 +24,11 @@ from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
 from engine.systems import profile as P
 from tests.helpers.native_push import setattr_pushed
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import set_local_density
 
 # Every sensor query here is answered by the native kernel.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 # E3M2_Vesuvi4_P.py places the "Berkeley Start" waypoint at this set-local
 # offset; Vesuvi 4's region anchor sits at (0, 122000, 0) from the star.

@@ -48,6 +48,7 @@
 #include "promotion_native.h"
 #include "shuttle_native.h"
 #include "radiation_chunk.h"
+#include "sensor_queries.h"
 #include "ships_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
@@ -8903,8 +8904,8 @@ int set_target(PyObject* ship, long long target_id) {
 // ── The fire path's fallbacks, counted (Stage 5b, spec B13) ─────────────────
 // Every time a native fire body hands a call to the Python it stands for --
 // StartFiring's prescan (B2), the K1 session's target-list read (Task 2's
-// carry), TargetVisible's gate (Task 4) and subsystems_hidden's inputs
-// (Task 6) -- one named counter goes up. Python reads them all, zeros
+// carry) and subsystems_hidden's inputs (Task 6) -- one named counter goes
+// up (TargetVisible's gate hands nothing back since T20 slice 20k-c). Python reads them all, zeros
 // included, as native_combat.counts()["fire_fallbacks"]
 // (_dauntless_host.fire_fallback_counts()); native_combat.reset() zeroes
 // them. A fallback taken in stock play is a bug to fix (B13). Our design.
@@ -8913,17 +8914,17 @@ namespace firefb {
 
 enum class Key : int {
     prescan_pending, prescan_system_row, prescan_ship_row,
-    prescan_target_row, prescan_probe_walk, prescan_audit, prescan_sets,
-    prescan_kind, prescan_gate_row, target_visible_python, hidden_target_row,
+    prescan_target_row, prescan_audit, prescan_sets,
+    prescan_kind, prescan_gate_row, hidden_target_row,
     hidden_frame_row, hidden_view, hidden_belt_miss, hidden_source_stale,
     session_target_list, kCount
 };
 
 constexpr const char* kNames[] = {
     "prescan_pending", "prescan_system_row",
-    "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
+    "prescan_ship_row", "prescan_target_row",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
-    "target_visible_python", "hidden_target_row", "hidden_frame_row",
+    "hidden_target_row", "hidden_frame_row",
     "hidden_view", "hidden_belt_miss", "hidden_source_stale",
     "session_target_list"};
 static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(Key::kCount));
@@ -9431,13 +9432,13 @@ struct Host {
     PyObject *s_refresh_stale_launches, *s_part_swept;
     PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
     PyObject *s_App, *s_g_kUtopiaModule;
-    PyObject *s_g_kTimerManager, *s_GetGameTime, *s_game_time, *s_depth;
-    PyObject *s_active, *s_now, *s_k1_compute, *s_k1_compute_enter;
+    PyObject *s_GetGameTime, *s_game_time, *s_depth;
+    PyObject *s_active, *s_k1_compute, *s_k1_compute_enter;
     PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
     PyObject *s_k1_log_kernel_no_fires, *s_k1_no_fire;
     PyObject *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
-    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App;
+    PyObject *s_TGPoint3, *s_x, *s_y, *s_z;
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
     PyObject *zero, *one, *kind_shift, *k1_index, *float_zero;
 };
@@ -9471,12 +9472,10 @@ Host& host() {
         p->s_resolve_stale_part_slots = intern("resolve_stale_part_slots");
         p->s_App = intern("App");
         p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
-        p->s_g_kTimerManager = intern("g_kTimerManager");
         p->s_GetGameTime = intern("GetGameTime");
         p->s_game_time = intern("_game_time");
         p->s_depth = intern("_depth");
         p->s_active = intern("active");
-        p->s_now = intern("now");
         p->s_k1_compute = intern("_k1_compute");
         p->s_k1_compute_enter = intern("_k1_compute_enter");
         p->s_k1_compute_exit = intern("_k1_compute_exit");
@@ -9496,7 +9495,6 @@ Host& host() {
         p->s_x = intern("x");
         p->s_y = intern("y");
         p->s_z = intern("z");
-        p->s__App = intern("_App");
         p->why_no_row = intern("no_row");
         p->msg_no_row = intern("a weapon system with no mirror row");
         p->why_tractor_row = intern("tractor_row");
@@ -9517,11 +9515,6 @@ Host& host() {
 Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> args) {
     Ref fn = global(d, name);
     return call(fn.p, args);
-}
-
-// `d[name] = value` (a STORE_GLOBAL).
-void store_global(PyObject* d, PyObject* name, PyObject* value) {
-    if (PyDict_SetItem(d, name, value) < 0) throw py::error_already_set();
 }
 
 double as_double(PyObject* o) {
@@ -9678,30 +9671,13 @@ bool memo_active(Host& h) {
     return truth(v.p);
 }
 
-// native_combat.now(): App.g_kTimerManager.GetGameTime() by its getattr
-// default, 0.0 without one; on any error, the Python clock (0.0).
-double drift_now(Host& h) {
-    try {
-        Ref app = global(h.nc_d, h.s__App);   // `global _App` (its cache)
-        if (app.p == Py_None) {
-            app = import_app(h);
-            store_global(h.nc_d, h.s__App, app.p);
-        }
-        Ref mgr = own(PyObject_GetAttr(app.p, h.s_g_kTimerManager));
-        PyObject* get = nullptr;
-        const int found = lookup_attr(mgr.p, h.s_GetGameTime, &get);
-        if (found < 0) throw py::error_already_set();
-        Ref getter(get);
-        if (found == 0 || get == Py_None) return 0.0;
-        Ref t = call(get, {});
-        Ref f = own(PyNumber_Float(t.p));
-        return PyFloat_AS_DOUBLE(f.p);
-    } catch (py::error_already_set& e) {
-        // `except Exception`: the Python clock answers (it swallows it).
-        if (!e.matches(PyExc_Exception)) throw;
-    }
-    Ref v = call_global(h.nc_d, h.s_now, {});
-    return as_double(v.p);
+// The nebula drift clock (sensor_queries.h drift_now: App.g_kTimerManager.
+// GetGameTime() by its getattr default, 0.0 without one or on any
+// Exception). The sensor entries own it; this delegates.
+double drift_now(Host&) {
+    double t;
+    if (dauntless::host::sensor_queries::drift_now(&t) < 0) throw py::error_already_set();
+    return t;
 }
 
 // _k1_entry(ships): `ships_of()` builds the ship list, only when the part
@@ -10144,7 +10120,7 @@ PyMethodDef entry_def = {
 //     system's live Subsystem row of a weapon-
 //     system kind, its class reading attributes generically; its climbed
 //     ship's live, damageable, placed Object row; a non-None target's live,
-//     placed Object row; sensor_detection._walking_probes and
+//     placed Object row;
 //     native_combat._audit exactly False; for a phaser system both
 //     containing sets answerable; and the gates without side effects
 //     answered from the rows -- offline (weapon_system_offline), cloak
@@ -10154,10 +10130,10 @@ PyMethodDef entry_def = {
 //   * with rows: the ammo gate (a finite empty type calls the engine's
 //     TorpedoSystem._post_cant_fire, captured at install, and returns: B10),
 //     IsOn as `_is_on`, offline / cloak / dewarp, then the tractor engages
-//     (k1session::tractor_start) or, for a target, detect -- cb::can_detect,
-//     sensor_detection.can_detect's counters bumped in place, its ValueError
-//     answered by _py_can_detect, any error read as detectable (the gate's
-//     `except Exception`) -- and engage (a phaser system's
+//     (k1session::tractor_start) or, for a target, detect -- the C
+//     can_detect (sensor_queries::can_detect_rows, counted there; a kernel
+//     refusal reads NOT detectable), any error read as detectable (the
+//     gate's `except Exception`) -- and engage (a phaser system's
 //     PHASER_MAX_RANGE_GU; pulse and tractor True; torpedo none); then the
 //     writes (owned, B5) in the old order and k1session::system(sys, 0.0);
 //   * THE FALLBACK (B2): the deleted Python preambles as the Python calls
@@ -10211,14 +10187,10 @@ Installed& installed() {
 struct Host {
     PyObject* ws_d;     // weapon_subsystems' globals (the old body's)
     PyObject* nc_d;     // native_combat's
-    PyObject* sd_d;     // sensor_detection's
-    PyObject* occ_d;    // sensor_occlusion's
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_GetAvailable;
     PyObject *s_pending_pushes, *s_audit;
-    PyObject *s_walking_probes, *s_counts, *s_native_calls, *s_fallbacks;
-    PyObject *s_py_can_detect, *s_App, *s_g_kUtopiaModule, *s_GetGameTime, *s_now;
     PyObject *s_getattribute;
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
     PyObject *zero, *one, *float_zero;
@@ -10239,8 +10211,6 @@ Host& host() {
         };
         p->ws_d = globals_of("engine.appc.weapon_subsystems");
         p->nc_d = globals_of("engine.appc.native_combat");
-        p->sd_d = globals_of("engine.appc.sensor_detection");
-        p->occ_d = globals_of("engine.appc.sensor_occlusion");
         p->s_is_on = intern("_is_on");
         p->s_is_offline = intern("_is_offline");
         p->s_cloak_blocks = intern("_cloak_blocks_fire");
@@ -10252,15 +10222,6 @@ Host& host() {
         p->s_GetAvailable = intern("GetAvailable");
         p->s_pending_pushes = intern("_pending_pushes");
         p->s_audit = intern("_audit");
-        p->s_walking_probes = intern("_walking_probes");
-        p->s_counts = intern("_counts");
-        p->s_native_calls = intern("native_calls");
-        p->s_fallbacks = intern("fallbacks");
-        p->s_py_can_detect = intern("_py_can_detect");
-        p->s_App = intern("App");
-        p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
-        p->s_GetGameTime = intern("GetGameTime");
-        p->s_now = intern("_now");
         p->s_getattribute = intern("__getattribute__");
         p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
         if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
@@ -10458,8 +10419,6 @@ std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, 
         if (to == nullptr || !xform_ok(m, *to)) return Key::prescan_target_row;
     }
     {
-        Ref walking = global(h.sd_d, h.s_walking_probes);
-        if (walking.p != Py_False) return Key::prescan_probe_walk;
         Ref audit = global(h.nc_d, h.s_audit);
         if (audit.p != Py_False) return Key::prescan_audit;
     }
@@ -10488,94 +10447,18 @@ std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, 
 
 // ── The body ────────────────────────────────────────────────────────────────
 
-// `_nc._counts[key] += 1` (sensor_detection.can_detect's counters).
-void bump(Host& h, PyObject* key) {
-    Ref counts = global(h.nc_d, h.s_counts);
-    Ref cur = own(PyObject_GetItem(counts.p, key));
-    Ref next = own(PyNumber_InPlaceAdd(cur.p, h.one));
-    if (PyObject_SetItem(counts.p, key, next.p) < 0) throw py::error_already_set();
-}
-
-// sensor_occlusion._now(): float(App.g_kUtopiaModule.GetGameTime()); on any
-// error, the Python clock (which answers 0.0).
-double occ_now(Host& h) {
-    try {
-        Ref app = k1session::import_app(k1session::host());
-        Ref utopia = own(PyObject_GetAttr(app.p, h.s_g_kUtopiaModule));
-        Ref t = own(PyObject_CallMethodNoArgs(utopia.p, h.s_GetGameTime));
-        Ref f = own(PyNumber_Float(t.p));
-        return PyFloat_AS_DOUBLE(f.p);
-    } catch (py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
-    }
-    Ref fn = global(h.occ_d, h.s_now);
-    Ref v = call(fn.p, {});
-    return k1session::as_double(v.p);
-}
-
-// What can_detect(observer, target) (sensor_detection.py:520) reads besides
-// the pair, with no optional argument: use_memo is step_memo.active(), the
-// clocks native_combat.now() and sensor_occlusion._now(). Read before the
-// kernel runs, as the Python builds its argument tuple first.
-struct DetectClocks {
-    bool use_memo;
-    double now, occ;
-};
-
-DetectClocks detect_clocks(Host& h) {
-    k1session::Host& kh = k1session::host();
-    const bool use_memo = k1session::memo_active(kh);
-    const double now = k1session::drift_now(kh);
-    return {use_memo, now, occ_now(h)};
-}
-
-// The kernel's can_detect for a registered pair (rows `ship`, `target`):
-// the answer, or nullopt where the binding raises ValueError (the mirror
-// cannot answer: can_detect then counts a fallback and asks _py_can_detect).
-// Any other C++ error propagates. Bumps no counter (the callers bump where
-// the Python does). Shared by start-firing's detect gate and fire::
-// target_visible (Stage 5b B2, B7).
-std::optional<bool> can_detect_rows(const DetectClocks& c, std::int64_t ship,
-                                    std::int64_t target) {
-    try {
-        return cb::can_detect(cb::mirror(), ship, target, c.now, c.use_memo, std::nullopt, true,
-                              std::nullopt, c.occ);
-    } catch (const std::invalid_argument&) {
-        // the binding's ValueError: the mirror cannot answer
-    } catch (const std::domain_error&) {
-    } catch (const std::length_error&) {
-    } catch (const std::range_error&) {
-    }
-    return std::nullopt;
-}
-
-// `not _target_undetectable(self, target)` with rows: can_detect(ship,
-// target) for a registered pair outside a probe walk (can_detect_rows), its
-// counters bumped in place, and the gate's `except Exception: return False`:
-// only an Exception reads "detectable"; a BaseException that is not one
-// (KeyboardInterrupt, SystemExit, from the bump's Python) propagates.
-bool detectable(Host& h, PyObject* sys, PyObject* target, const Rows& r) {
-    const DetectClocks c = detect_clocks(h);
-    try {
-        if (const std::optional<bool> answer = can_detect_rows(c, r.ship, r.target)) {
-            bump(h, h.s_native_calls);
-            return *answer;
-        }
-    } catch (py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
-        return true;   // raised past can_detect, caught by the gate
-    } catch (const std::exception&) {
-        return true;   // a C++ error: an Exception (RuntimeError) at the boundary
-    }
-    bump(h, h.s_fallbacks);
-    try {
-        Ref ship = method(sys, h.s_GetParentShip, {});
-        Ref fn = global(h.sd_d, h.s_py_can_detect);
-        return truth(call(fn.p, {ship.p, target}).p);
-    } catch (py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
-        return true;
-    }
+// `not _target_undetectable(self, target)` with rows: the C can_detect for
+// the pair (sensor_queries::can_detect_rows: step_memo, the two clocks, the
+// kernel; counted there; a kernel refusal reads NOT detectable, Ruling
+// T20k-1 K-5), inside the gate's `except Exception: return False`: only an
+// Exception reads "detectable"; a BaseException that is not one
+// (KeyboardInterrupt, SystemExit, from a clock's Python) propagates.
+bool detectable(const Rows& r) {
+    const int got = dauntless::host::sensor_queries::can_detect_rows(r.ship, r.target);
+    if (got >= 0) return got == 1;
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) throw py::error_already_set();
+    PyErr_Clear();
+    return true;   // raised past can_detect, caught by the gate
 }
 
 // StartFiring's writes, in the old body's order (B5).
@@ -10609,7 +10492,7 @@ void native(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kin
         return;
     }
     if (target != Py_None) {
-        if (!detectable(h, sys, target, r)) return;
+        if (!detectable(r)) return;
         // _can_engage: PhaserSystem's PHASER_MAX_RANGE_GU; _HeldFire's True
         // (pulse, tractor); TorpedoSystem has none.
         const cb::Mirror& m = cb::mirror();
@@ -11624,9 +11507,9 @@ py::object rate_or_reason(PyObject* inst, PyObject* target, PyObject* app) {
 //         StartFiring patched on a weapon-system class or instance is not
 //         called (programme §3.2). A type of no kind is called by attribute;
 //       - TargetVisible is decided per FireScript type (target_visible; B7):
-//         our sensor gate runs here (can_detect native for a registered
-//         pair, else the gate's own can_detect, counted
-//         target_visible_python), the SDK's stub writes 1, any other
+//         our sensor gate runs here (can_detect is the C entry's body for
+//         every pair; a row-less one is its counted refusal), the SDK's
+//         stub writes 1, any other
 //         method (and an instance's own attribute) is called;
 //   * ChooseTargetSubsystem (with GetTargetableSubsystems,
 //     RateSubsystemForTargeting, PickTargetSubsystemFromList and
@@ -11728,11 +11611,10 @@ struct Host {
     // modules whose globals the decision and the gate read at call time,
     // and the AI class GetShip's type test reads.
     PyObject* tv_gate;      // ai_sensor_gate._gated_fire_script_target_visible (held)
-    PyObject* gate_d;       // ai_sensor_gate's globals (the gate's can_detect)
+    PyObject* gate_d;       // ai_sensor_gate's globals (tv_gate's)
     PyObject* ai_native_d;  // ai_native's globals (is_stock_sdk_function)
     PyTypeObject* ai_cls;   // engine.appc.ai.ArtificialIntelligence (held)
     PyObject *s_is_stock_sdk_function, *s_tv_qualname, *s_dauntless_wraps, *s__ship;
-    PyObject* s_can_detect;
 };
 
 Host& host() {
@@ -11942,7 +11824,6 @@ Host& host() {
         p->s_tv_qualname = intern("FireScript.TargetVisible");
         p->s_dauntless_wraps = intern("_dauntless_wraps");
         p->s__ship = intern("_ship");
-        p->s_can_detect = intern("can_detect");
         return p;
     }();
     return *h;
@@ -13735,32 +13616,24 @@ TvKind tv_kind(PyObject* self) {
     return kind;
 }
 
-// The gate's `can_detect(ship, pTarget)` (sensor_detection.py:520's
-// dispatch): native for a registered pair outside a probe walk and the
-// audit (a ValueError: counted, _py_can_detect; native: counted), else
-// nullopt -- the caller calls the gate's own can_detect.
-std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
-    startfire::Host& sh = startfire::host();
-    {
-        pyhelp::Ref walking = pyhelp::global(sh.sd_d, sh.s_walking_probes);
-        if (walking.p != Py_False) return std::nullopt;
+// The gate's `can_detect(ship, pTarget)`: the C entry's body for the pair
+// (sensor_queries.h), for EVERY pair. A ship or target with no Object row
+// is the entry's counted refusal (python_rowless): not visible. The name
+// `ai_sensor_gate.can_detect` is bound to the C entry and is never looked
+// up here (Ruling CPA-48 N-2): a patch of it is seen by Python callers only.
+bool gate_can_detect(PyObject* ship, PyObject* target) {
+    namespace sq = dauntless::host::sensor_queries;
+    const std::int64_t a = dauntless::host::native_base::handle_of(ship, cb::Kind::Object);
+    const std::int64_t b =
+        a < 0 ? -1 : dauntless::host::native_base::handle_of(target, cb::Kind::Object);
+    if (b < 0) {
+        ++sq::counts().python_rowless;
+        ++sq::totals().python_rowless;
+        return false;
     }
-    const std::int64_t a = startfire::row_of(sh, ship, cb::Kind::Object);
-    if (a < 0) return std::nullopt;
-    const std::int64_t b = startfire::row_of(sh, target, cb::Kind::Object);
-    if (b < 0) return std::nullopt;
-    {
-        pyhelp::Ref audit = pyhelp::global(sh.nc_d, sh.s_audit);
-        if (audit.p != Py_False) return std::nullopt;
-    }
-    const startfire::DetectClocks clocks = startfire::detect_clocks(sh);
-    if (const std::optional<bool> answer = startfire::can_detect_rows(clocks, a, b)) {
-        startfire::bump(sh, sh.s_native_calls);
-        return answer;
-    }
-    startfire::bump(sh, sh.s_fallbacks);
-    pyhelp::Ref fn = pyhelp::global(sh.sd_d, sh.s_py_can_detect);
-    return truth(pyhelp::call(fn.p, {ship, target}).p);
+    const int got = sq::can_detect_rows(a, b);
+    if (got < 0) throw py::error_already_set();
+    return got == 1;
 }
 
 // Our gate, statement for statement (ai_sensor_gate.py:208):
@@ -13769,10 +13642,8 @@ std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
 //   self.bTargetVisible = 1 if (ship is None or can_detect(ship, pTarget)) else 0
 // GetShip is the `_ship` slot getter for an ArtificialIntelligence (a type
 // test, not an override check: programme spec §3.2), a
-// call for any other object. When can_detect is not native for the pair
-// (a row-less ship or target, a probe walk, the audit), the gate's own
-// can_detect is called (counted target_visible_python, B13): every read
-// before it was the gate's, so nothing runs twice.
+// call for any other object. can_detect is the C entry's body for every
+// pair (gate_can_detect).
 void gate_body(PyObject* self, PyObject* target) {
     auto& h = host();
     PyObject* raw = nullptr;
@@ -13796,14 +13667,8 @@ void gate_body(PyObject* self, PyObject* target) {
     if (is_none(ship.ptr())) {
         firefb::count(firefb::Native::target_visible_native);
     } else {
-        if (const std::optional<bool> answer = gate_can_detect(ship.ptr(), target)) {
-            visible = *answer;
-            firefb::count(firefb::Native::target_visible_native);
-        } else {
-            firefb::count(firefb::Key::target_visible_python);
-            pyhelp::Ref fn = pyhelp::global(h.gate_d, h.s_can_detect);
-            visible = truth(call_fn(fn.p, {ship.ptr(), target}).ptr());
-        }
+        visible = gate_can_detect(ship.ptr(), target);
+        firefb::count(firefb::Native::target_visible_native);
     }
     set_attr(self, h.s_bTargetVisible, visible ? h.int_one : h.int_zero);
 }
@@ -15488,11 +15353,10 @@ using pyhelp::global;
 using startfire::need;
 
 struct Host {
-    PyObject *nc_d, *sd_d, *sm_d, *ft_d, *game_d;
+    PyObject *nc_d, *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
-    PyObject *s_audit, *s_profiles, *s_native_calls, *s_fallbacks;
-    PyObject *s_py_is_hidden_by_cloak, *s_py_concealment_at, *s_concealment_at;
+    PyObject *s_audit, *s_profiles;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
@@ -15513,7 +15377,6 @@ Host& host() {
             return need(PyObject_GetAttrString(m.p, name));  // held
         };
         p->nc_d = globals_of("engine.appc.native_combat");
-        p->sd_d = globals_of("engine.appc.sensor_detection");
         p->sm_d = globals_of("engine.appc.sensor_media");
         p->ft_d = globals_of("engine.rocks.far_tier");
         p->game_d = globals_of("engine.core.game");
@@ -15528,11 +15391,6 @@ Host& host() {
         Py_INCREF(p->UNSET);
         p->s_audit = intern("_audit");
         p->s_profiles = intern("_profiles");
-        p->s_native_calls = intern("native_calls");
-        p->s_fallbacks = intern("fallbacks");
-        p->s_py_is_hidden_by_cloak = intern("_py_is_hidden_by_cloak");
-        p->s_py_concealment_at = intern("_py_concealment_at");
-        p->s_concealment_at = intern("concealment_at");
         p->s_subsystems_hidden = intern("subsystems_hidden");
         p->s_tiles = intern("_tiles");
         p->s_belt_cache = intern("_belt_cache");
@@ -16114,23 +15972,6 @@ std::optional<Key> field_strength(Host& h, const Target& t, double* out) {
 
 // ── subsystems_hidden ───────────────────────────────────────────────────────
 
-// `_nc._counts[key] += 1` (startfire's).
-void bump(PyObject* key) { startfire::bump(startfire::host(), key); }
-
-// A kernel call's ValueError (pybind's translation of these): the Python's
-// `except ValueError` fallback.
-template <class F>
-std::optional<decltype(std::declval<F>()())> kernel_or_value_error(F&& f) {
-    try {
-        return f();
-    } catch (const std::invalid_argument&) {
-    } catch (const std::domain_error&) {
-    } catch (const std::length_error&) {
-    } catch (const std::range_error&) {
-    }
-    return std::nullopt;
-}
-
 // `x >= threshold` for a value the Python returned.
 bool at_least(PyObject* x, double threshold) {
     Ref t = own(PyFloat_FromDouble(threshold));
@@ -16141,37 +15982,20 @@ bool at_least(PyObject* x, double threshold) {
 
 // medium_unknown's concealment step: sensor_detection.concealment_at(obj)
 // inside `except Exception: log_swallowed(...); 0.0`; then `>= threshold`.
-bool concealed(Host& h, PyObject* obj, const Target& t, double threshold) {
-    auto swallowed = [&](py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
+// The C entry's body for the target's row (sensor_queries.h: the drift
+// clock, the kernel, counted there; a refusal is 0.0), audited or not: the
+// name `concealment_at` is bound to that entry and is never looked up here.
+bool concealed(Host& h, const Target& t, double threshold) {
+    double c = 0.0;
+    if (dauntless::host::sensor_queries::concealment_at_row(t.row, &c) < 0) {
+        py::error_already_set e;
+        if (!e.matches(PyExc_Exception)) throw e;
         // The C log (dev_log.h; Ruling OVR-1 slice 4f: no lookup).
         if (dauntless::host::dev_log::log_swallowed(h.s_ctx_conceal, e.value().ptr()) < 0)
             throw py::error_already_set();
         return 0.0 >= threshold;
-    };
-    try {
-        if (glob(h.nc_d, h.s_audit) == Py_False && cb::mirror().object(t.row) != nullptr) {
-            // concealment_at: _nc._h.combat_concealment_at(a, _nc.now())
-            const double now = k1session::drift_now(k1session::host());
-            std::optional<double> c;
-            try {
-                c = kernel_or_value_error([&] { return cb::concealment_at(cb::mirror(), t.row, now); });
-            } catch (...) {
-                k1session::rethrow_as_python();   // the binding's other errors
-            }
-            if (c) {
-                bump(h.s_native_calls);
-                return *c >= threshold;
-            }
-            bump(h.s_fallbacks);
-            Ref fn = global(h.sd_d, h.s_py_concealment_at);
-            return at_least(call(fn.p, {obj}).p, threshold);
-        }
-        Ref fn = global(h.sd_d, h.s_concealment_at);
-        return at_least(call(fn.p, {obj}).p, threshold);
-    } catch (py::error_already_set& e) {
-        return swallowed(e);
     }
+    return c >= threshold;
 }
 
 // sensor_media.subsystems_hidden(obj). `probe`: nullopt where a fallback
@@ -16188,20 +16012,10 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
     // Answered here (an input below may still be a counted fallback).
     if (!probe) firefb::count(firefb::Native::hidden_native);
     // sensor_detection.is_hidden_by_cloak(obj)
-    std::optional<bool> cloaked;
-    try {
-        cloaked = kernel_or_value_error([&] { return cb::is_hidden_by_cloak(cb::mirror(), t.row); });
-    } catch (...) {
-        k1session::rethrow_as_python();
-    }
-    if (cloaked) {
-        bump(h.s_native_calls);
-    } else {
-        bump(h.s_fallbacks);
-        Ref fn = global(h.sd_d, h.s_py_is_hidden_by_cloak);
-        cloaked = truth(call(fn.p, {obj}).p);
-    }
-    if (*cloaked) return true;
+    // (sensor_queries.h: counted there; a kernel refusal is False)
+    const int cloaked = dauntless::host::sensor_queries::is_hidden_by_cloak_row(t.row);
+    if (cloaked < 0) throw py::error_already_set();
+    if (cloaked == 1) return true;
     // medium_unknown: field_strength_at(obj) >= field_unknown_threshold
     const cb::Globals& g = cb::mirror().globals();
     double fs = 0.0;
@@ -16213,7 +16027,7 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
     } else if (fs >= g.field_unknown_threshold) {
         return true;
     }
-    return concealed(h, obj, t, g.nebula_unknown_threshold);
+    return concealed(h, t, g.nebula_unknown_threshold);
 }
 
 // ── Bindings ────────────────────────────────────────────────────────────────
@@ -23378,6 +23192,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::breakup::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::rocks::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::sensor_queries::install(m.ptr()) < 0) throw py::error_already_set();
     // Rock promotion (promotion_native.h; C runtime phase 2 T19b S6).
     if (dauntless::host::promotion_native::install(m.ptr()) < 0) throw py::error_already_set();
     // The Tau Ceti shuttle service (shuttle_native.h; C runtime phase 2 T19b S7a).
@@ -25530,6 +25345,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // The thread FIRST: nothing converted, nothing written.
                   dauntless::host::store_offmain::require_main(
                       "sensor_test_set_local_concealment");
+                  // The value BEFORE the row: its __float__ can run Python
+                  // (which can take the row away); the handle is read after.
+                  double v = 0.0;
+                  if (!value.is_none()) {
+                      v = PyFloat_AsDouble(value.ptr());
+                      if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
+                  }
                   const std::int64_t h = dauntless::host::native_base::handle_of(
                       obj.ptr(), cb::Kind::Object);
                   if (h < 0 || cb::mirror().object(h) == nullptr)
@@ -25541,8 +25363,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       values.erase(h);
                       return;
                   }
-                  const double v = PyFloat_AsDouble(value.ptr());
-                  if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
                   values[h] = v;
               },
               py::arg("obj"), py::arg("value"),

@@ -2,6 +2,8 @@
 
 # `can_detect` port map: native combat step K1 / §7.6 items 2-4
 
+> **Superseded in part (2026-11-24, C runtime phase 2 Task 20 slice 20k-c):** the Python rule this map describes is DELETED from `engine/appc/sensor_detection.py` and `sensor_occlusion.py`. The kernel (`native/src/combat/src/sensor_detect.cc`) is the one implementation; the modules' public names are C entry points (`native/src/host/sensor_queries.{h,cc}`). There is no dispatch and no fallback: an object with no mirror row, or a question the kernel cannot answer, is a counted REFUSAL (False / 0.0), never a Python answer; only a non-finite value in the nebula noise still raises (ruling R5). The latch, memo, probe-walk guard, occlusion caches and query counts are the kernel's alone. Every "falls back to Python" / "the wrapper" sentence and every `sd` / `occ` line number below is history; the deleted text is frozen verbatim as the differentials' reference in `tests/helpers/oracle_sensor_detection.py` and `oracle_sensor_occlusion.py`.
+
 > **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
 
 

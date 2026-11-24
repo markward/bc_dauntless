@@ -10,7 +10,7 @@ time); a ship is put in the dense nebula core (hidden: `not can_detect`) by
 pinning its local nebula density through the sensor kernel's test seam
 (tests/helpers/sensor_scene.py set_local_density), and inside a jamming
 nebula by a real MetaNebula (jam_nebula). Every sensor query here is answered
-by the native kernel (no_python_sensor_rules). Rulings 1A/2A (Mark,
+by the native kernel (no_sensor_refusals). Rulings 1A/2A (Mark,
 2026-10-05): only HIDDEN contacts run the lost-track clock -- cloak and a
 medium alone never lose the track (a medium only changes the display).
 Bridge.HelmMenuHandlers.ExitedSet is reached through the
@@ -30,7 +30,7 @@ from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
 from tests.helpers.native_push import setattr_pushed, setitem_pushed
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import jam_nebula, set_local_density
 
 
@@ -40,7 +40,7 @@ from tests.helpers.sensor_scene import jam_nebula, set_local_density
 # riding on the default. Harmless for the
 # tests in this module with no rocks.
 pytestmark = pytest.mark.usefixtures("occlusion_enabled",
-                                     "no_python_sensor_rules")
+                                     "no_sensor_refusals")
 
 _exited_events: list = []
 

@@ -5,7 +5,7 @@ over-boost -- and the nebula jam that cancels both
 be inside, with that ship's local density pinned to 0.0 through the kernel's
 test seam, so the dense-core gate cannot answer instead of the jam and hide
 what these tests pin. Every query here is answered by the native kernel
-(no_python_sensor_rules), except in the tests marked expects_sensor_refusal,
+(no_sensor_refusals), except in the tests marked expects_sensor_refusal,
 whose subject is a rule only the Python has."""
 from tests.helpers import sub_members as _sm
 import pytest
@@ -18,10 +18,10 @@ from engine.appc.subsystems import SensorSubsystem, CloakingSubsystem
 from tests.helpers.rocks import occlusion_enabled  # noqa: F401  (fixture)
 from tests.helpers.native_push import setitem_pushed
 from tests.helpers.rowless import forget_row
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import jam_nebula, set_local_density
 
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _observer_in_set(base_range=2000.0):
@@ -81,24 +81,25 @@ def test_not_jammed_with_no_nebulae_even_inside_profile_concealment():
     assert sd.jammed(obs, tgt) is False
 
 
-@pytest.mark.expects_sensor_refusal
-def test_jammed_never_raises_on_a_broken_nebula(monkeypatch):
-    """The PYTHON rule's guard (`_py_jammed`), which answers for a row-less
-    observer: a nebula whose IsObjectInNebula raises answers "not in it".
-    The kernel calls no Python and has no such nebula."""
+def test_jammed_asks_no_nebula_python(monkeypatch):
+    """`jammed` is the kernel's, answered from the mirror's copy of each
+    MetaNebula's spheres: a nebula whose own IsObjectInNebula would raise is
+    never asked, and the answer is the real one. (This replaces
+    test_jammed_never_raises_on_a_broken_nebula, RETIRED with its subject --
+    the deleted Python rule's try/except around a fake nebula -- in T20 slice
+    20k-c: there is no Python nebula call left to guard.)"""
     s, obs, _ = _observer_in_set()
     tgt = _ship_at(s, "t", 5000.0)
+    assert sd.jammed(obs, tgt) is False             # the twin: no nebula yet
+    neb = jam_nebula(s, tgt)
     asked = []
 
-    class _Broken:
-        def IsObjectInNebula(self, obj):
-            asked.append(obj)
-            raise RuntimeError("boom")
-
-    monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: (_Broken(),))
-    forget_row(obs)                 # row-less via forget_rows (3e Task 6)
-    assert sd.jammed(obs, tgt) is False
-    assert asked == [obs]           # the broken nebula was really asked
+    def boom(obj):
+        asked.append(obj)
+        raise RuntimeError("boom")
+    monkeypatch.setattr(neb, "IsObjectInNebula", boom, raising=False)
+    assert sd.jammed(obs, tgt) is True
+    assert asked == []
 
 
 def test_jammed_is_false_for_an_observer_in_no_set():
@@ -335,17 +336,20 @@ def test_scan_area_then_memory_lists_far_ships_by_name():
 # ── unguarded power read (fix 4) ────────────────────────────────────────────
 
 @pytest.mark.expects_sensor_refusal
-def test_beyond_range_reach_memory_without_normal_power_percentage():
-    """The PYTHON rule's guard: the kernel cannot name a sensors object
-    that is no SensorSubsystem (ValueError), so the Python answers.
+def test_a_sensors_object_that_is_no_sensor_subsystem_is_refused():
+    """A minimal stand-in for the sensors (no SensorSubsystem, so no row the
+    kernel can name) makes the observer's question one the kernel REFUSES:
+    not detected, counted, never raised. The same far contact IS reached by
+    memory through real sensors (the twin).
 
-    `_beyond_range_reach` guards `IsObjectKnown` with `implements` but used
-    to call `GetNormalPowerPercentage()` unguarded. An observer whose sensors
-    object has no such method (a minimal fake, not a real SensorSubsystem)
-    must still be detected by memory, with no exception -- treating a missing
-    method as "not boosted", consistent with the guard beside it."""
-    s, obs, _ = _observer_in_set(2000.0)
+    (This replaces test_beyond_range_reach_memory_without_normal_power_
+    percentage, whose subject was the deleted Python rule's `implements`
+    guard around such a stand-in's missing GetNormalPowerPercentage; T20
+    slice 20k-c.)"""
+    s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 50000.0)
+    sensors.AddKnownObject(far)
+    assert sd.can_detect(obs, far) is True          # memory, real sensors
 
     class _NoBoostSensors:
         def IsDisabled(self): return False
@@ -354,4 +358,6 @@ def test_beyond_range_reach_memory_without_normal_power_percentage():
         def IsObjectKnown(self, obj): return 1 if obj is far else 0
 
     obs.SetSensorSubsystem(_NoBoostSensors())
-    assert sd.can_detect(obs, far) is True
+    before = sd.counts()["refused"]
+    assert sd.can_detect(obs, far) is False
+    assert sd.counts()["refused"] == before + 1

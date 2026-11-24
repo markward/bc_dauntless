@@ -125,10 +125,9 @@ import _dauntless_host as _h
 _enabled = False
 _audit = False
 _failures: list = []
-# Dispatched queries (sensor_detection, sensor_occlusion) the kernel answered,
-# and the ones that fell back to the Python on its ValueError (a row-less
-# object: the `_py_*` rules answer it).
-_counts = {"native_calls": 0, "fallbacks": 0}
+# The sensor queries (sensor_detection, sensor_occlusion) the kernel answered
+# and the ones it refused are counted in C (native/src/host/sensor_queries.h):
+# counts() reads them as "native_calls" / "fallbacks", reset() zeroes them.
 # Fire control's no-fires found by this driver, not the kernel (fire control
 # native only, R2, R3; k1_no_fire, summed with the kernel's by name, and each
 # why logged once: _k1_no_fire): "no_row" (a weapon or system the mirror has
@@ -717,8 +716,8 @@ def reset() -> None:
                     and _is_weapon_system_property(obj)):
                 _push_slot0_row(obj)
     _pulse_stale = False
-    _counts["native_calls"] = 0
-    _counts["fallbacks"] = 0
+    if available():
+        _h.sensor_reset_counts()
     for k in _k2_steps:
         _k2_steps[k] = 0
     _k2_iids_cache[:] = [None, -1, None]
@@ -895,12 +894,13 @@ def counts() -> dict:
     included; _dauntless_host.fire_fallback_counts): every hand-back of a
     native fire body to the Python it stands for -- StartFiring's prescan
     (prescan_pending, _system_row, _ship_row, _target_row,
-    _probe_walk, _audit, _sets, _kind, _gate_row: the rows could not answer
+    _audit, _sets, _kind, _gate_row: the rows could not answer
     every gate, so the old body called them by name), the K1 session's
-    target-list read made in Python (session_target_list), TargetVisible's
-    and subsystems_hidden's (target_visible_python, hidden_*). In stock play
+    target-list read made in Python (session_target_list) and
+    subsystems_hidden's (hidden_*). In stock play
     each should stay 0: one taken is a bug to fix, not a path to keep."""
-    c = dict(_counts)
+    sensor = _h.sensor_counts()
+    c = {"native_calls": sensor["native"], "fallbacks": sensor["refused"]}
     c.update(_k2_steps)
     c["owned_refs"] = owned_ref_counts()
     if available():
@@ -6361,10 +6361,11 @@ def slot(obj):
 
 
 def now() -> float:
-    """The nebula drift clock, today's sensor_detection._game_time() value:
+    """The nebula drift clock (the sensor entries read the same value in C,
+    native/src/host/sensor_queries.h drift_now):
     App.g_kTimerManager.GetGameTime(), or 0.0 when that fails. The shim's
     TGTimerManager has no GetGameTime, so this is 0.0 today -- NOT the
-    occlusion cache's clock (sensor_occlusion._now, the Utopia game time).
+    occlusion cache's clock (the Utopia game time).
     The getattr default spares the native path a raised AttributeError per
     call; the value is the same."""
     global _App

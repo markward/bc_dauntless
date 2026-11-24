@@ -270,24 +270,30 @@ def test_the_app_call_observer_sees_native_update_calls_only_while_set(
 
 def test_a_patch_of_ai_sensor_gate_can_detect_is_not_seen_with_rows(
         one_fire, monkeypatch):
-    """B3: with rows, the gate's can_detect is the native one; a patch of
-    ai_sensor_gate.can_detect does not steer it. With no row for the target
-    the Python gate runs (counted target_visible_python) and sees it."""
+    """B3 + Ruling CPA-48 N-2: the gate's can_detect is the C entry's body
+    for EVERY pair; a patch of ai_sensor_gate.can_detect does not steer it.
+    A target with no row (row-less via forget_rows, 3e Task 6) is the
+    entry's counted refusal: not visible, and still no Python gate."""
+    from engine.appc import sensor_detection as sd
     hits = []
     monkeypatch.setattr(ai_sensor_gate, "can_detect",
                         lambda *a, **k: hits.append(a) or False)
     scene = one_fire()
+    sd.reset_counts()
     scene.update(1)                      # bTargetVisible starts 0: it looks
     assert hits == []
-    assert scene.inst.bTargetVisible == 1
-    assert _fallbacks()["target_visible_python"] == 0
+    assert scene.inst.bTargetVisible == 1            # the positive twin
+    assert sd.counts()["native"] >= 1
+    assert sd.counts()["python_rowless"] == 0
+    assert "target_visible_python" not in _fallbacks()
 
     rowless.forget_row(scene.w.vorcha)
-    scene.inst.bTargetVisible = 0
+    scene.inst.bTargetVisible = 0                    # so the gate looks
+    sd.reset_counts()
     scene.update(1)
-    assert len(hits) == 1
-    assert scene.inst.bTargetVisible == 0            # the patch answered
-    assert _fallbacks()["target_visible_python"] == 1
+    assert hits == []
+    assert sd.counts() == {"native": 0, "python_rowless": 1, "refused": 0}
+    assert scene.inst.bTargetVisible == 0            # refused: not visible
 
 
 def _tree_with(monkeypatch, scene, hook):
@@ -358,7 +364,6 @@ def test_target_visible_without_a_ship_writes_one(how, one_fire,
         out[force_python] = (scene.inst.bTargetVisible, entered)
     assert out[True] == (1, ["_gated_fire_script_target_visible"]), out
     assert out[False] == (1, []), out
-    assert _fallbacks()["target_visible_python"] == 0
 
 
 _CONTEXTS: list = []
@@ -368,8 +373,10 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
                                                              monkeypatch):
     """B11: an SDK callback the native Update makes (a UsingWeaponType
     hook) reads "stand-in"; a Python fallback gate our bodies call --
-    start-firing's (a target with no row) and TargetVisible's (PF7) --
-    reads "engine". Outside every native body: None."""
+    start-firing's old body, run here under the audit flag (prescan_audit):
+    its offline gate and its detect gate -- reads "engine". (TargetVisible's gate has no Python
+    fallback since T20 slice 20k-c.) Outside every native body: None."""
+    from engine.appc import sensor_detection as sd
     scene = one_fire()
     inst = scene.inst
 
@@ -378,17 +385,17 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
             _CONTEXTS.append(("hook", _h.native_context()))
     _tree_with(monkeypatch, scene, _Hook())
     real_offline = ws._is_offline
-    real_detect = ai_sensor_gate.can_detect
+    real_detect = sd.can_detect
     monkeypatch.setattr(
         ws, "_is_offline",
         lambda s: _CONTEXTS.append(("offline", _h.native_context()))
         or real_offline(s))
     monkeypatch.setattr(
-        ai_sensor_gate, "can_detect",
+        sd, "can_detect",
         lambda a, b: _CONTEXTS.append(("detect", _h.native_context()))
         or real_detect(a, b))
     del _CONTEXTS[:]
-    rowless.forget_row(scene.w.vorcha)
+    monkeypatch.setattr(nc, "_audit", True)
     inst.bCallUsingWeaponTypeFunc = 1
     scene.update(3)                      # look, choose, fire the phasers
     assert ("hook", "stand-in") in _CONTEXTS, _CONTEXTS
@@ -396,8 +403,7 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
     assert ("offline", "engine") in _CONTEXTS, _CONTEXTS
     assert {c for _w, c in _CONTEXTS} == {"stand-in", "engine"}, _CONTEXTS
     assert _h.native_context() is None
-    fb = _fallbacks()
-    assert fb["target_visible_python"] >= 1 and fb["prescan_target_row"] >= 1
+    assert _fallbacks()["prescan_audit"] >= 1
     del _CONTEXTS[:]
 
 

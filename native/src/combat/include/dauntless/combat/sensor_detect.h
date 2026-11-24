@@ -8,34 +8,42 @@
 
 #include "dauntless/combat/mirror.h"
 
-// The native sensor-detection kernel: engine/appc/sensor_detection.py
-// (`can_detect` and its pieces) and engine/appc/sensor_occlusion.py
-// (`blocked`), answered from the Mirror with no Python crossing.
+// The sensor-detection kernel: THE rule behind engine/appc/
+// sensor_detection.py (`can_detect` and its pieces) and engine/appc/
+// sensor_occlusion.py (`blocked`), answered from the Mirror with no Python
+// crossing. It is the one implementation (C runtime phase 2 Task 20 slice
+// 20k-c): the modules' public names are C entry points over it
+// (native/src/host/sensor_queries.h).
 //
-// Each function is a line-for-line port of the Python function of the SAME
-// NAME, in its gate order (docs/reference/engine/native-combat/
-// can-detect-inputs.md §1, §4, §9.3), so the two read side by side. Floats
+// Each function is a line-for-line port of the deleted Python function of
+// the SAME NAME (frozen in tests/helpers/oracle_sensor_detection.py and
+// oracle_sensor_occlusion.py, the differentials' reference), in its gate
+// order (docs/reference/engine/native-combat/can-detect-inputs.md §1, §4,
+// §9.3), so the two read side by side. Floats
 // are Python's: double, the same operand order, py_min/py_max in Python's
 // argument order, and every comparison written so a NaN takes the branch
 // Python takes.
 //
-// Arguments are Object row handles. `now` is a game time the Python reads
-// itself: in concealment_at, the nebula drift clock
-// (App.g_kTimerManager.GetGameTime() via sensor_detection._game_time); in
-// occ_blocked, the occlusion cache's clock (App.g_kUtopiaModule.GetGameTime()
-// via sensor_occlusion._now). These are NOT the same value today (CDM §3 #12
+// Arguments are Object row handles. `now` is a game time the caller reads
+// (sensor_queries.h drift_now / occ_now): in concealment_at, the nebula
+// drift clock (App.g_kTimerManager.GetGameTime()); in occ_blocked, the
+// occlusion cache's clock (App.g_kUtopiaModule.GetGameTime()). These are
+// NOT the same value today (CDM §3 #12
 // assumed they were): the shim's TGTimerManager has no GetGameTime, so the
 // drift clock reads 0.0. can_detect, which needs both, takes `occ_now`.
 //
-// FALLBACK. Every function throws std::invalid_argument (Python ValueError)
-// when it cannot answer exactly as the Python would, so the caller asks the
-// Python instead:
+// REFUSAL. Every function throws std::invalid_argument when it cannot
+// answer exactly as the Python rule would. No caller asks Python instead:
+// the public entries count a refusal and answer False / 0.0
+// (sensor_queries.h), the kernels count their own (k*_refusals). The cases:
 //   * a ref it reaches reads kRefUnrepresentable (-2): a non-None Python
 //     referent the mirror cannot name. -1 is None and is answered here;
 //   * a ref it reaches names a row that is gone (stale);
 //   * an Object's transform is invalid (Python's _get_xyz would log and read
 //     the origin; unreachable for a registered object, CDM §9.5);
-//   * the nebula noise meets a non-finite value (Python raises; R5);
+//   * the nebula noise meets a non-finite value (nebula_density.h
+//     NonFiniteNoise: Python raises there, and the public entries raise
+//     too, never a silent answer; R5);
 //   * a case the mirror cannot prove matches the Python: a plain (non-Meta)
 //     Nebula in `jammed` (Python calls a _Stub), a parent ship with no
 //     ShipClass flag in `_out_of_action`, a MetaNebula with no _fbm.
@@ -45,7 +53,7 @@
 // and the occlusion caches, exactly where and when the Python writes its own.
 // A throw can leave a write the Python would ALSO have made before raising at
 // the same point (a latch flip, a rebuilt rock list); re-asking the same
-// question gives the same answer, so a fallback re-run is unaffected.
+// question gives the same answer.
 
 namespace dauntless::combat {
 
@@ -174,8 +182,9 @@ std::vector<int64_t> latch_snapshot(const Mirror& m, int64_t target);
 void latch_restore(Mirror& m, int64_t target,
                    const std::vector<int64_t>& observers);
 
-// Every latched (observer, target) pair `h` is in, either side, sorted: what
-// a row about to be dropped hands to the Python latch (Task 6 fix 2).
+// Every latched (observer, target) pair `h` is in, either side, sorted (a
+// readback: the latch is the kernel's alone, and an unregistered row's pairs
+// are dropped with it, SensorState::drop_object).
 std::vector<std::pair<int64_t, int64_t>> latch_pairs_of(const Mirror& m,
                                                         int64_t h);
 

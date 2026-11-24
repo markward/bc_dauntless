@@ -1174,13 +1174,15 @@ ALLOW = {
         "is fetched here; transform_point is the C body since A8c-3 H13)"),
     # hit_present.cc
     (_HB + "hit_present.cc", "hit_present::game_time"): (("GetGameTime",), _CLOCK),
+    # sensor_queries.cc: the sensor queries' two clocks (T20 slice 20k-c; they
+    # were k1session::drift_now's and startfire::occ_now's rows, which now
+    # delegate / are gone)
+    (_HB + "sensor_queries.cc", "sensor_queries::drift_now"): (("GetGameTime",), _CLOCK),
+    (_HB + "sensor_queries.cc", "sensor_queries::occ_now"): (("GetGameTime",), _CLOCK),
     # host_bindings.cc: the native SDK-script stand-ins (OD-C8) and their clocks (OD-C7)
     (_HB + "host_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
     (_HB + "host_bindings.cc", "k1session::weapons_now"): (("GetGameTime",), _CLOCK),
-    (_HB + "host_bindings.cc", "k1session::drift_now"): (("GetGameTime",), _CLOCK),
     (_HB + "host_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
-    (_HB + "host_bindings.cc", "startfire::occ_now"): (("GetGameTime",), _CLOCK),
-    (_HB + "host_bindings.cc", "startfire::detectable"): (("GetParentShip",), _SDK),
     (_HB + "host_bindings.cc", "startfire::base_python"): (
         ("GetParentShip", "_can_engage"), _SDK),
     (_HB + "host_bindings.cc", "startfire::fallback"): (

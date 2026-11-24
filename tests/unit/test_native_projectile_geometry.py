@@ -203,7 +203,7 @@ def _reset_sensors():
 
 
 def _clocks():
-    return nc.now(), sensor_occlusion._now()
+    return _h.sensor_clocks()
 
 
 def _native_guide(t, dt, use_memo=False):

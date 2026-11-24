@@ -15,11 +15,11 @@ from engine.appc.subsystems import SensorSubsystem
 import _dauntless_host as _h
 from tests.unit.test_sensor_reach import _observer_in_set, _ship_at
 from tests.helpers.rocks import occlusion_enabled  # noqa: F401  (fixture)
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.helpers.sensor_scene import jam_nebula, set_local_density
 
 # Every sensor query here is answered by the native kernel.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _probe_at(s, owner_sensors, x, base_range=1000.0):

@@ -282,9 +282,11 @@ def _undetectable(w, mp):
 
 
 def _can_detect_raises(w, mp):
-    """The target has no row, so the rows cannot answer can_detect: the
+    """The target has no row, so the rows cannot answer the gates: the
     prescan falls back (counted prescan_target_row) and the gates are the
-    Python functions, can_detect's own Python rule included. Row-less via
+    Python functions. Their can_detect is the C entry, which REFUSES a
+    row-less target (counted python_rowless; T20 slice 20k-c): not
+    detectable, so nothing is written and nothing fires. Row-less via
     forget_rows (3e Task 6). Formerly a patched can_detect that raised
     (B3: engine internals are not patchable)."""
     from tests.helpers import rowless

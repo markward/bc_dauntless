@@ -1,31 +1,56 @@
-"""Sensor queries count which rule answered (C runtime phase 1 clean-up, C1).
+"""The sensor queries' C entry points: who answers, what is refused, what is
+counted (C runtime phase 2 Task 20, slice 20k-c; Rulings T20k-1, CPA-48).
 
-A registered pair is answered by the native kernel; a row-less object (a
-torpedo is row-less by design), an int/bool optional argument and a probe
-walk run the Python `_py_*` rule, which stays. Each branch is counted so
-"0 / not 0" is measurable (`sensor queries:` profiler line). The answers
-never change: every counted call is compared with the `_py_*` rule.
+There is one sensor rule, the native kernel's, and every public name of
+engine/appc/sensor_detection.py and sensor_occlusion.py is a C entry point
+(native/src/host/sensor_queries.h). A query is
+
+  * ``native``          answered by the kernel;
+  * ``python_rowless``  REFUSED because an object has no mirror row (None, a
+                        plain object, a Torpedo, a row a test forgot):
+                        False / 0.0. No stock query is row-less; plan Task
+                        20's exit test reads this key at 0;
+  * ``refused``         REFUSED by the kernel (a reference it cannot name):
+                        False / 0.0, the reason in the swallow log.
+
+No Python rule answers anything: the static test at the end fails if a
+``_py_*`` sensor name comes back in engine/ or native/src.
 """
-from tests.helpers import sub_members as _sm
+import contextlib
+import pathlib
+import re
+import threading
+
 import pytest
 
 import App
+import _dauntless_host as _h
 
-try:
-    import _dauntless_host as _h
-except ImportError:
-    _h = None
+from engine.appc import native_combat as nc
+from engine.appc import sensor_detection as sd
+from engine.appc import sensor_occlusion as occ
+from engine.appc.ships import ShipClass_Create
+from engine.appc.subsystems import SensorSubsystem
+from tests.helpers import oracle_sensor_detection as oracle
+from tests.helpers import sub_members as _sm
+from tests.helpers.rocks import make_major_rock
+from tests.helpers.rowless import forget_row
 
-pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_can_detect"),
-    reason="native combat bindings not built")
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import sensor_detection as sd  # noqa: E402
-from engine.appc import sensor_occlusion as occ  # noqa: E402
-from engine.appc.ships import ShipClass_Create  # noqa: E402
-from engine.appc.subsystems import SensorSubsystem  # noqa: E402
-from tests.helpers.rowless import forget_row  # noqa: E402
+#: (name, call(a, b), the refusal's answer, the answer for the stock pair).
+QUERIES = (
+    ("can_detect", lambda a, b: sd.can_detect(a, b), False, True),
+    ("in_reach", lambda a, b: sd.in_reach(a, b), False, True),
+    ("jammed", lambda a, b: sd.jammed(a, b), False, True),
+    ("concealment_at", lambda a, b: sd.concealment_at(b), 0.0, 0.125),
+    ("effective_sensor_range", lambda a, b: sd.effective_sensor_range(b),
+     0.0, 2000.0),
+    ("is_hidden_by_cloak", lambda a, b: sd.is_hidden_by_cloak(b), False,
+     True),
+    ("blocked", lambda a, b: occ.blocked(a, b), False, True),
+)
+_IDS = [q[0] for q in QUERIES]
 
 
 @pytest.fixture(autouse=True)
@@ -57,69 +82,388 @@ def _pair():
     return s, _ship(s, "a", 0.0), _ship(s, "b", 100.0)
 
 
+def _scene(query):
+    """A pair for which `query` answers its non-refusal value (the last
+    column of QUERIES): every refusal below has this positive twin."""
+    from engine.appc.subsystems import CloakingSubsystem
+    from tests.helpers.sensor_scene import jam_nebula, set_local_density
+    s, a, b = _pair()
+    if query == "jammed":
+        jam_nebula(s, b)
+    elif query == "concealment_at":
+        set_local_density(b, 0.125)
+    elif query == "is_hidden_by_cloak":
+        b.SetCloakingSubsystem(CloakingSubsystem("Cloak"))
+        b.GetCloakingSubsystem().InstantCloak()
+    elif query == "blocked":
+        make_major_rock(s, "Rock", at=(50.0, 0.0, 0.0), radius_gu=3.0)
+    return s, a, b
+
+
+def _arm(query, a, b):
+    """What a scene set per HANDLE needs again after a forget_row."""
+    from tests.helpers.sensor_scene import set_local_density
+    if query == "concealment_at" and _h.handle_of(b) is not None:
+        set_local_density(b, 0.125)
+
+
+def _only(key, n=1):
+    return {k: (n if k == key else 0)
+            for k in ("native", "python_rowless", "refused")}
+
+
+# ── the counts ──────────────────────────────────────────────────────────────
+
 def test_counts_shape_and_reset():
-    c = sd.counts()
-    assert set(c) == {"native", "python_rowless", "python_args",
-                      "python_probe_walk", "fallbacks_valueerror"}
-    assert all(v == 0 for v in c.values())
-
-
-def test_registered_pair_counts_native():
+    assert sd.counts() == _only("native", 0)
     _s, a, b = _pair()
-    got = sd.can_detect(a, b)
-    c = sd.counts()
-    assert got == sd._py_can_detect(a, b)
-    assert c["native"] == 1
-    assert c["python_rowless"] == c["python_args"] == 0
+    sd.can_detect(a, b)
+    assert sd.counts() == _only("native")
     sd.reset_counts()
-    assert sd.counts()["native"] == 0
+    assert sd.counts() == _only("native", 0)
 
 
-def test_rowless_observer_counts_python_rowless():
+@pytest.mark.parametrize("name,call,_refusal,answer", QUERIES, ids=_IDS)
+def test_a_registered_pair_is_native(name, call, _refusal, answer):
+    _s, a, b = _scene(name)
+    sd.reset_counts()
+    assert call(a, b) == answer
+    assert sd.counts() == _only("native")
+
+
+def test_native_combat_counts_read_the_same_counters():
+    """native_combat.counts() / reset() are these counts under their old
+    keys (the scene audit and the differentials read them)."""
     _s, a, b = _pair()
+    for _name, call, _r, _a in QUERIES:
+        call(a, b)
+    a.GetSensorSubsystem().SetProperty(_PlainProperty())
+    sd.effective_sensor_range(a)
+    c = nc.counts()
+    assert (c["native_calls"], c["fallbacks"]) == (7, 1)
+    nc.reset()
+    assert sd.counts() == _only("native", 0)
+
+
+# ── row-less: a counted refusal (b3's pin for plan Task 20's exit test) ─────
+
+@pytest.mark.parametrize("name,call,refusal,answer", QUERIES, ids=_IDS)
+def test_a_forgotten_row_is_a_counted_refusal(name, call, refusal, answer):
+    """row-less via forget_rows (3e Task 6): the same scene that answered
+    natively is refused once the target's row is gone -- never a Python
+    rule's answer."""
+    _s, a, b = _scene(name)
+    assert call(a, b) == answer                 # the positive twin
+    forget_row(b)
+    _arm(name, a, b)
+    sd.reset_counts()
+    got = call(a, b)
+    assert got == refusal and type(got) is type(refusal)
+    assert sd.counts() == _only("python_rowless")
+
+
+_PAIR_QUERIES = [q for q in QUERIES
+                 if q[0] in ("can_detect", "in_reach", "jammed", "blocked")]
+
+
+@pytest.mark.parametrize("name,call,refusal,answer", _PAIR_QUERIES,
+                         ids=[q[0] for q in _PAIR_QUERIES])
+def test_a_forgotten_observer_is_a_counted_refusal(name, call, refusal,
+                                                   answer):
+    _s, a, b = _scene(name)
+    assert call(a, b) == answer
     forget_row(a)
     sd.reset_counts()
-    assert sd.can_detect(a, b) == sd._py_can_detect(a, b)
-    c = sd.counts()
-    assert c["python_rowless"] >= 1
-    assert c["python_args"] == 0
+    assert call(a, b) is refusal
+    assert sd.counts() == _only("python_rowless")
 
 
-def test_int_optional_arg_counts_python_args():
-    _s, a, b = _pair()
-    got = sd.can_detect(a, b, dist_sq_gu=int(100 * 100))
-    assert got == sd._py_can_detect(a, b, dist_sq_gu=int(100 * 100))
-    c = sd.counts()
-    assert c["python_args"] == 1
-    assert c["python_rowless"] == 0
-
-
-def test_probe_walk_counts_python_probe_walk(monkeypatch):
-    _s, a, b = _pair()
-    monkeypatch.setattr(sd, "_walking_probes", True)
-    assert sd.can_detect(a, b) == sd._py_can_detect(a, b)
-    assert sd.counts()["python_probe_walk"] == 1
-
-
-def test_valueerror_fallback_counts(monkeypatch):
-    _s, a, b = _pair()
-
-    def boom(*args):
-        raise ValueError("stale")
-    monkeypatch.setattr(nc._h, "combat_can_detect", boom)
-    assert sd.can_detect(a, b) == sd._py_can_detect(a, b)
-    assert sd.counts()["fallbacks_valueerror"] == 1
-
-
-def test_blocked_counts_on_the_same_dict():
-    _s, a, b = _pair()
-    assert occ.blocked(a, b) == occ._py_blocked(a, b)
-    assert sd.counts()["native"] == 1
-    forget_row(a)
+@pytest.mark.parametrize("stand_in", (None, object(), 7, "ship"),
+                         ids=("None", "object", "int", "str"))
+@pytest.mark.parametrize("name,call,refusal,_answer", QUERIES, ids=_IDS)
+def test_a_non_object_is_a_counted_refusal(name, call, refusal, _answer,
+                                           stand_in):
+    _s, a, _b = _pair()
     sd.reset_counts()
-    assert occ.blocked(a, b) == occ._py_blocked(a, b)
-    assert sd.counts()["python_rowless"] == 1
+    got = call(a, stand_in)
+    assert got == refusal and type(got) is type(refusal)
+    assert sd.counts() == _only("python_rowless")
 
+
+def test_a_torpedo_is_a_counted_refusal():
+    """A Torpedo carries a Torpedo-kind handle, not an Object row: routed by
+    TYPE, it is refused in either role. (No stock query asks about one:
+    20k-a's measurement.)"""
+    from engine.appc import projectiles
+    from engine.appc.projectiles import Torpedo
+    s, a, _b = _pair()
+    torp = Torpedo()
+    s.AddObjectToSet(torp, "torp")
+    try:
+        sd.reset_counts()
+        assert sd.can_detect(a, torp) is False
+        assert sd.can_detect(torp, a) is False
+        assert sd.effective_sensor_range(torp) == 0.0
+        assert sd.concealment_at(torp) == 0.0
+        assert sd.counts() == _only("python_rowless", 4)
+    finally:
+        projectiles.expire(torp)
+
+
+# ── the kernel's refusal ────────────────────────────────────────────────────
+
+class _PlainProperty:
+    """A property the mirror cannot name (not a TGModelProperty): the
+    sensor's `_property` reads -2, so a query reaching its max condition is
+    one the kernel cannot answer."""
+
+    def GetMaxCondition(self):
+        return 100.0
+
+
+def test_a_kernel_refusal_counts_refused_and_answers_nothing():
+    _s, a, b = _pair()
+    assert sd.effective_sensor_range(a) == 2000.0      # the positive twins
+    assert sd.can_detect(a, b) is True
+    assert sd.in_reach(a, b) is True
+    a.GetSensorSubsystem().SetProperty(_PlainProperty())
+    sd.reset_counts()
+    assert sd.effective_sensor_range(a) == 0.0
+    assert sd.counts() == _only("refused")
+    assert sd.can_detect(a, b) is False
+    assert sd.in_reach(a, b) is False
+    assert sd.counts() == _only("refused", 3)
+
+
+def test_a_kernel_refusal_is_logged_once_per_reason(monkeypatch):
+    from engine import dev_mode
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
+    dev_mode.reset_swallowed()
+    _s, a, b = _pair()
+    a.GetSensorSubsystem().SetProperty(_PlainProperty())
+    sd.effective_sensor_range(a)
+    sd.effective_sensor_range(a)
+    sd.can_detect(a, b)
+    logged = dev_mode.swallowed_counts()
+    by_query = {}
+    for (context, exc_type), n in logged.items():
+        assert exc_type == "ValueError", (context, exc_type)
+        assert " refused: " in context and "_property" in context, context
+        by_query[context.split(" ")[0]] = n
+    assert by_query == {"sensor_queries.effective_sensor_range": 2,
+                        "sensor_queries.can_detect": 1}
+    dev_mode.reset_swallowed()
+
+
+@pytest.mark.parametrize("bad,error", ((float("nan"), ValueError),
+                                       (float("inf"), OverflowError)),
+                         ids=("nan", "inf"))
+def test_non_finite_nebula_noise_raises_as_the_python_did(bad, error):
+    """Not a refusal: Python's math.floor raised on a non-finite value in
+    the noise (ruling R5), and so does the entry, with the same type and
+    message as the frozen oracle."""
+    s, a, b = _pair()
+    neb = App.MetaNebula_Create(0.5, 0.5, 0.7, 145.0, 1.0, "i.tga", "e.tga")
+    neb.SetupDamage(0.0, 0.0)
+    neb.AddNebulaSphere(100.0, 0.0, 0.0, 200.0)
+    neb.SetFbmDials(bad, 3.0, 0.0)
+    s.AddObjectToSet(neb, "neb")
+    with pytest.raises(error) as want:
+        oracle.concealment_at(b)
+    with pytest.raises(error) as got:
+        sd.concealment_at(b)
+    assert str(got.value) == str(want.value)
+    with pytest.raises(error):
+        sd.can_detect(a, b)
+    neb.SetFbmDials(0.02, 3.0, 0.0)                 # finite again: answered
+    assert sd.concealment_at(b) == oracle.concealment_at(b) > 0.0
+
+
+# ── can_detect's optional arguments ─────────────────────────────────────────
+
+def test_the_optional_arguments_are_keyword_only():
+    _s, a, b = _pair()
+    for args in ((a, b, False), (a, b, None, True), (a,)):
+        with pytest.raises(TypeError):
+            sd.can_detect(*args)
+    with pytest.raises(TypeError):
+        sd.can_detect(a, b, range_gu=1.0)
+    with pytest.raises(TypeError):
+        sd.can_detect(a, b, target=b)
+    assert sd.can_detect(observer=a, target=b) is True
+    assert sd.counts() == _only("native")           # the refused calls: none
+
+
+@pytest.mark.parametrize("dist", (0, 1, True, False, 3999999, 4000000,
+                                  4000001, 10 ** 400, -(10 ** 400), 4.0e6,
+                                  4000000.5, float("nan")),
+                         ids=repr)
+def test_dist_sq_compares_as_python_compares(dist):
+    """An int (a bool) is compared with r*r exactly as Python compares an
+    int with a float; the frozen oracle is the reference."""
+    _s, a, b = _pair()
+    b.SetTranslateXYZ(1.0e7, 0.0, 0.0)          # only dist_sq_gu can say yes
+    r = sd.effective_sensor_range(a)
+    want = bool(dist <= r * r)
+    assert oracle.can_detect(a, b, dist_sq_gu=dist) is want
+    sd.reset_counts()
+    assert sd.can_detect(a, b, dist_sq_gu=dist) is want
+    assert sd.counts() == _only("native")
+
+
+def test_an_int_no_double_holds_is_not_rounded_onto_the_range():
+    """r*r is a double D and the int is D + 1, which rounds to D: a
+    conversion to the nearest double would answer True."""
+    _s, a, b = _pair()
+    b.SetTranslateXYZ(1.0e12, 0.0, 0.0)
+    sensors = a.GetSensorSubsystem()
+    for base in (94906266.0, 94906267.0, 94906268.0, 94906270.0):
+        sensors.SetBaseSensorRange(base)
+        r = sd.effective_sensor_range(a)
+        n = int(r * r) + 1
+        if float(n) == r * r:
+            break
+    else:
+        pytest.fail("no range whose square has an unrepresentable successor")
+    assert (n <= r * r) is False
+    assert sd.can_detect(a, b, dist_sq_gu=n - 1) is True     # the twin
+    assert sd.can_detect(a, b, dist_sq_gu=n) is False
+    assert oracle.can_detect(a, b, dist_sq_gu=n) is False
+
+
+@pytest.mark.parametrize("conceal", (0, 1, True, False, 0.1, 0.27, 0.5))
+def test_concealment_argument_matches_the_oracle(conceal):
+    _s, a, b = _pair()
+    want = oracle.can_detect(a, b, concealment=conceal)
+    oracle.reset()
+    assert sd.can_detect(a, b, concealment=conceal) is want
+    b.SetTranslateXYZ(1900.0, 0.0, 0.0)             # the range scaling bites
+    want = oracle.can_detect(a, b, concealment=conceal)
+    sd.reset_concealment_state()
+    assert sd.can_detect(a, b, concealment=conceal) is want
+
+
+# ── the latch names ─────────────────────────────────────────────────────────
+
+def test_latch_names_are_the_kernels_latch():
+    _s, a, b = _pair()
+    assert sd._latched(a, b) is False
+    sd._set_latched(a, b, True)
+    assert sd._latched(a, b) is True
+    assert _h.combat_latched(nc.slot(a), nc.slot(b)) is True
+    assert sd._latched(b, a) is False
+    sd.reset_concealment_state()
+    assert sd._latched(a, b) is False
+
+
+def test_a_rowless_pair_has_no_latch():
+    _s, a, _b = _pair()
+    plain = object()
+    sd.reset_counts()
+    sd._set_latched(a, plain, True)
+    assert sd.counts() == _only("python_rowless")
+    assert sd._latched(a, plain) is False
+    assert sd._latched(plain, a) is False
+    assert sd.counts() == _only("python_rowless")   # a read counts nothing
+
+
+# ── the clocks ──────────────────────────────────────────────────────────────
+
+def test_the_two_clocks_are_read_from_app_at_each_call(monkeypatch):
+    """drift: App.g_kTimerManager.GetGameTime by getattr (the shim's
+    manager has none: 0.0, a documented latent bug the rule keeps);
+    occlusion: App.g_kUtopiaModule.GetGameTime()."""
+    App.g_kTimerManager._time = 0.0
+    App.g_kTimerManager.tick(42.5)
+    assert _h.sensor_clocks() == (0.0, 42.5)
+    monkeypatch.setattr(type(App.g_kTimerManager), "GetGameTime",
+                        lambda self: 7, raising=False)
+    assert _h.sensor_clocks() == (7.0, 42.5)
+    monkeypatch.setattr(App.g_kUtopiaModule, "GetGameTime", lambda: 9.25)
+    assert _h.sensor_clocks() == (7.0, 9.25)
+
+
+def test_a_clock_that_raises_reads_zero_and_an_interrupt_propagates(
+        monkeypatch):
+    _s, a, b = _pair()
+
+    def boom():
+        raise RuntimeError("no clock")
+    monkeypatch.setattr(App.g_kUtopiaModule, "GetGameTime", boom)
+    assert _h.sensor_clocks() == (0.0, 0.0)
+    assert sd.can_detect(a, b) is True
+
+    def interrupt():
+        raise KeyboardInterrupt
+    monkeypatch.setattr(App.g_kUtopiaModule, "GetGameTime", interrupt)
+    sd.reset_counts()
+    with pytest.raises(KeyboardInterrupt):
+        sd.can_detect(a, b)
+    assert sd.counts() == _only("native", 0)        # the kernel never ran
+
+
+# ── main thread only, the thread FIRST (Ruling CPA-48 N-3) ──────────────────
+
+@contextlib.contextmanager
+def _off_main(monkeypatch):
+    """Inside: every thread is off the main one, this one included
+    (tests/unit/test_ab2_task12_offmain.py)."""
+    with monkeypatch.context() as mp:
+        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        yield
+
+
+#: entry -> (arguments no conversion accepts, good arguments).
+def _entries(a, b):
+    junk = object()
+    return {
+        "sensor_can_detect": ((junk,), (a, b)),
+        "sensor_in_reach": ((junk,), (a, b)),
+        "sensor_jammed": ((junk,), (a, b)),
+        "sensor_blocked": ((junk,), (a, b)),
+        "sensor_concealment_at": ((), (b,)),
+        "sensor_effective_sensor_range": ((), (a,)),
+        "sensor_is_hidden_by_cloak": ((), (b,)),
+        "sensor_begin_tick": (("x",), (3.0,)),
+        "sensor_occ_reset": ((), ()),
+        "sensor_reset_concealment_state": ((), ()),
+        "sensor_reset_counts": ((), ()),
+        "sensor_set_latched": ((junk,), (a, b, False)),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_entries(None, None)))
+def test_the_entries_are_main_thread_only_the_thread_first(monkeypatch, name):
+    _s, a, b = _pair()
+    make_major_rock(_s, "Rock", at=(50.0, 0.0, 0.0), radius_gu=3.0)
+    sd._set_latched(a, b, True)
+    occ.begin_tick(1.0)
+    assert occ.blocked(a, b) is True                # the caches hold a pair
+    bad, good = _entries(a, b)[name]
+
+    def state():
+        return (sd.counts(), sd._latched(a, b), _h.sensor_occ_state())
+    before = state()
+    with _off_main(monkeypatch):
+        for args in (bad, good):
+            with pytest.raises(RuntimeError) as e:
+                getattr(_h, name)(*args)
+            assert str(e.value).startswith(name + ":"), e.value
+    assert state() == before                        # nothing written
+    getattr(_h, name)(*good)                        # main again: works
+
+
+def test_every_public_writer_is_in_the_off_main_list():
+    """A sensor_* raw entry added later must be listed above or be one of
+    the reads named here."""
+    reads = {"sensor_latched", "sensor_counts", "sensor_refusal_totals",
+             "sensor_clocks"}
+    src = (ROOT / "native/src/host/sensor_queries.cc").read_text()
+    rows = set(re.findall(r'\{"(sensor_\w+)", cxx_errors::meth<', src))
+    assert rows and rows == set(_entries(None, None)) | reads
+
+
+# ── readers of the counts ───────────────────────────────────────────────────
 
 def test_reset_mission_state_resets_counts():
     _s, a, b = _pair()
@@ -131,37 +475,39 @@ def test_reset_mission_state_resets_counts():
 
 def test_profiler_line():
     from engine.core import frame_profiler
-    sd.reset_counts()
-    sd._COUNTS["python_rowless"] += 1
-    assert frame_profiler._sensor_queries_lines() == [
-        "  sensor queries: native 0, python rowless 1, args 0, probe 0, "
-        "valueerror 0"]
-
-
-def _raising(monkeypatch, name):
-    def boom(*args):
-        raise ValueError("stale")
-    monkeypatch.setattr(nc._h, name, boom)
-
-
-def test_valueerror_fallback_on_jammed_is_not_also_rowless(monkeypatch):
-    _s, a, b = _pair()
-    want = sd._py_jammed(a, b)
-    _raising(monkeypatch, "combat_jammed")
-    sd.reset_counts()
-    assert sd.jammed(a, b) == want
-    c = sd.counts()
-    assert c["fallbacks_valueerror"] == 1
-    assert c["python_rowless"] == 0
-
-
-def test_valueerror_fallback_on_effective_range_is_not_also_rowless(
-        monkeypatch):
     _s, a, _b = _pair()
-    want = sd._py_effective_sensor_range(a)
-    _raising(monkeypatch, "combat_effective_sensor_range")
     sd.reset_counts()
-    assert sd.effective_sensor_range(a) == want
-    c = sd.counts()
-    assert c["fallbacks_valueerror"] == 1
-    assert c["python_rowless"] == 0
+    sd.concealment_at(None)
+    sd.effective_sensor_range(a)
+    assert frame_profiler._sensor_queries_lines() == [
+        "  sensor queries: native 1, python rowless 1, refused 0"]
+
+
+# ── no Python copy of the rule ──────────────────────────────────────────────
+
+_PY_RULE = re.compile(
+    r"_py_(can_detect|concealment_at|is_hidden_by_cloak|in_reach|jammed"
+    r"|blocked|effective_sensor_range|latched|set_latched)\b")
+
+
+def test_no_python_sensor_rule_is_named_in_the_engine_or_native_code():
+    """The deleted `_py_*` rules must not be called from anywhere: a call
+    site left behind would raise AttributeError inside a gate's `except
+    Exception` and read "detectable". The frozen oracle
+    (tests/helpers/oracle_sensor_*.py) is the only copy."""
+    found = []
+    scanned = 0
+    for base, pattern in (("engine", "*.py"), ("native/src", "*.cc"),
+                          ("native/src", "*.h"), ("tools", "*.py")):
+        for path in (ROOT / base).rglob(pattern):
+            scanned += 1
+            for n, line in enumerate(path.read_text(errors="replace")
+                                     .splitlines(), 1):
+                if _PY_RULE.search(line):
+                    found.append("%s:%d" % (path.relative_to(ROOT), n))
+    assert scanned > 500
+    assert found == []
+    for name in ("_broken", "_walking_probes", "_COUNTS", "_nc", "_answers"):
+        assert not hasattr(sd, name), name
+    for name in ("_pair_cache", "_rock_cache", "_COUNTS", "native_combat"):
+        assert not hasattr(occ, name), name

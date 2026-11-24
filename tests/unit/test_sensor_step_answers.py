@@ -22,10 +22,10 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core import step_memo
 from engine.appc.sensor_detection import can_detect
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
 # Real ships, the native kernel's memo: every query here is answered by it.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _ship(pSet, name, x):
@@ -162,11 +162,16 @@ def test_a_repeat_is_idempotent_across_the_latch(latched, offset):
     lo = sd.LOCK_BREAK_T - sd.HYSTERESIS
     conceal = lo + offset * sd.HYSTERESIS
     sd._set_latched(obs, tgt, latched)
-    first = sd._can_detect(obs, tgt, dist_sq_gu=None, apply_concealment=True,
-                           concealment=conceal)
+    # A given concealment is never memoised: each call runs the rule.
+    asked = _h.sensor_query_counts()["effective_sensor_range"]
+    first = sd.can_detect(obs, tgt, concealment=conceal)
     after_first = sd._latched(obs, tgt)
-    second = sd._can_detect(obs, tgt, dist_sq_gu=None,
-                            apply_concealment=True, concealment=conceal)
+    second = sd.can_detect(obs, tgt, concealment=conceal)
     assert second == first
     assert sd._latched(obs, tgt) == after_first
+    assert _h.sensor_query_counts()["effective_sensor_range"] - asked == 2
+    # Not vacuous: the band's two sides answer and latch differently.
+    assert first is (conceal < sd.LOCK_BREAK_T
+                     - (sd.HYSTERESIS if latched else 0.0))
+    assert after_first is (not first)
 

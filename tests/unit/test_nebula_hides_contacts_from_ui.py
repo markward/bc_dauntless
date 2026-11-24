@@ -36,12 +36,12 @@ from tests.helpers.cloak_geometry import inside_gu, outside_gu
 import test_nebula_concealment as _tnc
 from engine.appc import native_combat as _nc
 from tests.helpers.native_push import setattr_pushed
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
 
 # Every sensor query here is answered by the native kernel
 # (tests/helpers/sensor_refusals.py); a test whose subject is a query it
 # does not answer is marked expects_sensor_refusal.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 
@@ -255,8 +255,10 @@ def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
             "off-state disagrees with the pre-stage-4 rule for %s"
             % rec.ship.GetName())
 
-    # And the UI wrote nothing to the shared latch while doing it.
-    assert sum(len(t) for t in sd._broken.values()) == 0
+    # And the UI wrote nothing to the shared latch while doing it (the
+    # nebula-core contact is the one a concealment gate would have latched).
+    for rec in records:
+        assert sd._latched(observer, rec.ship) is False, rec.ship.GetName()
 
 
 # ── Cloak reaches the UI too (the other half of dropping is_hidden_by_cloak) ──

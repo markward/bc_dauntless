@@ -848,7 +848,7 @@ def pytest_configure(config):
         "markers",
         "expects_sensor_refusal: a sensor query the native kernel does not "
         "answer is this test's subject (tests/helpers/sensor_refusals.py "
-        "no_python_sensor_rules lets it through, and fails if none happened)")
+        "no_sensor_refusals lets it through, and fails if none happened)")
     config.addinivalue_line(
         "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "

@@ -47,8 +47,7 @@ _SCENARIOS = dict(fire_diff.SCENARIOS)
 
 #: The scenarios in which the base body passes every gate (it writes and
 #: runs the session).
-_FIRING = ("nothing", "decloaking", "radiation_truthy_not_true",
-           "can_detect_raises")
+_FIRING = ("nothing", "decloaking", "radiation_truthy_not_true")
 
 
 @pytest.fixture(autouse=True)
@@ -142,10 +141,7 @@ def test_start_firing_gates_match_the_python_order(scenario):
     before, after, sessions = engine["outcome"][1]
     if scenario in _FIRING:
         assert before != after
-        # A row-less target (can_detect_raises): the walk refuses it (K1's
-        # no_fire stale_row) before it starts.
-        assert sessions == ("int", 0 if scenario == "can_detect_raises"
-                            else 1)
+        assert sessions == ("int", 1)
     else:
         assert before == after, "a failing gate wrote"
         assert sessions == ("int", 0)
@@ -187,34 +183,32 @@ def test_native_body_runs_its_own_surface(monkeypatch):
         w.close()
 
 
-class _InterruptingCounts(dict):
-    """native_combat._counts whose "native_calls" read raises
-    KeyboardInterrupt once armed: a Ctrl-C landing in the detect gate's
-    counter bump (the one Python-reachable step of the native gate)."""
-    armed = False
-
-    def __getitem__(self, key):
-        if self.armed and key == "native_calls":
-            raise KeyboardInterrupt("in the detect gate's counter bump")
-        return dict.__getitem__(self, key)
-
-
 def test_detect_gate_lets_a_base_exception_through(monkeypatch):
     """The detect gate is `not _target_undetectable(self, target)`, whose
     `except Exception: return False` reads only an Exception as
     "detectable": a KeyboardInterrupt (a BaseException) raised in the native
     gate leaves StartFiring, as it leaves the Python body (spec B2), and
-    nothing is written."""
+    nothing is written. The gate's one Python step is its clock read
+    (App.g_kUtopiaModule.GetGameTime: sensor_queries occ_now, which reads
+    only an Exception as 0.0); an Exception there still fires."""
     w = _World(monkeypatch)
     try:
         ph = w.galaxy.GetPhaserSystem()
-        counts = _InterruptingCounts(nc._counts)
-        monkeypatch.setattr(nc, "_counts", counts)
-        counts.armed = True
+        real = App.g_kUtopiaModule.GetGameTime
+        raising = []
+
+        def clock():
+            if raising:
+                raise raising[0]("in the detect gate's clock read")
+            return real()
+        monkeypatch.setattr(App.g_kUtopiaModule, "GetGameTime", clock)
+        raising.append(KeyboardInterrupt)
         with pytest.raises(KeyboardInterrupt):
             ph.StartFiring(w.vorcha)
-        counts.armed = False
         assert AttrView(ph)["_held_target"] is None
+        raising[0] = RuntimeError                   # the twin: an Exception
+        ph.StartFiring(w.vorcha)
+        assert AttrView(ph)["_held_target"] is w.vorcha
     finally:
         w.close()
 
@@ -506,9 +500,10 @@ def test_a_patch_of_its_own_surface_is_not_seen(patch):
 def test_an_instance_patch_of_can_engage_is_not_seen(rows):
     """C runtime phase 2 Task 11 (programme spec §3.2): StartFiring's
     engageability gate calls the C `_can_engage` (method_table
-    resolve_fixed), with rows and on the fallback (a row-less target): an
-    instance patch of it is not called and the effects are the unpatched
-    Python body's under the same scene."""
+    resolve_fixed), with rows and on the fallback (the audit flag: the old
+    body, every gate by name; a row-less target no longer reaches this gate,
+    its detect gate refuses first): an instance patch of it is not called
+    and the effects are the unpatched Python body's under the same scene."""
     def patched(seen):
         def setup(w, mp):
             ph = w.galaxy.GetPhaserSystem()
@@ -516,7 +511,7 @@ def test_an_instance_patch_of_can_engage_is_not_seen(rows):
                             lambda s, t: _outside_delivery(seen, "engage")
                             or False)
         return setup
-    setup = [] if rows else [_rowless("target")]
+    setup = [] if rows else [lambda w, mp: mp.setattr(nc, "_audit", True)]
     act = _fire_and_report(_PHASERS, _VORCHA)
     seen_py, seen_c = [], []
     fire_diff.run("oracle", _scene("nothing", *setup, patched(seen_py)), act)

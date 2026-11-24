@@ -10,11 +10,11 @@ from engine.appc.sets import SetClass
 from tests.helpers.rocks import occlusion_enabled  # noqa: F401  (fixture)
 
 import pytest  # noqa: E402
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
 from tests.helpers.sensor_scene import jam_nebula  # noqa: E402
 
 # Every sensor query here is answered by the native kernel.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _player_in_set(base_range=2000.0):

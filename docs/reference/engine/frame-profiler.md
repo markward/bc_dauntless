@@ -25,15 +25,18 @@ OPEN_STBC_HOST_HEADLESS=1 DAUNTLESS_PROFILE_FRAMES=600 ./build/dauntless --devel
 frames, prints one report and exits.
 
 The report also carries counter lines below the passes: `ai native:`,
-`collisions native:` and `sensor queries: native N, python rowless N, args N,
-probe N, valueerror N` (which rule answered each sensor query; `python
-rowless` is the live Python path for row-less objects such as torpedoes, so
-"0 / not 0" is measurable). The counters count calls to the PUBLIC query
-functions, nested ones included: `_py_can_detect` itself calls
-`effective_sensor_range`, `concealment_at`, `jammed` and `blocked`, so one
-row-less `can_detect` adds several counts, and `native` includes sub-queries
-made from inside the Python path. A kernel `ValueError` counts as `valueerror`
-only (not also as `python rowless`).
+`collisions native:` and `sensor queries: native N, python rowless N, refused
+N` (how each sensor query was answered). There is one sensor rule, the native
+kernel's; nothing is answered by Python. `native` counts the queries the
+kernel answered. `python rowless` counts queries REFUSED (answer False / 0.0)
+because an object had no mirror row; `refused` counts queries the kernel
+itself could not answer (a reference it cannot name). Both should read 0 in
+play: no stock query is refused (measured 2026-11-24, torpedoes in flight and
+a launched probe included), so a non-zero value is a bug to look at. The
+counters count each query asked through an entry point (a Python caller or a
+native one: StartFiring's detect gate, the AI's TargetVisible gate,
+`subsystems_hidden`); a query the kernel asks itself while answering another
+is not counted again.
 
 ### GPU timing is opt-in — `DAUNTLESS_PROFILE_GPU=1`
 

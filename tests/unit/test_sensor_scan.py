@@ -24,12 +24,12 @@ from engine.appc.planet import Planet_Create
 from engine.appc import sensor_contacts, sensor_dials
 from engine.core.game import Game, _set_current_game
 import pytest  # noqa: E402
-from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
 
 # Every sensor query here is answered by the native kernel
 # (tests/helpers/sensor_refusals.py); a test whose subject is a query it
 # does not answer is marked expects_sensor_refusal.
-pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 _identified: list = []
 
