@@ -121,22 +121,24 @@ def test_a_raising_deactivate_is_swallowed_and_the_teardown_goes_on(
 
 def test_a_raising_lock_clear_is_swallowed_as_clear_target_locks(
         _swallows, monkeypatch):
-    from engine.appc import set_index
     log = []
     ships = _world(log, False)
     for label in ("a1", "a2", "b1", "c1"):
         ships[label].SetTargetSubsystem(ships["d"].GetSensorSubsystem())
-    # The raise: a2's C SetTarget(None) calls set_index.on_target_changed
-    # (a Python body, by name) after its write and before its event; it
-    # raises there for a2 only. (The walk calls the C SetTarget, Ruling
-    # OVR-1 slice 4g: an instance SetTarget patch is no longer reached.)
-    on_changed = set_index.on_target_changed
+    # The raise: a2's C SetTarget(None) builds its ET_TARGET_WAS_CHANGED
+    # event after its write (engine Python, by attribute: TGEvent.SetSource)
+    # and before its post; it raises there for a2 only. (The walk calls the
+    # C SetTarget, Ruling OVR-1 slice 4g: an instance SetTarget patch is no
+    # longer reached; its set index write is C since checkpoint A sweep
+    # A8c-3.)
+    from engine.appc.events import TGEvent
+    set_source = TGEvent.SetSource
 
-    def boom(ship):
-        if ship is ships["a2"]:
+    def boom(evt, src):
+        if src is ships["a2"]:
             raise RuntimeError("lock")
-        return on_changed(ship)
-    monkeypatch.setattr(set_index, "on_target_changed", boom)
+        return set_source(evt, src)
+    monkeypatch.setattr(TGEvent, "SetSource", boom)
     ship_death._clear_target_locks(ships["d"])
     assert _swallows == [("clear target locks on dying ship",
                           "RuntimeError")]

@@ -341,6 +341,12 @@ struct Own {
 PyObject* read_xform(PyObject* self);
 bool exact_handle(PyObject* x, std::uint32_t* i, std::uint32_t* g);
 PyObject* store_failed(const std::exception& e);
+// `_dauntless_host.transform_point(*args)`'s body (host_bindings.cc), for
+// the store getters' generic route (checkpoint A sweep A8c-3, H13: called
+// directly, never fetched by name): a fresh TGPoint3, or nullptr with its
+// RuntimeError (stale) / TypeError (arguments) / SystemError. No C++
+// exception leaves it.
+PyObject* transform_point(PyObject* const* args, Py_ssize_t nargs);
 PyObject* store_position_x(PyObject* x);
 // GetWorldLocation's x, y, z as the roster read takes them (getters_store.cc;
 // checkpoint A sweep A5b, R-t8-5): 1 with v[] filled, no point built, where
@@ -419,7 +425,6 @@ int owned_presence(FieldRef& f, PyObject* self);
 extern FieldRef g_acceleration;
 
 struct RowCallees {
-    PyObject* point_copy = nullptr;  // _dauntless_host.point_copy (objects._point_copy)
     PyObject* tgpoint3 = nullptr;    // engine.appc.math.TGPoint3
     PyObject* isfinite = nullptr;    // math.isfinite
     PyObject* zero = nullptr;        // 0.0, the body's constant

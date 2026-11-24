@@ -58,7 +58,10 @@ def test_the_parts_time_observer_answers_for_both_travel_functions():
     for s, state, body in calls:
         assert s is ship
         assert state == "warp"
-        assert body is _h.art_time_to_reach
+        # The C time_to_reach as a callable (the binding's own row; never
+        # fetched off the module by name: checkpoint A sweep A8c-3).
+        assert body.__name__ == "art_time_to_reach"
+        assert body(ship, "warp") == _h.art_time_to_reach(ship, "warp")
 
 
 def test_the_observer_can_run_the_body():

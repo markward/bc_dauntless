@@ -6292,6 +6292,13 @@ static PyMethodDef g_transform_point_def = {
     cxx_errors::meth<&transform_point_fn>(),
     METH_FASTCALL, "transform_point(index, generation): a fresh TGPoint3."};
 
+// getters_internal.h: the body for the store getters (checkpoint A sweep
+// A8c-3, H13).
+PyObject* dauntless::host::method_getters::detail::transform_point(PyObject* const* args,
+                                                                   Py_ssize_t nargs) {
+    return transform_point_fn(nullptr, args, nargs);
+}
+
 // point_copy(p): a fresh TGPoint3 equal to TGPoint3(p.x, p.y, p.z). For an
 // exact registered TGPoint3 whose three slots hold floats the values are read
 // from the slots; anything else (a subclass, a stand-in, an int or str
@@ -8860,6 +8867,31 @@ namespace dauntless::host::set_index {
 int set_delete_me(PyObject* obj, bool flag) {
     try {
         ::si::host().ix.set_delete_me(::si::key_of(py::handle(obj)), flag);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+PyObject* class_objects(PyObject* set, PyObject* cls) {
+    try {
+        auto& h = ::si::host();
+        ::si::Key s = ::si::key_of(py::handle(set));
+        if (!h.ix.has_set(s)) return PyList_New(0);
+        if (!h.ix.has_bucket(s, ::si::key_of(py::handle(cls))))
+            ::si::create_bucket(h, s, cls);
+        return ::si::objects([&] { return h.ix.bucket(s, ::si::key_of(py::handle(cls))); })
+            .release()
+            .ptr();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+int set_target(PyObject* ship, long long target_id) {
+    try {
+        ::si::host().ix.set_target(::si::key_of(py::handle(ship)),
+                                   static_cast<std::int64_t>(target_id));
         return 0;
     } catch (...) {
         cxx_errors::set_from_current();
@@ -23212,11 +23244,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "The set order the native rosters walk (tests).");
     m.def("set_index_class_objects",
           [](py::handle set, py::handle cls) {
-              auto& h = si::host();
-              si::Key s = si::key_of(set);
-              if (!h.ix.has_set(s)) return py::list();
-              if (!h.ix.has_bucket(s, si::key_of(cls))) si::create_bucket(h, s, cls.ptr());
-              return si::objects([&] { return h.ix.bucket(s, si::key_of(cls)); });
+              PyObject* out = dauntless::host::set_index::class_objects(set.ptr(), cls.ptr());
+              if (out == nullptr) throw py::error_already_set();
+              return py::reinterpret_steal<py::list>(out);
           },
           "GetClassObjectList: a new list, in `_objects` order, duplicates kept.");
     m.def("set_index_ships",
@@ -23266,7 +23296,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "LEAVING entries included; [] for an unknown set.");
     m.def("set_index_set_target",
           [](py::handle ship, std::int64_t target_id) {
-              si::host().ix.set_target(si::key_of(ship), target_id);
+              if (dauntless::host::set_index::set_target(ship.ptr(), target_id) < 0)
+                  throw py::error_already_set();
           },
           py::arg("ship"), py::arg("target_id"),
           "ShipClass.SetTarget, after `_target` changed: the new GetObjID() or -1.");
@@ -24423,47 +24454,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             // `t` None: the row keeps no record (clear_visual).
             m.def("combat_torp_set_visual",
                   [](std::int64_t h, py::object o) {
-                      if (o.is_none()) {
-                          cb::mirror().torpedoes().clear_visual(h);
-                          return;
-                      }
-                      const py::tuple t = o.cast<py::tuple>();
-                      if (t.size() != 21)
-                          throw std::invalid_argument(
-                              "torpedo visual: expected a 21-tuple");
-                      auto col = [&](std::size_t i) {
-                          cb::TorpedoVisual::Color c;
-                          py::sequence q = t[i].cast<py::sequence>();
-                          if (q.size() != 4)
-                              throw std::invalid_argument(
-                                  "torpedo visual: colour needs 4 floats");
-                          for (std::size_t k = 0; k < 4; ++k)
-                              c[k] = q[k].cast<double>();
-                          return c;
-                      };
-                      cb::TorpedoVisual v;
-                      v.core_texture = t[0].cast<std::string>();
-                      v.glow_texture = t[1].cast<std::string>();
-                      v.flares_texture = t[2].cast<std::string>();
-                      v.core_color = col(3);
-                      v.glow_color = col(4);
-                      v.flares_color = col(5);
-                      v.shell_color = col(6);
-                      v.bolt_core_color = col(7);
-                      v.core_size_a = t[8].cast<double>();
-                      v.core_size_b = t[9].cast<double>();
-                      v.glow_size_a = t[10].cast<double>();
-                      v.glow_size_b = t[11].cast<double>();
-                      v.glow_size_c = t[12].cast<double>();
-                      v.num_flares = t[13].cast<std::int64_t>();
-                      v.flares_size_a = t[14].cast<double>();
-                      v.flares_size_b = t[15].cast<double>();
-                      v.id = t[16].cast<std::int64_t>();
-                      v.is_disruptor = t[17].cast<bool>();
-                      v.bolt_length = t[18].cast<double>();
-                      v.bolt_width = t[19].cast<double>();
-                      v.light_base = t[20].cast<double>();
-                      cb::mirror().torpedoes().set_visual(h, v);
+                      if (dauntless::host::torpedoes::set_visual(h, o.ptr()) < 0)
+                          throw py::error_already_set();
                   });
             m.def("combat_torp_dump", [](std::int64_t h) {
                 auto& mi = cb::mirror();

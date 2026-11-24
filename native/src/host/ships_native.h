@@ -69,7 +69,9 @@
 //
 //   CALLOUTS (SDK-forced or engine Python that does not move here), each by
 //   name at call time as the deleted body made it:
-//   set_index.on_target_changed; the target menu's rows (SetTarget's
+//   set_index.target_id for a target that is no ObjectClass (SetTarget's
+//   set index write is C: set_index.h, checkpoint A sweep A8c-3; the
+//   deleted set_index.on_target_changed); the target menu's rows (SetTarget's
 //   headless fallback, swallowed); the projectile
 //   modules (`__import__`, GetName / GetLaunchSpeed / GetPowerCost); the
 //   subsystem, weapon and ObjectEmitter constructors; native_combat's

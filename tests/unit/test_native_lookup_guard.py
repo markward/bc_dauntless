@@ -36,8 +36,10 @@ when one function's sites need different reasons. An ALLOW reason for an
 App method (R2) says which class it is: `fallback:` (name the gate),
 `python callee:`, `honour:` (on method_table.h's honour list), `SDK caller
 semantics:` (Ruling CPA-17 OD-C8). A TRANSITIONAL reason starts with the
-commit that retires it: `A8c-3:` (C fetched by name, plan §1.2 (i)) or
-`A8c-4:` (an App method by attribute, §1.2 (ii)).
+commit that retires it: `A8c-4:` (an App method by attribute, plan §1.2
+(ii)). A8c-3 (C fetched by name, §1.2 (i)) retired every row it owned, so
+its prefix is no longer accepted: a new by-name fetch of C is fixed, not
+listed.
 """
 import ast
 import importlib
@@ -181,9 +183,9 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
         for path, fn, names, reason in _rows(table):
             if not reason.strip():
                 bad.append("%s %s has no reason" % (label, (path, fn)))
-            if tag == "T" and not re.match(r"A8c-[34]: ", reason):
+            if tag == "T" and not re.match(r"A8c-4: ", reason):
                 bad.append("TRANSITIONAL %s: the reason must start with the commit "
-                           "that retires it (\"A8c-3: \" or \"A8c-4: \")" % ((path, fn),))
+                           "that retires it (\"A8c-4: \")" % ((path, fn),))
             for n in names:
                 if (tag, path, fn, n) not in used:
                     bad.append("%s %s %r matches no site: stale, delete it"
@@ -344,6 +346,9 @@ def test_self_stale_and_reasonless_rows_fail():
     _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A8c-4: M2")})
     assert bad == []
     _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "later")})
+    assert len(bad) == 1 and "must start with the commit" in bad[0]
+    # A8c-3 is done: its prefix no longer lists a site.
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A8c-3: H1")})
     assert len(bad) == 1 and "must start with the commit" in bad[0]
     _s, bad = _run(text, allow={(_P, "f"): (("GetName",), "a probe")})
     assert len(bad) == 1 and "needs a reason starting" in bad[0]
@@ -809,6 +814,12 @@ ALLOW = {
     # getters_rows.cc
     (_HB + "getters_rows.cc", "method_getters::detail::ship_is_cloaked"): (
         ("IsCloaked",), "fallback: not a cloaking subsystem (is_cloaking_subsystem false)"),
+    # getters_store.cc
+    (_HB + "getters_store.cc", "method_getters::detail::build"): (
+        ("_dauntless_host",),
+        "python callee: the host module object itself, NativeTransformStore(host)'s "
+        "constructor argument for the rotation getters' body route (no attribute of it "
+        "is fetched here; transform_point is the C body since A8c-3 H13)"),
     # hit_present.cc
     (_HB + "hit_present.cc", "hit_present::game_time"): (("GetGameTime",), _CLOCK),
     # host_bindings.cc: the native SDK-script stand-ins (OD-C8) and their clocks (OD-C7)
@@ -934,29 +945,6 @@ ALLOW = {
 # the commit that retires it. A row may name a site no rule flags (M21's
 # get_store is no thin wrapper); it is stale when the site is gone.
 TRANSITIONAL = {
-    # (i) C fetched by Python name: A8c-3.
-    (_HB + "travel_native.cc", "travel::obstacles_for"): (
-        ("_dauntless_host", "set_index_class_objects"), "A8c-3: H9 set_index_class_objects' body"),
-    (_HB + "travel_native.cc", "travel::turn_rate"): (
-        ("_dauntless_host", "motion_limits", "_PlayerControl", "TURN_RATE_RAD_PER_S"),
-        "A8c-3: H10 motion_limits' core and kTurnRate (ship_motion_native.h)"),
-    (_HB + "travel_native.cc", "travel::new_flight"): (
-        ("_dauntless_host", "WarpFlight"), "A8c-3: H11 py::type::of<WarpFlight>()"),
-    (_HB + "travel_native.cc", "travel::new_dash"): (
-        ("_dauntless_host", "Dash"), "A8c-3: H11 py::type::of<Dash>()"),
-    (_HB + "getters_rows.cc", "method_getters::detail::build"): (
-        ("_dauntless_host", "point_copy"), "A8c-3: H12 g_point_copy_def's function"),
-    (_HB + "getters_store.cc", "method_getters::detail::build"): (
-        ("_dauntless_host", "transform_point"), "A8c-3: H13 g_transform_point_def's function"),
-    (_HB + "torpedoes_native.cc", "torpedoes::reg::push_visual"): (
-        ("combat_torp_set_visual",), "A8c-3: H14 the combat_torp_set_visual body"),
-    (_HB + "travel_native.cc", "travel::set_parts_time_observer"): (
-        ("_dauntless_host", "art_time_to_reach"),
-        "A8c-3: finding (not in the plan): the parts-time observer's body fetched by name"),
-    (_HB + "ships_native.cc", "ships::set_target"): (
-        ("on_target_changed",),
-        "A8c-3: finding (not in the plan): set_index.on_target_changed only forwards to "
-        "_h.set_index_set_target (R4)"),
     # (ii) C App methods by attribute: A8c-4.
     (_HB + "torpedoes_native.cc", "torpedoes::register_torpedo"): (
         ("GetContainingSet",), "A8c-4: M1"),

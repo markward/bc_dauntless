@@ -21,6 +21,7 @@
 #include "instance_dict.h"     // k1_built_dict
 #include "method_table.h"      // resolve_fixed
 #include "ships_native.h"     // the ship's slots and AI root
+#include "set_index.h"         // class_objects
 #include "set_iteration.h"     // get_object
 #include "native_base.h"
 #include "objects_native.h"
@@ -258,8 +259,11 @@ std::vector<wp::Obstacle> obstacles_for(py::handle ship) {
     static PyObject* planet_cls = nullptr;
     if (planet_cls == nullptr)
         planet_cls = py::object(py::module_::import("engine.appc.planet").attr("Planet")).release().ptr();
-    py::object list = py::module_::import("_dauntless_host").attr("set_index_class_objects")(
-        pset, py::handle(planet_cls));
+    // GetClassObjectList's C body (set_index.h; checkpoint A sweep A8c-3,
+    // H9: not `_dauntless_host.set_index_class_objects` by name).
+    py::object list = py::reinterpret_steal<py::object>(
+        set_index::class_objects(pset.ptr(), planet_cls));
+    if (!list) throw py::error_already_set();
     std::vector<wp::Obstacle> out;
     for (py::handle obj : list) {
         wp::Obstacle o;
@@ -563,9 +567,10 @@ void begin_warp_flight(py::handle ship, py::handle flight) {
 // THE PARTS-TIME OBSERVER (TEST-ONLY; checkpoint A sweep A8b, Ruling CPA-3
 // D2): null in production. Both travel callers of time_to_reach (parts_time,
 // parts_warp_time) ask it first, through reach_warp: set, the answer is
-// observer(ship, "warp", body) INSTEAD, body being the binding
-// (_dauntless_host.art_time_to_reach, read from the module when the
-// observer is set), and the caller's own rules apply to it.
+// observer(ship, "warp", body) INSTEAD, body being the C time_to_reach as
+// a callable (the art_time_to_reach binding's own row, made into a function
+// when the observer is set: never fetched off `_dauntless_host` by name,
+// checkpoint A sweep A8c-3), and the caller's own rules apply to it.
 // tests/helpers/parts_time.py.
 PyObject* g_parts_time_observer = nullptr;
 PyObject* g_parts_time_body = nullptr;
@@ -577,10 +582,10 @@ void set_parts_time_observer(const py::object& fn) {
         throw py::type_error(std::string("travel_set_parts_time_observer: ") +
                              Py_TYPE(fn.ptr())->tp_name + " is not callable");
     PyObject* body = nullptr;
-    if (!fn.is_none())
-        body = py::object(py::module_::import("_dauntless_host").attr("art_time_to_reach"))
-                   .release()
-                   .ptr();
+    if (!fn.is_none()) {
+        body = PyCFunction_NewEx(articulation::time_to_reach_def(), nullptr, nullptr);
+        if (body == nullptr) throw py::error_already_set();
+    }
     PyObject* old_fn = g_parts_time_observer;
     PyObject* old_body = g_parts_time_body;
     g_parts_time_observer = fn.is_none() ? nullptr : Py_NewRef(fn.ptr());
@@ -946,7 +951,9 @@ namespace {
 
 py::object new_flight() {
     // Leaked on purpose: never released after the interpreter finalises.
-    static PyObject* cls = py::object(py::module_::import("_dauntless_host").attr("WarpFlight")).release().ptr();
+    // The C type itself (checkpoint A sweep A8c-3, H11: not
+    // `_dauntless_host.WarpFlight` by name).
+    static PyObject* cls = py::type::of<Flight>().release().ptr();
     return py::reinterpret_borrow<py::object>(cls)();
 }
 
@@ -1279,14 +1286,18 @@ void cancel_arrival_turn(py::handle player) {
 }
 
 // dash._turn_rate: the live max angular velocity, else the helm's
-// fallback (host_loop._PlayerControl.TURN_RATE_RAD_PER_S, 1.5).
+// fallback kTurnRate (ship_motion_native.h; host_loop._PlayerControl.
+// TURN_RATE_RAD_PER_S's twin). The motion limits' C core, called directly
+// (checkpoint A sweep A8c-3, H10: neither `_dauntless_host.motion_limits`
+// nor the Python constant is read).
 double turn_rate(py::handle player) {
-    py::tuple l = py::module_::import("_dauntless_host").attr("motion_limits")(player);
-    if (py::bool_(l[3])) return py::float_(l[4]).cast<double>();
-    return py::float_(py::module_::import("engine.host_loop")
-                          .attr("_PlayerControl")
-                          .attr("TURN_RATE_RAD_PER_S"))
-        .cast<double>();
+    bool has_angular = false;
+    double max_ang_vel = 0.0;
+    if (cxx_errors::call_direct([&] {
+            return ship_motion::angular_limit(player.ptr(), &has_angular, &max_ang_vel);
+        }) < 0)
+        throw py::error_already_set();
+    return has_angular ? max_ang_vel : ship_motion::kTurnRate;
 }
 
 void begin_arrival_turn(py::handle player, py::handle waypoint) {
@@ -1381,7 +1392,8 @@ py::object new_dash(py::handle dest_set, const char* placement, py::handle waypo
                     std::shared_ptr<wp::Path> path, py::handle queues, py::handle button,
                     py::handle course) {
     // Leaked on purpose: never released after the interpreter finalises.
-    static PyObject* cls = py::object(py::module_::import("_dauntless_host").attr("Dash")).release().ptr();
+    // The C type itself (checkpoint A sweep A8c-3, H11).
+    static PyObject* cls = py::type::of<Dash>().release().ptr();
     py::object st = py::reinterpret_borrow<py::object>(cls)();
     Dash& d = dash_of(st);
     st_set(st, "button", button);

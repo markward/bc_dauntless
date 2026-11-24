@@ -13,7 +13,9 @@
 #include "event_bus.h"
 #include "method_table.h"
 #include "native_base.h"
+#include "object_ids.h"
 #include "objects_native.h"
+#include "set_index.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
@@ -1576,6 +1578,31 @@ PyObject* get_target(PyObject* self, PyObject*) {
 
 namespace {
 
+// The set index's targeter count for `self`'s new target (the deleted
+// set_index.on_target_changed: `_h.set_index_set_target(ship,
+// target_id(_GET_TARGET(ship)))`), in C (checkpoint A sweep A8c-3; Ruling
+// OVR-1 option A: neither the Python name nor the binding is looked up). The
+// target is the record's (this file's C GetTarget); its count key is -1 for
+// none, an ObjectClass's GetObjID() as native code calls it
+// (object_ids::obj_id), and for any other referent set_index.target_id's
+// rule, a Python callee (fallback: no ObjectClass). 0, or -1 with the error.
+int index_target(PyObject* self) {
+    Ref target(get_target(self, nullptr));
+    if (!target) return -1;
+    long long id = -1;
+    if (target.get() != Py_None) {
+        const int oc = objects::is_object_class(target.get());
+        if (oc < 0) return -1;
+        Ref key(oc ? object_ids::obj_id(target.get())
+                   : call_mod("engine.appc.set_index", "target_id", {target.get()}));
+        Ref as_int(key ? PyNumber_Long(key.get()) : nullptr);
+        if (!as_int) return -1;
+        id = PyLong_AsLongLong(as_int.get());
+        if (id == -1 && PyErr_Occurred()) return -1;
+    }
+    return set_index::set_target(self, id);
+}
+
 // SetTarget's headless fallback: the target menu's ship rows by name
 // (swallowed and logged, as the deleted body). NEW (None when unresolved).
 PyObject* target_from_menu(PyObject* name) {
@@ -1669,7 +1696,7 @@ PyObject* set_target(PyObject* self, PyObject* target) {
     if (resolved.get() == old.get()) Py_RETURN_NONE;
     // The set index's targeter count BEFORE the event; the manual offset was
     // in the old target's frame; then the unguarded post.
-    if (call_mod_void("engine.appc.set_index", "on_target_changed", {self}) < 0) return nullptr;
+    if (index_target(self) < 0) return nullptr;
     if (clear_manual(self, "SetTarget") < 0) return nullptr;
     Ref app(PyImport_ImportModule("App"));
     if (!app) return nullptr;

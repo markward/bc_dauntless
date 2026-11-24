@@ -123,5 +123,10 @@ PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObjec
 // checkpoint A sweep A8b). Its C++ exceptions are the caller's to
 // translate (cxx_errors.h; the fault point "articulation.time_to_reach").
 PyObject* time_to_reach(PyObject* ship, PyObject* state);
+// The `art_time_to_reach` binding's PyMethodDef row, for a C caller that
+// hands the C function to Python as a callable (the travel's TEST-ONLY
+// parts-time observer's `body`; checkpoint A sweep A8c-3: never fetched off
+// `_dauntless_host` by name).
+PyMethodDef* time_to_reach_def();
 
 }  // namespace dauntless::host::articulation

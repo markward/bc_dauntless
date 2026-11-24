@@ -83,6 +83,17 @@ int no_thrust(PyObject* ship, bool drop_vector);
 // with the error.
 int clear_setpoints(PyObject* ship, const char* what);
 
+// The helm's fallback turn rate for a ship with no authored angular limit
+// (host_loop._PlayerControl.TURN_RATE_RAD_PER_S's twin: change both; the
+// Python constant is read by nothing native, checkpoint A sweep A8c-3 H10).
+inline constexpr double kTurnRate = 1.5;
+
+// motion_limits(ship)'s angular half for a native caller (the dash's
+// arrival turn, travel_native.cc; checkpoint A sweep A8c-3, H10: the C
+// core, not `_dauntless_host.motion_limits`): has_angular, max_ang_vel.
+// 0, or -1 with the binding's error.
+int angular_limit(PyObject* ship, bool* has_angular, double* max_ang_vel);
+
 // ── The method table's C functions (methods/ship.def) ──────────────────────
 PyObject* set_speed(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                     PyObject* kwnames);

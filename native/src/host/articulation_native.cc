@@ -3154,6 +3154,11 @@ PyObject* time_to_reach(PyObject* ship, PyObject* state) {
     PyObject* const a[2] = {ship, state};
     return py_time_to_reach(nullptr, a, 2);
 }
+PyMethodDef* time_to_reach_def() {
+    for (PyMethodDef* d = kMethods; d->ml_name != nullptr; ++d)
+        if (std::strcmp(d->ml_name, "art_time_to_reach") == 0) return d;
+    return nullptr;
+}
 PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid) {
     PyObject* const a[3] = {ship, point, iid};
     return py_part_for_live_point(nullptr, a, 3, nullptr);

@@ -65,9 +65,9 @@ ALLOWED = {
     ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper"): "SelectTarget init, first visit",
     ("engine.appc.events", "_validate_event_type"): "SelectTarget init, first visit",
     # ShipClass.SetTarget is C since C runtime phase 2 Task 13
-    # (ships_native.cc): its callouts -- the set index, then the
-    # ET_TARGET_WAS_CHANGED event's App calls -- are entered in its place.
-    ("engine.appc.set_index", "on_target_changed"): "SelectTarget init, first visit",
+    # (ships_native.cc): its callouts -- the ET_TARGET_WAS_CHANGED event's
+    # App calls -- are entered in its place (its set index write is C since
+    # checkpoint A sweep A8c-3: the deleted set_index.on_target_changed).
     ("engine.appc.events", "TGEvent_Create"): "SelectTarget init, first visit",
     ("engine.appc.events", "TGEvent.SetEventType"): "SelectTarget init, first visit",
     ("engine.appc.events", "TGEvent.SetSource"): "SelectTarget init, first visit",
@@ -159,7 +159,6 @@ PER_SHIP = {
     # target group's SetEventFlag is a C method since Task 8: not entered).
     ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): 1,
     ("engine.appc.events", "_validate_event_type"): 4,
-    ("engine.appc.set_index", "on_target_changed"): 1,
     ("engine.appc.events", "TGEvent_Create"): 1,
     ("engine.appc.events", "TGEvent.SetEventType"): 1,
     ("engine.appc.events", "TGEvent.SetSource"): 1,

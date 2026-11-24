@@ -1444,17 +1444,16 @@ PyObject* visual_tuple(PyObject* t) {
 int push_visual(PyObject* t, std::int64_t h) {
     Ref v(visual_tuple(t));
     if (!v) return -1;
-    Ref hv(PyLong_FromLongLong(h));
-    if (!hv) return -1;
-    Ref r(mcall("_dauntless_host", "combat_torp_set_visual", {hv.get(), v.get()}));
-    if (r) return 0;
+    // The binding's C body (torpedoes_native.h set_visual; checkpoint A sweep
+    // A8c-3, H14: never `_dauntless_host.combat_torp_set_visual` by name),
+    // its error mapping kept: a record the row cannot take clears it.
+    if (set_visual(h, v.get()) == 0) return 0;
     if (!PyErr_ExceptionMatches(PyExc_TypeError) && !PyErr_ExceptionMatches(PyExc_ValueError) &&
         !PyErr_ExceptionMatches(PyExc_OverflowError) &&
         !PyErr_ExceptionMatches(PyExc_RuntimeError))
         return -1;
     PyErr_Clear();
-    r.reset(mcall("_dauntless_host", "combat_torp_set_visual", {hv.get(), Py_None}));
-    if (!r) {
+    if (set_visual(h, Py_None) < 0) {
         if (!PyErr_ExceptionMatches(PyExc_ValueError)) return -1;
         PyErr_Clear();  // a stale row: nothing to clear
     }
@@ -2183,6 +2182,61 @@ PyObject* register_torpedo(PyObject* t, PyObject* kset) {
     if (!r) return nullptr;
     if (post_set_transition(t, "ET_TORPEDO_ENTERED_SET") < 0) return nullptr;
     Py_RETURN_NONE;
+}
+
+// combat_torp_set_visual's body (torpedoes_native.h): the binding's
+// casts and checks, each C++ exception translated as pybind's dispatcher
+// translates it (cxx_errors.h set_from_current).
+int set_visual(std::int64_t h, PyObject* value) {
+    namespace py = pybind11;
+    try {
+        const py::handle o(value);
+        if (o.is_none()) {
+            cb::mirror().torpedoes().clear_visual(h);
+            return 0;
+        }
+        const py::tuple t = o.cast<py::tuple>();
+        if (t.size() != 21)
+            throw std::invalid_argument(
+                "torpedo visual: expected a 21-tuple");
+        auto col = [&](std::size_t i) {
+            cb::TorpedoVisual::Color c;
+            py::sequence q = t[i].cast<py::sequence>();
+            if (q.size() != 4)
+                throw std::invalid_argument(
+                    "torpedo visual: colour needs 4 floats");
+            for (std::size_t k = 0; k < 4; ++k)
+                c[k] = q[k].cast<double>();
+            return c;
+        };
+        cb::TorpedoVisual v;
+        v.core_texture = t[0].cast<std::string>();
+        v.glow_texture = t[1].cast<std::string>();
+        v.flares_texture = t[2].cast<std::string>();
+        v.core_color = col(3);
+        v.glow_color = col(4);
+        v.flares_color = col(5);
+        v.shell_color = col(6);
+        v.bolt_core_color = col(7);
+        v.core_size_a = t[8].cast<double>();
+        v.core_size_b = t[9].cast<double>();
+        v.glow_size_a = t[10].cast<double>();
+        v.glow_size_b = t[11].cast<double>();
+        v.glow_size_c = t[12].cast<double>();
+        v.num_flares = t[13].cast<std::int64_t>();
+        v.flares_size_a = t[14].cast<double>();
+        v.flares_size_b = t[15].cast<double>();
+        v.id = t[16].cast<std::int64_t>();
+        v.is_disruptor = t[17].cast<bool>();
+        v.bolt_length = t[18].cast<double>();
+        v.bolt_width = t[19].cast<double>();
+        v.light_base = t[20].cast<double>();
+        cb::mirror().torpedoes().set_visual(h, v);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 int forget_torpedo(PyObject* t) {

@@ -88,7 +88,9 @@ from engine.core.ids import implements
 
 
 def target_id(target) -> int:
-    """The count key of a ship's target: its GetObjID(), -1 for none."""
+    """The count key of a ship's target: its GetObjID(), -1 for none.
+    ShipClass.SetTarget's C function (ships_native.cc index_target) keys an
+    ObjectClass target in C and asks this for any other referent."""
     if target is None or not implements(target, "GetObjID"):
         return -1
     return int(target.GetObjID())
@@ -214,14 +216,6 @@ def _torpedo_class():
         from engine.appc.projectiles import Torpedo
         _TORPEDO.append(Torpedo)
     return _TORPEDO[0]
-
-
-def on_target_changed(ship) -> None:
-    """The ship's target just changed (ShipClass.SetTarget's C function, the
-    only writer, calls this before its event). The target counted is the
-    native record's, through ShipClass's own C GetTarget (`_GET_TARGET`),
-    never an override or a patch (Ruling OVR-1)."""
-    _h.set_index_set_target(ship, target_id(_GET_TARGET(ship)))
 
 
 def targeted_by_count(pSet, target) -> int:

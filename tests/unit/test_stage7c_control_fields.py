@@ -277,13 +277,26 @@ def test_a_target_change_clears_the_manual_offset():
     assert ship._use_target_offset is False
 
 
-def test_set_target_tells_the_set_index_once_per_change(monkeypatch):
-    calls = []
-    monkeypatch.setattr(set_index, "on_target_changed", calls.append)
+def test_set_target_tells_the_set_index_once_per_change():
+    """The C SetTarget writes the set index's targeter key itself (the
+    deleted set_index.on_target_changed; checkpoint A sweep A8c-3), once per
+    change: a repeat of the same target writes nothing."""
+    pset = App.SetClass_Create()
     ship, target = _ship(), _ship("Target")
+    pset.AddObjectToSet(ship, "Ship")
+    pset.AddObjectToSet(target, "Target")
+    tid = target.GetObjID()
+    assert set_index.targeted_by_count(pset, target) == 0
     ship.SetTarget(target)
+    assert set_index.targeted_by_count(pset, target) == 1
+    # A Python write of the key, then the same target again: no write.
+    _h.set_index_set_target(ship, -1)
+    assert _h.set_index_targeted_by(pset, tid) == 0
     ship.SetTarget(target)
-    assert calls == [ship]
+    assert _h.set_index_targeted_by(pset, tid) == 0
+    ship.SetTarget(None)
+    ship.SetTarget(target)
+    assert _h.set_index_targeted_by(pset, tid) == 1
 
 
 def test_a_target_with_no_truth_value_is_refused():

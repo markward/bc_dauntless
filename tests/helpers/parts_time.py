@@ -14,7 +14,9 @@ first. A test that sets how long a ship's parts need sets it here:
   coverage the module patch alone gave while the C callers looked the name
   up (Ruling CPA-8 OD3).
 - ``install(mp, observer)``: the raw ``observer(ship, state, body)``;
-  ``body`` is the binding (``_dauntless_host.art_time_to_reach``).
+  ``body`` is the C time_to_reach as a callable (the
+  ``art_time_to_reach`` binding's own row, never fetched off the module by
+  name: a patch of ``_dauntless_host.art_time_to_reach`` is not it).
 
 The observer is an attribute of a slot object that ``mp.setattr`` sets, so
 ``mp.undo()`` puts the previous one back. tests/helpers/in_flight.py

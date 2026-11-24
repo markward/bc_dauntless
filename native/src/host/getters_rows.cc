@@ -26,8 +26,9 @@ namespace dauntless::host::method_getters::detail {
 // CloakingSubsystem.IsCloaked, each exactly its deleted body (frozen in
 // tests/helpers/oracle_app_getters.py) over the reads above: the same
 // operations in the same order, the same exceptions. The callees a body
-// named as module globals (`_point_copy`, `TGPoint3`, `math.isfinite`) are
-// taken once and held: a later patch of them is not followed (the Appc
+// named as module globals (`TGPoint3`, `math.isfinite`) are taken once and
+// held (the host's own point_copy is never fetched by name: checkpoint A
+// sweep A8c-3, H12; no body here calls it): a later patch of them is not followed (the Appc
 // contract). Float maths stays in this file (-ffp-contract=off).
 
 // `_radius` / `_scale` / `_cloaking_subsystem` are owned since Stage 7b Task
@@ -47,7 +48,6 @@ const RowCallees* row_callees() {
 bool RowCallees::ready() const { return zero != nullptr; }
 
 void RowCallees::drop() {
-    Py_CLEAR(point_copy);
     Py_CLEAR(tgpoint3);
     Py_CLEAR(isfinite);
     Py_CLEAR(zero);
@@ -55,12 +55,10 @@ void RowCallees::drop() {
 }
 
 int RowCallees::build() {
-    PyObject* host = PyImport_ImportModule("_dauntless_host");
-    PyObject* m = host ? PyImport_ImportModule("engine.appc.math") : nullptr;
+    PyObject* m = PyImport_ImportModule("engine.appc.math");
     PyObject* math = m ? PyImport_ImportModule("math") : nullptr;
     if (math != nullptr) {
-        point_copy = attr_of(host, "point_copy");
-        tgpoint3 = point_copy ? attr_of(m, "TGPoint3") : nullptr;
+        tgpoint3 = attr_of(m, "TGPoint3");
         isfinite = tgpoint3 ? attr_of(math, "isfinite") : nullptr;
         bool ok = isfinite != nullptr;
         for (int k = 0; ok && k < 3; ++k) ok = (index[k] = PyLong_FromLong(k)) != nullptr;
@@ -68,7 +66,6 @@ int RowCallees::build() {
     }
     Py_XDECREF(math);
     Py_XDECREF(m);
-    Py_XDECREF(host);
     return ready() ? 0 : -1;
 }
 

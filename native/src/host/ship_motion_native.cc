@@ -40,9 +40,9 @@ using ml::Mat3;
 // _begin_turn_goal's one steer: `self._steer_turn_goal(1.0 / 60.0, max_aa)`.
 constexpr double kSteerDt = 1.0 / 60.0;
 // _PlayerControl's legacy fallbacks (a ship with no authored limits):
-// TURN_RATE_RAD_PER_S, IMPULSE_UNIT, and REVERSE_FRACTION (the reverse key
-// is impulse level 2 of 9 backwards, measured on stbc.exe).
-constexpr double kTurnRate = 1.5;
+// TURN_RATE_RAD_PER_S (kTurnRate, ship_motion_native.h), IMPULSE_UNIT, and
+// REVERSE_FRACTION (the reverse key is impulse level 2 of 9 backwards,
+// measured on stbc.exe).
 constexpr double kImpulseUnit = 50.0;
 constexpr double kReverseFraction = 2.0 / 9.0;
 constexpr Vec3 kZero{0.0, 0.0, 0.0};
@@ -722,19 +722,27 @@ PyObject* py_helm_target_speed(PyObject*, PyObject* const* args, Py_ssize_t narg
     return PyFloat_FromDouble(target_speed(ies, out_f, level));
 }
 
-// motion_limits(ship) -> (has_linear, max_speed, max_accel, has_angular,
-// max_ang_vel, max_ang_accel): _effective_motion's.
-PyObject* py_motion_limits(PyObject*, PyObject* ship) {
+// motion_limits(ship)'s core: _effective_motion's limits. 0, or -1 with the
+// error.
+int live_limits(PyObject* ship, ml::Limits* out) {
     static const char* const kWhat = "motion_limits";
     Ship s;
-    if (ship_of(ship, kWhat, &s) < 0) return nullptr;
+    if (ship_of(ship, kWhat, &s) < 0) return -1;
     const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kWhat, &err);
-    if (err) return nullptr;
+    if (err) return -1;
     double out_f = 1.0;
-    if (ies && output_fraction(ref, kWhat, &out_f) < 0) return nullptr;
-    const ml::Limits l = ml::effective_motion(ies, out_f);
+    if (ies && output_fraction(ref, kWhat, &out_f) < 0) return -1;
+    *out = ml::effective_motion(ies, out_f);
+    return 0;
+}
+
+// motion_limits(ship) -> (has_linear, max_speed, max_accel, has_angular,
+// max_ang_vel, max_ang_accel): _effective_motion's.
+PyObject* py_motion_limits(PyObject*, PyObject* ship) {
+    ml::Limits l;
+    if (live_limits(ship, &l) < 0) return nullptr;
     return Py_BuildValue("(OddOdd)", l.has_linear ? Py_True : Py_False, l.max_speed, l.max_accel,
                          l.has_angular ? Py_True : Py_False, l.max_ang_vel, l.max_ang_accel);
 }
@@ -778,6 +786,14 @@ PyMethodDef kMethods[] = {
 };
 
 }  // namespace
+
+int angular_limit(PyObject* ship, bool* has_angular, double* max_ang_vel) {
+    ml::Limits l;
+    if (live_limits(ship, &l) < 0) return -1;
+    *has_angular = l.has_angular;
+    *max_ang_vel = l.max_ang_vel;
+    return 0;
+}
 
 // ── The method table's C functions ─────────────────────────────────────────
 

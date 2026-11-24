@@ -150,6 +150,15 @@ PyObject* expire_torpedo(PyObject* t);
 // point "torpedo.forget" at its top.
 int forget_torpedo(PyObject* t);
 
+// `combat_torp_set_visual(h, v)`'s body (the binding calls it; so does the
+// registry's push, checkpoint A sweep A8c-3 H14: never by name): row `h`'s
+// visual record from the 21-tuple `v` (all-or-nothing), or none for
+// None. 0, or -1 with the binding's Python error: TypeError / RuntimeError
+// (pybind's cast_error) for a malformed tuple, ValueError for a stale or
+// unknown handle or a wrong size (std::invalid_argument), each C++
+// exception translated as pybind's dispatcher translates it.
+int set_visual(std::int64_t h, PyObject* v);
+
 // ── The method table's C functions (methods/projectile.def) ───────────────
 using Fast = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
 
