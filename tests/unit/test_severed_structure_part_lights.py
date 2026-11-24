@@ -360,8 +360,18 @@ def test_a_registry_shrinking_while_the_silencers_list_is_built(
     that allocation can run a collection whose Python (a finaliser; here a
     gc callback) deregisters a controller. The list is filled from a
     snapshot taken first, never to the registry's changed length: no
-    unfilled (NULL) slot is handed on, and the walk silences as before."""
+    unfilled (NULL) slot is handed on, and the walk silences as before.
+
+    The drop must land INSIDE active_list, after its snapshot and before
+    its list exists (checkpoint A sweep A4, A7ac-m1): `spare` emits from
+    the lost nacelle, so the silencer stops it only if the list it walked
+    holds it (the snapshot was taken before the drop). At the collection
+    no Python list holds `spare` yet (the silencer's list is not built),
+    `spare` is still emitting (not yet walked), and the frame under the
+    callback is this test's (no Python ran between the walk's C and the
+    collection)."""
     import gc
+    import sys
     native(51)
     nacelle = _Sub(NACELLE_PT, "Port Warp")
     bridge = _Sub(BODY_PT, "Bridge")
@@ -369,8 +379,10 @@ def test_a_registry_shrinking_while_the_silencers_list_is_built(
     ship = _BreakShip([nacelle, bridge, _ArmingSub(armed)])
     from_nacelle = _controller(nacelle)
     from_bridge = _controller(bridge)
-    spare = _controller(None)
+    spare = _controller(nacelle)
     dropped = []
+    seen = {}
+    test_code = sys._getframe(0).f_code
     monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [{
         "parts": [NACELLE_PART], "instance_id": 61, "voxels": 600,
         "total_voxels": 4000, "centroid": (2.0, 0.0, 0.0),
@@ -380,6 +392,10 @@ def test_a_registry_shrinking_while_the_silencers_list_is_built(
     def drop_spare(phase, info):
         if phase == "start" and armed and not dropped:
             dropped.append(True)
+            seen["caller"] = sys._getframe(1).f_code
+            seen["lists"] = sum(1 for r in gc.get_referrers(spare)
+                                if type(r) is list)
+            seen["emitting"] = spare.is_emitting()
             particles.deregister(spare)
     threshold = gc.get_threshold()
     gc.callbacks.append(drop_spare)
@@ -390,7 +406,9 @@ def test_a_registry_shrinking_while_the_silencers_list_is_built(
         gc.enable()
         gc.callbacks.remove(drop_spare)
     assert armed and dropped
+    assert seen == {"caller": test_code, "lists": 0, "emitting": True}
     assert spare not in particles.active()
+    assert not spare.is_emitting()
     assert nacelle.IsDestroyed() and not from_nacelle.is_emitting()
     assert from_bridge.is_emitting()
 
