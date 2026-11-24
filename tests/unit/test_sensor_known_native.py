@@ -178,3 +178,46 @@ def test_the_outage_flag_gates_the_subsystem_and_its_children():
     assert subsystems._is_offline(kid)
     _sm.put(parent, _radiation_out=False)
     assert not subsystems._is_offline(parent)
+
+
+# ── The record is checked before GetObjID is asked (checkpoint A sweep A6-1
+# 19-3): a write the record refuses raises, even when the id would have
+# been swallowed; and the row is fetched again after the ask (OD-R7).
+
+class _RaisingId:
+    def GetObjID(self):
+        raise RuntimeError("no id")
+
+
+def test_a_row_less_sensor_raises_before_a_raising_get_obj_id_is_swallowed(
+        monkeypatch):
+    import pytest
+    from engine.appc import native_combat as nc
+    nc.configure({})
+    stale = SensorSubsystem("Stale")
+    _h.combat_unregister(_h.handle_of(stale))     # the row freed behind it
+    logged = []
+    swallow_observer.intercept(monkeypatch,
+                               lambda what, e: logged.append(what))
+    with pytest.raises(ValueError, match="stale handle"):
+        stale.AddKnownObject(_RaisingId())
+    with pytest.raises(ValueError, match="stale handle"):
+        stale.RemoveKnownObject(_RaisingId())
+    assert logged == []
+
+
+def test_a_known_write_lands_on_the_row_moved_by_get_obj_id():
+    from tests.helpers import row_growth
+    s = SensorSubsystem("Sensors")
+    mover = row_growth.Mover(0, _h.handle_of(s),
+                             lambda: SensorSubsystem("Grow"))
+
+    class _MovingId:
+        def GetObjID(self):
+            mover._move()
+            return 4242
+    s.AddKnownObject(_MovingId())
+    assert mover.moved
+    assert _known(s) == (4242,)
+    s.RemoveKnownObject(_MovingId())
+    assert _known(s) == ()

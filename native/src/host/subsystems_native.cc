@@ -3771,15 +3771,28 @@ int known_id(PyObject* obj, const char* method, std::int64_t* oid) {
 }
 
 // AddKnownObject (add) / RemoveKnownObject (!add). Refused off the main
-// thread FIRST (nothing asked, nothing written).
+// thread FIRST (nothing asked, nothing written); then the record (the
+// compute tripwire, a stale handle, another kind's row: nothing asked, and
+// a refusal is never swallowed with a raising GetObjID); then the id. The
+// ask may run Python (a double's GetObjID) that grows the table and moves
+// the row, so the row is fetched again for the write (OD-R7).
 PyObject* known_write(PyObject* self, PyObject* obj, bool add) {
     const char* method = add ? "AddKnownObject" : "RemoveKnownObject";
     if (main_only(self, method) < 0) return nullptr;
+    bool row;
+    {
+        const Row* r = wrec(self, method, &row);
+        if (r == nullptr) return nullptr;
+        constexpr auto want = cb::kind_of<Sensors>();
+        if (r->kind() != cb::SubsystemKind::None && r->kind() != want) {
+            kind_mismatch(*r, want, method);
+            return nullptr;
+        }
+    }
     std::int64_t oid = 0;
     const int got = known_id(obj, method, &oid);
     if (got < 0) return nullptr;
     if (got == 0) Py_RETURN_NONE;
-    bool row;
     Row* r = wrec(self, method, &row);
     if (r == nullptr) return nullptr;
     Sensors* sn = part_mut<Sensors>(*r, method);
@@ -3835,7 +3848,9 @@ PyObject* sn_probes(PyObject* self, PyObject*) {
         }
         Py_DECREF(o);
     }
-    // A write only when a probe died: this runs every frame.
+    // A write only when a probe died: this runs every frame. So off the
+    // main thread it answers, and refuses (RuntimeError) only when it must
+    // prune (checkpoint A sweep 19-2).
     if (keep.size() != ids.size()) {
         bool row;
         Row* w = wrec(self, "probes", &row);
