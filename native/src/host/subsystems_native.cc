@@ -18,6 +18,7 @@
 #include "subsystem_deliveries.h"
 #include "weapons_native.h"
 
+#include "callout.h"
 #include "combat_write_apply.h"
 #include "dev_log.h"
 #include "native_base.h"
@@ -64,24 +65,9 @@ struct Names {
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
 
-// `module.attr`, a NEW reference.
-PyObject* mod_attr(const char* module, const char* attr) {
-    PyObject* m = PyImport_ImportModule(module);
-    if (m == nullptr) return nullptr;
-    PyObject* a = PyObject_GetAttrString(m, attr);
-    Py_DECREF(m);
-    return a;
-}
-
-// `module.fn(*args)`: a NEW reference, or nullptr.
-PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    PyObject* f = mod_attr(module, fn);
-    if (f == nullptr) return nullptr;
-    std::vector<PyObject*> v(args);
-    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
-    Py_DECREF(f);
-    return r;
-}
+// `module.attr` / `module.fn(*args)`, NEW, read at each call (callout.h).
+using callout::call_mod;
+using callout::mod_attr;
 
 // `obj.<name>(*args)` by attribute (a callout: an SDK post, a delivery body
 // of Task 10's): a NEW reference, or nullptr.
@@ -4753,10 +4739,10 @@ int condition_percentage(PyObject* self, double* out) {
     return subsystems::condition_percentage(self, out);
 }
 PyObject* mod_attr(const char* module, const char* attr) {
-    return subsystems::mod_attr(module, attr);
+    return callout::mod_attr(module, attr);
 }
 PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    return subsystems::call_mod(module, fn, args);
+    return callout::call_mod(module, fn, args);
 }
 PyObject* children_tuple(PyObject* self) { return subsystems::children_tuple(self); }
 }  // namespace shared

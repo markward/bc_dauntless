@@ -10,6 +10,7 @@
 #include "objects_native.h"
 #include "travel_native.h"
 #include "subsystems_native.h"
+#include "callout.h"
 
 #include "combat_write_apply.h"  // rowobj: the child getters resolve handles
 
@@ -323,11 +324,15 @@ PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
 namespace {
 
 // objects.DYING_THRESHOLD, read at call time (our design: not a C constant;
-// a test or a mod may rebind it): a NEW reference, or nullptr.
+// a test or a mod may rebind it): a NEW reference, or nullptr. The module
+// and the name through callout.h (checkpoint A sweep A5b, R-t8-5): no
+// import machinery and no str built per call; the attribute still read
+// here, at each call.
 PyObject* dying_threshold() {
-    PyObject* m = PyImport_ImportModule("engine.appc.objects");
+    PyObject* m = callout::module("engine.appc.objects");
     if (m == nullptr) return nullptr;
-    PyObject* t = PyObject_GetAttrString(m, "DYING_THRESHOLD");
+    PyObject* name = callout::name("DYING_THRESHOLD");
+    PyObject* t = name != nullptr ? PyObject_GetAttr(m, name) : nullptr;
     Py_DECREF(m);
     if (t == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
         // The body's LOAD_GLOBAL of a deleted name.

@@ -11,6 +11,7 @@
 #include "objects_native.h"
 #include "ai_teardown_native.h"
 #include "countdown_walks.h"
+#include "callout.h"
 #include "cxx_errors.h"
 #include "damage_queues.h"
 #include "event_bus.h"
@@ -79,24 +80,9 @@ PyObject* builtin(const char* name) {
     return f;
 }
 
-// `module.attr`, a NEW reference (the import each time: a sys.modules hit).
-PyObject* mod_attr(const char* module, const char* attr) {
-    PyObject* m = PyImport_ImportModule(module);
-    if (m == nullptr) return nullptr;
-    PyObject* a = PyObject_GetAttrString(m, attr);
-    Py_DECREF(m);
-    return a;
-}
-
-// `module.fn(*args)`: a NEW reference, or nullptr.
-PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    PyObject* f = mod_attr(module, fn);
-    if (f == nullptr) return nullptr;
-    std::vector<PyObject*> v(args);
-    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
-    Py_DECREF(f);
-    return r;
-}
+// `module.attr` / `module.fn(*args)`, NEW, read at each call (callout.h).
+using callout::call_mod;
+using callout::mod_attr;
 
 // call_mod for a body that discards the result: None, or nullptr.
 PyObject* call_mod_none(const char* module, const char* fn,
