@@ -7,6 +7,7 @@
 #include "combat_effect_queue.h"
 #include "cxx_errors.h"
 #include "countdown_walks.h"
+#include "callout.h"
 #include "damage_queues.h"
 #include "death_walk.h"
 #include "dev_log.h"
@@ -62,11 +63,8 @@ PyObject* g_spy = nullptr;
 PyObject* g_stream = nullptr;
 
 
-PyObject* mod_attr(const char* module, const char* attr) {
-    Ref m(PyImport_ImportModule(module));
-    if (!m) return nullptr;
-    return PyObject_GetAttrString(m.get(), attr);
-}
+// `module.attr`, NEW, read at each call (callout.h).
+using callout::mod_attr;
 
 // `module.fn(*args, **kw)` (kw may be nullptr): NEW, or nullptr.
 PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args,

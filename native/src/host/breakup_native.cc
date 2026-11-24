@@ -10,6 +10,7 @@
 #include "rocks_native.h"
 
 #include "articulation_native.h"
+#include "callout.h"
 #include "death_native.h"
 #include "dev_log.h"
 #include "method_table.h"
@@ -70,14 +71,8 @@ PyObject* g_after_wear_body = nullptr;
 PyObject* g_record_hit_observer = nullptr;
 PyObject* g_record_hit_body = nullptr;
 
-PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    Ref m(PyImport_ImportModule(module));
-    if (!m) return nullptr;
-    Ref f(PyObject_GetAttrString(m.get(), fn));
-    if (!f) return nullptr;
-    std::vector<PyObject*> v(args.begin(), args.end());
-    return PyObject_Vectorcall(f.get(), v.data(), v.size(), nullptr);
-}
+// `module.fn(*args)`, NEW, fn read at each call (callout.h).
+using callout::call_mod;
 
 // `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE). NEW, or nullptr.
 PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ai_native_objects.h"
+#include "callout.h"
 #include "cxx_errors.h"
 #include "event_bus.h"
 #include "method_table.h"
@@ -41,12 +42,9 @@ private:
     PyObject* p_ = nullptr;
 };
 
-// `module.attr` (an import at each call): NEW, or nullptr.
-PyObject* mod_attr(const char* module, const char* attr) {
-    Ref m(PyImport_ImportModule(module));
-    if (!m) return nullptr;
-    return PyObject_GetAttrString(m.get(), attr);
-}
+// `module.attr`, NEW, or nullptr: read at each call (callout.h; no import
+// machinery on a sys.modules hit).
+using callout::mod_attr;
 
 // `getattr(obj, name, None)` (only AttributeError caught): NEW, or nullptr.
 PyObject* getattr_or_none(PyObject* obj, PyObject* name) {

@@ -5,6 +5,7 @@
 
 #include "combat_effect_queue.h"
 #include "death_native.h"
+#include "callout.h"
 #include "dev_log.h"
 #include "effect_drain.h"
 #include "method_table.h"
@@ -35,11 +36,8 @@ private:
     PyObject* p_ = nullptr;
 };
 
-PyObject* mod_attr(const char* module, const char* attr) {
-    Ref m(PyImport_ImportModule(module));
-    if (!m) return nullptr;
-    return PyObject_GetAttrString(m.get(), attr);
-}
+// `module.attr`, NEW, read at each call (callout.h).
+using callout::mod_attr;
 
 // `module.fn(*args)`: 0, or -1.
 int call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
@@ -52,10 +50,7 @@ int call_mod(const char* module, const char* fn, std::initializer_list<PyObject*
 
 // `module.fn(*args)`, its result NEW.
 PyObject* call_mod_r(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    Ref f(mod_attr(module, fn));
-    if (!f) return nullptr;
-    std::vector<PyObject*> v(args);
-    return PyObject_Vectorcall(f.get(), v.data(), v.size(), nullptr);
+    return callout::call_mod(module, fn, args);
 }
 
 // `try: ... except Exception as e: dev_mode.log_swallowed(what, e)` for the

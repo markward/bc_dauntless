@@ -3,6 +3,7 @@
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "method_table.h"
+#include "callout.h"
 #include "objects_native.h"
 #include "ships_native.h"
 #include "dev_log.h"
@@ -45,11 +46,8 @@ private:
 
 PyObject* g_module = nullptr;  // borrowed: the module installing us
 
-PyObject* mod_attr(const char* module, const char* attr) {
-    Ref m(PyImport_ImportModule(module));
-    if (!m) return nullptr;
-    return PyObject_GetAttrString(m.get(), attr);
-}
+// `module.attr`, NEW, read at each call (callout.h).
+using callout::mod_attr;
 
 // `module.fn(*args)`, the result dropped: 0, or -1.
 int call_mod_void(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
