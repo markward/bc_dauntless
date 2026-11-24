@@ -1181,6 +1181,9 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 PyObject* after_wear(PyObject* ship, PyObject* iid, PyObject* ship_instances, PyObject* now_in) {
+    // TEST-ONLY (cxx_errors.h THE FAULT SEAM): a C++ throw inside the body,
+    // through the binding or a C caller's direct call (OD-9).
+    cxx_errors::fault_point("breakup.after_wear");
     if (iid == Py_None) return PyList_New(0);
     Ref ok(call_mod("engine.appc.damage_geometry", "breakables_allowed_for", {ship}));
     const int allowed = ok ? PyObject_IsTrue(ok.get()) : -1;
@@ -1208,6 +1211,7 @@ PyObject* after_wear(PyObject* ship, PyObject* iid, PyObject* ship_instances, Py
 }
 
 PyObject* record_hit(PyObject* ship, PyObject* iid, PyObject* point_model, PyObject* absorbed) {
+    cxx_errors::fault_point("severance.record_hit");  // as after_wear's
     {
         Ref zero(PyFloat_FromDouble(0.0));
         const int le = zero ? PyObject_RichCompareBool(absorbed, zero.get(), Py_LE) : -1;

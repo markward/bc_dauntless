@@ -442,22 +442,17 @@ std::optional<std::pair<V3, V3>> io_world_to_body(py::handle iid, const V3& p,
 // discarded; a patch of the module's after_wear is seen by Python callers
 // only. The part-check observer (TEST-ONLY, breakup_native.h) stands in
 // first. A C++ exception inside the body is raised as the binding's
-// boundary raised it (OD-9), so the caller's swallow sees a Python error.
+// boundary raised it (OD-9, cxx_errors::call_raw), so the caller's swallow
+// sees a Python error.
 void after_wear(py::handle ship, py::handle iid, const py::object* si) {
     PyObject* args[3] = {ship.ptr(), iid.ptr(), si != nullptr ? si->ptr() : nullptr};
     const int seen = breakup::observe_after_wear(args, si != nullptr ? 3 : 2);
     if (seen < 0) throw py::error_already_set();
     if (seen) return;
-    PyObject* r = nullptr;
-    try {
-        r = breakup::after_wear(ship.ptr(), iid.ptr(), si != nullptr ? si->ptr() : Py_None,
-                                Py_None);
-    } catch (...) {
-        cxx_errors::set_from_current();
-        r = nullptr;
-    }
-    if (r == nullptr) throw py::error_already_set();
-    Py_DECREF(r);
+    cxx_errors::call_raw([&] {
+        return breakup::after_wear(ship.ptr(), iid.ptr(), si != nullptr ? si->ptr() : Py_None,
+                                   Py_None);
+    });
 }
 
 // ── warp_core_breach ────────────────────────────────────────────────────────

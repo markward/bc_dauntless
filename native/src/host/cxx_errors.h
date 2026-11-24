@@ -118,6 +118,27 @@ DAUNTLESS_CXX_COLD inline void set_from_current() noexcept {
     }
 }
 
+// A raw C body called DIRECTLY from C++, not through its binding (Ruling
+// OVR-1 option A; checkpoint A sweep A2 OD-9): `f()` returns a NEW
+// reference, or nullptr with the Python error set; the result is
+// discarded. A C++ exception inside it is translated as the binding's
+// boundary (THE GUARD below) translates it, and any error is thrown as
+// pybind11::error_already_set, so the caller's `catch
+// (error_already_set&)` swallow sees the same Python error a call through
+// the binding raised. Call only with no Python error pending.
+template <class F>
+void call_raw(F&& f) {
+    PyObject* r = nullptr;
+    try {
+        r = f();
+    } catch (...) {
+        set_from_current();
+        r = nullptr;
+    }
+    if (r == nullptr) throw pybind11::error_already_set();
+    Py_DECREF(r);
+}
+
 // The armed fault point's name (a str, owned), or nullptr; and the
 // runtime_error's message it throws (a str, owned), or nullptr: bad_alloc.
 inline PyObject* g_fault = nullptr;

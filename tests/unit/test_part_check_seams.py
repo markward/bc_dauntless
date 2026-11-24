@@ -22,6 +22,7 @@ from engine.appc.math import TGPoint3
 from tests.helpers import game_clock
 from tests.helpers import hit_present_corpus as corpus
 from tests.helpers import part_check
+from tests.helpers import swallow_observer
 from tests.helpers.damage_queue_rig import rig as _rig
 
 
@@ -248,3 +249,96 @@ def test_a_seam_refuses_an_observer_that_is_not_callable(setter):
     with pytest.raises(TypeError, match=setter):
         getattr(_h, setter)(fn="not callable")
     assert getattr(_h, setter)(None) is None
+
+
+# ── OD-9: a C++ exception inside a direct call ──────────────────────────────
+#
+# The C callers call the C bodies directly, so no binding boundary (THE
+# GUARD, cxx_errors.h) stands between a C++ throw in a body and the caller;
+# cxx_errors::call_raw translates it as that boundary does. A fault point at
+# the top of each body ("breakup.after_wear", "severance.record_hit") throws
+# inside the direct call: the caller's swallow logs what the binding raises
+# for the same fault.
+
+_KINDS = {"bad_alloc": (), "out_of_range": ("an OD-9 probe", "out_of_range")}
+_ERRORS = {"bad_alloc": MemoryError, "out_of_range": IndexError}
+
+
+def _binding_raises(name, kind, call):
+    """(type, str) of what the binding raises with ``name`` armed."""
+    _h.cxx_set_fault(name, *_KINDS[kind])
+    try:
+        with pytest.raises(Exception) as e:
+            call()
+    finally:
+        _h.cxx_set_fault(None)
+    return type(e.value), str(e.value)
+
+
+def _logging(mp):
+    logged = []
+    swallow_observer.intercept(
+        mp, lambda context, exc: logged.append(
+            (context, type(exc), str(exc))))
+    return logged
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+def test_a_cxx_exception_in_the_queues_part_check_is_the_bindings_error(
+        monkeypatch, kind):
+    """damage_queues.cc after_wear: a visible-damage hole's part check
+    throws inside the C body; the advance's per-entry swallow logs the
+    binding's error, and the hole is laid. (Each of the queues' part checks
+    sits inside a walk_support swallow_cxx, which translates a C++
+    exception too: call_raw's translation is the first, and this pins the
+    outcome both give.)"""
+    with _rig(monkeypatch) as rig:
+        part_check.off(monkeypatch)
+        ship = rig.ship()
+        iid = rig.realise(ship)
+        logged = _logging(monkeypatch)
+        visible_damage.queue_world_hole(
+            ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
+        _h.cxx_set_fault("breakup.after_wear", *_KINDS[kind])
+        try:
+            visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
+        finally:
+            _h.cxx_set_fault(None)
+        holes = len(rig.named("hull_damage_add"))
+        want = _binding_raises("breakup.after_wear", kind,
+                               lambda: _h.breakup_after_wear(ship, iid))
+    assert want[0] is _ERRORS[kind]
+    assert logged == [("visible damage advance",) + want]
+    assert holes == 1
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+@pytest.mark.parametrize("fault, context", [
+    ("breakup.after_wear", "hull_breakup.after_wear"),
+    ("severance.record_hit", "hit_feedback.dispatch"),
+])
+def test_a_cxx_exception_in_hit_presents_direct_calls_is_the_bindings_error(
+        monkeypatch, fault, context, kind):
+    """hit_present.cc: the hull wear's part check (its own swallow) and the
+    severance (the dispatch's swallow) throw inside the C body; the swallow
+    logs the binding's error."""
+    with corpus.world(monkeypatch) as w:
+        logged = _logging(monkeypatch)
+        game_clock.set_time(2.0)
+        _h.cxx_set_fault(fault, *_KINDS[kind])
+        try:
+            _deliver(w, "E", "hull_big", "torpedo")
+        finally:
+            _h.cxx_set_fault(None)
+        ship = w.ships["E"]
+        iid = w.instances[ship]
+        if fault == "breakup.after_wear":
+            def call():
+                return _h.breakup_after_wear(ship, iid)
+        else:
+            def call():
+                return _h.severance_record_hit(ship, iid, (0.0, 0.0, 0.0),
+                                               120.0)
+        want = _binding_raises(fault, kind, call)
+    assert want[0] is _ERRORS[kind]
+    assert logged == [(context,) + want]
