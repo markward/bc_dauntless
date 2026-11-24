@@ -21,6 +21,7 @@
 #include "callout.h"
 #include "combat_write_apply.h"
 #include "dev_log.h"
+#include "is_type_of.h"
 #include "native_base.h"
 #include "object_ids.h"
 #include "properties_native.h"
@@ -48,7 +49,6 @@ namespace so = dauntless::host::store_offmain;
 
 // ── Held objects ────────────────────────────────────────────────────────────
 
-PyObject* g_module = nullptr;    // _dauntless_host (install)
 PyObject* g_sub_cls = nullptr;   // ShipSubsystem (subsystem_install)
 PyObject* g_cloak_cls = nullptr; // CloakingSubsystem (subsystem_install)
 
@@ -2063,13 +2063,10 @@ PyObject* set_property(PyObject* self, PyObject* prop) {
     Py_RETURN_NONE;
 }
 
+// ShipSubsystem.IsTypeOf: istype's C body (is_type_of.h; checkpoint A sweep
+// A8c-3, H7: a patch of subsystem_is_type_of is not called).
 PyObject* is_type_of(PyObject* self, PyObject* cls) {
-    PyObject* f = PyObject_GetAttrString(g_module, "subsystem_is_type_of");
-    if (f == nullptr) return nullptr;
-    PyObject* args[2] = {self, cls};
-    PyObject* r = PyObject_Vectorcall(f, args, 2, nullptr);
-    Py_DECREF(f);
-    return r;
+    return istype::subsystem_is_type_of(self, cls);
 }
 
 PyObject* get_obj_type(PyObject* self, PyObject*) {
@@ -4663,7 +4660,6 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 int install(PyObject* module) {
-    g_module = module;
     struct {
         PyObject** slot;
         const char* text;

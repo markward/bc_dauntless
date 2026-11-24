@@ -232,9 +232,9 @@ class ObjectGroup(TGEventHandlerObject):
     # engine/appc/sets.py, call it): C.
     broadcast_membership = staticmethod(
         _host_mod.object_group_broadcast_membership)
-    # One changed group's ET_OBJECT_GROUP_CHANGED: the native tick queue's
-    # drain body (tick_queues.cc; installed by engine/appc/ai.py): C.
-    _post_changed = staticmethod(_host_mod.object_group_post_changed)
+    # (One changed group's ET_OBJECT_GROUP_CHANGED is the native tick
+    # queue's drain body, the C object_group_post_changed, called directly:
+    # tick_queues.cc, checkpoint A sweep A8c-3.)
 
 
 _c_getters.install(ObjectGroup)

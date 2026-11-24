@@ -217,6 +217,13 @@ void seed_from_entropy(Stream& s);
 // Python error.
 PyObject* get_random_number(PyObject* n);
 
+// rng_randrange(n) and rng_gauss(mu, sigma) for native callers
+// (ObjectClass.GetRandomPointOnModel; checkpoint A sweep A8c-3, H4): the
+// bindings' bodies, argument rules and errors included. A new reference,
+// or null with a Python error.
+PyObject* randrange_object(PyObject* n);
+PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs);
+
 // Add the bindings to `module`: 0, or -1 with a Python error.
 int install(PyObject* module);
 

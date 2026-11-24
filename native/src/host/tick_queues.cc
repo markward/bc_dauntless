@@ -5,7 +5,9 @@
 // are replayed by tests/unit/test_tick_queue_vectors.py):
 //   ships.apply_pending_alert_levels    -> drain_alerts
 //   ObjectGroup.deliver_changes         -> drain_groups (its per-group body
-//                                          stays Python: _post_changed)
+//                                          is objects_native's C
+//                                          group_post_changed, called
+//                                          directly: A8c-3, H15)
 //   ai.deliver_condition_events         -> drain_conditions
 // Each attribute read and call is made where the body made it, through the
 // generic C API, so a stub or a patched manager behaves as it did (an
@@ -19,6 +21,7 @@
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "method_table.h"
+#include "objects_native.h"  // group_post_changed (the group drain body)
 #include "walk_support.h"  // while_handling
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 
@@ -33,7 +36,6 @@ struct Store {
     std::vector<std::pair<PyObject*, PyObject*>> alerts;  // (ship, level)
     std::vector<PyObject*> groups;                         // first-mark order
     std::deque<PyObject*> conditions;                      // oldest first
-    PyObject* post_group_body = nullptr;        // ObjectGroup._post_changed
     PyObject* log_condition_failure = nullptr;  // ai._log_condition_event_failure
 };
 
@@ -126,31 +128,25 @@ int drain_alerts() {
 }
 
 // Q2: `if not cls._changed: return; groups, cls._changed = cls._changed, [];
-// for group in groups: <the per-group body>`, the body being the Python
-// ObjectGroup._post_changed (it catches and logs an Exception itself).
-// Anything escaping it drops the rest of the batch and propagates.
+// for group in groups: <the per-group body>`, the body being the C
+// objects::group_post_changed (objects_native.h; it catches and logs an
+// Exception itself), called directly (checkpoint A sweep A8c-3, H15; Ruling
+// OVR-1 option A: no installed or patched Python object is called).
+// Anything escaping it drops the rest of the batch and propagates; a C++
+// exception inside it is the binding's error (cxx_errors.h call_direct).
 int drain_groups() {
     Store& s = store();
     if (s.groups.empty()) return 0;
-    if (s.post_group_body == nullptr) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "tickq: groups queued before tickq_install");
-        return -1;
-    }
     std::vector<PyObject*> batch;
     batch.swap(s.groups);
-    PyObject* body = Py_NewRef(s.post_group_body);
     int rc = 0;
     for (PyObject* group : batch) {
-        PyObject* r = PyObject_CallOneArg(body, group);
-        if (r == nullptr) {
+        if (cxx_errors::call_direct([&] { return objects::group_post_changed(group); }) < 0) {
             rc = -1;
             break;
         }
-        Py_DECREF(r);
     }
     release_objects(batch);
-    release_one(body);
     return rc;
 }
 
@@ -255,12 +251,8 @@ int post_alert_level(PyObject* ship, PyObject* level) {
 
 namespace {
 
-PyObject* post_group(PyObject*, PyObject* group) {
-    DAUNTLESS_REQUIRE_GIL("tick_queues post_group");
-    std::vector<PyObject*>& groups = store().groups;
-    for (PyObject* g : groups)
-        if (g == group) Py_RETURN_NONE;
-    groups.push_back(Py_NewRef(group));
+PyObject* post_group_fn(PyObject*, PyObject* group) {
+    if (post_group(group) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -365,22 +357,15 @@ PyObject* snapshot(PyObject*, PyObject* arg) {
     return out;
 }
 
-PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+PyObject* install_fn(PyObject*, PyObject* log) {
     DAUNTLESS_REQUIRE_GIL("tick_queues install_fn");
-    if (!two_args("tickq_install", nargs)) return nullptr;
-    for (Py_ssize_t i = 0; i < 2; ++i) {
-        if (!PyCallable_Check(args[i])) {
-            PyErr_Format(PyExc_TypeError,
-                         "tickq_install: argument %zd must be callable", i + 1);
-            return nullptr;
-        }
+    if (!PyCallable_Check(log)) {
+        PyErr_SetString(PyExc_TypeError, "tickq_install: argument 1 must be callable");
+        return nullptr;
     }
     Store& s = store();
-    PyObject* old_body = s.post_group_body;
     PyObject* old_log = s.log_condition_failure;
-    s.post_group_body = Py_NewRef(args[0]);
-    s.log_condition_failure = Py_NewRef(args[1]);
-    Py_XDECREF(old_body);
+    s.log_condition_failure = Py_NewRef(log);
     Py_XDECREF(old_log);
     Py_RETURN_NONE;
 }
@@ -389,7 +374,7 @@ PyMethodDef kDefs[] = {
     {"tickq_post_alert", cxx_errors::meth<&post_alert>(), METH_FASTCALL,
      "tickq_post_alert(ship, level): queue ship.SetAlertLevel(level) for "
      "the next drain (ShipClass.ProcessEvent, a passed ET_SET_ALERT_LEVEL)."},
-    {"tickq_post_group", cxx_errors::meth<&post_group>(), METH_O,
+    {"tickq_post_group", cxx_errors::meth<&post_group_fn>(), METH_O,
      "tickq_post_group(group): queue the group's ET_OBJECT_GROUP_CHANGED for "
      "the next drain, once per group (identity), in first-mark order."},
     {"tickq_post_condition", cxx_errors::meth<&post_condition>(), METH_O,
@@ -408,15 +393,23 @@ PyMethodDef kDefs[] = {
     {"tickq_snapshot", cxx_errors::meth<&snapshot>(), METH_O,
      "tickq_snapshot(kind): a copy of the queued 'alerts' ([(ship, level)]), "
      "'groups' or 'conditions', oldest first (tests)."},
-    {"tickq_install", cxx_errors::meth<&install_fn>(), METH_FASTCALL,
-     "tickq_install(post_group_body, log_condition_failure): the Python "
-     "bodies the drains call (ObjectGroup._post_changed, "
-     "ai._log_condition_event_failure)."},
+    {"tickq_install", cxx_errors::meth<&install_fn>(), METH_O,
+     "tickq_install(log_condition_failure): the Python callout the "
+     "condition drain calls (ai._log_condition_event_failure)."},
 };
 
 }  // namespace
 
 int drain_condition_events() { return drain_conditions(); }
+
+int post_group(PyObject* group) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_group");
+    std::vector<PyObject*>& groups = store().groups;
+    for (PyObject* g : groups)
+        if (g == group) return 0;
+    groups.push_back(Py_NewRef(group));
+    return 0;
+}
 
 int install(PyObject* module) {
     struct {

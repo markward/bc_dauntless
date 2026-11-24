@@ -81,6 +81,12 @@ struct Scope {
 // GetRandomNumber answers inside a scope. A new reference, or null with a
 // Python error.
 PyObject* rand_object(PyObject* n);
+// presrng_randrange(*args) and presrng_gauss(mu, sigma) themselves (main-
+// thread check, log, argument rules and errors): the draws
+// ObjectClass.GetRandomPointOnModel makes inside a scope (checkpoint A
+// sweep A8c-3, H4). A new reference, or null with a Python error.
+PyObject* randrange_object(PyObject* const* args, Py_ssize_t nargs);
+PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs);
 int draw_random(double* out);
 int draw_uniform(double a, double b, double* out);
 int draw_gauss(double mu, double sigma, double* out);

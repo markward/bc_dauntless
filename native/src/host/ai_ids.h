@@ -82,6 +82,14 @@ int node_id_init(PyObject* node);
 int script_id_bind(PyObject* cond);
 PyObject* script_by_id(PyObject* key);
 
+// `condition_obj_id_forget(key)` / `condition_obj_ids_clear()` for C
+// callers (object_ids.cc's ids.unregister / ids.clear_weak; checkpoint A
+// sweep A8c-3, Ruling OVR-1 option A: a patch of the binding is seen by
+// Python callers only). forget_obj_id: 0, or -1 with the key's error.
+// Neither runs Python.
+int forget_obj_id(PyObject* key);
+void clear_obj_ids();
+
 // Row `h` was forgotten (rowobj::forget): its entries go. Runs no Python.
 void forget_row(std::int64_t h);
 

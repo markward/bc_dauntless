@@ -19,7 +19,6 @@ std::int64_t g_next = 1;        // THE COUNTER: the next id handed out
 PyObject* g_strong = nullptr;   // THE STRONG TABLE: dict id -> object
 PyObject* g_weak = nullptr;     // THE WEAK TABLE: dict id -> weakref
 PyObject* g_hook = nullptr;     // THE FINDABLE HOOK, or nullptr
-PyObject* g_module = nullptr;   // _dauntless_host (the condition map's calls)
 PyObject* s_obj_id = nullptr;
 PyObject* s_dict = nullptr;
 PyObject* s_children = nullptr;
@@ -38,20 +37,6 @@ int ensure() {
             return -1;
     }
     return 0;
-}
-
-// `_dauntless_host.<name>(arg)`: the condition map's module functions
-// (ai_ids.cc), looked up at the call. A NEW reference, or nullptr.
-PyObject* module_call(const char* name, PyObject* arg) {
-    if (g_module == nullptr) {
-        PyErr_SetString(PyExc_RuntimeError, "object_ids: not installed");
-        return nullptr;
-    }
-    PyObject* fn = PyObject_GetAttrString(g_module, name);
-    if (fn == nullptr) return nullptr;
-    PyObject* out = arg != nullptr ? PyObject_CallOneArg(fn, arg) : PyObject_CallNoArgs(fn);
-    Py_DECREF(fn);
-    return out;
 }
 
 // dict.pop(key, None): a NEW reference (None when absent), or nullptr.
@@ -185,7 +170,10 @@ PyObject* py_register(PyObject*, PyObject* obj) {
 PyObject* py_clear_weak(PyObject*, PyObject*) {
     if (ensure() < 0) return nullptr;
     PyDict_Clear(g_weak);
-    return module_call("condition_obj_ids_clear", nullptr);
+    // The conditions' map, its C function (ai_ids.h; Ruling OVR-1 option A:
+    // a patch of the binding is seen by Python callers only).
+    ai_ids::clear_obj_ids();
+    Py_RETURN_NONE;
 }
 
 // hold_weakly(obj): its strong entry, if any, becomes a weak one.
@@ -523,10 +511,8 @@ int unregister(PyObject* obj_id) {
     int rc = 0;
     if (weak == Py_None && obj == Py_None) {
         // Neither table held it: a condition's entry goes from the native
-        // id map.
-        PyObject* r = module_call("condition_obj_id_forget", obj_id);
-        if (r == nullptr) rc = -1;
-        Py_XDECREF(r);
+        // id map, through its C function (ai_ids.h; Ruling OVR-1 option A).
+        rc = ai_ids::forget_obj_id(obj_id);
     }
     Py_DECREF(weak);
     if (rc == 0 && obj != Py_None) rc = call_hook(obj, false);
@@ -561,7 +547,6 @@ PyMethodDef g_release_at_exit = {"_ids_release_at_exit", cxx_errors::meth<&relea
 
 int install(PyObject* module) {
     if (ensure() < 0) return -1;
-    Py_XSETREF(g_module, Py_NewRef(module));
     if (PyModule_AddFunctions(module, kDefs) < 0) return -1;
     PyObject* at_exit = PyCFunction_NewEx(&g_release_at_exit, nullptr, nullptr);
     if (at_exit == nullptr) return -1;

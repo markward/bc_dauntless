@@ -374,6 +374,14 @@ void scope_exit() {
 
 PyObject* rand_object(PyObject* n) { return rand_fn(nullptr, n); }
 
+PyObject* randrange_object(PyObject* const* args, Py_ssize_t nargs) {
+    return randrange_fn(nullptr, args, nargs);
+}
+
+PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs) {
+    return gauss_fn(nullptr, args, nargs);
+}
+
 int draw_rand(std::int64_t n, std::int64_t* out) {
     if (g_log != nullptr && log_call(g_name_rand, Py_BuildValue("(L)", static_cast<long long>(n))) < 0) {
         return -1;

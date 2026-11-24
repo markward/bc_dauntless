@@ -80,6 +80,8 @@
 #include "render_reconcile.h"
 #include "audio_attach.h"
 #include "contacts_refresh.h"
+#include "is_type_of.h"
+#include "set_index.h"
 #include "subsystem_match.h"
 #include "rock_ghosts.h"
 
@@ -8840,6 +8842,31 @@ PyMethodDef subsystem_class_for_ct_register_def = {
 
 }  // namespace istype
 }  // namespace
+
+// is_type_of.h / set_index.h: the bodies above for C callers (checkpoint A
+// sweep A8c-3, Ruling OVR-1 option A).
+namespace dauntless::host::istype {
+PyObject* is_type_of(PyObject* obj, PyObject* cls, PyObject* cache) {
+    PyObject* argv[3] = {obj, cls, cache};
+    return ::istype::is_type_of_fn(nullptr, argv, 3);
+}
+PyObject* subsystem_is_type_of(PyObject* obj, PyObject* cls) {
+    PyObject* argv[2] = {obj, cls};
+    return ::istype::subsystem_is_type_of_fn(nullptr, argv, 2);
+}
+}  // namespace dauntless::host::istype
+
+namespace dauntless::host::set_index {
+int set_delete_me(PyObject* obj, bool flag) {
+    try {
+        ::si::host().ix.set_delete_me(::si::key_of(py::handle(obj)), flag);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+}  // namespace dauntless::host::set_index
 
 // ── The fire path's fallbacks, counted (Stage 5b, spec B13) ─────────────────
 // Every time a native fire body hands a call to the Python it stands for --
@@ -23061,7 +23088,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Does `set` hold obj under any entry, LEAVING included?");
     m.def("set_index_set_delete_me",
           [](py::handle obj, bool delete_me) {
-              si::host().ix.set_delete_me(si::key_of(obj), delete_me);
+              if (dauntless::host::set_index::set_delete_me(obj.ptr(), delete_me) < 0)
+                  throw py::error_already_set();
           },
           py::arg("obj"), py::arg("delete_me"),
           "ObjectClass.SetDeleteMe wrote obj's flag: the delete_me roster's "

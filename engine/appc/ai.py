@@ -39,7 +39,7 @@ Class hierarchy (mirrors SDK):
 
 from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
-from engine.appc.objects import ObjectClass, ObjectGroup
+from engine.appc.objects import ObjectClass
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
 from engine.appc.events import TGEvent
@@ -360,8 +360,9 @@ BuilderAI_Create = BuilderAI
 
 
 # ── The module tail: the native installs ────────────────────────────────────
-# The two Python bodies the native drains call (Stage 8d).
-_h.tickq_install(ObjectGroup._post_changed, _log_condition_event_failure)
+# The Python callout the native condition drain calls (Stage 8d; the group
+# drain's body is C since checkpoint A sweep A8c-3).
+_h.tickq_install(_log_condition_event_failure)
 # The class whose `_next_id` the AI id call reads (Stage 9+10 Task B6,
 # ai_ids.h); a condition's object id comes from THE COUNTER (object_ids.h,
 # C runtime phase 2 Task 8).

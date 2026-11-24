@@ -529,11 +529,9 @@ HELPERS = {
     (_HB + "method_table.cc", "method_table::call_native_body"): H(name=2, gated=True),
     (_HB + "method_table.cc", "method_table::py_call_body"): H(name=0, gated=True),
     # object_ids.cc
-    (_HB + "object_ids.cc", "object_ids::module_call"): H(name=0),
     # objects_native.cc
     (_HB + "objects_native.cc", "objects::attr_float"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::attr_if_any"): H(obj=0, name=1),
-    (_HB + "objects_native.cc", "objects::builtin"): H(name=0),
     (_HB + "objects_native.cc", "objects::call_meth"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::call_meth_void"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::call_mod_none"): H(mod=0, name=1),
@@ -563,7 +561,6 @@ HELPERS = {
     (_HB + "rock_ghosts.cc", "rock_ghosts::module_attr"): H(mod=0, name=1),
     # rocks_native.cc
     (_HB + "rocks_native.cc", "rocks::call_mod_void"): H(mod=0, name=1),
-    (_HB + "rocks_native.cc", "rocks::call_own"): H(name=0),
     (_HB + "rocks_native.cc", "rocks::ncall"): H(name=1, gated=True),
     # ships_native.cc
     (_HB + "ships_native.cc", "ships::call_attr"): H(obj=0, name=1),
@@ -938,25 +935,6 @@ ALLOW = {
 # get_store is no thin wrapper); it is stale when the site is gone.
 TRANSITIONAL = {
     # (i) C fetched by Python name: A8c-3.
-    (_HB + "object_ids.cc", "object_ids::py_clear_weak"): (
-        ("condition_obj_ids_clear",), "A8c-3: H1 ai_ids::clear_obj_ids()"),
-    (_HB + "object_ids.cc", "object_ids::unregister"): (
-        ("condition_obj_id_forget",), "A8c-3: H1 ai_ids::forget_obj_id()"),
-    (_HB + "objects_native.cc", "objects::mark_changed"): (
-        ("tickq_post_group",), "A8c-3: H2 tick_queues.h post_group()"),
-    (_HB + "objects_native.cc", "objects::is_type_of"): (
-        ("is_type_of",), "A8c-3: H3 istype::is_type_of (is_type_of.h)"),
-    (_HB + "objects_native.cc", "objects::get_random_point_on_model"): (
-        ("presrng_scope_depth", "presrng_randrange", "rng_randrange", "presrng_gauss",
-         "rng_gauss"), "A8c-3: H4 presrng:: / rng::game_stream() directly"),
-    (_HB + "objects_native.cc", "objects::random_orientation"): (
-        ("rng_get_random_number",), "A8c-3: H5 rng::get_random_number"),
-    (_HB + "objects_native.cc", "objects::set_delete_me"): (
-        ("set_index_set_delete_me",), "A8c-3: H6 set_index::set_delete_me"),
-    (_HB + "subsystems_native.cc", "subsystems::is_type_of"): (
-        ("subsystem_is_type_of",), "A8c-3: H7 istype::subsystem_is_type_of"),
-    (_HB + "rocks_native.cc", "rocks::become"): (
-        ("object_init",), "A8c-3: H8 objects::object_init"),
     (_HB + "travel_native.cc", "travel::obstacles_for"): (
         ("_dauntless_host", "set_index_class_objects"), "A8c-3: H9 set_index_class_objects' body"),
     (_HB + "travel_native.cc", "travel::turn_rate"): (

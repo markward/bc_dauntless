@@ -15,6 +15,11 @@
 #include "cxx_errors.h"
 #include "damage_queues.h"
 #include "event_bus.h"
+#include "game_rng.h"
+#include "is_type_of.h"
+#include "presentation_rng.h"
+#include "set_index.h"
+#include "tick_queues.h"
 #include "torpedoes_native.h"
 #include "debris_chunks.h"
 #include "dev_log.h"
@@ -40,7 +45,6 @@
 #include <string>
 #include <string_view>
 #include <stdexcept>
-#include <unordered_map>
 #include <vector>
 
 namespace dauntless::host::objects {
@@ -52,7 +56,6 @@ namespace so = dauntless::host::store_offmain;
 
 // ── Held objects ────────────────────────────────────────────────────────────
 
-PyObject* g_module = nullptr;      // _dauntless_host (install)
 PyObject* g_object_cls = nullptr;  // ObjectClass (object_install)
 PyObject* g_group_cls = nullptr;   // ObjectGroup (object_install)
 PyObject* g_damageable_cls = nullptr;  // DamageableObject (object_install)
@@ -66,19 +69,6 @@ struct Names {
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
-
-// The module's own builtin `name` (held for good), BORROWED, or nullptr with
-// AttributeError: the other C bindings these bodies called by name
-// (is_type_of, rng_randrange, set_index_set_delete_me, tickq_post_group, ...).
-PyObject* builtin(const char* name) {
-    static std::unordered_map<const char*, PyObject*> held;
-    auto it = held.find(name);
-    if (it != held.end()) return it->second;
-    PyObject* f = PyObject_GetAttrString(g_module, name);
-    if (f == nullptr) return nullptr;
-    held.emplace(name, f);
-    return f;
-}
 
 // `module.attr` / `module.fn(*args)`, NEW, read at each call (callout.h).
 using callout::call_mod;
@@ -761,11 +751,9 @@ int mark_changed(PyObject* self, PyObject* name, PyObject* flags) {
     }
     Py_DECREF(gc);
     if (armed <= 0) return armed;
-    PyObject* post = builtin("tickq_post_group");
-    PyObject* r = post ? PyObject_CallOneArg(post, self) : nullptr;
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
+    // The tick queue's post, its C function (tick_queues.h; checkpoint A
+    // sweep A8c-3, H2: a patch of tickq_post_group is not called).
+    return tickq::post_group(self);
 }
 
 }  // namespace
@@ -945,10 +933,8 @@ PyObject* is_type_of(PyObject* self, PyObject* cls) {
         cache = mod_attr("engine.appc.objects", "_ISTYPEOF_CACHE");
         if (cache == nullptr) return nullptr;
     }
-    PyObject* fn = builtin("is_type_of");
-    if (fn == nullptr) return nullptr;
-    PyObject* argv[3] = {self, cls, cache};
-    return PyObject_Vectorcall(fn, argv, 3, nullptr);
+    // istype's C body (is_type_of.h; checkpoint A sweep A8c-3, H3).
+    return istype::is_type_of(self, cls, cache);
 }
 
 PyObject* get_name(PyObject* self, PyObject*) { return PyObject_GetAttr(self, n.name); }
@@ -1184,16 +1170,17 @@ PyObject* set_world_location(PyObject* self, PyObject* pos) {
 
 PyObject* get_random_point_on_model(PyObject* self, PyObject*) {
     // The draw: the presentation generator inside a presentation scope (a
-    // death script's debris), else the C game stream (game_rng.h).
-    PyObject* depth_fn = builtin("presrng_scope_depth");
-    PyObject* depth = depth_fn ? PyObject_CallNoArgs(depth_fn) : nullptr;
-    if (depth == nullptr) return nullptr;
-    const long d = PyLong_AsLong(depth);
-    Py_DECREF(depth);
-    if (d == -1 && PyErr_Occurred()) return nullptr;
-    PyObject* randrange = builtin(d > 0 ? "presrng_randrange" : "rng_randrange");
-    PyObject* gauss = builtin(d > 0 ? "presrng_gauss" : "rng_gauss");
-    if (randrange == nullptr || gauss == nullptr) return nullptr;
+    // death script's debris), else the C game stream (game_rng.h). The
+    // bindings' C bodies, called directly (checkpoint A sweep A8c-3, H4: a
+    // patch of the host names is not called), arguments and checks as the
+    // bindings took them.
+    const bool pres = presrng::scope_depth() > 0;
+    auto randrange = [&](PyObject* n) {
+        return pres ? presrng::randrange_object(&n, 1) : dauntless::rng::randrange_object(n);
+    };
+    auto gauss = [&](PyObject* const* argv) {
+        return pres ? presrng::gauss_object(argv, 2) : dauntless::rng::gauss_object(argv, 2);
+    };
     // The render instance's baked hull surface points, moved back into this
     // object's set.
     PyObject* iid = call_mod("engine.appc.render_instances", "instance_for", {self});
@@ -1215,7 +1202,7 @@ PyObject* get_random_point_on_model(PyObject* self, PyObject*) {
         }
         if (any) {
             PyObject* len = PyLong_FromSsize_t(PyObject_Length(pts));
-            PyObject* k = len ? PyObject_CallOneArg(randrange, len) : nullptr;
+            PyObject* k = len ? randrange(len) : nullptr;
             Py_XDECREF(len);
             PyObject* pt = k ? PyObject_GetItem(pts, k) : nullptr;
             Py_XDECREF(k);
@@ -1272,7 +1259,7 @@ PyObject* get_random_point_on_model(PyObject* self, PyObject*) {
         PyObject* mu = PyFloat_FromDouble(0.0);
         PyObject* sg = mu ? PyFloat_FromDouble(1.0) : nullptr;
         PyObject* argv[2] = {mu, sg};
-        PyObject* g = sg ? PyObject_Vectorcall(gauss, argv, 2, nullptr) : nullptr;
+        PyObject* g = sg ? gauss(argv) : nullptr;
         Py_XDECREF(mu);
         Py_XDECREF(sg);
         if (g == nullptr || as_float(g, &v) < 0) {
@@ -1304,13 +1291,13 @@ PyObject* set_matrix_rotation(PyObject* self, PyObject* matrix) {
 PyObject* random_orientation(PyObject* self, PyObject*) {
     // Shoemake's quaternion method from three GetRandomNumber(1 << 24) draws
     // (the C game stream), the deleted body's maths in its order.
-    PyObject* rnd = builtin("rng_get_random_number");
-    if (rnd == nullptr) return nullptr;
+    // GetRandomNumber's C function (game_rng.h; checkpoint A sweep A8c-3,
+    // H5: a patch of rng_get_random_number is not called).
     const long long nn = 1LL << 24;
     double u[3];
     for (double& v : u) {
         PyObject* a = PyLong_FromLongLong(nn);
-        PyObject* r = a ? PyObject_CallOneArg(rnd, a) : nullptr;
+        PyObject* r = a ? dauntless::rng::get_random_number(a) : nullptr;
         Py_XDECREF(a);
         if (r == nullptr) return nullptr;
         // `rnd(n) / n`: int true division, exact for these magnitudes.
@@ -1472,12 +1459,9 @@ PyObject* set_delete_me(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     cb::ObjectRow* r = mrec(self, "SetDeleteMe");
     if (r == nullptr) return nullptr;
     r->members.delete_me = t != 0;
-    // The native DeleteMe roster's flag (set_index.on_delete_me).
-    PyObject* fn = builtin("set_index_set_delete_me");
-    PyObject* argv[2] = {self, t ? Py_True : Py_False};
-    PyObject* out = fn ? PyObject_Vectorcall(fn, argv, 2, nullptr) : nullptr;
-    if (out == nullptr) return nullptr;
-    Py_DECREF(out);
+    // The native DeleteMe roster's flag (set_index.on_delete_me), its C
+    // function (set_index.h; checkpoint A sweep A8c-3, H6).
+    if (set_index::set_delete_me(self, t != 0) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -3497,8 +3481,14 @@ PyMethodDef kDefs[] = {
 
 }  // namespace
 
+PyObject* group_post_changed(PyObject* group) { return py_group_post_changed(nullptr, group); }
+
+PyObject* object_init(PyObject* self, PyObject* kind) {
+    PyObject* argv[2] = {self, kind};
+    return py_object_init(nullptr, argv, 2);
+}
+
 int install(PyObject* module) {
-    g_module = module;
     struct {
         PyObject** slot;
         const char* text;

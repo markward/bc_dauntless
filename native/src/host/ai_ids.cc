@@ -190,6 +190,16 @@ PyObject* object_id_lookup(PyObject* key) {
     return lookup(kObjId, key);
 }
 
+int forget_obj_id(PyObject* key) {
+    std::int64_t k = 0;
+    const int r = key_of(key, &k);
+    if (r < 0) return -1;
+    if (r > 0) maps().by_id[kObjId].erase(k);
+    return 0;
+}
+
+void clear_obj_ids() { maps().by_id[kObjId].clear(); }
+
 namespace {
 
 PyObject* condition_script_id_bind(PyObject*, PyObject* cond) {
@@ -210,15 +220,12 @@ PyObject* condition_by_obj_id(PyObject*, PyObject* key) {
 }
 
 PyObject* condition_obj_id_forget(PyObject*, PyObject* key) {
-    std::int64_t k = 0;
-    const int r = key_of(key, &k);
-    if (r < 0) return nullptr;
-    if (r > 0) maps().by_id[kObjId].erase(k);
+    if (forget_obj_id(key) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* condition_obj_ids_clear(PyObject*, PyObject*) {
-    maps().by_id[kObjId].clear();
+    clear_obj_ids();
     Py_RETURN_NONE;
 }
 

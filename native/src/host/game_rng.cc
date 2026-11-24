@@ -313,6 +313,12 @@ Stream& game_stream() {
     return *s;
 }
 
+PyObject* randrange_object(PyObject* n) { return randrange_fn(nullptr, n); }
+
+PyObject* gauss_object(PyObject* const* args, Py_ssize_t nargs) {
+    return gauss_fn(nullptr, args, nargs);
+}
+
 PyObject* get_random_number(PyObject* n) {
     DAUNTLESS_REQUIRE_GIL("game_rng.get_random_number");
     if (intern() < 0) return nullptr;

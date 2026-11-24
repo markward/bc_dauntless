@@ -44,8 +44,6 @@ private:
     PyObject* p_ = nullptr;
 };
 
-PyObject* g_module = nullptr;  // borrowed: the module installing us
-
 // `module.attr`, NEW, read at each call (callout.h).
 using callout::mod_attr;
 
@@ -66,15 +64,6 @@ PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*
                            static_cast<Py_ssize_t>(args.size()));
 }
 
-// The module's own function `name`, called: 0, or -1.
-int call_own(const char* name, std::initializer_list<PyObject*> args) {
-    Ref f(PyObject_GetAttrString(g_module, name));
-    if (!f) return -1;
-    Ref r(PyObject_Vectorcall(f.get(), const_cast<PyObject**>(args.begin()), args.size(),
-                              nullptr));
-    return r ? 0 : -1;
-}
-
 // `self.__dict__.setdefault(key, value)`: 0, or -1.
 int dict_setdefault(PyObject* self, const char* key, PyObject* value) {
     if (value == nullptr) return -1;
@@ -92,7 +81,11 @@ int become(PyObject* ship) {
     Ref silicate(PyUnicode_FromString("silicate"));
     if (dict_setdefault(ship, "_rock_family", silicate.get()) < 0) return -1;
     Ref kind(PyUnicode_FromString("rock"));
-    if (!kind || call_own("object_init", {ship, kind.get()}) < 0) return -1;
+    // object_init(ship, "rock"), its C body (objects_native.h; checkpoint A
+    // sweep A8c-3, H8: a patch of the binding is not called).
+    if (!kind ||
+        cxx_errors::call_direct([&] { return objects::object_init(ship, kind.get()); }) < 0)
+        return -1;
     Ref zero(PyLong_FromLong(0));
     if (dict_setdefault(ship, "_rock_generation", zero.get()) < 0) return -1;
     if (ships::detach_ai(ship) < 0) return -1;
@@ -757,7 +750,6 @@ int log_set_ai_ignored(PyObject* rock) {
 }
 
 int install(PyObject* module) {
-    g_module = module;
     PyObject* mod_name = PyModule_GetNameObject(module);
     if (mod_name == nullptr) return -1;
     for (PyMethodDef* d = kDefs; d->ml_name != nullptr; ++d) {

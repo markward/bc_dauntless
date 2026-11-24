@@ -52,6 +52,10 @@
 // object_lifetime.register and RemoveVisibleDamage's visible_damage.clear_for
 // are their C functions, called directly (countdown_walks.h
 // lifetime_register, damage_queues.h vd_clear_for; OVR-1 fix round 1 F4).
+// The other host functions these bodies once fetched off `_dauntless_host`
+// by name are called directly (checkpoint A sweep A8c-3): the tick queue's
+// post_group (tick_queues.h), IsTypeOf (is_type_of.h), the draws
+// (game_rng.h, presentation_rng.h) and the DeleteMe roster (set_index.h).
 // Every event post (SetName, SetHailable, SetScannable, the membership and
 // group-changed posts) is the C AddEvent, event_bus.h `post` (Ruling OVR-1
 // slice 2b: a patch is seen by Python callers only).
@@ -126,6 +130,17 @@ int broadcast_deleted(PyObject* obj);
 // points (cxx_errors.h THE FAULT SEAM, TEST-ONLY) "objects.release_ids"
 // and "objects.broadcast_deleted" at the top of the two bodies.
 int release_ids(PyObject* obj);
+
+// `object_group_post_changed(group)` and `object_init(obj, kind)` for C
+// callers (checkpoint A sweep A8c-3, Ruling OVR-1 option A: the bodies
+// called directly, a patch of the binding seen by Python callers only):
+// the tick queue's group drain (tick_queues.cc, H15) and a rock's BECOME
+// (rocks_native.cc, H8). Each is its binding's body, argument checks and
+// THE MAIN-THREAD RULE (object_init's record write) included: None, or
+// nullptr with a Python error. A C++ exception may leave them: call
+// through cxx_errors::call_direct.
+PyObject* group_post_changed(PyObject* group);
+PyObject* object_init(PyObject* self, PyObject* kind);
 
 // THE MAIN-THREAD RULE for a native writer of `self`'s record (the C
 // setters' own check, objects_native.cc): 0 on the main thread, else -1

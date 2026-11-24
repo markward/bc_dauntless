@@ -14,10 +14,12 @@
 //               and propagates (Q1).
 //   groups      ObjectGroups changed since the last drain, deduplicated by
 //               identity, in first-mark order (ObjectGroup._mark_changed).
-//               Drained by taking the batch, then the Python body
-//               ObjectGroup._post_changed(group) for each (it builds the
-//               event, posts it and logs an Exception itself); anything
-//               escaping it drops the rest and propagates (Q2).
+//               Drained by taking the batch, then the C body
+//               objects::group_post_changed(group) for each, called
+//               directly (it builds the event, posts it and logs an
+//               Exception itself; checkpoint A sweep A8c-3, H15: no
+//               installed or patched Python object); anything escaping it
+//               drops the rest and propagates (Q2).
 //   conditions  ConditionEventCreator events, no dedupe. Drained by popping
 //               the head until empty (an event queued meanwhile goes out in
 //               the same drain), App.g_kEventManager read per event and
@@ -53,6 +55,11 @@ int install(PyObject* module);
 // tickq_drain_conditions()'s body, for a C caller (effect_drain.cc's
 // boundary, Stage 9+10 D4): 0, or -1 with a Python error.
 int drain_condition_events();
+
+// `tickq_post_group(group)` for C callers (ObjectGroup._mark_changed,
+// objects_native.cc; checkpoint A sweep A8c-3, H2): the group queued once
+// (identity), in first-mark order. 0.
+int post_group(PyObject* group);
 
 // `tickq_post_condition(evt)` for C callers (ConditionEventCreator's
 // ConditionChanged, ai_native_objects.cc): the event queued. 0.
