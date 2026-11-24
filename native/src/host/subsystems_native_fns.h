@@ -6,9 +6,11 @@
 // SubsystemRow) or a per-kind member (subsystem_members.h), defined here so
 // method_table.cc's expansion of methods/subsystem.def instantiates them;
 // everything they share is out of line in subsystems_native.cc. Each body is
-// the deleted Python method's, step for step: the conversion first
-// (float(v), int(v), bool(v)), then the record write (refused off the main
-// thread first, naming the method `N`); a getter builds a fresh object.
+// the deleted Python method's, step for step, after THE MAIN-THREAD RULE:
+// off the main thread RuntimeError naming the method `N`, FIRST, before the
+// value is converted (subsystems_native.h THREADS; checkpoint A sweep A5a,
+// R-t9-2); then the conversion (float(v), int(v), bool(v)), then the record
+// write; a getter builds a fresh object.
 #pragma once
 
 #include <Python.h>
@@ -64,6 +66,11 @@ const Row* rrec(PyObject* self);
 // MemoryError). `*row`: the record is a row (bump the epoch after).
 Row* wrec(PyObject* self, const char* method, bool* row);
 void wrote(bool row);
+namespace shared {
+// THE MAIN-THREAD RULE alone (subsystems_native.h): 0, or -1 with
+// RuntimeError naming `method`. A setter calls it before converting.
+int main_only(PyObject* self, const char* method);
+}  // namespace shared
 
 // float(v) / int(v) (int64; OverflowError past it) / bool(v): 0, or -1.
 int to_double(PyObject* v, double* out);
@@ -153,6 +160,7 @@ PyObject* get_f(PyObject* self, PyObject*) {
 // SetX(v): `self._x = float(v)`.
 template <auto M, Name N>
 PyObject* set_f(PyObject* self, PyObject* v) {
+    if (shared::main_only(self, N.s) < 0) return nullptr;
     double d;
     if (to_double(v, &d) < 0) return nullptr;
     bool row;
@@ -179,6 +187,7 @@ PyObject* get_i(PyObject* self, PyObject*) {
 // SetX(v): `self._x = int(v)`.
 template <auto M, Name N>
 PyObject* set_i(PyObject* self, PyObject* v) {
+    if (shared::main_only(self, N.s) < 0) return nullptr;
     std::int64_t x;
     if (to_int64(v, &x) < 0) return nullptr;
     bool row;
@@ -193,6 +202,7 @@ PyObject* set_i(PyObject* self, PyObject* v) {
 // SetX(v): `self._x = bool(v)`.
 template <auto M, Name N>
 PyObject* set_b(PyObject* self, PyObject* v) {
+    if (shared::main_only(self, N.s) < 0) return nullptr;
     std::int64_t t;
     if (to_truth(v, &t) < 0) return nullptr;
     bool row;

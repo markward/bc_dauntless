@@ -2279,6 +2279,7 @@ PyObject* point_get(PyObject* self) {
 // SetX(v): a copy when v is a TGPoint3, else nothing.
 template <cb::Vec3 Row::*F>
 PyObject* point_set(PyObject* self, PyObject* v, const char* method) {
+    if (main_only(self, method) < 0) return nullptr;
     const int pt = properties::is_point(v);
     if (pt < 0) return nullptr;
     if (pt == 1) {
@@ -2504,6 +2505,7 @@ PyObject* get_critical(PyObject* self, PyObject*) {
 
 PyObject* set_critical(PyObject* self, PyObject* v) {
     // self._critical = int(v), held as an owned bool.
+    if (main_only(self, "SetCritical") < 0) return nullptr;
     std::int64_t x;
     if (to_int64(v, &x) < 0) return nullptr;
     bool row;
@@ -2520,6 +2522,7 @@ PyObject* is_targetable(PyObject* self, PyObject*) {
 }
 
 PyObject* set_repair_complexity(PyObject* self, PyObject* v) {
+    if (main_only(self, "SetRepairComplexity") < 0) return nullptr;
     double d;
     if (to_double(v, &d) < 0) return nullptr;
     bool row;
@@ -3111,6 +3114,7 @@ PyObject* pw_get_backup_battery_watcher(PyObject* self, PyObject*) {
 }
 
 PyObject* pw_add_power(PyObject* self, PyObject* amount) {
+    if (main_only(self, "AddPower") < 0) return nullptr;
     double a;
     if (to_double(amount, &a) < 0) return nullptr;
     bool row;
@@ -3124,6 +3128,7 @@ PyObject* pw_add_power(PyObject* self, PyObject* amount) {
 }
 
 PyObject* pw_deduct_power(PyObject* self, PyObject* amount) {
+    if (main_only(self, "DeductPower") < 0) return nullptr;
     double a;
     if (to_double(amount, &a) < 0) return nullptr;
     const Row* rr = rrec(self);
@@ -3142,6 +3147,7 @@ PyObject* pw_deduct_power(PyObject* self, PyObject* amount) {
 namespace {
 template <double Plant::*F>
 PyObject* steal(PyObject* self, PyObject* amount, const char* method) {
+    if (main_only(self, method) < 0) return nullptr;
     double a;
     if (to_double(amount, &a) < 0) return nullptr;
     bool row;
@@ -3797,6 +3803,7 @@ PyObject* known_write(PyObject* self, PyObject* obj, bool add) {
 }  // namespace
 
 PyObject* sn_add_probe(PyObject* self, PyObject* obj_id) {
+    if (main_only(self, "AddProbe") < 0) return nullptr;
     std::int64_t oid;
     if (to_int64(obj_id, &oid) < 0) return nullptr;
     bool row;

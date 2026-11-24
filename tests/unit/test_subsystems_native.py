@@ -202,6 +202,65 @@ def test_an_off_main_record_write_is_refused_every_time(call):
     assert _h.subsystem_members(sub) == before
 
 
+class _BadTruth:
+    def __bool__(self):
+        raise ValueError("no truth")
+
+
+def _bad_point():
+    from engine.appc.math import TGPoint3
+
+    class _BadX(TGPoint3):
+        @property
+        def x(self):
+            raise ValueError("no x")
+
+        @x.setter
+        def x(self, _v):
+            pass
+    return _BadX()
+
+
+@pytest.mark.parametrize("make, call", [
+    (ShieldSubsystem, lambda s: s.SetRadius("x")),                 # set_f
+    (ShieldSubsystem, lambda s: s.SetTargetable("x")),             # set_i
+    (ShieldSubsystem, lambda s: s.SetDamaged(_BadTruth())),        # set_b
+    (ShieldSubsystem, lambda s: s.SetDirection(_bad_point())),     # point_set
+    (ShieldSubsystem, lambda s: s.SetCritical("x")),
+    (ShieldSubsystem, lambda s: s.SetRepairComplexity("x")),
+    (PowerSubsystem, lambda s: s.AddPower("x")),
+    (PowerSubsystem, lambda s: s.DeductPower("x")),
+    (PowerSubsystem, lambda s: s.StealPower("x")),
+    (SensorSubsystem, lambda s: s.AddProbe("x")),
+], ids=["SetRadius", "SetTargetable", "SetDamaged", "SetDirection",
+        "SetCritical", "SetRepairComplexity", "AddPower", "DeductPower",
+        "StealPower", "AddProbe"])
+def test_an_off_main_write_of_a_bad_value_is_refused_before_the_conversion(
+        make, call):
+    """R-t9-2 (OD-R4): THE MAIN-THREAD RULE is checked FIRST, before the
+    value is converted: off the main thread a value float() / int() /
+    bool() / the point read would refuse raises RuntimeError, not that
+    conversion's error, and nothing is written."""
+    sub = make("Sub")
+    with pytest.raises(Exception) as on_main:
+        call(sub)
+    assert not isinstance(on_main.value, RuntimeError)   # the bad value's own error
+    before = _h.subsystem_members(sub)
+    errors = []
+
+    def off():
+        try:
+            call(sub)
+        except Exception as e:
+            errors.append(e)
+    t = threading.Thread(target=off)
+    t.start()
+    t.join()
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    assert "main thread only" in str(errors[0])
+    assert _h.subsystem_members(sub) == before
+
+
 def test_the_same_write_on_the_main_thread_lands():
     sub = ShieldSubsystem("Shields")
     sub.SetRadius(9.0)
