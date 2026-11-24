@@ -12,7 +12,7 @@
 // "ship known good" shortcut: past the master's own _is_offline test the
 // pods' parent-ship clause is skipped (when the IES carries GetParentShip),
 // so a pod's own _radiation_out is NOT read there (open-questions-by-reading
-// Q1; a deliberate, pinned difference from impulse_online_fraction).
+// Q1; a deliberate, pinned difference from impulse_online_fraction below).
 //
 // `ies` is a Subsystem row handle, or -1 for no impulse engine ((1, 1)).
 // Throws std::invalid_argument (UnnamedRef) where the mirror cannot
@@ -28,8 +28,9 @@ struct ImpulseFractions {
 
 ImpulseFractions impulse_fractions(const Mirror& m, int64_t ies);
 
-// subsystems.impulse_online_fraction (the player's helm reads it: C runtime
-// phase 2 Task 14): the fraction of the pods online, each asked the WHOLE
+// The deleted Python subsystems.impulse_online_fraction (its frozen oracle:
+// tests/helpers/impulse_oracle.py; the player's helm reads this C body: C
+// runtime phase 2 Task 14): the fraction of the pods online, each asked the WHOLE
 // _is_offline -- its own radiation outage included, which the fused walk
 // above skips. 1.0 for no engine (-1) or no pods, 0.0 for an offline
 // master. Throws as impulse_fractions does.

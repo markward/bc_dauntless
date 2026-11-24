@@ -13,9 +13,11 @@
 // law_step_vector, _ramp_toward and _no_thrust) and the Python drift step.
 // The per-ship step and the drift step are gone from the engine (native App
 // layer Stage 3e Task 11); their frozen copy is tests/helpers/
-// oracle_motion.py (_step_ship_motion, drift_step), the law they call stays
-// in engine/appc/ship_motion.py. It reads only the combat mirror and the transform store, so it runs
-// with the GIL released.
+// oracle_motion.py (_step_ship_motion, drift_step). The law they call is C
+// too (the functions declared below; engine/appc/ship_motion.py is deleted),
+// its frozen Python copy tests/helpers/ship_motion_oracle.py. Kernel M reads
+// only the combat mirror and the transform store, so it runs with the GIL
+// released.
 //
 // The walk starts at rows[begin] and, per row, in Python's order:
 //   1. no live Object row: a refusal (NoRow; a row-less ship is only a
@@ -124,7 +126,8 @@ struct MotionResult {
     std::vector<MotionRefusal> refused;  // in walk order, from `begin`
 };
 
-// ship_motion.FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU.
+// The oracle's FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU
+// (tests/helpers/ship_motion_oracle.py; the engine module is deleted).
 constexpr double kFallbackMaxAccel = 1.0e9;
 constexpr double kBcImpulseTau = 1.0;
 
@@ -150,7 +153,8 @@ MotionResult drift_rows(Mirror& m, dauntless::TransformStore& store,
 // engine's limits: native/src/host/ship_motion_native.h) and the player's
 // helm (host_loop._PlayerControl through _dauntless_host.helm_fly). The
 // Python they replace is frozen in tests/helpers/ship_motion_oracle.py (the
-// law: ship_motion.py) and tests/helpers/oracle_motion.py (the steer:
+// law: the deleted engine/appc/ship_motion.py, which the `ship_motion.`
+// names below refer to) and tests/helpers/oracle_motion.py (the steer:
 // ShipClass._steer_turn_goal and its helpers). Same operations, same order,
 // -ffp-contract=off: kernel M calls these very functions.
 //

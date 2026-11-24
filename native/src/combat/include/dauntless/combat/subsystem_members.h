@@ -18,7 +18,9 @@
 //   SubsystemPowered        a PoweredSubsystem's consumer state (the on
 //                           flag, the power wanted / received, the
 //                           efficiency, the class's power mode): present on
-//                           a powered row only (SubsystemRow::powered()).
+//                           a powered row only (SubsystemRow::powered()),
+//                           by construction of the callers: powered_mut()
+//                           never refuses, it makes the record on any row.
 //   and ONE kind record (SubsystemRow::kind()), none for a hull or a plain
 //   subsystem:
 //   SubsystemPowerPlant     PowerSubsystem: the battery pools, the conduit

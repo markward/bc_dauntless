@@ -47,7 +47,7 @@
 //   _drop_motion_vel's). Key reading, the AI hand-off, the dash and the
 //   tunnel override stay in host_loop.py.
 //
-// Subsystem state read here (Task 9 repoints it at the merge): the impulse
+// Subsystem state read here: the impulse
 // engine's Subsystem row (_max_speed, _max_accel, _max_angular_velocity,
 // _max_angular_accel) and impulse_fractions / impulse_online_fraction
 // (native/src/combat impulse.h: the pods' condition, disabled and

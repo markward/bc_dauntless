@@ -15,8 +15,9 @@
 //
 //   apply_hit      combat._apply_hit: the shield face (the hull-box rule),
 //                  the absorption ramp (ShieldSubsystem.ApplyDamage), the hull
-//                  and every overlapping subsystem (_splash_weight, mount
-//                  order), the immunity flags and the dev cheats, then the
+//                  and every overlapping subsystem (splash_falloff below,
+//                  the deleted Python _splash_weight; mount order), the
+//                  immunity flags and the dev cheats, then the
 //                  hit's HIT_PRESENT and WEAPON_HIT;
 //   damage_system  DamageableObject.DamageSystem;
 //   set_condition  ShipSubsystem._set_condition: the condition write, the
