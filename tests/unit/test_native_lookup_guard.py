@@ -41,10 +41,11 @@ when one function's sites need different reasons. An ALLOW reason for an
 App method (R2) says which class it is: `fallback:` (name the gate),
 `python callee:`, `honour:` (on method_table.h's honour list), `SDK caller
 semantics:` (Ruling CPA-17 OD-C8). A TRANSITIONAL reason starts with the
-commit that retires it: `A8c-4:` (an App method by attribute, plan §1.2
-(ii)) or `A6-4:` (a record_of-shaped gate, Ruling CPA-25). A8c-3 (C fetched
-by name, §1.2 (i)) retired every row it owned, so its prefix is no longer
-accepted: a new by-name fetch of C is fixed, not listed.
+commit that retires it: `A6-4:` (a gate that must route by type, Rulings
+CPA-25 / CPA-28). A8c-3 (C fetched by name, §1.2 (i)) and A8c-4 (an App
+method by attribute, §1.2 (ii)) retired every row they owned, so their
+prefixes are no longer accepted: a new site of either class is fixed, not
+listed.
 """
 import ast
 import functools
@@ -62,9 +63,9 @@ from tests.helpers.cpp_lookups import H
 # R2's reason classes (plan §1.3 R6, Ruling CPA-17 OD-C8: the native SDK-script
 # stand-ins are "SDK caller semantics", a python callee).
 _R2_REASONS = ("fallback:", "python callee:", "honour:", "SDK caller semantics:")
-# A TRANSITIONAL row names the commit that retires it: A8c-4 (an App method by
-# attribute, plan §1.2 (ii)) or A6-4 (a record_of-shaped gate, Ruling CPA-25).
-_TRANSITIONAL_PREFIX = r"(?:A8c-4|A6-4): "
+# A TRANSITIONAL row names the commit that retires it: A6-4 (route by type,
+# Rulings CPA-25 / CPA-28). A8c-3 and A8c-4 are done; their prefixes are refused.
+_TRANSITIONAL_PREFIX = r"A6-4: "
 
 
 def _rows(table):
@@ -221,7 +222,7 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
                 bad.append("%s %s has no reason" % (label, (path, fn)))
             if tag == "T" and not re.match(_TRANSITIONAL_PREFIX, reason):
                 bad.append("TRANSITIONAL %s: the reason must start with the commit "
-                           "that retires it (\"A8c-4: \" or \"A6-4: \")" % ((path, fn),))
+                           "that retires it (\"A6-4: \")" % ((path, fn),))
             for n in names:
                 k = (path, fn, n)
                 if tag == "T" and k in unflagged_t and (tag,) + k not in used:
@@ -392,7 +393,7 @@ def test_self_unresolved_names_fail_unless_allowed():
 
 def test_self_stale_and_reasonless_rows_fail():
     text = 'void f(PyObject* o) { PyObject_CallMethod(o, "GetName", nullptr); }\n'
-    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A8c-4: M2")})
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A6-4: a probe")})
     assert bad == []
     _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "later")})
     assert len(bad) == 1 and "must start with the commit" in bad[0]
@@ -447,13 +448,53 @@ def test_self_a_transitional_row_may_name_an_unflagged_site():
     bad = _check(found, helpers={("native/src/host/callout.h", "callout::call_mod"): H(mod=0, name=1),
                                  ("native/src/host/callout.h", "callout::mod_attr"): H(mod=0, name=1),
                                  ("native/src/host/callout.h", "callout::module"): H(mod=0)},
-                 allow={}, transitional={(_P, "f"): (("get_store",), "A8c-4: M21")},
+                 allow={}, transitional={(_P, "f"): (("get_store",), "A6-4: a probe")},
                  unresolved_allow={}, host_exports=set(), method_names=set(),
                  transitional_unflagged={(_P, "f"): (("get_store",), "no thin wrapper")})
     assert bad == [], bad
 
 
 # ── Self-tests, fix round 1: the reviewer's blind-spot probes must FAIL ─────
+
+
+def test_self_a_default_capture_lambda_forwards_its_functions_parameter():
+    """N1: `[&]` / `[=]` capture every parameter of the function around them;
+    a lookup in such a lambda (named or not) on that parameter makes the
+    FUNCTION a helper, never an UNRESOLVED_ALLOW row."""
+    for cap in ("&", "="):
+        text = ('PyObject* f(PyObject* self, PyObject* module_name) {\n'
+                '    auto body = [%s]() { return PyObject_GetAttr(self, module_name); };\n'
+                '    return body();\n}\n' % cap)
+        _s, bad = _run(text, unresolved={(_P, "f"): (("module_name",), "SDK-given")})
+        assert any("f(): a new lookup helper" in b for b in bad), (cap, bad)
+        assert any("'module_name' matches no site: stale" in b for b in bad), (cap, bad)
+    # An explicit capture of something else does not capture the parameter.
+    text = ('PyObject* f(PyObject* self, PyObject* module_name) {\n'
+            '    PyObject* local = g_table[3];\n'
+            '    auto body = [self, local]() { return PyObject_GetAttr(self, local); };\n'
+            '    return body();\n}\n')
+    _s, bad = _run(text)
+    assert len(bad) == 1 and 'UNRESOLVED name "local"' in bad[0], bad
+
+
+def test_self_a_parameter_through_a_trivial_accessor_is_a_helper():
+    """N1: `nm.c_str()` / `nm.data()` is the parameter `nm`."""
+    for acc in ("c_str", "data"):
+        text = ('PyObject* f(PyObject* o, const std::string& nm) {\n'
+                '    return PyObject_GetAttrString(o, nm.%s());\n}\n' % acc)
+        _s, bad = _run(text, unresolved={(_P, "f"): (("nm.%s()" % acc,), "a probe")})
+        assert any("f(): a new lookup helper" in b for b in bad), (acc, bad)
+        assert any("matches no site: stale" in b for b in bad), (acc, bad)
+
+
+def test_self_a8c4_is_no_longer_a_transitional_prefix():
+    """A8c-4 landed (Ruling CPA-28 moved its last row to A6-4): its prefix
+    lists no site any more, as A8c-3's did not."""
+    text = 'void f(PyObject* o) { PyObject_CallMethod(o, "GetName", nullptr); }\n'
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A8c-4: M2")})
+    assert len(bad) == 1 and "must start with the commit" in bad[0], bad
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A6-4: a probe")})
+    assert bad == [], bad
 
 
 def test_self_a_module_dict_helper_with_a_literal_module_is_a_helper():
@@ -531,7 +572,7 @@ def test_self_a_transitional_row_goes_stale_when_no_rule_flags_its_site():
             '    return PyObject_CallMethod(o, n, nullptr);\n}\n'
             'void f(PyObject* o) { nc(o, "GetName"); }\n')
     helpers = {(_P, "nc"): H(obj=0, name=1, gated=True)}
-    row = {(_P, "f"): (("GetName",), "A8c-4: M2")}
+    row = {(_P, "f"): (("GetName",), "A6-4: a probe")}
     _s, bad = _run(text, helpers=helpers, transitional=row)
     assert len(bad) == 1 and "no rule flags it: stale" in bad[0], bad
     _s, bad = _run(text, helpers=helpers, transitional=row,
@@ -619,6 +660,8 @@ HELPERS = {
     (_HB + "ai_native_objects.cc", "ai_objects::import"): H(mod=0),
     (_HB + "ai_native_objects.cc", "ai_objects::member_or_attr"): H(obj=0, name=1),
     (_HB + "ai_native_objects.cc", "ai_objects::methods::cond_set_status::set"): H(name=1, gated=True),
+    # PlainAI.SetScriptModule (METH_O): Python passes the module name; no C caller.
+    (_HB + "ai_native_objects.cc", "ai_objects::methods::plain_set_script_module"): H(name=1),
     (_HB + "ai_native_objects.cc", "ai_objects::truth_attr"): H(obj=0, name=1),
     # ai_teardown_native.cc
     (_HB + "ai_teardown_native.cc", "ai_teardown::getattr_or_empty"): H(obj=0, name=1),
@@ -1264,19 +1307,19 @@ ALLOW = {
 # each names the commit that retires it, and goes stale once no rule flags
 # its site (TRANSITIONAL_UNFLAGGED lists the few that name an unflagged one).
 TRANSITIONAL = {
-    # (ii) C App methods by attribute: A8c-4.
+    # A8c-4 retired every row it owned; the two left are A6-4's (route by type).
     (_HB + "frames_rows.cc", "frames_rows::sim_world_location"): (
         ("GetWorldLocation",), "A6-4: the record_of-shaped gate (no store row) -- a real "
                                "ObjectClass before configure() takes the attribute; A6-4 "
                                "re-gates by type (Ruling CPA-25)"),
     (_HB + "proximity_pass.cc", "proxpass::location_is_stored"): (
         ("GetWorldLocation",),
-        "A8c-4: finding (not in the plan): an override test (type's GetWorldLocation vs "
-        "ObjectClass's) decides the stored-location path -- an unlisted honour arm. "
-        "BLOCKED in A8c-4: retiring it (every ObjectClass stored) moves "
-        "proximity_pass_vectors (the build rows' want byte of the class- and "
-        "instance-override bodies, seeds 0-5), and no ruling honour-lists it: a ruling "
-        "is owed (re-record under the rule, or the honour list)"),
+        "A6-4: Ruling CPA-28 -- not a patch honour but a TYPE question (is this object's "
+        "location in the transform store?) answered by an attribute test (type's "
+        "GetWorldLocation vs ObjectClass's). A6-4 decides it from the C type / store row "
+        "(OD-A1), keeping every engine class's answer; only a test's instance patch stops "
+        "being honoured. If proximity_pass_vectors move under the type rule, STOP and ask "
+        "Mark (CPA-28)"),
 }
 
 # TRANSITIONAL rows whose site no rule flags, and why the row names it anyway
@@ -1328,8 +1371,6 @@ UNRESOLVED_ALLOW = {
         ("func_name.get()",), "a builder's own function name (data), read off the module"),
     (_HB + "ai_native_objects.cc", "ai_objects::methods::ai_call_external_function"): (
         ("fname.get()",), "CallExternalFunction's SDK-given function name"),
-    (_HB + "ai_native_objects.cc", "ai_objects::methods::plain_set_script_module"): (
-        ("module_name",), "SetScriptModule's SDK-given module name"),
     (_HB + "ai_native_objects.cc", "ai_objects::import_dotted"): (
         ("PyList_GET_ITEM(parts.get(), i)",), "a dotted SDK module path, walked part by part"),
     (_HB + "ai_teardown_native.cc", "ai_teardown::release_tree_body"): (

@@ -207,6 +207,7 @@ class Scope:
     close: int = -1
     parent: "Scope | None" = None
     qual: str = ""     # namespace-qualified name (dauntless::host and anonymous dropped)
+    captures: str = ""  # a lambda's capture list, as written
 
 
 _IDENT_BEFORE = re.compile(r"((?:[\w~]+\s*::\s*)*(?:operator\s*\S+|[\w~]+))\s*(?:<[^<>()]*>)?\s*$")
@@ -281,7 +282,8 @@ def _lambda_in(h: str):
         if not re.fullmatch(r"\s*(?:mutable\s*)?(?:noexcept\s*)?(?:->\s*[\w:<>*&\s,]+)?\s*", rest):
             continue
         nm = re.search(r"(\w+)\s*=\s*$", before)
-        return (nm.group(1) if nm else "<lambda>"), params
+        caps = h[m.start() + 1:h.index("]", m.start())]
+        return (nm.group(1) if nm else "<lambda>"), params, caps
     return None
 
 
@@ -297,7 +299,7 @@ def _classify(header: str, in_fn: bool, at: int) -> Scope:
     if in_fn:
         lam = _lambda_in(h)
         if lam:
-            return Scope("lambda", lam[0], lam[1], at)
+            return Scope("lambda", lam[0], lam[1], at, captures=lam[2])
         return Scope("block", "", [], at)
     if re.search(r"\bnamespace\b", h) and "(" not in h:
         m = re.search(r"\bnamespace\s+([\w:]+)\s*$", h)
@@ -579,7 +581,9 @@ def _ternary(e: str):
 def _strip_expr(e: str) -> str:
     e = e.strip()
     while True:
-        new = re.sub(r"\s*(?:\.|->)\s*(?:get|ptr|release)\s*\(\s*\)$", "", e)
+        # Trivial accessors: a Ref's get(), py::object's ptr() / release(),
+        # std::string's c_str() / data().
+        new = re.sub(r"\s*(?:\.|->)\s*(?:get|ptr|release|c_str|data)\s*\(\s*\)$", "", e)
         new = re.sub(r"^[&*]\s*", "", new).strip()
         if new.startswith("(") and close_of(new, 0) == len(new) - 1:
             new = new[1:-1].strip()
@@ -942,14 +946,20 @@ class _Resolver:
 
     def param_scope(self, expr_span, pos):
         """The scope whose parameter `expr` may be: the innermost function or
-        named lambda; an unnamed lambda that does not declare the name
-        captures it from the function around it (`[attr](x) {...}`)."""
+        named lambda; a lambda that does not declare the name but captures it
+        -- by name (`[attr](x) {...}`), or by default (`[&]` / `[=]`: every
+        parameter of the function around it) -- or an unnamed lambda, takes
+        it from the function around it."""
         _fn, inner, _outer = self.src.where(pos)
         e = _strip_expr(self.src.st[expr_span[0]:expr_span[1]])
         base = re.match(r"\w+", e)
         s = inner
-        while (s is not None and s.kind == "lambda" and s.name == "<lambda>"
+        while (s is not None and s.kind == "lambda"
                and not (base and base.group(0) in s.params)):
+            caps = [c.strip().lstrip("&").strip() for c in s.captures.split(",")]
+            default = any(c.strip() in ("&", "=") for c in s.captures.split(","))
+            if not (s.name == "<lambda>" or default or (base and base.group(0) in caps)):
+                break
             s = s.parent
             while s is not None and s.kind not in ("fn", "lambda", "macro"):
                 s = s.parent
@@ -1348,7 +1358,7 @@ class _Scanner:
         res = self.res[src.rel]
         _fn, inner, _outer = src.where(r.pos)
         for span in (r.name, r.mod):
-            if span is not None and inner is not None and inner.name == "<lambda>":
+            if span is not None and inner is not None and inner.kind == "lambda":
                 s = res.param_scope(span, r.pos)
                 if s is not None and s.name != "<lambda>":
                     inner = s  # a parameter the lambda captured
