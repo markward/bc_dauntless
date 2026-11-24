@@ -1044,6 +1044,14 @@ struct SubsystemRow {
         weapon_ = w;
         wsys_ = ws;
     }
+    // The whole kind state MOVED from `f` (an unpark, which deletes `f`
+    // after; checkpoint A sweep 9f-N3): no list is copied.
+    void take_kind_state(SubsystemRow& f) {
+        powered_ = std::move(f.powered_);
+        kind_ = std::move(f.kind_);
+        weapon_ = std::move(f.weapon_);
+        wsys_ = std::move(f.wsys_);
+    }
 
   private:
     [[noreturn]] void kind_mismatch(SubsystemKind want) const;

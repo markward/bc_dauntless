@@ -1272,61 +1272,71 @@ int init_kind(PyObject* self, long kind) {
     return 0;
 }
 
-// The parked moves' field list (everything this family owns in the row).
-void copy_family(const Row& f, Row& t) {
-    t._condition = f._condition;
-    t._max_condition = f._max_condition;
-    t._disabled_percentage = f._disabled_percentage;
-    t._destroyed = f._destroyed;
-    t._radius = f._radius;
-    t._parent_subsystem = f._parent_subsystem;
-    t._parent_ship = f._parent_ship;
-    t._property = f._property;
-    t._children = f._children;
-    t._position = f._position;
-    t._direction = f._direction;
-    t._up = f._up;
-    t._right = f._right;
-    t._arc_width_lo = f._arc_width_lo;
-    t._arc_width_hi = f._arc_width_hi;
-    t._arc_height_lo = f._arc_height_lo;
-    t._arc_height_hi = f._arc_height_hi;
-    t._arc_set = f._arc_set;
-    t._length = f._length;
-    t._length_texture_tile_per_unit = f._length_texture_tile_per_unit;
-    t._phaser_width = f._phaser_width;
-    t._main_radius = f._main_radius;
-    t._core_scale = f._core_scale;
-    t._taper_radius = f._taper_radius;
-    t._taper_ratio = f._taper_ratio;
-    t._taper_min_length = f._taper_min_length;
-    t._taper_max_length = f._taper_max_length;
-    t._perimeter_tile = f._perimeter_tile;
-    t._texture_speed = f._texture_speed;
-    t._num_sides = f._num_sides;
-    t._outer_shell_color = f._outer_shell_color;
-    t.outer_shell_color_set = f.outer_shell_color_set;
-    t._inner_core_color = f._inner_core_color;
-    t.inner_core_color_set = f.inner_core_color_set;
-    t._max_damage = f._max_damage;
-    t._max_damage_distance = f._max_damage_distance;
-    t._damage_radius_factor = f._damage_radius_factor;
-    t._threshold_state = f._threshold_state;
-    t._invincible = f._invincible;
-    t._repair_complexity = f._repair_complexity;
-    t._critical = f._critical;
-    t._in_repair_queue = f._in_repair_queue;
+// The parked moves' field list (everything this family owns in the row):
+// copied from a const source (park keeps the row), MOVED from an rvalue one
+// (unpark deletes the parked record after it: no list or name is copied;
+// checkpoint A sweep 9f-N3).
+template <class F>
+void copy_family(F&& f, Row& t) {
+    static_assert(std::is_same_v<std::remove_cv_t<std::remove_reference_t<F>>, Row>);
+#define DAUNTLESS_FAMILY(m) t.m = std::forward<F>(f).m
+    DAUNTLESS_FAMILY(_condition);
+    DAUNTLESS_FAMILY(_max_condition);
+    DAUNTLESS_FAMILY(_disabled_percentage);
+    DAUNTLESS_FAMILY(_destroyed);
+    DAUNTLESS_FAMILY(_radius);
+    DAUNTLESS_FAMILY(_parent_subsystem);
+    DAUNTLESS_FAMILY(_parent_ship);
+    DAUNTLESS_FAMILY(_property);
+    DAUNTLESS_FAMILY(_children);
+    DAUNTLESS_FAMILY(_position);
+    DAUNTLESS_FAMILY(_direction);
+    DAUNTLESS_FAMILY(_up);
+    DAUNTLESS_FAMILY(_right);
+    DAUNTLESS_FAMILY(_arc_width_lo);
+    DAUNTLESS_FAMILY(_arc_width_hi);
+    DAUNTLESS_FAMILY(_arc_height_lo);
+    DAUNTLESS_FAMILY(_arc_height_hi);
+    DAUNTLESS_FAMILY(_arc_set);
+    DAUNTLESS_FAMILY(_length);
+    DAUNTLESS_FAMILY(_length_texture_tile_per_unit);
+    DAUNTLESS_FAMILY(_phaser_width);
+    DAUNTLESS_FAMILY(_main_radius);
+    DAUNTLESS_FAMILY(_core_scale);
+    DAUNTLESS_FAMILY(_taper_radius);
+    DAUNTLESS_FAMILY(_taper_ratio);
+    DAUNTLESS_FAMILY(_taper_min_length);
+    DAUNTLESS_FAMILY(_taper_max_length);
+    DAUNTLESS_FAMILY(_perimeter_tile);
+    DAUNTLESS_FAMILY(_texture_speed);
+    DAUNTLESS_FAMILY(_num_sides);
+    DAUNTLESS_FAMILY(_outer_shell_color);
+    DAUNTLESS_FAMILY(outer_shell_color_set);
+    DAUNTLESS_FAMILY(_inner_core_color);
+    DAUNTLESS_FAMILY(inner_core_color_set);
+    DAUNTLESS_FAMILY(_max_damage);
+    DAUNTLESS_FAMILY(_max_damage_distance);
+    DAUNTLESS_FAMILY(_damage_radius_factor);
+    DAUNTLESS_FAMILY(_threshold_state);
+    DAUNTLESS_FAMILY(_invincible);
+    DAUNTLESS_FAMILY(_repair_complexity);
+    DAUNTLESS_FAMILY(_critical);
+    DAUNTLESS_FAMILY(_in_repair_queue);
     // Radiation's outage flag (Task 19), handed back at a drop as its
     // deleted IS_TRUE descriptor did.
-    t._radiation_out = f._radiation_out;
-    t.cond_watch_checks = f.cond_watch_checks;
-    t.comb_watch_checks = f.comb_watch_checks;
-    t.cond_watch_value = f.cond_watch_value;
-    t.comb_watch_value = f.comb_watch_value;
+    DAUNTLESS_FAMILY(_radiation_out);
+    DAUNTLESS_FAMILY(cond_watch_checks);
+    DAUNTLESS_FAMILY(comb_watch_checks);
+    DAUNTLESS_FAMILY(cond_watch_value);
+    DAUNTLESS_FAMILY(comb_watch_value);
     // The kind records, whole: every kind field a row carries is in them
     // (subsystem_members.h), so none is left behind by a hand-kept list.
-    t.set_kind_state(f.powered_record(), f.kind_record(), f.weapon_record(), f.wsys_record());
-    t.members = f.members;
+    if constexpr (std::is_rvalue_reference_v<F&&>)
+        t.take_kind_state(f);
+    else
+        t.set_kind_state(f.powered_record(), f.kind_record(), f.weapon_record(), f.wsys_record());
+    DAUNTLESS_FAMILY(members);
+#undef DAUNTLESS_FAMILY
 }
 
 // A reference's parked form: None stays -1, any referent is -2 (its keep
@@ -1661,7 +1671,7 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     native_base::Object* b = base(o);
     Row* row = mirror().subsystem_mut(h);
     if (row == nullptr || b->sub_parked == nullptr) return;
-    copy_family(*b->sub_parked, *row);
+    copy_family(std::move(*b->sub_parked), *row);
     delete b->sub_parked;
     b->sub_parked = nullptr;
     rederive_refs(o, row);
