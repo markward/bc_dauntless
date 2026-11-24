@@ -1289,13 +1289,27 @@ void install(py::module_& m) {
 
 // particles.active()'s list for a C caller (OVR-1 fix round 2 F4e: the
 // breakup silencer): the registered controllers in order, a NEW list. Raw
-// CPython, no C++ (a raw C caller); nullptr with MemoryError.
+// CPython, no C++ escapes (a raw C caller); nullptr with MemoryError.
+// The controllers are held FIRST (a reference each, no Python run), then
+// the list built from that snapshot: PyList_New can run a collection whose
+// Python (a finaliser) registers or deregisters, so the registry's length
+// after it is not the list's (checkpoint A sweep A7-X7; the
+// particles_active binding's shape).
 PyObject* active_list() {
-    const std::vector<Entry>& live = reg().live;
-    PyObject* out = PyList_New(static_cast<Py_ssize_t>(live.size()));
-    if (out == nullptr) return nullptr;
-    for (std::size_t i = 0; i < live.size(); ++i)
-        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(i), Py_NewRef(live[i].controller));
+    std::vector<PyObject*> held;
+    try {
+        held.reserve(reg().live.size());
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+    for (const Entry& e : reg().live) held.push_back(Py_NewRef(e.controller));
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(held.size()));
+    if (out == nullptr) {
+        for (PyObject* c : held) Py_DECREF(c);
+        return nullptr;
+    }
+    for (std::size_t i = 0; i < held.size(); ++i)
+        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(i), held[i]);
     return out;
 }
 

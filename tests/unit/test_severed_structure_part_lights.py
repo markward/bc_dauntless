@@ -330,6 +330,71 @@ def test_particle_emitters_inside_a_lost_part_stop(native, _breakup,
     assert smoke_on_body.is_emitting()
 
 
+class _ArmingSub:
+    """Visited last by the severance's subsystem walk, and never inside
+    (no position). Its GetPosition is the last Python before the silencer
+    reads the registry: it empties the list free list (each list kept, so
+    the silencer's list is a real allocation), leaves gen-0 over its
+    threshold and arms `armed` for the one collection that allocation
+    runs."""
+
+    def __init__(self, armed):
+        self._armed = armed
+        self.kept = []
+
+    def GetPosition(self):
+        import gc
+        gc.disable()
+        for _ in range(200):
+            self.kept.append([])
+        self._armed.append(True)
+        gc.set_threshold(1)
+        gc.enable()
+        return None
+
+
+def test_a_registry_shrinking_while_the_silencers_list_is_built(
+        native, _breakup, monkeypatch):
+    """Checkpoint A sweep A7-X7 (memory safety): the silencer's C read of
+    the registry (particle_records.cc active_list) allocates its list, and
+    that allocation can run a collection whose Python (a finaliser; here a
+    gc callback) deregisters a controller. The list is filled from a
+    snapshot taken first, never to the registry's changed length: no
+    unfilled (NULL) slot is handed on, and the walk silences as before."""
+    import gc
+    native(51)
+    nacelle = _Sub(NACELLE_PT, "Port Warp")
+    bridge = _Sub(BODY_PT, "Bridge")
+    armed = []
+    ship = _BreakShip([nacelle, bridge, _ArmingSub(armed)])
+    from_nacelle = _controller(nacelle)
+    from_bridge = _controller(bridge)
+    spare = _controller(None)
+    dropped = []
+    monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [{
+        "parts": [NACELLE_PART], "instance_id": 61, "voxels": 600,
+        "total_voxels": 4000, "centroid": (2.0, 0.0, 0.0),
+        "bounds_min": (1.5, -0.5, -0.5), "bounds_max": (2.5, 0.5, 0.5),
+        "radius_gu": 0.75}])
+
+    def drop_spare(phase, info):
+        if phase == "start" and armed and not dropped:
+            dropped.append(True)
+            particles.deregister(spare)
+    threshold = gc.get_threshold()
+    gc.callbacks.append(drop_spare)
+    try:
+        _breakup.after_wear(ship, 51, now=10.0)
+    finally:
+        gc.set_threshold(*threshold)
+        gc.enable()
+        gc.callbacks.remove(drop_spare)
+    assert armed and dropped
+    assert spare not in particles.active()
+    assert nacelle.IsDestroyed() and not from_nacelle.is_emitting()
+    assert from_bridge.is_emitting()
+
+
 # ── label cache (per-frame cost after a severance) ───────────────────────────
 
 def test_emitter_lights_are_labelled_once_per_severed_mask(native, _viewed):
