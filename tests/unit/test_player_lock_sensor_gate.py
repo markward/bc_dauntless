@@ -27,6 +27,13 @@ from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
 from tests.helpers.cloak_geometry import assert_outside
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 def _scene(separation_gu=50.0):

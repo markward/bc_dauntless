@@ -3,6 +3,13 @@ from tests.helpers import sub_members as _sm
 from engine.appc import sensor_media, sensor_dials
 from engine.appc import sensor_detection as sd
 import engine.rocks.far_tier as far_tier
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 class _Obj:

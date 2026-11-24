@@ -1,9 +1,12 @@
 """Sensor-model sub-project 3: BC's out-of-range ways in -- sensor memory and
 over-boost -- and the nebula jam that cancels both
-(2026-10-06-sensor-overboost-memory-design.md). Nebulae are fakes fed through
-contact_index.nebulae_in, as tests/unit/test_sensor_bands_and_visibility.py
-does: a real MetaNebula also adds density (concealment_at), which would let the
-dense-core gate answer instead of the jam and hide what these tests pin."""
+(2026-10-06-sensor-overboost-memory-design.md). Nebulae are real MetaNebulae
+(tests/helpers/sensor_scene.py jam_nebula): a sphere around each ship meant to
+be inside, with that ship's local density pinned to 0.0 through the kernel's
+test seam, so the dense-core gate cannot answer instead of the jam and hide
+what these tests pin. Every query here is answered by the native kernel
+(no_python_sensor_rules), except in the tests marked expects_sensor_refusal,
+whose subject is a rule only the Python has."""
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -14,13 +17,11 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem, CloakingSubsystem
 from tests.helpers.rocks import occlusion_enabled  # noqa: F401  (fixture)
 from tests.helpers.native_push import setitem_pushed
-# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
-# only Python sees (a fake nebula, a patched concealment or field
-# strength): its ships reach the dispatchers row-less, as a script-made
-# object does (tests/helpers/py_sensor_rules.py). Every other test here
-# runs natively.
-from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
+from tests.helpers.rowless import forget_row
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_scene import jam_nebula, set_local_density
 
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 def _observer_in_set(base_range=2000.0):
@@ -42,63 +43,62 @@ def _ship_at(s, name, x):
     return ship
 
 
-class _Neb:
-    """A nebula that contains exactly the objects it is given."""
-    def __init__(self, *inside):
-        self._inside = inside
-
-    def IsObjectInNebula(self, obj):
-        return 1 if any(obj is o for o in self._inside) else 0
-
-
-def _nebulae(monkeypatch, *nebs):
-    monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: tuple(nebs))
-
-
 # ── jammed ──────────────────────────────────────────────────────────────────
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_jammed_when_the_target_is_in_a_nebula(monkeypatch):
+def test_jammed_when_the_target_is_in_a_nebula():
     s, obs, _ = _observer_in_set()
     tgt = _ship_at(s, "t", 5000.0)
-    _nebulae(monkeypatch, _Neb(tgt))
+    assert sd.jammed(obs, tgt) is False
+    jam_nebula(s, tgt)
     assert sd.jammed(obs, tgt) is True
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_jammed_when_the_observer_is_in_a_nebula(monkeypatch):
+def test_jammed_when_the_observer_is_in_a_nebula():
     s, obs, _ = _observer_in_set()
     tgt = _ship_at(s, "t", 5000.0)
-    _nebulae(monkeypatch, _Neb(obs))
+    assert sd.jammed(obs, tgt) is False
+    jam_nebula(s, obs)
     assert sd.jammed(obs, tgt) is True
 
 
-def test_not_jammed_when_neither_is_in_any_nebula(monkeypatch):
+def test_not_jammed_when_neither_is_in_any_nebula():
     s, obs, _ = _observer_in_set()
     tgt = _ship_at(s, "t", 5000.0)
     other = _ship_at(s, "o", 9000.0)
-    _nebulae(monkeypatch, _Neb(other))
+    jam_nebula(s, other)
+    assert sd.jammed(obs, other) is True          # the nebula is really there
     assert sd.jammed(obs, tgt) is False
 
 
-def test_not_jammed_with_no_nebulae_even_inside_profile_concealment(monkeypatch):
-    # The radial system-profile nebula is density, not a MetaNebula: never a jam.
+def test_not_jammed_with_no_nebulae_even_inside_profile_concealment():
+    # Density is not membership: a ship at the profile cap's density, in no
+    # MetaNebula, is not jammed.
     s, obs, _ = _observer_in_set()
     tgt = _ship_at(s, "t", 5000.0)
-    monkeypatch.setattr(sd, "concealment_at", lambda ship: 0.19)
+    set_local_density(tgt, 0.19)
+    set_local_density(obs, 0.19)
+    assert sd.concealment_at(tgt) == 0.19
     assert sd.jammed(obs, tgt) is False
 
 
+@pytest.mark.expects_sensor_refusal
 def test_jammed_never_raises_on_a_broken_nebula(monkeypatch):
+    """The PYTHON rule's guard (`_py_jammed`), which answers for a row-less
+    observer: a nebula whose IsObjectInNebula raises answers "not in it".
+    The kernel calls no Python and has no such nebula."""
     s, obs, _ = _observer_in_set()
     tgt = _ship_at(s, "t", 5000.0)
+    asked = []
 
     class _Broken:
         def IsObjectInNebula(self, obj):
+            asked.append(obj)
             raise RuntimeError("boom")
 
-    _nebulae(monkeypatch, _Broken())
+    monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: (_Broken(),))
+    forget_row(obs)                 # row-less via forget_rows (3e Task 6)
     assert sd.jammed(obs, tgt) is False
+    assert asked == [obs]           # the broken nebula was really asked
 
 
 def test_jammed_is_false_for_an_observer_in_no_set():
@@ -123,13 +123,13 @@ def test_unknown_contact_beyond_range_is_not_detected():
     assert sd.can_detect(obs, far) is False
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 @pytest.mark.parametrize("who", ["target", "observer"])
-def test_jam_cancels_memory(monkeypatch, who):
+def test_jam_cancels_memory(who):
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 5000.0)
     sensors.AddKnownObject(far)
-    _nebulae(monkeypatch, _Neb(far if who == "target" else obs))
+    assert sd.can_detect(obs, far) is True         # by memory
+    jam_nebula(s, far if who == "target" else obs)
     assert sd.can_detect(obs, far) is False
 
 
@@ -216,13 +216,13 @@ def test_boost_threshold_is_the_dial(monkeypatch):
     assert sd.can_detect(obs, far) is True
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 @pytest.mark.parametrize("who", ["target", "observer"])
-def test_jam_cancels_boost(monkeypatch, who):
+def test_jam_cancels_boost(who):
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
     _sm.put(sensors, _power_factor=1.25)
-    _nebulae(monkeypatch, _Neb(far if who == "target" else obs))
+    assert sd.can_detect(obs, far) is True         # by over-boost
+    jam_nebula(s, far if who == "target" else obs)
     assert sd.can_detect(obs, far) is False
 
 
@@ -284,24 +284,23 @@ def test_in_reach_ignores_occlusion(occlusion_enabled):
     assert sd.in_reach(obs, near) is True
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_in_reach_uses_the_unshrunk_range(monkeypatch):
+def test_in_reach_uses_the_unshrunk_range():
     # A ship in the dense nebula core is hidden, but still in reach.
     s, obs, _ = _observer_in_set(2000.0)
     tgt = _ship_at(s, "t", 1500.0)
-    monkeypatch.setattr(sd, "concealment_at", lambda ship: 0.9)
+    assert sd.can_detect(obs, tgt) is True
+    set_local_density(tgt, 0.9)
     assert sd.can_detect(obs, tgt) is False
     assert sd.in_reach(obs, tgt) is True
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_in_reach_includes_memory_and_respects_the_jam(monkeypatch):
+def test_in_reach_includes_memory_and_respects_the_jam():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 5000.0)
     assert sd.in_reach(obs, far) is False
     sensors.AddKnownObject(far)
     assert sd.in_reach(obs, far) is True
-    _nebulae(monkeypatch, _Neb(far))
+    jam_nebula(s, far)
     assert sd.in_reach(obs, far) is False
 
 
@@ -335,8 +334,12 @@ def test_scan_area_then_memory_lists_far_ships_by_name():
 
 # ── unguarded power read (fix 4) ────────────────────────────────────────────
 
+@pytest.mark.expects_sensor_refusal
 def test_beyond_range_reach_memory_without_normal_power_percentage():
-    """`_beyond_range_reach` guards `IsObjectKnown` with `implements` but used
+    """The PYTHON rule's guard: the kernel cannot name a sensors object
+    that is no SensorSubsystem (ValueError), so the Python answers.
+
+    `_beyond_range_reach` guards `IsObjectKnown` with `implements` but used
     to call `GetNormalPowerPercentage()` unguarded. An observer whose sensors
     object has no such method (a minimal fake, not a real SensorSubsystem)
     must still be detected by memory, with no exception -- treating a missing

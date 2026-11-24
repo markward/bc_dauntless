@@ -10,12 +10,11 @@ from engine.appc.sets import SetClass
 from tests.helpers.rocks import occlusion_enabled  # noqa: F401  (fixture)
 
 import pytest  # noqa: E402
-# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
-# only Python sees (a fake nebula, a patched concealment or field
-# strength): its ships reach the dispatchers row-less, as a script-made
-# object does (tests/helpers/py_sensor_rules.py). Every other test here
-# runs natively.
-from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_scene import jam_nebula  # noqa: E402
+
+# Every sensor query here is answered by the native kernel.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 def _player_in_set(base_range=2000.0):
@@ -115,18 +114,12 @@ def test_offline_sensors_see_nothing():
     assert sensors.IsObjectVisible(inside) == 0
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
-def test_nebula_jam_cancels_memory_and_boost(monkeypatch):
-    from engine.appc import contact_index
+def test_nebula_jam_cancels_memory_and_boost():
     s, player, sensors = _player_in_set(2000.0)
     beyond = _ship_at(s, "beyond", 50000.0)
     sensors.AddKnownObject(beyond)
-
-    class _Neb:
-        def IsObjectInNebula(self, obj):
-            return 1 if obj is beyond else 0
-
-    monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: (_Neb(),))
+    assert sensors.IsObjectVisible(beyond) == 1      # by memory
+    jam_nebula(s, beyond)
     assert sensors.IsObjectVisible(beyond) == 0      # memory blocked
     _sm.put(sensors, _power_factor=1.25)
     assert sensors.IsObjectVisible(beyond) == 0      # boost blocked
@@ -134,26 +127,27 @@ def test_nebula_jam_cancels_memory_and_boost(monkeypatch):
     assert sensors.IsObjectVisible(near) == 1        # range test still applies
 
 
-def test_is_object_visible_matches_can_detect(monkeypatch):
-    from engine.appc import contact_index
+def test_is_object_visible_matches_can_detect():
     from engine.appc.sensor_detection import can_detect
     s, player, sensors = _player_in_set(2000.0)
     ships = [_ship_at(s, "n%d" % i, x)
              for i, x in enumerate((10.0, 1500.0, 2500.0, 50000.0))]
     sensors.AddKnownObject(ships[2])
-
-    class _Neb:
-        def IsObjectInNebula(self, obj):
-            return 1 if obj is ships[3] else 0
-
-    for power in (1.0, 1.25):
-        _sm.put(sensors, _power_factor=power)
-        for jam in (False, True):
-            monkeypatch.setattr(contact_index, "nebulae_in",
-                                (lambda pSet: (_Neb(),)) if jam else (lambda pSet: ()))
+    seen = {}
+    for jam in (False, True):
+        if jam:
+            jam_nebula(s, ships[3])              # a real nebula, from here on
+        for power in (1.0, 1.25):
+            _sm.put(sensors, _power_factor=power)
             for ship in ships:
-                assert sensors.IsObjectVisible(ship) == (1 if can_detect(player, ship) else 0), (
+                visible = sensors.IsObjectVisible(ship)
+                assert visible == (1 if can_detect(player, ship) else 0), (
                     power, jam, ship.GetName())
+                seen[power, jam, ship.GetName()] = visible
+    # The sweep crosses the jam: boosted, the far ship is visible until the
+    # nebula holds it.
+    assert seen[1.25, False, ships[3].GetName()] == 1
+    assert seen[1.25, True, ships[3].GetName()] == 0
 
 
 def test_is_object_visible_keeps_bcs_set_gate():

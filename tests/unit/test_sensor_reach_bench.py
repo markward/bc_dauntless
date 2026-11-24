@@ -11,6 +11,13 @@ import time
 from engine.appc import contact_index
 from engine.appc import sensor_detection as sd
 from tests.unit.test_sensor_reach import _observer_in_set, _ship_at
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 class _FarNeb:

@@ -13,6 +13,13 @@ from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
 from tests.helpers.cloak_geometry import bubble_gu, inside_gu, outside_gu
 
 from tests.helpers.native_push import setattr_pushed, setitem_pushed
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 def _observer(base_range=2000.0, condition=100.0, power=1.0):

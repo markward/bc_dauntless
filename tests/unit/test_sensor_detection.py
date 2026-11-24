@@ -15,7 +15,10 @@ from engine.appc.sensor_detection import (
     effective_sensor_range, can_detect,
 )
 from tests.helpers.native_push import setitem_pushed
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
 
+# Every sensor query here is answered by the native kernel.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 def _ship_with_sensor(base_range, condition=100.0, max_condition=100.0,
@@ -52,11 +55,16 @@ def test_destroyed_sensor_returns_zero():
     assert effective_sensor_range(ship) == 0.0
 
 
+def _no_sensor_ship():
+    """A real ship that models no sensor subsystem (a bare ShipClass:
+    ShipClass_Create hands every ship a default one)."""
+    ship = ShipClass()
+    assert ship.GetSensorSubsystem() is None
+    return ship
+
+
 def test_no_sensor_subsystem_returns_fallback():
-    class _NoSensorShip:
-        def GetSensorSubsystem(self):
-            return None
-    assert effective_sensor_range(_NoSensorShip()) == sensor_dials.get("sensorless_range_gu")
+    assert effective_sensor_range(_no_sensor_ship()) == sensor_dials.get("sensorless_range_gu")
 
 
 def test_a_tgobject_that_models_no_sensor_subsystem_reaches_the_fallback():
@@ -90,14 +98,12 @@ def test_zero_base_range_returns_fallback():
 def test_sensorless_range_is_the_dial_read_at_use(monkeypatch):
     """Rule 2 (spec 2026-10-08-sensor-debts-design.md): a ship with no sensor
     subsystem, and one with BaseSensorRange 0, both see the live dial."""
-    class _NoSensorShip:
-        def GetSensorSubsystem(self):
-            return None
+    bare = _no_sensor_ship()
     zero_ship, _ = _ship_with_sensor(0.0)
-    assert effective_sensor_range(_NoSensorShip()) == 2000.0
+    assert effective_sensor_range(bare) == 2000.0
     assert effective_sensor_range(zero_ship) == 2000.0
     setitem_pushed(monkeypatch, sensor_dials._dials, "sensorless_range_gu", 750.0)
-    assert effective_sensor_range(_NoSensorShip()) == 750.0
+    assert effective_sensor_range(bare) == 750.0
     assert effective_sensor_range(zero_ship) == 750.0
 
 

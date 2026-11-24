@@ -846,6 +846,11 @@ def pytest_configure(config):
         "(tests/helpers/gate_tiers.is_ordered)")
     config.addinivalue_line(
         "markers",
+        "expects_sensor_refusal: a sensor query the native kernel does not "
+        "answer is this test's subject (tests/helpers/sensor_refusals.py "
+        "no_python_sensor_rules lets it through, and fails if none happened)")
+    config.addinivalue_line(
+        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")

@@ -36,6 +36,12 @@ from tests.helpers.cloak_geometry import inside_gu, outside_gu
 import test_nebula_concealment as _tnc
 from engine.appc import native_combat as _nc
 from tests.helpers.native_push import setattr_pushed
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
 

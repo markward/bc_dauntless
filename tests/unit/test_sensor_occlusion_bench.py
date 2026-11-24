@@ -21,7 +21,10 @@ from tests.helpers.rocks import make_major_rock, occlusion_enabled
 
 # Occlusion ships default On, but this benchmark measures ITS overhead, so it
 # enables it explicitly rather than riding on the default.
-pytestmark = pytest.mark.usefixtures("occlusion_enabled")
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: E402,F401
+
+pytestmark = pytest.mark.usefixtures("occlusion_enabled",
+                                     "no_python_sensor_rules")
 
 N_SHIPS = 30
 N_ROCKS = 54

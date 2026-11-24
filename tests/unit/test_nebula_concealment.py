@@ -1,29 +1,33 @@
 """Tactical concealment in the AI detection gate — TDD test suite.
 
 Tests are written against the REAL can_detect(observer, target) signature
-(no base_range= param). Fake ships have GetWorldLocation() + GetContainingSet()
-so _get_xyz and concealment_at can both resolve position.
+(no base_range= param), with real ships in a real set holding a real
+MetaNebula: every query is answered by the native kernel
+(no_python_sensor_rules).
 
-Sensor-less fixtures get the `sensorless_range_gu` dial, so a few-hundred-GU
-gap is always within range; RANGE is not the limiter and these tests cleanly
-isolate the concealment mechanics.
+The ships model no sensor subsystem (a bare ShipClass), so they get the
+`sensorless_range_gu` dial and a few-hundred-GU gap is always within range;
+RANGE is not the limiter and these tests cleanly isolate the concealment
+mechanics.
 """
+import pytest
+
 import App
 from engine.appc import sensor_detection as sd
+from engine.appc.ships import ShipClass
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 
-class _Ship:
-    def __init__(self, name, x, y, z, set_):
-        self._n, self._x, self._y, self._z, self._s = name, x, y, z, set_
-
-    def GetName(self):
-        return self._n
-
-    def GetWorldLocation(self):
-        return App.TGPoint3(self._x, self._y, self._z)
-
-    def GetContainingSet(self):
-        return self._s
+def _Ship(name, x, y, z, set_):
+    """A real sensor-less ship at (x, y, z) in `set_`."""
+    ship = ShipClass()
+    ship.SetName(name)
+    ship.SetTranslateXYZ(float(x), float(y), float(z))
+    set_.AddObjectToSet(ship, name)
+    assert ship.GetSensorSubsystem() is None
+    return ship
 
 
 def _set_with_dense_nebula():
@@ -68,6 +72,8 @@ def test_can_detect_blocked_when_target_concealed():
     observer = _Ship("E", 0.0, 0.0, 300.0, s)
     hidden = _Ship("P", 0.0, 0.0, 0.0, s)     # in the dense core
     assert sd.can_detect(observer, hidden) is False
+    # Concealment, not range: with the nebula gate off the same pair detects.
+    assert sd.can_detect(observer, hidden, apply_concealment=False) is True
 
 
 def test_can_detect_succeeds_in_clear_space():

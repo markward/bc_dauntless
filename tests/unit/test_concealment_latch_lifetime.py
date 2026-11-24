@@ -26,9 +26,34 @@ import sys
 
 import pytest
 
+import App
 from engine.appc import sensor_detection as sd
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
 
 import test_nebula_concealment as _tnc
+
+# The subject is the PYTHON latch (`sd._broken`, the one a row-less pair
+# uses): every test here asks about plain non-TGObject ships on purpose, so
+# every query is a row-less one. (C runtime phase 2 Task 20: slice 20k-c
+# deletes that latch and re-anchors this file on the native one.)
+pytestmark = [pytest.mark.usefixtures("no_python_sensor_rules"),
+              pytest.mark.expects_sensor_refusal]
+
+
+class _Ship:
+    """A plain (row-less) ship: a position and a set."""
+
+    def __init__(self, name, x, y, z, set_):
+        self._n, self._x, self._y, self._z, self._s = name, x, y, z, set_
+
+    def GetName(self):
+        return self._n
+
+    def GetWorldLocation(self):
+        return App.TGPoint3(self._x, self._y, self._z)
+
+    def GetContainingSet(self):
+        return self._s
 
 # Inside the dense sphere, but far enough out that concealment lands between
 # LOCK_BREAK_T - HYSTERESIS and LOCK_BREAK_T. Verified by
@@ -53,8 +78,8 @@ def _scene():
     fails here -- both asserted below, not assumed."""
     sd.reset_concealment_state()
     pSet, _neb = _tnc._set_with_dense_nebula()
-    observer = _tnc._Ship("E", 0.0, 0.0, 1000.0, pSet)
-    target = _tnc._Ship("P", 0.0, 0.0, 0.0, pSet)
+    observer = _Ship("E", 0.0, 0.0, 1000.0, pSet)
+    target = _Ship("P", 0.0, 0.0, 0.0, pSet)
     assert sd.concealment_at(observer) == 0.0           # clear space
     # Worst-case range in the band: concealment just under LOCK_BREAK_T shrinks
     # the observer's range by (1 - CONCEAL_K * conceal). The band point must
@@ -68,7 +93,7 @@ def _scene():
 def test_the_band_position_really_is_in_the_hysteresis_band():
     """Anti-vacuity guard for the whole file."""
     pSet, _observer, target = _scene()
-    band = _tnc._Ship("B", _BAND_X, 0.0, 0.0, pSet)
+    band = _Ship("B", _BAND_X, 0.0, 0.0, pSet)
 
     conceal = sd.concealment_at(band)
 
@@ -77,7 +102,7 @@ def test_the_band_position_really_is_in_the_hysteresis_band():
 
 def test_a_fresh_pair_in_the_band_is_detected():
     pSet, observer, _target = _scene()
-    band = _tnc._Ship("B", _BAND_X, 0.0, 0.0, pSet)
+    band = _Ship("B", _BAND_X, 0.0, 0.0, pSet)
 
     assert sd.can_detect(observer, band) is True
 
@@ -156,7 +181,7 @@ def test_a_recycled_id_cannot_inherit_a_stale_latch():
     dead_id = id(target)
 
     del target
-    replacement = _tnc._Ship("Recycled", _BAND_X, 0.0, 0.0, pSet)
+    replacement = _Ship("Recycled", _BAND_X, 0.0, 0.0, pSet)
     if id(replacement) != dead_id:
         pytest.skip("CPython did not reuse the freed address on this run")
 

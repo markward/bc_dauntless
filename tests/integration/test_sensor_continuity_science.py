@@ -25,13 +25,11 @@ from engine.appc import (contact_index, science_scan_labels, sensor_contacts,
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.rocks import far_tier
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
-# A test marked python_sensor_rules pins a `_py_*` sensor rule with a double
-# only Python sees (a fake nebula, a patched concealment or field
-# strength): its ships reach the dispatchers row-less, as a script-made
-# object does (tests/helpers/py_sensor_rules.py). Every other test here
-# runs natively.
-from tests.helpers.py_sensor_rules import python_sensor_rules  # noqa: E402,F401
+from tests.helpers.sensor_refusals import no_python_sensor_rules  # noqa: F401
+from tests.helpers.sensor_scene import set_local_density
 
+# Every sensor query here is answered by the native kernel.
+pytestmark = pytest.mark.usefixtures("no_python_sensor_rules")
 
 SCAN_MENU = "Scan Object"
 _exited = []
@@ -163,7 +161,6 @@ def test_in_a_field_for_20s_keeps_hail_and_shows_a_placeholder_scan_button(world
     assert _exited == []
 
 
-@pytest.mark.usefixtures("python_sensor_rules")
 def test_lost_track_in_the_dense_nebula_core_keeps_a_placeholder_scan_button_and_drops_hail(world, monkeypatch):
     from engine.appc import sensor_detection as sd
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
@@ -171,8 +168,9 @@ def test_lost_track_in_the_dense_nebula_core_keeps_a_placeholder_scan_button_and
     player, pSet, scan, hail = world
     bird = _known_bird_with_buttons(player, pSet)
     assert hail.GetButtonW("Vagabond") is not None
-    monkeypatch.setattr(sd, "concealment_at",
-                        lambda obj: 1.0 if obj is bird else 0.0)   # hidden
+    set_local_density(bird, 1.0)                        # hidden
+    assert sd.concealment_at(bird) == 1.0
+    assert sd.can_detect(player, bird) is False
     for t in range(0, 5):
         sensor_contacts.tick(player, float(t))
         assert hail.GetButtonW("Vagabond") is not None, t
