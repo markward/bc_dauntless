@@ -1,12 +1,14 @@
 """Player-only contact manager (sensor-tiers spec §1)."""
 from tests.helpers import sub_members as _sm
 import App
+import _dauntless_host as _h
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.appc.sets import SetClass
 from engine.appc import sensor_contacts
 from engine.core.game import Game, _set_current_game
 import pytest  # noqa: E402
+from tests.helpers import game_clock, swallow_observer  # noqa: E402
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
 
 # Every sensor query here is answered by the native kernel
@@ -196,17 +198,16 @@ def test_a_new_player_starts_with_a_clean_manager():
 def test_a_dead_player_ref_triggers_a_wipe_like_a_live_swap():
     """A RECORDED ref that no longer resolves to the new player is a swap,
     even when the old player is now dead -- only `_player_ref is None`
-    (never-recorded) is first sight. Simulates a dead weakref directly
-    (returns None on call, exactly like a collected referent) rather than
-    forcing a real GC, which other fixtures' live references would defeat."""
+    (never-recorded) is first sight. Makes the record dead through the
+    test seam (exactly what a collected player leaves) rather than forcing
+    a real GC, which other fixtures' live references would defeat."""
     _subscribe()
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 1500.0)          # far, not near
     sensor_contacts.tick(player, 0.0)
     assert len(_of(App.ET_SENSORS_SHIP_FAR_PROXIMITY)) == 1
 
-    import engine.appc.sensor_contacts as sc
-    sc._player_ref = lambda: None            # pretend the old ref died
+    _h.sensor_contacts_test_drop_player_ref()    # the old record died
 
     other = ShipClass_Create("Galaxy")
     sensors2 = SensorSubsystem("Sensors")
@@ -243,7 +244,7 @@ def test_planets_are_identified_too():
     assert sensors.IsObjectKnown(planet) == 1
 
 
-def test_scheduled_scan_before_first_tick_still_commits():
+def test_scheduled_scan_before_first_tick_still_commits(monkeypatch):
     """CONTROLLER RULING: _sync_player must wipe _pending only when a
     PREVIOUS player existed and differs from the new one. When _player_ref
     is None (first sight, or right after reset()), the manager must keep any
@@ -255,22 +256,17 @@ def test_scheduled_scan_before_first_tick_still_commits():
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 1500.0)          # far band: would never be
                                               # picked up by the passive sweep
-    fixed_now = 100.0
-    orig_now = sc._now
-    sc._now = lambda: fixed_now
-    try:
-        sc.schedule_scan(bird, 4.0)          # due at 104.0, before any tick
-        assert sc.is_pending(bird) is True
-        # First tick ever, due time not yet reached: still armed.
-        sc.tick(player, 103.0)
-        assert sc.is_pending(bird) is True
-        assert sensors.IsObjectKnown(bird) == 0
-        # Due time reached: the scan commits unconditionally (by_scan=True),
-        # even though bird is in the far band, not the near band.
-        sc.tick(player, 104.0)
-        assert sensors.IsObjectKnown(bird) == 1
-    finally:
-        sc._now = orig_now
+    game_clock.pin(monkeypatch, 100.0)
+    sc.schedule_scan(bird, 4.0)              # due at 104.0, before any tick
+    assert sc.is_pending(bird) is True
+    # First tick ever, due time not yet reached: still armed.
+    sc.tick(player, 103.0)
+    assert sc.is_pending(bird) is True
+    assert sensors.IsObjectKnown(bird) == 0
+    # Due time reached: the scan commits unconditionally (by_scan=True),
+    # even though bird is in the far band, not the near band.
+    sc.tick(player, 104.0)
+    assert sensors.IsObjectKnown(bird) == 1
 
 
 def test_a_non_contact_leaving_a_set_never_reaches_the_sensors(monkeypatch):
@@ -280,11 +276,37 @@ def test_a_non_contact_leaving_a_set_never_reaches_the_sensors(monkeypatch):
     raised on the missing GetObjID (swallowed, logged under --developer)."""
     from engine.appc.bridge_set import BridgeObjectClass
     s, player, sensors = _world()
-    seen = []
-    monkeypatch.setattr(sensors, "RemoveKnownObject", seen.append)
+    bird = _ship(s, "Bird", 500.0)
+    sensors.AddKnownObject(bird)
+    known = _h.subsystem_members(sensors)["_known_objects"]
+    swallowed = []
+    swallow_observer.observe(monkeypatch, lambda context, exc: swallowed.append(context))
+    marks = []
+    from engine.appc import contact_refresh
+    monkeypatch.setattr(contact_refresh, "mark_dirty", marks.append)
     bridge = SetClass()
     for name in ("bridge", "bridge2"):
         bridge.AddObjectToSet(BridgeObjectClass("data/Models/Sets/DBridge/DBridge.nif"), name)
+    marks.clear()
     bridge.RemoveObjectFromSet("bridge")
     bridge.DeleteObjectFromSet("bridge2")
-    assert seen == []
+    # The known set is untouched, nothing was swallowed on the way (the
+    # original bug was a swallowed raise), and the manager never got as far
+    # as its first step for either.
+    assert _h.subsystem_members(sensors)["_known_objects"] == known != ()
+    assert "sensor_contacts.on_exited_set" not in swallowed
+    assert "exited_set" not in marks
+    # The twin: a real contact leaving does reach the sensors.
+    s.RemoveObjectFromSet("Bird")
+    assert "exited_set" in marks
+    assert _h.subsystem_members(sensors)["_known_objects"] == ()
+    assert "sensor_contacts.on_exited_set" not in swallowed
+
+
+def test_the_managers_python_state_is_gone():
+    """The state is C (sensor_contacts_native.h): a module attribute left
+    behind as an empty container would answer a stale reader with "nothing"
+    for ever."""
+    gone = ("_near", "_far", "_pending", "_concealed_since", "_scanned_at",
+            "_shown_real", "_player_ref", "_next_sweep_gt", "_now")
+    assert [name for name in gone if hasattr(sensor_contacts, name)] == []

@@ -35,11 +35,13 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # promotion_native.cc: rock promotion's math.dist, demote cap and tumble,
 # C runtime phase 2 T19b S6; shuttle_native.cc: the shuttle service's ring,
 # bands, float_pow distance and turn angle, T19b S7a; sensor_queries.cc: the
-# sensor entries' int -> double bound for dist_sq_gu, T20 slice 20k-c).
+# sensor entries' int -> double bound for dist_sq_gu, T20 slice 20k-c;
+# sensor_contacts_native.cc: the contact manager's due time and glimpse
+# age, T19b part B slice S3).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
-    r"|properties_native|promotion_native|shuttle_native|sensor_queries)\.cc$")
+    r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native)\.cc$")
 
 
 def _code(text):

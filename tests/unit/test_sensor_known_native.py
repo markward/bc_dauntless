@@ -23,6 +23,7 @@ from tests.helpers import sub_members as _sm
 
 from engine.appc import sensor_contacts, subsystems
 from engine.appc.objects import TGObject
+from engine.core.game import Game, _set_current_game
 from engine.appc.subsystems import SensorSubsystem, ShipSubsystem
 import pytest  # noqa: E402
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
@@ -106,13 +107,15 @@ def test_native_callers_ask_the_c_get_obj_id_not_a_patch(monkeypatch):
     assert _known(s) == ()
 
 
-def test_the_managers_wipe_clears_the_set(monkeypatch):
+def test_the_managers_wipe_clears_the_set():
     player = App.ShipClass_Create()
     sensors = player.GetSensorSubsystem()
     other = App.ShipClass_Create()
     sensors.AddKnownObject(other)
     assert _known(sensors) == (other.GetObjID(),)
-    monkeypatch.setattr(sensor_contacts, "current_player", lambda: player)
+    game = Game()                    # the C entry reads the game's player
+    game.SetPlayer(player)
+    _set_current_game(game)
     sensor_contacts.on_exited_set(None, player)
     assert _known(sensors) == ()
 

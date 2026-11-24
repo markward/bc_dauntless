@@ -48,6 +48,7 @@
 #include "promotion_native.h"
 #include "shuttle_native.h"
 #include "radiation_chunk.h"
+#include "sensor_contacts_native.h"
 #include "sensor_queries.h"
 #include "ships_native.h"
 #include "object_ids.h"
@@ -23194,6 +23195,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::rocks::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::sensor_queries::install(m.ptr()) < 0) throw py::error_already_set();
+    // The contact manager's state and small entries (sensor_contacts_native.h;
+    // C runtime phase 2 T19b part B slice S3).
+    if (dauntless::host::sensor_contacts::install(m.ptr()) < 0) throw py::error_already_set();
     // Rock promotion (promotion_native.h; C runtime phase 2 T19b S6).
     if (dauntless::host::promotion_native::install(m.ptr()) < 0) throw py::error_already_set();
     // The Tau Ceti shuttle service (shuttle_native.h; C runtime phase 2 T19b S7a).

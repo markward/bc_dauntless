@@ -236,7 +236,10 @@ def test_known_objects_clear_when_player_leaves_set(monkeypatch):
     sensors = ship.GetSensorSubsystem()
     sensors.AddKnownObject(other)
     assert _dump(sensors)["_known_objects"] == [other.GetObjID()]
-    monkeypatch.setattr(sensor_contacts, "current_player", lambda: ship)
+    from engine.core.game import Game, _set_current_game
+    game = Game()                    # the C entry reads the game's player
+    game.SetPlayer(ship)
+    _set_current_game(game)
     sensor_contacts.on_exited_set(None, ship)
     assert _dump(sensors)["_known_objects"] == []
 

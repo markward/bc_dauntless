@@ -30,7 +30,7 @@ Continuity (sensor continuity/occlusion spec):
   nebula) never loses the track -- it only changes the DISPLAY to Unknown
   (`shows_identity`). Leaving range is never concealment either.
 - Each sweep, a KNOWN contact that is concealed starts (or keeps) its clock in
-  `_concealed_since`; one that is not has its clock cleared. Concealed for
+  the `concealed_since` table; one that is not has its clock cleared. Concealed for
   `continuity_window_s` (dial, 5.0 s) => LOST TRACK: RemoveKnownObject, then
   `Bridge.HelmMenuHandlers.ExitedSet(obj)` called directly (via the
   `_helm_exited_set` seam) to drop its Hail button. Never a synthetic
@@ -41,7 +41,7 @@ Continuity (sensor continuity/occlusion spec):
   identification inside a field or nebula. A scan entry is dropped if a major
   rock blocks the line when it falls due (only while
   `ENHANCED_SENSOR_CONTEST` is on, as for can_detect); a successful scan
-  records `_scanned_at` (a one-window name glimpse in a medium, after which
+  records `scanned_at` (a one-window name glimpse in a medium, after which
   the display reverts to Unknown and the ship stays known), and if the
   contact is concealed (hidden) its clock restarts from the scan -- one
   window, then the track is lost.
@@ -51,7 +51,7 @@ Continuity (sensor continuity/occlusion spec):
   a call site.
 - Each sweep the Science Scan Object button of every contact is renamed
   between its "Unknown N" placeholder and its real name whenever its
-  shows_identity answer changes (`_shown_real` remembers the last one).
+  shows_identity answer changes (the `shown_real` table remembers the last one).
   Because it syncs on the 1 s sweep, the Science label can lag the target
   list and reticle (which ask shows_identity every frame) by up to one
   sweep -- it never shows a name the player had not legitimately seen.
@@ -67,107 +67,42 @@ Continuity (sensor continuity/occlusion spec):
 Ticked every sim frame from host_loop (sim-gated). Never call from
 render_payload.
 """
-import weakref
+import _dauntless_host as _h
 
 import App
 import engine.dev_mode as dev_mode
 from engine.appc import contact_refresh, sensor_dials
 from engine.core.ids import implements
 
-_near: "weakref.WeakSet" = weakref.WeakSet()
-_far: "weakref.WeakSet" = weakref.WeakSet()
-_pending: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-_concealed_since: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-_scanned_at: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-_shown_real: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
-_next_sweep_gt = None
-_player_ref = None
+# THE STATE AND THE SMALL ENTRIES ARE C (C runtime phase 2 T19b part B slice
+# S3; native/src/host/sensor_contacts_native.h). The manager's tables (near,
+# far, pending, concealed_since, scanned_at, shown_real), its next sweep time
+# and its player record live there, weak by OBJECT as the module's WeakSets
+# and WeakKeyDictionaries were; there is no Python copy. The names below are
+# bound to the C functions: native code calls those functions, never these
+# names, so a patch of one is seen by Python callers only. The clock is the
+# sensor queries' (float(App.g_kUtopiaModule.GetGameTime()), 0.0 on any
+# Exception).
+#
+# Still Python, until slice S4: tick, the sweep, the commit, the continuity
+# clock, the lost track and the Science label sync, which read and write the
+# C state through `_get` / `_put` / `_drop` and friends below (private; S4
+# deletes them). `_helm_exited_set` and `_scan_menu` stay Python for good:
+# they are the SDK callouts, called by name.
+reset = _h.sensor_contacts_reset
+is_pending = _h.sensor_contacts_is_pending
+current_player = _h.sensor_contacts_current_player
+_sensors_of = _h.sensor_contacts_sensors_of
+player_knows = _h.sensor_contacts_player_knows
+shows_identity = _h.sensor_contacts_shows_identity
+concealed_since = _h.sensor_contacts_concealed_since
+schedule_scan = _h.sensor_contacts_schedule_scan
+on_exited_set = _h.sensor_contacts_on_exited_set
+_sync_player = _h.sensor_contacts_sync_player
 
-
-def _clear_continuity() -> None:
-    _concealed_since.clear()
-    _scanned_at.clear()
-    _shown_real.clear()
-
-
-def reset() -> None:
-    global _next_sweep_gt, _player_ref
-    _near.clear()
-    _far.clear()
-    _pending.clear()
-    _clear_continuity()
-    _next_sweep_gt = None
-    _player_ref = None
-
-
-def is_pending(obj) -> bool:
-    return obj in _pending
-
-
-def _now() -> float:
-    try:
-        return float(App.g_kUtopiaModule.GetGameTime())
-    except Exception:
-        return 0.0
-
-
-def current_player():
-    try:
-        from engine.core.game import Game_GetCurrentGame
-        game = Game_GetCurrentGame()
-        return game.GetPlayer() if game is not None else None
-    except Exception:
-        return None
-
-
-def _sensors_of(ship):
-    if ship is None or not implements(ship, "GetSensorSubsystem"):
-        return None
-    return ship.GetSensorSubsystem()
-
-
-def player_knows(obj) -> bool:
-    """True iff the current player's sensors have identified *obj*."""
-    sensors = _sensors_of(current_player())
-    if sensors is None or obj is None:
-        return False
-    try:
-        return bool(sensors.IsObjectKnown(obj))
-    except Exception:
-        return False
-
-
-def shows_identity(obj, now_gt=None, sensors=None, *, concealment=None) -> bool:
-    """THE display answer: should *obj* show its real name (target-list
-    caption, reticle name, Science Scan button)?
-
-    Known AND (not unknown-by-medium OR scanned within `continuity_window_s`
-    of *now_gt*). "Known" is read from *sensors* when given (perception
-    passes the observer's), else from the current game player's sensors.
-    *now_gt* defaults to the current game time. *concealment* is forwarded
-    to `sensor_media.medium_unknown` unchanged -- pass it only under that
-    function's hand-off contract (this frame's exact sample for *obj*)."""
-    if obj is None:
-        return False
-    if sensors is None:
-        sensors = _sensors_of(current_player())
-    if sensors is None:
-        return False
-    try:
-        if not sensors.IsObjectKnown(obj):
-            return False
-    except Exception:
-        return False
-    if not _has_signature(obj):
-        return True
-    from engine.appc import sensor_media
-    if not sensor_media.medium_unknown(obj, concealment=concealment):
-        return True
-    scanned = _scanned_at.get(obj)
-    if scanned is None:
-        return False
-    now = _now() if now_gt is None else float(now_gt)
-    return now - scanned < sensor_dials.get("continuity_window_s")
+_get = _h.sensor_contacts_get
+_put = _h.sensor_contacts_put
+_drop = _h.sensor_contacts_drop
 
 
 def _has_signature(obj) -> bool:
@@ -218,11 +153,6 @@ def _unknown_by_medium(obj) -> bool:
         return False
 
 
-def concealed_since(obj):
-    """Game time the continuity clock started for *obj*, or None."""
-    return _concealed_since.get(obj)
-
-
 def _helm_exited_set(obj) -> None:
     """Drop *obj*'s Hail button (or fleet submenu) the way BC does when a
     contact leaves: the SDK's own `Bridge.HelmMenuHandlers.ExitedSet`, called
@@ -247,8 +177,8 @@ def _lose_track(player, sensors, obj) -> None:
         _helm_exited_set(obj)
     except Exception as e:
         dev_mode.log_swallowed("sensor_contacts lost-track Helm ExitedSet", e)
-    _concealed_since.pop(obj, None)
-    _scanned_at.pop(obj, None)
+    _drop("concealed_since", obj)
+    _drop("scanned_at", obj)
     contact_refresh.mark_dirty("lose_track")
 
 
@@ -264,10 +194,10 @@ def _sync_science_label(obj, now_gt) -> None:
     """Rename *obj*'s Scan Object button between its placeholder and its real
     name when its shows_identity answer changes. No-op without a button."""
     want_real = shows_identity(obj, now_gt)
-    prior = _shown_real.get(obj)
+    prior = _get("shown_real", obj)
     if prior is want_real:
         return
-    _shown_real[obj] = want_real
+    _put("shown_real", obj, want_real)
     if prior is None and not want_real and not player_knows(obj):
         # First sight of a never-identified contact: its button (if any) was
         # built with the placeholder already (science_scan_labels wraps
@@ -328,38 +258,6 @@ def _post(event_type, obj, entered: bool, sensors) -> None:
     App.g_kEventManager.AddEvent(evt)
 
 
-def _sync_player(player) -> None:
-    """A different player ship starts a clean manager (BC HandleSetPlayer).
-
-    Only wipes state when a PREVIOUS player existed and differs from the new
-    one. When _player_ref is None (first sight, or right after reset()), just
-    record the new player and leave _pending alone: a scan scheduled before
-    this module's first tick (Task 5's IdentifyObject calling schedule_scan)
-    must still commit when due, not be silently cancelled by the very first
-    tick that happens to observe it.
-
-    A RECORDED ref that no longer resolves to *player* is a swap too, even
-    when it is now dead (the old player was GC'd): "no ref was ever recorded"
-    (first sight) is the ONLY state that skips the wipe. Checking
-    `current is not None` after dereferencing used to conflate "first sight"
-    with "the old player died" -- both read back `current is None` -- so a
-    dead ref silently kept the dead player's `_near`/`_far` membership alive
-    across the swap and the new player's sweep saw no crossing to post.
-    """
-    global _player_ref, _next_sweep_gt
-    if _player_ref is None:
-        _player_ref = weakref.ref(player) if player is not None else None
-        return
-    if _player_ref() is player:
-        return
-    _near.clear()
-    _far.clear()
-    _pending.clear()
-    _clear_continuity()
-    _next_sweep_gt = None
-    _player_ref = weakref.ref(player) if player is not None else None
-
-
 def _in_near_band(player, obj) -> bool:
     from engine.appc.sensor_detection import effective_sensor_range
     if effective_sensor_range(player) <= 0.0:
@@ -379,10 +277,10 @@ def _scan_blocked(player, obj) -> bool:
 def _commit_due(player, sensors, now_gt) -> None:
     from engine.appc.sensor_detection import can_detect
     from engine.appc.sensor_identification import _identify_one
-    for obj, (due, by_scan) in list(_pending.items()):
+    for obj, (due, by_scan) in _h.sensor_contacts_pending_items():
         if now_gt < due:
             continue
-        _pending.pop(obj, None)
+        _drop("pending", obj)
         known = bool(sensors.IsObjectKnown(obj))
         if by_scan:
             if _scan_blocked(player, obj):
@@ -392,9 +290,9 @@ def _commit_due(player, sensors, now_gt) -> None:
             # second ET_SENSORS_SHIP_IDENTIFIED -- _identify_one would
             # refuse a known contact anyway).
             if known or _identify_one(sensors, obj):
-                _scanned_at[obj] = now_gt
+                _put("scanned_at", obj, now_gt)
                 if is_concealed(player, obj):
-                    _concealed_since[obj] = now_gt    # one window from the scan
+                    _put("concealed_since", obj, now_gt)   # one window from the scan
         elif (not known and _in_near_band(player, obj)
               and can_detect(player, obj) and not _unknown_by_medium(obj)):
             _identify_one(sensors, obj)
@@ -407,27 +305,28 @@ def _sweep(player, sensors, now_gt) -> None:
     for obj in _contacts(player):
         far = alive and bool(sensors.IsObjectFar(obj))
         near = alive and bool(sensors.IsObjectNear(obj))
-        was_far, was_near = obj in _far, obj in _near
+        was_far = _get("far", obj) is not None
+        was_near = _get("near", obj) is not None
         if far and not was_far:
-            _far.add(obj)
+            _put("far", obj, True)
             _post(App.ET_SENSORS_SHIP_FAR_PROXIMITY, obj, True, sensors)
         if near and not was_near:
-            _near.add(obj)
+            _put("near", obj, True)
             _post(App.ET_SENSORS_SHIP_NEAR_PROXIMITY, obj, True, sensors)
         if was_near and not near:
-            _near.discard(obj)
+            _drop("near", obj)
             _post(App.ET_SENSORS_SHIP_NEAR_PROXIMITY, obj, False, sensors)
         if was_far and not far:
-            _far.discard(obj)
+            _drop("far", obj)
             _post(App.ET_SENSORS_SHIP_FAR_PROXIMITY, obj, False, sensors)
         known = bool(sensors.IsObjectKnown(obj))
         if known:
             _continuity(player, sensors, obj, now_gt)
         else:
-            _concealed_since.pop(obj, None)
-            if (near and obj not in _pending and can_detect(player, obj)
+            _drop("concealed_since", obj)
+            if (near and not is_pending(obj) and can_detect(player, obj)
                     and not _unknown_by_medium(obj)):
-                _pending[obj] = (now_gt + dwell, False)
+                _put("pending", obj, (now_gt + dwell, False))
         _sync_science_label(obj, now_gt)
     # The contact list's membership and verdicts follow the sweep (range and
     # cloak-bubble crossings, sensor damage and media have no event).
@@ -437,15 +336,17 @@ def _sweep(player, sensors, now_gt) -> None:
 def _continuity(player, sensors, obj, now_gt) -> None:
     """Run the continuity clock for one KNOWN contact (see module doc)."""
     if not is_concealed(player, obj):
-        _concealed_since.pop(obj, None)
+        _drop("concealed_since", obj)
         return
-    since = _concealed_since.setdefault(obj, now_gt)
+    since = _get("concealed_since", obj)
+    if since is None:
+        _put("concealed_since", obj, now_gt)
+        since = now_gt
     if now_gt - since >= sensor_dials.get("continuity_window_s"):
         _lose_track(player, sensors, obj)
 
 
 def tick(player, now_gt: float) -> None:
-    global _next_sweep_gt
     from engine.appc import sensor_occlusion
     sensor_occlusion.begin_tick(now_gt)
     _sync_player(player)
@@ -457,53 +358,7 @@ def tick(player, now_gt: float) -> None:
         contact_refresh.mark_dirty("no_sensors")
         return
     _commit_due(player, sensors, now_gt)
-    if _next_sweep_gt is None or now_gt >= _next_sweep_gt:
-        _next_sweep_gt = now_gt + sensor_dials.get("sweep_period_s")
+    next_sweep_gt = _h.sensor_contacts_sweep_due()
+    if next_sweep_gt is None or now_gt >= next_sweep_gt:
+        _h.sensor_contacts_sweep_due_put(now_gt + sensor_dials.get("sweep_period_s"))
         _sweep(player, sensors, now_gt)
-
-
-def schedule_scan(obj, delay_s: float, now_gt=None) -> None:
-    """Arm a scan identification of *obj* (IdentifyObject / ScanAllObjects).
-    Commits when due unless a major rock blocks the line then. Keeps the
-    earlier due time if one is already pending. No-op if *obj* already shows
-    its identity; a KNOWN contact reading Unknown in a medium is re-armed,
-    and its commit restarts the glimpse (see `_commit_due`)."""
-    if obj is None or shows_identity(obj):
-        return
-    t = (_now() if now_gt is None else float(now_gt)) + float(delay_s)
-    prior = _pending.get(obj)
-    if prior is not None:
-        t = min(t, prior[0])
-    _pending[obj] = (t, True)
-
-
-def on_exited_set(pSet, obj) -> None:
-    """Called by SetClass after the ET_EXITED_SET broadcast (so Science's
-    ExitedSet has already found the placeholder button).
-
-    Every set calls this, the bridge set included, so *obj* may be a set
-    member that can never be a contact (the bridge model's BridgeObjectClass
-    has no ObjID). Anything that can be identified -- ship, planet, or
-    whatever the SDK hands ForceObjectIdentified -- is an ObjectClass."""
-    from engine.appc import unknown_labels
-    from engine.appc.objects import ObjectClass
-    if not isinstance(obj, ObjectClass):
-        return
-    contact_refresh.mark_dirty("exited_set")
-    _near.discard(obj)
-    _far.discard(obj)
-    _pending.pop(obj, None)
-    _concealed_since.pop(obj, None)
-    _scanned_at.pop(obj, None)
-    _shown_real.pop(obj, None)
-    unknown_labels.release(obj)
-    player = current_player()
-    sensors = _sensors_of(player)
-    if obj is player:
-        reset()
-        unknown_labels.reset()
-        if sensors is not None:
-            sensors._forget_known_objects()     # the record's C clear
-        return
-    if sensors is not None:
-        sensors.RemoveKnownObject(obj)

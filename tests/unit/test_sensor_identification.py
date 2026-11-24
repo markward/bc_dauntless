@@ -14,6 +14,7 @@ these tests need.
 """
 from tests.helpers import sub_members as _sm
 import App
+import _dauntless_host as _h
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.appc.sets import SetClass
@@ -262,11 +263,11 @@ def test_identify_object_with_no_player_is_a_no_op():
     _set_current_game(None)
     orphan = SensorSubsystem("Sensors")
     target = ShipClass_Create("BirdOfPrey")
-    before = dict(sensor_contacts._pending)
+    before = _h.sensor_contacts_state()["pending"]
 
     orphan.IdentifyObject(target)   # must not raise
 
-    assert dict(sensor_contacts._pending) == before
+    assert _h.sensor_contacts_state()["pending"] == before
 
 
 def test_force_object_identified_none_safe():

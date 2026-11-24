@@ -8,6 +8,7 @@ from engine.appc.subsystems import SensorSubsystem
 from engine.appc.sets import SetClass
 from engine.appc import sensor_contacts
 import pytest  # noqa: E402
+from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
 
 # Every sensor query here is answered by the native kernel
@@ -51,7 +52,7 @@ def _ship(s, name, x):
 def test_identify_object_is_deferred_by_the_dwell(monkeypatch):
     s, player, sensors = _world()
     far_away = _ship(s, "Far", 50000.0)       # beyond range: scans reach anyway
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 10.0)
+    game_clock.pin(monkeypatch, 10.0)
     sensors.IdentifyObject(far_away)
     assert sensors.IsObjectKnown(far_away) == 0
     sensor_contacts.tick(player, 13.9)
@@ -64,7 +65,7 @@ def test_area_scan_spaces_identifications_one_dwell_apart(monkeypatch):
     s, player, sensors = _world()
     a = _ship(s, "A", 30000.0)
     b = _ship(s, "B", 40000.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     seq = sensors.ScanAllObjects()
     assert isinstance(seq, App.TGSequence)
     seq.Play()

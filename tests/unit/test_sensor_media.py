@@ -101,8 +101,9 @@ def test_perception_hides_subsystems_for_known_contact_in_a_field(monkeypatch):
     # A known contact in a field reads Unknown (shows_identity) unless it was
     # scanned within the continuity window -- so give it a fresh scan glimpse:
     # its NAME is shown, and its subsystems must STILL be hidden by the medium.
-    from engine.appc import sensor_contacts
-    sensor_contacts._scanned_at[enemy] = sensor_contacts._now()
+    import App
+    import _dauntless_host as _h
+    _h.sensor_contacts_test_set_scanned(enemy, App.g_kUtopiaModule.GetGameTime())
 
     got = perceived_by(player)
 

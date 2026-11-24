@@ -28,6 +28,8 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
+import _dauntless_host as _h
+from tests.helpers import game_clock
 from tests.helpers.rocks import make_major_rock, occlusion_enabled
 from tests.helpers.native_push import setattr_pushed, setitem_pushed
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
@@ -43,6 +45,11 @@ pytestmark = pytest.mark.usefixtures("occlusion_enabled",
                                      "no_sensor_refusals")
 
 _exited_events: list = []
+
+
+def _state():
+    """The manager's C state, live objects only (the test readback)."""
+    return _h.sensor_contacts_state()
 
 
 def _on_exited(dest, event):
@@ -336,7 +343,7 @@ def test_scan_in_field_gives_exactly_one_window_then_display_reverts(monkeypatch
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     _field(monkeypatch, bird, 1.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     sensors.IdentifyObject(bird)                     # dwell 4.0 from t=0
     assert sensor_contacts.is_pending(bird) is True
     for t in (0.0, 1.0, 2.0, 3.0):
@@ -398,7 +405,7 @@ def test_scan_of_a_rock_blocked_target_does_nothing(monkeypatch, helm):
     s, player, sensors = _world()
     bird = _ship(s, "Bird", 500.0)
     make_major_rock(s, "Rock", at=(250.0, 0.0, 0.0), radius_gu=3.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     sensors.IdentifyObject(bird)
     assert sensor_contacts.is_pending(bird) is True
     for t in range(0, 8):
@@ -478,12 +485,12 @@ def test_reset_and_exit_clear_continuity_state(monkeypatch, helm):
     sensor_contacts.schedule_scan(bird, 0.0, now_gt=0.0)
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.concealed_since(bird) == 0.0
-    assert bird in sensor_contacts._scanned_at
-    assert bird in sensor_contacts._shown_real
+    assert bird in _state()["scanned_at"]
+    assert bird in _state()["shown_real"]
     s.RemoveObjectFromSet("Bird")
     assert sensor_contacts.concealed_since(bird) is None
-    assert bird not in sensor_contacts._scanned_at
-    assert bird not in sensor_contacts._shown_real
+    assert bird not in _state()["scanned_at"]
+    assert bird not in _state()["shown_real"]
 
     bird2 = _ship(s, "Bird2", 500.0)
     _dense_core(bird2)
@@ -492,8 +499,8 @@ def test_reset_and_exit_clear_continuity_state(monkeypatch, helm):
     assert sensor_contacts.concealed_since(bird2) == 1.0
     sensor_contacts.reset()
     assert sensor_contacts.concealed_since(bird2) is None
-    assert len(sensor_contacts._scanned_at) == 0
-    assert len(sensor_contacts._shown_real) == 0
+    assert len(_state()["scanned_at"]) == 0
+    assert len(_state()["shown_real"]) == 0
 
 
 def test_player_swap_clears_continuity_state(monkeypatch, helm):
@@ -506,8 +513,8 @@ def test_player_swap_clears_continuity_state(monkeypatch, helm):
     other = ShipClass_Create("Galaxy")
     sensor_contacts.tick(other, 1.0)
     assert sensor_contacts.concealed_since(bird) is None
-    assert len(sensor_contacts._scanned_at) == 0
-    assert len(sensor_contacts._shown_real) == 0
+    assert len(_state()["scanned_at"]) == 0
+    assert len(_state()["shown_real"]) == 0
 
 
 # ── fix round 1, ruling 1: planets never lose track, never read Unknown ─────
@@ -549,7 +556,7 @@ def test_known_planet_in_a_medium_shows_identity_and_its_label_never_flips(monke
         sensor_contacts.tick(player, float(t))
         assert sensor_contacts.shows_identity(haven, float(t)) is True, t
         assert sensors.IsObjectKnown(haven) == 1, t
-    assert sensor_contacts._shown_real.get(haven) is True
+    assert _state()["shown_real"].get(haven) is True
     assert renames == []
     assert helm == []
 
@@ -587,7 +594,7 @@ def test_rescan_armed_while_known_still_commits_after_the_track_is_lost(monkeypa
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.shows_identity(bird, 0.0) is False
     sensor_contacts.tick(player, 1.0)
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 2.0)
+    game_clock.pin(monkeypatch, 2.0)
     sensors.IdentifyObject(bird)                     # dwell 4.0 -> due t=6
     assert sensor_contacts.is_pending(bird) is True
     sensor_contacts.tick(player, 2.0)
@@ -622,7 +629,7 @@ def test_rescan_of_a_known_ship_restarts_the_glimpse_without_a_second_identified
     sensor_contacts.tick(player, 0.0)
     assert sensor_contacts.shows_identity(bird, 0.0) is False
     assert sensor_contacts.concealed_since(bird) is None
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 2.0)
+    game_clock.pin(monkeypatch, 2.0)
     sensors.IdentifyObject(bird)
     assert sensor_contacts.is_pending(bird) is True
     for t in (2.0, 3.0, 4.0, 5.0):
@@ -630,7 +637,7 @@ def test_rescan_of_a_known_ship_restarts_the_glimpse_without_a_second_identified
         assert sensor_contacts.shows_identity(bird, t) is False, t
         assert sensors.IsObjectKnown(bird) == 1, t
     sensor_contacts.tick(player, 6.0)
-    assert sensor_contacts._scanned_at.get(bird) == 6.0      # glimpse restarted
+    assert _state()["scanned_at"].get(bird) == 6.0      # glimpse restarted
     for t in (6.0, 7.0, 8.0, 9.0, 10.0, 10.9):
         if t != 6.0:
             sensor_contacts.tick(player, t)
@@ -660,7 +667,7 @@ def test_rescan_of_a_known_ship_behind_a_rock_is_dropped(monkeypatch, helm):
     sensor_contacts.schedule_scan(bird, 1.0, now_gt=0.0)
     assert sensor_contacts.is_pending(bird) is True
     sensor_contacts.tick(player, 1.0)
-    assert bird not in sensor_contacts._scanned_at
+    assert bird not in _state()["scanned_at"]
     assert sensor_contacts.shows_identity(bird, 1.0) is False
 
 

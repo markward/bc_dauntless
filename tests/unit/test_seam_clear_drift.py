@@ -47,6 +47,12 @@ ALLOWLIST = {
     "combat_gil_probe_take": "reads and zeroes the probe's counts",
     "combat_gil_probe_check": "a read of the probe's counts",
     "sensor_test_set_local_concealment": "cleared by sensor_test_clear",
+    # The contact manager's two (sensor_contacts_native.h): they write state
+    # sensor_contacts.reset() owns, which tests/conftest.py and the mission
+    # swap both call (tests/unit/test_sensor_contacts_native.py proves the
+    # reset undoes both and that every test starts empty).
+    "sensor_contacts_test_set_scanned": "state sensor_contacts.reset() clears",
+    "sensor_contacts_test_drop_player_ref": "state sensor_contacts.reset() clears",
     # Stateless test entries (pure, or one-shot actions).
     "_test_getter_fast_path": "stateless",
     "_test_method_flags": "stateless",
