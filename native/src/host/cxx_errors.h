@@ -18,6 +18,10 @@
 //   - any other std::exception: RuntimeError(what());
 //   - anything else: RuntimeError.
 // The caller then returns its error value (-1 / nullptr).
+// A Python error already pending when the C++ exception was thrown is
+// REPLACED, not chained (restore() and PyErr_SetString overwrite it), as
+// pybind's dispatcher does: a body must not throw with an error pending
+// (the guarded paths never do; checkpoint A sweep A7-X10).
 //
 // THE FAULT SEAM (TEST ONLY; Ruling OVR-6 shape): `cxx_set_fault(name)`
 // arms ONE named fault point; the next fault_point(name) reached throws
