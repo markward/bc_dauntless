@@ -1124,6 +1124,16 @@ def _reset_leakable_engine_globals_body():
     _ml = sys.modules.get("MissionLib")
     if _ml is not None and isinstance(getattr(_ml, "g_dConditionEventTriggers", None), dict):
         _ml.g_dConditionEventTriggers.clear()
+    # The shuttle service takes every shuttle still out (stop its warp, clear
+    # its AI, out of its sets) BEFORE the rows below go, as the game's swap
+    # does before its rows are freed (checkpoint A sweep R1, Ruling CPA-20
+    # (3)): after forget_rows, each shuttle out logged "taking SB12 Shuttle
+    # N out on reset failed ... no native record".
+    try:
+        from engine.systems import shuttle_service as _shuttle_service
+        _shuttle_service.reset()
+    except Exception:
+        pass
     # Native combat mirror: reset, and every C++ row dropped
     # (process-lifetime state). Objects a previous test left alive would keep
     # a stale handle; forget_rows() drops them all at once (one at a time is
@@ -1342,11 +1352,6 @@ def _reset_leakable_engine_globals_body():
     try:
         from engine.systems import home_stations as _home_stations
         _home_stations.reset()
-    except Exception:
-        pass
-    try:
-        from engine.systems import shuttle_service as _shuttle_service
-        _shuttle_service.reset()
     except Exception:
         pass
     try:

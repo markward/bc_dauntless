@@ -177,3 +177,73 @@ def test_a_round_trip_after_a_campaign_mission_warped_in_the_same_process(
     finally:
         spawn.set_provider(None)
 
+
+def test_a_mission_swap_with_shuttles_out_logs_no_reset_failure(
+        world, caplog, monkeypatch):
+    """The game's swap (HostController._drain_pending_swap) takes every
+    shuttle out while the ships still have their native rows, so it logs
+    no "taking SB12 Shuttle N out on reset failed ... no native record"
+    (checkpoint A sweep R1, Ruling CPA-20 (3)). Its shuttle reset runs after
+    DeleteAllSets, which releases the shuttles without freeing their rows
+    (a row-less ship comes only from a test's forget_rows); taking them out
+    after it, in no set, posts no ET_EXITED_SET to the old mission's
+    handlers. Measured: this passed before the per-test reset's fix too."""
+    import logging
+    import random
+    import App
+    from engine.systems import shuttle_service as ss
+    from engine.systems import system_loader
+    hl, controller, _panel, _QB = world
+    ss.set_rng(random.Random(_SEED))
+    App.g_kSystemWrapper.SetRandomSeed(_SEED)
+    player = _warp_to_starbase_12()
+    system_loader.ensure_loaded(player)
+    hm.tick(90.0)
+    out = [s.name for s in ss.roster()
+           if s.ship is not None and s.ship.GetContainingSet() is not None]
+    assert out, [(s.name, s.phase.name) for s in ss.roster()]
+
+    class _StubLoader:
+        def load(self, name):
+            return None
+
+    controller.loader = _StubLoader()
+    controller.pending_swap = "SomeMission"
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        controller._drain_pending_swap()
+    failed = [r.getMessage() for r in caplog.records
+              if "on reset failed" in r.getMessage()]
+    assert failed == [], (out, failed)
+    assert ss.roster() == []
+
+
+def test_the_per_test_reset_with_shuttles_out_logs_no_reset_failure(
+        world, caplog, monkeypatch):
+    """The per-test reset (tests/conftest.py) takes every shuttle out before
+    it frees the native rows (native_combat.forget_rows / combat_clear),
+    as the game's swap does before its rows go (checkpoint A sweep R1,
+    Ruling CPA-20 (3)). It once ran shuttle_service.reset() after them, so
+    each shuttle still out logged "taking SB12 Shuttle N out on reset failed
+    ... no native record" at every such test's teardown."""
+    import logging
+    import random
+    import App
+    import tests.conftest as conftest
+    from engine.systems import shuttle_service as ss
+    from engine.systems import system_loader
+    ss.set_rng(random.Random(_SEED))
+    App.g_kSystemWrapper.SetRandomSeed(_SEED)
+    player = _warp_to_starbase_12()
+    system_loader.ensure_loaded(player)
+    hm.tick(90.0)
+    out = [s.name for s in ss.roster()
+           if s.ship is not None and s.ship.GetContainingSet() is not None]
+    assert out, [(s.name, s.phase.name) for s in ss.roster()]
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        conftest._reset_leakable_engine_globals_body()
+    failed = [r.getMessage() for r in caplog.records
+              if "on reset failed" in r.getMessage()]
+    assert failed == [], (out, failed)
+    assert ss.roster() == []
