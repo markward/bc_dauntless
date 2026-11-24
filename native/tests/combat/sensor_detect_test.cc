@@ -660,15 +660,25 @@ TEST(SensorDetect, UnregisterDropsLatchAndMemo) {
     int64_t o = w.ship(0, 0, 0, 100.0);
     int64_t t = w.ship(10, 0, 0);
     int64_t u = w.ship(20, 0, 0);
-    int64_t s = w.set({o, t, u});
+    int64_t v = w.ship(30, 0, 0);
+    int64_t s = w.set({o, t, u, v});
     EXPECT_FALSE(w.detect(o, t, 1.0, 0.5));
     EXPECT_FALSE(w.detect(o, u, 1.0, 0.5));
     EXPECT_TRUE(can_detect(w.m, t, u, 1.0, true));
-    EXPECT_EQ(w.m.sensor_state().latch.size(), 2u);
+    // t is the TARGET of (o, t) and the OBSERVER of (t, u): both sides go.
+    set_latched(w.m, t, u, true);
+    EXPECT_EQ(w.m.sensor_state().latch.size(), 3u);
     EXPECT_EQ(w.m.sensor_state().memo.size(), 1u);
     w.m.unregister_row(t);
     EXPECT_EQ(w.m.sensor_state().latch.size(), 1u);
     EXPECT_TRUE(latched(w.m, o, u));
+    EXPECT_TRUE(w.m.sensor_state().memo.empty());
+    // A dead OBSERVER: every pair left is o's own, latch and memo.
+    EXPECT_TRUE(can_detect(w.m, o, v, 1.0, true));
+    EXPECT_EQ(w.m.sensor_state().latch.size(), 1u);
+    EXPECT_EQ(w.m.sensor_state().memo.size(), 1u);
+    w.m.unregister_row(o);
+    EXPECT_TRUE(w.m.sensor_state().latch.empty());
     EXPECT_TRUE(w.m.sensor_state().memo.empty());
     // An unregistered set drops its occlusion caches (WeakKeyDictionary).
     EXPECT_EQ(w.m.sensor_state().rock_cache.count(s), 1u);
@@ -714,12 +724,12 @@ TEST(SensorDetect, SetLatchedIsTheOneLatch) {
     EXPECT_TRUE(w.detect(o, t, 1.0, 0.25));     // in the band, fresh
     set_latched(w.m, o, t, false);              // clearing twice: no-op
     EXPECT_FALSE(latched(w.m, o, t));
-    // A stale handle writes nothing and falls back to the Python latch.
+    // A stale handle writes nothing: a throw (the entry's counted refusal).
     w.m.unregister_row(gone);
     EXPECT_THROW(set_latched(w.m, o, gone, true), std::invalid_argument);
     EXPECT_THROW(set_latched(w.m, gone, o, true), std::invalid_argument);
     EXPECT_EQ(w.m.sensor_state().latch.size(), 0u);
-    // ...and the read agrees: the pair is not native's.
+    // ...and the read agrees: a stale pair has no latch to read.
     EXPECT_THROW(latched(w.m, o, gone), std::invalid_argument);
     EXPECT_THROW(latched(w.m, gone, o), std::invalid_argument);
 }

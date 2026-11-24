@@ -562,9 +562,10 @@ def in_reach(observer, target) -> bool:
 
 
 #: The engine's public query names this oracle answers in a reference arm.
-_QUERIES = ("can_detect", "concealment_at", "effective_sensor_range",
-            "in_reach", "is_hidden_by_cloak", "jammed", "_latched",
-            "_set_latched")
+#: The functions themselves, each bound under its own name (an explicit
+#: table: no lookup by name).
+_QUERIES = (can_detect, concealment_at, effective_sensor_range, in_reach,
+            is_hidden_by_cloak, jammed, _latched, _set_latched)
 
 
 def stand_in(mp) -> None:
@@ -577,15 +578,13 @@ def stand_in(mp) -> None:
     SensorSubsystem's band methods are C and call the C queries directly
     (T19b part B slice S1), so the class gets their frozen Python too
     (tests/helpers/oracle_sensor_bands.py), which reads the names above."""
-    import sys
     from engine.appc import ai_sensor_gate
     from engine.appc import sensor_occlusion as occ
     from engine.appc.subsystems import SensorSubsystem
     from tests.helpers import oracle_sensor_bands as _bands
-    me = sys.modules[__name__]
     reset()
-    for name in _QUERIES:
-        mp.setattr(sd, name, getattr(me, name))
+    for query in _QUERIES:
+        mp.setattr(sd, query.__name__, query)
     for method in _bands.METHODS:
         mp.setattr(SensorSubsystem, method.__name__, method)
     mp.setattr(ai_sensor_gate, "can_detect", can_detect)

@@ -151,7 +151,11 @@ def test_the_autouse_conftest_reset_clears_the_latch(monkeypatch):
 # test_a_recycled_id_cannot_inherit_a_stale_latch asked plain non-TGObject
 # fakes, whose `id()` CPython recycles; such an object has no latch at all now
 # (tests/unit/test_sensor_rowless_counter.py::test_a_rowless_pair_has_no_latch).
-# The property itself -- a freed row's pairs and memo entries go with it, and
-# a handle is never issued twice -- is the kernel's and is pinned there:
-# native/tests/combat/sensor_detect_test.cc
-# SensorDetect.UnregisterDropsLatchAndMemo (SensorState::drop_object).
+# The property itself is the kernel's and is pinned there:
+#   * a freed row's pairs and memo entries go with it, whether the row was
+#     the pair's TARGET or its OBSERVER: native/tests/combat/
+#     sensor_detect_test.cc SensorDetect.UnregisterDropsLatchAndMemo
+#     (SensorState::drop_object; the dead-target and dead-observer tests);
+#   * a handle is never issued twice, so a reissued slot cannot read an old
+#     pair's latch: native/tests/combat/mirror_test.cc
+#     Mirror.StaleHandleRejected (the recycled-id test).
