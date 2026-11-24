@@ -113,7 +113,21 @@
 // deleted `death_cascade._rand` a test patched. One global null check each
 // on the production path.
 //
-// Main thread, the GIL held.
+// Main thread, the GIL held. THREADS (AB-2; checkpoint A sweep A10):
+// off the main thread (native_combat._MAIN_IDENT) every module binding
+// here that writes refuses FIRST, before its arguments are bound or a draw
+// is made (death_queue_*, the throes' begin / blast / final barrage and its
+// observer body fire_final_body / splash / broadcasts / remove, and the
+// rolls: a draw is a write of its stream), RuntimeError naming the entry;
+// AddObjectDamageVolume refuses as an object method (objects::main_only).
+// The reads, death_hole_scale and the TEST-ONLY seams are not checked.
+// Two methods QUEUE instead (the F-5 paths, Ruling T20-3; Ruling CPA-17
+// OD-T1): off the main thread DestroySystem (past its None return) and
+// AddDamage (past its argument binding) hand the WHOLE call to
+// native_combat._dmg_defer (_replay_destroy_system keyed on the subsystem,
+// _replay_add_damage on the object), so the condition write and the
+// destroyed flag, or the hole and the hit, land together at the drain, in
+// order. DamageSystem queues as before (native_combat.damage_system).
 #pragma once
 
 #include <Python.h>

@@ -176,6 +176,19 @@ def _real_ship():
 QUEUED = {
     "DamageSystem": (lambda ship, sensor: ship.DamageSystem(sensor, 30.0),
                      lambda ship, sensor: sensor.GetCondition() == 70.0),
+    # Whole since checkpoint A sweep A10 (it was half-queued: the write
+    # deferred, then SetDestroyed refused on the thread).
+    "DestroySystem": (lambda ship, sensor: ship.DestroySystem(sensor),
+                      lambda ship, sensor: (sensor.GetCondition() == 0.0
+                                            and sensor.IsDestroyed() == 1)),
+    # The fifth F-5 path (Ruling CPA-17 OD-T1): the hole and the hit land
+    # together at the drain.
+    "AddDamage": (lambda ship, sensor: ship.AddDamage(
+                      _point(0.0, 1.0, 0.0), 0.5, 40.0),
+                  lambda ship, sensor: (
+                      ship.GetHull().GetCondition() == 460.0
+                      and [(r["kind"], r["pt"]) for r in _h.dq_vd_rows()]
+                      == [("world", (0.0, 1.0, 0.0))])),
     "SetCondition": (lambda ship, sensor: sensor.SetCondition(40.0),
                      lambda ship, sensor: sensor.GetCondition() == 40.0),
     "SetMaxCondition": (lambda ship, sensor: sensor.SetMaxCondition(50.0),
@@ -192,14 +205,165 @@ def test_damage_system_destroy_system_and_conditions_still_queue_off_main(
     nc.reset()
     ship, sensor = _real_ship()
     nc.configure({})
-    before = (sensor.GetCondition(), sensor.GetMaxCondition(),
-              sensor.IsDestroyed())
+    from engine.appc import effect_queue, visible_damage
+
+    def state():
+        return (sensor.GetCondition(), sensor.GetMaxCondition(),
+                sensor.IsDestroyed(), ship.GetHull().GetCondition(),
+                _h.dq_vd_rows())
+    before = state()
     off0 = nc.damage_python_calls()["off_main"]
+    try:
+        with _off_main(monkeypatch):
+            call(ship, sensor)
+        assert nc.damage_python_calls()["off_main"] == off0 + 1
+        assert state() == before
+        nc.drain()
+        effect_queue.boundary()
+        assert applied(ship, sensor), name
+    finally:
+        visible_damage.reset()
+        nc.reset()
+
+
+def _point(x, y, z):
+    from engine.appc.math import TGPoint3
+    return TGPoint3(x, y, z)
+
+
+# ── the death queues and the throes (death_native.cc) ──────────────────────
+
+@pytest.fixture
+def doomed():
+    """A real ship in its own set, a blastable sensor on it, an event spy,
+    and every table the throes write emptied after."""
+    import App
+    from engine.appc import effect_queue, ship_death, visible_damage
+    from engine.appc.subsystems import SensorSubsystem
+    from tests.helpers import event_posts
+    from tests.unit.test_native_death_throes import _ship
+    ship = _ship("Doomed")
+    sensor = SensorSubsystem("Sensors")
+    sensor.SetMaxCondition(10.0)
+    sensor.SetRadius(0.5)
+    ship.SetSensorSubsystem(sensor)
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "ab2_doomed")
+    pset.AddObjectToSet(ship, "Doomed")
+    events = []
+    mp = pytest.MonkeyPatch()
+
+    def spy(evt, _orig):
+        events.append(evt.GetEventType())
+        return _orig(evt)
+    event_posts.observe(mp, spy)
+    try:
+        yield ship, sensor, events
+    finally:
+        mp.undo()
+        _h.death_set_final_observer(None)
+        ship_death.reset()
+        visible_damage.reset()
+        _h.dq_ib_reset()
+        effect_queue.reset()
+        if App.g_kSetManager.GetSet("ab2_doomed") is not None:
+            App.g_kSetManager.DeleteSet("ab2_doomed")
+
+
+def _script(values):
+    from tests.unit.test_native_death_throes import _Script
+    return _Script(values)
+
+
+DEATH_WRITERS = {
+    "death_queue_blast": lambda ship, sub, rand: (sub,),
+    "death_queue_world_hole": lambda ship, sub, rand: (
+        ship, _point(1.0, 0.0, 0.0), 0.5, 300.0),
+    "death_queue_body_volume": lambda ship, sub, rand: (
+        ship, 1.0, 0.0, 0.0, 0.5, 300.0),
+    "death_queue_body_scuff": lambda ship, sub, rand: (
+        ship, 1.0, 0.0, 0.0, 0.5),
+    "death_ship_begin": lambda ship, sub, rand: (ship,),
+    "death_fire_blast": lambda ship, sub, rand: (ship, False, rand),
+    "death_fire_final": lambda ship, sub, rand: (ship,),
+    "death_deliver_splash": lambda ship, sub, rand: (ship,),
+    "death_splash_apply": lambda ship, sub, rand: (ship,),
+    "death_broadcast_exploding": lambda ship, sub, rand: (ship,),
+    "death_broadcast_destroyed": lambda ship, sub, rand: (ship,),
+    "death_remove": lambda ship, sub, rand: (ship,),
+    # A draw is a write of its stream (ruling 7): the scripted one's calls.
+    "death_roll_duration": lambda ship, sub, rand: (ship, rand),
+    "death_plan": lambda ship, sub, rand: (12.5, rand),
+    "death_begin_plan": lambda ship, sub, rand: (ship, 12.5, rand),
+    "death_roll_blast_scale": lambda ship, sub, rand: (rand,),
+}
+
+
+def _death_readback(ship, rand, events):
+    return (_h.death_entries(), _h.dq_vd_rows(), _h.dq_ib_rows(),
+            list(rand.calls), list(events), ship.IsDying(), ship.IsDead(),
+            ship.GetContainingSet(), ship.GetHull().GetCondition(),
+            _h.rng_state(), _h.presrng_state())
+
+
+@pytest.mark.parametrize("name", sorted(DEATH_WRITERS))
+def test_the_death_doors_refuse_off_main(monkeypatch, doomed, name):
+    ship, sub, events = doomed
+    rand = _script([0, 1, 3])
+    args = DEATH_WRITERS[name](ship, sub, rand)
+    _refused(monkeypatch, name, args,
+             lambda: _death_readback(ship, rand, events))
+    getattr(_h, name)(*args)                          # main: it runs
+
+
+def test_the_final_barrage_body_refuses_off_main(monkeypatch, doomed):
+    """The observer's body (fire_final_body: no module name) is a door."""
+    ship, _sub, events = doomed
+    bodies = []
+    _h.death_set_final_observer(lambda s, body: bodies.append(body))
+    _h.death_fire_final(ship)
+    _h.death_set_final_observer(None)
+    (body,) = bodies
+    rand = _script([0])
+    before = _death_readback(ship, rand, events)
     with _off_main(monkeypatch):
-        call(ship, sensor)
-    assert nc.damage_python_calls()["off_main"] == off0 + 1
-    assert (sensor.GetCondition(), sensor.GetMaxCondition(),
-            sensor.IsDestroyed()) == before
-    nc.drain()
-    assert applied(ship, sensor), name
-    nc.reset()
+        with pytest.raises(RuntimeError, match="fire_final_body.*main thread"):
+            body(ship)
+    assert _death_readback(ship, rand, events) == before
+    body(ship)                                        # main: it runs
+
+
+def test_add_object_damage_volume_refuses_off_main(monkeypatch, doomed):
+    """The SDK's wreck scripts run on the main thread: refused (not
+    queued), naming the class and the method."""
+    ship, _sub, _events = doomed
+    before = _h.dq_vd_rows()
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError,
+                           match="AddObjectDamageVolume.*main thread"):
+            ship.AddObjectDamageVolume(1.0, 0.0, 0.0, 0.5, 300.0)
+    assert _h.dq_vd_rows() == before
+    ship.AddObjectDamageVolume(1.0, 0.0, 0.0, 0.5, 300.0)
+    assert [r["kind"] for r in _h.dq_vd_rows()] == ["body"]
+
+
+# ── the death walk (death_walk.cc) ─────────────────────────────────────────
+
+WALK_WRITERS = {
+    "death_begin": lambda ship: (ship, 5.0, [0.0], None),
+    "death_advance": lambda ship: (0.1,),
+    "death_forget": lambda ship: (ship,),
+    "death_reset": lambda ship: (),
+    "death_mark_dead": lambda ship: (ship,),
+    "death_clear_locks": lambda ship: (ship,),
+}
+
+
+@pytest.mark.parametrize("name", sorted(WALK_WRITERS))
+def test_the_death_walk_refuses_off_main(monkeypatch, doomed, name):
+    ship, _sub, _events = doomed
+    other = _real_ship()[0]
+    _h.death_begin(other, 5.0, [0.0, 1.0], None)     # an entry to keep
+    _refused(monkeypatch, name, WALK_WRITERS[name](ship),
+             lambda: (_h.death_entries(), ship.IsDead(), other.IsDead()))
+    getattr(_h, name)(*WALK_WRITERS[name](ship))      # main: it runs

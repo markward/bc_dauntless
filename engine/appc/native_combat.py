@@ -8391,9 +8391,14 @@ def _dmg_class_of(cls) -> int:
 # It could not run there correctly: its owned writes queue while its owned
 # reads see the row, so the threshold state machine would fall out of
 # step. The drain replays the caller (its C function, never a patch) on the
-# main thread.
+# main thread. Two C callers queue themselves WHOLE through _dmg_defer
+# before any write (checkpoint A sweep A10; Ruling CPA-17 OD-T1):
+# DamageableObject.DestroySystem (keyed on the subsystem: the condition
+# write and the destroyed flag together) and DamageableObject.AddDamage
+# (keyed on the object: the hole and the hit together), each counted
+# `off_main` once.
 
-_dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
+_dmg_counts ={"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
 _dmg_python = {"unrepresentable": 0, "off_main": 0}
 _dmg_refusals = {"no_row": 0}
@@ -8472,6 +8477,22 @@ def _replay_set_max_condition(sub, value) -> None:
     """The drain's replay of an off-main SetMaxCondition: its C function
     (C runtime phase 2 Task 9; never a patch)."""
     _h.subsystem_set_max_condition(sub, value)
+
+
+def _replay_destroy_system(sub, ship) -> None:
+    """The drain's replay of an off-main DestroySystem, whole (the condition
+    write and the destroyed flag; Ruling CPA-17): the caller,
+    DamageableObject.DestroySystem (the class's C method)."""
+    from engine.appc.objects import DamageableObject
+    DamageableObject.DestroySystem(ship, sub)
+
+
+def _replay_add_damage(ship, arg) -> None:
+    """The drain's replay of an off-main AddDamage, whole (the hole and the
+    hit together; Ruling CPA-17 OD-T1, the fifth F-5 path): the caller,
+    DamageableObject.AddDamage (the class's C method)."""
+    from engine.appc.objects import DamageableObject
+    DamageableObject.AddDamage(ship, *arg)
 
 
 def damage_counts() -> dict:

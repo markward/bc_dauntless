@@ -79,7 +79,9 @@
 // cycle can run through a root no Python object references. So nothing
 // here is GC-tracked.
 //
-// Main thread, the GIL held.
+// Main thread, the GIL held. Off it every writer binding (death_begin,
+// _advance, _forget, _reset, _mark_dead, _clear_locks) refuses FIRST
+// (AB-2; checkpoint A sweep A10: store_offmain::require_main).
 #pragma once
 
 #include <pybind11/pybind11.h>

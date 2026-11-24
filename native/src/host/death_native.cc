@@ -62,6 +62,20 @@ PyObject* g_spy = nullptr;
 // reference, or nullptr): the deleted `death_cascade._rand` a test patched.
 PyObject* g_stream = nullptr;
 
+// THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A10): 0 on
+// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// `entry`, before any argument is converted, any draw made or anything read
+// or written (main_first below is retire's, with its own text).
+int entry_first(const char* entry) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 entry);
+    return -1;
+}
+
 
 // `module.attr`, NEW, read at each call (callout.h).
 using callout::mod_attr;
@@ -76,6 +90,18 @@ PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyO
     Py_ssize_t i = 0;
     for (PyObject* o : args) PyTuple_SET_ITEM(a.get(), i++, Py_NewRef(o));
     return PyObject_Call(f.get(), a.get(), kw);
+}
+
+// OFF THE MAIN THREAD, A WHOLE CALL QUEUED (the F-5 paths, Ruling T20-3;
+// AddDamage the fifth and DestroySystem made whole, Ruling CPA-17 OD-T1):
+// native_combat._dmg_defer(key, <replay>, arg), both read now, for the main
+// thread's drain (keyed on `key`: a call aimed at a collected object is
+// dropped, as the condition write's). 0, or -1 with the error.
+int defer_whole(PyObject* key, const char* replay, PyObject* arg) {
+    Ref fn(mod_attr("engine.appc.native_combat", replay));
+    if (!fn) return -1;
+    Ref r(call_mod("engine.appc.native_combat", "_dmg_defer", {key, fn.get(), arg}));
+    return r ? 0 : -1;
 }
 
 // `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE). NEW, or nullptr.
@@ -216,6 +242,7 @@ PyObject* getattr_or_none(PyObject* obj, const char* name) {
 }
 
 PyObject* py_queue_blast(PyObject*, PyObject* sub) {
+    if (entry_first("death_queue_blast") < 0) return nullptr;
     if (queue_blast(sub) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -451,6 +478,15 @@ PyObject* damage_system(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* destroy_system(PyObject* self, PyObject* sub) {
     if (sub == Py_None) Py_RETURN_NONE;
+    // Off the main thread the whole call is queued (defer_whole): the
+    // condition write AND the destroyed flag land together at the drain (it
+    // was half-queued: the write deferred, then SetDestroyed refused).
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (!main) {
+        if (defer_whole(sub, "_replay_destroy_system", self) < 0) return nullptr;
+        Py_RETURN_NONE;
+    }
     Ref zero(PyFloat_FromDouble(0.0));
     if (!zero || write_condition(self, sub, zero.get(), Py_None) < 0) return nullptr;
     const int has = has_attr(sub, "SetDestroyed");
@@ -1146,6 +1182,7 @@ Rand rand_of(PyObject* fn) {
 
 PyObject* py_roll_duration(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                            PyObject* kwnames) {
+    if (entry_first("death_roll_duration") < 0) return nullptr;
     static const char* const kN[] = {"ship", "rand"};
     PyObject* a[2] = {nullptr, Py_None};
     if (bind("roll_duration", args, nargs, kwnames, kN, 2, a) < 0) return nullptr;
@@ -1166,6 +1203,7 @@ PyObject* times_list(const std::vector<double>& times) {
 }
 
 PyObject* py_plan(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (entry_first("death_plan") < 0) return nullptr;
     static const char* const kN[] = {"duration", "rand"};
     PyObject* a[2] = {nullptr, Py_None};
     if (bind("plan", args, nargs, kwnames, kN, 2, a) < 0) return nullptr;
@@ -1177,6 +1215,7 @@ PyObject* py_plan(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* 
 }
 
 PyObject* py_begin_plan(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (entry_first("death_begin_plan") < 0) return nullptr;
     static const char* const kN[] = {"ship", "duration", "rand"};
     PyObject* a[3] = {nullptr, nullptr, Py_None};
     if (bind("begin", args, nargs, kwnames, kN, 3, a) < 0) return nullptr;
@@ -1185,12 +1224,14 @@ PyObject* py_begin_plan(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
 }
 
 PyObject* py_roll_blast_scale(PyObject*, PyObject* rand) {
+    if (entry_first("death_roll_blast_scale") < 0) return nullptr;
     double m;
     if (roll_blast_scale(rand_of(rand), &m) < 0) return nullptr;
     return PyFloat_FromDouble(m);
 }
 
 PyObject* py_fire_blast(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (entry_first("death_fire_blast") < 0) return nullptr;
     static const char* const kN[] = {"ship", "sound_ok", "rand"};
     PyObject* a[3] = {nullptr, nullptr, Py_None};
     if (bind("_fire_blast", args, nargs, kwnames, kN, 3, a) < 0) return nullptr;
@@ -1201,6 +1242,7 @@ PyObject* py_fire_blast(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
 }
 
 PyObject* py_fire_final(PyObject*, PyObject* ship) {
+    if (entry_first("death_fire_final") < 0) return nullptr;
     if (fire_final(ship) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -1216,6 +1258,7 @@ PyObject* py_set_final_observer(PyObject*, PyObject* const* args, Py_ssize_t nar
 }
 
 PyObject* py_ship_begin(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (entry_first("death_ship_begin") < 0) return nullptr;
     static const char* const kN[] = {"ship", "killer"};
     PyObject* a[2] = {nullptr, Py_None};
     if (bind("begin", args, nargs, kwnames, kN, 2, a) < 0) return nullptr;
@@ -1224,11 +1267,13 @@ PyObject* py_ship_begin(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
 }
 
 PyObject* py_deliver_splash(PyObject*, PyObject* ship) {
+    if (entry_first("death_deliver_splash") < 0) return nullptr;
     if (deliver_splash(ship) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* py_splash_apply(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (entry_first("death_splash_apply") < 0) return nullptr;
     static const char* const kN[] = {"ship", "ship_instances"};
     PyObject* a[2] = {nullptr, Py_None};
     if (bind("apply", args, nargs, kwnames, kN, 2, a) < 0) return nullptr;
@@ -1265,6 +1310,7 @@ PyObject* py_out_of_action(PyObject*, PyObject* ship) {
 
 PyObject* py_broadcast_exploding(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                                  PyObject* kwnames) {
+    if (entry_first("death_broadcast_exploding") < 0) return nullptr;
     static const char* const kN[] = {"ship", "killer"};
     PyObject* a[2] = {nullptr, Py_None};
     if (bind("_broadcast_exploding", args, nargs, kwnames, kN, 2, a) < 0) return nullptr;
@@ -1273,11 +1319,13 @@ PyObject* py_broadcast_exploding(PyObject*, PyObject* const* args, Py_ssize_t na
 }
 
 PyObject* py_broadcast_destroyed(PyObject*, PyObject* ship) {
+    if (entry_first("death_broadcast_destroyed") < 0) return nullptr;
     if (broadcast_destroyed(ship) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* py_remove(PyObject*, PyObject* ship) {
+    if (entry_first("death_remove") < 0) return nullptr;
     if (remove(ship) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -1289,6 +1337,7 @@ PyObject* py_retire(PyObject*, PyObject* ship) {
 
 PyObject* py_queue_world_hole(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                               PyObject* kwnames) {
+    if (entry_first("death_queue_world_hole") < 0) return nullptr;
     static const char* const kN[] = {"ship", "pEmitPos", "fRadius", "fDamage"};
     Ref zero(PyFloat_FromDouble(0.0));
     if (!zero) return nullptr;
@@ -1300,6 +1349,7 @@ PyObject* py_queue_world_hole(PyObject*, PyObject* const* args, Py_ssize_t nargs
 
 PyObject* py_queue_body_volume(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                                PyObject* kwnames) {
+    if (entry_first("death_queue_body_volume") < 0) return nullptr;
     static const char* const kN[] = {"ship", "x", "y", "z", "influRad", "strength"};
     Ref zero(PyFloat_FromDouble(0.0));
     if (!zero) return nullptr;
@@ -1314,6 +1364,7 @@ PyObject* py_queue_body_volume(PyObject*, PyObject* const* args, Py_ssize_t narg
 // length 3 fails at advance's unpack).
 PyObject* py_queue_body_scuff(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                               PyObject* kwnames) {
+    if (entry_first("death_queue_body_scuff") < 0) return nullptr;
     static const char* const kN[] = {"ship", "x", "y", "z", "radius_gu", "tangent_body",
                                      "intensity", "dent"};
     Ref one(PyFloat_FromDouble(1.0)), zero(PyFloat_FromDouble(0.0));
@@ -1503,6 +1554,7 @@ int fire_final_raw(PyObject* ship) {
 
 // The body as the observer's second argument: body(ship).
 PyObject* py_final_body(PyObject*, PyObject* ship) {
+    if (entry_first("fire_final_body") < 0) return nullptr;
     if (fire_final_raw(ship) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -1610,12 +1662,24 @@ PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t na
     static const char* const kN[] = {"pEmitPos", "fRadius", "fDamage"};
     PyObject* a[3] = {nullptr, nullptr, nullptr};
     if (bind("AddDamage", args, nargs, kwnames, kN, 3, a) < 0) return nullptr;
+    // Off the main thread the whole call is queued (defer_whole): the hole
+    // and the hit land together at the drain, in order (Ruling CPA-17
+    // OD-T1; the hit alone was deferred, the hole queued on the thread).
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (!main) {
+        Ref arg(PyTuple_Pack(3, a[0], a[1], a[2]));
+        if (!arg || defer_whole(self, "_replay_add_damage", arg.get()) < 0) return nullptr;
+        Py_RETURN_NONE;
+    }
     if (add_damage(self, a[0], a[1], a[2]) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* add_object_damage_volume(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                    PyObject* kwnames) {
+    // THE MAIN-THREAD RULE, first (AB-2): the SDK's wreck scripts run on it.
+    if (objects::main_only(self, "AddObjectDamageVolume") < 0) return nullptr;
     if (kwnames != nullptr && PyTuple_GET_SIZE(kwnames) > 0) {
         PyErr_SetString(PyExc_TypeError,
                         "DamageableObject.AddObjectDamageVolume() takes no keyword arguments");

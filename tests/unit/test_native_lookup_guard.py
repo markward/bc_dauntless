@@ -709,6 +709,7 @@ HELPERS = {
     (_HB + "death_native.cc", "death::call_attr"): H(obj=0, name=1),
     (_HB + "death_native.cc", "death::call_mod"): H(mod=0, name=1),
     (_HB + "death_native.cc", "death::coord"): H(obj=0, name=1),
+    (_HB + "death_native.cc", "death::defer_whole"): H(name=1),
     (_HB + "death_native.cc", "death::float_call"): H(name=1, gated=True),
     (_HB + "death_native.cc", "death::getattr_or_none"): H(obj=0, name=1),
     (_HB + "death_native.cc", "death::has_attr"): H(obj=0, name=1),
