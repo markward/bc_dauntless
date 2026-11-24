@@ -27,9 +27,10 @@ native/src/host/damage_queues.h): ``queue`` is C with its checks (C runtime
 phase 2 Task 12 slice 3, death_native.h THE BLAST QUEUE; the cap evicting
 the OLDEST entry); ``advance``, ``reset`` and
 ``hole_radius`` ARE the C bindings, which find the exits with the host's own
-``ray_trace_mesh`` body, lay the records, call ``hit_vfx.spawn``,
-``hull_breakup.after_wear`` and ``print`` by name at each call. ``entries()``
-is a readback.
+``ray_trace_mesh`` body, lay the records, call ``hit_vfx.spawn``'s and
+``hull_breakup.after_wear``'s C bodies directly (a module patch is seen by
+Python callers only) and ``print`` by name at each call. ``entries()`` is a
+readback.
 """
 
 import _dauntless_host as _h

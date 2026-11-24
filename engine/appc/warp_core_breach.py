@@ -23,7 +23,8 @@ The queue, the breached set and the wounds are NATIVE (native App layer
 Stage 9+10 Task C3; native/src/host/damage_queues.h): ``arm``, ``advance``,
 ``detonate`` and ``reset`` ARE the C bindings (no Python frame). The drain
 calls the C detonate directly (Ruling OVR-1 option A): a patch of the
-module's ``detonate`` is seen by Python callers only; the part check is ``hull_breakup.after_wear``, looked up at each call; the
+module's ``detonate`` is seen by Python callers only; the part check is
+``hull_breakup.after_wear``'s C body, called directly, too; the
 shockwave goes into the native VFX table (shockwaves.py). ``armed()``,
 ``breached()`` and ``growing()`` are readbacks.
 

@@ -934,24 +934,28 @@ def test_a_native_swallow_skips_a_patched_log_and_reaches_the_observer(
 
 
 def test_hit_present_has_no_log_swallowed_callout():
-    """HIT_PRESENT's install takes four callouts: its swallow is the C log
-    (hit_present.cc), not a fifth (module, attribute) pair."""
+    """HIT_PRESENT's install takes two callouts (_play_audio, _emit_smoke):
+    its swallow is the C log (hit_present.cc), not a third (module,
+    attribute) pair, and the part check and the severance are C bodies
+    called directly (checkpoint A sweep A2), so the old four-pair form is
+    refused too."""
     from engine.appc import effect_queue, hit_feedback
     from engine.appc.hit_feedback import Severity
     from engine.appc.math import TGPoint3
     from engine.appc import hull_wear
-    callouts = (("engine.appc.hit_feedback", "_play_audio"),
-                ("engine.appc.hull_hit_smoke", "_emit_smoke"),
-                ("engine.appc.hull_breakup", "after_wear"),
-                ("engine.appc.part_severance", "record_hit"),
-                ("engine.dev_mode", "log_swallowed"))
+    audio_smoke = (("engine.appc.hit_feedback", "_play_audio"),
+                   ("engine.appc.hull_hit_smoke", "_emit_smoke"))
+    retired = (("engine.appc.hull_breakup", "after_wear"),
+               ("engine.appc.part_severance", "record_hit"))
     try:
-        with pytest.raises(ValueError, match="four callouts expected"):
-            _h.hit_present_install(
-                callouts, {}, (Severity.SHIELD, Severity.HULL,
-                               Severity.CRITICAL),
-                tuple(effect_queue._HIT_WEAPONS), TGPoint3, hull_wear,
-                tuple(effect_queue._TRANSITIONS))
+        for callouts in (audio_smoke + (("engine.dev_mode", "log_swallowed"),),
+                         audio_smoke + retired):
+            with pytest.raises(ValueError, match="two callouts expected"):
+                _h.hit_present_install(
+                    callouts, {}, (Severity.SHIELD, Severity.HULL,
+                                   Severity.CRITICAL),
+                    tuple(effect_queue._HIT_WEAPONS), TGPoint3, hull_wear,
+                    tuple(effect_queue._TRANSITIONS))
     finally:
         hit_feedback._install_native()      # the real install, unchanged
 

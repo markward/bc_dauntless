@@ -59,12 +59,17 @@
 // active), GetRadius from the C getter, the containing set and the power
 // subsystem from their owned references.
 //
-// CALLOUTS, each `getattr(module, name)` looked up AT EVERY CALL (C1's
-// scheme: a module attribute replaced later, a test's or the R7 harness's
-// spy, is the one called). Every deleted `except Exception` that logged
-// goes, with its context string, to the C log_swallowed (dev_log.h; Ruling
-// OVR-1 slice 4f: no lookup, so a patch of the Python name is not called):
-//   engine.appc.hull_breakup.after_wear   at the deleted bodies' positions
+// THE PART CHECK at the deleted bodies' positions (hull_breakup.after_wear)
+// is its C body (breakup_native.h), called directly (Ruling OVR-1 option A;
+// checkpoint A sweep A2): a patch of the module attribute is seen by Python
+// callers only; a TEST-ONLY observer stands in for it (breakup_native.h THE
+// PART-CHECK OBSERVERS). Every deleted `except Exception` that logged goes,
+// with its context string, to the C log_swallowed (dev_log.h; Ruling OVR-1
+// slice 4f: no lookup, so a patch of the Python name is not called).
+//
+// CALLOUTS, the Python callees, each `getattr(module, name)` looked up AT
+// EVERY CALL (C1's scheme: a module attribute replaced later, a test's or
+// the R7 harness's spy, is the one called):
 //   engine.systems.frames.view_offset     frames.view_offset(containing
 //                                         set): view coordinates (ours,
 //                                         Python-owned frame state; one call

@@ -236,9 +236,11 @@ def _pick_sound(severity: Severity, weapon_type: str | None):
 
 
 def _install_native() -> None:
-    """HIT_PRESENT's native body's Python half (hit_present.h): its callouts
-    (each looked up on its module at the call, so a patched one is called;
-    its swallow is the C log_swallowed, OVR-1 slice 4f: no callout),
+    """HIT_PRESENT's native body's Python half (hit_present.h): its two
+    callouts, _play_audio and _emit_smoke (each looked up on its module at
+    the call, so a patched one is called; the part check and the severance
+    are C bodies called directly, checkpoint A sweep A2; its swallow is the
+    C log_swallowed, OVR-1 slice 4f: no callout),
     its constants from their one home each, the Severity members, the weapon
     names and TGPoint3, hull_wear (whose two Developer Options knobs the
     body reads at use) and the transition names (the install checks the
@@ -249,9 +251,7 @@ def _install_native() -> None:
     codes = effect_queue._HIT_WEAPON_CODES
     _h.hit_present_install(
         (("engine.appc.hit_feedback", "_play_audio"),
-         ("engine.appc.hull_hit_smoke", "_emit_smoke"),
-         ("engine.appc.hull_breakup", "after_wear"),
-         ("engine.appc.part_severance", "record_hit")),
+         ("engine.appc.hull_hit_smoke", "_emit_smoke")),
         {"spark_threshold": float(SPARK_HULL_THRESHOLD),
          "kind_phaser": SPARK_KIND_PHASER,
          "kind_torpedo": SPARK_KIND_TORPEDO,

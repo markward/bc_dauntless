@@ -55,6 +55,12 @@
 // registry the silencers walk (particle_records.h active_list; fix round 2
 // F4e).
 //
+// THE C CALLERS: the damage queues' part check (damage_queues.cc: the
+// warp-core wound's last record, a visible-damage hole, an internal blast)
+// and HIT_PRESENT's hull wear and severance (hit_present.cc) call
+// after_wear / record_hit below directly (checkpoint A sweep A2), each
+// asking its part-check observer first (THE PART-CHECK OBSERVERS, below).
+//
 // The state (the window, the pending and awaiting ships, the per-ship
 // guard, the labels, the announced quarters) is C-held; `breakup_state()`
 // is its TEST-ONLY readback (copies).

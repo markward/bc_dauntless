@@ -33,8 +33,9 @@
 //      inside its own swallow ("hull wear");
 //   7. severance: structural, hull damage, a normal, persist_decal, an
 //      instance map, the ship row's obj_eligible (K4's verdict) and an
-//      instance: the body point -> callout part_severance.record_hit(ship,
-//      iid, body point, absorbed_hull).
+//      instance: the body point -> part_severance.record_hit(ship, iid,
+//      body point, absorbed_hull), the C body (breakup_native.h), called
+//      directly.
 //
 // THE SWALLOW (hit_feedback.present's): an Exception out of the body ends it
 // and goes to dev_mode.log_swallowed("hit_feedback.dispatch", e); anything
@@ -43,9 +44,13 @@
 // (A1's -2) raises TypeError where the deleted Python's first host_io call
 // with it raised.
 //
-// THE CALLOUTS: only _play_audio, _emit_smoke, hull_breakup.after_wear and
-// part_severance.record_hit run Python; each is looked up on its module
-// (sys.modules, imported if absent) at the call, so a patched one is called.
+// THE CALLOUTS: only _play_audio and _emit_smoke run Python; each is looked
+// up on its module (sys.modules, imported if absent) at the call, so a
+// patched one is called. The part check (hull_breakup.after_wear) and the
+// severance (part_severance.record_hit) are C bodies (breakup_native.h),
+// called directly (Ruling OVR-1 option A; checkpoint A sweep A2): a patch of
+// either module attribute is seen by Python callers only; TEST-ONLY
+// observers stand in for them (breakup_native.h THE PART-CHECK OBSERVERS).
 // A swallowed error goes to the C log_swallowed (dev_log.h), called directly
 // (Ruling OVR-1 slice 4f: no callout, so a patch of dev_mode.log_swallowed
 // is not called). A HIT_PRESENT that opens

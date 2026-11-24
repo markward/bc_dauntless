@@ -27,7 +27,8 @@ checks and conversions (Task 12 slice 3, death_native.h); ``clear_for``, ``reset
 ``advance`` ARE the C bindings, which resolve each entry in the ship body
 frame, probe the hull (``ray_trace_mesh``), lay the record
 (``hull_damage_add`` / ``damage_decal_add``) through the host's own binding
-bodies and call ``hull_breakup.after_wear`` (looked up at each call).
+bodies and run the part check, ``hull_breakup.after_wear``'s C body, called
+directly (a module patch is seen by Python callers only).
 ``entries()`` is a readback. The budget is wall clock (steady_clock, spec
 2026-11-19 §14 Q1); ``advance``'s `clock` (seconds) replaces it for tests.
 """

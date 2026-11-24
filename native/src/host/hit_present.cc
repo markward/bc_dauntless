@@ -82,7 +82,7 @@ struct Callout {
 };
 
 struct Python {
-    Callout play_audio, emit_smoke, after_wear, record_hit;
+    Callout play_audio, emit_smoke;
     py::object severities[3];        // hit_feedback.Severity members
     py::object weapons[kWeapons];    // effect_queue._HIT_WEAPONS
     py::object point_type;           // engine.appc.math.TGPoint3
@@ -238,7 +238,7 @@ void swallow(const char* context, F&& f) {
 // The ship row's fields the body reads, COPIED at its start (D5 review
 // Important 1): the mirror's Object table is a vector that a callout
 // constructing any object can reallocate, so no pointer into it is held
-// across _emit_smoke, _play_audio, after_wear or log_swallowed.
+// across _emit_smoke, _play_audio, the part check or log_swallowed.
 // `obj_eligible` is the one field read late (severance, at Python's time):
 // eligible_now() re-fetches the row by handle then.
 struct ShipRow {
@@ -426,7 +426,7 @@ void after_wear(PyObject* ship, scenegraph::InstanceId iid) {
     });
 }
 
-// host_io.hull_damage_add(iid, p, n, radius, wear, kind) then _after_wear.
+// host_io.hull_damage_add(iid, p, n, radius, wear, kind) then the part check.
 void send(scenegraph::InstanceId iid, const V3& p, const V3& n, double radius,
           double wear, PyObject* ship) {
     if (wear <= 0.0 || radius <= 0.0) return;
@@ -939,14 +939,12 @@ void check_codes(const py::tuple& severities, const py::tuple& weapons,
 void install_from(const py::tuple& callouts, const py::dict& k, const py::tuple& severities,
                   const py::tuple& weapons, const py::object& point_type,
                   const py::module_& hull_wear) {
-    if (callouts.size() != 4) throw py::value_error("four callouts expected");
+    if (callouts.size() != 2) throw py::value_error("two callouts expected");
     if (severities.size() != 3) throw py::value_error("three severities expected");
     if (weapons.size() != kWeapons) throw py::value_error("five weapon names expected");
     auto* p = new Python();
     p->play_audio = callout_of(callouts[0]);
     p->emit_smoke = callout_of(callouts[1]);
-    p->after_wear = callout_of(callouts[2]);
-    p->record_hit = callout_of(callouts[3]);
     for (int i = 0; i < 3; ++i) p->severities[i] = severities[i];
     for (int i = 0; i < kWeapons; ++i) p->weapons[i] = weapons[i];
     p->point_type = point_type;
@@ -1060,9 +1058,10 @@ void install(py::module_& m) {
           py::arg("weapons"), py::arg("point_type"), py::arg("hull_wear"),
           py::arg("transitions"),
           "HIT_PRESENT's Python half (hit_present.h), from engine.appc.hit_feedback at "
-          "import: callouts ((module name, attribute) of _play_audio, _emit_smoke, "
-          "hull_breakup.after_wear, part_severance.record_hit: each looked up at its call; "
-          "the swallow is the C log_swallowed), the constants (each Python's own), the Severity "
+          "import: callouts ((module name, attribute) of _play_audio, _emit_smoke: each "
+          "looked up at its call; the part check and the severance are C bodies called "
+          "directly, the swallow is the C log_swallowed), the constants (each Python's own), "
+          "the Severity "
           "members, effect_queue._HIT_WEAPONS, TGPoint3, the hull_wear module (its "
           "PHASER_RATE / COLLISION_MIN_HULL_DAMAGE read at use) and effect_queue."
           "_TRANSITIONS. The Severity, weapon and transition codes the body hard-codes "
