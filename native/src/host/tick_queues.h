@@ -37,6 +37,19 @@
 // stay attributed as before ("plain" unless a driver is above), and
 // "delivery" stays the timers' and processes' (8a, 8b).
 //
+// THE PYTHON CALLOUTS, CLASSIFIED (Ruling OVR-12; checkpoint A sweep).
+// tickq_install registers ONE Python callable:
+//   ai._log_condition_event_failure(e)   the condition drain's `except
+//            Exception` arm. Our own glue (a one-line wrapper of
+//            dev_mode.log_swallowed), NOT SDK-forced: a callback to RETIRE
+//            (the C log, dev_log.h, can take its place; not done yet).
+// Nothing else is installed: the alert drain calls ShipClass's C
+// SetAlertLevel, the group drain the C objects::group_post_changed, the
+// condition drain the C AddEvent. `App.g_kEventManager` is read by
+// attribute per event (an SDK-visible global, a read, not a callback). The
+// handlers a posted event reaches are SDK script code and run as Python by
+// their nature.
+//
 // GC (our design): the lists hold strong references, as the module-level
 // Python lists they replace did; those were GC roots and so are these (a
 // reference the collector cannot see keeps its object reachable), so

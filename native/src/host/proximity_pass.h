@@ -67,6 +67,21 @@
 // at import), and an optional OBSERVE(start, rows) after each report: a
 // test seam (tests/helpers/proximity_pass_diff.py logs the mechanics
 // through it), None in the engine.
+//
+// THE PYTHON CALLOUTS, CLASSIFIED (Ruling OVR-12; checkpoint A sweep). What
+// the pass calls that is Python, and why it stays:
+//   RUN      proximity_table._run -> ProximityCheck.Evaluate(anchor) or
+//            ._evaluate_one(obj) (engine/appc/ai.py). KEEP, SDK-forced: a
+//            check's evaluation runs the mission's conditions and handlers,
+//            which are SDK script code. `_run` itself is our own glue (six
+//            lines) around those two calls and stays with them.
+//   FINISH   proximity_table._finish_old_way -> the same two calls over the
+//            rest of the pass, and each later set's GetProximityManager.
+//            KEEP, for the same reason.
+//   OBSERVE  a test seam: nothing in the engine installs one.
+// The build's reads (GetProximityManager, `_proximity_checks`,
+// `_check_objects`, `_anchor`) are attribute reads of SDK-visible objects,
+// not callbacks (THE BUILD above). Nothing here is a callback to retire.
 #pragma once
 
 #include <Python.h>

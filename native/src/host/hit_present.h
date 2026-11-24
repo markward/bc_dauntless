@@ -55,6 +55,12 @@
 // (Ruling OVR-1 slice 4f: no callout, so a patch of dev_mode.log_swallowed
 // is not called). A HIT_PRESENT that opens
 // none of their gates enters no Python frame.
+// CLASSIFIED (Ruling OVR-12; checkpoint A sweep): both remaining callouts
+// are KEPT. hit_feedback._play_audio is the Python audio layer's entry and
+// hull_hit_smoke._emit_smoke the Python particle layer's: presentation, our
+// own code rather than SDK script, staying Python until those layers move.
+// Neither is a callback to retire here; the two that were (after_wear,
+// record_hit) are the direct C calls above.
 //
 // STATE READS ARE ROWS (the patch rule): the hull handle, obj_iid,
 // obj_eligible, is_rock and _containing_set of the ship's Object row, the

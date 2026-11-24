@@ -69,6 +69,24 @@ int method_id_of(PyObject* value, std::int64_t* out);
 // installs (ai_mutators_install, aitree_builder_install) refuse off it
 // first too, before the held globals are replaced (A10 fix round 1 m2).
 //
+// THE TWO INSTALLS' PYTHON, CLASSIFIED (Ruling OVR-12; checkpoint A sweep):
+//   ai_mutators_install(native_combat's module dict). Read from it: the
+//       method-name table (`_method_ids`, `_method_names`: data, written
+//       in place by method_id_of) and the two flag rules `_method_flag` /
+//       `_damage_event_flag`, CALLED only for a value the C twins cannot
+//       decide (a class, or an attribute's class, whose metatype is not
+//       `type`). All of it is our own rule, NOT SDK-forced: to RETIRE.
+//       It is a Task 20 blocker (the table and the rules move to C before
+//       Task 20 deletes the native_combat names read here).
+//   aitree_builder_install(ai_driver's module dict). The activation looks
+//       up, as the old body's globals: `__import__` (the builtins') and
+//       the block builders it then calls. KEEP, SDK-forced: a BuilderAI's
+//       blocks are functions of the SDK script module named at its
+//       creation. Also read by name there: `US_DONE` (a constant) and
+//       `gc_freeze`, whose `note_growth()` is called (our own Python, not
+//       SDK-forced: it could become a C constant and a C call; optional,
+//       not done).
+//
 // Add the bindings to `module`: aitree_activate_builder,
 // ai_mutators_install(native_combat_globals) (engine.appc.ai at import) and
 // aitree_builder_install(driver_globals) (engine.appc.ai_driver at import).
