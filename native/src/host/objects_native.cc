@@ -362,12 +362,32 @@ int add_event(PyObject* app, PyObject* evt) {
 }
 
 // The guarded posts' except branch: App.g_kEventManager.
-// _log_broadcast_failure(text, evt). Called with the post's exception
-// matched and cleared by the caller; 0, or -1.
-int log_broadcast_failure(PyObject* app, PyObject* text, PyObject* evt) {
+// The raised exception, normalised with its traceback on it (what an
+// `except` clause holds), taken off the thread: NEW, never nullptr while one
+// is set.
+PyObject* take_raised() {
+    PyObject *t, *e, *tb;
+    PyErr_Fetch(&t, &e, &tb);
+    PyErr_NormalizeException(&t, &e, &tb);
+    if (tb != nullptr && e != nullptr) PyException_SetTraceback(e, tb);
+    Py_XDECREF(t);
+    Py_XDECREF(tb);
+    return e;
+}
+
+// _log_broadcast_failure(text, evt) with `exc` (take_raised's, the post's
+// exception) as the exception being handled for the call, so its
+// traceback.print_exc prints the handler's traceback, not `NoneType: None`
+// (checkpoint A sweep 8f-1); the handled exception is restored after.
+// 0, or -1.
+int log_broadcast_failure(PyObject* app, PyObject* text, PyObject* evt, PyObject* exc) {
     PyObject* em = PyObject_GetAttrString(app, "g_kEventManager");
     if (em == nullptr) return -1;
+    PyObject* saved = PyErr_GetHandledException();
+    PyErr_SetHandledException(exc);
     const int rc = call_meth_void(em, "_log_broadcast_failure", {text, evt});
+    PyErr_SetHandledException(saved);
+    Py_XDECREF(saved);
     Py_DECREF(em);
     return rc;
 }
@@ -3081,7 +3101,7 @@ PyObject* py_broadcast_deleted(PyObject*, PyObject* obj) {
         if (!PyErr_ExceptionMatches(PyExc_Exception)) {
             rc = -1;
         } else {
-            PyErr_Clear();
+            PyObject* exc = take_raised();
             // "ET_DELETE_OBJECT_PUBLIC -> %s" % (obj.GetName() if
             // hasattr(obj, "GetName") else obj)
             bool absent;
@@ -3095,9 +3115,10 @@ PyObject* py_broadcast_deleted(PyObject*, PyObject* obj) {
             }
             PyObject* text =
                 label ? PyUnicode_FromFormat("ET_DELETE_OBJECT_PUBLIC -> %S", label) : nullptr;
-            rc = text == nullptr ? -1 : log_broadcast_failure(app, text, evt);
+            rc = text == nullptr ? -1 : log_broadcast_failure(app, text, evt, exc);
             Py_XDECREF(text);
             Py_XDECREF(label);
+            Py_XDECREF(exc);
         }
     }
     Py_DECREF(evt);
@@ -3460,11 +3481,12 @@ PyObject* py_group_post_changed(PyObject*, PyObject* group) {
     if (rc == 0) {
         rc = add_event(app, evt);
         if (rc < 0 && exception_raised()) {
-            PyErr_Clear();
+            PyObject* exc = take_raised();
             PyObject* text = PyUnicode_FromFormat("ObjectGroup changed -> %s",
                                                   Py_TYPE(group)->tp_name);
-            rc = text ? log_broadcast_failure(app, text, evt) : -1;
+            rc = text ? log_broadcast_failure(app, text, evt, exc) : -1;
             Py_XDECREF(text);
+            Py_XDECREF(exc);
         }
     }
     Py_DECREF(evt);
@@ -3571,11 +3593,12 @@ PyObject* py_broadcast_membership(PyObject*, PyObject* const* args, Py_ssize_t n
         if (rc == 0) {
             rc = add_event(app, evt);
             if (rc < 0 && exception_raised()) {
-                PyErr_Clear();
+                PyObject* exc = take_raised();
                 PyObject* text =
                     PyUnicode_FromFormat("ObjectGroup membership -> %s", Py_TYPE(g)->tp_name);
-                rc = text ? log_broadcast_failure(app, text, evt) : -1;
+                rc = text ? log_broadcast_failure(app, text, evt, exc) : -1;
                 Py_XDECREF(text);
+                Py_XDECREF(exc);
             }
         }
         Py_XDECREF(evt);

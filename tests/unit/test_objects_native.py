@@ -600,3 +600,26 @@ def test_object_init_writes_the_defaults_to_the_moved_row():
         mover, _GrowsOnName.mover = _GrowsOnName.mover, None
     assert mover.moved
     assert (o.GetScale(), o.GetBaseRadius()) == (1.0, 0.0)
+
+
+def test_a_broadcast_failure_logs_the_handlers_traceback(capsys):
+    """The broadcast-failure log runs with the handler's exception as the
+    one being handled, so traceback.print_exc prints ITS traceback, not
+    `NoneType: None` (checkpoint A sweep A6-1, 8f-1)."""
+    ship = App.ShipClass_Create("Gone")
+
+    def handler(obj, evt):
+        raise ValueError("an SDK handler raises 8f-1")
+
+    ship.AddPythonFuncHandlerForInstance(App.ET_DELETE_OBJECT_PUBLIC,
+                                         __name__ + "._deleted_handler_8f1")
+    globals()["_deleted_handler_8f1"] = handler
+    try:
+        objects.broadcast_object_deleted(ship)
+    finally:
+        globals().pop("_deleted_handler_8f1", None)
+    err = capsys.readouterr().err
+    assert "ET_DELETE_OBJECT_PUBLIC -> Gone" in err
+    assert "ValueError: an SDK handler raises 8f-1" in err
+    assert "in handler" in err
+    assert "NoneType: None" not in err
