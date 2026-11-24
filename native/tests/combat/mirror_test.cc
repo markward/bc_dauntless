@@ -87,6 +87,27 @@ TEST(Mirror, ASubsystemRowIsOneKind) {
     EXPECT_FALSE(f.m.subsystem(h)->is_powered());
 }
 
+// A failed set_float_at writes nothing: an index past the list on a row that
+// holds no kind record leaves the row kind-less (the range is checked on the
+// read before the write makes the record; checkpoint A sweep 9f-L1).
+TEST(Mirror, AFailedSetFloatAtLeavesAKindLessRowKindLess) {
+    Fixture f;
+    const int64_t s = f.m.register_row(Kind::Subsystem);
+    const uint64_t epoch = f.m.epoch();
+    EXPECT_THROW(f.m.set_float_at(s, Field::_max_shields, 0, 1.0), std::out_of_range);
+    EXPECT_EQ(f.m.subsystem(s)->kind(), SubsystemKind::None);
+    EXPECT_EQ(f.m.epoch(), epoch);
+    // A sensor write still types it afterwards (nothing was made above).
+    f.m.set_ids(s, Field::_known_objects, {1});
+    EXPECT_EQ(f.m.subsystem(s)->kind(), SubsystemKind::Sensors);
+    // An in-range write on a shield row lands.
+    const int64_t h = f.m.register_row(Kind::Subsystem);
+    f.m.set_floats(h, Field::_max_shields, {1, 2, 3, 4, 5, 6});
+    f.m.set_float_at(h, Field::_max_shields, 5, 9.0);
+    EXPECT_EQ(f.m.get_floats(h, Field::_max_shields)[5], 9.0);
+    EXPECT_THROW(f.m.set_float_at(h, Field::_max_shields, 6, 1.0), std::out_of_range);
+}
+
 // THE COMPUTE TRIPWIRE (native App layer Stage 3e, spec §2.5; our design):
 // while a released compute runs (compute_depth() > 0), a row table must not
 // grow or shrink under the compute's row references.

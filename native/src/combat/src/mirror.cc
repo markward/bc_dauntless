@@ -5,6 +5,7 @@
 #include "dauntless/combat/mirror.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <string>
@@ -1644,9 +1645,15 @@ void Mirror::set_floats(int64_t h, Field f, const std::vector<double>& v) {
 void Mirror::set_float_at(int64_t h, Field f, size_t index, double v) {
     if (info(f).type != FieldType::FloatList) bad("not a float-list field", f);
     visit(h, info(f).kind, [&](auto& row) {
+        // The range on the read first: the writer's pointer makes a kind
+        // record, so a failed write would type a kind-less row.
+        const auto* cp = flptr(rd(row), f);
+        if (!cp) bad("field not on this row", f);
+        if (index >= cp->size())
+            throw std::out_of_range("combat mirror: float-list index " + std::to_string(index) +
+                                    " past the list's " + std::to_string(cp->size()));
         auto* p = flptr(row, f);
-        if (!p) bad("field not on this row", f);
-        p->at(index) = v;
+        (*p)[index] = v;
         derive_after_floats(row, f);
     });
     ++epoch_;
