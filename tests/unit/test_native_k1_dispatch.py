@@ -1009,17 +1009,6 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
 
 # ── Round trips Task 2: beam sustain and idle stops as logged writes ─────────
 
-def _spawn_hook(mp, act):
-    """Run `act(launcher)` at every launch's SPAWN delivery (the session's
-    end or the tick's boundary), before the spawn itself."""
-    real = ws.spawn_launch
-
-    def hooked(launcher, *a, **kw):
-        act(launcher)
-        return real(launcher, *a, **kw)
-    mp.setattr(ws, "spawn_launch", hooked)
-
-
 def test_beam_sustain_logged_not_recorded(monkeypatch):
     """A Fire on a beam that is ALREADY firing is three field writes in
     Python (_firing, _target, _target_offset): no sound, no event. K1 logs

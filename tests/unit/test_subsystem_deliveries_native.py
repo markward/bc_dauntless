@@ -186,19 +186,15 @@ def test_the_priority_event_reaches_the_c_toggle():
     assert bay._repair_queue()[0] is subs[3]
 
 
-# ── Native callers never call a patched private ─────────────────────────────
+# ── StartCloaking's begin effects are C: the event is the signal ────────────
 
-def test_a_patched_private_is_not_what_start_cloaking_calls(monkeypatch):
+def test_start_cloaking_posts_cloak_beginning_from_the_ship(monkeypatch):
     fired = _events(monkeypatch)
     ship = ShipClass()
     ship.SetName("Warbird")
     cloak = CloakingSubsystem("Cloak")
     ship.SetCloakingSubsystem(cloak)
-    spy = []
-    monkeypatch.setattr(CloakingSubsystem, "_cloak_begin_effects",
-                        lambda self: spy.append(self), raising=False)
     cloak.StartCloaking()
-    assert spy == []
     assert _types(fired) == [App.ET_CLOAK_BEGINNING]
     assert fired[0].GetSource() is ship and fired[0].GetDestination() is ship
 

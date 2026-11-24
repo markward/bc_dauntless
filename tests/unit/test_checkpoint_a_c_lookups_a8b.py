@@ -185,19 +185,32 @@ _CASES = {
 }
 
 
-def _raise(*a, **k):
-    raise AssertionError("the Python name was called")
+# Each case's own output fraction: a case whose setup stopped applying
+# reads the healthy 1.0 on both the C walk and the oracle, and fails here.
+_EXPECTED = {
+    "healthy": 1.0,
+    "one pod disabled": 2.0 / 3.0,
+    "one pod destroyed": 2.0 / 3.0,
+    "one pod at 50%": 2.5 / 3.0,
+    "master off": 0.0,
+    "master disabled": 0.0,
+    "master destroyed": 0.0,
+    "slider 0": 0.0,
+    "slider 1.25": 1.25,
+    "radiation outage on the master": 0.0,
+    "a dying parent ship": 0.0,
+}
 
 
 @pytest.mark.parametrize("case", sorted(_CASES))
-def test_the_live_limits_are_the_c_walk_not_the_python_name(case, monkeypatch):
+def test_the_live_limits_are_the_c_walk_not_the_python_name(case):
     ship, ies = _galaxy()
     _CASES[case](ship, ies)
-    monkeypatch.setattr(subsystems, "impulse_output_fraction", _raise,
-                        raising=False)
-    monkeypatch.setattr(subsystems, "_impulse_output_fraction_unnamed",
-                        _raise, raising=False)
+    # The Python names are gone (OD-7b): nothing in engine/ answers.
+    assert not hasattr(subsystems, "impulse_output_fraction")
+    assert not hasattr(subsystems, "_impulse_output_fraction_unnamed")
     f = impulse_oracle.impulse_output_fraction(ies)
+    assert f == pytest.approx(_EXPECTED[case], abs=1e-12), case
     for getter, authored in _LIMITS:
         assert getattr(ies, getter)().hex() == (authored * f).hex(), getter
     # The same walk the motion API reads.
@@ -213,6 +226,7 @@ def test_the_cases_move_the_fraction():
         _CASES[case](ship, ies)
         seen.add(impulse_oracle.impulse_output_fraction(ies))
     assert len(seen) >= 4
+    assert sorted(_EXPECTED) == sorted(_CASES)
 
 
 class _DuckPod:

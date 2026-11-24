@@ -1688,7 +1688,6 @@ def _assert_tick_list_is_iter_ships(monkeypatch, where=""):
     from engine.appc import native_combat
     with monkeypatch.context() as mp:
         mp.setattr(ship_iter, "iter_ships", _no_python_walk)
-        mp.setattr(host_loop, "_iter_ships", _no_python_walk, raising=False)
         got = host_loop._all_ships_for_tick()
         # The tick's list in the host since Stage 11+12 Task B2: the same
         # read, its handles held for the step scan (combat_step_roster).

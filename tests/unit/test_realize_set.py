@@ -316,7 +316,6 @@ def test_script_less_rock_realises_in_mission_loader_session(monkeypatch):
     rock = RockClass_Create(1.5, seed="Asteroid 1-1", name="Asteroid 1-1")
     monkeypatch.setattr(hl, "_ship_nif_path", lambda ship, **k: None)
     monkeypatch.setattr(hl, "_iter_active_ships", lambda **k: [rock])
-    monkeypatch.setattr(hl, "_iter_active_planets", lambda **k: [], raising=False)
 
     loaded = []
 
@@ -387,7 +386,6 @@ def test_realize_session_registers_a_ships_running_lights(monkeypatch):
     ship = _lit_ship()
     monkeypatch.setattr(hl, "_ship_nif_path", lambda ship, **k: "fake.nif")
     monkeypatch.setattr(hl, "_iter_active_ships", lambda **k: [ship])
-    monkeypatch.setattr(hl, "_iter_active_planets", lambda **k: [], raising=False)
 
     controller = hl.HostController()
     controller.renderer = _LightRecorder()

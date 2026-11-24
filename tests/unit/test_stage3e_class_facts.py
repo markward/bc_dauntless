@@ -189,21 +189,8 @@ def test_has_shields_follows_max_shields_writes():
     assert _dump(s)["has_shields"] == s.HasShields() == 0
     _sm.put(s, _max_shields=[5.0, -4.0, 0.0, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 1
-    # Python's own in-order float sum: 1e16 + 1.0 rounds back to 1e16.
-    _sm.put(s, _max_shields=[1e16, 1.0, -1e16, 0.0, 0.0, 0.0])
-    assert _dump(s)["has_shields"] == s.HasShields() == 0
-
-
-def test_has_shields_is_a_left_to_right_loop_not_sum(monkeypatch):
-    """Final fix wave (Task 2 minor): HasShields adds the faces left to
-    right in an explicit loop, as the C++ derivation does, so the two agree
-    by construction: on Python 3.12+ sum() of floats is compensated
-    (1e16 + 1.0 - 1e16 is 1.0 there). Simulated here with math.fsum in the
-    module's `sum`."""
-    import math
-    from engine.appc import subsystems
-    monkeypatch.setattr(subsystems, "sum", math.fsum, raising=False)
-    s = _shields()
+    # A plain left-to-right float sum, never a compensated one (math.fsum
+    # answers 1.0 here): 1e16 + 1.0 rounds back to 1e16.
     _sm.put(s, _max_shields=[1e16, 1.0, -1e16, 0.0, 0.0, 0.0])
     assert _dump(s)["has_shields"] == s.HasShields() == 0
 

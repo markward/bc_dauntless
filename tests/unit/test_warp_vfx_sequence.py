@@ -134,9 +134,9 @@ def test_burst_waits_for_the_parts_to_reach_their_warp_pose(monkeypatch):
     assert departs == [pytest.approx(burst)]
 
 
-def test_no_rig_means_no_hold(monkeypatch):
-    from tests.helpers import parts_time
-    parts_time.knob(monkeypatch, lambda ship, state: 0.0)
+def test_no_rig_means_no_hold():
+    # No parts-time observer: the hold is the C time_to_reach's own answer
+    # for a ship with no rig.
     started = {}
     warp.configure_warp_vfx(
         enabled=lambda: True,

@@ -436,13 +436,8 @@ def test_k4_nan_or_inf_is_refused_hull_only(pool, monkeypatch, bad):
     nc.k4_update(player, ships)
     assert de.current() == frozenset()
     assert _reasons() == {"nonfinite": 1}
-    # Through update: the same, never select_eligible.
-    called = []
-    monkeypatch.setattr(de, "select_eligible",
-                        lambda *a, **k: called.append(a) or set(),
-                        raising=False)
+    # Through update: the same refusal, counted again.
     assert _update_as(monkeypatch, player, ships) == frozenset()
-    assert called == []
     assert _reasons() == {"nonfinite": 2}
 
 
