@@ -174,8 +174,9 @@
 // (bad_alloc: MemoryError), TEST-ONLY fault point "shuttle.entry" --
 // except tick (Ruling T19b-3), which never raises an Exception: its frame
 // and its per-shuttle steps catch a C++ error into the Python `except
-// Exception` paths ("tick failed" / park), TEST-ONLY fault point
-// "shuttle.tick" at the frame's start.
+// Exception` paths ("tick failed" / park), TEST-ONLY fault points
+// "shuttle.tick" at the frame's start and "shuttle.or_park" first in each
+// per-shuttle `try` body (tick's steps, set_enabled, _battle_ended).
 //
 // Arithmetic is IEEE-exact with Python's left-to-right order (this file is
 // in DAUNTLESS_HOST_EXACT_FP_SOURCES): math.dist is combat::dist3, `x ** 2`

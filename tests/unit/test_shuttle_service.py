@@ -2143,6 +2143,26 @@ def test_the_target_dock_is_out_of_avoidance_on_the_docks_legs(world):
     assert s.dock_mask is None
 
 
+def test_a_cxx_error_in_a_shuttles_step_parks_it(world, capsys):
+    """Ruling T19b-3: a C++ error inside one shuttle's `try` body (fault
+    point "shuttle.or_park", one shot) takes the Python's `except
+    Exception as exc: _park(s, exc)` path: one park line, that shuttle
+    docked for a full period, no raise; the next shuttle's step runs."""
+    import _dauntless_host as _h
+    first, second = ss.roster()[0], ss.roster()[1]
+    second.timer = 0.0                      # due too: its step must still run
+    capsys.readouterr()
+    try:
+        _h.cxx_set_fault("shuttle.or_park")
+        assert ss.tick(DT) is None
+    finally:
+        _h.cxx_set_fault(None)
+    out = capsys.readouterr().out
+    assert out == "[shuttles] SB12 Shuttle 1 not launched: MemoryError: \n"
+    assert first.phase is ss.Phase.DOCKED and first.timer == ss.DOCK_S
+    assert second.phase is ss.Phase.UNDOCKING
+
+
 # ── The dev-only off switch (DAUNTLESS_DEV_RENDER_OFF=shuttle_service) ───────
 
 def test_switched_off_the_service_docks_its_shuttles_and_does_nothing(world):

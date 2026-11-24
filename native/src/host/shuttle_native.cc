@@ -2550,10 +2550,15 @@ int park(PyObject* shp, PyObject* exc) {
 }
 
 // A per-shuttle `try: body except Exception as exc: _park(s, exc)`. 0, or
-// -1 (the error propagates, as from the handler).
+// -1 (the error propagates, as from the handler). Fault point
+// "shuttle.or_park" first in the body: a C++ error there is a park line.
 template <class Fn>
 int or_park(PyObject* shp, Fn&& body) {
-    if (cxx_try(body) == 0) return 0;
+    if (cxx_try([&] {
+            cxx_errors::fault_point("shuttle.or_park");
+            return body();
+        }) == 0)
+        return 0;
     Ref exc(catch_exception());
     if (!exc) return -1;
     return cxx_try([&] { return park(shp, exc.get()); });
