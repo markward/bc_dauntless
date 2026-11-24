@@ -816,9 +816,16 @@ int index_add(PyObject* name, PyObject* group) {
         }
         Py_DECREF(lst);
     }
-    const Py_ssize_t k = PyList_GET_SIZE(lst);
-    for (Py_ssize_t j = 0; j < k; ++j)
-        if (referent(PyList_GET_ITEM(lst, j)) == group) return 0;  // a set
+    // The scan drops the dead entries it meets (a dead weakref's drop runs
+    // no Python: it has no callback), so the list holds live groups only
+    // (checkpoint A sweep R-t8-1); `group` already listed is a set's add.
+    bool present = false;
+    for (Py_ssize_t j = PyList_GET_SIZE(lst) - 1; j >= 0; --j) {
+        PyObject* o = referent(PyList_GET_ITEM(lst, j));
+        if (o == group) present = true;
+        else if (o == nullptr && PySequence_DelItem(lst, j) < 0) return -1;
+    }
+    if (present) return 0;
     PyObject* ref = PyWeakref_NewRef(group, nullptr);
     if (ref == nullptr) return -1;
     const int rc = PyList_Append(lst, ref);
@@ -3465,6 +3472,14 @@ PyObject* py_groups_holding(PyObject*, PyObject* name) {
     return out;
 }
 
+// object_groups_index_entries(name): how many entries the name index holds
+// for `name`, dead weakrefs included. TEST ONLY, stateless.
+PyObject* py_groups_index_entries(PyObject*, PyObject* name) {
+    PyObject* lst = PyDict_GetItemWithError(groups().by_name, name);
+    if (lst == nullptr) return PyErr_Occurred() ? nullptr : PyLong_FromLong(0);
+    return PyLong_FromSsize_t(PyList_GET_SIZE(lst));
+}
+
 // object_groups_walks(): how many membership delivery walks ran (the name
 // index skips the walk for a name no listed group can watch). TEST ONLY.
 PyObject* py_groups_walks(PyObject*, PyObject*) {
@@ -3697,6 +3712,8 @@ PyMethodDef kDefs[] = {
      "object_group_is_listed(group): listed in THE GROUP REGISTRY."},
     {"object_groups_holding", cxx_errors::meth<&py_groups_holding>(), METH_O,
      "object_groups_holding(name): the name index's live groups."},
+    {"object_groups_index_entries", cxx_errors::meth<&py_groups_index_entries>(), METH_O,
+     "object_groups_index_entries(name): the name index's entries, dead included (TEST ONLY)."},
     {"object_groups_walks", cxx_errors::meth<&py_groups_walks>(), METH_NOARGS,
      "object_groups_walks(): membership delivery walks run (TEST ONLY)."},
     {"object_group_post_changed", cxx_errors::meth<&py_group_post_changed>(), METH_O,

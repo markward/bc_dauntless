@@ -623,3 +623,19 @@ def test_a_broadcast_failure_logs_the_handlers_traceback(capsys):
     assert "ValueError: an SDK handler raises 8f-1" in err
     assert "in handler" in err
     assert "NoneType: None" not in err
+
+
+def test_the_name_index_prunes_dead_groups_when_one_is_added():
+    """index_add drops the dead weakrefs its scan meets, so a name whose
+    groups come and go holds only live entries (checkpoint A sweep A6-1,
+    R-t8-1)."""
+    name = "R-t8-1 index name"
+    for _ in range(3):
+        g = ObjectGroup()
+        g.AddName(name)
+        del g
+        gc.collect()
+    live = ObjectGroup()
+    live.AddName(name)
+    assert _h.object_groups_index_entries(name) == 1
+    assert _h.object_groups_holding(name) == [live]
