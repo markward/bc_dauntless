@@ -1244,21 +1244,36 @@ def test_torp_cam_follows_the_torpedos_heading(torp_registry):
 
 
 def test_torp_cam_does_not_probe_stub_surface_on_the_torpedo(
-        torp_registry, monkeypatch):
-    """A Torpedo is TGObject-derived, so hasattr is vacuously true for every
-    engine name — the mode must decide optional surface on the MRO
-    (engine.core.ids.implements) instead of burning heatmap hits every frame."""
-    from engine.core import stub_telemetry
+        torp_registry):
+    """The mode reads only surface the torpedo has: it decides optional
+    surface on the MRO (engine.core.ids.implements), never by probing the
+    torpedo with hasattr. Since Stage 4d there is no TGObject catch-all, so
+    stub telemetry cannot see a probe; the live signal is the torpedo's own
+    attribute reads (a Torpedo subclass that records each read and each
+    AttributeError): the ride reads the torpedo, and no read misses
+    (checkpoint A sweep A4, CPA-11)."""
+    reads, missed = [], []
+
+    class Watched(_projectiles.Torpedo):
+        def __getattribute__(self, name):
+            reads.append(name)
+            try:
+                return super().__getattribute__(name)
+            except AttributeError:
+                missed.append(name)
+                raise
     ship = _FakeTarget((0.0, 0.0, 0.0))
-    _fire(ship, pos=(0.0, 100.0, 0.0))
-    hits = []
-    monkeypatch.setattr(stub_telemetry, "ENABLED", True)
-    monkeypatch.setattr(stub_telemetry, "record_attr",
-                        lambda owner, attr: hits.append((owner, attr)))
+    t = Watched()
+    _sm.put(t, _source_ship=ship)
+    t.SetTranslateXYZ(0.0, 100.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 19.0, 0.0))
+    _projectiles.register(t)
+    del reads[:]
     m = _authored_torp_cam(ship)
     m.Update()
     m.Update(1.0 / 60.0)
-    assert not hits, hits
+    assert {"GetWorldLocation", "GetVelocityTG"} <= set(reads), reads
+    assert missed == [], missed
 
 
 # -- _target_radius: the DRAWN radius (GetRadius() = base x GetScale) ------
