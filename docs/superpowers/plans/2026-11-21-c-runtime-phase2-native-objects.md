@@ -192,6 +192,8 @@
 
 **Files:** `engine/appc/sensor_contacts.py` (the manager and its known-set writes; `perception.py` verdicts it calls), `engine/systems/shuttle_service.py` (state machine; SDK AI script calls at leg start stay callouts), `engine/quickbattle/sim_restore.py:128`, `engine/rocks/promotion.py`, `engine/appc/radiation.py` (driver + `SetCurrentShields`); Test replay `p2_small_systems` and their existing tests.
 
+**Note (found while doing this task):** nothing in `sim_restore.py` moves here. Its one call into a moved family, `kind.SetAvailable(value)` (`:135` today), already reached the C `ammo::set_available` (`methods/weapon.def:412`) since Task 11; `apply_condition` stays a Python caller, pinned by `tests/unit/test_sim_restore_condition.py`. The `SetCurrentShields` above is the radiation driver's (the radiation part of this task), not the Quick Battle restore's.
+
 - [ ] Steps: replay; implement; commit `feat: sensor contacts, shuttles, QB restore, rock promotion and radiation in C`.
 
 ## Track 7 — bridge deletion
