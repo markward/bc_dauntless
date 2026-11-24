@@ -2387,6 +2387,31 @@ PyObject* set_max_angular_accel(PyObject* self, PyObject* v) {
 }
 PyObject* set_net_type(PyObject*, PyObject*) { Py_RETURN_NONE; }  // multiplayer; ignored
 
+// SetVelocity(v): BC's PhysicsObjectClass surface on the torpedo (SDK
+// MissionLib.FireTorpFromPlacement / FireTorpFromPoint). Writes the
+// torpedo record (GetVelocityTG's and the K3 row's `_velocity`), never the
+// Object record. Converted as a ship's SetVelocity converts it:
+// float(getattr(v, c)) for x, y, z (a duck point, int / bool / numeric-string
+// components taken; no attribute AttributeError, a refused component
+// float()'s error). THE MAIN-THREAD RULE first; the record is fetched only
+// after the conversion (which may run Python), by write_velocity.
+PyObject* set_velocity(PyObject* self, PyObject* v) {
+    static const char* const kQual = "Torpedo.SetVelocity";
+    if (!is_torpedo(self)) return not_torpedo(self, kQual), nullptr;
+    if (objects::main_only(self, kQual) < 0) return nullptr;
+    PyObject* names[3] = {n.x, n.y, n.z};
+    double xyz[3];
+    for (int i = 0; i < 3; ++i) {
+        Ref c(PyObject_GetAttr(v, names[i]));
+        if (!c) return nullptr;
+        Ref f(PyNumber_Float(c.get()));
+        if (!f) return nullptr;
+        xyz[i] = PyFloat_AS_DOUBLE(f.get());
+    }
+    if (write_velocity(self, xyz[0], xyz[1], xyz[2]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 // A FRESH copy: SDK EvadeTorps.UpdateTorpInfo:114-115 Subtracts in place.
 PyObject* get_velocity_tg(PyObject* self, PyObject*) {
     Rec rec;

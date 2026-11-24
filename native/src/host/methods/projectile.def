@@ -75,6 +75,11 @@ METHOD(Torpedo, SetMaxAngularAccel, torpedoes::set_max_angular_accel, METH_O)
 DOC(Torpedo, SetMaxAngularAccel, "The guidance's maximum angular acceleration, float(v).")
 METHOD(Torpedo, SetNetType, torpedoes::set_net_type, METH_O)
 DOC(Torpedo, SetNetType, "No-op (multiplayer).")
+METHOD(Torpedo, SetVelocity, torpedoes::set_velocity, METH_O)
+DOC(Torpedo, SetVelocity,
+    "The in-flight velocity, a copy of the point (float(v.x), float(v.y),\n"
+    "float(v.z)): the torpedo record GetVelocityTG reads (SDK\n"
+    "MissionLib.FireTorpFromPlacement / FireTorpFromPoint).")
 METHOD(Torpedo, GetVelocityTG, torpedoes::get_velocity_tg, METH_NOARGS)
 DOC(Torpedo, GetVelocityTG,
     "Current in-flight velocity as a FRESH copy. The copy is load-bearing:\n"

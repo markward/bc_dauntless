@@ -168,6 +168,7 @@ PyObject* set_guidance_lifetime(PyObject* self, PyObject* v);
 PyObject* set_lifetime(PyObject* self, PyObject* v);
 PyObject* set_max_angular_accel(PyObject* self, PyObject* v);
 PyObject* set_net_type(PyObject* self, PyObject* v);
+PyObject* set_velocity(PyObject* self, PyObject* v);
 PyObject* get_velocity_tg(PyObject* self, PyObject*);
 PyObject* set_radius(PyObject* self, PyObject* r);
 PyObject* get_source_ship(PyObject* self, PyObject*);

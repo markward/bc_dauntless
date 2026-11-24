@@ -156,6 +156,62 @@ def test_get_velocity_tg_is_a_fresh_copy():
     assert t.GetVelocityTG().x == 1.0
 
 
+class _Duck:
+    def __init__(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+
+
+class _DuckNoZ:
+    x = y = 1.0
+
+
+@pytest.mark.parametrize("live_row", [False, True], ids=["parked", "row"])
+def test_set_velocity_lands_where_get_velocity_tg_reads(live_row, request):
+    """A4 F2: Torpedo.SetVelocity (BC's PhysicsObjectClass surface; SDK
+    MissionLib.FireTorpFromPlacement / FireTorpFromPoint) was a stub that
+    wrote nothing. It writes the torpedo record, which GetVelocityTG and
+    the K3 row read, and converts as a ship's SetVelocity does: a duck point
+    and int / bool / numeric-string components are taken."""
+    if live_row:
+        request.getfixturevalue("live")
+    t = Torpedo()
+    if live_row:
+        projectiles._active.append(t)
+    t.SetVelocity(TGPoint3(1.0, -2.0, 3.5))
+    v = t.GetVelocityTG()
+    assert (v.x, v.y, v.z) == (1.0, -2.0, 3.5)
+    if live_row:
+        assert _h.combat_torp_dump(t.__dict__["_k3_row"])["vel"] == (1.0, -2.0, 3.5)
+    t.SetVelocity(_Duck(1, True, "2.5"))
+    v = t.GetVelocityTG()
+    assert (v.x, v.y, v.z) == (1.0, 1.0, 2.5)
+    assert all(type(c) is float for c in (v.x, v.y, v.z))
+    if live_row:
+        projectiles._active.remove(t)
+        v = t.GetVelocityTG()
+        assert (v.x, v.y, v.z) == (1.0, 1.0, 2.5)
+
+
+@pytest.mark.parametrize("bad, exc", [
+    ((1.0, 2.0, 3.0), AttributeError),
+    (None, AttributeError),
+    (5, AttributeError),
+    (_DuckNoZ(), AttributeError),
+    (_Duck(1.0, "x", 0.0), ValueError),
+], ids=["tuple", "None", "int", "duck-no-z", "bad-component"])
+def test_set_velocity_refuses_what_a_ship_refuses(bad, exc):
+    t = Torpedo()
+    t.SetVelocity(TGPoint3(4.0, 5.0, 6.0))
+    with pytest.raises(exc):
+        t.SetVelocity(bad)
+    v = t.GetVelocityTG()
+    assert (v.x, v.y, v.z) == (4.0, 5.0, 6.0)
+    # The ship's SetVelocity refuses the same value with the same type.
+    from engine.appc.ships import ShipClass_Create
+    with pytest.raises(exc):
+        ShipClass_Create("Galaxy").SetVelocity(bad)
+
+
 # ── Threads ────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("call", [
@@ -163,11 +219,15 @@ def test_get_velocity_tg_is_a_fresh_copy():
     lambda t: t.SetTargetOffset(TGPoint3(1.0, 1.0, 1.0)),
     lambda t: t.SetGuidanceLifetime(1.0),
     lambda t: _h.torpedo_set_members(t, _age=1.0),
-], ids=["SetDamage", "SetTargetOffset", "SetGuidanceLifetime", "raw"])
+    lambda t: t.SetVelocity(TGPoint3(1.0, 1.0, 1.0)),
+    lambda t: t.SetVelocity(None),
+], ids=["SetDamage", "SetTargetOffset", "SetGuidanceLifetime", "raw",
+        "SetVelocity", "SetVelocity-bad-value"])
 def test_an_off_main_torpedo_write_is_refused_first(call):
     t = Torpedo()
     before = {n: _member(t, n) for n in ("_damage", "_guidance_lifetime",
                                          "_age")}
+    before_v = t.GetVelocityTG()
     errors = []
 
     def run():
@@ -181,6 +241,8 @@ def test_an_off_main_torpedo_write_is_refused_first(call):
     assert errors and "main thread" in str(errors[0])
     assert {n: _member(t, n) for n in before} == before
     assert t.GetTargetOffset() is None
+    v = t.GetVelocityTG()
+    assert (v.x, v.y, v.z) == (before_v.x, before_v.y, before_v.z)
 
 
 # ── Native callers ignore a patch ─────────────────────────────────────────

@@ -408,9 +408,11 @@ ENGINE = {
 #: the hit's absorption ramp is damage.h's); Task 12 slice 3:
 #: DamageableObject.AddDamage / DamageSystem / DestroySystem (object 104);
 #: Task 11 fix round 1: the EXTENSION readers Torpedo._get_source_ship
-#: (projectile 15) and TorpedoAmmoType._is_unlimited (weapon 169).
+#: (projectile 15) and TorpedoAmmoType._is_unlimited (weapon 169);
+#: checkpoint A sweep A5a: Torpedo.SetVelocity, a stub until then
+#: (projectile 16).
 ADDED = {"property": 233, "object": 104, "subsystem": 191, "weapon": 169,
-         "ai": 80, "articulation": 12, "ship": 99, "projectile": 15}
+         "ai": 80, "articulation": 12, "ship": 99, "projectile": 16}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
