@@ -14,6 +14,7 @@ import json
 import pytest
 
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import ArtShip
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -54,11 +55,12 @@ class _FakeSubsystem:
         return 0
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     """Exposes exactly two of _DAMAGE_SOURCE_GETTERS so _iter_subsystems
     yields two subsystems, lining up 1:1 with _FAKE_DESCRIPTORS."""
 
     def __init__(self):
+        super().__init__()
         self._hull = _FakeSubsystem()
         self._sensors = _FakeSubsystem()
 

@@ -1,11 +1,13 @@
+from tests.helpers.art_ship import ArtShip
 from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.ui.ship_property_viewer import subsystem_world_position
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def __init__(self, loc, rot):
+        super().__init__()
         self._loc, self._rot = loc, rot
     def GetWorldLocation(self):
         return self._loc
@@ -127,8 +129,9 @@ class _StubSubsystem:
     def GetCondition(self): return _sm.get(self, '_condition')
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     def __init__(self, subs):
+        super().__init__()
         self._subs = subs
         for s in subs:
             s.parent_ship = self

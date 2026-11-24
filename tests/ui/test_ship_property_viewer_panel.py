@@ -1,3 +1,4 @@
+from tests.helpers.art_ship import ArtShip, real_ship_getter
 import json
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 
@@ -19,7 +20,7 @@ def test_open_builds_descriptors_and_payload_lists_subsystems(monkeypatch):
     fake = [{"name": "Phaser 1", "icon_id": 2, "world_pos": (0, 1, 0),
              "state": "healthy", "properties": {"name": "Phaser 1"}}]
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: fake)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     assert p.is_open() is True
     data = _payload_data(p.render_payload())
@@ -40,7 +41,7 @@ def test_select_pin_sets_popover_payload(monkeypatch):
              "state": "healthy",
              "properties": {"name": "Phaser 1", "type": "PhaserBank"}}]
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: fake)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     assert p.dispatch_event("select_pin:0") is True
     assert p.selected_index == 0
@@ -53,7 +54,7 @@ def test_reopen_with_same_pin_count_repushes(monkeypatch):
     fake = [{"name": "Phaser 1", "icon_id": 2, "world_pos": (0, 1, 0),
              "state": "healthy", "properties": {"name": "Phaser 1"}}]
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: fake)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     assert p.render_payload() is not None      # first push
     assert p.render_payload() is None          # unchanged → diffed out
@@ -72,7 +73,7 @@ def test_camera_frames_ship_in_world_space_not_origin(monkeypatch):
             {"name": "B", "world_pos": (500.0, -1.0, 0.0),
              "state": "healthy", "properties": {}, "icon_id": 6}]
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: fake)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     assert abs(p.camera.target[0] - 500.0) < 1e-6
     assert p.camera.distance < 50.0   # framed to the cloud, not the 500 GU offset
@@ -84,7 +85,7 @@ def test_close_after_open_emits_hide_payload(monkeypatch):
                         lambda ship: [{"name": "A", "world_pos": (0, 0, 0),
                                        "state": "healthy", "properties": {},
                                        "icon_id": 6}])
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open(); p.render_payload()
     p.close()
     payload = p.render_payload()
@@ -97,7 +98,7 @@ def test_deselect_noop_returns_false(monkeypatch):
     fake = [{"name": "Phaser 1", "icon_id": 2, "world_pos": (0, 1, 0),
              "state": "healthy", "properties": {}}]
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: fake)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p.render_payload()  # consume first push
     # deselect when nothing selected → no-op, no re-push
@@ -144,7 +145,7 @@ class _FakeHost:
 def _open_panel(monkeypatch, descriptors=None):
     monkeypatch.setattr(_mod, "build_descriptors",
                         lambda ship: descriptors or [])
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     return p
 
@@ -284,7 +285,7 @@ def test_frame_to_bounds_centers_and_fills(monkeypatch):
                         lambda ship: [{"name": "A", "world_pos": (0, 0, 0),
                                        "state": "healthy", "properties": {},
                                        "icon_id": 6}])
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p.frame_to_bounds((100.0, 50.0, -7.0), 8.0)
     assert p.camera.target == (100.0, 50.0, -7.0)
@@ -365,7 +366,7 @@ def test_payload_lists_subsystems_with_targetable_and_condition(monkeypatch):
          "condition_pct": None, "properties": {"name": "Shuttle Bay"}},
     ]
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: fake)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     data = _payload_data(p.render_payload())
     # Descriptor rows carry `index`; the running-light rows that follow
@@ -522,7 +523,7 @@ _GROUPED = [
 def _open_grouped(monkeypatch):
     import engine.ui.ship_property_viewer_panel as mod
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: _GROUPED)
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     return p
 
@@ -570,7 +571,7 @@ def test_expansion_resets_on_reopen(monkeypatch):
 import json as _json
 
 
-class _RadiusShip:
+class _RadiusShip(ArtShip):
     def GetScript(self):
         return "ships.Galaxy"
 
@@ -793,7 +794,7 @@ def _light_descriptor(name):
             "properties": {"name": name, "radius": 0.25}}
 
 
-class _LightShip:
+class _LightShip(ArtShip):
     def GetScript(self): return "ships.Galaxy"
 
 
@@ -1148,7 +1149,7 @@ def test_add_light_rejected_on_descriptor_without_light_region(monkeypatch):
              "condition_pct": None, "parent_index": None,
              "properties": {"name": "Shuttle Bay"}}   # NO light_region key
     monkeypatch.setattr(mod, "build_descriptors", lambda ship: [mount])
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     assert p.dispatch_event("add_light:0") is False
     assert p._has_light(0) is False

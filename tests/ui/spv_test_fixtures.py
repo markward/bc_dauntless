@@ -19,6 +19,7 @@ from engine.ui import decal_editor
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 UNRIGGED_LEAF = "spvcharacterisationtest"
 
@@ -115,11 +116,12 @@ class _FakeSubsystem:
         return 0
 
 
-class _Ship:
+class _Ship(ArtShip):
     """An unrigged hull at the world origin, identity rotation: world ==
     body for every hardpoint gizmo."""
 
     def __init__(self):
+        super().__init__()
         self._hull = _FakeSubsystem()
         art_members.set_leaf(self, UNRIGGED_LEAF)
         art_members.put(self, poses={})

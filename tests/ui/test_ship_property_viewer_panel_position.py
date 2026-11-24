@@ -2,6 +2,7 @@
 import json
 
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import real_ship_getter
 
 
 def _payload_data(payload):
@@ -14,7 +15,7 @@ class _FakeTarget:
 
 
 def _panel_with_one_subsystem(monkeypatch, baked_pos=(0.0, 1.0, 0.0)):
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Center Impulse", "kind": "subsystem",

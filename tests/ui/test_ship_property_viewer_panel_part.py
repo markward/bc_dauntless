@@ -18,6 +18,7 @@ from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -62,8 +63,9 @@ class _FakeSubsystem:
         return 0
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def __init__(self):
+        super().__init__()
         self._hull = _FakeSubsystem()
         self._sensors = _FakeSubsystem()
 
@@ -273,7 +275,7 @@ def test_an_unbreakable_part_never_saves_a_break_call(make_panel):
                for c in calls)
 
 
-class _RotShip:
+class _RotShip(ArtShip):
     """Just enough of a ship for transform_gizmo()/rotate_gizmo() to place an
     origin: identity world transform (no rotation/translation to account
     for)."""

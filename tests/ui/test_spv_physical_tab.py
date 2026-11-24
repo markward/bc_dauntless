@@ -20,6 +20,7 @@ from engine.appc.properties import TGModelProperty, TGModelPropertySet
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 _LEAF = "spvphysicaltest"
 
@@ -77,8 +78,9 @@ class _Sub:
         return 0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, lights=()):
+        super().__init__()
         self._hull = _Sub()
         art_members.set_leaf(self, _LEAF)
         art_members.put(self, poses={})
