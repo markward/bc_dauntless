@@ -399,9 +399,9 @@ void install(py::module_& m) {
             d["python_offsets"] = g_python_offsets;
             return d;
         },
-        "The §12 counts: NODE-record reads, owner locations a class's own "
-        "method answered, containing sets of owners that are no ObjectClass "
-        "(asked by attribute), offsets Python answered.");
+        "The §12 counts: NODE-record reads, containing sets of owners "
+        "that are no ObjectClass (asked by attribute), offsets Python "
+        "answered.");
     m.def(
         "audio_attach_clear",
         [] {

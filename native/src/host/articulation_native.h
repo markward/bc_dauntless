@@ -90,12 +90,14 @@
 // ObjectClass and a ship that is none alike), before an argument is
 // validated and before the ship script is asked (ship_for_write: the leaf
 // write, force_pose, force_part_pose, force_state_poses). A read that fills
-// a cache is a write: leaf_for (art_leaf_for, leaf_of) asks the ship script
-// and fills the ship's leaf, so it refuses off the main thread first too,
-// even for a leaf already cached; any other entry that needs a leaf not
-// resolved yet (posed_part_names, time_to_reach, part_transform_point /
-// _vector, part_for_live_point) refuses off the main thread before the
-// script is asked. Other reads answer anywhere. The GIL is held.
+// a cache is a write. The entries art_leaf_for and leaf_of ask the ship
+// script and fill the ship's leaf, so they refuse off the main thread
+// first, even for a leaf already cached. The C leaf_for behind every other
+// entry that needs a leaf (posed_part_names, time_to_reach,
+// part_transform_point / _vector, part_for_live_point) answers a leaf
+// already kept anywhere, and refuses off the main thread only for one not
+// resolved yet, before the script is asked. Other reads answer anywhere.
+// The GIL is held.
 #pragma once
 
 #include <Python.h>

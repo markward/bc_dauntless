@@ -953,7 +953,7 @@ void step_heading(py::handle ship, const py::object& fo, double dt) {
 
 }  // namespace
 
-// warp_flight.step.
+// The deleted warp_flight.step.
 bool flight_step(PyObject* ship_ptr, double dt) {
     py::handle ship(ship_ptr);
     py::object fo = flight_obj(ship);
@@ -1043,7 +1043,7 @@ PyObject* stop_in_system_warp(PyObject* self, PyObject*) {
     Py_RETURN_NONE;
 }
 
-// ── The dash's flights (dash_native.cc) ────────────────────────────────────
+// ── The dash's flights (THE DASH, below) ───────────────────────────────────
 
 py::object make_set_course_flight(const V3& end, std::shared_ptr<dauntless::combat::warp_path::Path> path) {
     py::object fo = new_flight();
@@ -1081,7 +1081,7 @@ std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* shi
 
 void ship_set_warp_state(PyObject* ship, std::int64_t state) { set_warp_state(py::handle(ship), state); }
 
-// ── THE DASH (the deleted engine/appc/dash.py) ─────────────────────────────
+// ── THE DASH (engine/appc/dash.py's deleted state machine) ─────────────────
 //
 // The player's Set Course dash within one system and the Warp on Heading
 // dash (in-system-warp spec §2): its record and its per-frame state machine

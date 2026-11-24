@@ -49,9 +49,9 @@ double g_hysteresis = 0.0;
 // The §12 rule's counts (render_reconcile_counts; zeroed by
 // reset_mission_state, render_reconcile_reset_counts): offsets
 // frames.offset_between answered (a set with no live Set row, or an
-// unresolved frame); locations a class's own GetWorldLocation answered;
-// the player's containing set frames.containing_set answered (a class whose
-// GetContainingSet is not a C getter).
+// unresolved frame); the containing set of a player that is no ObjectClass,
+// asked by attribute (containing_set below). There is no location count:
+// a location is the shared C read (world_location below).
 std::int64_t g_python_offsets = 0;
 std::int64_t g_python_containing = 0;
 
@@ -95,8 +95,9 @@ std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
 
 // `ship.GetWorldLocation()` as three doubles, the SIM pose: the shared read
 // (frames_rows.h sim_world_location; W-6), a ship routed by TYPE to its C
-// getter's store read (checkpoint A sweep A6-4d). A raised read propagates; a returned point is read as
-// a stock TGPoint3's float slots, else by its x / y / z (an error raises).
+// getter's store read (checkpoint A sweep A6-4d). A raised read
+// propagates; a returned point is read as a stock TGPoint3's float slots,
+// else by its x / y / z (an error raises).
 Vec3 world_location(PyObject* ship) {
     Vec3 out{};
     py::object loc;

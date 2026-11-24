@@ -143,8 +143,8 @@ void cascade_reset(CascadeTable<S>& t) {
     replace(t.live, {});
 }
 
-// subsystem_cascade.advance(dt). Hooks: fire(ship) (subsystem_cascade._fire;
-// 0, or -1 to abort).
+// subsystem_cascade.advance(dt). Hooks: fire(ship) (the C fire,
+// subsystem_deliveries.h cascade_fire; 0, or -1 to abort).
 template <class S, class Hooks>
 int cascade_advance(CascadeTable<S>& t, double dt, Hooks& h) {
     if (t.live.empty()) return 0;

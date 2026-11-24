@@ -58,24 +58,24 @@ void end_in_system_warp(PyObject* ship, const char* reason);
 // Whether `ship` has a live flight (IsDoingInSystemWarp's first test).
 bool has_flight(PyObject* ship);
 
-// warp_flight.step: one tick of the ship's flight (the motion stage's warp
+// The deleted warp_flight.step: one tick of the ship's flight (the motion stage's warp
 // row, travel's stop-and-callout: the flight may post ET_IN_SYSTEM_WARP,
 // whose handlers run at once). False while an AI flight holds for its
 // parts. Throws pybind11::error_already_set on a Python error.
 bool flight_step(PyObject* ship, double dt);
 
-// ── For the dash (dash_native.cc) ──────────────────────────────────────────
+// ── For the dash (travel_native.cc's dash section) ─────────────────────────
 pybind11::object make_set_course_flight(const dauntless::combat::warp_path::V3& end,
                                         std::shared_ptr<dauntless::combat::warp_path::Path> path);
 pybind11::object make_heading_flight(const dauntless::combat::warp_path::V3& heading,
                                      double engaged, std::map<std::string, double> standoffs);
-// ShipClass.begin_warp_flight: store the flight, post ET_IN_SYSTEM_WARP True.
+// The deleted ShipClass.begin_warp_flight: store the flight, post ET_IN_SYSTEM_WARP True.
 void start_flight(PyObject* ship, const pybind11::object& flight);
 // The ship's live flight object, or None.
 pybind11::object live_flight(PyObject* ship);
 // A flight's ended_reason (nullopt: None).
 std::optional<std::string> ended_reason(const pybind11::object& flight);
-// warp_flight.obstacles_for(ship).
+// The deleted warp_flight.obstacles_for(ship).
 std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* ship);
 // warp_state.set_state(ship, state) over the warp engine's row.
 void ship_set_warp_state(PyObject* ship, std::int64_t state);
@@ -92,7 +92,8 @@ bool warp_is_ship_warping(PyObject* obj);
 bool warp_is_arriving(PyObject* ship);
 // warp_state.end_flythrough(ship): release a flythrough ship
 // (WES_NOT_WARPING); None releases every one. The main-thread rule and the
-// compute tripwire first (a ship only).
+// compute tripwire first, for both: a ship through may_write, None through
+// may_write_registry.
 void warp_end_flythrough(PyObject* ship);
 
 }  // namespace dauntless::host::travel

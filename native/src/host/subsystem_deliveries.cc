@@ -187,6 +187,13 @@ int stop_weapons(PyObject* cloak) {
             if (!system) return guarded(-1, "cloak weapons stop");
         }
         if (system.get() == Py_None) continue;
+        // StopFiring is resolved TWICE per system: has_attr is a real
+        // attribute lookup (a descriptor's __get__ runs there, before the
+        // stop), then ncall0 resolves it again on its own (the C function
+        // when an App class declares it, else the attribute). A class whose
+        // StopFiring lookup has a side effect therefore sees it before each
+        // stop: tests/unit/test_stage4d_defensive_cloak.py's _FlushOnLookup
+        // is coupled to that order (checkpoint A sweep A4 m5).
         const int has = has_attr(system.get(), "StopFiring");
         if (has < 0) return guarded(-1, "cloak weapons stop");
         if (!has) continue;

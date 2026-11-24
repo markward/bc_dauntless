@@ -70,8 +70,8 @@
 // death.cascade / death.mark_dead / death.clear_locks sub-scopes are gone,
 // their time is in death.ship: a C span recorded through
 // frame_profiler.record() (ComputeSpan, the k*.compute rows) is a leaf and
-// cannot parent the Python casc.* scopes the blasts open, so they fold
-// (perf-register.md note 2026-11-19).
+// cannot parent a Python scope, so they fold (perf-register.md note
+// 2026-11-19).
 //
 // GC (our design; Review Focus 3): the table is a process-wide C root, never reachable from a Python object, exactly as the
 // deleted `ship_death._active` module list (reachable from its module) was

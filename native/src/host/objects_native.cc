@@ -234,9 +234,12 @@ int refuse_off_main(PyObject* self, const char* method) {
     return -1;
 }
 
-// A write of a member no kernel reads (the flags, the inertia, the
-// visible-damage modifiers, the deleted mark): THE MAIN-THREAD RULE, then
-// the record (no tripwire, no epoch bump). nullptr with the error.
+// THE MAIN-THREAD RULE, then the record: no tripwire and no epoch bump
+// here. nullptr with the error. Most callers write a member no kernel
+// reads (the flags, the inertia, the visible-damage modifiers). Two write
+// a field the kernels do read, and bump the epoch themselves when the
+// object has a row: py_refresh_containing_set (_containing_set) and
+// py_mark_deleted (obj_deleted).
 cb::ObjectRow* mrec(PyObject* self, const char* method) {
     if (refuse_off_main(self, method) < 0) return nullptr;
     return rec(self);
@@ -468,7 +471,14 @@ bool facade_u32(PyObject* v, std::uint32_t* out) {
 }
 
 // `NativeTransformStore.<m.method>(*xf, *tail)`'s unpack and argument
-// checks: 0 with *i, *g, or -1 with the facade's error set.
+// checks: 0 with *i, *g, or -1 with the facade's error set. The error TEXT
+// is written out here, copied from what CPython's `*` unpack and pybind11's
+// dispatcher say today ("Value after * must be an iterable", the arity
+// wording, pybind's "incompatible function arguments" block with its
+// signature strings): a CPython or pybind11 upgrade can change theirs and
+// leave these behind. The types are the contract; the text is pinned by
+// tests/unit/test_checkpoint_a_c_lookups_a8c4.py, which catches the drift
+// (checkpoint A sweep A8c-4, M21 / m7).
 int facade_handle(PyObject* xf, const FacadeMethod& m, PyObject* tail, std::uint32_t* i,
                   std::uint32_t* g) {
     PyObject* items = PyTuple_CheckExact(xf) ? Py_NewRef(xf) : PySequence_Tuple(xf);

@@ -549,10 +549,14 @@ PyObject* chain_set_condition(PyObject* self, PyObject* value, PyObject* killer,
 //             written); the record writes refuse too (wrec).
 //   PARKING   the state is numbers in the record (no handle), so it moves
 //             whole with the parked record and its watchers keep reading it.
-// An encoding the record cannot hold (a watcher whose `_checks` or `_value`
-// was replaced behind its methods, a slot a test assigned by hand) reads as
-// not ok (0) for the generator and the plant, as the deleted encoding's,
-// and raises TypeError for a condition watcher, as it did.
+// A slot assigned by hand runs no code here: the new watcher is not adopted
+// and the record does not follow it (no engine code or SDK setter writes
+// one). At the owner's next push, an encoding the record cannot hold (a
+// watcher whose `_checks` or `_value` was replaced behind its methods, a
+// slot holding a watcher this owner did not adopt) writes not ok (0) for
+// the generator and the plant, the rest of their state kept
+// (push_owned_watch), and raises TypeError for a condition watcher
+// (push_cond_watch).
 
 namespace {
 
@@ -1311,7 +1315,11 @@ int init_kind(PyObject* self, long kind) {
 // The parked moves' field list (everything this family owns in the row):
 // copied from a const source (park keeps the row), MOVED from an rvalue one
 // (unpark deletes the parked record after it: no list or name is copied;
-// checkpoint A sweep 9f-N3).
+// checkpoint A sweep 9f-N3). A HAND-KEPT list: a field added to the row
+// belongs here, unless registration writes it again from the class or the
+// instance, in which case it is named with its reason in the REDERIVED
+// list of tests/unit/test_subsystem_park_family.py (R-t9-4: that test
+// walks every Subsystem field id and fails for one in neither place).
 template <class F>
 void copy_family(F&& f, Row& t) {
     static_assert(std::is_same_v<std::remove_cv_t<std::remove_reference_t<F>>, Row>);

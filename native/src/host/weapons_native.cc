@@ -2290,7 +2290,8 @@ int need(PyObject* ops, Py_ssize_t n, const char* kind) {
     return -1;
 }
 
-// The deleted `_post_weapon_fired(weapon, target)`.
+// The engine's deleted Python `_post_weapon_fired(weapon, target)` (its
+// frozen copy: tests/helpers/weapon_fired.py).
 int post_weapon_fired(PyObject* weapon, PyObject* target) {
     if (effect_drain::deferring()) {
         void* ptrs[2] = {Py_NewRef(weapon), Py_NewRef(target)};

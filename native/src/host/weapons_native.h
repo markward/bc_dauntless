@@ -15,11 +15,12 @@
 //   SubsystemTube, SubsystemTorpedoSystem, SubsystemPhaserSystem,
 //   SubsystemTractorSystem), an ammo type's its Ammo row (mirror.h AmmoRow).
 //   The family's C methods (methods/weapon.def) read and write them; no
-//   Python descriptor holds them, except, until the tasks that move their
-//   writers: the ten energy-weapon and tube values ships.py's
-//   SetupProperties writes by attribute (Task 13), and the pulse cannon's
-//   charge watcher with its check count (`_charge_watcher`, `_watch_checks`:
-//   the watchers move as one family, a Task 10 fix round).
+//   Python descriptor holds them. SetupProperties' pass 4 is C and writes
+//   the energy-weapon and tube values into the record (ships_native.cc).
+//   The pulse cannon's charge watcher (`_charge_watcher`) is a Python-object
+//   slot whose state (`_watch_checks`, `_watch_value`) is the pulse record's
+//   (subsystems_native.cc THE WATCHERS; weapons_native.cc THE PULSE CANNON'S
+//   CHARGE WATCHER).
 //
 //   UpdateCharge IS THE C K0 STEP (k0_charging.h step_energy / step_pulse /
 //   pulse_watch on the one weapon): its writes land in the record and its
