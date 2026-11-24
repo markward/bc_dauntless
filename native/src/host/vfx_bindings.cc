@@ -21,6 +21,7 @@
 #include <pybind11/stl.h>
 
 #include "app_rows.h"
+#include "cxx_errors.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
 #include "frames_rows.h"
@@ -483,6 +484,7 @@ void hit_spawn_body(py::handle position, py::handle normal, py::handle severity,
                     py::handle instance_id, py::handle body_point,
                     py::handle body_normal, py::handle weapon_kind,
                     py::handle spark_count, py::handle pset) {
+    cxx_errors::fault_point("vfx.hit_spawn");
     hit_spawn(position, normal, severity, instance_id, body_point, body_normal,
               weapon_kind, spark_count, pset);
 }

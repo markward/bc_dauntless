@@ -26,6 +26,7 @@
 #include <Python.h>
 #include <pybind11/pybind11.h>
 
+#include "cxx_errors.h"
 #include "dev_log.h"
 
 #include <string>
@@ -140,8 +141,13 @@ inline int swallow_logged(const char* context) {
 }
 
 // `try: f() except Exception as _e: log_swallowed(context, _e)` for C++
-// bodies that raise py::error_already_set: 1 ran, 0 swallowed (logged as
-// swallow_logged does); a BaseException, or a failing log, is rethrown.
+// bodies: 1 ran, 0 swallowed (logged as swallow_logged does); a
+// BaseException, or a failing log, is rethrown (as error_already_set).
+// EVERY C++ exception is first the Python error pybind's dispatcher made
+// of it (cxx_errors.h set_from_current: a bad_alloc is MemoryError, a
+// cast_error RuntimeError, ...), then swallowed like any Exception: what
+// a body called through its pybind binding got before it became a direct
+// C call (F4d's hit_vfx spawn; checkpoint A sweep A7-X8, Ruling CPA-3 D5).
 template <class F>
 int swallow_cxx(const char* context, F&& f) {
     try {
@@ -150,9 +156,12 @@ int swallow_cxx(const char* context, F&& f) {
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
         e.restore();
-        if (swallow_logged(context) < 0) throw py::error_already_set();
-        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) throw py::error_already_set();
     }
+    if (swallow_logged(context) < 0) throw py::error_already_set();
+    return 0;
 }
 
 }  // namespace dauntless::host::walk_support

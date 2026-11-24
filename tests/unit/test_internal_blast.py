@@ -205,3 +205,30 @@ def test_the_flash_observer_stands_in_for_each_exit_flash(rig):
     (row,) = _h.hit_vfx_rows()[before:]
     p = seen[0][0]
     assert row[0] == pytest.approx((p.x, p.y, p.z))
+
+
+def test_a_cxx_error_in_an_exit_flash_is_swallowed_as_the_blasts(
+        rig, monkeypatch):
+    """Checkpoint A sweep A7-X8 (D5): the exit flash is hit_vfx.spawn's C
+    body called directly (F4d), inside the blast's swallow ("internal
+    blast"). A C++ exception there (fault point "vfx.hit_spawn") is logged
+    and swallowed as the binding's translated error was before F4d, not
+    let out of the swallow."""
+    import _dauntless_host as _h
+    from tests.helpers import swallow_observer
+    seen = []
+    swallow_observer.intercept(
+        monkeypatch, lambda context, exc: seen.append((context, type(exc))))
+    ship = rig.ship()
+    rig.realise(ship)
+    sensors = _sensors(ship)
+    sensors.SetRadius(2.0)
+    ib.queue(sensors)
+    _h.cxx_set_fault("vfx.hit_spawn")
+    try:
+        assert ib.advance(0.0, ship_instances=rig.instances) is None
+    finally:
+        _h.cxx_set_fault(None)
+    assert seen == [("internal blast", MemoryError)]
+    assert len(rig.named("hull_damage_add")) >= 1
+    assert ib.entries() == []
