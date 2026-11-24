@@ -1137,9 +1137,11 @@ class WarpSequence(TGSequence):
         set: nothing will carry it out now, so it is released as it would
         have been at the delete (objects.forget_deleted_all; our design,
         Stage 4c fixes). A ship that already left (in the warp set or its
-        destination) or was never in a set is untouched."""
+        destination), was never in a set, or no ship at all is untouched."""
         import App
         ship = self._ship
+        if ship is None:
+            return
         import _dauntless_host
         if _dauntless_host.object_is_deleted(ship):
             return

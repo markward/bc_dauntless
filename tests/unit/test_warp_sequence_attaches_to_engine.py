@@ -120,3 +120,12 @@ def test_abort_also_detaches():
     assert ship.GetWarpEngineSubsystem().GetWarpSequence() is seq
     seq.Abort()
     assert ship.GetWarpEngineSubsystem().GetWarpSequence() is None
+
+
+@pytest.mark.parametrize("end", ["Stop", "Abort"])
+def test_a_sequence_with_no_ship_ends_quietly(end):
+    """A WarpSequence holding no ship (`_ship = None`) stops or aborts
+    without raising: there is no stranded ship to release."""
+    from engine.appc.warp import WarpSequence
+    seq = WarpSequence(None, "S", 0.0, "Player Start")
+    getattr(seq, end)()
