@@ -41,9 +41,10 @@
 //      call reaches the stock fixed getter (method_getters' g_loc_verdicts)
 //      is the transform store's SIM position read here (no point built);
 //      a class or instance with its own GetWorldLocation is called by
-//      attribute, counted (python_locations). The owner's containing set by
-//      its GetContainingSet (the C slot getter; any other callable is
-//      called by attribute too, counted python_containing).
+//      attribute, counted (python_locations). The owner's containing set:
+//      an ObjectClass's C GetContainingSet (a patch or an override seen by
+//      Python callers only; checkpoint A sweep A8c-4); only an owner that
+//      is no ObjectClass is asked by attribute, counted python_containing.
 //      NODE record: getattr(node, "GetWorldLocation", None); None -> None;
 //      the call raising an Exception -> None; a None point -> None; x / y /
 //      z read with getattr(..., None), each isinstance(int, float) or None;

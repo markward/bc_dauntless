@@ -2140,7 +2140,11 @@ PyObject* plain_step_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
                   : PyObject_GetAttr(ai, n->script_instance));
         if (!v) return nullptr;
         if (v.get() == Py_None) {
-            v = Ref(py_call(PyObject_CallMethodNoArgs(ai, n->get_script_instance)));
+            // The node's C GetScriptInstance (call_native; checkpoint A sweep
+            // A8c-4, M13): a patch or an override is seen by Python callers
+            // only.
+            v = Ref(py_call(dauntless::host::method_table::call_native(
+                ai, "GetScriptInstance", n->get_script_instance, nullptr, 0)));
             if (!v) return nullptr;
         }
         f.inst = std::move(v);
@@ -4443,7 +4447,10 @@ int detach_by_attributes(const Ctx& c, PyObject* ai) {
     while (PyObject* item = PyIter_Next(it.get())) {
         node = Ref(item);
         //     if node.HasFocus(): _dispatch_lost_focus(node)  (its C body)
-        Ref focus(py_call(PyObject_CallMethodNoArgs(node.get(), has_focus)));
+        // HasFocus is the node's C function (call_native; checkpoint A sweep
+        // A8c-4, M12): a patch or an override is seen by Python callers only.
+        Ref focus(py_call(dauntless::host::method_table::call_native(node.get(), "HasFocus",
+                                                                     has_focus, nullptr, 0)));
         if (!focus) return -1;
         const int t = PyObject_IsTrue(focus.get());
         if (t < 0) return -1;

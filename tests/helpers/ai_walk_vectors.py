@@ -23,7 +23,9 @@ reaches:
 
 * PlainAI: ``GetScriptInstance``, logged only for a call made while the
   node's ``_script_instance`` is None (the native walk reads
-  ``_script_instance`` and calls the method only then); the script
+  ``_script_instance`` and calls the method only then: its C function, so
+  the walk's call is logged by the App-call observer, the wrapper's Python
+  callers'); the script
   instance's ``Update`` / ``GetNextUpdateTime`` / ``GotFocus`` /
   ``LostFocus`` / ``Reset``;
 * PreprocessingAI: the preprocessor method named by ``_preprocessing_method``
@@ -657,9 +659,21 @@ class _Recorder:
         # calls ShipClass's C ClearAI, Ruling OVR-1 slice 4g): the TEST-ONLY
         # App-call observer (method_table.h) logs it as the instance wrapper
         # (instrument) logs a Python caller's, a scene's stand-in
-        # (clear_ai_stand_in) in place of the body; every other native App
-        # call runs its body unlogged. Run clears it (run_scene's finally).
+        # (clear_ai_stand_in) in place of the body. So is a PlainAI's
+        # GetScriptInstance as the walk calls it (its C function,
+        # checkpoint A sweep A8c-4 M13): on an instrumented node, while its
+        # `_script_instance` is None (the wrapper's gate), under the
+        # wrapper's name and key. Every other native App call runs its body
+        # unlogged. Run clears it (run_scene's finally).
         def observe_call(obj, name, args, body):
+            if name == "GetScriptInstance":
+                own = getattr(obj, "__dict__", None)
+                wrapped = own is not None and getattr(
+                    own.get("GetScriptInstance"), "_diff_wrapped", False)
+                if wrapped and obj._script_instance is None:
+                    return record("GetScriptInstance", node_key(obj),
+                                  lambda *a: body(obj, *a), tuple(args), {})
+                return body(obj, *args)
             if name != "ClearAI":
                 return body(obj, *args)
 

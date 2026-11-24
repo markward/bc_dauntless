@@ -366,14 +366,16 @@ int silence(PyObject* ship, PyObject* dead, const char* what, On on) {
         auto body = [&]() -> int {
             Ref from(getattr_or_none(c, "_emit_from"));
             if (!from) return -1;
+            // stop_emitting is the controller's C function (ncall:
+            // call_native; checkpoint A sweep A8c-4).
             if (in_ids(from.get(), dead)) {
-                Ref r(PyObject_CallMethod(c, "stop_emitting", nullptr));
+                Ref r(ncall(c, "stop_emitting", {}));
                 return r ? 0 : -1;
             }
             if (from.get() != ship) return 0;
             const int hit = on(c);
             if (hit <= 0) return hit;
-            Ref r(PyObject_CallMethod(c, "stop_emitting", nullptr));
+            Ref r(ncall(c, "stop_emitting", {}));
             return r ? 0 : -1;
         };
         if (body() < 0 && swallow(what) < 0) return -1;
@@ -733,14 +735,19 @@ PyObject* mounted_subsystems(PyObject* ship, bool keep_raising) {
             if (t < 0) return nullptr;
             if (!t) continue;  // not a subsystem: no mount
         }
-        Ref get(PyObject_GetAttrString(sub, "GetPosition"));
-        if (!get) {
-            if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-                PyErr_Clear();
+        // hasattr(sub, "GetPosition"): a subsystem's is its C function
+        // (resolve_fixed; checkpoint A sweep A8c-4, M15), so only an object no
+        // App class declares it on is probed by attribute.
+        if (mt::resolve_fixed(sub, "GetPosition") == nullptr) {
+            Ref get(PyObject_GetAttrString(sub, "GetPosition"));
+            if (!get) {
+                if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                    PyErr_Clear();
+                    continue;
+                }
+                if (pass() < 0 || keep(sub) < 0) return nullptr;
                 continue;
             }
-            if (pass() < 0 || keep(sub) < 0) return nullptr;
-            continue;
         }
         Ref pos(ncall(sub, "GetPosition", {}));
         if (!pos) {

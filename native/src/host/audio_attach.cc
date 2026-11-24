@@ -30,6 +30,7 @@
 #include "dauntless/combat/mirror.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
+#include "objects_native.h"
 #include "gil_guard.h"
 #include "store_offmain.h"
 #include "sys_module.h"
@@ -205,14 +206,20 @@ bool owner_location(PyObject* owner, Vec3& out) {
     return point_of(loc.ptr(), out);
 }
 
-// _ObjectNodeRef.GetContainingSet: owner.GetContainingSet(), the C slot
-// getter (counted when the type resolves anything else).
+// _ObjectNodeRef.GetContainingSet: owner.GetContainingSet() as native code
+// calls it -- an ObjectClass owner's C getter (objects_native.h
+// containing_set_of; checkpoint A sweep A8c-4, M7: a patch or an override
+// is seen by Python callers only). Only an owner that is no ObjectClass is
+// asked by attribute, counted (python_containing).
 py::object owner_set(PyObject* owner) {
+    if (objects::is_object_class(owner)) {
+        PyObject* s = objects::containing_set_of(owner);
+        if (s == nullptr) throw py::error_already_set();
+        return py::reinterpret_steal<py::object>(s);
+    }
+    ++g_python_containing;
     static PyObject* name = nullptr;
     name_of(name, "GetContainingSet");
-    PyObject* found = _PyType_Lookup(Py_TYPE(owner), name);  // borrowed
-    if (found == nullptr || !Py_IS_TYPE(found, &PyMethodDescr_Type))
-        ++g_python_containing;
     PyObject* r = PyObject_CallMethodNoArgs(owner, name);
     if (r == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<py::object>(r);
@@ -394,8 +401,9 @@ void install(py::module_& m) {
             d["python_offsets"] = g_python_offsets;
             return d;
         },
-        "The §12 counts: NODE-record reads, owner locations / containing "
-        "sets a class's own method answered, offsets Python answered.");
+        "The §12 counts: NODE-record reads, owner locations a class's own "
+        "method answered, containing sets of owners that are no ObjectClass "
+        "(asked by attribute), offsets Python answered.");
     m.def(
         "audio_attach_clear",
         [] {

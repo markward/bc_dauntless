@@ -824,7 +824,15 @@ void blast(const dq::BlastEntry<Obj>& e, const Obj& iid) {
     }
     const std::vector<Exit> exits = find_exits(iid, centre, radius, dirs);
     py::object name = py::str("?");
-    if (PyObject_HasAttrString(sub.ptr(), "GetName")) name = sub.attr("GetName")();
+    // The subsystem's C GetName (call_native; checkpoint A sweep A8c-4, M14).
+    if (PyObject_HasAttrString(sub.ptr(), "GetName")) {
+        static PyObject* const get_name = PyUnicode_InternFromString("GetName");
+        if (get_name == nullptr) throw py::error_already_set();
+        PyObject* r = dauntless::host::method_table::call_native(sub.ptr(), "GetName", get_name,
+                                                                 nullptr, 0);
+        if (r == nullptr) throw py::error_already_set();
+        name = py::reinterpret_steal<py::object>(r);
+    }
     if (exits.empty()) {
         print_line(fmt_str("[internal-blast] %s contained (radius %.2f GU): no hull in reach",
                           py::make_tuple(name, radius)));

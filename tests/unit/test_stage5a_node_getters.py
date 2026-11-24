@@ -319,14 +319,26 @@ def test_the_walk_reads_the_script_instance_without_the_method(monkeypatch):
     for i in range(5):
         ai_driver.tick_ai(ai, float(i))
     assert (calls["n"], child.updates) == (0, 5)
-    # None: called once (it builds the instance), then never again.
-    other = _Child()
-    monkeypatch.setattr(PlainAI, "GetScriptInstance", _counting(calls, other))
+    # None: asked once (it builds the instance), then never again -- the
+    # C GetScriptInstance (checkpoint A sweep A8c-4, M13: the walk calls the
+    # C function, so the class patch is not entered; the App-call observer
+    # sees the call).
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name == "GetScriptInstance":
+            seen.append(obj)
+        return body(obj, *args)
     ai = PlainAI_Create(None, "lazy")
     assert ai._script_instance is None
-    for i in range(5):
-        ai_driver.tick_ai(ai, float(i))
-    assert (calls["n"], other.updates) == (1, 5)
+    _h.method_table_set_call_observer(observe)
+    try:
+        for i in range(5):
+            ai_driver.tick_ai(ai, float(i))
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert calls["n"] == 0 and seen == [ai]
+    assert ai._script_instance is not None      # the stock lazy instance
 
 
 def test_a_falsy_script_instance_is_used_as_it_is(monkeypatch):

@@ -123,6 +123,19 @@
 // stock-descriptor capture of the weapon systems' owned fields: the
 // target's C function is called, and the engage's writes are the weapon
 // family's C functions, weapons_native.h.)
+// (Checkpoint A sweep A8c-4 removed the native callers' remaining attribute
+// calls of C App methods (plan M1-M21 and the guard's findings): the
+// torpedo registry, the launch, the weapons' and the repair add's ncall
+// helpers (call_native, every calling convention), the sets' GetObject
+// (objects_native.h set_object_named: only the null set, BC's NULL pSet,
+// keeps its engine search by attribute), the group and delete broadcasts'
+// GetName, PlaceObjectByName, the rating's ObjectGroupWithInfo_Cast,
+// AddCondition's RegisterExternalFunctions, the audio and scene reconciles'
+// owner / player sets, the AI walk's HasFocus and GetScriptInstance, the
+// internal blast, the severance, a hull chunk's parent and the rock ghosts'
+// row-less ObjectClass peers (tests/unit/test_checkpoint_a_c_lookups_
+// a8c4.py). An object no App class declares the name on is still asked by
+// attribute; tests/unit/test_native_lookup_guard.py keeps the inventory.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):

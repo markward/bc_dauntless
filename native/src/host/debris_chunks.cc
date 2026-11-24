@@ -28,6 +28,7 @@
 #include "dauntless/combat/step_scan.h"
 #include "frames_rows.h"
 #include "instance_ops.h"
+#include "method_table.h"
 #include "scenegraph/instance.h"
 #include "store_offmain.h"
 #include "sys_module.h"
@@ -275,7 +276,15 @@ void release_parent_mask_if_clear(std::int64_t key, PyObject* obj) {
     const py::object coll = sys_module("engine.appc.collisions");
     const py::object scale_o = coll.attr("COLLISION_RADIUS_SCALE");
     const py::object contact_radius = coll.attr("contact_radius");
-    const py::object p = parent.attr("GetWorldLocation")();
+    // parent.GetWorldLocation() as native code calls it (call_native;
+    // checkpoint A sweep A8c-4, M16): an ObjectClass parent's C getter, the
+    // attribute only for a parent no App class declares it on.
+    static PyObject* const get_loc = PyUnicode_InternFromString("GetWorldLocation");
+    if (get_loc == nullptr) throw py::error_already_set();
+    PyObject* pl = dauntless::host::method_table::call_native(parent.ptr(), "GetWorldLocation",
+                                                              get_loc, nullptr, 0);
+    if (pl == nullptr) throw py::error_already_set();
+    const py::object p = py::reinterpret_steal<py::object>(pl);
     const double px = ws::as_float(p.attr("x"));
     const double py_ = ws::as_float(p.attr("y"));
     const double pz = ws::as_float(p.attr("z"));

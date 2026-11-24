@@ -54,8 +54,13 @@
 //                     from GetContainingSet, out of the walk): our design
 //                     for a state no production door makes (only a test's
 //                     row free leaves the handle behind).
-//   anything else     (no row: a test double, a mod object) the deleted
-//                     Python's reads through the C-API, in its order,
+//   a row-less ObjectClass (no Object row: its parked record; checkpoint A
+//                     sweep A8c-4) its C functions, overrides not seen: GONE
+//                     its C IsDead where an App class declares one (under
+//                     the swallow), then its C GetContainingSet is None;
+//                     location, radius and rock flag as a row peer's.
+//   anything else     (no ObjectClass: a test double, a mod object) the
+//                     deleted Python's reads through the C-API, in its order,
 //                     counted "rowless": getattr(type(obj), "IsDead", None)
 //                     called under its swallow, frames.containing_set(obj),
 //                     obj.GetWorldLocation(), collisions.contact_radius(obj)

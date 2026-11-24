@@ -589,3 +589,321 @@ def test_add_condition_wires_the_scripts_functions_through_c(monkeypatch):
     assert ("ConditionScript", "RegisterExternalFunctions") in seen
     if cond.GetConditionScript() is not None:
         assert hooked == [node]                  # the C body ran the hook
+
+
+# ── M7: an attached sound's owner set (audio_attach.cc) ─────────────────────
+
+class _OtherFrame(ShipClass):
+    """An owner whose Python GetContainingSet answers another frame's set."""
+    entered = []
+    other = None
+
+    def GetContainingSet(self):
+        _OtherFrame.entered.append(self)
+        return _OtherFrame.other
+
+
+def test_an_attached_sound_reads_its_owners_c_set(tmp_path):
+    from engine.audio import attached_sources
+    from engine.audio.tg_sound import (
+        TGSound, TGSoundManager, init_audio_for_tests, shutdown_audio_for_tests)
+    from tests.audio.test_attached_sources import _wav
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager.ClearRenderedSet()
+    attached_sources.reset_for_tests()
+    init_audio_for_tests()
+    try:
+        wav = tmp_path / "x.wav"
+        wav.write_bytes(_wav())
+        TGSoundManager.instance().LoadSound(str(wav), "A8c4", TGSound.LS_3D)
+        a = App.SetClass_Create()
+        App.g_kSetManager.AddSet(a, "A8c4 Audio A")
+        b = App.SetClass_Create()
+        App.g_kSetManager.AddSet(b, "A8c4 Audio B")
+        App.g_kSetManager.MakeRenderedSet("A8c4 Audio A")
+        ship = _OtherFrame()
+        ship.SetName("A8c4 Owner")
+        a.AddObjectToSet(ship, "A8c4 Owner")
+        ship.SetTranslateXYZ(1.0, 2.0, 3.0)
+        _OtherFrame.other = b
+        handle = TGSoundManager.instance().GetSound("A8c4").Play(
+            attach_node=ship.GetNode())
+        _h.audio_attach_clear_counts() if hasattr(_h, "audio_attach_clear_counts") else None
+        before = _h.audio_attach_counts()["python_containing"]
+        del _OtherFrame.entered[:]
+        _h.audio.clear_command_log()
+        attached_sources.pump(dt=0.016)
+        assert _OtherFrame.entered == []
+        moved = [tuple(c["f"][:3]) for c in _h.audio.debug_command_log()
+                 if c["op"] == "set_position"]
+        assert moved == [(1.0, 2.0, 3.0)]          # in the viewed frame: its C set
+        assert _h.audio_attached() == [handle._pid]
+        assert _h.audio_attach_counts()["python_containing"] == before
+    finally:
+        _OtherFrame.other = None
+        shutdown_audio_for_tests()
+        attached_sources.reset_for_tests()
+        App.g_kSetManager._sets.clear()
+        App.g_kSetManager.ClearRenderedSet()
+
+
+# ── M8: the scene reconcile's player set (render_reconcile.cc) ──────────────
+
+class _NoFrame(ShipClass):
+    """A player whose Python GetContainingSet answers no set."""
+
+    def GetContainingSet(self):
+        return None
+
+
+def test_the_reconcile_reads_the_players_c_set(monkeypatch):
+    from tests.unit.test_render_reconcile import (
+        _Renderer, _add_ship, _hidden, _make_set, _set_player)
+    from engine import host_loop
+    from engine.core.game import _set_current_game
+    monkeypatch.setattr(host_loop, "_ship_nif_path", lambda ship, **k: "fake.nif")
+    App.g_kSetManager.DeleteAllSets()
+    App.g_kSetManager.ClearRenderedSet()
+    host_loop._note_camera_eye(None)
+    _set_current_game(None)
+    r = _Renderer()
+    sess = host_loop.MissionSession(mission_name="t")
+    try:
+        main = _make_set("A8c4 Main")
+        cut = _make_set("A8c4 Cut")
+        p = _add_ship(main, "Player")
+        _add_ship(cut, "Extra", (5.0, 0.0, 0.0))
+        _set_player(p)
+        p.__class__ = _NoFrame
+        App.g_kSetManager.MakeRenderedSet("A8c4 Cut")
+        _h.render_reconcile_reset_counts()
+        host_loop._reconcile_runtime_instances(sess, r)
+        # The player's C set is "Main" (another frame): realized, hidden.
+        assert p in sess.ship_instances and _hidden(sess, p)
+        assert _h.render_reconcile_counts()["python_containing"] == 0
+    finally:
+        sess.teardown(r)
+        _set_current_game(None)
+        host_loop._note_camera_eye(None)
+        App.g_kSetManager.ClearRenderedSet()
+        App.g_kSetManager.DeleteAllSets()
+
+
+# ── M12 / M13: the AI walk's HasFocus and GetScriptInstance (aitree.cc) ─────
+
+class _Focus:
+    def __init__(self, log):
+        self.log = log
+
+    def Update(self):
+        return App.ArtificialIntelligence.US_ACTIVE
+
+    def GetNextUpdateTime(self):
+        return 100.0
+
+    def GotFocus(self):
+        self.log.append("GotFocus")
+
+    def LostFocus(self):
+        self.log.append("LostFocus")
+
+
+def test_the_rowless_detach_asks_has_focus_through_c(monkeypatch):
+    from engine.appc import ai_driver
+    from engine.appc.ai import PlainAI
+    from tests.helpers import ai_fields
+    log = []
+    leaf = PlainAI(None, "A8c4 leaf")
+    ai_fields.set(leaf, "_script_instance", _Focus(log))
+    ai_driver.tick_ai(leaf, 0.0)
+    assert leaf.HasFocus() and log == ["GotFocus"]
+    boom = _Boom("PlainAI.HasFocus")
+    monkeypatch.setattr(PlainAI, "HasFocus", boom)
+    seen = _observe()
+
+    class RowlessRoot:
+        def GetAllAIsInTree(self):
+            return [leaf]
+    _h.aitree_deactivate_tree(RowlessRoot())
+    assert boom.calls == []
+    assert ("PlainAI", "HasFocus") in seen
+    assert log == ["GotFocus", "LostFocus"]       # the C HasFocus answered 1
+
+
+def test_the_walk_builds_a_missing_script_instance_through_c(monkeypatch):
+    from engine.appc import ai_driver
+    from engine.appc.ai import PlainAI
+    from tests.helpers import ai_fields
+    leaf = PlainAI(None, "A8c4 bag")
+    assert ai_fields.attr(leaf, "_script_instance") is None
+    boom = _Boom("PlainAI.GetScriptInstance")
+    monkeypatch.setattr(PlainAI, "GetScriptInstance", boom)
+    seen = _observe()
+    ai_driver.tick_ai(leaf, 0.0)
+    assert boom.calls == []
+    assert ("PlainAI", "GetScriptInstance") in seen
+    assert ai_fields.attr(leaf, "_script_instance") is not None   # the C body built it
+
+
+# ── M14: the internal blast's subsystem name (damage_queues.cc) ─────────────
+
+def test_the_internal_blast_logs_the_subsystems_c_name(monkeypatch):
+    from engine.appc import internal_blast as ib
+    from engine.appc.subsystems import SensorSubsystem
+    from tests.helpers.damage_queue_rig import rig as _rig
+    ib.reset()
+    try:
+        with _rig(monkeypatch) as rig:
+            ship = rig.ship()
+            rig.realise(ship)
+            sensors = ship.GetSensorSubsystem()
+            name = sensors.GetName()
+            sensors.SetRadius(0.01)                   # buried: contained
+            boom = _Boom("SensorSubsystem.GetName")
+            monkeypatch.setattr(SensorSubsystem, "GetName", boom)
+            printed = []                              # the rig silences print
+            monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(a))
+            seen = _observe()
+            ib.queue(sensors)
+            ib.advance(0.0, ship_instances=rig.instances)
+            assert boom.calls == []
+            assert ("SensorSubsystem", "GetName") in seen
+            assert any(str(a[0]).startswith("[internal-blast] %s contained" % name)
+                       for a in printed), printed
+    finally:
+        ib.reset()
+
+
+# ── M15: the severance's mounted subsystems (breakup_native.cc) ─────────────
+
+def test_mounted_subsystems_skip_the_probe_for_a_c_get_position(monkeypatch):
+    from engine.appc.subsystems import SensorSubsystem
+    ship = ShipClass_Create("A8c4 Mounts")
+    sensor = SensorSubsystem("A8c4 Sensor")
+    _sm.put(sensor, _position=TGPoint3(1.0, 2.0, 3.0))
+    ship.SetSensorSubsystem(sensor)
+
+    def probe(self):
+        raise RuntimeError("a8c4: the attribute was read")
+    # A class-level descriptor that raises when READ: the deleted hasattr
+    # probe read it; the C entry is found without it.
+    monkeypatch.setattr(SensorSubsystem, "GetPosition", property(probe))
+    seen = _observe()
+    got = dict(_h.severance_mounted_subsystems(ship, keep_raising=True))
+    assert got[sensor] == (1.0, 2.0, 3.0)
+    assert ("SensorSubsystem", "GetPosition") in seen
+
+
+# ── M16: a hull chunk's parent mask (debris_chunks.cc) ──────────────────────
+
+def test_a_chunks_parent_mask_reads_the_parents_c_location():
+    from engine.appc import collision_state, collisions
+    from engine.appc import debris_chunk as dc
+    from tests.unit.test_debris_chunk import _real_parent, _tick
+    parent = _real_parent()
+    c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
+                 parent_mass=120.0, parent_occupied_cells=1000)
+    c.SetTranslateXYZ(0.5, 0.0, 0.0)              # inside the parent
+
+    class _Far(type(parent)):
+        entered = []
+
+        def GetWorldLocation(self):
+            _Far.entered.append(self)
+            return TGPoint3(1.0e6, 0.0, 0.0)
+    parent.__class__ = _Far
+    seen = _observe()
+    _tick(0.0)
+    assert _Far.entered == []
+    assert (type(parent).__name__, "GetWorldLocation") in seen
+    # The C location: still inside, so still masked.
+    assert parent.GetObjID() in collision_state.disabled_ids(c)
+    assert collisions is not None
+    dc.clear(True)
+
+
+# ── M17 / M18: the rock ghost pairs' row-less ObjectClass peer (rock_ghosts.cc)
+
+@pytest.fixture
+def rocks_set():
+    s = App.SetClass_Create()
+    App.g_kSetManager.AddSet(s, "A8c4 Rocks")
+    yield s
+    _h.ghosts_clear()
+    App.g_kSetManager.DeleteSet("A8c4 Rocks")
+
+
+def _rock(pset, name, x):
+    from engine.rocks.rock import RockClass_Create
+    r = RockClass_Create(1.0, name=name, hull=1.0e6, mass=100.0)
+    r.SetTranslateXYZ(x, 0.0, 0.0)
+    pset.AddObjectToSet(r, name)
+    return r
+
+
+def _parked(rock, **methods):
+    """`rock` made row-less (its parked record), its class a subclass that
+    answers `methods` in Python (each entry recorded)."""
+    from tests.helpers.rowless import forget_row
+    entered = []
+
+    def wrap(name, fn):
+        def m(self, *a):
+            entered.append(name)
+            return fn(self, *a)
+        return m
+    sub = type("_A8c4Rock", (type(rock),),
+               {k: wrap(k, v) for k, v in methods.items()})
+    forget_row(rock)
+    assert _h.handle_of(rock) is None
+    rock.__class__ = sub
+    return entered
+
+
+def test_a_parked_ghost_peer_is_gone_only_by_its_c_set(rocks_set):
+    from engine.rocks import death
+    a = _rock(rocks_set, "A", 0.0)
+    b = _rock(rocks_set, "B", 0.5)                # overlapping: never clear
+    death._ghost([a, b])
+    entered = _parked(a, GetContainingSet=lambda self: None, IsDead=lambda self: 1)
+    rowless = _h.ghosts_counts()["rowless"]
+    death.advance(1.0 / 60.0)
+    assert entered == []
+    assert len(_h.ghosts_entries()) == 1          # its C set: not gone
+    assert _h.ghosts_counts()["rowless"] == rowless   # a parked peer is no attribute read
+
+
+def test_a_parked_ghost_peer_is_measured_by_its_c_pose(rocks_set):
+    from engine.rocks import death
+    a = _rock(rocks_set, "A", 0.0)
+    b = _rock(rocks_set, "B", 0.5)
+    death._ghost([a, b])
+    entered = _parked(a, GetWorldLocation=lambda self: TGPoint3(1.0e6, 0.0, 0.0),
+                      GetRadius=lambda self: 0.0)
+    death.advance(1.0 / 60.0)
+    assert entered == []
+    assert len(_h.ghosts_entries()) == 1          # overlapping at its C pose
+
+
+def test_the_unmask_calls_the_c_enable_collisions_with(rocks_set):
+    from engine.appc import collision_state
+    from engine.rocks import death
+    a = _rock(rocks_set, "A", 0.0)
+    b = _rock(rocks_set, "B", 0.5)
+    death._ghost([a, b])
+    assert a.GetObjID() in collision_state.disabled_ids(b)
+    entered = []
+
+    class _Deaf(type(a)):
+        def EnableCollisionsWith(self, other, on):
+            entered.append(on)
+    a.__class__ = _Deaf
+    b.__class__ = _Deaf
+    b.SetTranslateXYZ(100.0, 0.0, 0.0)            # clear: unmasked, dropped
+    seen = _observe()
+    death.advance(1.0 / 60.0)
+    assert entered == []
+    assert seen.count(("_Deaf", "EnableCollisionsWith")) == 2
+    assert _h.ghosts_entries() == []
+    assert a.GetObjID() not in collision_state.disabled_ids(b)
+    assert b.GetObjID() not in collision_state.disabled_ids(a)

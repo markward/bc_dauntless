@@ -330,6 +330,32 @@ def test_particle_emitters_inside_a_lost_part_stop(native, _breakup,
     assert smoke_on_body.is_emitting()
 
 
+def test_the_silencer_calls_the_c_stop_emitting_not_the_class_patch(
+        native, _breakup, monkeypatch):
+    """Checkpoint A sweep A8c-4 (Ruling OVR-1 option A): the silencer's
+    stop_emitting is the controller's C function (call_native), so a
+    class-level patch is not called (a Python caller still reaches it), and
+    the emitter on the lost part stops."""
+    native(51)
+    nacelle = _Sub(NACELLE_PT, "Port Warp")
+    ship = _BreakShip([nacelle, _Sub(BODY_PT, "Bridge")])
+    from_nacelle = _controller(nacelle)
+    patched = []
+    monkeypatch.setattr(particles.AnimTSParticleController, "stop_emitting",
+                        lambda self: patched.append(self))
+    monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [{
+        "parts": [NACELLE_PART], "instance_id": 61, "voxels": 600,
+        "total_voxels": 4000, "centroid": (2.0, 0.0, 0.0),
+        "bounds_min": (1.5, -0.5, -0.5), "bounds_max": (2.5, 0.5, 0.5),
+        "radius_gu": 0.75}])
+    _breakup.after_wear(ship, 51, now=10.0)
+    assert nacelle.IsDestroyed()
+    assert patched == []
+    assert not from_nacelle.is_emitting()
+    from_nacelle.stop_emitting()                  # a Python caller: the patch
+    assert patched == [from_nacelle]
+
+
 class _ArmingSub:
     """Visited last by the severance's subsystem walk, and never inside
     (no position). Its GetPosition is the last Python before the silencer

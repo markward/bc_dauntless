@@ -26,6 +26,8 @@
 #include "debris_chunks.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
+#include "method_table.h"
+#include "rocks_native.h"
 #include "instance_dict.h"
 #include "sys_module.h"
 #include "walk_support.h"
@@ -34,6 +36,7 @@ namespace py = pybind11;
 namespace cb = dauntless::combat;
 namespace mg = dauntless::host::method_getters::detail;
 namespace ws = dauntless::host::walk_support;
+namespace mt = dauntless::host::method_table;
 
 namespace dauntless::host::rock_ghosts {
 
@@ -83,7 +86,10 @@ bool run_or_swallow(const char* context, F&& f) {
 
 // ── The peer ──────────────────────────────────────────────────────────────
 
-enum class Kind { kNone, kChunk, kRow, kStale, kRowless };
+// kParked: a row-less ObjectClass (no Object row: its parked record), read
+// through its C functions like a row peer (checkpoint A sweep A8c-4, M17).
+// kRowless: an object that is no ObjectClass, asked by attribute (counted).
+enum class Kind { kNone, kChunk, kRow, kStale, kParked, kRowless };
 
 struct Peer {
     Kind kind;
@@ -104,6 +110,7 @@ Peer classify(PyObject* obj) {
         return {Kind::kChunk, obj, nullptr};
     const std::int64_t h = row_handle(obj, static_cast<std::int64_t>(cb::Kind::Object));
     if (h < 0) {
+        if (dauntless::host::objects::is_object_class(obj)) return {Kind::kParked, obj, nullptr};
         ++g_counts.rowless;
         return {Kind::kRowless, obj, nullptr};
     }
@@ -148,6 +155,26 @@ bool gone(PyObject* obj) {
             Py_DECREF(s);
             return none;
         }
+        case Kind::kParked: {
+            // Its C IsDead (a DamageableObject's), then its C containing set.
+            if (const mt::Entry* e = mt::resolve_fixed(obj, "IsDead")) {
+                bool dead = false;
+                run_or_swallow("ghost peer IsDead", [&] {
+                    PyObject* r = mt::call_fixed0(*e, obj);
+                    if (r == nullptr) throw py::error_already_set();
+                    const int t = PyObject_IsTrue(r);
+                    Py_DECREF(r);
+                    if (t < 0) throw py::error_already_set();
+                    dead = t == 1;
+                });
+                if (dead) return true;
+            }
+            PyObject* s = dauntless::host::objects::containing_set_of(obj);
+            if (s == nullptr) throw py::error_already_set();
+            const bool none = s == Py_None;
+            Py_DECREF(s);
+            return none;
+        }
         case Kind::kRowless:
             break;
     }
@@ -182,7 +209,8 @@ py::object containing_set(const Peer& p) {
             if (s == nullptr) throw py::error_already_set();
             return py::reinterpret_steal<py::object>(s);
         }
-        case Kind::kRow: {
+        case Kind::kRow:
+        case Kind::kParked: {
             PyObject* s = dauntless::host::objects::containing_set_of(p.obj);
             if (s == nullptr) throw py::error_already_set();
             return py::reinterpret_steal<py::object>(s);
@@ -208,7 +236,8 @@ V3 location(const Peer& p) {
             if (r == nullptr) throw py::error_already_set();
             return r->loc;
         }
-        case Kind::kRow: {
+        case Kind::kRow:
+        case Kind::kParked: {
             PyObject* v = mg::get_world_location(p.obj, nullptr);
             if (v == nullptr) throw py::error_already_set();
             return xyz_of(py::reinterpret_steal<py::object>(v));
@@ -233,12 +262,16 @@ double contact_radius(const Peer& p) {
             return radius * ws::as_float(
                                 module_attr("engine.appc.collisions", "COLLISION_RADIUS_SCALE"));
         }
-        case Kind::kRow: {
-            // world_radius: `float(obj.GetRadius())` (an ObjectClass).
+        case Kind::kRow:
+        case Kind::kParked: {
+            // world_radius: `float(obj.GetRadius())` (an ObjectClass); the
+            // boundary shrink 1.0 for a rock (its record's flag: the row's,
+            // else the parked record's, rocks_native.h is_rock).
             PyObject* v = mg::get_radius(p.obj, nullptr);
             if (v == nullptr) throw py::error_already_set();
             const double radius = ws::as_float(py::reinterpret_steal<py::object>(v));
-            if (p.row->is_rock) return radius * 1.0;
+            if (p.row != nullptr ? p.row->is_rock != 0 : dauntless::host::rocks::is_rock(p.obj))
+                return radius * 1.0;
             return radius * ws::as_float(
                                 module_attr("engine.appc.collisions", "COLLISION_RADIUS_SCALE"));
         }
@@ -315,15 +348,22 @@ void unmask(PyObject* a, PyObject* b) {
     for (auto& xy : pairs) {
         PyObject* x = xy[0];
         PyObject* y = xy[1];
-        bool missing = false;
-        PyObject* fn =
-            ws::getattr_or_null(reinterpret_cast<PyObject*>(Py_TYPE(x)), name, &missing);
-        if (fn == nullptr && !missing) throw py::error_already_set();
-        const bool skip = fn == nullptr || fn == Py_None;
-        Py_XDECREF(fn);
-        if (skip) continue;
+        // A DamageableObject's EnableCollisionsWith is its C function
+        // (call_native; checkpoint A sweep A8c-4, M18). Only a type no App
+        // class declares it on is probed (getattr(type(x), name, None)): one
+        // without it (a Planet) is skipped, as the deleted body did.
+        if (mt::resolve_fixed(x, "EnableCollisionsWith") == nullptr) {
+            bool missing = false;
+            PyObject* fn =
+                ws::getattr_or_null(reinterpret_cast<PyObject*>(Py_TYPE(x)), name, &missing);
+            if (fn == nullptr && !missing) throw py::error_already_set();
+            const bool skip = fn == nullptr || fn == Py_None;
+            Py_XDECREF(fn);
+            if (skip) continue;
+        }
         run_or_swallow("rock piece collision mask", [&] {
-            PyObject* r = PyObject_CallMethodObjArgs(x, name, y, on.ptr(), nullptr);
+            PyObject* args[2] = {y, on.ptr()};
+            PyObject* r = mt::call_native(x, "EnableCollisionsWith", name, args, 2);
             if (r == nullptr) throw py::error_already_set();
             Py_DECREF(r);
         });
@@ -424,7 +464,8 @@ void install(py::module_& m) {
             d["python_offset"] = g_counts.python_offset;
             return d;
         },
-        "{'rowless', 'stale', 'python_offset'}: peer reads through attributes, "
+        "{'rowless', 'stale', 'python_offset'}: peers that are no ObjectClass "
+        "(read through attributes; a row-less ObjectClass reads its C functions), "
         "peers gone by a freed row, frame offsets frames.py answered; since the "
         "last ghosts_clear.");
 }

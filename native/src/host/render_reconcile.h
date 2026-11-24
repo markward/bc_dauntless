@@ -14,9 +14,10 @@
 //   set), then (player's set, set): the Set rows' frames, frames_rows.h; a
 //   set with no live Set row or an unresolved frame asks
 //   frames.offset_between itself, by attribute, counted `python_offsets`,
-//   the §12 rule; the player's set is its C GetContainingSet getter, a
-//   Python one asked through frames.containing_set, counted
-//   `python_containing`):
+//   the §12 rule; the player's set is an ObjectClass's C GetContainingSet
+//   (a patch or an override seen by Python callers only; checkpoint A
+//   sweep A8c-4), and only a player that is no ObjectClass is asked by
+//   attribute, counted `python_containing`):
 //     for each ShipClass of list(set._objects.values()) (the set index's
 //     entries, slot order, multiplicity and LEAVING entries included, the
 //     ship flag: native_roster.h set_ships):

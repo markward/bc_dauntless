@@ -983,11 +983,20 @@ ALLOW = {
     (_HB + "articulation_native.cc", "articulation::part_for_property"): (
         ("GetName",), _ROWLESS_ART),
     # audio_attach.cc
+    (_HB + "audio_attach.cc", "audio_attach::owner_set"): (
+        ("GetContainingSet",),
+        "fallback: objects::is_object_class(owner) is 0 (an owner that is no ObjectClass); "
+        "an ObjectClass owner's set is its C getter (A8c-4 M7), counted python_containing "
+        "otherwise"),
     (_HB + "audio_attach.cc", "audio_attach::node_position"): (
         ("GetWorldLocation",), "python callee: the attach node is engine Python "
                                "(objects._ObjectNodeRef), not an App object"),
     # breakup_native.cc
     (_HB + "breakup_native.cc", "breakup::lookup_part"): (("structure_part_at",), _FACADE),
+    (_HB + "breakup_native.cc", "breakup::mounted_subsystems"): (
+        ("GetPosition",),
+        "fallback: resolve_fixed(sub, \"GetPosition\") is null (a double's hasattr probe); "
+        "the call is ncall (call_native; A8c-4 M15)"),
     (_HB + "breakup_native.cc", "breakup::destroy_subsystems_inside"): (
         ("GetPosition", "IsDestroyed"), _PROBE),
     (_HB + "breakup_native.cc", "breakup::destroy_orphan"): (("destroy_instance",), _FACADE),
@@ -1012,6 +1021,7 @@ ALLOW = {
         ("GetContainingSet",), "fallback: an observer that is no ObjectClass (is_object_class "
                                "false; A8c-1)"),
     # damage_queues.cc
+    (_HB + "damage_queues.cc", "damage_queues::blast"): (("GetName",), _PROBE),
     (_HB + "damage_queues.cc", "damage_queues::power_subsystem"): (
         ("GetPowerSubsystem",), "fallback: resolve_fixed(ship, \"GetPowerSubsystem\") is null "
                                 "(after the hasattr probe): a double"),
@@ -1203,6 +1213,27 @@ ALLOW = {
                                  "non-App node"),
     (_HB + "subsystems_native.cc", "subsystems::rp_add_to_repair_list"): (
         ("GetCondition",), _PROBE),
+    # render_reconcile.cc
+    (_HB + "render_reconcile.cc", "render_reconcile::containing_set"): (
+        ("GetContainingSet",),
+        "fallback: objects::is_object_class(player) is 0 (a player that is no ObjectClass: "
+        "its type's GetContainingSet, probed then called, counted python_containing); an "
+        "ObjectClass player's set is its C getter (A8c-4 M8)"),
+    # rock_ghosts.cc
+    (_HB + "rock_ghosts.cc", "rock_ghosts::gone"): (
+        ("IsDead",),
+        "fallback: Kind::kRowless (a peer that is no ObjectClass: objects::is_object_class "
+        "is 0, the deleted Python's getattr(type(obj), \"IsDead\", None)); a row-less "
+        "ObjectClass is kParked, its C IsDead (A8c-4 M17)"),
+    (_HB + "rock_ghosts.cc", "rock_ghosts::location"): (
+        ("GetWorldLocation",),
+        "fallback: Kind::kRowless (a peer that is no ObjectClass); kRow and kParked read "
+        "the C getter (A8c-4 M17)"),
+    (_HB + "rock_ghosts.cc", "rock_ghosts::unmask"): (
+        ("EnableCollisionsWith",),
+        "fallback: resolve_fixed(x, \"EnableCollisionsWith\") is null (a type no App class "
+        "declares it on: probed, skipped without it -- a Planet); the call is call_native "
+        "(A8c-4 M18)"),
     # time_slice_bindings.cc
     (_HB + "time_slice_bindings.cc", "timeslice::update"): (
         ("Update",), "python callee: the process's Update -- SDK TimeSliceProcess subclasses "
@@ -1234,69 +1265,23 @@ ALLOW = {
 # its site (TRANSITIONAL_UNFLAGGED lists the few that name an unflagged one).
 TRANSITIONAL = {
     # (ii) C App methods by attribute: A8c-4.
-    (_HB + "audio_attach.cc", "audio_attach::owner_set"): (
-        ("GetContainingSet",),
-        "A8c-4: M7 -- A8c-4 adds the ObjectClass -> objects::get_containing_set arm; the "
-        "attribute arm stays for a non-ObjectClass owner, and this row then becomes a "
-        "`fallback:` ALLOW (re-mean g_python_containing)"),
-    (_HB + "render_reconcile.cc", "render_reconcile::containing_set"): (
-        ("GetContainingSet", "containing_set"),
-        "A8c-4: M8 -- the Python-override arm to frames.containing_set goes; an "
-        "ObjectClass reads its C getter; the attribute arm stays for a non-ObjectClass "
-        "player and becomes a `fallback:` ALLOW"),
-    (_HB + "aitree.cc", "aitree::detach_by_attributes"): (("HasFocus",), "A8c-4: M12"),
-    (_HB + "aitree.cc", "aitree::plain_step_impl"): (
-        ("GetScriptInstance",), "A8c-4: M13 (replay the AI vectors)"),
-    (_HB + "damage_queues.cc", "damage_queues::blast"): (("GetName",), "A8c-4: M14"),
-    (_HB + "breakup_native.cc", "breakup::mounted_subsystems"): (
-        ("GetPosition",), "A8c-4: M15"),
-    (_HB + "debris_chunks.cc", "debris_chunks::release_parent_mask_if_clear"): (
-        ("GetWorldLocation",),
-        "A8c-4: M16 -- an ObjectClass parent reads mg::get_world_location; the attribute arm "
-        "stays for a non-ObjectClass parent and becomes a `fallback:` ALLOW"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::location"): (
-        ("GetWorldLocation",),
-        "A8c-4: M17 kRowless -> the C getters; the kNone arm (no ObjectClass) keeps the "
-        "attribute and becomes a `fallback:` ALLOW"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::containing_set"): (
-        ("containing_set",), "A8c-4: M17 kRowless -> the C getters"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::contact_radius"): (
-        ("contact_radius",), "A8c-4: M17 kRowless -> the C getters"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::gone"): (
-        ("IsDead", "containing_set"),
-        "A8c-4: M17 finding (not in the plan): gone()'s kRowless arm reads type(obj).IsDead "
-        "and frames.containing_set"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::unmask"): (
-        ("EnableCollisionsWith",), "A8c-4: M18"),
     (_HB + "frames_rows.cc", "frames_rows::sim_world_location"): (
         ("GetWorldLocation",), "A6-4: the record_of-shaped gate (no store row) -- a real "
                                "ObjectClass before configure() takes the attribute; A6-4 "
                                "re-gates by type (Ruling CPA-25)"),
-    (_HB + "breakup_native.cc", "breakup::silence"): (
-        ("stop_emitting",),
-        "A8c-4: finding (not in the plan): AnimTSParticleController.stop_emitting is C "
-        "(particle.def), called by attribute"),
     (_HB + "proximity_pass.cc", "proxpass::location_is_stored"): (
         ("GetWorldLocation",),
         "A8c-4: finding (not in the plan): an override test (type's GetWorldLocation vs "
-        "ObjectClass's) decides the stored-location path -- an unlisted honour arm"),
+        "ObjectClass's) decides the stored-location path -- an unlisted honour arm. "
+        "BLOCKED in A8c-4: retiring it (every ObjectClass stored) moves "
+        "proximity_pass_vectors (the build rows' want byte of the class- and "
+        "instance-override bodies, seeds 0-5), and no ruling honour-lists it: a ruling "
+        "is owed (re-record under the rule, or the honour list)"),
 }
 
 # TRANSITIONAL rows whose site no rule flags, and why the row names it anyway
 # (each must also be a TRANSITIONAL row; it goes stale when a rule flags it).
 TRANSITIONAL_UNFLAGGED = {
-    (_HB + "render_reconcile.cc", "render_reconcile::containing_set"): (
-        ("containing_set",), "M8's override arm calls frames.containing_set, a Python "
-                             "function (no rule flags a Python callee); A8c-4 deletes it"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::containing_set"): (
-        ("containing_set",), "M17's kRowless arm calls frames.containing_set (Python); A8c-4 "
-                             "reads the C getter for a row-less ObjectClass"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::contact_radius"): (
-        ("contact_radius",), "M17's kRowless arm calls collisions.contact_radius (Python); "
-                             "A8c-4 reads the C radius for a row-less ObjectClass"),
-    (_HB + "rock_ghosts.cc", "rock_ghosts::gone"): (
-        ("containing_set",), "M17's kRowless arm of gone() calls frames.containing_set "
-                             "(Python); A8c-4 reads the C getter"),
 }
 
 # method_table.h honour-list files whose honour is not a native lookup of the

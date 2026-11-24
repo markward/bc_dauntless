@@ -22,8 +22,11 @@ the ``rng=`` seam it had went with the module ``random`` draw).
 
 Per frame (:func:`_frame_row`), in call order: the renderer's calls
 (``set_visible``, ``set_world_transform``, ``destroy_instance``), every
-``EnableCollisionsWith`` call (spied on the class: the ghost unmask is a
-callout by attribute), every method a duck peer was asked (``IsDead``,
+``EnableCollisionsWith`` call (a Python caller's spied on the class; the
+ghost unmask's is DamageableObject's C function since checkpoint A sweep
+A8c-4, logged as the same row by the TEST-ONLY App-call observer,
+``method_table_set_call_observer``; a duck's logs itself), every method a
+duck peer was asked (``IsDead``,
 ``GetContainingSet``, ``GetWorldLocation``, ...: a peer with no row is read
 through its attributes, the order of checks visible), and anything a
 production ``try`` swallowed (``dev_mode.log_swallowed``: the fail-open
@@ -194,6 +197,7 @@ class Duck:
 
 
 def _spy_enable(w, mp):
+    import _dauntless_host as _h
     from engine.appc.objects import DamageableObject
     real = DamageableObject.EnableCollisionsWith
 
@@ -201,6 +205,16 @@ def _spy_enable(w, mp):
         w.log.append(["enable", w.get(self), w.get(other), int(on)])
         return real(self, other, on)
     mp.setattr(DamageableObject, "EnableCollisionsWith", enable)
+
+    # The unmask as native code calls it (call_native: the C function of a
+    # DamageableObject; a duck, no App object, answers by attribute and logs
+    # itself), logged as the class spy logs a Python caller's.
+    def observe(obj, name, args, body):
+        if name == "EnableCollisionsWith" and isinstance(obj, DamageableObject):
+            other, on = args
+            w.log.append(["enable", w.get(obj), w.get(other), int(on)])
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)   # cleared by the run (finally)
 
 
 def _hx3(p):
@@ -315,6 +329,7 @@ def run(mp, case):
             rows.append(drive_frame(w, f, beat, ghost_dt))
     finally:
         _h.chunks_set_render_observer(None)
+        _h.method_table_set_call_observer(None)
         _h.chunks_clear(True)            # destroys the live instances
         death.reset()
         App.g_kSetManager.ClearRenderedSet()
