@@ -337,14 +337,19 @@ class _Target:
 _TARGET = _Target()
 
 
+class _GlobalCallOwner:
+    """The probe's class: module level, because the pool (kCallPool, 16
+    trampolines, no release) keys a slot by (class, method name) and holds
+    the class. A local class took a fresh slot on every run; this one takes
+    one for the whole process and a rerun reuses it."""
+
+
 def test_a_global_call_row_runs_in_its_pool_trampoline(fault):
     """entry.cfunction through the GLOBAL_CALL pool (method_getters.cc
     kCallTrampolines; a .def GLOBAL_CALL row is installed the same way),
     with a pure Python target so the pool's trampoline is the only entry."""
-    class Probe:
-        pass
-    _h.install_global_call(Probe, "Go", globals(), "_TARGET", "go", "probe")
-    go = Probe().Go
+    _h.install_global_call(_GlobalCallOwner, "Go", globals(), "_TARGET", "go", "probe")
+    go = _GlobalCallOwner().Go
     fault("entry.cfunction")
     with pytest.raises(MemoryError):
         go()
