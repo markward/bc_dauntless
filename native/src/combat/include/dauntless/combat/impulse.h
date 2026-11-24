@@ -15,9 +15,10 @@
 // Q1; a deliberate, pinned difference from impulse_online_fraction).
 //
 // `ies` is a Subsystem row handle, or -1 for no impulse engine ((1, 1)).
-// Throws std::invalid_argument (Python ValueError) where the mirror cannot
-// answer: a -2 ref the walk reaches, a gone row, a parent
-// that is not a ShipClass row.
+// Throws std::invalid_argument (UnnamedRef) where the mirror cannot
+// answer: a -2 ref the walk reaches, a gone row, a parent that is not a
+// ShipClass row. combat_impulse_fractions raises it as ValueError; the
+// readers GetMax* and the motion API raise RuntimeError (Ruling CPA-22).
 namespace dauntless::combat {
 
 struct ImpulseFractions {
