@@ -18,12 +18,15 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
 from engine.appc.subsystems import PhaserBank, subsystem_world_position
 from engine.appc.weapon_subsystems import _emitter_in_arc, _resolve_bank_aim_world
+from tests.helpers.art_ship import ArtShip
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, R):
+        super().__init__()
         self._loc = TGPoint3(0.0, 0.0, 0.0)
         self._R = R
+        self.SetMatrixRotation(R)           # the record's too: C reads it
     def GetWorldLocation(self):
         return self._loc
     def GetWorldRotation(self):

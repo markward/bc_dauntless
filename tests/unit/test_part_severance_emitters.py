@@ -8,6 +8,7 @@ was no longer attached.
 from engine.appc import part_severance as ps
 from engine.appc import particles
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _Sub:
@@ -39,8 +40,9 @@ class _Sub:
         return self.condition <= 0.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, subs):
+        super().__init__()
         art_members.set_leaf(self, "birdofprey")
         art_members.put(self, poses={})
         self._subs = list(subs)

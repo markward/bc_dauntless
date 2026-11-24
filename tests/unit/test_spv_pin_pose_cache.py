@@ -26,6 +26,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 LEAF = "birdofprey"
 # The starboard wingtip disruptor cannon, as hardpoint_overrides authors it.
@@ -58,11 +59,12 @@ class _Sub:
         return None
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Identity rotation at the origin, so a world position IS the body
     offset and the test can read the articulation straight off it."""
 
     def __init__(self, state="cruise"):
+        super().__init__()
         art_members.set_leaf(self, LEAF)
         art_members.put(self, poses={
             p.GetName(): p.pose_for(state)

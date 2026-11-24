@@ -15,6 +15,7 @@ import pytest
 from engine.appc import articulation, part_pose
 from tests.helpers.articulation_stage import rig_store  # noqa: F401
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 # ── The rig itself ───────────────────────────────────────────────────────────
@@ -268,7 +269,7 @@ def test_the_conversion_constant_matches_BC_MODEL_SCALE():
 
 # ── part_transform_point ─────────────────────────────────────────────────────
 
-class _PosedShip:
+class _PosedShip(ArtShip):
     """Minimal stand-in: a leaf and a per-part pose map is all the
     transform needs (`part_transform_point` reads `pose_for_part`, which is
     backed ONLY by `ship._articulation_poses`). `deflection` here is a test
@@ -278,6 +279,7 @@ class _PosedShip:
     swung)."""
 
     def __init__(self, deflection, leaf="birdofprey"):
+        super().__init__()
         art_members.set_leaf(self, leaf)
         art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(

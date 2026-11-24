@@ -11,6 +11,7 @@ import pytest
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _Sub:
@@ -22,18 +23,12 @@ class _Sub:
     def IsDestroyed(self): return self.condition <= 0.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, radius=3.5, subs=()):
-        self._r = radius; self._subs = list(subs)
-        self._loc = TGPoint3(0, 0, 0); self._rot = TGMatrix3()
+        super().__init__()
+        self._subs = list(subs)
+        self.SetRadius(radius); self.SetMass(120.0)   # the record's: C reads it
         art_members.put(self, poses={})
-    def GetRadius(self): return self._r
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetVelocity(self): return TGPoint3(0, 0, 0)
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetHull(self): return None
     def _iter_subsystems(self): return iter(self._subs)
 
 

@@ -14,24 +14,19 @@ import pytest
 import engine.dev_mode as dev_mode
 from engine.appc import hull_breakup, part_severance as ps
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip, give_hull
 
 LEAF = "birdofprey"
 WING_HIT_MODEL = (80.0, 0.0, -40.0)     # the starboard wing, MODEL units
 
 
-class _Hull:
-    def GetMaxCondition(self):
-        return 4000.0
-
-
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, subs=()):
+        super().__init__()
         self._subs = list(subs)
         art_members.set_leaf(self, LEAF)
         art_members.put(self, poses={})
-
-    def GetHull(self):
-        return _Hull()
+        give_hull(self, 4000.0)
 
     def _iter_subsystems(self):
         return list(self._subs)

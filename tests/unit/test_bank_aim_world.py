@@ -26,6 +26,7 @@ from engine.appc.subsystems import (
     _resolve_aim_world,
     _resolve_bank_aim_world,
 )
+from tests.helpers.art_ship import ArtShip
 
 
 class _StubTarget:
@@ -35,8 +36,9 @@ class _StubTarget:
         return self._p
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     def __init__(self, x, y, z):
+        super().__init__()
         self._loc = TGPoint3(x, y, z)
         self._rot = TGMatrix3()  # identity
     def GetWorldLocation(self): return self._loc

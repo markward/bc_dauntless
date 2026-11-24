@@ -7,10 +7,12 @@ re-cache that writes one and not the other hands back a radius for geometry the
 ship no longer has.
 """
 from engine.appc import hull_bounds as hb
+from tests.helpers.art_ship import ArtShip
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, scale=1.0):
+        super().__init__()
         self._scale = scale
 
     def GetScale(self):

@@ -19,6 +19,7 @@ from engine.appc import combat, hit_feedback, hit_vfx, camera_shake
 from engine.appc.hit_feedback import Severity
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
+from tests.helpers.art_ship import ArtShip
 
 
 # ── fixtures ───────────────────────────────────────────────────────────────
@@ -63,8 +64,9 @@ class _Sensors:
         return 1000.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, hull, shields, sensors):
+        super().__init__()
         self._hull = hull
         self._shields = shields
         self._sensors = sensors

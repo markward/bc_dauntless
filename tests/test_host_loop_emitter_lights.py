@@ -20,6 +20,7 @@ from engine.host_loop import (
     _build_emitter_light_render_data,
     _build_ship_emitter_cache,
 )
+from tests.helpers.art_ship import ArtShip
 
 
 def _point_prop(position, color=(1.0, 0.5, 0.25), radius=3.0, intensity=2.5):
@@ -79,10 +80,11 @@ def _bind_viewed_set():
     release_viewed_set()
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Fake ship: only the getters the producer/cache-build actually touch."""
 
     def __init__(self, loc=(0.0, 0.0, 0.0), rot=None):
+        super().__init__()
         self._loc = TGPoint3(*loc)
         self._rot = rot if rot is not None else TGMatrix3()
 

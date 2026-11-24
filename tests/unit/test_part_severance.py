@@ -9,6 +9,7 @@ import pytest
 
 from engine.appc import articulation, part_pose, part_severance as ps
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 LEAF = "birdofprey"
@@ -40,10 +41,11 @@ class _Sub:
     def SetCondition(self, v): self.condition = float(v)
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Stands in for a ShipClass. Mirrors only the surface severance touches."""
 
     def __init__(self, hull=4000.0, subs=()):
+        super().__init__()
         self._hull = _Hull(hull)
         self._subs = list(subs)
         art_members.set_leaf(self, LEAF)      # pre-cached: no SDK import in tests

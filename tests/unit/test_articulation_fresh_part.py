@@ -14,6 +14,7 @@ import pytest
 
 from engine.appc import articulation, part_pose, part_severance
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 LEAF = "freshparttest"          # no rig registered for this leaf
 HEAD_BOX = ((-0.1, 0.1, -0.1), (0.1, 0.9, 0.1))
@@ -22,8 +23,9 @@ INSIDE_HEAD = (0.0, 0.5, 0.0)
 POSE = part_pose.pose_from6((0.0, 0.2, 0.1, 30.0, 0.0, 0.0))
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self):
+        super().__init__()
         art_members.set_leaf(self, LEAF)
 
 
@@ -166,7 +168,8 @@ def test_force_state_poses_puts_unnamed_rig_parts_at_the_nif_pose(monkeypatch):
     # read it, never a patch of articulation.rig_for).
     art_members.patch_rig(monkeypatch, LEAF, (wing,))
     ship = _Ship()
-    art_members.put(ship, transitions={"left wing": object()})
+    art_members.put(ship, transitions={
+        "left wing": (part_pose.IDENTITY, "warp", 0.5, 1.0)})
     articulation.force_state_poses(ship, {"head": POSE})
     assert art_members.poses(ship) == {"left wing": part_pose.IDENTITY,
                                         "head": POSE}

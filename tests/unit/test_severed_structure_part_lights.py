@@ -25,6 +25,7 @@ from engine.appc.properties import SubsystemProperty, TGModelPropertySet
 from engine.host_loop import _build_emitter_light_render_data
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 NACELLE_PART = 2
 NACELLE_PT = (2.0, 0.0, 0.0)     # ship units, labelled NACELLE_PART
@@ -81,10 +82,11 @@ class _FakeRenderer:
         pass
 
 
-class _LitShip:
+class _LitShip(ArtShip):
     """An unrigged hull with BlinkingLightProperty lights at `points`."""
 
     def __init__(self, points, scale=1.0):
+        super().__init__()
         self._pset = TGModelPropertySet()
         for i, xyz in enumerate(points):
             p = App.BlinkingLightProperty_Create("L%d" % i)
@@ -93,6 +95,7 @@ class _LitShip:
             p.SetPosition(pt)
             self._pset.AddToSet("Scene Root", p)
         self._scale = scale
+        self.SetScale(scale)                # the record's too: C reads it
 
     def GetPropertySet(self): return self._pset
     def GetName(self): return "USS Unrigged"
@@ -212,7 +215,7 @@ class _HealthySub:
     def IsDisabled(self): return False
 
 
-class _EmitterShip:
+class _EmitterShip(ArtShip):
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetContainingSet(self): return viewed_set()
     def GetScale(self): return 1.0
@@ -265,11 +268,13 @@ class _Sub:
     def IsDestroyed(self): return self.condition <= 0.0
 
 
-class _BreakShip:
+class _BreakShip(ArtShip):
     def __init__(self, subs):
+        super().__init__()
         self._subs = list(subs)
         self._loc = TGPoint3(0, 0, 0)
         self._rot = TGMatrix3()
+        self.SetRadius(3.5); self.SetMass(120.0)   # the record's: C reads it
         art_members.put(self, poses={})
 
     def GetRadius(self): return 3.5

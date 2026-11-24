@@ -19,6 +19,7 @@ import pytest
 from engine import host_loop
 from engine.appc import articulated_part, articulation, part_pose, part_severance
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 # Measured on LCintrepid.nif (ship units, node transforms applied).
 _BOXES = {
@@ -85,8 +86,12 @@ class _Sub:
         self.condition = c
 
 
-class _Ship:
+class _Ship(ArtShip):
+    """A real ship (its leaf is its record's member) that lists the test's
+    subsystem doubles."""
+
     def __init__(self, subs=()):
+        super().__init__()
         art_members.set_leaf(self, _LEAF)
         self._subs = list(subs)
 
@@ -190,19 +195,8 @@ def test_lights_use_the_same_rule(native):
 # the shared rule.
 
 class _Target(_Ship):
-    def GetWorldLocation(self):
-        from engine.appc.math import TGPoint3
-        return TGPoint3(0.0, 0.0, 0.0)
-
-    def GetWorldRotation(self):
-        from engine.appc.math import TGMatrix3
-        return TGMatrix3()
-
-    def GetScale(self):
-        return 1.0
-
-    def GetHull(self):
-        return None
+    """At the origin, identity rotation, scale 1, no hull: a real ship's
+    own defaults."""
 
 
 def _world(target, point):

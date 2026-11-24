@@ -23,6 +23,7 @@ from engine.appc.properties import SubsystemProperty
 from engine.host_loop import _build_emitter_light_render_data
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 @pytest.fixture(autouse=True)
@@ -62,8 +63,9 @@ class _Sub:
     def IsDisabled(self):   return False
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, wings_up=True, leaf="birdofprey"):
+        super().__init__()
         art_members.set_leaf(self, leaf)
         from engine.appc import part_pose
         art_members.put(self, poses={

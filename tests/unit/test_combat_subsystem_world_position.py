@@ -5,6 +5,7 @@ phase 2 Task 12 fix round 1; its frozen copy is the damage oracle's.)"""
 
 from engine.appc.subsystems import subsystem_world_position
 from engine.appc.math import TGMatrix3, TGPoint3
+from tests.helpers.art_ship import ArtShip
 
 
 class _FakeSub:
@@ -15,8 +16,9 @@ class _FakeSub:
         return self._pos
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def __init__(self, location, rotation=None):
+        super().__init__()
         self._loc = location
         self._rot = rotation
 
@@ -58,7 +60,7 @@ def test_y_rotation_90deg_maps_body_x_to_world_minus_z():
 
 def test_no_rotation_attribute_treats_R_as_identity():
     """Legacy fakes without GetWorldRotation: body == world."""
-    class _NoRotShip:
+    class _NoRotShip(ArtShip):
         def GetWorldLocation(self):
             return TGPoint3(5.0, 5.0, 5.0)
 

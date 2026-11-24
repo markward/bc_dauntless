@@ -25,6 +25,7 @@ import pytest
 from engine.appc import articulation, part_pose
 from tests.helpers import host_frame_source
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 # The identity node matrix: what the sync pushes for a part in its NIF pose,
 # and the signal the binding uses to CLEAR the override.
@@ -56,7 +57,7 @@ class _Panel:
         return self._open
 
 
-class _Ship:
+class _Ship(ArtShip):
     """`deflection` is a test convenience, not a production concept any
     more: the fraction (0..1) of each part's swing from the NIF pose to its
     authored "cruise" pose (the fully-deflected, up/cold pose), written into
@@ -68,6 +69,7 @@ class _Ship:
     time."""
 
     def __init__(self, deflection=1.0):
+        super().__init__()
         art_members.set_leaf(self, "birdofprey")
         art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(

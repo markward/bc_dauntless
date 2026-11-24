@@ -18,6 +18,7 @@ import App  # noqa: F401  (loads the engine shim)
 from engine import hull_visibility, host_loop
 from engine.appc.subsystems import CloakingSubsystem
 from tests.helpers import fake_instances, host_frame_source
+from tests.helpers.art_ship import ArtShip
 
 
 class _R:
@@ -112,8 +113,9 @@ def test_a_hide_on_an_instance_outside_the_roster_holds_nothing():
     del m
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, cloak):
+        super().__init__()
         self._cloak = cloak
 
     def GetCloakingSubsystem(self):

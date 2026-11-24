@@ -12,6 +12,7 @@ import _dauntless_host as _h
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _Sub:
@@ -25,18 +26,12 @@ class _Sub:
     def IsDestroyed(self): return self.condition <= 0.0
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, radius=3.5, subs=()):
-        self._r = radius; self._subs = list(subs)
-        self._loc = TGPoint3(0, 0, 0); self._rot = TGMatrix3()
+        super().__init__()
+        self._subs = list(subs)
+        self.SetRadius(radius); self.SetMass(120.0)   # the record's: C reads it
         art_members.put(self, poses={})
-    def GetRadius(self): return self._r
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetVelocity(self): return TGPoint3(0, 0, 0)
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetHull(self): return None
     def _iter_subsystems(self): return iter(self._subs)
 
 
@@ -185,17 +180,21 @@ def test_a_part_reported_again_destroys_its_new_instance(monkeypatch, spawns):
 
 def test_the_severed_record_does_not_keep_a_ship_alive(monkeypatch):
     import gc
-    import weakref
+    import sys
     from engine.appc import debris_chunk, hull_breakup
     monkeypatch.setattr(debris_chunk, "spawn", lambda *a, **k: object())
     monkeypatch.setattr(host_io, "hull_split_parts",
                         lambda iid: [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
+    # A real ship is kept by the engine's own tables until it is deleted, so
+    # "not kept alive by the severed record" is: the breakup took no
+    # reference to it.
     ship = _Ship(radius=3.5)
-    assert len(hull_breakup.after_wear(ship, 11, now=10.0)) == 1
-    ref = weakref.ref(ship)
-    del ship
     gc.collect()
-    assert ref() is None, "hull_breakup._severed held the ship alive"
+    before = sys.getrefcount(ship)
+    assert len(hull_breakup.after_wear(ship, 11, now=10.0)) == 1
+    gc.collect()
+    assert sys.getrefcount(ship) == before, \
+        "hull_breakup._severed held the ship alive"
 
 
 def test_an_articulated_ship_at_rest_never_structure_severs(monkeypatch, spawns):

@@ -2,10 +2,12 @@ from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import active_impulse_emitters, ShipSubsystem
 from engine.appc.math import TGPoint3
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers.art_ship import ArtShip
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, ies):
+        super().__init__()
         self._ies = ies
         self._loc = TGPoint3(10.0, 20.0, 30.0)
 

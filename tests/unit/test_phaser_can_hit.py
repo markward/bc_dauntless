@@ -9,11 +9,13 @@ import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
 from engine.appc.weapon_subsystems import PhaserBank
+from tests.helpers.art_ship import ArtShip
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     """Mirrors the real ShipClass surface CanHit touches — nothing more."""
     def __init__(self, x=0.0, y=0.0, z=0.0):
+        super().__init__()
         self._loc = TGPoint3(x, y, z)
         self._rot = TGMatrix3()  # identity
     def GetWorldLocation(self): return self._loc

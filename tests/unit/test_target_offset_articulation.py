@@ -21,6 +21,7 @@ import pytest
 from engine.appc import articulation
 from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 STAR_CANNON = (1.008, 0.450, -0.670)     # starboard wingtip, rest pose
 TARGET_POS = (0.0, 100.0, 0.0)
@@ -32,11 +33,12 @@ class _Cannon:
     def GetPosition(self): return TGPoint3(*STAR_CANNON)
 
 
-class _BoP:
+class _BoP(ArtShip):
     """A Bird of Prey target with both wings at their cruise pose, carrying
     the starboard wingtip cannon (so STAR_CANNON is an authored mount)."""
 
     def __init__(self, wings_up=True, leaf="birdofprey"):
+        super().__init__()
         from engine.appc import part_pose
         self._cannon = _Cannon()
         art_members.set_leaf(self, leaf)

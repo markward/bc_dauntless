@@ -6,6 +6,7 @@ from engine.appc.subsystems import (
     SensorSubsystem, ImpulseEngineSubsystem, WarpEngineSubsystem,
 )
 from engine.appc.ships import ShipClass
+from tests.helpers.art_ship import art_ship
 
 
 def test_subsystem_world_location_rotates_offset():
@@ -15,15 +16,9 @@ def test_subsystem_world_location_rotates_offset():
     from engine.appc.math import TGPoint3, TGMatrix3
     from engine.appc.subsystems import ShipSubsystem, subsystem_world_position
 
-    class _FakeShip:
-        def __init__(self, loc, rot):
-            self._loc, self._rot = loc, rot
-        def GetWorldLocation(self):  return self._loc
-        def GetWorldRotation(self):  return self._rot
-
     # 90° yaw about Z: ship-+X local maps to world +Y (column-vector R).
     R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
-    ship = _FakeShip(TGPoint3(100.0, 0.0, 0.0), R)
+    ship = art_ship(loc=(100.0, 0.0, 0.0), rot=R)      # a real ship
 
     sub = ShipSubsystem("Port Nacelle")
     _sm.put(sub, _position=TGPoint3(10.0, 0.0, 0.0))    # +10 along ship local X
@@ -49,14 +44,8 @@ def test_nested_subsystem_world_location_climbs_to_ship():
     from engine.appc.math import TGPoint3, TGMatrix3
     from engine.appc.subsystems import ShipSubsystem
 
-    class _FakeShip:
-        def __init__(self, loc, rot):
-            self._loc, self._rot = loc, rot
-        def GetWorldLocation(self):  return self._loc
-        def GetWorldRotation(self):  return self._rot
-
     R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
-    ship = _FakeShip(TGPoint3(100.0, 0.0, 0.0), R)
+    ship = art_ship(loc=(100.0, 0.0, 0.0), rot=R)      # a real ship
 
     parent = ShipSubsystem("Engines")
     parent.SetParentShip(ship)                  # directly attached to the ship

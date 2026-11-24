@@ -10,6 +10,7 @@ from engine.appc.properties import TGModelProperty
 from engine.appc.running_lights import RunningLightSpec
 from engine.appc.subsystems import subsystem_world_position, target_offset_world
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 LEAF = "birdofprey"
 BOXES = {n: ((-1, -1, -1), (1, 1, 1))
@@ -39,8 +40,9 @@ class _Sub:
         return None
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, subs=(), poses=True):
+        super().__init__()
         art_members.set_leaf(self, LEAF)
         self._subs = list(subs)
         art_members.put(self, poses={})

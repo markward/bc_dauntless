@@ -18,6 +18,7 @@ from engine.appc.subsystems import CloakingSubsystem
 from tests.helpers import fake_instances, host_frame_source
 from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _FakeRenderer:
@@ -35,8 +36,9 @@ class _FakeRenderer:
         self.dials = (size_gu_per_radius, min_px, intensity)
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, n_lights=2, name="USS Voyager", cloak=None, power=None):
+        super().__init__()
         self._pset = TGModelPropertySet()
         for i in range(n_lights):
             p = App.BlinkingLightProperty_Create("L%d" % i)

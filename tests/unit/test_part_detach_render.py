@@ -26,6 +26,7 @@ import _dauntless_host as _h
 from engine.appc import part_detach_render
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _FakeRenderer:
@@ -69,10 +70,11 @@ class _FakeRenderer:
         pass
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Stands in for a ShipClass. Mirrors only the surface _spawn_chunk touches."""
 
     def __init__(self, pSet=None):
+        super().__init__()
         art_members.set_leaf(self, "birdofprey")
         self._loc = TGPoint3(10.0, 20.0, 30.0)
         self._rot = TGMatrix3()

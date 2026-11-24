@@ -11,11 +11,13 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
 from engine.appc.weapon_subsystems import PhaserBank
 from engine.ui import phaser_overlay as po
+from tests.helpers.art_ship import ArtShip
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     """Identity rotation, origin position; iterable over its subsystems."""
     def __init__(self, subs):
+        super().__init__()
         self._loc = TGPoint3(0.0, 0.0, 0.0)
         self._rot = TGMatrix3()  # identity
         self._subs = list(subs)

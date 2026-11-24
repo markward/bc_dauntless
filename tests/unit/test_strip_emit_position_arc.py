@@ -20,11 +20,13 @@ import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
 from engine.appc.subsystems import PhaserBank
+from tests.helpers.art_ship import ArtShip
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     """Minimal ship stand-in: identity rotation, origin position."""
     def __init__(self):
+        super().__init__()
         self._loc = TGPoint3(0.0, 0.0, 0.0)
         self._rot = TGMatrix3()  # identity by default
     def GetWorldLocation(self): return self._loc

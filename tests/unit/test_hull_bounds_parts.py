@@ -10,15 +10,17 @@ from engine.appc import hull_bounds as hb
 from engine.appc import part_severance as ps
 from tests.helpers.articulation_stage import rig_store  # noqa: F401
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Minimal stand-in: hull_bounds only reads __dict__, the leaf and the
     world transform. A real ShipClass satisfies all three. Identity world
     transform, so body frame == world frame and a test can assert on
     hull_spheres_world without unwinding a rotation."""
 
     def __init__(self):
+        super().__init__()
         art_members.set_leaf(self, "birdofprey")
         art_members.put(self, poses={})
 
