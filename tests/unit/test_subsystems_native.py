@@ -340,6 +340,100 @@ def test_a_bad_condition_value_raises_floats_error():
     assert sub.GetCondition() == 1.0
 
 
+# ── A bad write raises and leaves the row (checkpoint A sweep A4, m20) ─────
+# The members test_stage3e_setter_validation's descriptor cases covered
+# before Task 9 moved them onto the record: the C member writer (the test
+# bridge, sub_members.put) and the App setters refuse what the row cannot
+# hold with float() / int() / the point read's error, and the combat row
+# is byte-for-byte the same after.
+
+def _good_point():
+    from engine.appc.math import TGPoint3
+    return TGPoint3(0.0, 1.0, 0.0)
+
+
+_MEMBER_REFUSALS = [
+    ("radius-str", ShipSubsystem, "_radius", 1.5, "abc", ValueError),
+    ("radius-object", ShipSubsystem, "_radius", 1.5, object(), TypeError),
+    ("direction-int", ShipSubsystem, "_direction", _good_point, 5,
+     AttributeError),
+    ("direction-short", ShipSubsystem, "_direction", _good_point, (1.0, 2.0),
+     AttributeError),
+    ("children-int", ShipSubsystem, "_children", [], 5, TypeError),
+    ("charge-per-second-str", ShieldSubsystem, "_charge_per_second",
+     [1.0] * 6, ["x"] * 6, ValueError),
+    ("max-shields-str", ShieldSubsystem, "_max_shields", [1.0] * 6,
+     ["x"] * 6, ValueError),
+    ("current-shields-str", ShieldSubsystem, "_current_shields", [1.0] * 6,
+     ["x"] * 6, ValueError),
+    ("current-shields-scalar", ShieldSubsystem, "_current_shields",
+     [1.0] * 6, 5, TypeError),
+    ("ramp-str", ShieldSubsystem, "_ramp_fraction", [0.5] * 6, ["x"] * 6,
+     ValueError),
+    ("charge-accum-str", ShieldSubsystem, "_charge_accum", 1.0, "x",
+     ValueError),
+]
+
+
+@pytest.mark.parametrize("cls, name, good, bad, err",
+                         [c[1:] for c in _MEMBER_REFUSALS],
+                         ids=[c[0] for c in _MEMBER_REFUSALS])
+def test_a_bad_member_write_raises_and_leaves_the_row(cls, name, good, bad,
+                                                      err):
+    sub = cls("V")
+    _sm.put(sub, **{name: good() if callable(good) else good})
+    h = _h.handle_of(sub)
+    row, was = repr(_h.combat_dump(h)), repr(_sm.get(sub, name))
+    with pytest.raises(err):
+        _sm.put(sub, **{name: bad})
+    assert repr(_h.combat_dump(h)) == row
+    assert repr(_sm.get(sub, name)) == was
+
+
+_SETTER_REFUSALS = [
+    ("SetRadius-str", ShipSubsystem, "SetRadius", ("x",), ValueError),
+    ("SetRadius-object", ShipSubsystem, "SetRadius", (object(),), TypeError),
+    ("AddChildSubsystem-int", ShipSubsystem, "AddChildSubsystem", (5,),
+     AttributeError),
+    ("SetMaxShields-str", ShieldSubsystem, "SetMaxShields", (0, "x"),
+     ValueError),
+    ("SetMaxShields-face", ShieldSubsystem, "SetMaxShields", (9, 1.0),
+     IndexError),
+    ("SetCurrentShields-str", ShieldSubsystem, "SetCurrentShields",
+     (0, "x"), ValueError),
+    ("SetCurrentShields-face", ShieldSubsystem, "SetCurrentShields",
+     ("a", 1.0), ValueError),
+    ("SetShieldChargePerSecond-str", ShieldSubsystem,
+     "SetShieldChargePerSecond", (0, "x"), ValueError),
+    ("SetShieldChargePerSecond-face", ShieldSubsystem,
+     "SetShieldChargePerSecond", (9, 1.0), IndexError),
+]
+
+
+@pytest.mark.parametrize("cls, method, args, err",
+                         [c[1:] for c in _SETTER_REFUSALS],
+                         ids=[c[0] for c in _SETTER_REFUSALS])
+def test_a_bad_setter_call_raises_and_leaves_the_row(cls, method, args, err):
+    sub = cls("V")
+    h = _h.handle_of(sub)
+    row = repr(_h.combat_dump(h))
+    with pytest.raises(err):
+        getattr(sub, method)(*args)
+    assert repr(_h.combat_dump(h)) == row
+
+
+def test_set_direction_ignores_what_is_not_a_point():
+    """SetDirection's documented rule: anything but a TGPoint3 is ignored
+    (no raise), the row unchanged."""
+    sub = ShipSubsystem("V")
+    sub.SetDirection(_good_point())
+    h = _h.handle_of(sub)
+    row = repr(_h.combat_dump(h))
+    sub.SetDirection(5)
+    sub.SetDirection((1.0, 2.0, 3.0))
+    assert repr(_h.combat_dump(h)) == row
+
+
 @pytest.mark.parametrize("value", [300, 2.5, "label", None, True,
                                    2 ** 70, type("S", (str,), {})("sub")],
                          ids=["int", "float", "str", "None", "bool", "wide",
