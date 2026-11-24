@@ -59,6 +59,50 @@ def test_spies_stack_newest_outermost_and_go_with_their_monkeypatch(
     assert order == ["newer", "older"]
 
 
+def test_a_spy_registered_inside_an_observing_block_survives_it():
+    """R2m2: a registration removes ITS OWN entry when it ends. An
+    ``observe`` made inside an ``observing`` block outlives the block (it
+    goes with its MonkeyPatch), and the block's spy, once ended, is not
+    brought back by that MonkeyPatch's undo."""
+    seen = []
+
+    def block(evt, _orig):
+        seen.append("block")
+        return _orig(evt)
+
+    def inner(evt, _orig):
+        seen.append("inner")
+        return _orig(evt)
+    with pytest.MonkeyPatch.context() as mp:
+        with event_posts.observing(block):
+            event_posts.observe(mp, inner)
+            App.g_kEventManager.AddEvent(_event())
+            assert seen == ["inner", "block"]
+        del seen[:]
+        App.g_kEventManager.AddEvent(_event())
+        assert seen == ["inner"]                 # survived the block
+    del seen[:]
+    assert event_posts._SPIES == ()
+    App.g_kEventManager.AddEvent(_event())
+    assert seen == []                            # neither came back
+
+
+def test_the_same_spy_registered_twice_is_two_registrations():
+    seen = []
+
+    def spy(evt, _orig):
+        seen.append(1)
+        return _orig(evt)
+    with event_posts.observing(spy):
+        with event_posts.observing(spy):
+            App.g_kEventManager.AddEvent(_event())
+            assert seen == [1, 1]
+        del seen[:]
+        App.g_kEventManager.AddEvent(_event())
+        assert seen == [1]
+    assert event_posts._SPIES == ()
+
+
 def test_a_spy_that_does_not_go_on_suppresses_the_post(monkeypatch):
     """A spy may intercept (the tick-queue and timer harnesses do): without
     ``_orig`` the event is not dispatched."""

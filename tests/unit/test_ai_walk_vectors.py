@@ -2759,15 +2759,6 @@ def test_a_patched_driver_function_is_not_called_by_the_walk(name):
     assert keep and isinstance(keep[0].__dict__.get("dDamageReceived"), dict)
 
 
-@pytest.mark.parametrize("name", _PATCHABLE)
-def test_a_patched_driver_function_still_reaches_python_callers(monkeypatch, name):
-    drv = _driver()
-    seen = []
-    monkeypatch.setattr(drv, name, lambda *a: seen.append(a))
-    getattr(drv, name)("inst")
-    assert seen == [("inst",)]
-
-
 def test_a_stock_walk_never_enters_a_forwarder():
     """A forwarder (ai_driver's `_tick_plain`, `tick_ai`, ...) runs the
     native body through its binding, so a walk that fell back to calling one

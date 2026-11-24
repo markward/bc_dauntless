@@ -193,14 +193,31 @@ def test_the_file_covers_every_scene():
     assert sorted(doc["cases"]) == sorted(scenes.SCENES)
 
 
+def _recorded_case(items):
+    """The ONE scene a recording run may replace: the scene of the single
+    ``test_scene_replays`` case the session selected. A recording run that
+    selected none or several (the record env set without ``-k`` naming one
+    scene) would rewrite every case of the file, so it is refused."""
+    selected = [item.callspec.params["name"] for item in items
+                if getattr(item, "originalname", None) == "test_scene_replays"]
+    if len(selected) != 1:
+        raise pytest.UsageError(
+            "%s=%s records ONE consented scene: select exactly one "
+            "test_scene_replays case with -k (this run selected %d)"
+            % (cv.RECORD_ENV, FILE.name, len(selected)))
+    return selected[0]
+
+
 @pytest.mark.parametrize("name", sorted(scenes.SCENES))
-def test_scene_replays(name):
+def test_scene_replays(name, request):
     if cv.recording(FILE):
         # A consented re-record only (Ruling OVR-1 slice 4g, Mark's consent
         # #8: root_done, recorded once with
         # DAUNTLESS_CONTRACT_RECORD=ai_edge_vectors.json.gz and -k naming
         # that scene): the scene's native run replaces its case, every
-        # other case kept as stored.
+        # other case kept as stored. Refused unless that one scene is the
+        # only one selected (_recorded_case).
+        assert _recorded_case(request.session.items) == name
         cv.record_case(FILE, name, awv.vector_of(_run(name)), FORMAT)
         return
     vector = _doc()["cases"][name]
@@ -210,6 +227,42 @@ def test_scene_replays(name):
                          [[log, snap] for log, snap in rec.ticks])),
                      rec.entries)
     assert msg is None, "%s: %s" % (name, msg)
+
+
+class _Selected:
+    """A selected ``test_scene_replays`` case, as the session lists it."""
+    originalname = "test_scene_replays"
+
+    def __init__(self, name):
+        import types
+        self.callspec = types.SimpleNamespace(params={"name": name})
+
+
+def test_a_recording_run_without_one_selected_scene_is_refused(monkeypatch):
+    """The record env set and every scene selected (no ``-k``): a case
+    refuses before anything is run or written. Nothing can be written from
+    here whatever happens: the writers are made to raise."""
+    def no_write(*args, **kwargs):
+        raise AssertionError("a recording run reached the writer")
+    monkeypatch.setattr(cv, "record_case", no_write)
+    monkeypatch.setattr(cv, "write", no_write)
+    monkeypatch.setenv(cv.RECORD_ENV, FILE.name)
+    assert cv.recording(FILE)
+    before = FILE.read_bytes()
+    names = sorted(scenes.SCENES)
+    assert len(names) > 1
+
+    class _Request:
+        class session:
+            items = [_Selected(n) for n in names]
+
+    with pytest.raises(pytest.UsageError):
+        test_scene_replays(names[0], _Request)
+    with pytest.raises(pytest.UsageError):
+        _recorded_case([])
+    # Exactly one selected scene is the one a run may record.
+    assert _recorded_case([_Selected(names[1])]) == names[1]
+    assert FILE.read_bytes() == before
 
 
 # ── R1 on the digest vectors (controller ruling, 2026-11-19) ────────────────

@@ -47,13 +47,68 @@ class _OddPhasers(PhaserSystem):
         return 1
 
 
-@pytest.mark.parametrize("cls", [_OddSensors, _OddPhasers])
-def test_a_region_subsystem_overriding_a_predicate_is_stepped_natively(cls):
-    """The port reads the record: an override no longer sends the
-    controller to the Python path. A Python caller still sees it."""
+def _native_glow(sub):
+    """`sub` as the one glow region of a ship, stepped by the native glow
+    controller (render_feed_glow_update): the ops it applied, less the
+    instance id. Asserts the ship was stepped natively (registered, not
+    handed back to its Python update)."""
+    import types
+    from tests.helpers import fake_instances
+    ship = ShipClass()
+    ship.SetName("Glow")
+    if isinstance(sub, PhaserSystem):
+        ship.SetPhaserSystem(sub)
+    else:
+        ship.SetSensorSubsystem(sub)
+    iid = _h.create_instance(0)
+    owner = fake_instances.make({ship: iid})
+    ctrl = types.SimpleNamespace(
+        _native_reg=None,
+        _regions=[{"sub": sub, "idx": 0, "boost": False, "warp": False}])
+    log = []
+    nrf._op_log = log
+    try:
+        handed_back = nrf.glow({iid: ctrl}, None, 0.0, None, None)
+    finally:
+        nrf._op_log = None
+        _h.render_feed_glow_forget(iid)
+        del owner
+        _h.destroy_instance(iid)
+    assert handed_back == [] and ctrl._native_reg is True
+    assert log and all(op[1] == iid for op in log), log
+    return [(op[0],) + tuple(op[2:]) for op in log]
+
+
+def _sensors(cls=SensorSubsystem):
     sub = cls("S")
+    sub.SetMaxCondition(100.0)
+    sub.SetDisabledPercentage(0.5)
+    return sub
+
+
+def test_the_native_glow_state_follows_a_really_disabled_subsystem():
+    """The control for the pins below: the native glow state is not one
+    constant. A subsystem whose RECORD is disabled dims its region."""
+    healthy = _native_glow(_sensors())
+    broken = _sensors()
+    broken.SetCondition(10.0)
+    assert broken.IsDisabled() == 1
+    assert _native_glow(broken) != healthy
+
+
+@pytest.mark.parametrize("cls,stock", [(_OddSensors, SensorSubsystem),
+                                       (_OddPhasers, PhaserSystem)])
+def test_a_region_subsystem_overriding_a_predicate_is_stepped_natively(
+        cls, stock):
+    """The port reads the record: an override no longer sends the
+    controller to the Python path, and the native glow state is the one the
+    record gives (the stock class's, healthy), not the override's. A Python
+    caller still sees the override."""
+    make = _sensors if stock is SensorSubsystem else (lambda c: c("S"))
+    sub = make(cls)
     assert nrf._glow_predicates_native(sub) is True
     assert sub.IsDisabled() == 1 or sub.IsDestroyed() == 1
+    assert _native_glow(sub) == _native_glow(make(stock))
 
 
 @pytest.mark.parametrize("name", ["IsDisabled", "IsDestroyed",
@@ -61,10 +116,13 @@ def test_a_region_subsystem_overriding_a_predicate_is_stepped_natively(cls):
                                   "GetMaxCondition"])
 def test_a_patch_of_a_predicate_is_not_looked_for(name, monkeypatch):
     from engine.appc.subsystems import ShipSubsystem
+    unpatched = _native_glow(_sensors())
     monkeypatch.setattr(ShipSubsystem, name, lambda self: 7)
-    sub = SensorSubsystem("S")
+    sub = _sensors()
     assert nrf._glow_predicates_native(sub) is True
     assert getattr(sub, name)() == 7
+    # The native glow state is the record's, patch or no patch.
+    assert _native_glow(sub) == unpatched
 
 
 # ── m1: the engine feeds of native state read the C getters ───────────────
