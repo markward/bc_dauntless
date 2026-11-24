@@ -244,10 +244,11 @@ def test_a_parked_mark_carries_into_the_next_row(monkeypatch):
     assert get_i(handle_of(ship), nc._fid("obj_deleted")) == 1
     assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
+    eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())   # subsystem subject
     eq.post(eq.NEB_ENV, ship, ship)     # the nebula kinds are never skipped
     eq.boundary()
     assert [n for n, _, _ in log] == ["NEB_ENV"]
-    assert eq.counts()["skipped_gone"] == 1
+    assert eq.counts()["skipped_gone"] == 2
 
 
 def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
