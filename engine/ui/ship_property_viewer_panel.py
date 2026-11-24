@@ -786,7 +786,12 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         if want == self._applied_part_pose:
             return
         ship = self._ship_getter()
-        if want is None:
+        # No ship (the player gone since the pose was applied): nothing to
+        # pose, as in open() and close(). The C query refuses anything that
+        # is not a ship, None included.
+        if ship is None:
+            pass
+        elif want is None:
             articulation.force_pose(ship, None)
         else:
             articulation.force_state_poses(
