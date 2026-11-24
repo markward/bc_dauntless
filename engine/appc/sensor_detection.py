@@ -153,16 +153,19 @@ CLOAK_DETECTION_BASE_GU = 5.0   # Flat bubble floor, added atop the percentage t
 # CPython allocates at the same address, silently granting it the easier
 # `LOCK_BREAK_T - HYSTERESIS` re-acquisition threshold.
 #
-# HARDENING, NOT A LIVE-BUG FIX — be honest about which this is. A real
-# `ShipClass` cannot hit that today, because every `TGObject` is strongly
-# pinned for the process lifetime by `engine/core/ids.py`'s `_registry`
-# (`unregister` has exactly one caller, `TGSequence`), so a ship's `id()` is
-# never recycled while the game runs. The recycle is reachable for plain
-# non-TGObject observers/targets — which is what the test fixtures are, and
-# what tests/unit/test_concealment_latch_lifetime.py::
-# test_a_recycled_id_cannot_inherit_a_stale_latch demonstrates. The weak keying
-# also stops the latch depending on that registry pin for its correctness, and
-# stops it from pinning dead ships itself the way a strong-keyed dict would.
+# HARDENING WHEN IT WAS WRITTEN: every `TGObject` was then strongly pinned
+# for the process lifetime by the id registry, so a ship's `id()` was never
+# recycled while the game ran. That pin is no longer total. The registry is C
+# (native/src/host/object_ids.h; engine/core/ids.py binds its names): a
+# destroyed object and its subsystems are taken out of it
+# (`objects.release_ids`), and so is anything `unregister`ed or held weakly.
+# So nothing here may lean on the registry keeping an object alive. The
+# recycle is also reachable for plain non-TGObject observers/targets — which
+# is what the test fixtures are, and what
+# tests/unit/test_concealment_latch_lifetime.py::
+# test_a_recycled_id_cannot_inherit_a_stale_latch demonstrates. The weak
+# keying keeps the latch correct whatever the registry holds, and stops it
+# from pinning dead ships itself the way a strong-keyed dict would.
 _broken: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 _COUNTS = {"native": 0, "python_rowless": 0, "python_args": 0,

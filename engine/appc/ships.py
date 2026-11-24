@@ -37,33 +37,13 @@ class ShipClass(DamageableObject):
     YELLOW_ALERT = 1
     RED_ALERT = 2
 
-    # The subsystem slots, OWNED by the C++ mirror row (native App layer
-    # Stage 7b Task 3, spec 2026-11-18 §4; our design): the row is the only
-    # copy, a read resolves its handle. An OwnedMountRef also re-pushes the
-    # ship's mount order (native_combat.push_mount_order) when a slot's
-    # identity changes, and the warp slot the ship's `arriving` flag on
-    # every write (Weapon.FireDumb's warp-in hold reads the slot's slide).
-    # _hull is the reference rocks.rock.effective_radius reads via GetHull().
-    # The weapon systems K1 reads (set by SetupProperties / Set*System).
-    # What the motion kernel reads.
-    # The native power piece's plant and its pump's consumers, in attach
-    # order (subsystem_step.h THE POWER PIECE). _powered_consumers reads a
-    # tuple: _attach_subsystem writes it whole.
-    # The native repair piece's bay (subsystem_step.h THE REPAIR PIECE).
-    # What the K2 beam kernel reads: the lock, the Manual Aim offset, the
-    # shield generator and the cached hull box (all rebound, never mutated).
-    # The lock and the Manual Aim pair are OWNED by the row (native App
-    # layer Stage 7c Task 2, spec 2026-11-18 §2; our design): the offset
-    # reads a fresh TGPoint3 (or None), the flag a bool.
-    # None, or ((cx, cy, cz), (hx, hy, hz)): reads None when unset, `del`
-    # writes None (OwnedHullBox; spec 2026-11-18 §8.4).
+    # The cached shield hull box the K2 beam kernel reads (rebound, never
+    # mutated): None, or ((cx, cy, cz), (hx, hy, hz)); reads None when
+    # unset, `del` writes None (OwnedHullBox; spec 2026-11-18 §8.4). The
+    # subsystem slots, the target, the lock, the Manual Aim pair and the
+    # hurtable / invincible flags are not descriptors: see the row-backed
+    # state below.
     _shield_hull_box = native_combat.OwnedHullBox()
-    # SetHurtable(0) makes the ship immune (IsImmuneToDamage): the native
-    # hit reads it (native damage Task 3).
-    # SetInvincible(1): the ship cannot die (ruling M1). Mirrored with the
-    # hit's other inputs (native damage Task 4); the death check reads it at
-    # delivery, in Python. A Subsystem field has the name, so the key is
-    # qualified.
     # The articulation state (poses and in-flight transitions) and the
     # hardpoint leaf are the ship's native record's members, written by the
     # native articulation step and articulation's C queries
@@ -127,30 +107,15 @@ class ShipClass(DamageableObject):
     # instance dict, its presence on the row for kernel M; InSystemWarp,
     # StopInSystemWarp and IsDoingInSystemWarp are C methods, the flight's
     # end is _dauntless_host.warp_end_in_system_warp. No attribute.
-    # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c
-    # Task 10, spec 5.2; our design): every write of `_ai` pushes whether it
-    # holds an AI, so the native AI roster skips a ship without one (the
-    # player, stations, derelicts) with no Python GetAI. Since Stage 5c Task
-    # 3 (spec R11, plan P10) the same write also pushes the root's AiNode
-    # handle as ai_root (-1 None, -2 an AI with no row). Since Stage 7c
-    # Task 3 the row OWNS it (native_combat.OwnedAiRoot: nothing in
-    # __dict__ while the row lives, a -2 root kept in `_ai_keep`): read and
-    # write the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks
-    # do), never __dict__.
-    # What the articulation state rule reads (articulation_step.cc; native
-    # App layer Stage 3c Task 11, spec 6.2; our design): the NPC rule's "has
-    # a target" as the row's has_target (`_target`'s truthiness, GetTarget()
-    # as the rule tests it) and the player rule's alert level as its
-    # alert_level. Both OWNED by the row since Stage 7c Task 2 (spec
-    # 2026-11-18 §6): `_target` is the Object row's `ship_target` ref, and
-    # every write of it also writes has_target
-    # (native_combat.OwnedTargetRef; a referent the mirror cannot name is
-    # kept and reads back as itself); `_alert_level` an int.
 
     # ShipClass's row-backed state (slots, consumers, target, lock, manual
     # offset, AI root, hurtable / invincible / stationary, alert level): its
-    # App methods are C over the ship's native record (ships_native.h; C
-    # runtime phase 2 Task 13). These attributes are the TEST-ONLY bridge
+    # App methods are C over the ship's native record (C runtime phase 2
+    # Task 13). native/src/host/ships_native.h THE ROW-BACKED STATE is the
+    # authority for the fields, their encodings and what a write carries
+    # with it (a slot's mount-order push, the warp slot's arriving push,
+    # has_target, has_ai, the keep of a referent the mirror cannot name).
+    # These attributes are the TEST-ONLY bridge
     # (ruling T13-1; Task 20 deletes them): a pass-through to the same
     # record (_dauntless_host.ship_field / ship_field_set: a raw read or
     # write, no attach, no event, refused off the main thread). No engine

@@ -827,8 +827,7 @@ def counts() -> dict:
     RELOADED, WATCH, HOLD_STOP: n}; only DONE is returned), "k0_refusals"
     (what K0 refused by K0Reason name, k0_charging.h REFUSALS: no_row,
     not_weapon_system, stale_row, slot_heal, power_level, parent,
-    unrepresentable, unknown_kind, watcher -- a pulse cannon whose charge
-    watcher it does not own; zeros included; that weapon or ship was not
+    unrepresentable, unknown_kind; zeros included; that weapon or ship was not
     charged or reloaded that tick, each reason logged once) and
     "k0_logged_writes" (writes a traced session returned: 0 in play, where
     no write goes to Python since Stage 3b), "k0_logged"
@@ -6837,7 +6836,7 @@ def tractor_force_step(ships, dt) -> None:
 # §4.1, §4.4; our design, fire control's k1_no_fire precedent). What the
 # mirror cannot represent -- k0_charging.h REFUSALS: no_row,
 # not_weapon_system, stale_row, slot_heal, power_level, parent,
-# unrepresentable, unknown_kind, watcher -- is a counted refusal
+# unrepresentable, unknown_kind -- is a counted refusal
 # (counts()["k0_refusals"]) with the do-nothing outcome: that weapon, or
 # that whole ship, is not charged or reloaded this tick. Each reason is
 # logged once (_log_once). It is never handed to Python.

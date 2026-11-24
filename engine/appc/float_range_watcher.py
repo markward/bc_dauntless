@@ -53,10 +53,10 @@ def _guard(w) -> None:
 
 class _WatchedValue:
     """`FloatRangeWatcher._value`. A data descriptor over the instance dict
-    (our design, native App layer Stage 3a): the watcher's own copy lives in
-    `__dict__["_value"]`; once its owner's row owns the value (native_combat.
-    _own_watch_values pops the copy) a read comes from the row and a write
-    goes to it. An adopted watcher (`_watch_owner`: a shield generator's
+    (our design, native App layer Stage 3a): a copy in `__dict__["_value"]`
+    is what a read returns while it is there; an adopted watcher with none
+    there reads its owner's record; its write goes to the record when the
+    record takes it, else into the dict. An adopted watcher (`_watch_owner`: a shield generator's
     seven, a plant's two; `_cond_owner`: a condition watcher; `_owner`: a
     pulse cannon's charge watcher, ruling T10-2) reads and writes its
     subsystem's NATIVE RECORD (C runtime phase 2 Task 10 fix round 1 and

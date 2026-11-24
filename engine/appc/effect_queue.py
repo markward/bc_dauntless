@@ -18,24 +18,31 @@ outermost exit flushes, and it flushes even when the tick raised (what was
 produced was produced). Outside it a weapon-kind producer acts at once; the
 damage kinds always append (THE DAMAGE KINDS).
 
-THE PRODUCERS (each ``if effect_queue.deferring(): post(...)``, else today's
-code; weapon_subsystems / float_range_watcher):
-  FIRE_SOUND(bank)            a beam's fire edge (only K1 appends it now:
+THE PRODUCERS. The weapon kinds are produced in C: by the kernels (K1's
+fire control, K0's charging step) and by the weapons' C methods
+(native/src/host/weapons_native.h), which append while the queue defers and
+otherwise deliver at once. The one Python producer left is
+float_range_watcher's ``_update`` (WATCH here, COND_WATCH among the damage
+kinds): ``if effect_queue.deferring(): post(...)``, else it acts at once.
+  FIRE_SOUND(bank)            a beam's fire edge (only K1 appends it:
                               fire control native only)
-  LOOP_STOP(bank)             _EnergyWeaponFireMixin.StopFiring of a firing
-                              bank (its loop handle may not exist yet: a
-                              FIRE_SOUND queued this tick)
-  WEAPON_FIRED(weapon, target)  K1's entries and a SPAWN delivery (C);
-                              tests drive it through tests/helpers/
+  LOOP_STOP(bank)             a firing bank's StopFiring, and K0's bank
+                              drained dry (its loop handle may not exist
+                              yet: a FIRE_SOUND queued this tick)
+  WEAPON_FIRED(weapon, target)  K1's entries and a SPAWN delivery; tests
+                              drive it through tests/helpers/
                               weapon_fired.py's _post_weapon_fired
-  WEAPON_FIRE_FAILED(tube)    TorpedoTube._broadcast_weapon_fire_failed
-  TORPEDO_FIRED(tube, torp)   TorpedoTube._broadcast_torpedo_fired
-  AMMO_CONSUMED(tube)         TorpedoTube._broadcast_ammo_consumed_if_player
-  TORPEDO_RELOAD(tube)        TorpedoTube._broadcast_reload
-  WATCH(watcher, old, new)    FloatRangeWatcher._update of a weapon's charge
-                              watcher with checks: the value is committed at
-                              once; delivery fires the checks crossed
-                              between old and new, as registered THEN (E3)
+  WEAPON_FIRE_FAILED(tube)    ET_WEAPON_FIRE_FAILED, destination the tube
+  TORPEDO_FIRED(tube, torp)   ET_TORPEDO_FIRED, source the torpedo,
+                              destination the tube
+  AMMO_CONSUMED(tube)         ET_TORPEDO_AMMO_CONSUMED, source the tube,
+                              destination its ship
+  TORPEDO_RELOAD(tube)        ET_TORPEDO_RELOAD, destination the tube
+  WATCH(watcher, old, new)    a weapon's charge watcher with checks
+                              (FloatRangeWatcher._update, or K0's pulse
+                              step): the value is committed at once;
+                              delivery fires the checks crossed between
+                              old and new, as registered THEN (E3)
 A kernel appends the same kinds natively, naming objects by mirror handle
 (-1 None); its WATCH names the WEAPON, whose charge watcher it means. And
 one kind only a kernel appends (spec 2026-11-02-combat-launch-deferral
@@ -48,7 +55,7 @@ one kind only a kernel appends (spec 2026-11-02-combat-launch-deferral
                               LAUNCHES AT THE BOUNDARY: a tube's, a dumb
                               fire, a cannon's; whatever its module's
                               Create does, rulings L5-L6). Delivery builds the torpedo from
-                              that record (weapon_subsystems.spawn_launch:
+                              that record (weapons_native.cc b_spawn:
                               Create, register -- ET_TORPEDO_ENTERED_SET, so
                               ruling L2 moves it to the boundary -- and the
                               launch sound), then a tube's ET_TORPEDO_FIRED,
@@ -70,9 +77,9 @@ And the tractor's two events (fire control native only, ruling R8; spec
   TRACTOR_STOPPED(system, ship)  ET_TRACTOR_BEAM_STOPPED_FIRING
                               a tractor system's firing edge, source the
                               system, destination its ship: K1's (its
-                              tractor walk, k1_fire_control.h) or Python's
-                              (TractorBeamSystem.StopFiring's
-                              _sync_firing_event). They are ALWAYS appended
+                              tractor walk, k1_fire_control.h) or the tractor
+                              system's C StopFiring (the same firing-edge
+                              sync). They are ALWAYS appended
                               (``emit``), never acted on at once: outside the
                               tick scope one waits for the next flush (a
                               session's end delivers it, as any weapon kind)
