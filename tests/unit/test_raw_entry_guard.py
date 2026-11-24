@@ -773,8 +773,12 @@ def test_an_owned_descr_read_runs_in_its_trampoline(fault):
 
 # ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
 
+# std::bad_alloc's what(): "std::bad_alloc" (libc++, libstdc++), "bad
+# allocation" (MSVC). The type is pinned exactly; the text to the platform's.
+_BAD_ALLOC_WHAT = frozenset({"std::bad_alloc", "bad allocation"})
+
 _KINDS = [
-    ("bad_alloc", MemoryError, "std::bad_alloc"),
+    ("bad_alloc", MemoryError, _BAD_ALLOC_WHAT),
     ("runtime_error", RuntimeError, "a probe"),
     ("invalid_argument", ValueError, "a probe"),
     ("domain_error", ValueError, "a probe"),
@@ -802,7 +806,10 @@ def test_a_raw_entry_raises_what_a_pybind_binding_raises(fault, kind, exc, text)
     with pytest.raises(exc) as info:
         families()
     assert type(info.value) is exc
-    assert str(info.value) == text
+    if isinstance(text, frozenset):
+        assert str(info.value) in text
+    else:
+        assert str(info.value) == text
     assert families() == want
 
 

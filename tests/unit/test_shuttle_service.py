@@ -2148,8 +2148,9 @@ def test_a_cxx_error_in_a_shuttles_step_parks_it(world, capsys):
     point "shuttle.or_park", one shot) takes the Python's `except
     Exception as exc: _park(s, exc)` path: one park line, that shuttle
     docked for a full period, no raise; the next shuttle's step runs. The
-    MemoryError carries pybind's text, "std::bad_alloc" (checkpoint A sweep
-    A7b C1b: THE PATTERN is pybind's translation)."""
+    MemoryError carries pybind's text, std::bad_alloc's what():
+    "std::bad_alloc" (libc++ / libstdc++) or "bad allocation" (MSVC)
+    (checkpoint A sweep A7b C1b: THE PATTERN is pybind's translation)."""
     import _dauntless_host as _h
     first, second = ss.roster()[0], ss.roster()[1]
     second.timer = 0.0                      # due too: its step must still run
@@ -2160,7 +2161,8 @@ def test_a_cxx_error_in_a_shuttles_step_parks_it(world, capsys):
     finally:
         _h.cxx_set_fault(None)
     out = capsys.readouterr().out
-    assert out == "[shuttles] SB12 Shuttle 1 not launched: MemoryError: std::bad_alloc\n"
+    assert out in {"[shuttles] SB12 Shuttle 1 not launched: MemoryError: %s\n" % w
+                   for w in ("std::bad_alloc", "bad allocation")}
     assert first.phase is ss.Phase.DOCKED and first.timer == ss.DOCK_S
     assert second.phase is ss.Phase.UNDOCKING
 

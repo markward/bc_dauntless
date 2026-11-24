@@ -304,15 +304,20 @@ def test_a_cxx_exception_in_the_shuttle_tick_is_its_tick_failure(fault, capsys):
     """T19b S7d (Ruling T19b-3): the shuttle tick is NOT under the plain
     guard. A C++ error in its frame takes the Python's `except Exception`
     path (fault point "shuttle.tick"): one "tick failed" line, no raise,
-    no abort. The MemoryError carries pybind's text, "std::bad_alloc"
-    (checkpoint A sweep A7b C1b: THE PATTERN is pybind's translation)."""
+    no abort. The MemoryError carries pybind's text, std::bad_alloc's
+    what(): "std::bad_alloc" (libc++ / libstdc++) or "bad allocation"
+    (MSVC) (checkpoint A sweep A7b C1b: THE PATTERN is pybind's
+    translation)."""
     from engine.systems import shuttle_service as ss
     ss.reset()
     try:
         fault("shuttle.tick")
         assert ss.tick(1.0 / 60.0) is None
-        line = "[shuttles] tick failed: MemoryError: std::bad_alloc"
-        assert capsys.readouterr().out == line + "\n"
+        out = capsys.readouterr().out
+        lines = {"[shuttles] tick failed: MemoryError: " + w
+                 for w in ("std::bad_alloc", "bad allocation")}
+        line = out[:-1]
+        assert line in lines and out == line + "\n"
         assert set(ss._tick_errors) == {line}
         ss.tick(1.0 / 60.0)                 # one shot: disarmed
         assert capsys.readouterr().out == ""
