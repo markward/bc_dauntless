@@ -47,6 +47,24 @@ def test_a_cxx_exception_in_the_flight_end_is_a_python_error(how):
     assert ship.GetAI() is None
 
 
+def test_a_cxx_exception_in_complete_stops_flight_end_is_a_python_error():
+    """Checkpoint A sweep A7-X1: CompleteStop (ship_motion_native.cc, a raw
+    CPython method) ends the in-system flight through the same C body, so
+    the same bad flight slot is a RuntimeError, not std::terminate. The
+    stop's own writes have landed; the ship stops cleanly after."""
+    ship = ShipClass()
+    ship.SetName("Bad")
+    ship._current_speed = 3.0
+    ship.__dict__[_FLIGHT_KEY] = object()
+    with pytest.raises(RuntimeError):
+        ship.CompleteStop()
+    assert ship._current_speed == 0.0
+    del ship.__dict__[_FLIGHT_KEY]
+    ship._current_speed = 2.0
+    assert ship.CompleteStop() is None
+    assert ship._current_speed == 0.0
+
+
 # ── THE FAULT SEAM: each guarded raw entry point (cxx_errors.h) ─────────────
 #
 # `_h.cxx_set_fault(name)` (TEST ONLY) arms one fault point: the next one

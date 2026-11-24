@@ -9,6 +9,7 @@
 #include "ship_motion_native.h"
 
 #include "app_rows.h"          // make_point_nothrow
+#include "cxx_errors.h"
 #include "getters_internal.h"  // read_xform, exact_handle, store_failed, store_*_x
 #include "native_base.h"
 #include "objects_native.h"
@@ -939,11 +940,15 @@ PyObject* complete_stop(PyObject* self, PyObject*) {
     Py_DECREF(zero);
     if (rc < 0) return nullptr;
     // The in-system warp's end: travel's C function (C runtime phase 2
-    // Task 15), not the attribute.
+    // Task 15), not the attribute. CompleteStop is a raw CPython method, so
+    // EVERY C++ exception the travel body throws (a cast_error for a flight
+    // slot holding no Flight, a type_error, bad_alloc) becomes the Python
+    // error pybind's dispatcher made of it, never std::terminate
+    // (cxx_errors.h; checkpoint A sweep A7-X1, the SetAI / ClearAI sibling).
     try {
         dauntless::host::travel::end_in_system_warp(self, "stopped");
-    } catch (pybind11::error_already_set& e) {
-        e.restore();
+    } catch (...) {
+        cxx_errors::set_from_current();
         return nullptr;
     }
     Py_RETURN_NONE;
