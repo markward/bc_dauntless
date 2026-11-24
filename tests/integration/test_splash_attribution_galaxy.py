@@ -161,11 +161,13 @@ def test_phaser_far_from_any_subsystem_only_damages_hull(galaxy_ship):
 # ── Real-ship pins for the oracle-only unit files (checkpoint A sweep A3, M7) ──
 
 def _conditions(ship):
-    """{name: condition} for the hull and every subsystem the hit walk
-    visits (combat._iter_subsystems: top-level subsystems and children)."""
-    out = {ship.GetHull().GetName(): ship.GetHull().GetCondition()}
+    """{id(subsystem): condition} for the hull and every subsystem the hit
+    walk visits (combat._iter_subsystems: top-level subsystems and
+    children). Keyed by identity: two subsystems sharing a name stay two
+    entries."""
+    out = {id(ship.GetHull()): ship.GetHull().GetCondition()}
     for s in combat._iter_subsystems(ship):
-        out[s.GetName()] = s.GetCondition()
+        out[id(s)] = s.GetCondition()
     return out
 
 
@@ -190,27 +192,30 @@ def test_one_hit_is_attributed_to_every_subsystem_it_reaches(galaxy_ship):
     # its weight is (0.48 - 0.38) / 0.2 = 0.5.
     hit_point = TGPoint3(c.x, c.y - 0.38, c.z)
     weights = {}
+    names = {}
     for s in combat._iter_subsystems(ship):
         d = _dist(subsystem_world_position(s, ship), hit_point)
-        weights[s.GetName()] = _h.death_splash_weight(s.GetRadius(), r_hit, d)
+        weights[id(s)] = _h.death_splash_weight(s.GetRadius(), r_hit, d)
+        names[id(s)] = s.GetName()
+    assert len(weights) > 1
     before = _conditions(ship)
 
     apply_hit(ship, damage=100.0, hit_point=hit_point, source=None,
               normal=None, splash_radius=r_hit)
 
     after = _conditions(ship)
-    hull = ship.GetHull().GetName()
+    hull = id(ship.GetHull())
     assert before[hull] - after[hull] == pytest.approx(100.0)
-    taken = {n: before[n] - after[n] for n in weights}
-    assert taken == pytest.approx(
-        {n: (100.0 if w > 0.0 else 0.0) for n, w in weights.items()})
-    assert weights["Sensor Array"] == pytest.approx(0.5)
-    assert taken["Sensor Array"] == pytest.approx(100.0)
+    taken = {k: before[k] - after[k] for k in weights}
+    for k, w in weights.items():
+        assert taken[k] == pytest.approx(100.0 if w > 0.0 else 0.0), names[k]
+    assert weights[id(sensors)] == pytest.approx(0.5)
+    assert taken[id(sensors)] == pytest.approx(100.0)
     # The scene is the one the docstring claims: full, partial and missed
     # subsystems all present.
     assert any(w == 1.0 for w in weights.values()), weights
-    assert any(0.0 < w < 1.0 for n, w in weights.items()
-               if n != "Sensor Array"), weights
+    assert any(0.0 < w < 1.0 for k, w in weights.items()
+               if k != id(sensors)), weights
     assert any(w == 0.0 for w in weights.values()), weights
 
 
@@ -253,11 +258,16 @@ def bird_of_prey():
 
 
 def _cannon_hit(ship, point):
-    """A 0.05 GU splash at `point`; True if the Star Cannon took damage."""
+    """A 0.05 GU splash at `point`; True if the Star Cannon took damage.
+    The hit itself must land (the hull takes its 100.0): a hit the native
+    entry refused or dropped is not "the cannon was missed"."""
     cannon = _subsystem_named(ship, "Star Cannon")
+    hull = ship.GetHull()
     before = cannon.GetCondition()
+    hull_before = hull.GetCondition()
     apply_hit(ship, damage=100.0, hit_point=point, source=None,
               splash_radius=0.05)
+    assert hull_before - hull.GetCondition() == pytest.approx(100.0)
     return cannon.GetCondition() < before
 
 

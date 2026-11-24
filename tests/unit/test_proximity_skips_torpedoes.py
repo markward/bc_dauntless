@@ -42,27 +42,23 @@ def _walked(pSet):
     store-backed `packed` (index, generation) pairs the native prox_near
     steps through), or None when it took the uncached full walk.
 
-    The native query reads radii in C++ and never calls GetRadius, so a
-    GetRadius spy cannot see a walk over the torpedoes; the candidate list
-    can (checkpoint A sweep A4, CPA-11)."""
+    The native query reads radii in C++ and never calls GetRadius, so the
+    candidate list is the signal of what was walked (checkpoint A sweep
+    A4, CPA-11)."""
     pm = ProximityManager(pSet)
     got = list(pm.GetNearObjects(TGPoint3(0.0, 0.0, 0.0), 1000.0))
     return got, pm._cand
 
 
-def test_torpedoes_are_not_walked(monkeypatch):
+def test_torpedoes_are_not_walked():
     pSet = App.SetClass_Create()
     ship = _ship(pSet, "Ship")
     for i in range(50):
         _torp(pSet, "Torpedo %d" % i)
-    asked = []
-    monkeypatch.setattr(Torpedo, "GetRadius",
-                        lambda self: asked.append(self) or 0.0)
     got, cand = _walked(pSet)
     assert got == [ship]
     assert cand is not None and cand.objs == [ship]
     assert len(cand.packed) == 2          # one stored entry: the ship
-    assert asked == []
 
 
 def test_a_torpedo_with_a_radius_still_participates_in_set_order():
@@ -77,23 +73,19 @@ def test_a_torpedo_with_a_radius_still_participates_in_set_order():
     assert _near(pSet) == [a, b]
 
 
-def test_a_sized_torpedo_elsewhere_does_not_slow_this_set(monkeypatch):
+def test_a_sized_torpedo_elsewhere_does_not_slow_this_set():
     elsewhere = App.SetClass_Create()
     _torp(elsewhere, "Torpedo big").SetRadius(2.0)
     pSet = App.SetClass_Create()
     ship = _ship(pSet, "Ship")
     for i in range(10):
         _torp(pSet, "Torpedo %d" % i)
-    asked = []
-    monkeypatch.setattr(Torpedo, "GetRadius",
-                        lambda self: asked.append(self) or 0.0)
     got, cand = _walked(pSet)
     assert got == [ship]
     # The cached path (not the full walk a sized torpedo in THIS set
     # forces), over the ship alone.
     assert cand is not None and cand.objs == [ship]
     assert len(cand.packed) == 2
-    assert asked == []
 
 
 def test_a_name_reused_by_another_kind_keeps_set_order():
@@ -124,6 +116,8 @@ def test_line_queries_skip_torpedoes_too(monkeypatch):
     ship = _ship(pSet, "Ship", (0.0, 50.0, 0.0))
     for i in range(20):
         _torp(pSet, "Torpedo %d" % i, (0.0, 10.0 + i, 0.0))
+    # The line query is Python (planet._line_objects) and asks each
+    # candidate it walks its radius: this spy is live here.
     asked = []
     monkeypatch.setattr(Torpedo, "GetRadius",
                         lambda self: asked.append(self) or 0.0)

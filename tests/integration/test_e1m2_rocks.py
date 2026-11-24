@@ -274,6 +274,8 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
     if not ghosted:
         monkeypatch.setattr(death, "_ghost", lambda objs: None)
     grinds0 = native_collisions.counts()["grinds"]
+    python0 = native_collisions.counts()["python_frames"]
+    native0 = native_collisions.counts()["native_frames"]
     target.DamageSystem(target.GetHull(), 1e9)
     loop = GameLoop()
     dt = 1.0 / 60.0
@@ -290,6 +292,10 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
         collisions.kGrindMinDamageRate = real_rate
         native_collisions.push_constants()
     grinds = native_collisions.counts()["grinds"] - grinds0
+    # Every frame of the run was a native one: a frame that fell back to
+    # Python grinds without counting, so "0 grinds" would say nothing.
+    assert native_collisions.counts()["python_frames"] - python0 == 0
+    assert native_collisions.counts()["native_frames"] - native0 == 600
     if not ghosted:
         assert grinds > 0          # the twin: the signal is live
         return
