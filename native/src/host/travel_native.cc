@@ -13,6 +13,8 @@
 #include <pybind11/stl.h>
 
 #include "app_rows.h"          // make_point_nothrow
+#include "articulation_native.h"  // time_to_reach
+#include "cxx_errors.h"
 #include "combat_write_apply.h"  // rowobj::get
 #include "frames_rows.h"
 #include "getters_internal.h"  // get_world_location, get_translate, ...
@@ -588,6 +590,10 @@ void set_parts_time_observer(const py::object& fn) {
 }
 
 // articulation.time_to_reach(ship, "warp"), or the observer's answer for it.
+// The C body, called directly (Ruling OVR-1 option A; checkpoint A sweep
+// A8b): a patch of articulation.time_to_reach is seen by Python callers
+// only. A C++ exception inside it is the binding's error (OD-9: translated
+// as THE GUARD translates it, cxx_errors.h), thrown as error_already_set.
 py::object reach_warp(py::handle ship) {
     if (g_parts_time_observer != nullptr) {
         // Held across the call: the observer may clear itself.
@@ -595,11 +601,20 @@ py::object reach_warp(py::handle ship) {
         const py::object body = py::reinterpret_borrow<py::object>(g_parts_time_body);
         return fn(ship, "warp", body);
     }
-    return py::module_::import("engine.appc.articulation").attr("time_to_reach")(ship, "warp");
+    const py::str state("warp");
+    PyObject* r = nullptr;
+    try {
+        r = articulation::time_to_reach(ship.ptr(), state.ptr());
+    } catch (...) {
+        cxx_errors::set_from_current();
+        r = nullptr;
+    }
+    if (r == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(r);
 }
 
-// warp_flight._parts_time: articulation.time_to_reach(ship, "warp") (looked
-// up at call time), fail-open, plus one sim tick.
+// warp_flight._parts_time: articulation.time_to_reach(ship, "warp"),
+// fail-open, plus one sim tick.
 double parts_time(py::handle ship) {
     double t;
     try {
@@ -1863,21 +1878,16 @@ double align_duration(py::handle ship, py::handle heading) {
     return t < kAlignMin ? kAlignMin : (t > kAlignMax ? kAlignMax : t);
 }
 
-// warp._parts_warp_time(ship): the parts' time to their warp pose, one sim
-// tick, and the full pre-burst boost (engine.warp_vfx._T_ENTER_BOOST);
-// fail-open 0.0.
+// warp._parts_warp_time(ship): the parts' hold (parts_time: their time to
+// the warp pose and one sim tick; fail-open 0.0) and the full pre-burst
+// boost (engine.warp_vfx._T_ENTER_BOOST), read only when there is a hold.
+// (t + 1/60) + boost, left to right, as the deleted copy summed it.
 double parts_warp_time(py::handle ship) {
-    double t;
-    try {
-        t = py::float_(reach_warp(ship)).cast<double>();
-    } catch (py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
-        return 0.0;
-    }
-    if (t <= 0.0) return 0.0;
+    const double p = parts_time(ship);
+    if (p <= 0.0) return 0.0;
     const double boost =
         py::float_(py::module_::import("engine.warp_vfx").attr("_T_ENTER_BOOST")).cast<double>();
-    return t + 1.0 / 60.0 + boost;
+    return p + boost;
 }
 
 // A flythrough registry door with no object of its own to name (every

@@ -1985,12 +1985,15 @@ PyObject* py_transitions_of(PyObject*, PyObject* ship) {
 
 // articulation.time_to_reach: seconds until every part has settled at its
 // pose for `state` (the slowest part), by the step's own rule; 0.0 under
-// the dev override or for an unrigged ship.
+// the dev override or for an unrigged ship. The travel calls it directly
+// (articulation_native.h time_to_reach); its fault point is the top of the
+// body, past the binding's arity check.
 PyObject* py_time_to_reach(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "time_to_reach(ship, state)");
         return nullptr;
     }
+    cxx_errors::fault_point("articulation.time_to_reach");
     if (g_dev_override >= 0) return PyFloat_FromDouble(0.0);
     PyObject* ship = args[0];
     std::string leaf;
@@ -3141,6 +3144,10 @@ int install(PyObject* module) {
 PyObject* leaf_of(PyObject* ship) { return py_leaf_for(nullptr, ship); }
 PyObject* detachable_of(PyObject* leaf) { return py_detachable_for(nullptr, leaf); }
 PyObject* rig_parts_of(PyObject* leaf) { return py_rig_parts(nullptr, leaf); }
+PyObject* time_to_reach(PyObject* ship, PyObject* state) {
+    PyObject* const a[2] = {ship, state};
+    return py_time_to_reach(nullptr, a, 2);
+}
 PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid) {
     PyObject* const a[3] = {ship, point, iid};
     return py_part_for_live_point(nullptr, a, 3, nullptr);

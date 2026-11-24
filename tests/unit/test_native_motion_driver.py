@@ -53,6 +53,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import _set_current_game  # noqa: E402
+from engine.core.loop import TICK_DELTA  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
@@ -281,10 +282,20 @@ def test_warp_step_false_runs_the_row_natively_from_arriving(monkeypatch):
     past its warp check."""
     from tests.helpers import parts_time
     parts_time.knob(monkeypatch, lambda ship, state: 1.0 if state == "warp" else 0.0)
-    counts = _both(lambda: _warp_scene(ahead=5000.0), ticks=6)
+    built = []
+
+    def build():
+        built.append(_warp_scene(ahead=5000.0))
+        return built[-1]
+    counts = _both(build, ticks=6)
     assert counts["motion_warp_rows"] == 6
     assert counts["native_calls"] == 12
     assert _no_row(counts) == NO_ROW
+    # Both arms' W is still holding (1 s of parts > 6 ticks): the knob is
+    # live, so the walk ran the hold, not a warp-speed flight.
+    assert len(built) == 2
+    for ships in built:
+        assert _h.warp_flight_of(ships[1])._parts_hold == 1.0 + TICK_DELTA
 
 
 # ── Review Focus 1: overrides and patches are ignored (Appc contract) ────────

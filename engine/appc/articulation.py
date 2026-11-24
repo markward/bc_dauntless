@@ -171,7 +171,9 @@ transitions_of = _h.art_transitions_of
 #: -- the slowest part's remaining transition, by the native step's rule.
 #: 0.0 for an unrigged ship, or while the dev override pins the parts. The
 #: warp sequence holds its pre-burst boost on this so a ship never jumps
-#: while its parts are still swinging into the warp pose.
+#: while its parts are still swinging into the warp pose. The travel's C
+#: callers (a flight's or dash's parts hold, warp._parts_warp_time) call the
+#: C body directly: a patch of this attribute reaches Python callers only.
 time_to_reach = _h.art_time_to_reach
 
 #: Hardpoint leaf for `ship`, resolved once (its ship script's GetShipStats)

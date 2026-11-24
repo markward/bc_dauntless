@@ -115,4 +115,10 @@ PyObject* rig_parts_of(PyObject* leaf);
 PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid);
 PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObject* iid);
 
+// articulation.time_to_reach(ship, state): seconds (a NEW float), or
+// nullptr with the error set; for the travel (travel_native.cc parts_time;
+// checkpoint A sweep A8b). Its C++ exceptions are the caller's to
+// translate (cxx_errors.h; the fault point "articulation.time_to_reach").
+PyObject* time_to_reach(PyObject* ship, PyObject* state);
+
 }  // namespace dauntless::host::articulation
