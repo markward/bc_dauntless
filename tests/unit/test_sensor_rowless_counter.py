@@ -522,23 +522,37 @@ def test_no_native_caller_counts_a_sensor_query_itself():
     assert found == []
 
 
-def test_the_hidden_step_off_main_is_the_sensor_doors_refusal(monkeypatch):
-    """subsystems_hidden reaches is_hidden_by_cloak_row (and, behind it,
-    concealment_at_row): off the main thread that body refuses before
-    anything is counted. The positive twin answers on the main thread."""
+@pytest.mark.parametrize("target", ["with_a_row", "rowless"])
+def test_the_hidden_step_off_main_is_refused_first(monkeypatch, target):
+    """subsystems_hidden checks the thread FIRST (Ruling CPA-53): off the
+    main thread it refuses before its target is looked at, so neither the
+    sensor queries (is_hidden_by_cloak_row and, behind it,
+    concealment_at_row) nor the counted Python fallback of a target with no
+    row (hidden_target_row) counts anything. The positive twin answers on
+    the main thread."""
     _s, _a, b = _pair()
+    if target == "rowless":
+        forget_row(b)
 
     def state():
         return (sd.counts(), _h.sensor_refusal_totals(),
-                _h.sensor_query_counts(), _h.fire_native_counts())
+                _h.sensor_query_counts(), _h.fire_native_counts(),
+                _h.fire_fallback_counts())
     before = state()
     with _off_main(monkeypatch):
-        with pytest.raises(RuntimeError) as e:
-            _h.combat_subsystems_hidden(b)
-        assert str(e.value).startswith("sensor_is_hidden_by_cloak:"), e.value
+        for entry in (_h.combat_subsystems_hidden,
+                      _h.combat_subsystems_hidden_native):
+            with pytest.raises(RuntimeError) as e:
+                entry(b)
+            assert str(e.value).startswith("combat_subsystems_hidden:"), e.value
     assert state() == before                        # nothing counted
     assert _h.combat_subsystems_hidden(b) is False  # main again: answered
-    assert sd.counts() == _only("native", 2)        # the cloak and the nebula
+    if target == "rowless":
+        assert _h.fire_fallback_counts()["hidden_target_row"] == \
+            before[4]["hidden_target_row"] + 1
+        assert sd.counts() == _only("python_rowless", 2)
+    else:
+        assert sd.counts() == _only("native", 2)    # the cloak and the nebula
     assert state() != before
 
 

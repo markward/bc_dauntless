@@ -7,6 +7,9 @@
 // the entries that module binds under its old names: reset, is_pending,
 // current_player, _sensors_of, player_knows, shows_identity,
 // concealed_since, schedule_scan, on_exited_set, _sync_player.
+// And THE IDENTIFICATION COMMIT (slice S2, Ruling T20k-1 B-4):
+// engine/appc/sensor_identification.py binds `_identify_one` to
+// identify_one below; that module's docstring is its authority.
 //
 // THE STATE (the deleted module globals):
 //   near, far          membership (were WeakSets);
@@ -43,12 +46,14 @@
 // objects::is_object_class. A player that is no ObjectClass is REFUSED
 // (RuntimeError "...: no native record (<type>)"); a `sensors` argument
 // that is no SensorSubsystem answers "not known" (the refusal, under the
-// Python's own `except Exception: False`). No production caller and no
+// Python's own `except Exception: False`), COUNTED with the sensor
+// queries' refusals (one python_rowless: Ruling CPA-54). No production caller and no
 // test passes either (probed at this slice).
 //
 // THREADS (Ruling CPA-53): every entry that writes the state checks the
 // main thread FIRST, before any argument is read: reset, schedule_scan,
-// on_exited_set, _sync_player, the private writers and the two test seams.
+// on_exited_set, _sync_player, _identify_one, the private writers and the
+// two test seams.
 // The readers check nothing of their own.
 //
 // CALLS: the App methods by their C functions (method_table's fixed
@@ -56,7 +61,9 @@
 // sensor_queries::occ_now; engine Python that stays is called BY NAME at
 // each call (callout.h): engine.core.game.Game_GetCurrentGame,
 // sensor_media.medium_unknown, sensor_dials.get, contact_refresh.mark_dirty,
-// unknown_labels.release / reset.
+// unknown_labels.release / reset, display_names.apply_display_name,
+// science_scan_labels.rename_on_identify, and App's TGEvent_Create /
+// ET_SENSORS_SHIP_IDENTIFIED / g_kEventManager for the commit's post.
 //
 // Every function: the GIL held; no C++ exception leaves it; nullptr / -1
 // has the Python error set.
@@ -90,5 +97,28 @@ PyObject* shows_identity(PyObject* obj, PyObject* now_gt, PyObject* sensors,
 
 // schedule_scan(obj, delay_s, now_gt): the main thread FIRST. 0, or -1.
 int schedule_scan(PyObject* obj, PyObject* delay_s, PyObject* now_gt);
+
+// _identify_one(sensors, obj): THE SINGLE COMMIT POINT of every
+// identification path (the passive dwell, IdentifyObject's and
+// ScanAllObjects' scans, ForceObjectIdentified). The main thread FIRST.
+// In the Python's order, statement for statement:
+//   1. None for either, a `sensors` that is no SensorSubsystem (the
+//      counted refusal, Ruling CPA-54), or a
+//      contact already known (IsObjectKnown, its C function; an Exception
+//      from it too): 0, nothing done;
+//   2. display_names.apply_display_name(obj), an Exception logged as
+//      "identify display-name";
+//   3. AddKnownObject (its C function), then
+//      contact_refresh.mark_dirty("identified"): errors leave;
+//   4. only when the sensors' owner (GetParentShip, its C function) IS the
+//      current player: science_scan_labels.rename_on_identify(obj) THEN
+//      unknown_labels.release(obj); an Exception logged as "identify
+//      unknown-label rename";
+//   5. ET_SENSORS_SHIP_IDENTIFIED posted with destination obj (the C
+//      AddEvent, synchronously: handlers run here); an Exception logged as
+//      "sensor identify broadcast".
+// 1: newly identified; 0; -1 with the error. `sensors` and `obj` are
+// borrowed: the caller holds them across the call (it runs Python).
+int identify_one(PyObject* sensors, PyObject* obj);
 
 }  // namespace dauntless::host::sensor_contacts

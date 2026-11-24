@@ -7362,6 +7362,12 @@ def reset_mission_state(renderer=None) -> None:
     ai_native.reset_stats()
     from engine.appc import sensor_detection as _sensor_detection
     _sensor_detection.reset_counts()
+    # The player's contact manager (bands, pending identifications, the
+    # continuity clocks, the recorded player): the old mission's contacts.
+    # (_reset_sensor_state clears it too, for the campaign mission change,
+    # which does not come through here.)
+    from engine.appc import sensor_contacts as _sensor_contacts
+    _sensor_contacts.reset()
     # Effects held for the tick boundary name the old mission's ships.
     _effect_queue.reset()
     # That reset drops any queued LOOP_STOP, and the old ships go without

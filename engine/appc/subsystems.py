@@ -507,6 +507,11 @@ class SensorSubsystem(PoweredSubsystem):
     # GetIdentificationTime, GetSensorRange, IsObjectNear, IsObjectFar and
     # IsObjectVisible (subsystems_native.cc; the band helpers have no Python
     # name). An owner or a target that is no ObjectClass is refused there.
+    # And the SDK's scan entries (T19b part B slice S2): ScanAllObjects
+    # (ALWAYS a playable TGSequence: E1M2 plays it with no None guard),
+    # IdentifyObject (a deferred scan) and ForceObjectIdentified (the commit
+    # at once), the last two only on the current player's sensors, as BC's
+    # player-only contact manager.
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -516,72 +521,6 @@ class SensorSubsystem(PoweredSubsystem):
         # ScanHandler, would short-circuit), a base range and a probe budget
         # and count of 0 (BC +0xC8 NumProbes, seeded from MaxProbes).
         _host_mod.subsystem_init(self, _INIT_SENSOR)
-
-
-    def ScanAllObjects(self):
-        """Active area scan (Science menu "Scan Area").
-
-        The SDK's ``ScienceMenuHandlers.Scan`` and ``E1M2.ScanComplete`` do
-        ``pSeq = pSensors.ScanAllObjects(); pSeq.Play()`` — E1M2 with no None
-        guard — so this must ALWAYS return a real, playable ``TGSequence``.
-
-        The sequence carries a single script action that, when played, arms a
-        scan identification for every unknown contact in the scanning ship's
-        set, one identification time apart (see
-        ``sensor_identification.schedule_area_scan``). Deferring the work into
-        the played action matches the SDK contract that playing the sequence *is*
-        the scan; it also de-dupes against the passive per-tick sweep."""
-        import App
-        seq = App.TGSequence_Create()
-        ship = self.GetParentShip()
-        if ship is None and hasattr(self, "_climb_to_ship"):
-            ship = self._climb_to_ship()
-        if ship is not None:
-            try:
-                action = App.TGScriptAction_Create(
-                    "engine.appc.sensor_identification",
-                    "ScanAllObjectsAction", ship.GetObjID())
-                seq.AddAction(action)
-            except Exception as _e:
-                dev_mode.log_swallowed("ScanAllObjects build", _e)
-        return seq
-
-    def IdentifyObject(self, pTarget) -> None:
-        """Single-target scan (Science "Scan Object" via
-        ``Actions.ShipScriptActions.ScanObject``). BC (RE'd) schedules a
-        DEFERRED identification on its player-only contact manager, so this
-        arms one identification-time later rather than identifying at once.
-        Player-only, like BC's; a no-op on any other ship's sensors, and
-        when there is no player."""
-        from engine.appc import sensor_contacts
-        owner = self._owner_ship()
-        if owner is None or owner is not sensor_contacts.current_player():
-            return
-        sensor_contacts.schedule_scan(pTarget, self.GetIdentificationTime())
-
-    def ForceObjectIdentified(self, pTarget) -> None:
-        """Immediate identification (BC @0x005678B0), bypassing the dwell.
-        SDK ``HelmMenuHandlers.SetupOrbitMenuFromSet`` uses it so orbitable
-        planets are targetable; MissionLib.IdentifyObjects, E3M4 and E4M4 use
-        it on mission ships. Player-only, like BC's contact manager (every
-        entry point gated on GetParentShip() == GetPlayerShip()): a no-op on
-        any other ship's sensors, and when there is no player. All four SDK
-        callers pass the player's sensors. None-safe and de-duped (a no-op if
-        *pTarget* is None or already known)."""
-        from engine.appc import sensor_contacts, sensor_identification
-        owner = self._owner_ship()
-        if owner is None or owner is not sensor_contacts.current_player():
-            return
-        sensor_identification._identify_one(self, pTarget)
-
-    # The owner (GetParentShip's C body climbs the subsystem chain). Python
-    # only while IdentifyObject, ForceObjectIdentified and
-    # sensor_identification._identify_one call it (T19b part B slice S2).
-    def _owner_ship(self):
-        ship = self.GetParentShip()
-        if ship is None and hasattr(self, "_climb_to_ship"):
-            ship = self._climb_to_ship()
-        return ship
 
 
 _c_getters.install(SensorSubsystem)

@@ -2023,14 +2023,8 @@ def _reset_leakable_engine_globals_body():
         unknown_labels.reset()
     except Exception:
         pass
-    # Contact manager: weak-keyed module globals (bands, pending identifications,
-    # the tracked player), so a test that ticks it would otherwise leave bands
-    # and a scheduled identification armed for the next, unrelated test.
-    try:
-        from engine.appc import sensor_contacts
-        sensor_contacts.reset()
-    except Exception:
-        pass
+    # (The contact manager is reset by reset_mission_state above: the ONE
+    # list the mission swap shares.)
     # Mission re-identification guards: the E5M2 Outpost first-identification
     # latch is module-level state, so a test that identifies the Outpost
     # would otherwise leave later tests' Outpost identifications silently

@@ -689,6 +689,12 @@ int effective_sensor_range_of(PyObject* ship, double* out) {
     return 0;
 }
 
+int count_rowless_refusal() {
+    if (main_only("sensor_count_rowless_refusal") < 0) return -1;
+    count_rowless();
+    return 0;
+}
+
 int can_detect_objects(PyObject* observer, PyObject* target, bool* refused) {
     if (main_only("sensor_can_detect") < 0) return -1;
     if (refused != nullptr) *refused = false;

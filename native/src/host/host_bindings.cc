@@ -13661,6 +13661,10 @@ void gate_body(PyObject* self, PyObject* target) {
     }
     bool visible = true;
     if (is_none(ship.ptr())) {
+        // No sensor query is asked, so the thread check before the count
+        // is the gate's own (Ruling CPA-53): off the main thread it
+        // refuses, nothing counted, nothing written.
+        dauntless::host::store_offmain::require_main("fire_target_visible_gate");
         firefb::count(firefb::Native::target_visible_native);
     } else {
         // A refusal is the sensor queries' own count (python_rowless /
@@ -15984,8 +15988,8 @@ bool at_least(PyObject* x, double threshold) {
 // The C entry's body for the target's row (sensor_queries.h: the drift
 // clock, the kernel, counted there; a refusal is 0.0), audited or not: the
 // name `concealment_at` is bound to that entry and is never looked up here.
-// (The body's own off-main refusal cannot arrive here: is_hidden_by_cloak_row
-// made the same check first in subsystems_hidden, the only caller.)
+// (The body's own off-main refusal cannot arrive here: subsystems_hidden,
+// the only caller, checks the thread first.)
 bool concealed(Host& h, const Target& t, double threshold) {
     double c = 0.0;
     if (dauntless::host::sensor_queries::concealment_at_row(t.row, &c) < 0) {
@@ -16002,6 +16006,10 @@ bool concealed(Host& h, const Target& t, double threshold) {
 // sensor_media.subsystems_hidden(obj). `probe`: nullopt where a fallback
 // would be taken, and none is taken or counted (the test binding).
 std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
+    // The thread FIRST (Ruling CPA-53): every step below counts (the
+    // fallbacks, the native answer, the sensor queries), so off the main
+    // thread nothing is looked at and nothing is counted.
+    dauntless::host::store_offmain::require_main("combat_subsystems_hidden");
     Host& h = host();
     Target t;
     if (!target_ok(h, obj, &t)) {
@@ -16011,8 +16019,7 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
         return truth(call(fn.p, {obj}).p);
     }
     // sensor_detection.is_hidden_by_cloak(obj)
-    // (sensor_queries.h: the thread first, so an off-main caller is refused
-    // here with nothing counted; counted there; a kernel refusal is False)
+    // (sensor_queries.h: counted there; a kernel refusal is False)
     const int cloaked = dauntless::host::sensor_queries::is_hidden_by_cloak_row(t.row);
     if (cloaked < 0) throw py::error_already_set();
     // Answered here (an input below may still be a counted fallback).

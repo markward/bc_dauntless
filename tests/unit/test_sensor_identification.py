@@ -270,6 +270,28 @@ def test_identify_object_with_no_player_is_a_no_op():
     assert _h.sensor_contacts_state()["pending"] == before
 
 
+def test_the_players_identify_object_arms_a_deferred_scan():
+    """The positive twin of the two no-ops above: on the PLAYER's sensors
+    IdentifyObject arms one pending scan, due one identification time from
+    now, and identifies nothing yet."""
+    _subscribe()
+    s, player, sensors = _player_in_set()
+    target = ShipClass_Create("BirdOfPrey")
+    target.SetTranslateXYZ(999999.0, 0.0, 0.0)   # range is ignored
+    s.AddObjectToSet(target, "Bird")
+    game = Game()
+    game.SetPlayer(player)
+    _set_current_game(game)
+    assert _h.sensor_contacts_state()["pending"] == []
+
+    sensors.IdentifyObject(target)
+
+    now = App.g_kUtopiaModule.GetGameTime()
+    assert _h.sensor_contacts_state()["pending"] == [
+        (target, now + sensors.GetIdentificationTime(), True)]
+    assert sensors.IsObjectKnown(target) == 0 and _identified == []
+
+
 def test_force_object_identified_none_safe():
     _subscribe()
     s, player, sensors = _player_in_set()

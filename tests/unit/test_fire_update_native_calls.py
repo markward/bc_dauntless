@@ -422,6 +422,32 @@ def test_target_visible_without_a_ship_writes_one(how, one_fire,
     assert out[False] == (1, []), out
 
 
+def test_the_gate_without_a_ship_off_the_main_thread_counts_nothing(
+        one_fire, monkeypatch):
+    """With no ship the gate asks no sensor query, so the thread check is
+    its own, made before its count (Ruling CPA-53): off the main thread it
+    refuses, `target_visible_native` and bTargetVisible untouched. The twin
+    on the main thread writes 1 and counts one native answer."""
+    import threading
+    out = {}
+    for off_main in (True, False):
+        scene = one_fire()
+        scene.inst.pCodeAI = _ShiftyAI(scene.w.galaxy)
+        before = (_target_visible_native(), scene.inst.bTargetVisible)
+        assert before[1] == 0
+        if off_main:
+            with monkeypatch.context() as mp:
+                mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+                with pytest.raises(RuntimeError) as e:
+                    scene.update(1)
+            assert str(e.value).startswith("fire_target_visible_gate:"), e.value
+        else:
+            scene.update(1)
+        out[off_main] = (_target_visible_native() - before[0],
+                         scene.inst.bTargetVisible)
+    assert out == {True: (0, 0), False: (1, 1)}
+
+
 _CONTEXTS: list = []
 
 

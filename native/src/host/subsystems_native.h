@@ -248,6 +248,10 @@ PyObject* sn_get_sensor_range(PyObject* self, PyObject*);
 PyObject* sn_is_object_near(PyObject* self, PyObject* obj);
 PyObject* sn_is_object_far(PyObject* self, PyObject* obj);
 PyObject* sn_is_object_visible(PyObject* self, PyObject* obj);
+// SensorSubsystem: the SDK's scan entries (T19b part B S2)
+PyObject* sn_scan_all_objects(PyObject* self, PyObject*);
+PyObject* sn_identify_object(PyObject* self, PyObject* target);
+PyObject* sn_force_object_identified(PyObject* self, PyObject* target);
 
 // ShipSubsystem: the radiation outage flag (Task 19)
 PyObject* radiation_outage(PyObject* self, PyObject*);

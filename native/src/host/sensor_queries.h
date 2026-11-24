@@ -50,10 +50,10 @@
 // Every C body below that answers a query makes the same check, FIRST
 // (Ruling CPA-53): each one WRITES C state even where the kernel only reads
 // the mirror -- the counts here, the kernel's own query and skip counters
-// and, on a refusal, the swallow log's once-per-reason table. So the AI's
-// subsystem sync, which reaches is_hidden_by_cloak_row before its own
-// writer, is refused off the main thread at this door
-// (tests/unit/test_fire_sync_native.py). The counts are written in
+// and, on a refusal, the swallow log's once-per-reason table. (The AI's
+// subsystem sync is refused off the main thread one step earlier, by
+// subsystems_hidden's own check: tests/unit/test_fire_sync_native.py.)
+// The counts are written in
 // sensor_queries.cc and nowhere else: a native caller never bumps them.
 //
 // The C bodies below are what native callers use (StartFiring's detect
@@ -124,5 +124,12 @@ int effective_sensor_range_of(PyObject* ship, double* out);
 // row-less object or a kernel refusal is 0, counted), or -1. `refused` as
 // can_detect_rows', a row-less object included.
 int can_detect_objects(PyObject* observer, PyObject* target, bool* refused = nullptr);
+
+// A refusal made OUTSIDE a query, counted with the queries' (Ruling CPA-54:
+// the contact manager handed a `sensors` argument that is no
+// SensorSubsystem, which has no record to ask): the thread FIRST
+// (RuntimeError, nothing counted), then one `python_rowless`. 0, or -1.
+// The caller answers its refusal value.
+int count_rowless_refusal();
 
 }  // namespace dauntless::host::sensor_queries

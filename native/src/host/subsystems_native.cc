@@ -27,6 +27,7 @@
 #include "object_ids.h"
 #include "objects_native.h"
 #include "properties_native.h"
+#include "sensor_contacts_native.h"
 #include "sensor_queries.h"
 #include "store_offmain.h"
 
@@ -4245,6 +4246,128 @@ PyObject* sn_is_object_visible(PyObject* self, PyObject* obj) {
     const int seen = sensor_queries::can_detect_objects(ship, obj);
     Py_DECREF(ship);
     return seen < 0 ? nullptr : PyLong_FromLong(seen);
+}
+
+// ── SensorSubsystem: the SDK's scan entries ────────────────────────────────
+// (C runtime phase 2, T19b part B slice S2.) The contact manager
+// (sensor_contacts_native.h) is called by its C functions: a patch of
+// sensor_contacts.current_player / schedule_scan or of
+// sensor_identification._identify_one is never consulted. The owner is
+// GetParentShip's C body, which climbs the subsystem chain.
+
+namespace {
+
+// The entries that write the contact manager check the thread FIRST
+// (Ruling CPA-53): nothing asked, nothing written. 0, or -1.
+int sensor_scan_main_only(const char* method) {
+    const int on = so::on_main_thread();
+    if (on < 0) return -1;
+    if (on == 0) {
+        PyErr_Format(PyExc_RuntimeError,
+                     "SensorSubsystem.%s: off the main thread (native_combat._MAIN_IDENT)",
+                     method);
+        return -1;
+    }
+    return 0;
+}
+
+// BC's contact manager is player-only (every entry point gated on
+// GetParentShip() == GetPlayerShip()): `owner is not None and owner is
+// current_player()`, by identity. 1 / 0, or -1.
+int sensor_is_the_players(PyObject* self) {
+    PyObject* owner = get_parent_ship(self, nullptr);
+    if (owner == nullptr) return -1;
+    int rc = 0;
+    if (owner != Py_None) {
+        PyObject* player = sensor_contacts::current_player();
+        rc = player == nullptr ? -1 : (player == owner ? 1 : 0);
+        Py_XDECREF(player);
+    }
+    Py_DECREF(owner);
+    return rc;
+}
+
+// The script action of ScanAllObjects' sequence, built and added:
+//   seq.AddAction(App.TGScriptAction_Create(
+//       "engine.appc.sensor_identification", "ScanAllObjectsAction",
+//       ship.GetObjID()))
+// The App name is read at this call; the id is the C GetObjID. 0, or -1.
+int scan_add_action(PyObject* seq, PyObject* ship) {
+    PyObject* create = callout::mod_attr("App", "TGScriptAction_Create");
+    if (create == nullptr) return -1;
+    PyObject* id = obj_id_of(ship);
+    PyObject* module = callout::name("engine.appc.sensor_identification");
+    PyObject* fn = callout::name("ScanAllObjectsAction");
+    PyObject* action = nullptr;
+    if (id != nullptr && module != nullptr && fn != nullptr) {
+        PyObject* const argv[3] = {module, fn, id};
+        action = PyObject_Vectorcall(create, argv, 3, nullptr);
+    }
+    Py_DECREF(create);
+    Py_XDECREF(id);
+    if (action == nullptr) return -1;
+    PyObject* add = callout::name("AddAction");
+    PyObject* r = add == nullptr ? nullptr : PyObject_CallMethodOneArg(seq, add, action);
+    Py_DECREF(action);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+}  // namespace
+
+// ScanAllObjects(): the active area scan (Science "Scan Area"). The SDK
+// plays what this returns with no None guard (E1M2.ScanComplete), so it
+// ALWAYS answers the sequence, also when the action's build raised (an
+// Exception there is logged as "ScanAllObjects build"). Playing the action
+// IS the scan (sensor_identification.ScanAllObjectsAction), so nothing of
+// the contact manager is written here and no thread is checked.
+PyObject* sn_scan_all_objects(PyObject* self, PyObject*) {
+    PyObject* seq = callout::call_mod("App", "TGSequence_Create", {});
+    if (seq == nullptr) return nullptr;
+    PyObject* ship = get_parent_ship(self, nullptr);
+    if (ship == nullptr) {
+        Py_DECREF(seq);
+        return nullptr;
+    }
+    int rc = 0;
+    if (ship != Py_None && scan_add_action(seq, ship) < 0) {
+        rc = PyErr_ExceptionMatches(PyExc_Exception) ? log_swallowed("ScanAllObjects build")
+                                                     : -1;
+    }
+    Py_DECREF(ship);
+    if (rc < 0) {
+        Py_DECREF(seq);
+        return nullptr;
+    }
+    return seq;
+}
+
+// IdentifyObject(pTarget): the single-target scan. BC schedules a DEFERRED
+// identification on its player-only contact manager: one identification
+// time (the dial, read after the gate) from now.
+PyObject* sn_identify_object(PyObject* self, PyObject* target) {
+    if (sensor_scan_main_only("IdentifyObject") < 0) return nullptr;
+    const int ours = sensor_is_the_players(self);
+    if (ours < 0) return nullptr;
+    if (ours == 0) Py_RETURN_NONE;
+    PyObject* dwell = sn_get_identification_time(self, nullptr);
+    if (dwell == nullptr) return nullptr;
+    const int rc = sensor_contacts::schedule_scan(target, dwell, Py_None);
+    Py_DECREF(dwell);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// ForceObjectIdentified(pTarget): the commit at once, no dwell (BC
+// @0x005678B0); the same player gate. None-safe and de-duped by the commit.
+PyObject* sn_force_object_identified(PyObject* self, PyObject* target) {
+    if (sensor_scan_main_only("ForceObjectIdentified") < 0) return nullptr;
+    const int ours = sensor_is_the_players(self);
+    if (ours < 0) return nullptr;
+    if (ours == 0) Py_RETURN_NONE;
+    if (sensor_contacts::identify_one(self, target) < 0) return nullptr;
+    Py_RETURN_NONE;
 }
 
 // ShipSubsystem._radiation_outage: the outage flag (radiation_step.cc

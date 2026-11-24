@@ -6,6 +6,8 @@
 
 #include "callout.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "dev_log.h"
+#include "event_bus.h"
 #include "method_table.h"
 #include "objects_native.h"
 #include "sensor_queries.h"
@@ -262,6 +264,24 @@ bool swallow_exception() {
     return true;
 }
 
+// `except Exception as e: dev_mode.log_swallowed(what, e)` for the pending
+// error: an Exception is taken and logged by the C log (dev_log.h; no
+// lookup), 0. Anything else is left pending, -1 (as the logger's own error).
+int log_swallowed(const char* what) {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t, *e, *tb;
+    PyErr_Fetch(&t, &e, &tb);
+    PyErr_NormalizeException(&t, &e, &tb);
+    if (tb != nullptr) PyException_SetTraceback(e, tb);
+    Py_XDECREF(t);
+    Py_XDECREF(tb);
+    PyObject* w = PyUnicode_FromString(what);
+    const int rc = w == nullptr ? -1 : dev_log::log_swallowed(w, e);
+    Py_XDECREF(w);
+    Py_DECREF(e);
+    return rc;
+}
+
 // `obj.<name>(*args)` by the C function of obj's real class (a patch, an
 // override and an instance attribute are never consulted). *found is false
 // (and nullptr returned with NO error) when no App class on obj's MRO
@@ -299,12 +319,19 @@ int no_record(const char* who, PyObject* o) {
     return -1;
 }
 
+// A `sensors` argument that is no SensorSubsystem (the header's REAL
+// TYPES): the COUNTED refusal (Ruling CPA-54; sensor_queries.h, one
+// python_rowless, the thread first). 0: counted, the caller answers "not
+// known"; -1: the RuntimeError of an off-main caller, which every caller
+// treats as the Python's `except Exception` did a raise.
+int refuse_sensors() { return sensor_queries::count_rowless_refusal(); }
+
 // `sensors.IsObjectKnown(obj)` as a truth: 1 / 0, or -1. A `sensors` that
-// is no SensorSubsystem knows nothing (the header's REAL TYPES).
+// is no SensorSubsystem knows nothing, counted (refuse_sensors).
 int known(PyObject* sensors, PyObject* obj) {
     bool found = false;
     Ref r(fixed(sensors, "IsObjectKnown", &obj, 1, &found));
-    if (!found) return 0;
+    if (!found) return refuse_sensors();
     if (!r) return -1;
     return PyObject_IsTrue(r.get());
 }
@@ -464,6 +491,100 @@ int schedule_scan(PyObject* obj, PyObject* delay_s, PyObject* now_gt) {
 
 namespace {
 
+// The player-only half of the commit: `if sensors.GetParentShip() is
+// current_player(): rename_on_identify(obj); release(obj)` (rename THEN
+// release: Science's ShipIdentified de-dupes the Scan Object button by the
+// REAL name, so the placeholder button must carry it before the event).
+// 0, or -1 with the error (the caller's swallow).
+int rename_and_release(PyObject* sensors, PyObject* obj) {
+    bool found = false;
+    Ref owner(fixed(sensors, "GetParentShip", nullptr, 0, &found));
+    if (!found) no_record("_identify_one", sensors);
+    if (!owner) return -1;
+    Ref player(current_player());
+    if (!player) return -1;
+    if (owner.get() != player.get()) return 0;
+    Ref renamed(
+        callout::call_mod("engine.appc.science_scan_labels", "rename_on_identify", {obj}));
+    if (!renamed) return -1;
+    Ref released(callout::call_mod("engine.appc.unknown_labels", "release", {obj}));
+    return released ? 0 : -1;
+}
+
+// evt = App.TGEvent_Create(); evt.SetEventType(App.ET_SENSORS_SHIP_IDENTIFIED);
+// evt.SetDestination(obj); App.g_kEventManager.AddEvent(evt) -- the event
+// and its setters are engine Python (by name, at this call); the post is
+// the C AddEvent (event_bus.h). 0, or -1 with the error.
+int post_identified(PyObject* obj) {
+    Ref evt(callout::call_mod("App", "TGEvent_Create", {}));
+    if (!evt) return -1;
+    Ref et(callout::mod_attr("App", "ET_SENSORS_SHIP_IDENTIFIED"));
+    if (!et) return -1;
+    PyObject* set_type = callout::name("SetEventType");
+    PyObject* set_dest = callout::name("SetDestination");
+    if (set_type == nullptr || set_dest == nullptr) return -1;
+    Ref typed(PyObject_CallMethodOneArg(evt.get(), set_type, et.get()));
+    if (!typed) return -1;
+    Ref aimed(PyObject_CallMethodOneArg(evt.get(), set_dest, obj));
+    if (!aimed) return -1;
+    Ref em(callout::mod_attr("App", "g_kEventManager"));
+    if (!em) return -1;
+    try {
+        Ref posted(event_bus::post(em.get(), evt.get()));
+        return posted ? 0 : -1;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+}  // namespace
+
+// THE COMMIT (sensor_identification._identify_one). Nothing of the manager
+// or of a record is held here: every step asks `sensors` again, so a
+// callout or the synchronous post that comes back into the manager, moves
+// the rows or swaps the player is safe.
+int identify_one(PyObject* sensors, PyObject* obj) {
+    if (main_only("sensor_contacts_identify_one") < 0) return -1;
+    if (sensors == Py_None || obj == Py_None) return 0;
+    bool found = false;
+    {
+        // `try: if sensors.IsObjectKnown(obj): return False; except
+        // Exception: return False` (what is no sensor array has no
+        // record: the counted refusal, the same False).
+        Ref k(fixed(sensors, "IsObjectKnown", &obj, 1, &found));
+        if (!found) return refuse_sensors() < 0 ? -1 : 0;  // counted (CPA-54)
+        const int t = k ? PyObject_IsTrue(k.get()) : -1;
+        if (t < 0) return swallow_exception() ? 0 : -1;
+        if (t != 0) return 0;
+    }
+    {
+        // The display name before the contact gets a Hail button / target
+        // row (objects made after the mission-load batch pass).
+        Ref named(callout::call_mod("engine.appc.display_names", "apply_display_name", {obj}));
+        if (!named && log_swallowed("identify display-name") < 0) return -1;
+    }
+    {
+        Ref added(fixed(sensors, "AddKnownObject", &obj, 1, &found));
+        if (!found) no_record("_identify_one", sensors);
+        if (!added) return -1;
+    }
+    {
+        // The row's caption must not trail the reticle's shows_identity.
+        PyObject* why = callout::name("identified");
+        if (why == nullptr) return -1;
+        Ref marked(callout::call_mod("engine.appc.contact_refresh", "mark_dirty", {why}));
+        if (!marked) return -1;
+    }
+    if (rename_and_release(sensors, obj) < 0 &&
+        log_swallowed("identify unknown-label rename") < 0)
+        return -1;
+    if (post_identified(obj) < 0 && log_swallowed("sensor identify broadcast") < 0) return -1;
+    return 1;
+}
+
+namespace {
+
 // ── The entries ─────────────────────────────────────────────────────────────
 
 PyObject* py_reset(PyObject*, PyObject*) {
@@ -519,6 +640,17 @@ PyObject* py_schedule_scan(PyObject*, PyObject* const* args, Py_ssize_t nargs,
     if (parse("schedule_scan", args, nargs, kwnames, params, 3, 3, 2, a) < 0) return nullptr;
     if (schedule_scan(a[0], a[1], a[2]) < 0) return nullptr;
     Py_RETURN_NONE;
+}
+
+PyObject* py_identify_one(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    if (main_only("sensor_contacts_identify_one") < 0) return nullptr;
+    static const char* const params[] = {"sensors", "obj"};
+    PyObject* a[2];
+    if (parse("_identify_one", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
+    const int rc = identify_one(a[0], a[1]);
+    if (rc < 0) return nullptr;
+    return PyBool_FromLong(rc);
 }
 
 // on_exited_set(pSet, obj): called by SetClass after the ET_EXITED_SET
@@ -862,6 +994,10 @@ PyMethodDef g_defs[] = {
      "sensor_contacts.concealed_since(obj): the continuity clock's start, or None."},
     {"sensor_contacts_schedule_scan", cxx_errors::meth<&py_schedule_scan>(),
      METH_FASTCALL | METH_KEYWORDS, "sensor_contacts.schedule_scan(obj, delay_s, now_gt=None)."},
+    {"sensor_contacts_identify_one", cxx_errors::meth<&py_identify_one>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "sensor_identification._identify_one(sensors, obj): the identification commit; True "
+     "when obj was newly identified."},
     {"sensor_contacts_on_exited_set", cxx_errors::meth<&py_on_exited_set>(),
      METH_FASTCALL | METH_KEYWORDS, "sensor_contacts.on_exited_set(pSet, obj)."},
     {"sensor_contacts_sync_player", cxx_errors::meth<&py_sync_player>(), METH_O,

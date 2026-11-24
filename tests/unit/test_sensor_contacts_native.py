@@ -135,7 +135,6 @@ _VALUES = {"near": True, "far": True, "pending": (3.0, True), "concealed_since":
            "scanned_at": 3.0, "shown_real": True}
 
 
-_KEPT = _Weakable()
 
 
 def _fill(obj):
@@ -328,16 +327,22 @@ def test_the_mission_swaps_reset_clears_the_manager():
     assert st["pending"] == [] and st["near"] == [] and st["player_recorded"] is False
 
 
-def test_a_test_leaves_its_state_behind():
-    """(The next test's subject: the per-test reset.)"""
-    _fill(_KEPT)
+def test_the_per_test_reset_empties_the_manager():
+    """tests/conftest.py's per-test reset (through engine.host_loop.
+    reset_mission_state, the list the mission swap shares) empties the
+    manager, the two test seams' state included (they hold no hook: the
+    reset is their clear). Self-contained: the state is armed here and the
+    reset is run here."""
+    import tests.conftest as conftest
+    s, player, sensors = _world()
+    a = _ship(s, "a", 1500.0)
+    sc._sync_player(player)
+    _fill(a)
+    _h.sensor_contacts_sweep_due_put(8.0)
+    _h.sensor_contacts_test_set_scanned(a, 5.0)
     _h.sensor_contacts_test_drop_player_ref()
-    assert _state()["near"] == [_KEPT]
-
-
-def test_every_test_starts_with_an_empty_manager():
-    """tests/conftest.py resets the manager before each test, the two test
-    seams' state included (they hold no hook: the reset is their clear)."""
+    assert _state()["near"] == [a] and _state()["player_recorded"] is True
+    conftest._reset_leakable_engine_globals_body()
     assert _state() == {"pending": [], "near": [], "far": [], "scanned_at": {},
                         "shown_real": {}, "concealed_since": {}, "next_sweep": None,
                         "player_recorded": False, "player": None}
@@ -546,9 +551,13 @@ def test_shows_identity_reads_the_given_sensors_not_the_players():
     assert sc.shows_identity(a, sensors=other) is True
 
 
-def test_sensors_that_are_no_sensor_subsystem_know_nothing():
-    """The refusal, as the deleted `except Exception: False` answered a
-    raise: no test and no production caller passes one."""
+@pytest.mark.expects_sensor_refusal
+def test_sensors_that_are_no_sensor_subsystem_know_nothing_and_are_counted(monkeypatch):
+    """The refusal (Ruling CPA-54): "not known", as the deleted `except
+    Exception: False` answered a raise, and COUNTED with the sensor
+    queries' refusals (one python_rowless each), so a double handed in as
+    `sensors` is seen. Real sensors (the twin) count nothing. Off the main
+    thread the count is refused first: still False, nothing counted."""
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
     sensors.AddKnownObject(a)
@@ -556,8 +565,20 @@ def test_sensors_that_are_no_sensor_subsystem_know_nothing():
     class Fake:
         def IsObjectKnown(self, obj):
             return 1
-    assert sc.shows_identity(a, sensors=Fake()) is False
+
+    def refusals():
+        t = _h.sensor_refusal_totals()
+        return (t["python_rowless"], t["refused"])
+    start = refusals()
     assert sc.shows_identity(a, sensors=sensors) is True
+    assert refusals() == start
+    assert sc.shows_identity(a, sensors=Fake()) is False
+    assert refusals() == (start[0] + 1, start[1])
+    assert sc.shows_identity(a, sensors=player) is False     # a ship is no array
+    assert refusals() == (start[0] + 2, start[1])
+    _off_main(monkeypatch)
+    assert sc.shows_identity(a, sensors=Fake()) is False
+    assert refusals() == (start[0] + 2, start[1])
 
 
 def test_a_planet_shows_its_identity_once_known_without_asking_the_medium(monkeypatch):
