@@ -776,6 +776,103 @@ def test_unpark_writes_the_moved_row_after_the_targets_truth_test():
     assert row["_target_subsystem"] == _h.handle_of(sub)
 
 
+def _parked_ship_with_target(target_cls_body):
+    """A parked ShipClass whose kept target is an instance of a ShipClass
+    subclass with `target_cls_body` as its `__bool__`."""
+    from engine.appc.ships import ShipClass
+
+    class Target(ShipClass):
+        __bool__ = target_cls_body
+
+    ship, target = ShipClass(), Target()
+    h = _h.handle_of(ship)
+    _h.combat_set_ref(h, native_combat._fid("ship_target"),
+                      _h.handle_of(target))
+    _h.combat_set_i(h, native_combat._fid("has_target"), 1)
+    native_combat._take_back_rows([h])
+    native_combat.drain()
+    assert ship.__dict__["_target_keep"] is target
+    return ship, target
+
+
+def test_unpark_reads_the_dict_the_ship_has_after_the_targets_truth_test():
+    """ships unpark_refs: the kept target's `__bool__` REPLACES the ship's
+    instance dict (the old one may be freed). The references are read from
+    the dict the ship has after the test, never the one fetched before it
+    (checkpoint A sweep A9a fix round 1, M1)."""
+    from engine.appc.subsystems import ShipSubsystem
+    state = {}
+
+    def _bool(self):
+        if state.get("armed"):
+            state["armed"] = False
+            old = ship.__dict__
+            state["old"] = old           # kept alive: the stale read is a
+            new = dict(old)              # wrong answer here, not a crash
+            del new["_target_keep"]
+            new["_target_subsystem_keep"] = sub
+            ship.__dict__ = new
+        return True
+
+    ship, target = _parked_ship_with_target(_bool)
+    sub = ShipSubsystem("Aimed")
+    state["armed"] = True
+    native_combat._register_row(ship, "Object")
+    assert "old" in state and ship.__dict__ is not state["old"]
+    row = _h.combat_dump(_h.handle_of(ship))
+    assert row["ship_target"] == -1 and row["has_target"] == 0
+    assert row["_target_subsystem"] == _h.handle_of(sub)
+
+
+def test_a_failed_truth_test_leaves_no_error_and_reads_no_target():
+    """A raising `__bool__` reads "no target"; its error is cleared at once
+    (nothing after it runs with an error set) and never reaches the caller."""
+    state = {}
+
+    def _bool(self):
+        if state.get("armed"):
+            state["armed"] = False
+            raise ZeroDivisionError("truth")
+        return True
+
+    ship, target = _parked_ship_with_target(_bool)
+    state["armed"] = True
+    native_combat._register_row(ship, "Object")
+    row = _h.combat_dump(_h.handle_of(ship))
+    assert row["has_target"] == 0
+    assert row["ship_target"] == _h.handle_of(target)
+
+
+def test_a_park_inside_the_unparks_truth_test_keeps_its_record():
+    """objects unpark: the kept target's `__bool__` takes the new row back
+    (the ship is parked AGAIN, inside its own unpark). That park's record
+    is the ship's only copy of its members: unpark must not delete it when
+    it returns (checkpoint A sweep A9c)."""
+    state = {}
+
+    def _bool(self):
+        if state.get("armed"):
+            state["armed"] = False
+            state["h"] = h = _h.handle_of(ship)
+            native_combat._take_back_rows([h])
+        return True
+
+    ship, target = _parked_ship_with_target(_bool)
+    ship.SetScale(3.5)
+    ship.SetHidden(1)
+    assert _h.handle_of(ship) is None
+    state["armed"] = True
+    try:
+        native_combat._register_row(ship, "Object")
+    except (ValueError, RuntimeError, KeyError):
+        pass          # the registration's own later steps met the lost row
+    assert state["h"] is not None and _h.handle_of(ship) is None
+    native_combat.drain()
+    assert ship.GetScale() == 3.5
+    assert ship.IsHidden() == 1
+    assert ship.__dict__["_target_keep"] is target
+
+
 def test_the_dying_edge_reads_the_moved_row_after_the_thresholds_float(monkeypatch):
     """SetDying's "was it dying" read: the threshold's float() runs Python
     that moves the row and shortens the object's life; the life is read

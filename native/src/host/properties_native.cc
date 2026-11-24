@@ -1119,9 +1119,13 @@ PyObject* float_tuple(const double* v, int n) {
     return t;
 }
 
+// By the value's REAL type (F3: never PyObject_IsInstance, which honours a
+// `__class__` claim; checkpoint A sweep A9c).
 int is_point(PyObject* v) {
     PyObject* cls = point_class();
-    return cls == nullptr ? -1 : PyObject_IsInstance(v, cls);
+    if (cls == nullptr) return -1;
+    return PyType_Check(cls) && PyObject_TypeCheck(v, reinterpret_cast<PyTypeObject*>(cls)) ? 1
+                                                                                            : 0;
 }
 
 int point_attrs(PyObject* p, double xyz[3]) {

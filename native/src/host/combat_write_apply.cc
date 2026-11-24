@@ -255,7 +255,8 @@ int bind(std::int64_t h, PyObject* obj) {
     b->h = h;
     b->owns_row = true;
     // An ObjectClass's parked family members move into its Object row
-    // (objects_native.h THE PARKED RECORD). Runs no Python.
+    // (objects_native.h THE PARKED RECORD). A ship's kept target's truth
+    // test can run Python there (ships::unpark_refs): `e` is not read after.
     objects::unpark(obj, h);
     // And a ShipSubsystem's parked record (subsystems_native.h), and a
     // TorpedoAmmoType's (ammo_native.h).

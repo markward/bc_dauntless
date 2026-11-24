@@ -381,3 +381,45 @@ def test_a_cache_reset_rereads_only_the_templates_the_game_can_reach(
     finally:
         mgr.RemoveTemplate(glob)
         mgr.ClearLocalTemplates()
+
+
+# ── A point is a TGPoint3 by its REAL type (checkpoint A sweep A9c, F3) ─────
+
+class _ClaimsPoint:
+    """No TGPoint3: only its `__class__` says so."""
+
+    x, y, z = 7.0, 8.0, 9.0
+
+    @property
+    def __class__(self):
+        from engine.appc.math import TGPoint3
+        return TGPoint3
+
+
+def test_a_point_setter_asks_the_values_real_type():
+    from engine.appc.math import TGPoint3
+    from engine.appc.subsystems import ShipSubsystem
+    fake = _ClaimsPoint()
+    assert isinstance(fake, TGPoint3)                # the claim
+    prop = P.WeaponProperty("Bank")
+    prop.SetDirection(TGPoint3(0.0, 1.0, 0.0))
+    prop.SetUp(TGPoint3(0.0, 0.0, 1.0))
+    # WeaponProperty.SetDirection / SetOrientation: anything that is no
+    # TGPoint3 writes nothing.
+    prop.SetDirection(fake)
+    d = prop.GetDirection()
+    assert (d.x, d.y, d.z) == (0.0, 1.0, 0.0)
+    prop.SetOrientation(fake, fake)
+    d, u = prop.GetOrientationForward(), prop.GetUp()
+    assert (d.x, d.y, d.z) == (0.0, 1.0, 0.0)
+    assert (u.x, u.y, u.z) == (0.0, 0.0, 1.0)
+    # The control: a real point is written.
+    prop.SetDirection(TGPoint3(7.0, 8.0, 9.0))
+    d = prop.GetDirection()
+    assert (d.x, d.y, d.z) == (7.0, 8.0, 9.0)
+    # The subsystem's own setter (properties::is_point too).
+    sub = ShipSubsystem("Mounted")
+    sub.SetDirection(TGPoint3(1.0, 2.0, 3.0))
+    sub.SetDirection(fake)
+    p = sub.GetDirection()
+    assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)

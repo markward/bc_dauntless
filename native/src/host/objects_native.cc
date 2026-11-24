@@ -990,6 +990,11 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     if (b->parked == nullptr) return;
     copy_family(*b->parked, *row);
     ships::unpark_refs(o, h);  // the ship's references from their keeps
+    // unpark_refs runs the kept target's truth test (its __bool__): Python
+    // that can take row `h` back, which parks the object AGAIN into
+    // b->parked. That record is then the object's only copy of its members
+    // (it no longer holds `h`): it stays (checkpoint A sweep A9c).
+    if (b->h != h) return;
     delete b->parked;
     b->parked = nullptr;
     // Fetched again: unpark_refs' side-list store may drop the last

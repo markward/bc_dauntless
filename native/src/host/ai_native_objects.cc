@@ -3343,7 +3343,15 @@ PyObject* node_reduce_ex(PyObject* self, PyObject*) {
         PyErr_Format(PyExc_TypeError, "a %.200s has no record to copy", Py_TYPE(self)->tp_name);
         return nullptr;
     }
-    Ref d(dict_of(self));
+    Ref live(dict_of(self));
+    if (!live) return nullptr;
+    // A PRIVATE snapshot of the instance dict is walked, never the dict
+    // itself: storing an entry hashes its key, and a key that is no str can
+    // run Python there (its __hash__ / __eq__) that changes or empties the
+    // instance dict, freeing the borrowed key / value of the walk. The
+    // snapshot holds every entry for the loop and nothing else can change
+    // it (checkpoint A sweep A9c).
+    Ref d(PyDict_Copy(live.get()));
     if (!d) return nullptr;
     Ref state(PyDict_New());
     if (!state) return nullptr;

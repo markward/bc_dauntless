@@ -503,3 +503,41 @@ def test_node_release_checks_the_node_before_it_asks_its_flags():
     n = PlainAI(None, "n")
     _h.ai_node_release(n, Flag(), Flag())
     assert asked == [1, 1]
+
+
+def test_a_copy_holds_each_dict_entry_across_its_keys_hash():
+    """__reduce_ex__ copies the instance dict entry by entry; storing an
+    entry hashes its key, and a key that is no str can run Python there:
+    this one empties the node's dict, dropping the last references to the
+    entries still to be copied. The copy is of a private snapshot, so every
+    entry is alive when it is stored (checkpoint A sweep A9c)."""
+    import weakref
+
+    class _Value:
+        pass
+
+    class _Key:
+        armed = False
+
+        def __hash__(self):
+            if _Key.armed:
+                _Key.armed = False
+                node.__dict__.clear()
+            return 7
+
+        def __eq__(self, other):
+            return self is other
+
+    node = PlainAI(None, "Copied")
+    key = _Key()
+    value = _Value()
+    alive = weakref.ref(value)
+    node.__dict__[key] = value
+    node.__dict__["zz_after"] = _Value()
+    after = weakref.ref(node.__dict__["zz_after"])
+    del value
+    _Key.armed = True
+    state = node.__reduce_ex__(2)[2]
+    assert not _Key.armed and node.__dict__ == {}
+    assert alive() is not None and state[key] is alive()
+    assert after() is not None and state["zz_after"] is after()

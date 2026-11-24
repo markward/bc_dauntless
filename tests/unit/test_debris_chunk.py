@@ -660,3 +660,84 @@ def test_a_chunk_added_to_a_set_takes_it_through_its_record():
     assert _h.chunk_row(c)[9] == handle_of(s)
     s.RemoveObjectFromSet("chunk")
     assert c.GetContainingSet() is None
+
+
+# ── A chunk's row is not held across Python (checkpoint A sweep A9c) ────────
+# A live chunk's record is a node of the collision store's map: it stays
+# put until the chunk is RELEASED, which frees it (the chunk keeps a
+# released copy). Python that runs inside a native write can release it.
+
+def test_a_set_write_lands_in_the_record_the_chunk_has_after_the_old_sets_drop():
+    """Storing the new set drops the old `_cset` value, whose dealloc runs
+    Python that releases the chunk: the handle is written to the record the
+    chunk has AFTER the store (its released copy), not to the freed row."""
+    from engine.appc import debris_chunk as dc
+
+    class _Dropper:
+        armed = False
+
+        def __del__(self):
+            if _Dropper.armed:
+                _Dropper.armed = False
+                _h.chunks_clear(False)
+
+    c = _spawn(dc)
+    _h.chunk_set(c, "set", _Dropper())
+    assert _h.chunk_row(c)[9] == -1 and _h.chunk_row(c)[12] is True
+    new_set = viewed_set()
+    assert handle_of(new_set) >= 0
+    _Dropper.armed = True
+    _h.chunk_set(c, "set", new_set)
+    assert not _Dropper.armed
+    row = _h.chunk_row(c)
+    assert row[12] is False                 # released inside the write
+    assert row[9] == handle_of(new_set)
+
+
+@pytest.mark.parametrize("what, at", [("loc", 0), ("vel", 2), ("ang", 3)])
+def test_a_vector_write_converts_before_it_takes_the_record(what, at):
+    """chunk_set's (x, y, z) conversion runs Python (a component's
+    `__float__`) that releases the chunk: the vector is written to the
+    record the chunk has after the conversion."""
+    from engine.appc import debris_chunk as dc
+
+    class _Releases:
+        def __float__(self):
+            _h.chunks_clear(False)
+            return 9.0
+
+    c = _spawn(dc)
+    assert _h.chunk_row(c)[12] is True
+    _h.chunk_set(c, what, (7.0, 8.0, _Releases()))
+    row = _h.chunk_row(c)
+    assert row[12] is False
+    assert row[at] == (7.0, 8.0, 9.0)
+
+
+def test_a_release_inside_the_render_observer_still_draws_the_chunks_instance():
+    """The observer (TEST ONLY) runs before the renderer call it reports.
+    One that releases the chunk and spawns another (whose record may take
+    the freed one's memory) changes nothing about the call that follows:
+    the instance was read before the observer ran."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    iid = c.iid
+    before = _h.instance_translation(iid, drawn=True)
+    state = {"armed": True, "others": []}
+
+    def seen(name, got, value):
+        if name == "set_world_transform" and state["armed"]:
+            state["armed"] = False
+            state["pushed"] = (value[3], value[7], value[11])
+            _h.chunks_clear(False)
+            for _ in range(8):
+                state["others"].append(_spawn(dc))
+
+    _tick(0.5, seen)
+    assert not state["armed"] and dc.live() == state["others"]
+    after = _h.instance_translation(iid, drawn=True)
+    assert after != before
+    assert tuple(after) == pytest.approx(state["pushed"])
+    for o in state["others"]:
+        assert tuple(_h.instance_translation(o.iid, drawn=True)) != \
+            pytest.approx(state["pushed"])

@@ -151,20 +151,27 @@ void observe(PyObject* obj, const char* name, const py::object& value) {
     fn(py::str(name), iid, value);
 }
 
+// THE ROW AND PYTHON (checkpoint A sweep A9c). A live chunk's row is a node
+// of the collision store's map: it does not move when other chunks come
+// and go, but RELEASING the chunk frees it (the chunk keeps a copy). The
+// observer is Python, and may release the chunk: both calls below read the
+// instance from `r` BEFORE the observer runs and do not touch `r` after.
 void render_visible(PyObject* obj, const cb::ChunkRow& r, bool v) {
-    observe(obj, "set_visible", py::bool_(v));
     scenegraph::InstanceId id;
-    if (instance_of(r, &id)) instance_ops::set_visible(id, v);
+    const bool drawn = instance_of(r, &id);
+    observe(obj, "set_visible", py::bool_(v));
+    if (drawn) instance_ops::set_visible(id, v);
 }
 
 void render_transform(PyObject* obj, const cb::ChunkRow& r, const double m[16]) {
+    scenegraph::InstanceId id;
+    const bool drawn = instance_of(r, &id);
     if (g_observer != nullptr) {
         py::list l(16);
         for (int i = 0; i < 16; ++i) l[i] = py::float_(m[i]);
         observe(obj, "set_world_transform", l);
     }
-    scenegraph::InstanceId id;
-    if (instance_of(r, &id)) instance_ops::set_world_transform(id, m);
+    if (drawn) instance_ops::set_world_transform(id, m);
 }
 
 // The pending error under `except Exception as _e:
@@ -501,10 +508,14 @@ int set_containing_set(PyObject* chunk, PyObject* s) {
     try {
         store_offmain::require_main("DebrisChunk containing set");  // AB-2
         cb::refuse_during_compute("DebrisChunk containing set");
-        cb::ChunkRow& r = row_or_throw(chunk);
+        row_or_throw(chunk);  // no record: refused before anything is stored
         const std::int64_t h = frames_rows::handle_of(py::handle(s));
+        // The store drops the old `_cset` value: its dealloc may run Python
+        // that releases the chunk (its live row is freed, the chunk keeps a
+        // copy). The record is fetched AFTER the store (checkpoint A sweep
+        // A9c).
         dict_set(chunk, g_n.cset, s);
-        r.set = h;
+        row_or_throw(chunk).set = h;
         return 0;
     } catch (py::error_already_set& e) {
         e.restore();
@@ -807,18 +818,27 @@ void install(py::module_& m) {
           [](py::handle chunk, const std::string& what, py::handle value) {
               store_offmain::require_main("chunk_set");  // AB-2: before the compute check
               cb::refuse_during_compute("chunk_set");
-              cb::ChunkRow& r = row_or_throw(chunk.ptr());
+              row_or_throw(chunk.ptr());  // no record: refused first
+              // Each value is converted BEFORE the record is taken: the
+              // conversion runs Python (a component's __float__, a
+              // __bool__) that may release the chunk and free its live row
+              // (checkpoint A sweep A9c).
               if (what == "loc") {
-                  r.loc = xyz(value);
+                  const V3 v = xyz(value);
+                  row_or_throw(chunk.ptr()).loc = v;
               } else if (what == "vel") {
-                  r.vel = xyz(value);
+                  const V3 v = xyz(value);
+                  row_or_throw(chunk.ptr()).vel = v;
               } else if (what == "ang") {
-                  r.ang_set = !value.is_none();
-                  if (r.ang_set) r.ang = xyz(value);
+                  const bool set = !value.is_none();
+                  const V3 v = set ? xyz(value) : V3{0.0, 0.0, 0.0};
+                  cb::ChunkRow& r = row_or_throw(chunk.ptr());
+                  r.ang_set = set;
+                  if (set) r.ang = v;
               } else if (what == "frame_hidden") {
                   const int t = PyObject_IsTrue(value.ptr());
                   if (t < 0) throw py::error_already_set();
-                  r.frame_hidden = t == 1;
+                  row_or_throw(chunk.ptr()).frame_hidden = t == 1;
               } else if (what == "set") {
                   if (set_containing_set(chunk.ptr(), value.ptr()) < 0)
                       throw py::error_already_set();
