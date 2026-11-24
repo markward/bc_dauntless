@@ -647,6 +647,84 @@ def test_the_parked_record_keeps_the_kind_record():
     assert shields.GetCurrentShields(2) == 30.0
 
 
+# ── A6-2 (9f-L2, OD-R8): the warp engine's `_placement`. The parked record
+# carries the row's handle raw (copy_family's kind record), and a reset
+# gives that number to another object; nothing reads it there. The value
+# that answers is the owned field's: handed back to the instance before the
+# row goes, pushed again over the unparked record at the next registration.
+
+def _warp_with_a_placement():
+    from engine.appc.subsystems import WarpEngineSubsystem
+    native_combat.configure({})
+    pads = [App.ObjectClass() for _ in range(3)]    # low handles, taken
+    place = App.PlacementObject_Create("Arrive", "", None)
+    warp = WarpEngineSubsystem("Warp")
+    warp.SetPlacement(place)
+    assert _h.combat_dump(_h.handle_of(warp))["_placement"] \
+        == _h.handle_of(place)
+    return pads, place, warp
+
+
+def test_a_parked_warp_engine_reads_its_placement_and_unparks_to_it():
+    pads, place, warp = _warp_with_a_placement()
+    old = _h.handle_of(place)
+    native_combat.forget_rows()
+    _h.combat_clear()
+    native_combat.configure()
+    assert _h.handle_of(warp) is None and _h.handle_of(place) is None
+    assert warp.GetPlacement() is place             # parked
+    # After the reset the placement's old handle is not the placement's:
+    # other objects take the low rows first.
+    others = [App.ObjectClass() for _ in range(5)]
+    for o in others:
+        native_combat.register(o, "Object")
+    native_combat.register(place, "Object")
+    native_combat.register(warp, "Subsystem")
+    assert _h.handle_of(place) != old
+    assert _h.combat_dump(_h.handle_of(warp))["_placement"] \
+        == _h.handle_of(place)
+    assert warp.GetPlacement() is place
+
+
+def test_a_warp_engine_unparked_before_its_placement_still_reads_it():
+    pads, place, warp = _warp_with_a_placement()
+    native_combat.forget_rows()
+    _h.combat_clear()
+    native_combat.configure()
+    native_combat.register(warp, "Subsystem")       # the placement row-less
+    assert _h.combat_dump(_h.handle_of(warp))["_placement"] == -2
+    assert warp.GetPlacement() is place             # its keep answers
+    native_combat.register(place, "Object")
+    assert warp.GetPlacement() is place
+
+
+def test_a_row_taken_back_keeps_the_warp_engines_placement():
+    pads, place, warp = _warp_with_a_placement()
+    native_combat._take_back_rows([_h.handle_of(warp)])
+    native_combat.drain()
+    assert _h.handle_of(warp) is None
+    assert warp.GetPlacement() is place
+    native_combat.register(warp, "Subsystem")
+    assert _h.combat_dump(_h.handle_of(warp))["_placement"] \
+        == _h.handle_of(place)
+    assert warp.GetPlacement() is place
+
+
+def test_a_parked_warp_engines_placement_write_wins_at_the_unpark():
+    pads, place, warp = _warp_with_a_placement()
+    other = App.PlacementObject_Create("Elsewhere", "", None)
+    native_combat.forget_rows()
+    _h.combat_clear()
+    native_combat.configure()
+    warp.SetPlacement(other)                        # a parked write
+    assert warp.GetPlacement() is other
+    warp.SetPlacement(None)
+    assert warp.GetPlacement() is None
+    native_combat.register(warp, "Subsystem")
+    assert _h.combat_dump(_h.handle_of(warp))["_placement"] == -1
+    assert warp.GetPlacement() is None
+
+
 # ── A6-1 fix round 1 (I2): the references' re-derivation (rederive_refs)
 # stores and deletes side entries; dropping an entry's last reference runs
 # its dealloc (Python), which here grows the subsystem table until the row
