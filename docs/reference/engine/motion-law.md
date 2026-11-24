@@ -214,10 +214,8 @@ included). Per tick:
   ["warp_refusals"]`). A parent whose own warp-engine slot is unnamed (-2) or
   freed refuses the slide's END: the slide never lands, every later landing
   tick refuses again, and the ship stays held where the last step put it.
-- **The mirror off** (before `native_combat.configure`, or switched off): the
-  step reads no live row, so slides do not advance and the ship is held
-  (pinned by `test_the_stage_with_the_mirror_switched_off_holds_the_ship`).
-  In play warps only run after configure.
+- **Before `native_combat.configure`** there are no rows, so no slide
+  advances (the mirror has no switch). In play warps only run after configure.
 - `_placement`'s `_placement_keep` copy (OwnedRef liveness) outlives the
   native end's clear until the next Python write of `_placement`.
 

@@ -1,5 +1,7 @@
 > **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
 
+> **Superseded in part (2026-11-24, C runtime phase 2 Task 14 and checkpoint A):** `subsystems.impulse_output_fraction` / `impulse_fractions` are deleted. The live `GetMax*` limits are authored × the output fraction of ONE C walk (`native/src/combat/include/dauntless/combat/impulse.h` `impulse_fractions`); the Python text is frozen in `tests/helpers/impulse_oracle.py`. The `SS:` reader lines below that name them are history.
+
 # Native motion (phase 2): motion-state reader/writer audit
 
 > **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.

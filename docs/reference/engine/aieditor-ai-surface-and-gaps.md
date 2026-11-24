@@ -17,7 +17,8 @@ primitives and returns the root node. It never executes any AI logic.
 
 **Dauntless already runs that runtime.** [`engine/appc/ai.py`](../../../engine/appc/ai.py) (its classes are shadows of native objects since C runtime phase 2 Task 17: every App method is C, `native/src/host/methods/ai.def`)
 (1182 lines) reimplements every AI container type, and
-[`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py) (477 lines) ticks the tree at
+[`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py) holds the forwarders to the
+C walk (`native/src/host/aitree.h`) that ticks the tree at
 60 Hz inside [`engine/core/loop.py`](../../../engine/core/loop.py). `PlainAI.SetScriptModule()`
 imports the **real SDK** `AI.PlainAI.*` / `AI.Compound.*` modules and instantiates them —
 confirmed by `tests/unit/test_plain_ai_script_loading.py` (it loads `Stay.py` and runs its

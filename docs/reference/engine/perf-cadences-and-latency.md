@@ -217,8 +217,8 @@ an event-manager listener (the mission swap clears those):
   the threshold on its own;
 - a set's contact view changing (`set_index._push`: add, leave, remove, hide,
   reset), which covers a ship entering or leaving the player's set;
-- every cloak transition (`CloakingSubsystem._fire`, reached by the native
-  completion `native_subsystems._cloak_done` too);
+- every cloak transition (C: `native/src/host/subsystem_deliveries.cc`, the
+  deleted `CloakingSubsystem._fire`'s mark, the stage's completions included);
 - an identification commit (`sensor_identification._identify_one`) and a lost
   track (`sensor_contacts._lose_track`, `on_exited_set`), so a row's caption
   never trails the reticle;
@@ -305,7 +305,8 @@ Since fire control went native only (2026-11-03,
 ruling R8), `ET_TRACTOR_BEAM_STARTED_FIRING` and
 `ET_TRACTOR_BEAM_STOPPED_FIRING` are **effect-queue entries**: the native
 tractor walk (`k1_fire_control.cc` `tractor_sync`) queues them on the firing
-edge, and `engine/appc/effect_queue.py` posts them when the queue is
+edge, and the effect queue's C delivery
+(`native/src/host/subsystem_deliveries.cc`) posts them when the queue is
 delivered, **one tick after the beam gripped or dropped**. A handler that
 reacts to the grip therefore acts a tick late. E7M2's tractor win also lands
 one tick later. That is the design, not a missed event. The `tractor_modes`

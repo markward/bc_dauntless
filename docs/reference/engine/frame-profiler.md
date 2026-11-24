@@ -486,23 +486,22 @@ ships at lower frequency; (c) move hot paths to C++.
   before that prefetch existed; `perf-register.md` P-11). The prefetch's
   one-a-frame uploads show as `scene.far_tier` time.
   Death-path attribution scopes (`perf-register.md` P-4): under
-  `cb.death`, `death.ship` (the native death walk, ⊃ the Python blast's
-  `casc.point` / `casc.add_damage` / `casc.explosion` / `casc.light` /
-  `casc.sound`), `death.lights` and `death.lifetime`; under
+  `cb.death`, `death.ship` (the native death walk, its blasts included),
+  `death.lights` and `death.lifetime`; under
   `cb.damage_sys`, `dmg.cascade` / `dmg.core_breach` / `dmg.visible` /
-  `dmg.internal_blast`, the part check's `hb.split_parts` (the native
-  structure-part check) / `hb.spawn` (chunk spawns) directly under
-  whichever of them called it; under `sim.debris_chunks`, `dc.tick`,
-  `dc.breakup_drain` (the throttled split, ⊃ the same `hb.*`) and
-  `dc.wear_drain`.
+  `dmg.internal_blast`; under `sim.debris_chunks`, `dc.tick`,
+  `dc.breakup_drain` (the throttled split) and
+  `dc.wear_drain`. Since C runtime phase 2 Task 12 the blasts and the
+  breakup are C inside those scopes: the `casc.*` and `hb.*` rows of older
+  captures no longer print.
   Folded scopes (native App layer Stage 9+10 Track C, 2026-11-19;
   `perf-register.md` notes of that date): `death.cascade`,
   `death.mark_dead` and `death.clear_locks` are inside `death.ship`, and
   `vd.resolve` / `vd.after_wear` inside `dmg.visible`, because that work
   moved into C walks. `frame_profiler.record()` with a `ComputeSpan` (the
   `k*.compute` rows below) IS a way to time C work, but a recorded span
-  is a leaf: it cannot parent the Python `casc.*` / `hb.*` scopes those
-  walks call back into, so the walks fold rather than record. Older rows
+  is a leaf: it could not parent the Python scopes those walks then called
+  back into, so the walks fold rather than record. Older rows
   (`dmg.core_carve`, `vd.carve`, `vd.after_carve`, `hb.split_detached`)
   belong to the deleted voxel carve and never print.
   Native combat compute rows (native combat on only; kernels off the lock,
