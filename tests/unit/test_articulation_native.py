@@ -271,3 +271,55 @@ def test_a_bad_pose_write_raises_and_changes_nothing(row):
         art_members.put(s, transitions={"w": (part_pose.IDENTITY, "purple",
                                               0.0, 1.0)})
     assert (art_members.poses(s), art_members.transitions(s)) == before
+
+
+# ── routed by TYPE (checkpoint A sweep A6-4b, Ruling CPA-17 OD-A1) ───────────
+
+POSE = part_pose.pose_from6((0.0, 0.0, 0.0, 0.0, 45.0, 0.0))
+POSE2 = part_pose.pose_from6((0.0, 0.0, 0.0, 0.0, 20.0, 0.0))
+
+
+def test_a_prerecord_ship_keeps_its_leaf_in_the_record():
+    """Type decides, not "has a record": a ShipClass whose __init__ never
+    ran has no row and no parked record yet, and is still a ship. Its leaf
+    and pose state are read as the defaults and written into the record
+    (made parked); no attribute is grown and none is consulted."""
+    ship = ShipClass.__new__(ShipClass)
+    assert _h.handle_of(ship) is None
+    # A read before any write: the defaults, whatever attributes say.
+    ship._articulation_leaf = "fromanattribute"
+    ship._articulation_poses = {"native wing": POSE}
+    assert art_members.leaf(ship) is None
+    assert articulation.pose_for_part(ship, "native wing") == part_pose.IDENTITY
+    assert art_members.poses(ship) is None
+    del ship._articulation_leaf, ship._articulation_poses
+    # A write lands in the record.
+    art_members.set_leaf(ship, "PreRecord")
+    assert art_members.leaf(ship) == "PreRecord"
+    assert articulation.leaf_for(ship) == "PreRecord"
+    art_members.set_rig(LEAF, (_part(),))
+    art_members.set_leaf(ship, LEAF)
+    articulation.force_part_pose(ship, "native wing", POSE)
+    assert articulation.pose_for_part(ship, "native wing") == POSE
+    assert not {"_articulation_leaf", "_articulation_poses",
+                "_articulation_transitions"} & set(vars(ship))
+
+
+def test_pose_for_part_views_the_state_again_after_the_parts_getname():
+    """A part that is no template is asked for its GetName, which is Python
+    and may add rows (the record moves) and write the ship's poses: the
+    pose answered is the state's AFTER the call, never one read through a
+    record pointer held across it (A64-7)."""
+    s = _ship()
+    articulation.force_part_pose(s, "native wing", POSE)
+    kept = []
+
+    class _Part:
+        def GetName(self):
+            # Enough new rows that the mirror's Object rows move.
+            kept.extend(ShipClass() for _ in range(4096))
+            art_members.put(s, poses={"native wing": POSE2})
+            return "native wing"
+
+    assert articulation.pose_for_part(s, _Part()) == POSE2
+    assert len(kept) == 4096

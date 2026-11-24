@@ -66,10 +66,21 @@
 // or SDK script code, not an App method): override_routing.
 // hardpoint_leaf_for_script / _for_ship (the leaf), part_severance.is_detached (the
 // severed parts: Task 12's), native_combat.bump_part_gen / _log_once /
-// _art_leaf_written (the bridge's part-slot bookkeeping: Task 20). A part
-// or property given by the caller that is no template / native property is
+// _art_leaf_written (the bridge's part-slot bookkeeping: Task 20). A PART
+// or PROPERTY given by the caller that is no template / native property is
 // asked by attribute (GetName / GetPhysicalParent: a test double, a
-// physical_parents.PropRef).
+// physical_parents.PropRef; Ruling CPA-17 OD-A3: these stay). Python may
+// add rows under such a call, so no record pointer is held across one.
+//
+// THE SHIP IS ROUTED BY TYPE (Ruling CPA-17 OD-A1; checkpoint A sweep
+// A6-4): an ObjectClass (objects::is_object_class, the real type) has its
+// leaf and pose state in its record whether it has a row, a parked record
+// or no record yet (a read answers the defaults; a write makes the parked
+// record), and no attribute of it is asked or grown. OWED (A6-4b part 2,
+// OD-A2): a ship argument that is no ObjectClass still reads and writes
+// its own `_articulation_*` attributes; it becomes RuntimeError "<entry>:
+// no native record (<type>)", the thread checked first, once the last test
+// doubles that reach it are real ships.
 //
 // THE MAIN-THREAD RULE (objects_native.h): every write (a template setter,
 // the store, a ship's leaf and pose state, the dev override, the

@@ -647,12 +647,24 @@ void push_dev_override() {
 
 // ── THE SHIP'S RECORD ───────────────────────────────────────────────────────
 
+// Routed by TYPE (Ruling CPA-17 OD-A1; objects::is_object_class, the real
+// type), never by "has a record": an ObjectClass's leaf and pose state are
+// its record's members whether it has a row, a parked record or no record
+// yet (a subclass whose __init__ never reached ObjectClass's: a read
+// answers the defaults, leaf None and no poses; a write makes the parked
+// record). No attribute of an ObjectClass holds them and none is asked.
+//
+// The record is a row of a vector that moves when a row is added: read it
+// before anything that can run Python, and fetch it again after.
+bool is_ship_object(PyObject* ship) { return objects::is_object_class(ship) != 0; }
 const cb::ObjectRow* srec(PyObject* ship) { return objects::record_of(ship); }
 
 // An object that is no ObjectClass (a test double, a prop) has no record:
 // its leaf and pose state are its own attributes, read and written by name
-// as the deleted Python did (the Task 8 rule: only an object that is no
-// ObjectClass is asked by attribute).
+// as the deleted Python did. OWED (checkpoint A sweep A6-4b part 2, Ruling
+// CPA-17 OD-A2): these arms become RuntimeError "<entry>: no native record
+// (<type>)", the thread checked first, once the test doubles that still
+// reach them are real ships (the sweep report lists them).
 PyObject* attr_or_none(PyObject* o, const char* name) {
     PyObject* v = PyObject_GetAttrString(o, name);
     if (v == nullptr) {
@@ -667,7 +679,7 @@ PyObject* attr_or_none(PyObject* o, const char* name) {
 // bookkeeping. 0, or -1. An object that is no ObjectClass keeps it as an
 // attribute (a write it rejects is ignored, as leaf_for ignored it).
 int write_leaf(PyObject* ship, PyObject* leaf) {
-    if (srec(ship) == nullptr) {
+    if (!is_ship_object(ship)) {
         if (PyObject_SetAttrString(ship, "_articulation_leaf", leaf) < 0) PyErr_Clear();
         return 0;
     }
@@ -695,9 +707,9 @@ int write_leaf(PyObject* ship, PyObject* leaf) {
 
 // The leaf as written, a NEW reference (None: not resolved), or nullptr.
 PyObject* cached_leaf(PyObject* ship) {
-    const cb::ObjectRow* r = srec(ship);
-    if (r != nullptr) {
-        if (!r->members.art_leaf_set) Py_RETURN_NONE;
+    if (is_ship_object(ship)) {
+        const cb::ObjectRow* r = srec(ship);
+        if (r == nullptr || !r->members.art_leaf_set) Py_RETURN_NONE;
         return str_of(r->members.art_leaf);
     }
     return attr_or_none(ship, "_articulation_leaf");
@@ -763,16 +775,19 @@ int leaf_for_str(PyObject* ship, std::string* out) {
 int read_pose_map(PyObject* mapping, std::vector<std::pair<std::string, Pose>>* out);
 int read_transition_map(PyObject* mapping, std::vector<cb::ArtTransition>* out);
 
-// A ship's pose state for a read: its record's, or (an object that is no
-// ObjectClass) parsed from its two attributes into `own`.
+// A ship's pose state for a read: its record's (`own`, nothing set, for an
+// ObjectClass with no record yet), or (an object that is no ObjectClass)
+// parsed from its two attributes into `own`. `s` may point into the
+// record: never held across a call that can run Python.
 struct StateView {
     cb::ArtShipState own;
     const cb::ArtShipState* s = nullptr;
 };
 
 int view_state(PyObject* ship, StateView* v) {
-    if (const cb::ObjectRow* r = srec(ship)) {
-        v->s = &r->art;
+    if (is_ship_object(ship)) {
+        const cb::ObjectRow* r = srec(ship);
+        v->s = r != nullptr ? &r->art : &v->own;
         return 0;
     }
     PyObject* poses = attr_or_none(ship, "_articulation_poses");
@@ -1023,7 +1038,7 @@ int log_swallowed(const char* label) {
 // deleted _store_forced). True when stored (an object that is no
 // ObjectClass is left alone). -1 on an error.
 int store_forced(PyObject* ship, const std::vector<std::pair<std::string, Pose>>& poses) {
-    if (srec(ship) == nullptr) {
+    if (!is_ship_object(ship)) {
         // No ObjectClass: its own two attributes, as the deleted Python set
         // them (one it rejects is logged and left alone).
         PyObject* d = PyDict_New();
@@ -1955,14 +1970,19 @@ PyObject* py_pose_for_part(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "pose_for_part(ship, part)");
         return nullptr;
     }
-    StateView v;
-    if (view_state(args[0], &v) < 0) return nullptr;
-    const cb::ArtShipState* s = v.s;
-    if (s == nullptr || !s->poses_set || s->poses.empty()) return make_pose(kIdentity);
+    {
+        StateView v;
+        if (view_state(args[0], &v) < 0) return nullptr;
+        if (v.s == nullptr || !v.s->poses_set || v.s->poses.empty()) return make_pose(kIdentity);
+    }
+    // part_name asks a part that is no template for its GetName (Python):
+    // the rows may move under it, so the state is viewed again after
+    // (pose_for_name), never held across the call.
     std::string name;
     if (part_name(args[1], &name) < 0) return nullptr;
-    const cb::RigPose* p = find_pose(*s, name);
-    return make_pose(p ? from_rig(*p) : kIdentity);
+    Pose p;
+    if (pose_for_name(args[0], name, &p) < 0) return nullptr;
+    return make_pose(p);
 }
 
 PyObject* py_poses(PyObject*, PyObject* ship) {
