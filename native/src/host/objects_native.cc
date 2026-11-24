@@ -2909,6 +2909,19 @@ PyObject* obj_id_or_none(PyObject* o) {
     return v;
 }
 
+// A ShipClass by its REAL type (F3; checkpoint A sweep A9d): what follows
+// runs the ship's C bodies (its subsystem walk, its AI tear-down), which
+// read its record; an object whose `__class__` only claims ShipClass has
+// none. 1, 0, -1.
+int is_real_ship(PyObject* o) {
+    PyObject* cls = mod_attr("engine.appc.ships", "ShipClass");
+    if (cls == nullptr) return -1;
+    const int t = PyType_Check(cls) && native_base::check(o) &&
+                  PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(cls));
+    Py_DECREF(cls);
+    return t;
+}
+
 // isinstance(o, <module>.<name>): 1, 0, -1.
 int is_mod_instance(PyObject* o, const char* module, const char* name) {
     PyObject* cls = mod_attr(module, name);
@@ -2932,7 +2945,7 @@ int release_own_ids(PyObject* obj) {
     int rc = object_ids::unregister(oid);
     Py_DECREF(oid);
     if (rc < 0) return -1;
-    const int ship = is_mod_instance(obj, "engine.appc.ships", "ShipClass");
+    const int ship = is_real_ship(obj);
     if (ship <= 0) return ship;
     PyObject* it = call_mod("engine.appc.subsystems", "iter_subsystems", {obj});
     if (it == nullptr) return -1;
@@ -3009,9 +3022,9 @@ int release_attached_ids(PyObject* objs) {
             continue;
         }
         PyObject* owner = nullptr;
-        const int is_sub = PyObject_IsInstance(o, sub_cls);
-        if (is_sub < 0) rc = -1;
-        else if (is_sub) {
+        // A subsystem by its REAL type (F3; checkpoint A sweep A9d): its
+        // record is read next. Never isinstance (a `__class__` claim).
+        if (subsystems::is_subsystem(o)) {
             // A subsystem's parent ship is its native record's (C runtime
             // phase 2 Task 9): the raw field, no climb.
             owner = subsystems::parent_ship_of(o);
@@ -3081,7 +3094,7 @@ int forget_deleted_all(PyObject* objs) {
                 Py_DECREF(mod);
             }
             const int ship =
-                rc == 0 ? is_mod_instance(obj, "engine.appc.ships", "ShipClass") : -1;
+                rc == 0 ? is_real_ship(obj) : -1;
             if (ship < 0) rc = -1;
             struct Call {
                 const char* module;

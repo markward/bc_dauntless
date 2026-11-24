@@ -339,12 +339,20 @@ int watched_outside(PyObject* cond, const Ids& in_tree, const Ids* creators) {
     return PyErr_Occurred() ? -1 : 0;
 }
 
+// `o`'s REAL type is `cls` or a subclass (PyObject_TypeCheck: no Python
+// runs, a `__class__` claim or a metaclass __instancecheck__ is not asked).
+bool real_instance(PyObject* o, const Ref& cls) {
+    return PyType_Check(cls.get()) &&
+           PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(cls.get()));
+}
+
 // The deleted `_release_condition(cond)`: a native condition's record, any
 // other object's `_instance` attribute set to None. 0 / -1.
 int release_condition(PyObject* cond, const Classes& cls) {
     static PyObject* const instance = intern("_instance");
-    const int is = PyObject_IsInstance(cond, cls.tgcondition.get());
-    if (is < 0) return -1;
+    // By the REAL type (F3; checkpoint A sweep A9d): condition_release
+    // reads the condition's record. Never isinstance (a `__class__` claim).
+    const bool is = real_instance(cond, cls.tgcondition);
     if (is && dauntless::host::native_base::handle_of(cond) >= 0)
         return dauntless::host::ai_objects::condition_release(cond);
     return PyObject_SetAttr(cond, instance, Py_None);
@@ -548,17 +556,15 @@ int release_tree_body(PyObject* root, PyObject* spare, ReleaseFrame& f) {
                 (key == script_key ? release_script : release_pre) = true;
             }
         }
-        int native = dauntless::host::native_base::handle_of(node) >= 0 ? 1 : 0;
-        if (native) native = PyObject_IsInstance(node, cls.ai_node.get());
-        if (native < 0) return -1;
+        // A native node by its REAL type (F3; checkpoint A sweep A9d):
+        // node_release reads its record, and which members that record
+        // has is its real class's. Never isinstance (a `__class__` claim).
+        const bool native = dauntless::host::native_base::handle_of(node) >= 0 &&
+                            real_instance(node, cls.ai_node);
         bool member_script = false, member_pre = false;
         if (native) {
-            const int ps = PyObject_IsInstance(node, cls.plain.get());
-            if (ps < 0) return -1;
-            const int pp = PyObject_IsInstance(node, cls.pre.get());
-            if (pp < 0) return -1;
-            member_script = ps != 0;
-            member_pre = pp != 0;
+            member_script = real_instance(node, cls.plain);
+            member_pre = real_instance(node, cls.pre);
             if (dauntless::host::ai_objects::node_release(node, release_script, release_pre) < 0)
                 return -1;
         }

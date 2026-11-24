@@ -106,8 +106,10 @@ int isinstance_of(PyObject* obj, const char* module, const char* cls) {
 
 Peer classify(PyObject* obj) {
     if (obj == Py_None) return {Kind::kNone, obj, nullptr};
-    if (isinstance_of(obj, "engine.appc.debris_chunk", "DebrisChunk"))
-        return {Kind::kChunk, obj, nullptr};
+    // A chunk by its REAL type (debris_chunks.h is_chunk; F3, checkpoint A
+    // sweep A9d): a kChunk peer's record is read, and an object whose
+    // `__class__` only claims DebrisChunk has none.
+    if (debris_chunks::is_chunk(obj)) return {Kind::kChunk, obj, nullptr};
     const std::int64_t h = row_handle(obj, static_cast<std::int64_t>(cb::Kind::Object));
     if (h < 0) {
         if (dauntless::host::objects::is_object_class(obj)) return {Kind::kParked, obj, nullptr};

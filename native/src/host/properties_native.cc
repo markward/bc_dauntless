@@ -201,8 +201,11 @@ void fresh(cb::PropertyRecord* r, bool weapon_system) {
     r->slot0_launch_state = weapon_system ? 2 : 0;
 }
 
+// By `self`'s REAL type (F3; checkpoint A sweep A9d): it decides what the
+// record is made with. Never isinstance (a `__class__` claim). 1 or 0.
 int is_weapon_system(PyObject* self) {
-    return g_ws == nullptr ? 0 : PyObject_IsInstance(self, g_ws);
+    return g_ws != nullptr && PyType_Check(g_ws) &&
+           PyObject_TypeCheck(self, reinterpret_cast<PyTypeObject*>(g_ws));
 }
 
 // Make and bind `self`'s record: 0, or -1.

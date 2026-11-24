@@ -1881,12 +1881,14 @@ std::vector<py::object>& flythrough() {
     return *v;
 }
 
+// A ShipClass by its REAL type (F3; checkpoint A sweep A9d): the callers
+// read the ship's record next, and an object whose `__class__` only claims
+// ShipClass (a Mock(spec=ShipClass)) has none. Never isinstance.
 bool is_ship(py::handle obj) {
     static PyObject* cls =
         py::object(py::module_::import("engine.appc.ships").attr("ShipClass")).release().ptr();
-    const int r = PyObject_IsInstance(obj.ptr(), cls);
-    if (r < 0) throw py::error_already_set();
-    return r != 0;
+    return PyType_Check(cls) && dauntless::host::native_base::check(obj.ptr()) &&
+           PyObject_TypeCheck(obj.ptr(), reinterpret_cast<PyTypeObject*>(cls));
 }
 
 // warp._align_duration constants (_T_ALIGN_MIN, _T_ALIGN_MAX,
