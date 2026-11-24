@@ -8,10 +8,11 @@
 //
 //   alerts      (ship, level): ET_SET_ALERT_LEVEL levels whose ship chain
 //               passed (ShipClass.ProcessEvent). Drained by taking the
-//               batch, then ship.SetAlertLevel(level) for each, the C
-//               function (Ruling OVR-1: an override or patch is not
-//               called); no try: an exception drops the rest of the batch
-//               and propagates (Q1).
+//               batch, then ship.SetAlertLevel(level) for each through
+//               call_native: the C function (Ruling OVR-1: an override or
+//               patch is not called), the attribute only for an object no
+//               App class declares it on; no try: an exception drops the
+//               rest of the batch and propagates (Q1).
 //   groups      ObjectGroups changed since the last drain, deduplicated by
 //               identity, in first-mark order (ObjectGroup._mark_changed).
 //               Drained by taking the batch, then the C body
@@ -43,9 +44,11 @@
 //            Exception` arm. Our own glue (a one-line wrapper of
 //            dev_mode.log_swallowed), NOT SDK-forced: a callback to RETIRE
 //            (the C log, dev_log.h, can take its place; not done yet).
-// Nothing else is installed: the alert drain calls ShipClass's C
-// SetAlertLevel, the group drain the C objects::group_post_changed, the
-// condition drain the C AddEvent. `App.g_kEventManager` is read by
+// Nothing else is installed: the alert drain calls SetAlertLevel through
+// method_table::call_native (ShipClass's C function; the attribute only for
+// an object no App class declares it on, a test double), the group drain
+// the C objects::group_post_changed, the condition drain the C AddEvent.
+// `App.g_kEventManager` is read by
 // attribute per event (an SDK-visible global, a read, not a callback). The
 // handlers a posted event reaches are SDK script code and run as Python by
 // their nature.

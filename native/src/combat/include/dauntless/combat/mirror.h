@@ -654,7 +654,7 @@ enum class Field : int32_t {
     // TGCondition's, 1 ConditionScript's, 2 foreign; 2 until the row plan
     // writes it). cond_active: TGCondition `_active`, OWNED
     // (OwnedScalar(bool)). ConditionScript `_instance`, OWNED
-    // (OwnedKeptInstance, the object in `_instance_keep`): cond_inst_set,
+    // (OwnedKeptInstance, the object in the dict's `_instance`): cond_inst_set,
     // cond_inst_addr, and Activate / Deactivate's flags
     // (cond_inst_activate / cond_inst_deactivate).
     cond_hook, cond_active, cond_inst_set, cond_inst_addr,

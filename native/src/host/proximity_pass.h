@@ -69,19 +69,26 @@
 // through it), None in the engine.
 //
 // THE PYTHON CALLOUTS, CLASSIFIED (Ruling OVR-12; checkpoint A sweep). What
-// the pass calls that is Python, and why it stays:
+// the pass calls that is Python, and why it stays for now:
 //   RUN      proximity_table._run -> ProximityCheck.Evaluate(anchor) or
-//            ._evaluate_one(obj) (engine/appc/ai.py). KEEP, SDK-forced: a
-//            check's evaluation runs the mission's conditions and handlers,
-//            which are SDK script code. `_run` itself is our own glue (six
-//            lines) around those two calls and stays with them.
+//            ._evaluate_one(obj) (engine/appc/ai.py). OUR OWN engine Python,
+//            NOT SDK-forced: an evaluation is a distance test, then a
+//            ProximityEvent handed to App.g_kEventManager.AddEvent. KEPT
+//            because ProximityCheck is a Python App class whose evaluation
+//            synchronously fires the mission's handlers (the SDK script
+//            code runs inside AddEvent, not in these callees). Retirable
+//            only by porting ProximityCheck to C (a Task 20-era candidate).
+//            `_run` itself is our own small glue around those two calls and
+//            goes with them.
 //   FINISH   proximity_table._finish_old_way -> the same two calls over the
-//            rest of the pass, and each later set's GetProximityManager.
-//            KEEP, for the same reason.
+//            rest of the pass, and each later set's GetProximityManager
+//            (a handler may edit the check list mid-pass, which is why the
+//            rest is finished the old way). KEPT, and retirable, on the
+//            same terms as RUN.
 //   OBSERVE  a test seam: nothing in the engine installs one.
 // The build's reads (GetProximityManager, `_proximity_checks`,
 // `_check_objects`, `_anchor`) are attribute reads of SDK-visible objects,
-// not callbacks (THE BUILD above). Nothing here is a callback to retire.
+// not callbacks (THE BUILD above).
 #pragma once
 
 #include <Python.h>
