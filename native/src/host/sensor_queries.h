@@ -47,11 +47,14 @@
 // latch, memo, probe guard and occlusion caches, which a released compute
 // reads (Ruling CPA-48 N-3).
 //
-// Of the C bodies below, can_detect_rows (the one that writes kernel state)
-// makes the same check; concealment_at_row and is_hidden_by_cloak_row read
-// the mirror and only count, and are not checked: the AI's subsystem sync
-// reaches them before its own writer refuses an off-main caller
-// (tests/unit/test_fire_sync_native.py), and that refusal stays the one seen.
+// Every C body below that answers a query makes the same check, FIRST
+// (Ruling CPA-53): each one WRITES C state even where the kernel only reads
+// the mirror -- the counts here, the kernel's own query and skip counters
+// and, on a refusal, the swallow log's once-per-reason table. So the AI's
+// subsystem sync, which reaches is_hidden_by_cloak_row before its own
+// writer, is refused off the main thread at this door
+// (tests/unit/test_fire_sync_native.py). The counts are written in
+// sensor_queries.cc and nowhere else: a native caller never bumps them.
 //
 // The C bodies below are what native callers use (StartFiring's detect
 // gate, the AI's TargetVisible gate, subsystems_hidden, K1's session
@@ -59,8 +62,9 @@
 // from C.
 //
 // Every function: the GIL held; no C++ exception leaves it (the kernel's
-// are caught here and translated as a binding's boundary would); a -1
-// return has the Python error set.
+// are caught here and translated as a binding's boundary would; the refusal
+// path, which runs inside those catch handlers, builds nothing that can
+// throw); a -1 return has the Python error set.
 #pragma once
 
 #include <Python.h>
@@ -92,15 +96,17 @@ int memo_active();
 
 // can_detect(observer, target) with no optional argument, for a pair of
 // Object row handles: memo_active, drift_now, occ_now (in that order), then
-// the kernel. 1 / 0 (a refusal is 0, counted), or -1.
-int can_detect_rows(std::int64_t observer, std::int64_t target);
+// the kernel. 1 / 0 (a refusal is 0, counted), or -1. `refused`, when
+// given and the return is not -1: whether the 0 is a counted refusal (for a
+// caller that keeps its own count of native answers: the AI gate).
+int can_detect_rows(std::int64_t observer, std::int64_t target, bool* refused = nullptr);
 
-// concealment_at for an Object row handle: drift_now, then the kernel. 0
-// with *out (a refusal: 0.0, counted), or -1.
+// concealment_at for an Object row handle: the thread, drift_now, then the
+// kernel. 0 with *out (a refusal: 0.0, counted), or -1.
 int concealment_at_row(std::int64_t h, double* out);
 
-// is_hidden_by_cloak for an Object row handle. 1 / 0 (a refusal is 0,
-// counted), or -1.
+// is_hidden_by_cloak for an Object row handle: the thread, then the kernel.
+// 1 / 0 (a refusal is 0, counted), or -1.
 int is_hidden_by_cloak_row(std::int64_t h);
 
 // THE OBJECT-LEVEL BODIES (T19b part B slice S1): what the Python-facing
@@ -115,7 +121,8 @@ int is_hidden_by_cloak_row(std::int64_t h);
 int effective_sensor_range_of(PyObject* ship, double* out);
 
 // can_detect(observer, target) with no optional argument: 1 / 0 (a
-// row-less object or a kernel refusal is 0, counted), or -1.
-int can_detect_objects(PyObject* observer, PyObject* target);
+// row-less object or a kernel refusal is 0, counted), or -1. `refused` as
+// can_detect_rows', a row-less object included.
+int can_detect_objects(PyObject* observer, PyObject* target, bool* refused = nullptr);
 
 }  // namespace dauntless::host::sensor_queries

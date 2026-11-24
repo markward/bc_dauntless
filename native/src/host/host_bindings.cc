@@ -13616,22 +13616,17 @@ TvKind tv_kind(PyObject* self) {
     return kind;
 }
 
-// The gate's `can_detect(ship, pTarget)`: the C entry's body for the pair
-// (sensor_queries.h), for EVERY pair. A ship or target with no Object row
-// is the entry's counted refusal (python_rowless): not visible. The name
-// `ai_sensor_gate.can_detect` is bound to the C entry and is never looked
-// up here (Ruling CPA-48 N-2): a patch of it is seen by Python callers only.
-bool gate_can_detect(PyObject* ship, PyObject* target) {
-    namespace sq = dauntless::host::sensor_queries;
-    const std::int64_t a = dauntless::host::native_base::handle_of(ship, cb::Kind::Object);
-    const std::int64_t b =
-        a < 0 ? -1 : dauntless::host::native_base::handle_of(target, cb::Kind::Object);
-    if (b < 0) {
-        ++sq::counts().python_rowless;
-        ++sq::totals().python_rowless;
-        return false;
-    }
-    const int got = sq::can_detect_rows(a, b);
+// The gate's `can_detect(ship, pTarget)`: the C entry's object-level body
+// (sensor_queries.h can_detect_objects: the thread first, the rows by real
+// type, every count made THERE), for EVERY pair. A ship or target with no
+// Object row is the entry's counted refusal (python_rowless): not visible.
+// The name `ai_sensor_gate.can_detect` is bound to the C entry and is never
+// looked up here (Ruling CPA-48 N-2): a patch of it is seen by Python
+// callers only. *refused: the answer is a counted refusal (row-less, or the
+// kernel's), not the kernel's answer.
+bool gate_can_detect(PyObject* ship, PyObject* target, bool* refused) {
+    const int got =
+        dauntless::host::sensor_queries::can_detect_objects(ship, target, refused);
     if (got < 0) throw py::error_already_set();
     return got == 1;
 }
@@ -13667,8 +13662,11 @@ void gate_body(PyObject* self, PyObject* target) {
     if (is_none(ship.ptr())) {
         firefb::count(firefb::Native::target_visible_native);
     } else {
-        visible = gate_can_detect(ship.ptr(), target);
-        firefb::count(firefb::Native::target_visible_native);
+        // A refusal is the sensor queries' own count (python_rowless /
+        // refused), not a native answer of the gate.
+        bool refused = false;
+        visible = gate_can_detect(ship.ptr(), target, &refused);
+        if (!refused) firefb::count(firefb::Native::target_visible_native);
     }
     set_attr(self, h.s_bTargetVisible, visible ? h.int_one : h.int_zero);
 }
@@ -15985,6 +15983,8 @@ bool at_least(PyObject* x, double threshold) {
 // The C entry's body for the target's row (sensor_queries.h: the drift
 // clock, the kernel, counted there; a refusal is 0.0), audited or not: the
 // name `concealment_at` is bound to that entry and is never looked up here.
+// (The body's own off-main refusal cannot arrive here: is_hidden_by_cloak_row
+// made the same check first in subsystems_hidden, the only caller.)
 bool concealed(Host& h, const Target& t, double threshold) {
     double c = 0.0;
     if (dauntless::host::sensor_queries::concealment_at_row(t.row, &c) < 0) {
@@ -16009,12 +16009,13 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
         Ref fn = global(h.sm_d, h.s_subsystems_hidden);
         return truth(call(fn.p, {obj}).p);
     }
-    // Answered here (an input below may still be a counted fallback).
-    if (!probe) firefb::count(firefb::Native::hidden_native);
     // sensor_detection.is_hidden_by_cloak(obj)
-    // (sensor_queries.h: counted there; a kernel refusal is False)
+    // (sensor_queries.h: the thread first, so an off-main caller is refused
+    // here with nothing counted; counted there; a kernel refusal is False)
     const int cloaked = dauntless::host::sensor_queries::is_hidden_by_cloak_row(t.row);
     if (cloaked < 0) throw py::error_already_set();
+    // Answered here (an input below may still be a counted fallback).
+    if (!probe) firefb::count(firefb::Native::hidden_native);
     if (cloaked == 1) return true;
     // medium_unknown: field_strength_at(obj) >= field_unknown_threshold
     const cb::Globals& g = cb::mirror().globals();

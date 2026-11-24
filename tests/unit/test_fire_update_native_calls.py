@@ -296,6 +296,62 @@ def test_a_patch_of_ai_sensor_gate_can_detect_is_not_seen_with_rows(
     assert scene.inst.bTargetVisible == 0            # refused: not visible
 
 
+def _target_visible_native():
+    return _h.fire_native_counts()["target_visible_native"]
+
+
+def test_the_gate_refuses_a_rowless_target_and_counts_it_as_a_refusal(
+        one_fire):
+    """The merge-tier twin of the test above (Ruling CPA-48 N-2): the AI's
+    TargetVisible gate reads a target with no row as NOT visible, counted
+    python_rowless by the sensor queries and NOT as a native answer of the
+    fire path (the gate's own `target_visible_native`). The positive twin,
+    same scene with its row: visible, one native answer in each count."""
+    from engine.appc import sensor_detection as sd
+    scene = one_fire()
+    sd.reset_counts()
+    answered = _target_visible_native()
+    scene.update(1)                      # bTargetVisible starts 0: it looks
+    assert scene.inst.bTargetVisible == 1
+    assert sd.counts() == {"native": 1, "python_rowless": 0, "refused": 0}
+    assert _target_visible_native() == answered + 1
+
+    rowless.forget_row(scene.w.vorcha)
+    scene.inst.bTargetVisible = 0                    # so the gate looks
+    sd.reset_counts()
+    answered = _target_visible_native()
+    scene.update(1)
+    assert sd.counts() == {"native": 0, "python_rowless": 1, "refused": 0}
+    assert scene.inst.bTargetVisible == 0            # refused: not visible
+    assert _target_visible_native() == answered      # no native answer
+
+
+@pytest.mark.parametrize("target", ["with_a_row", "rowless"])
+def test_the_gate_off_the_main_thread_is_refused_and_counts_nothing(
+        one_fire, monkeypatch, target):
+    """The gate's can_detect is the sensor queries' object-level body, the
+    thread FIRST (Ruling CPA-53): off the main thread it refuses before a
+    row is resolved, so not even a row-less target is counted. The twin on
+    the main thread is the test above."""
+    import threading
+    from engine.appc import sensor_detection as sd
+    scene = one_fire()
+    if target == "rowless":
+        rowless.forget_row(scene.w.vorcha)
+
+    def state():
+        return (sd.counts(), _h.sensor_refusal_totals(),
+                _target_visible_native(), scene.inst.bTargetVisible)
+    sd.reset_counts()
+    before = state()
+    with monkeypatch.context() as mp:
+        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        with pytest.raises(RuntimeError) as e:
+            scene.update(1)
+    assert str(e.value).startswith("sensor_can_detect:"), e.value
+    assert state() == before
+
+
 def _tree_with(monkeypatch, scene, hook):
     """``scene.node.GetAllAIsInTree()`` answering the real tree plus
     `hook`, for a UsingWeaponType callback. The SDK's Update (a Python

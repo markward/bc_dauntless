@@ -543,8 +543,12 @@ def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
 
 
 def test_an_off_main_sync_is_refused_and_writes_nothing(monkeypatch):
-    """Off the main thread the lock's C writer refuses, as every ship record
-    write does (C runtime phase 2 Task 13): nothing is queued or written."""
+    """Off the main thread the sync is refused and nothing is queued or
+    written. The first door it reaches is the sensor queries' (its
+    subsystems_hidden step asks is_hidden_by_cloak, whose C body checks the
+    thread first: Ruling CPA-53), before the lock's own C writer would
+    refuse (C runtime phase 2 Task 13). The door's name is pinned, never
+    the message's prose."""
     import threading
     w, shield = _scene(monkeypatch)
     try:
@@ -558,7 +562,8 @@ def test_an_off_main_sync_is_refused_and_writes_nothing(monkeypatch):
         th = threading.Thread(target=run)
         th.start()
         th.join()
-        assert len(err) == 1 and "main thread only" in str(err[0]), err
+        assert len(err) == 1 and type(err[0]) is RuntimeError, err
+        assert str(err[0]).startswith("sensor_is_hidden_by_cloak:"), err
         nc.drain()
         assert _ship_row_ref(w.galaxy) == nc.REF_NONE
         assert w.galaxy.GetTargetSubsystem() is None

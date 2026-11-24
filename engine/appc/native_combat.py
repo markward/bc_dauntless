@@ -716,8 +716,9 @@ def reset() -> None:
                     and _is_weapon_system_property(obj)):
                 _push_slot0_row(obj)
     _pulse_stale = False
-    if available():
-        _h.sensor_reset_counts()
+    # Unconditional, as counts() reads them: the sensor counts are C's own
+    # and need no other binding.
+    _h.sensor_reset_counts()
     for k in _k2_steps:
         _k2_steps[k] = 0
     _k2_iids_cache[:] = [None, -1, None]

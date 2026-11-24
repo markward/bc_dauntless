@@ -19,7 +19,6 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
-#include <string>
 
 namespace dauntless::host::sensor_queries {
 
@@ -67,15 +66,24 @@ std::int64_t row_of(PyObject* o) {
 
 // A kernel refusal: counted, and its reason handed to the swallow log
 // (logged once per query and reason, in developer mode). 0, or -1 with the
-// log's own Python error.
-int refuse(const char* query, const char* why) {
+// log's own Python error. Called from inside ask's catch handlers, where a
+// C++ exception would escape the sibling `catch (...)`: it builds nothing
+// in C++ (the context is made by Python's formatter) and the log's own C++
+// exception, if any, is translated here.
+int refuse(const char* query, const char* why) noexcept {
     count_refused();
-    const std::string ctx = std::string("sensor_queries.") + query + " refused: " + why;
-    PyObject* context = PyUnicode_FromString(ctx.c_str());
+    PyObject* context = PyUnicode_FromFormat("sensor_queries.%s refused: %s", query, why);
     if (context == nullptr) return -1;
     PyObject* exc = PyObject_CallFunction(PyExc_ValueError, "s", why);
     int rc = -1;
-    if (exc != nullptr) rc = dev_log::log_swallowed(context, exc);
+    if (exc != nullptr) {
+        try {
+            rc = dev_log::log_swallowed(context, exc);
+        } catch (...) {
+            cxx_errors::set_from_current();
+            rc = -1;
+        }
+    }
     Py_XDECREF(exc);
     Py_DECREF(context);
     return rc;
@@ -518,18 +526,47 @@ PyMethodDef g_defs[] = {
 
 // ── The clocks ──────────────────────────────────────────────────────────────
 
+namespace {
+
+// An interned name the clocks read (callout.h). nullptr with MemoryError:
+// a C++ allocation failure of the name table is translated here, and the
+// caller checks the result before handing it to the C API (which would
+// dereference a null name).
+PyObject* interned_name(const char* s) noexcept {
+    try {
+        return callout::name(s);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+
+// sys.modules["App"] (a NEW reference), or nullptr with the error set.
+PyObject* app_module() noexcept {
+    try {
+        return callout::module("App");
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+
+}  // namespace
+
 int drift_now(double* out) {
     *out = 0.0;
-    PyObject* app = callout::module("App");
-    PyObject* mgr = app != nullptr ? PyObject_GetAttr(app, callout::name("g_kTimerManager"))
-                                   : nullptr;
+    PyObject* const n_mgr = interned_name("g_kTimerManager");
+    PyObject* const n_get = interned_name("GetGameTime");
+    if (n_mgr == nullptr || n_get == nullptr) return -1;
+    PyObject* app = app_module();
+    PyObject* mgr = app != nullptr ? PyObject_GetAttr(app, n_mgr) : nullptr;
     Py_XDECREF(app);
     if (mgr == nullptr) return swallow_exception() ? 0 : -1;
     PyObject* get = nullptr;
 #if PY_VERSION_HEX >= 0x030D0000
-    const int found = PyObject_GetOptionalAttr(mgr, callout::name("GetGameTime"), &get);
+    const int found = PyObject_GetOptionalAttr(mgr, n_get, &get);
 #else
-    const int found = _PyObject_LookupAttr(mgr, callout::name("GetGameTime"), &get);
+    const int found = _PyObject_LookupAttr(mgr, n_get, &get);
 #endif
     Py_DECREF(mgr);
     if (found < 0) return swallow_exception() ? 0 : -1;
@@ -549,12 +586,14 @@ int drift_now(double* out) {
 
 int occ_now(double* out) {
     *out = 0.0;
-    PyObject* app = callout::module("App");
-    PyObject* utopia = app != nullptr ? PyObject_GetAttr(app, callout::name("g_kUtopiaModule"))
-                                      : nullptr;
+    PyObject* const n_utopia = interned_name("g_kUtopiaModule");
+    PyObject* const n_get = interned_name("GetGameTime");
+    if (n_utopia == nullptr || n_get == nullptr) return -1;
+    PyObject* app = app_module();
+    PyObject* utopia = app != nullptr ? PyObject_GetAttr(app, n_utopia) : nullptr;
     Py_XDECREF(app);
     if (utopia == nullptr) return swallow_exception() ? 0 : -1;
-    PyObject* t = PyObject_CallMethodNoArgs(utopia, callout::name("GetGameTime"));
+    PyObject* t = PyObject_CallMethodNoArgs(utopia, n_get);
     Py_DECREF(utopia);
     if (t == nullptr) return swallow_exception() ? 0 : -1;
     const double v = PyFloat_AsDouble(t);
@@ -589,8 +628,9 @@ int memo_active() {
 
 // ── The C callers' bodies ───────────────────────────────────────────────────
 
-int can_detect_rows(std::int64_t observer, std::int64_t target) {
+int can_detect_rows(std::int64_t observer, std::int64_t target, bool* refused) {
     if (main_only("sensor_can_detect") < 0) return -1;
+    if (refused != nullptr) *refused = false;
     const int memo = memo_active();
     if (memo < 0) return -1;
     double now, occ;
@@ -604,11 +644,13 @@ int can_detect_rows(std::int64_t observer, std::int64_t target) {
         },
         &answer);
     if (got < 0) return -1;
+    if (got == 0 && refused != nullptr) *refused = true;
     return got == 1 && answer ? 1 : 0;
 }
 
 int concealment_at_row(std::int64_t h, double* out) {
     *out = 0.0;
+    if (main_only("sensor_concealment_at") < 0) return -1;
     double now;
     if (drift_now(&now) < 0) return -1;
     double answer = 0.0;
@@ -620,6 +662,7 @@ int concealment_at_row(std::int64_t h, double* out) {
 }
 
 int is_hidden_by_cloak_row(std::int64_t h) {
+    if (main_only("sensor_is_hidden_by_cloak") < 0) return -1;
     bool answer = false;
     const int got = ask(
         "is_hidden_by_cloak", [&] { return cb::is_hidden_by_cloak(cb::mirror(), h); }, &answer);
@@ -646,15 +689,17 @@ int effective_sensor_range_of(PyObject* ship, double* out) {
     return 0;
 }
 
-int can_detect_objects(PyObject* observer, PyObject* target) {
+int can_detect_objects(PyObject* observer, PyObject* target, bool* refused) {
     if (main_only("sensor_can_detect") < 0) return -1;
+    if (refused != nullptr) *refused = false;
     const std::int64_t obs = row_of(observer);
     const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
     if (tgt < 0) {
         count_rowless();
+        if (refused != nullptr) *refused = true;
         return 0;
     }
-    return can_detect_rows(obs, tgt);
+    return can_detect_rows(obs, tgt, refused);
 }
 
 int install(PyObject* module) { return PyModule_AddFunctions(module, g_defs); }

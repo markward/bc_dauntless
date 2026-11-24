@@ -463,6 +463,85 @@ def test_every_public_writer_is_in_the_off_main_list():
     assert rows and rows == set(_entries(None, None)) | reads
 
 
+# The C bodies a native caller uses (sensor_queries.h) write the same state
+# as the entries: the counts, the kernel's own counters and, on a refusal,
+# the swallow log's once-per-reason table (Ruling CPA-53).
+
+#: The header's functions that write nothing (the clocks and the memo flag
+#: only read Python; install runs at module creation).
+_C_READS = {"install", "drift_now", "occ_now", "memo_active"}
+
+
+def _c_bodies():
+    """{name: body text} of every `int name(...)` the header declares,
+    the named reads apart."""
+    header = (ROOT / "native/src/host/sensor_queries.h").read_text()
+    src = (ROOT / "native/src/host/sensor_queries.cc").read_text()
+    declared = set(re.findall(r"^int (\w+)\(", header, re.M))
+    assert _C_READS < declared
+    out = {}
+    for name in sorted(declared - _C_READS):
+        m = re.search(r"^int %s\([^)]*\) \{\n(.*?)^\}" % name, src,
+                      re.M | re.S)
+        assert m, name
+        out[name] = m.group(1)
+    return out
+
+
+def test_every_c_body_checks_the_thread_first():
+    """The thread FIRST: before a clock is read, a row resolved or anything
+    counted. Only the caller's own out-parameter may be set before it."""
+    bodies = _c_bodies()
+    assert {"can_detect_rows", "concealment_at_row",
+            "is_hidden_by_cloak_row"} <= set(bodies)
+    for name in sorted(bodies):
+        statements = [ln.strip() for ln in bodies[name].splitlines()
+                      if ln.strip() and not ln.strip().startswith("//")]
+        while re.fullmatch(r"\*\w+ = [\w.]+;", statements[0]):
+            statements.pop(0)
+        assert re.match(r'if \(main_only\("sensor_\w+"\) < 0\) return -1;',
+                        statements[0]), (name, statements[0])
+
+
+def test_no_native_caller_counts_a_sensor_query_itself():
+    """The counts are written in sensor_queries.cc only, behind its thread
+    check: a caller that bumped them inline would write them off the main
+    thread (the AI gate's row-less branch did)."""
+    found = []
+    scanned = 0
+    for path in (ROOT / "native/src").rglob("*"):
+        if path.suffix not in (".cc", ".h") or path.name.startswith(
+                "sensor_queries."):
+            continue
+        scanned += 1
+        for n, line in enumerate(path.read_text(errors="replace")
+                                 .splitlines(), 1):
+            if re.search(r"\b(sensor_queries|sq)::(counts|totals)\(", line):
+                found.append("%s:%d" % (path.relative_to(ROOT), n))
+    assert scanned > 100
+    assert found == []
+
+
+def test_the_hidden_step_off_main_is_the_sensor_doors_refusal(monkeypatch):
+    """subsystems_hidden reaches is_hidden_by_cloak_row (and, behind it,
+    concealment_at_row): off the main thread that body refuses before
+    anything is counted. The positive twin answers on the main thread."""
+    _s, _a, b = _pair()
+
+    def state():
+        return (sd.counts(), _h.sensor_refusal_totals(),
+                _h.sensor_query_counts(), _h.fire_native_counts())
+    before = state()
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError) as e:
+            _h.combat_subsystems_hidden(b)
+        assert str(e.value).startswith("sensor_is_hidden_by_cloak:"), e.value
+    assert state() == before                        # nothing counted
+    assert _h.combat_subsystems_hidden(b) is False  # main again: answered
+    assert sd.counts() == _only("native", 2)        # the cloak and the nebula
+    assert state() != before
+
+
 # ── readers of the counts ───────────────────────────────────────────────────
 
 def test_reset_mission_state_resets_counts():
@@ -471,6 +550,19 @@ def test_reset_mission_state_resets_counts():
     from engine import host_loop
     host_loop.reset_mission_state()
     assert sd.counts()["native"] == 0
+
+
+def test_native_combat_reset_zeroes_the_counts_whatever_is_available(
+        monkeypatch):
+    """The counts are C and need no other binding: reset() zeroes them even
+    where native_combat.available() says no (counts() reads them so)."""
+    _s, a, b = _pair()
+    sd.can_detect(a, b)
+    assert nc.counts()["native_calls"] == 1
+    with monkeypatch.context() as mp:
+        mp.setattr(nc, "available", lambda: False)
+        nc.reset()
+    assert sd.counts() == _only("native", 0)
 
 
 def test_profiler_line():
