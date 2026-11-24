@@ -24571,9 +24571,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
             });
         }
 
-        // subsystems.impulse_fractions from the mirror (impulse.h). Used by
-        // tests and by nothing in play (kernel M calls the C++ directly).
-        // ValueError means "ask the Python".
+        // impulse.cc's walk (impulse.h; the frozen oracle is tests/helpers/
+        // impulse_oracle.py impulse_fractions). Used by tests and by nothing
+        // in play (kernel M, the motion API and the live limits call the
+        // C++ directly). ValueError: the mirror cannot answer.
         m.def("combat_impulse_fractions",
               [](std::int64_t ies) {
                   const cb::ImpulseFractions f =
@@ -24581,7 +24582,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return py::make_tuple(f.online, f.output);
               },
               py::arg("ies_handle"),
-              "(online, output) of subsystems.impulse_fractions; -1 is no IES.");
+              "(online, output) of impulse.cc's walk; -1 is no IES.");
 
         // Kernel M, the ship-motion step (motion_step.h): one
         // released_compute around motion_step alone. The kernel commits the

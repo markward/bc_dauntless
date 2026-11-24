@@ -47,8 +47,9 @@
 // begin effects: Task 10's deliveries), the condition chain's driver
 // (native_combat.set_condition / set_max_condition: the damage queue's
 // off-main deferral and the applier context), FloatRangeWatcher, the mount
-// helper (subsystems.subsystem_world_position), impulse_output_fraction,
-// subsystem_types.ct_for_subsystem, native_combat.push_mount_order.
+// helper (subsystems.subsystem_world_position),
+// subsystem_types.ct_for_subsystem, native_combat.push_mount_order. The live
+// impulse limits read impulse.cc's walk (cb::impulse_fractions) directly.
 //
 // THREADS. Every record write is refused off the main thread, FIRST, before
 // anything is converted or written (RuntimeError naming the method; the

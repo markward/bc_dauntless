@@ -25,6 +25,8 @@
 #include "properties_native.h"
 #include "store_offmain.h"
 
+#include "dauntless/combat/impulse.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -2672,15 +2674,27 @@ PyObject* set_power_source(PyObject* self, PyObject* src) {
 // ── ImpulseEngineSubsystem: the live limits ────────────────────────────────
 
 namespace {
-// `self.<authored> * impulse_output_fraction(self)`.
+// `self.<authored> * impulse_output_fraction(self)`: the output of
+// impulse.cc's walk (cb::impulse_fractions, which the motion API and kernel
+// M read), called directly (Ruling CPA-4; checkpoint A sweep A8b). An engine
+// the mirror cannot answer for -- no row of its own (parked), a gone row, a
+// pod it cannot name (foreign, None, parked), a parent that is no ShipClass
+// row -- is the walk's ValueError, as for the motion API (Ruling CPA-8 OD7:
+// the reach probe found no test, vector or fixture there). A C++ exception
+// is translated as the binding's boundary translates it (OD-9).
 template <auto F>
 PyObject* ie_live(PyObject* self) {
-    PyObject* f = call_mod("engine.appc.subsystems", "impulse_output_fraction", {self});
-    if (f == nullptr) return nullptr;
     double fr;
-    const int rc = to_double(f, &fr);
-    Py_DECREF(f);
-    if (rc < 0) return nullptr;
+    try {
+        const std::int64_t h = native_base::handle_of(self, cb::Kind::Subsystem);
+        if (h < 0)
+            throw std::invalid_argument(
+                "combat impulse: the impulse engine has no native record");
+        fr = cb::impulse_fractions(cb::mirror(), h).output;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
     const Row* r = rrec(self);
     return r == nullptr ? nullptr : PyFloat_FromDouble(part_get<class_of<F>>(*r).*F * fr);
 }

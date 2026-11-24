@@ -127,3 +127,126 @@ def test_a_cxx_exception_in_time_to_reach_fails_the_hold_open(
         assert _h.warp_flight_of(ship)._parts_hold == 0.0
     finally:
         _h.cxx_set_fault(None)
+
+
+# ── B6: impulse_output_fraction in the live limits ──────────────────────────
+#
+# ImpulseEngineSubsystem's GetMaxSpeed / GetMaxAccel / GetMaxAngularVelocity
+# / GetMaxAngularAccel are the authored limit x impulse.cc's output fraction
+# (cb::impulse_fractions, the walk the motion API and kernel M read), never a
+# Python name (Ruling CPA-4). The oracle is the frozen verbatim Python
+# (tests/helpers/impulse_oracle.py impulse_output_fraction).
+
+import App  # noqa: E402
+from engine.appc import subsystems  # noqa: E402
+from engine.appc.subsystems import (  # noqa: E402
+    ImpulseEngineSubsystem, ShipSubsystem)
+from tests.helpers import impulse_oracle  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import sub_members as _sm  # noqa: E402
+
+_LIMITS = (("GetMaxSpeed", 6.3), ("GetMaxAccel", 1.5),
+           ("GetMaxAngularVelocity", 0.28), ("GetMaxAngularAccel", 0.12))
+
+
+def _galaxy(n_pods=3):
+    ship = App.ShipClass_Create("Galaxy")
+    ies = ImpulseEngineSubsystem("Impulse Engines")
+    ies.SetMaxSpeed(6.3)
+    ies.SetMaxAccel(1.5)
+    ies.SetMaxAngularVelocity(0.28)
+    ies.SetMaxAngularAccel(0.12)
+    for i in range(n_pods):
+        pod = ShipSubsystem("pod%d" % i)
+        pod.SetMaxCondition(2600.0)
+        ies.AddChildSubsystem(pod)
+    ship.SetImpulseEngineSubsystem(ies)
+    ies.TurnOn()
+    ies.SetPowerPercentageWanted(1.0)
+    return ship, ies
+
+
+def _pod(ies, i):
+    return ies.GetChildSubsystem(i)
+
+
+_CASES = {
+    "healthy": lambda s, e: None,
+    "one pod disabled": lambda s, e: _sm.put(_pod(e, 1), _disabled_percentage=1.1),
+    "one pod destroyed": lambda s, e: _pod(e, 0).SetCondition(0.0),
+    "one pod at 50%": lambda s, e: _pod(e, 2).SetCondition(1300.0),
+    "master off": lambda s, e: e.TurnOff(),
+    "master disabled": lambda s, e: _sm.put(e, _disabled_percentage=1.1),
+    "master destroyed": lambda s, e: _sm.put(e, _destroyed=True),
+    "slider 0": lambda s, e: e.SetPowerPercentageWanted(0.0),
+    "slider 1.25": lambda s, e: e.SetPowerPercentageWanted(1.25),
+    "radiation outage on the master": lambda s, e: _sm.put(e, _radiation_out=True),
+    "a dying parent ship": lambda s, e: obj_members.put(s, _dying=True),
+}
+
+
+def _raise(*a, **k):
+    raise AssertionError("the Python name was called")
+
+
+@pytest.mark.parametrize("case", sorted(_CASES))
+def test_the_live_limits_are_the_c_walk_not_the_python_name(case, monkeypatch):
+    ship, ies = _galaxy()
+    _CASES[case](ship, ies)
+    monkeypatch.setattr(subsystems, "impulse_output_fraction", _raise,
+                        raising=False)
+    monkeypatch.setattr(subsystems, "_impulse_output_fraction_unnamed",
+                        _raise, raising=False)
+    f = impulse_oracle.impulse_output_fraction(ies)
+    for getter, authored in _LIMITS:
+        assert getattr(ies, getter)().hex() == (authored * f).hex(), getter
+    # The same walk the motion API reads.
+    assert _h.combat_impulse_fractions(_h.handle_of(ies))[1].hex() == f.hex()
+
+
+def test_the_cases_move_the_fraction():
+    """The cases are not all one value: the pin above compares more than
+    the healthy fraction."""
+    seen = set()
+    for case in _CASES:
+        ship, ies = _galaxy()
+        _CASES[case](ship, ies)
+        seen.add(impulse_oracle.impulse_output_fraction(ies))
+    assert len(seen) >= 4
+
+
+class _DuckPod:
+    def IsDisabled(self):
+        return 0
+
+    def GetConditionPercentage(self):
+        return 1.0
+
+
+def _duck_pod(ship, ies):
+    ies.AddChildSubsystem(_DuckPod())
+
+
+def _rowless_pod(ship, ies):
+    from tests.helpers.rowless import forget_row
+    forget_row(ies.GetChildSubsystem(0))
+
+
+def _rowless_engine(ship, ies):
+    from tests.helpers.rowless import forget_row
+    forget_row(ies)
+
+
+@pytest.mark.parametrize("unnamed", [_duck_pod, _rowless_pod, _rowless_engine])
+def test_an_engine_the_mirror_cannot_name_raises_valueerror(unnamed):
+    """Ruling CPA-8 OD7: an engine the C walk cannot answer for (a duck pod
+    the deleted Python walk could read, a pod or the engine itself with no
+    row) is the walk's ValueError, as for the motion API; no Python
+    answers for it (the reach probe found no test, vector or fixture
+    there)."""
+    ship, ies = _galaxy(n_pods=1)
+    assert ies.GetMaxSpeed() == 6.3
+    unnamed(ship, ies)
+    for getter, _authored in _LIMITS:
+        with pytest.raises(ValueError):
+            getattr(ies, getter)()

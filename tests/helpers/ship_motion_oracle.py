@@ -73,7 +73,7 @@ from dataclasses import dataclass
 import math
 
 from engine.appc.math import TGPoint3
-from engine.appc.subsystems import impulse_output_fraction
+from tests.helpers.impulse_oracle import impulse_output_fraction
 
 # Match _PlayerControl.FALLBACK_MAX_ACCEL in engine/host_loop.py:613.
 # Used when a ship has no ImpulseEngineSubsystem with non-zero MaxSpeed
@@ -113,7 +113,7 @@ def _effective_motion(ship, ies=None, imp_f=None) -> "_EffectiveMotion":
     """Resolve a ship's LIVE impulse limits.
 
     The four getters already carry BC's derating (damaged pods x power slider,
-    see subsystems.impulse_output_fraction), so there is nothing to scale here.
+    see impulse_oracle.impulse_output_fraction), so there is nothing to scale here.
     Whether a ship HAS real limits is decided on the AUTHORED values: a ship
     whose engines are shot out still has a populated Galaxy hardpoint and must
     keep flying under (zeroed) real limits, not fall through to the

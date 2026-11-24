@@ -138,9 +138,10 @@ def test_unrepresentable_child_raises():
 
 
 def test_the_engine_keeps_no_python_copy():
-    """Checkpoint A sweep (AUD-1, anti-goal 3): the online fraction and the
-    fused walk are impulse.cc's; their Python bodies are the frozen oracle
-    in tests/helpers/impulse_oracle.py, not engine names.
-    (impulse_output_fraction stays: the C live limits call it by name.)"""
-    for name in ("impulse_online_fraction", "impulse_fractions"):
+    """Checkpoint A sweep (AUD-1, anti-goal 3; A8b B6, Ruling CPA-4): the
+    online fraction, the fused walk and the output fraction are impulse.cc's;
+    their Python bodies are the frozen oracle in tests/helpers/
+    impulse_oracle.py, not engine names."""
+    for name in ("impulse_online_fraction", "impulse_fractions",
+                 "impulse_output_fraction"):
         assert not hasattr(subsystems, name), name

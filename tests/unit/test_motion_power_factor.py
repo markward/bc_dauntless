@@ -4,7 +4,7 @@ BC's ImpulseEngineSubsystem::GetMaxSpeed (FUN_00561230, clean-room 2026-07-13)
 ends in `return cur * powerSetting`, where powerSetting is +0x90 — the requested
 fraction (GetPowerPercentageWanted), NOT received/normal power (+0x94/+0x98).
 So a reactor that cannot feed the engines does not lower the ship's cap; only
-turning the slider down does. See subsystems.impulse_output_fraction.
+turning the slider down does. See tests/helpers/impulse_oracle.py impulse_output_fraction.
 """
 from tests.helpers import sub_members as _sm
 

@@ -9,9 +9,9 @@ These pin that the fused result equals calling both separately.
 from tests.helpers import sub_members as _sm
 import pytest
 
-from engine.appc.subsystems import impulse_output_fraction
 from tests.helpers.impulse_oracle import (impulse_fractions,
-                                          impulse_online_fraction)
+                                          impulse_online_fraction,
+                                          impulse_output_fraction)
 
 
 class _Pod:

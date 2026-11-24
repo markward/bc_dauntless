@@ -215,63 +215,6 @@ def _is_offline(sub) -> bool:
 SHIELD_CHARGE_PERIOD_S = 0.5
 
 
-def impulse_output_fraction(ies) -> float:
-    """The scalar BC multiplies an impulse engine's authored limits by.
-
-    Decompiled from stbc.exe's ImpulseEngineSubsystem::GetMaxSpeed
-    (FUN_00561230), clean-room 2026-07-13:
-
-        if IsDisabled() or not on: return 0
-        cur = base                                 # property maxSpeed, prop+0x4C
-        for each child pod:
-            share = base / childCount
-            if pod not disabled: share *= (1 - pod->conditionRatio)   # pod+0x34
-            cur -= share               # a disabled pod costs its ENTIRE share
-        if tractorBeam: cur *= (1 - dragFraction)
-        clamp cur to [0, base]
-        return cur * powerSetting                  # +0x90 — the SLIDER
-
-    Expressed as a fraction of base. Two things to hold on to, both of which
-    contradict the binary-pod model this supersedes (see
-    docs/superpowers/specs/2026-06-10-impulse-engine-degradation-design.md §3):
-
-      * pods are condition-WEIGHTED — a pod at 50% health costs half its share,
-        so partial damage bleeds speed continuously rather than at a cliff;
-      * the power term is the requested SLIDER fraction
-        (GetPowerPercentageWanted), NOT received/normal power. A ship whose
-        reactor is starving it still makes its requested speed. The slider's
-        1.25 ceiling is applied AFTER the [0, base] clamp, so overdriving the
-        engines really does buy 125% of the authored maximum.
-
-    The tractor-drag term is not modelled: we have no IES->tractor link and no
-    drag-fraction field (our tractor drag is positional — engine/appc/tractor.py).
-
-    Returns 1.0 for a None subsystem (bare test ships), 0.0 when the master is
-    offline or switched off.
-    """
-    if ies is None:
-        return 1.0
-    if _is_offline(ies) or not ies.IsOn():
-        return 0.0
-    n = ies.GetNumChildSubsystems()
-    if n == 0:
-        cur = 1.0
-    else:
-        # BC subtracts each pod's share of the base: share = 1/n, scaled by
-        # (1 - conditionRatio) unless the pod is disabled (which costs the whole
-        # share). Summing what each pod CONTRIBUTES is the same algebra —
-        # cur = (1/n) * sum(disabled ? 0 : conditionRatio) — and lands exactly on
-        # 0.0 with every pod out, where the subtraction form leaves float residue.
-        contrib = 0.0
-        for i in range(n):
-            pod = ies.GetChildSubsystem(i)
-            if not pod.IsDisabled():
-                contrib += pod.GetConditionPercentage()
-        cur = contrib / n
-    cur = max(0.0, min(1.0, cur))
-    return cur * ies.GetPowerPercentageWanted()
-
-
 def active_impulse_emitters(player) -> list:
     """Active impulse-engine pods as wake emitters.
 
@@ -710,8 +653,10 @@ class ImpulseEngineSubsystem(PoweredSubsystem):
     "does this ship have populated limits at all" guards and nominal
     readouts) and the LIVE ones -- counter-intuitively, BC's GetMaxSpeed
     (FUN_00561230) is the damage-and-power-adjusted figure, the authored one
-    x impulse_output_fraction: the AI's Intercept / Ram / MoveToObjectSide /
-    FollowWaypoints command GetMaxSpeed(), so a damaged NPC asks only for
+    x impulse.cc's output fraction (pods condition-weighted, the slider;
+    a pod the mirror cannot name raises ValueError): the AI's Intercept /
+    Ram / MoveToObjectSide / FollowWaypoints command GetMaxSpeed(), so a
+    damaged NPC asks only for
     the speed it can actually make. GetCurMax* (BC's cached +0xAC..+0xB8,
     SSDiag.py:114; GetCurMaxSpeed weights the NPC torpedo preprocessor,
     AI/Preprocessors.py:523) is modelled exact: whether the cache lags (a
