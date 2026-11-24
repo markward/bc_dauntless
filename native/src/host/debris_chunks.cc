@@ -9,6 +9,7 @@
 #endif
 
 #include "debris_chunks.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <array>
 #include <cmath>
@@ -629,34 +630,33 @@ PyObject* is_immobile(PyObject*, PyObject*) { Py_RETURN_FALSE; }
 PyObject* get_hull(PyObject*, PyObject*) { Py_RETURN_NONE; }
 
 PyMethodDef g_methods[] = {
-    {"GetWorldLocation", get_world_location, METH_NOARGS,
+    {"GetWorldLocation", cxx_errors::meth<&get_world_location>(), METH_NOARGS,
      "The PIECE's centre (world, its set's coordinates), a fresh TGPoint3."},
-    {"GetTranslate", get_translate, METH_NOARGS,
+    {"GetTranslate", cxx_errors::meth<&get_translate>(), METH_NOARGS,
      "The PIECE's centre, a fresh TGPoint3 (the same record read as "
      "GetWorldLocation)."},
-    {"SetTranslateXYZ", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)()>(set_translate_xyz)),
+    {"SetTranslateXYZ", cxx_errors::meth<&set_translate_xyz>(),
      METH_FASTCALL | METH_KEYWORDS,
      "SetTranslateXYZ(x, y, z): move the piece's centre (the record)."},
-    {"GetWorldRotation", get_world_rotation, METH_NOARGS,
+    {"GetWorldRotation", cxx_errors::meth<&get_world_rotation>(), METH_NOARGS,
      "The chunk's world rotation, a fresh TGMatrix3 (row-major, "
      "column-vector convention)."},
-    {"GetVelocity", get_velocity, METH_NOARGS,
+    {"GetVelocity", cxx_errors::meth<&get_velocity>(), METH_NOARGS,
      "The chunk's velocity (GU/s), a fresh TGPoint3."},
-    {"GetRadius", get_radius, METH_NOARGS,
+    {"GetRadius", cxx_errors::meth<&get_radius>(), METH_NOARGS,
      "The chunk's collision radius, already its world size in GU "
      "(collisions.world_radius does not scale it)."},
-    {"GetMass", get_mass, METH_NOARGS,
+    {"GetMass", cxx_errors::meth<&get_mass>(), METH_NOARGS,
      "The chunk's mass: the parent's, by its share of the parent's cells."},
-    {"GetScale", get_scale, METH_NOARGS,
+    {"GetScale", cxx_errors::meth<&get_scale>(), METH_NOARGS,
      "The RENDER scale of the parent's shared model (not a size factor)."},
-    {"GetObjID", get_obj_id, METH_NOARGS,
+    {"GetObjID", cxx_errors::meth<&get_obj_id>(), METH_NOARGS,
      "The chunk's own id (far above any SDK ObjID band)."},
-    {"GetContainingSet", get_containing_set, METH_NOARGS,
+    {"GetContainingSet", cxx_errors::meth<&get_containing_set>(), METH_NOARGS,
      "The set the piece's coordinates are expressed in: its parent's at "
      "severance, or None."},
-    {"IsImmobile", is_immobile, METH_NOARGS, "False: a chunk moves."},
-    {"GetHull", get_hull, METH_NOARGS,
+    {"IsImmobile", cxx_errors::meth<&is_immobile>(), METH_NOARGS, "False: a chunk moves."},
+    {"GetHull", cxx_errors::meth<&get_hull>(), METH_NOARGS,
      "None: a chunk has no hull, so a hit on it damages nothing."},
     {nullptr, nullptr, 0, nullptr},
 };

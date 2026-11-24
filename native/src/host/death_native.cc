@@ -263,24 +263,24 @@ PyObject* py_test_stream(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"death_is_targetable", &py_is_targetable, METH_O,
+    {"death_is_targetable", cxx_errors::meth<&py_is_targetable>(), METH_O,
      "objects._is_targetable(sub): True for None or a subsystem with no "
      "IsTargetable, else bool(sub.IsTargetable())."},
-    {"death_queue_blast", &py_queue_blast, METH_O,
+    {"death_queue_blast", cxx_errors::meth<&py_queue_blast>(), METH_O,
      "internal_blast.queue(sub): a subsystem's transition to DESTROYED queues "
      "its internal blast (death_native.h THE BLAST QUEUE)."},
-    {"death_detached_parts", &py_detached_parts, METH_O,
+    {"death_detached_parts", cxx_errors::meth<&py_detached_parts>(), METH_O,
      "part_severance.detached_parts(ship): the names of the parts the ship "
      "has shed (its `_parts_detached` set, made on first use)."},
-    {"death_is_detached", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_is_detached)),
+    {"death_is_detached", cxx_errors::meth<&py_is_detached>(),
      METH_FASTCALL, "part_severance.is_detached(ship, part_name)."},
     {"_test_death_spy",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_test_spy)), METH_FASTCALL,
+     cxx_errors::meth<&py_test_spy>(), METH_FASTCALL,
      "TEST ONLY: fn(kind, *args) stands in for the death bodies' recorded "
      "calls (DestroySystem, AddDamage, splash, plan, duration; "
      "NotImplemented: the real call); None clears."},
     {"_test_death_stream",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_test_stream)), METH_FASTCALL,
+     cxx_errors::meth<&py_test_stream>(), METH_FASTCALL,
      "TEST ONLY: fn(n) answers BC's stream in the death bodies (the deleted "
      "death_cascade._rand); None clears."},
     {nullptr, nullptr, 0, nullptr},
@@ -1361,51 +1361,46 @@ PyObject* py_hole_scale(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return PyFloat_FromDouble(prev);
 }
 
-template <class F>
-PyCFunction fc(F f) {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f));
-}
-
 PyMethodDef kThroesDefs[] = {
-    {"death_roll_duration", fc(&py_roll_duration), METH_FASTCALL | METH_KEYWORDS,
+    {"death_roll_duration", cxx_errors::meth<&py_roll_duration>(), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade.roll_duration(ship, rand=None)."},
-    {"death_plan", fc(&py_plan), METH_FASTCALL | METH_KEYWORDS,
+    {"death_plan", cxx_errors::meth<&py_plan>(), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade.plan(duration, rand=None): the blast offsets."},
-    {"death_begin_plan", fc(&py_begin_plan), METH_FASTCALL | METH_KEYWORDS,
+    {"death_begin_plan", cxx_errors::meth<&py_begin_plan>(), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade.begin(ship, duration, rand=None): plan(float(duration), rand)."},
-    {"death_roll_blast_scale", &py_roll_blast_scale, METH_O,
+    {"death_roll_blast_scale", cxx_errors::meth<&py_roll_blast_scale>(), METH_O,
      "death_cascade.roll_blast_scale(rand)."},
-    {"death_fire_blast", fc(&py_fire_blast), METH_FASTCALL | METH_KEYWORDS,
+    {"death_fire_blast", cxx_errors::meth<&py_fire_blast>(), METH_FASTCALL | METH_KEYWORDS,
      "death_cascade._fire_blast(ship, sound_ok, rand=None): one blast (raise-safe)."},
-    {"death_fire_final", &py_fire_final, METH_O,
+    {"death_fire_final", cxx_errors::meth<&py_fire_final>(), METH_O,
      "death_cascade._fire_final(ship): the final barrage (raise-safe)."},
-    {"death_set_final_observer", fc(&py_set_final_observer), METH_FASTCALL,
+    {"death_set_final_observer", cxx_errors::meth<&py_set_final_observer>(), METH_FASTCALL,
      "TEST ONLY: every final barrage becomes fn(ship, body); None or no argument "
      "clears it (death_native.h THE FINAL OBSERVER)."},
-    {"death_ship_begin", fc(&py_ship_begin), METH_FASTCALL | METH_KEYWORDS,
+    {"death_ship_begin", cxx_errors::meth<&py_ship_begin>(), METH_FASTCALL | METH_KEYWORDS,
      "ship_death.begin(ship, killer=None)."},
-    {"death_deliver_splash", &py_deliver_splash, METH_O, "ship_death.deliver_splash(ship)."},
-    {"death_splash_apply", fc(&py_splash_apply), METH_FASTCALL | METH_KEYWORDS,
+    {"death_deliver_splash", cxx_errors::meth<&py_deliver_splash>(), METH_O, "ship_death.deliver_splash(ship)."},
+    {"death_splash_apply", cxx_errors::meth<&py_splash_apply>(), METH_FASTCALL | METH_KEYWORDS,
      "splash_damage.apply(ship, ship_instances=None)."},
-    {"death_impact_point", fc(&py_impact_point), METH_FASTCALL,
+    {"death_impact_point", cxx_errors::meth<&py_impact_point>(), METH_FASTCALL,
      "splash_damage._impact_point(target, centre, ship_instances)."},
-    {"death_splash_weight", fc(&py_splash_weight), METH_FASTCALL | METH_KEYWORDS,
+    {"death_splash_weight", cxx_errors::meth<&py_splash_weight>(), METH_FASTCALL | METH_KEYWORDS,
      "combat._splash_weight(r_sub, r_hit, d)."},
-    {"death_out_of_action", &py_out_of_action, METH_O, "ship_death._out_of_action(ship)."},
-    {"death_broadcast_exploding", fc(&py_broadcast_exploding), METH_FASTCALL | METH_KEYWORDS,
+    {"death_out_of_action", cxx_errors::meth<&py_out_of_action>(), METH_O, "ship_death._out_of_action(ship)."},
+    {"death_broadcast_exploding", cxx_errors::meth<&py_broadcast_exploding>(), METH_FASTCALL | METH_KEYWORDS,
      "ship_death._broadcast_exploding(ship, killer=None)."},
-    {"death_broadcast_destroyed", &py_broadcast_destroyed, METH_O,
+    {"death_broadcast_destroyed", cxx_errors::meth<&py_broadcast_destroyed>(), METH_O,
      "ship_death._broadcast_destroyed(ship)."},
-    {"death_remove", &py_remove, METH_O, "ship_death._remove(ship)."},
-    {"death_retire", &py_retire, METH_O, "ship_death.retire(ship)."},
-    {"death_queue_world_hole", fc(&py_queue_world_hole), METH_FASTCALL | METH_KEYWORDS,
+    {"death_remove", cxx_errors::meth<&py_remove>(), METH_O, "ship_death._remove(ship)."},
+    {"death_retire", cxx_errors::meth<&py_retire>(), METH_O, "ship_death.retire(ship)."},
+    {"death_queue_world_hole", cxx_errors::meth<&py_queue_world_hole>(), METH_FASTCALL | METH_KEYWORDS,
      "visible_damage.queue_world_hole(ship, pEmitPos, fRadius, fDamage=0.0)."},
-    {"death_queue_body_volume", fc(&py_queue_body_volume), METH_FASTCALL | METH_KEYWORDS,
+    {"death_queue_body_volume", cxx_errors::meth<&py_queue_body_volume>(), METH_FASTCALL | METH_KEYWORDS,
      "visible_damage.queue_body_volume(ship, x, y, z, influRad, strength=0.0)."},
-    {"death_queue_body_scuff", fc(&py_queue_body_scuff), METH_FASTCALL | METH_KEYWORDS,
+    {"death_queue_body_scuff", cxx_errors::meth<&py_queue_body_scuff>(), METH_FASTCALL | METH_KEYWORDS,
      "visible_damage.queue_body_scuff(ship, x, y, z, radius_gu, tangent_body=(1, 0, 0), "
      "intensity=1.0, dent=0.0)."},
-    {"death_hole_scale", fc(&py_hole_scale), METH_FASTCALL,
+    {"death_hole_scale", cxx_errors::meth<&py_hole_scale>(), METH_FASTCALL,
      "death_hole_scale(m=None) -> the previous hole scale (visible_damage's)."},
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1510,7 +1505,7 @@ PyObject* py_final_body(PyObject*, PyObject* ship) {
     Py_RETURN_NONE;
 }
 
-PyMethodDef g_final_body_def = {"fire_final_body", &py_final_body, METH_O,
+PyMethodDef g_final_body_def = {"fire_final_body", cxx_errors::meth<&py_final_body>(), METH_O,
                                 "death_cascade._fire_final's C body (the final observer's "
                                 "second argument)."};
 

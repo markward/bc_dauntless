@@ -2,6 +2,7 @@
 // effect_drain_core.h). No float arithmetic: a kernel's numbers become
 // Python floats as they were queued.
 #include "effect_drain.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "objects_native.h"
 #include "subsystems_native.h"
 
@@ -623,62 +624,62 @@ PyObject* py_deliver_now(PyObject*, PyObject* args) {
 }
 
 PyMethodDef kDefs[] = {
-    {"effect_deliver_now", &py_deliver_now, METH_VARARGS,
+    {"effect_deliver_now", cxx_errors::meth<&py_deliver_now>(), METH_VARARGS,
      "effect_deliver_now(kind, *operands): the kind's delivery acting now, "
      "outside any flush (a producer that does not defer; effect_drain.h)."},
-    {"effect_deferring", &py_deferring, METH_NOARGS,
+    {"effect_deferring", cxx_errors::meth<&py_deferring>(), METH_NOARGS,
      "effect_queue.deferring(): a producer must append (post) rather than act."},
-    {"effect_drain", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_flush)),
+    {"effect_drain", cxx_errors::meth<&py_flush>(),
      METH_VARARGS | METH_KEYWORDS,
      "effect_queue.flush(boundary=True): deliver every queued entry (effect_drain.h)."},
-    {"effect_boundary", &py_boundary, METH_NOARGS,
+    {"effect_boundary", cxx_errors::meth<&py_boundary>(), METH_NOARGS,
      "effect_queue.boundary(): THE TICK BOUNDARY, unless something defers: the flush, "
      "then the condition events (tickq_drain_conditions)."},
-    {"effect_session_ended", &py_session_ended, METH_NOARGS,
+    {"effect_session_ended", cxx_errors::meth<&py_session_ended>(), METH_NOARGS,
      "effect_queue.session_ended(): a native session's end delivers what it appended "
      "(a non-boundary flush) unless something still defers."},
-    {"effect_scope_enter", &py_scope_enter, METH_NOARGS,
+    {"effect_scope_enter", cxx_errors::meth<&py_scope_enter>(), METH_NOARGS,
      "effect_queue.scope()'s entry: the epoch it opened at."},
-    {"effect_scope_exit", &py_scope_exit, METH_O,
+    {"effect_scope_exit", cxx_errors::meth<&py_scope_exit>(), METH_O,
      "effect_queue.scope()'s exit: True when it was the outermost (it flushes)."},
-    {"effect_session_enter", &py_session_enter, METH_NOARGS,
+    {"effect_session_enter", cxx_errors::meth<&py_session_enter>(), METH_NOARGS,
      "effect_queue.session()'s entry (nothing defers): the epoch it opened at."},
-    {"effect_session_exit", &py_session_exit, METH_O,
+    {"effect_session_exit", cxx_errors::meth<&py_session_exit>(), METH_O,
      "effect_queue.session()'s exit: False when a reset closed it already."},
-    {"effect_reset", &py_reset, METH_NOARGS,
+    {"effect_reset", cxx_errors::meth<&py_reset>(), METH_NOARGS,
      "effect_queue.reset(): drop every queued and held entry, close every scope and "
      "session, zero the counts."},
-    {"effect_counts", &py_counts, METH_NOARGS,
+    {"effect_counts", cxx_errors::meth<&py_counts>(), METH_NOARGS,
      "effect_queue.counts(): delivered, skipped_gone, failed, damage since the last reset."},
-    {"effect_drain_state", &py_state, METH_NOARGS,
+    {"effect_drain_state", cxx_errors::meth<&py_state>(), METH_NOARGS,
      "TEST READBACK: the drain's state (depth, sessions, draining, boundary, epoch, held "
      "and errors counts)."},
-    {"effect_kind_families", &py_families, METH_NOARGS,
+    {"effect_kind_families", cxx_errors::meth<&py_families>(), METH_NOARGS,
      "{family: frozenset of kind numbers}: damage, stage, nebula, radiation, cloak and "
      "subsystem_subject, as the drain applies them (effect_drain_core.h)."},
     {"effect_drain_set_test_body",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_test_body)),
+     cxx_errors::meth<&py_set_test_body>(),
      METH_FASTCALL,
      "TEST-ONLY: effect_drain_set_test_body(kind[, fn]) attaches a recording native "
      "body to `kind` (D5's seam; with fn, it then calls fn(*operands)); with no "
      "argument, detaches it (the production body it displaced comes back)."},
     {"effect_drain_set_delivery_log",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_delivery_log)),
+     cxx_errors::meth<&py_set_delivery_log>(),
      METH_FASTCALL,
      "TEST-ONLY: effect_drain_set_delivery_log([list or fn]) appends (kind name, operands) for "
      "every entry about to be delivered, native bodies included; no argument: off."},
     {"effect_drain_stub_deliveries",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_stub_deliveries)),
+     cxx_errors::meth<&py_stub_deliveries>(),
      METH_FASTCALL,
      "TEST-ONLY: effect_drain_stub_deliveries([fn]): every delivery, native bodies "
      "included, is fn(kind, operands) instead; no argument: off."},
-    {"effect_drain_test_body_calls", &py_test_body_calls, METH_NOARGS,
+    {"effect_drain_test_body_calls", cxx_errors::meth<&py_test_body_calls>(), METH_NOARGS,
      "TEST-ONLY: [(kind, operand 0, native context)] the test body recorded, or None "
      "when none is attached."},
-    {"effect_drain_test_owning_ship", &py_test_owning_ship, METH_O,
+    {"effect_drain_test_owning_ship", cxx_errors::meth<&py_test_owning_ship>(), METH_O,
      "TEST-ONLY: the gone rule's ship for a subsystem subject, the C port of "
      "ShipSubsystem._owning_ship (None: none found)."},
-    {"effect_drain_install", &py_install, METH_O,
+    {"effect_drain_install", cxx_errors::meth<&py_install>(), METH_O,
      "effect_drain_install(effect_queue): the module whose _DELIVER, _strict and _logger "
      "the drain reads at use."},
 };

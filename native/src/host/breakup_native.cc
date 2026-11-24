@@ -6,6 +6,7 @@
 #endif
 
 #include "breakup_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "rocks_native.h"
 
 #include "articulation_native.h"
@@ -914,8 +915,6 @@ PyObject* sever(PyObject* ship, PyObject* iid, PyObject* part_name) {
 
 // ── The bindings ──────────────────────────────────────────────────────────
 
-#define FC(f) reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&f))
-
 PyObject* py_after_wear(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
     static const char* const kN[] = {"ship", "iid", "ship_instances", "now"};
     PyObject* a[4] = {nullptr, nullptr, Py_None, Py_None};
@@ -1081,40 +1080,40 @@ PyObject* py_reset_ship(PyObject*, PyObject* ship) {
 }
 
 PyMethodDef kDefs[] = {
-    {"breakup_after_wear", FC(py_after_wear), METH_FASTCALL | METH_KEYWORDS,
+    {"breakup_after_wear", cxx_errors::meth<&py_after_wear>(), METH_FASTCALL | METH_KEYWORDS,
      "hull_breakup.after_wear(ship, iid, ship_instances=None, now=None): the chunks this "
      "call spawned (breakup_native.h THE BREAKUP)."},
-    {"breakup_drain", FC(py_drain), METH_FASTCALL | METH_KEYWORDS,
+    {"breakup_drain", cxx_errors::meth<&py_drain>(), METH_FASTCALL | METH_KEYWORDS,
      "hull_breakup.drain(now=None): the awaiting checks, then the due pending ones."},
-    {"breakup_reset", &py_reset, METH_NOARGS, "hull_breakup.reset(): the state emptied."},
-    {"breakup_forget_instance", &py_forget_instance, METH_O,
+    {"breakup_reset", cxx_errors::meth<&py_reset>(), METH_NOARGS, "hull_breakup.reset(): the state emptied."},
+    {"breakup_forget_instance", cxx_errors::meth<&py_forget_instance>(), METH_O,
      "hull_breakup.forget_instance(iid): drop iid's cached part labels."},
-    {"breakup_part_at_rest_point", FC(py_part_at_rest_point), METH_FASTCALL,
+    {"breakup_part_at_rest_point", cxx_errors::meth<&py_part_at_rest_point>(), METH_FASTCALL,
      "hull_breakup.part_at_rest_point(ship, iid, point): the structure part, or -1."},
-    {"breakup_severed_mask", &py_severed_mask, METH_O,
+    {"breakup_severed_mask", cxx_errors::meth<&py_severed_mask>(), METH_O,
      "hull_breakup.severed_mask(iid): the severed structure parts, 0 when none."},
-    {"breakup_on_severed_part", FC(py_on_severed_part), METH_FASTCALL | METH_KEYWORDS,
+    {"breakup_on_severed_part", cxx_errors::meth<&py_on_severed_part>(), METH_FASTCALL | METH_KEYWORDS,
      "hull_breakup.on_severed_part(ship, iid, point, mask=None)."},
-    {"breakup_state", &py_state, METH_NOARGS,
+    {"breakup_state", cxx_errors::meth<&py_state>(), METH_NOARGS,
      "TEST ONLY: copies of the breakup and severance state (last_wear_check, pending_wear, "
      "awaiting, severed, part_labels, announced)."},
-    {"severance_record_hit", FC(py_record_hit), METH_FASTCALL | METH_KEYWORDS,
+    {"severance_record_hit", cxx_errors::meth<&py_record_hit>(), METH_FASTCALL | METH_KEYWORDS,
      "part_severance.record_hit(ship, iid, body_point_model, absorbed_hull): the part "
      "that just sheared off, or None (breakup_native.h THE SEVERANCE)."},
-    {"severance_damage_on", FC(py_damage_on), METH_FASTCALL,
+    {"severance_damage_on", cxx_errors::meth<&py_damage_on>(), METH_FASTCALL,
      "part_severance.damage_on(ship, part_name)."},
-    {"severance_sever", FC(py_sever), METH_FASTCALL,
+    {"severance_sever", cxx_errors::meth<&py_sever>(), METH_FASTCALL,
      "part_severance.sever(ship, iid, part_name): the part name, or None if already gone."},
-    {"severance_mounted_subsystems", FC(py_mounted), METH_FASTCALL | METH_KEYWORDS,
+    {"severance_mounted_subsystems", cxx_errors::meth<&py_mounted>(), METH_FASTCALL | METH_KEYWORDS,
      "part_severance._mounted_subsystems(ship, keep_raising=False)."},
-    {"severance_authored_mount_subsystem", FC(py_authored_mount), METH_FASTCALL | METH_KEYWORDS,
+    {"severance_authored_mount_subsystem", cxx_errors::meth<&py_authored_mount>(), METH_FASTCALL | METH_KEYWORDS,
      "part_severance.authored_mount_subsystem(ship, point, eps=1e-5)."},
-    {"severance_is_authored_mount", FC(py_is_authored_mount), METH_FASTCALL | METH_KEYWORDS,
+    {"severance_is_authored_mount", cxx_errors::meth<&py_is_authored_mount>(), METH_FASTCALL | METH_KEYWORDS,
      "part_severance.is_authored_mount(ship, point, eps=1e-5)."},
-    {"severance_destroy_subsystems_on_part", FC(py_destroy_on_part),
+    {"severance_destroy_subsystems_on_part", cxx_errors::meth<&py_destroy_on_part>(),
      METH_FASTCALL | METH_KEYWORDS,
      "part_severance._destroy_subsystems_on_part(ship, part_name, iid=None)."},
-    {"severance_reset_ship", &py_reset_ship, METH_O,
+    {"severance_reset_ship", cxx_errors::meth<&py_reset_ship>(), METH_O,
      "part_severance.reset_ship(ship): forget its part damage and detachments."},
     {nullptr, nullptr, 0, nullptr},
 };

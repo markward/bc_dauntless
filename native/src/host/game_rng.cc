@@ -1,5 +1,6 @@
 // native/src/host/game_rng.cc -- see game_rng.h.
 #include "game_rng.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <cstring>
 #include <random>
@@ -107,6 +108,7 @@ void seed_from_entropy(Stream& s) {
 }
 
 namespace {
+namespace cxx_errors = ::dauntless::host::cxx_errors;  // THE GUARD (cxx_errors.h)
 
 // A new reference, released at scope exit.
 class Ref {
@@ -279,28 +281,23 @@ PyObject* setstate_fn(PyObject*, PyObject* b) {
     Py_RETURN_NONE;
 }
 
-template <class F>
-PyCFunction fast(F f) {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f));
-}
-
 PyMethodDef kDefs[] = {
-    {"rng_get_random_number", &get_random_number_fn, METH_O,
+    {"rng_get_random_number", cxx_errors::meth<&get_random_number_fn>(), METH_O,
      "GetRandomNumber(n): in a presentation scope P's rand(n); 0 for n <= 0; else "
      "randrange(int(n)) from the game stream (game_rng.h)."},
-    {"rng_randrange", &randrange_fn, METH_O,
+    {"rng_randrange", cxx_errors::meth<&randrange_fn>(), METH_O,
      "rng_randrange(n): random.Random.randrange(n) on the game stream."},
-    {"rng_choice_index", &choice_index_fn, METH_O,
+    {"rng_choice_index", cxx_errors::meth<&choice_index_fn>(), METH_O,
      "rng_choice_index(n): the index random.Random.choice draws for a length-n sequence."},
-    {"rng_uniform", fast(&uniform_fn), METH_FASTCALL,
+    {"rng_uniform", cxx_errors::meth<&uniform_fn>(), METH_FASTCALL,
      "rng_uniform(a, b): random.Random.uniform on the game stream."},
-    {"rng_gauss", fast(&gauss_fn), METH_FASTCALL,
+    {"rng_gauss", cxx_errors::meth<&gauss_fn>(), METH_FASTCALL,
      "rng_gauss(mu, sigma): random.Random.gauss on the game stream."},
-    {"rng_seed", &seed_fn, METH_O,
+    {"rng_seed", cxx_errors::meth<&seed_fn>(), METH_O,
      "rng_seed(seed): reseed the game stream (None: entropy; an int: random.seed's way)."},
-    {"rng_state", &state_fn, METH_NOARGS,
+    {"rng_state", cxx_errors::meth<&state_fn>(), METH_NOARGS,
      "rng_state(): an opaque bytes snapshot of the game stream."},
-    {"rng_setstate", &setstate_fn, METH_O,
+    {"rng_setstate", cxx_errors::meth<&setstate_fn>(), METH_O,
      "rng_setstate(state): restore a rng_state() snapshot."},
 };
 

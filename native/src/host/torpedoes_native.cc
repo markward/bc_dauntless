@@ -2,6 +2,7 @@
 // runtime phase 2 Task 11c slice 1). torpedoes_native.h has the shape.
 
 #include "torpedoes_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "object_ids.h"
 
@@ -900,25 +901,25 @@ PyObject* py_set_next_id(PyObject*, PyObject* v) {
 }
 
 PyMethodDef kMethods[] = {
-    {"torpedo_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_install)),
+    {"torpedo_install", cxx_errors::meth<&py_install>(),
      METH_FASTCALL, "torpedo_install(Torpedo, LIVE_SET): the class and the sentinel."},
-    {"torpedo_init", &py_init, METH_O,
+    {"torpedo_init", cxx_errors::meth<&py_init>(), METH_O,
      "torpedo_init(t): the record's defaults and the Python-object slots (Torpedo.__init__)."},
-    {"torpedo_member", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_member)),
+    {"torpedo_member", cxx_errors::meth<&py_member>(),
      METH_FASTCALL, "torpedo_member(t, name): a record member, by the deleted attribute's name."},
     {"torpedo_set_members",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_members)),
+     cxx_errors::meth<&py_set_members>(),
      METH_VARARGS | METH_KEYWORDS,
      "torpedo_set_members(t, **members): raw record writes (tests), checked first."},
-    {"torpedo_member_names", &py_member_names, METH_NOARGS,
+    {"torpedo_member_names", cxx_errors::meth<&py_member_names>(), METH_NOARGS,
      "The names torpedo_member answers."},
-    {"torpedo_park", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_park)),
+    {"torpedo_park", cxx_errors::meth<&py_park>(),
      METH_FASTCALL, "torpedo_park(t, h): table row h's values into the parked record."},
-    {"torpedo_unpark", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_unpark)),
+    {"torpedo_unpark", cxx_errors::meth<&py_unpark>(),
      METH_FASTCALL,
      "torpedo_unpark(t, h): the parked record into table row h (ValueError: a stale "
      "referent, nothing written)."},
-    {"torpedo_register", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_register)),
+    {"torpedo_register", cxx_errors::meth<&py_register>(),
      METH_FASTCALL,
      "Number `torpedo`, put it in flight and join it to a set. `kset`: the set to join\n"
      "(None: none), read at fire time for a launch K1 deferred to the tick boundary;\n"
@@ -926,9 +927,9 @@ PyMethodDef kMethods[] = {
      "'Torpedo <id>' is assigned at the join and nowhere else; with no set the torpedo\n"
      "still flies, joins none and posts nothing; else ET_TORPEDO_ENTERED_SET (source\n"
      "and destination the torpedo)."},
-    {"torpedo_set_next_id", &py_set_next_id, METH_O,
+    {"torpedo_set_next_id", cxx_errors::meth<&py_set_next_id>(), METH_O,
      "torpedo_set_next_id(n): the next registration's id; returns the previous."},
-    {"torpedo_expire", &py_expire, METH_O,
+    {"torpedo_expire", cxx_errors::meth<&py_expire>(), METH_O,
      "The torpedo out of flight: out of its set with ET_TORPEDO_EXITED_SET, its ids\n"
      "released. A second call does nothing."},
     {nullptr, nullptr, 0, nullptr},
@@ -1778,16 +1779,15 @@ int al_ass_item(PyObject* self, Py_ssize_t i, PyObject* value) {
     return 0;
 }
 
-#define FAST(f) reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&f))
 PyMethodDef kListMethods[] = {
-    {"append", &al_append, METH_O, "Append; the scan row and the K3 row follow."},
-    {"extend", &al_extend, METH_O, "append() each item."},
-    {"remove", &al_remove, METH_O, "Remove; the scan row and the K3 row go."},
-    {"pop", FAST(al_pop), METH_FASTCALL, "Pop; the scan row and the K3 row go."},
-    {"clear", &al_clear, METH_NOARGS, "Clear; both tables rebuild at their next read."},
-    {"insert", FAST(al_insert), METH_FASTCALL, "Insert; both tables rebuild."},
-    {"sort", FAST(al_sort), METH_FASTCALL | METH_KEYWORDS, "Sort; both tables rebuild."},
-    {"reverse", &al_reverse, METH_NOARGS, "Reverse; both tables rebuild."},
+    {"append", cxx_errors::meth<&al_append>(), METH_O, "Append; the scan row and the K3 row follow."},
+    {"extend", cxx_errors::meth<&al_extend>(), METH_O, "append() each item."},
+    {"remove", cxx_errors::meth<&al_remove>(), METH_O, "Remove; the scan row and the K3 row go."},
+    {"pop", cxx_errors::meth<&al_pop>(), METH_FASTCALL, "Pop; the scan row and the K3 row go."},
+    {"clear", cxx_errors::meth<&al_clear>(), METH_NOARGS, "Clear; both tables rebuild at their next read."},
+    {"insert", cxx_errors::meth<&al_insert>(), METH_FASTCALL, "Insert; both tables rebuild."},
+    {"sort", cxx_errors::meth<&al_sort>(), METH_FASTCALL | METH_KEYWORDS, "Sort; both tables rebuild."},
+    {"reverse", cxx_errors::meth<&al_reverse>(), METH_NOARGS, "Reverse; both tables rebuild."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -2090,44 +2090,43 @@ PyObject* py_probe(PyObject*, PyObject*) {
 }
 
 PyMethodDef kRegistryMethods[] = {
-    {"torpedo_scan_mark_dirty", &py_scan_mark_dirty, METH_NOARGS,
+    {"torpedo_scan_mark_dirty", cxx_errors::meth<&py_scan_mark_dirty>(), METH_NOARGS,
      "The incoming-torpedo table waits for its rebuild (its groups go now)."},
-    {"torpedo_scan_rebuild", &py_scan_rebuild, METH_NOARGS,
+    {"torpedo_scan_rebuild", cxx_errors::meth<&py_scan_rebuild>(), METH_NOARGS,
      "Rebuild the incoming-torpedo table from projectiles._active (a new generation)."},
-    {"torpedo_sized_in", &py_sized_in, METH_O,
+    {"torpedo_sized_in", cxx_errors::meth<&py_sized_in>(), METH_O,
      "True while a torpedo with a radius > 0 is in the set (the proximity walk)."},
-    {"torpedo_forget", &py_forget, METH_O,
+    {"torpedo_forget", cxx_errors::meth<&py_forget>(), METH_O,
      "The torpedo was deleted from its set by someone else: out of flight (no event)."},
-    {"torpedo_reset", &py_reset, METH_NOARGS,
+    {"torpedo_reset", cxx_errors::meth<&py_reset>(), METH_NOARGS,
      "A mission swap: every torpedo out of flight, one pop at a time, its ids released."},
-    {"torpedo_get_by_id", &py_get_by_id, METH_O,
+    {"torpedo_get_by_id", cxx_errors::meth<&py_get_by_id>(), METH_O,
      "The in-flight torpedo whose GetObjID() matches, or None (a None id: None)."},
-    {"torpedo_incoming_ids", FAST(py_incoming_ids), METH_FASTCALL,
+    {"torpedo_incoming_ids", cxx_errors::meth<&py_incoming_ids>(), METH_FASTCALL,
      "incoming_ids(observer, danger_threshold, firing_object_id, match_source): the ids of\n"
      "every in-flight torpedo incoming on the observer (AIScriptAssist_GetIncomingTorpIDsInSet)."},
-    {"torpedo_table_mark_dirty", &py_table_mark_dirty, METH_NOARGS,
+    {"torpedo_table_mark_dirty", cxx_errors::meth<&py_table_mark_dirty>(), METH_NOARGS,
      "The K3 table's order is no longer the list's: rows kept, reordered at the next read."},
-    {"torpedo_table_clear", &py_table_clear, METH_NOARGS,
+    {"torpedo_table_clear", cxx_errors::meth<&py_table_clear>(), METH_NOARGS,
      "Empty the K3 table, every row's values parked first."},
-    {"torpedo_table_rebuild", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_table_rebuild)),
+    {"torpedo_table_rebuild", cxx_errors::meth<&py_table_rebuild>(),
      METH_VARARGS | METH_KEYWORDS,
      "torpedo_table_rebuild(active, dedupe=False): the K3 table in `active`'s order; the\n"
      "repeats left out."},
-    {"torpedo_table_current", &py_table_current, METH_NOARGS,
+    {"torpedo_table_current", cxx_errors::meth<&py_table_current>(), METH_NOARGS,
      "Make the K3 table hold one row per torpedo of projectiles._active, in list order."},
-    {"torpedo_table_feed_prepare", &py_table_feed_prepare, METH_NOARGS,
+    {"torpedo_table_feed_prepare", cxx_errors::meth<&py_table_feed_prepare>(), METH_NOARGS,
      "The torpedo render feed's table preamble: (expected rows, repeats, redirty)."},
-    {"torpedo_table_is_dirty", &py_table_is_dirty, METH_NOARGS, "The K3 table is dirty."},
-    {"torpedo_rows_objects", &py_rows_objects, METH_O,
+    {"torpedo_table_is_dirty", cxx_errors::meth<&py_table_is_dirty>(), METH_NOARGS, "The K3 table is dirty."},
+    {"torpedo_rows_objects", cxx_errors::meth<&py_rows_objects>(), METH_O,
      "The torpedoes of K3 table rows `handles`, in that order."},
-    {"torpedo_row_push_visual", &py_row_push_visual, METH_O,
+    {"torpedo_row_push_visual", cxx_errors::meth<&py_row_push_visual>(), METH_O,
      "The torpedo's cached visual record into its K3 row, if it has one."},
-    {"torpedo_registry_probe", &py_probe, METH_NOARGS,
+    {"torpedo_registry_probe", cxx_errors::meth<&py_probe>(), METH_NOARGS,
      "The registry's state, copied (tests, audits): scan_gen, scan_dirty, groups\n"
      "{gid: (set, n)}, k3_dirty, k3_rows {handle: torpedo}, sized, k3_refused."},
     {nullptr, nullptr, 0, nullptr},
 };
-#undef FAST
 
 int install(PyObject* module) {
     if (install_list_type(module) < 0) return -1;

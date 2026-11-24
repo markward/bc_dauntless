@@ -1,5 +1,6 @@
 // native/src/host/presentation_rng.cc -- see presentation_rng.h.
 #include "presentation_rng.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <cstdint>
 #include <vector>
@@ -334,36 +335,31 @@ PyObject* scope_exit_fn(PyObject*, PyObject*) {
 
 PyObject* scope_depth_fn(PyObject*, PyObject*) { return PyLong_FromLong(t_scope_depth); }
 
-template <class F>
-PyCFunction fast(F f) {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f));
-}
-
 PyMethodDef kDefs[] = {
-    {"presrng_reset", fast(&reset_fn), METH_FASTCALL,
+    {"presrng_reset", cxx_errors::meth<&reset_fn>(), METH_FASTCALL,
      "presrng_reset(seed=0x9E5E17): reseed P (presentation_rng.h)."},
-    {"presrng_rand", &rand_fn, METH_O,
+    {"presrng_rand", cxx_errors::meth<&rand_fn>(), METH_O,
      "rand(n): GetRandomNumber's semantics on P, an int in [0, n), 0 for n <= 0."},
-    {"presrng_random", &random_fn, METH_NOARGS, "random(): a float in [0, 1) from P."},
-    {"presrng_uniform", fast(&uniform_fn), METH_FASTCALL,
+    {"presrng_random", cxx_errors::meth<&random_fn>(), METH_NOARGS, "random(): a float in [0, 1) from P."},
+    {"presrng_uniform", cxx_errors::meth<&uniform_fn>(), METH_FASTCALL,
      "uniform(a, b): a + (b - a) * random(), from P."},
-    {"presrng_gauss", fast(&gauss_fn), METH_FASTCALL,
+    {"presrng_gauss", cxx_errors::meth<&gauss_fn>(), METH_FASTCALL,
      "gauss(mu, sigma): Python's gauss formula on P."},
-    {"presrng_randrange", fast(&randrange_fn), METH_FASTCALL,
+    {"presrng_randrange", cxx_errors::meth<&randrange_fn>(), METH_FASTCALL,
      "randrange(start[, stop[, step]]): Python's rules, drawn from P."},
-    {"presrng_state", &state_fn, METH_NOARGS,
+    {"presrng_state", cxx_errors::meth<&state_fn>(), METH_NOARGS,
      "presrng_state(): an opaque tuple of ints (tests: did P move)."},
-    {"presrng_script", &script_fn, METH_O,
+    {"presrng_script", cxx_errors::meth<&script_fn>(), METH_O,
      "presrng_script(values | None): TEST-ONLY scripted draws (presentation_rng_core.h)."},
-    {"presrng_set_log", &set_log_fn, METH_O,
+    {"presrng_set_log", cxx_errors::meth<&set_log_fn>(), METH_O,
      "presrng_set_log(fn | None): TEST-ONLY draw log, fn(method, args) per draw call."},
-    {"presrng_test_hooks", &test_hooks_fn, METH_NOARGS,
+    {"presrng_test_hooks", cxx_errors::meth<&test_hooks_fn>(), METH_NOARGS,
      "presrng_test_hooks(): TEST-ONLY (log fn or None, script tuple or None)."},
-    {"presrng_scope_enter", &scope_enter_fn, METH_NOARGS,
+    {"presrng_scope_enter", cxx_errors::meth<&scope_enter_fn>(), METH_NOARGS,
      "presrng_scope_enter(): open a presentation scope on this thread."},
-    {"presrng_scope_exit", &scope_exit_fn, METH_NOARGS,
+    {"presrng_scope_exit", cxx_errors::meth<&scope_exit_fn>(), METH_NOARGS,
      "presrng_scope_exit(): close this thread's innermost presentation scope."},
-    {"presrng_scope_depth", &scope_depth_fn, METH_NOARGS,
+    {"presrng_scope_depth", cxx_errors::meth<&scope_depth_fn>(), METH_NOARGS,
      "presrng_scope_depth(): the presentation scopes open on this thread."},
 };
 
