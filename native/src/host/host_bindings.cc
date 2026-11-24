@@ -25229,12 +25229,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "handle h right now -- published inside the read window, "
               "else live (tests).");
         // ── The detection kernel (sensor_detect.h) ───────────────────────
-        // Each answers from the mirror exactly as the Python function of the
-        // same name would. ValueError means "ask the Python": a ref the
-        // query reached is unrepresentable (-2) or gone, a set list holds
-        // such an entry, a transform is invalid, the nebula noise met a
-        // non-finite value, or the mirror cannot prove the Python's answer.
-        // Handles are Object rows; `now` is the game time.
+        // The HANDLE-LEVEL bindings (tests, recorders, the audit): each is
+        // the kernel function of the same name, for Object row handles and
+        // the clocks given. ValueError is the kernel's refusal: a ref the
+        // query reached is unrepresentable (-2) or gone, a transform is
+        // invalid, the nebula noise met a non-finite value, or the mirror
+        // cannot prove the rule's answer. The engine's public names
+        // (sensor_detection.can_detect, ...) are the object-level entries
+        // of sensor_queries.cc ("sensor_<query>"), not these. Named
+        // sensor_kernel_* since T20 slice 20k-c (Ruling CPA-48 N-1).
         // sensor_detect.h SensorSkips: set-list members can_detect skipped
         // because the mirror cannot name them, by list.
         m.def("combat_sensor_skip_counts", [] {
@@ -25247,7 +25250,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         m.def("combat_sensor_reset_skip_counts",
               [] { cb::sensor_skips() = cb::SensorSkips{}; });
-        m.def("combat_can_detect",
+        m.def("sensor_kernel_can_detect",
               [](std::int64_t obs, std::int64_t tgt, double now, bool use_memo,
                  std::optional<double> dist_sq, bool apply_concealment,
                  std::optional<double> concealment,
@@ -25261,80 +25264,80 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("apply_concealment") = true,
               py::arg("concealment") = py::none(),
               py::arg("occ_now") = py::none(),
-              "sensor_detection.can_detect; use_memo is step_memo.active(). "
-              "`now` is the nebula drift clock (sensor_detection._game_time), "
-              "`occ_now` the occlusion cache's (sensor_occlusion._now); "
-              "absent, occ_now is now.");
-        m.def("combat_concealment_at",
+              "The kernel's can_detect for two Object row handles; use_memo "
+              "is step_memo.active(). `now` is the nebula drift clock, "
+              "`occ_now` the occlusion cache's (sensor_clocks()); absent, "
+              "occ_now is now.");
+        m.def("sensor_kernel_concealment_at",
               [](std::int64_t obj, double now) {
                   return cb::concealment_at(cb::mirror(), obj, now);
               },
               py::arg("obj"), py::arg("now"),
               "sensor_detection.concealment_at.");
-        m.def("combat_effective_sensor_range",
+        m.def("sensor_kernel_effective_sensor_range",
               [](std::int64_t obj) {
                   return cb::effective_sensor_range(cb::mirror(), obj);
               },
               py::arg("obj"), "sensor_detection.effective_sensor_range.");
-        m.def("combat_in_reach",
+        m.def("sensor_kernel_in_reach",
               [](std::int64_t obs, std::int64_t tgt) {
                   return cb::in_reach(cb::mirror(), obs, tgt);
               },
               py::arg("obs"), py::arg("tgt"), "sensor_detection.in_reach.");
-        m.def("combat_is_hidden_by_cloak",
+        m.def("sensor_kernel_is_hidden_by_cloak",
               [](std::int64_t tgt) {
                   return cb::is_hidden_by_cloak(cb::mirror(), tgt);
               },
               py::arg("tgt"), "sensor_detection.is_hidden_by_cloak.");
-        m.def("combat_jammed",
+        m.def("sensor_kernel_jammed",
               [](std::int64_t obs, std::int64_t tgt) {
                   return cb::jammed(cb::mirror(), obs, tgt);
               },
               py::arg("obs"), py::arg("tgt"), "sensor_detection.jammed.");
-        m.def("combat_occ_blocked",
+        m.def("sensor_kernel_occ_blocked",
               [](std::int64_t obs, std::int64_t tgt, double now) {
                   return cb::occ_blocked(cb::mirror(), obs, tgt, now);
               },
               py::arg("obs"), py::arg("tgt"), py::arg("now"),
               "sensor_occlusion.blocked, with its per-set caches.");
-        m.def("combat_occ_begin_tick",
+        m.def("sensor_kernel_occ_begin_tick",
               [](double t) { cb::occ_begin_tick(cb::mirror(), t); },
               py::arg("t"), "sensor_occlusion.begin_tick.");
-        m.def("combat_occ_reset", [] { cb::occ_reset(cb::mirror()); },
+        m.def("sensor_kernel_occ_reset", [] { cb::occ_reset(cb::mirror()); },
               "sensor_occlusion.reset (the caches and the tick time).");
-        m.def("combat_latch_reset", [] { cb::latch_reset(cb::mirror()); },
+        m.def("sensor_kernel_latch_reset", [] { cb::latch_reset(cb::mirror()); },
               "sensor_detection.reset_concealment_state.");
-        m.def("combat_latched",
+        m.def("sensor_kernel_latched",
               [](std::int64_t obs, std::int64_t tgt) {
                   return cb::latched(cb::mirror(), obs, tgt);
               },
-              py::arg("obs"), py::arg("tgt"), "sensor_detection._latched.");
-        m.def("combat_set_latched",
+              py::arg("obs"), py::arg("tgt"),
+              "The latch for two Object row handles (ValueError on a stale one).");
+        m.def("sensor_kernel_set_latched",
               [](std::int64_t obs, std::int64_t tgt, bool broken) {
                   cb::set_latched(cb::mirror(), obs, tgt, broken);
               },
               py::arg("obs"), py::arg("tgt"), py::arg("broken"),
-              "sensor_detection._set_latched for a registered pair (R7: one "
-              "latch). ValueError, writing nothing, on a stale handle.");
-        m.def("combat_latch_snapshot",
+              "Write the latch for two Object row handles. ValueError, "
+              "writing nothing, on a stale handle.");
+        m.def("sensor_kernel_latch_snapshot",
               [](std::int64_t tgt) {
                   return cb::latch_snapshot(cb::mirror(), tgt);
               },
               py::arg("tgt"),
               "Observers latched against tgt, sorted (the audit's snapshot).");
-        m.def("combat_latch_restore",
+        m.def("sensor_kernel_latch_restore",
               [](std::int64_t tgt, const std::vector<std::int64_t>& obs) {
                   cb::latch_restore(cb::mirror(), tgt, obs);
               },
               py::arg("tgt"), py::arg("observers"),
-              "Replace tgt's latch pairs with combat_latch_snapshot's list.");
-        m.def("combat_latch_pairs",
+              "Replace tgt's latch pairs with sensor_kernel_latch_snapshot's list.");
+        m.def("sensor_kernel_latch_pairs",
               [](std::int64_t h) {
                   return cb::latch_pairs_of(cb::mirror(), h);
               },
               py::arg("h"),
-              "Every latched (observer, target) pair h is in, sorted: what a "
-              "row about to be dropped hands to the Python latch.");
+              "Every latched (observer, target) pair h is in, sorted.");
         m.def("combat_memo_clear", [] { cb::memo_clear(cb::mirror()); },
               "step_memo.forget() for can_detect's answers and the mount memo.");
         // ── The sensor kernel's TEST-ONLY seams (C runtime phase 2 Task

@@ -50,7 +50,7 @@ from tests.helpers import bc_assets, headless_mission
 from tests.helpers import oracle_sensor_detection as oracle
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_can_detect"),
+    _h is None or not hasattr(_h, "sensor_kernel_can_detect"),
     reason="native combat bindings not built")
 
 #: The arms, told apart by identity. PY ("off"): the Python reference;

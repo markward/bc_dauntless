@@ -574,7 +574,7 @@ def state(world, objects, dicts=True) -> dict:
         if isinstance(obj, ShipClass) and handle_of(obj) is not None:
             # The observers latched against it: Object handles, sorted by
             # handle, so by label here.
-            snap = _h.combat_latch_snapshot(handle_of(obj))
+            snap = _h.sensor_kernel_latch_snapshot(handle_of(obj))
             latch[name] = sorted((handles.get(x, ("ref", x)) for x in snap),
                                  key=repr)
     return {"rows": rows, "dicts": dicts, "owned": owned, "latch": latch}

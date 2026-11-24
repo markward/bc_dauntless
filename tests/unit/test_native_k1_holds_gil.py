@@ -153,11 +153,12 @@ def source():
 
 
 def _bindings(source):
-    """{name: (code, raw)} for every m.def("combat_...") binding: its whole
-    m.def(...) call, stripped and raw."""
+    """{name: (code, raw)} for every m.def("combat_...") binding and the
+    sensor kernel's ("sensor_kernel_...", renamed off the prefix in T20
+    slice 20k-c): its whole m.def(...) call, stripped and raw."""
     text, code = source
     out = {}
-    for m in re.finditer(r'm\.def\("(combat_\w+)"', text):
+    for m in re.finditer(r'm\.def\("((?:combat|sensor_kernel)_\w+)"', text):
         s, e = _call_span(code, m.start())
         out[m.group(1)] = (code[s:e], text[s:e])
     return out
@@ -385,13 +386,18 @@ def test_no_other_combat_binding_releases_the_gil(source):
     bindings = _bindings(source)
     for name in ("combat_k0_begin", "combat_k1_begin_pump", "combat_k2_begin",
                  "combat_k3_begin", "combat_k4_eligible",
-                 "combat_can_detect"):
+                 "sensor_kernel_can_detect"):
         assert name in bindings, name
     for name, (code, _raw) in bindings.items():
         for token in _RELEASE_TOKENS:
             assert token not in code, (name, token)
         if name not in RELEASED:
             assert "released_compute" not in code, name
+    # The public sensor entries (raw, their own file) keep the GIL too.
+    entries = _strip((BINDINGS.parent / "sensor_queries.cc").read_text())
+    assert "py_can_detect" in entries and "cb::can_detect" in entries
+    for token in _RELEASE_TOKENS + ("released_compute",):
+        assert token not in entries, token
 
 
 def test_the_helper_releases_before_the_span_and_runs_only_compute(source):

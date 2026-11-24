@@ -350,7 +350,7 @@ def test_latch_names_are_the_kernels_latch():
     assert sd._latched(a, b) is False
     sd._set_latched(a, b, True)
     assert sd._latched(a, b) is True
-    assert _h.combat_latched(nc.slot(a), nc.slot(b)) is True
+    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is True
     assert sd._latched(b, a) is False
     sd.reset_concealment_state()
     assert sd._latched(a, b) is False

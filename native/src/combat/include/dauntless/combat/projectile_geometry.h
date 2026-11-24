@@ -78,7 +78,7 @@ Vec3 steer_point_native(const Mirror& m, int64_t target,
 
 // The two clocks can_detect reads (sensor_detect.h): `drift_now` the nebula
 // drift clock (native_combat.now()), `occ_now` the occlusion clock
-// (sensor_occlusion._now() / the weapons' Utopia game time).
+// (the occlusion clock / the weapons' Utopia game time).
 struct GuideClocks {
     double drift_now = 0.0;
     double occ_now = 0.0;

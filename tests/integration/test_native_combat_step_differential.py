@@ -55,7 +55,7 @@ from tests.helpers.k1_fight import install_oracles, native_damage_done
 from tests.helpers import event_posts
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_can_detect"),
+    _h is None or not hasattr(_h, "sensor_kernel_can_detect"),
     reason="native combat bindings not built")
 
 SHIPS = "6"

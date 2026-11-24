@@ -124,31 +124,31 @@ def test_detect_bindings_answer_from_rows():
         "HYSTERESIS": 0.08})
     o = _h.combat_register(OBJECT, -1, -1, 1)
     t = _h.combat_register(OBJECT, -1, -1, 2)
-    assert _h.combat_effective_sensor_range(o) == 2000.0
-    assert _h.combat_concealment_at(o, 1.0) == 0.0       # in no set
-    assert _h.combat_is_hidden_by_cloak(t) is False
-    assert _h.combat_jammed(o, t) is False
-    assert _h.combat_occ_blocked(o, t, 1.0) is False
+    assert _h.sensor_kernel_effective_sensor_range(o) == 2000.0
+    assert _h.sensor_kernel_concealment_at(o, 1.0) == 0.0       # in no set
+    assert _h.sensor_kernel_is_hidden_by_cloak(t) is False
+    assert _h.sensor_kernel_jammed(o, t) is False
+    assert _h.sensor_kernel_occ_blocked(o, t, 1.0) is False
     # A caller-supplied squared distance means no position is read.
-    assert _h.combat_can_detect(o, t, 1.0, False, dist_sq=1.0,
+    assert _h.sensor_kernel_can_detect(o, t, 1.0, False, dist_sq=1.0,
                                 apply_concealment=False) is True
-    assert _h.combat_can_detect(o, t, 1.0, False, dist_sq=4.0e6 + 1.0,
+    assert _h.sensor_kernel_can_detect(o, t, 1.0, False, dist_sq=4.0e6 + 1.0,
                                 apply_concealment=False) is False
     # The lock-break latch is native-owned.
-    assert _h.combat_can_detect(o, t, 1.0, False, concealment=0.5) is False
-    assert _h.combat_latched(o, t) is True
-    _h.combat_latch_reset()
-    assert _h.combat_latched(o, t) is False
-    _h.combat_occ_begin_tick(2.0)
-    _h.combat_occ_reset()
+    assert _h.sensor_kernel_can_detect(o, t, 1.0, False, concealment=0.5) is False
+    assert _h.sensor_kernel_latched(o, t) is True
+    _h.sensor_kernel_latch_reset()
+    assert _h.sensor_kernel_latched(o, t) is False
+    _h.sensor_kernel_occ_begin_tick(2.0)
+    _h.sensor_kernel_occ_reset()
     _h.combat_memo_clear()
     # Positions come from the TransformStore: none here, so Python answers.
     with pytest.raises(ValueError):
-        _h.combat_in_reach(o, t)
+        _h.sensor_kernel_in_reach(o, t)
     # An unrepresentable sensor ref is never read as None.
     _h.combat_set_i(o, f["is_ship_class"], 1)
     _h.combat_set_ref(o, f["_sensor_subsystem"], -2)
     with pytest.raises(ValueError):
-        _h.combat_effective_sensor_range(o)
+        _h.sensor_kernel_effective_sensor_range(o)
     with pytest.raises(ValueError):
-        _h.combat_can_detect(o, t, 1.0, True)
+        _h.sensor_kernel_can_detect(o, t, 1.0, True)

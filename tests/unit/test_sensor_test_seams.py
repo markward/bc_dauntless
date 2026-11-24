@@ -64,7 +64,7 @@ def _pair(distance=100.0):
 
 
 def _latched(a, b):
-    return _h.combat_latched(nc.slot(a), nc.slot(b))
+    return _h.sensor_kernel_latched(nc.slot(a), nc.slot(b))
 
 
 @contextlib.contextmanager
@@ -232,9 +232,9 @@ def test_a_query_the_kernel_cannot_answer_is_not_counted():
     forget_row(b)
     before = _h.sensor_query_counts()
     with pytest.raises(ValueError):
-        _h.combat_concealment_at(stale, 0.0)
+        _h.sensor_kernel_concealment_at(stale, 0.0)
     with pytest.raises(ValueError):
-        _h.combat_can_detect(nc.slot(a), stale, 0.0, False)
+        _h.sensor_kernel_can_detect(nc.slot(a), stale, 0.0, False)
     # can_detect asked the observer's range before it met the stale target.
     assert _delta(before) in ({}, {"effective_sensor_range": 1})
     assert "can_detect" not in _delta(before)

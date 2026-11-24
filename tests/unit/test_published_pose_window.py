@@ -336,7 +336,7 @@ def test_mid_combat_teleport_can_detect_reads_published(synthetic):
     obs, tgt = ships
 
     def detects():
-        return _h.combat_can_detect(nc.slot(obs), nc.slot(tgt), 0.0, False,
+        return _h.sensor_kernel_can_detect(nc.slot(obs), nc.slot(tgt), 0.0, False,
                                     apply_concealment=False)
     assert detects()                # the scene detects at 100 GU
     _publish(nc, *ships)

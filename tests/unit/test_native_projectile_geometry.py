@@ -198,7 +198,7 @@ def _rand_rot(rng):
 
 def _reset_sensors():
     """Both arms start from the same can_detect latch and memo."""
-    _h.combat_latch_reset()
+    _h.sensor_kernel_latch_reset()
     step_memo.forget()
 
 
@@ -239,7 +239,7 @@ def _latch(t):
     src, tgt = _sm.get(t, '_source_ship'), _sm.get(t, '_target_ship')
     if src is None or tgt is None:
         return None
-    return _h.combat_latched(_slot(src), _slot(tgt))
+    return _h.sensor_kernel_latched(_slot(src), _slot(tgt))
 
 
 def _python_guide(t, dt):
@@ -705,7 +705,7 @@ def test_guide_memo_only_for_same_set(world):
         arms = []
         for arm in ("native", "python"):
             with step_memo.combat_step():
-                _h.combat_latch_reset()
+                _h.sensor_kernel_latch_reset()
                 step_memo.forget()
                 target.SetTranslateXYZ(*near)
                 sensor_detection.can_detect(w.src_a1, target)   # seeds memo

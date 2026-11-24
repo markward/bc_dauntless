@@ -149,9 +149,8 @@ SensorQueryCounts& sensor_query_counts();
 // (dist_sq and concealment absent, apply_concealment true), as the Python.
 //
 // Two clocks, as in the Python: `now` is the nebula drift clock
-// (sensor_detection._game_time, App.g_kTimerManager.GetGameTime), and
-// `occ_now` the occlusion cache's (sensor_occlusion._now,
-// App.g_kUtopiaModule.GetGameTime). They are NOT the same value today: the
+// (App.g_kTimerManager.GetGameTime), and
+// `occ_now` the occlusion cache's (App.g_kUtopiaModule.GetGameTime). They are NOT the same value today: the
 // shim's TGTimerManager has no GetGameTime, so _game_time() reads 0.0.
 // `occ_now` absent means `now`.
 bool can_detect(Mirror& m, int64_t observer, int64_t target, double now,

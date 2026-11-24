@@ -25,7 +25,7 @@ except ImportError:
     _h = None
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_can_detect"),
+    _h is None or not hasattr(_h, "sensor_kernel_can_detect"),
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
@@ -47,12 +47,6 @@ ON = {}
 _ARM_PATCH = pytest.MonkeyPatch()
 _ARM = [None]
 
-_QUERIES = ("combat_can_detect", "combat_concealment_at",
-            "combat_effective_sensor_range", "combat_in_reach",
-            "combat_is_hidden_by_cloak", "combat_jammed",
-            "combat_occ_blocked")
-
-
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
@@ -73,7 +67,8 @@ def answered():
 
     class _Answered:
         def __getitem__(self, name):
-            key = name[len("combat_"):].replace("occ_blocked", "blocked")
+            key = name[len("sensor_kernel_"):].replace("occ_blocked",
+                                                       "blocked")
             return _h.sensor_query_counts()[key] - start[key]
     return _Answered()
 
@@ -109,7 +104,7 @@ def _latch(observer, target) -> bool:
     """The pair's latch from its owner: the oracle's in the PY arm, else
     the native one."""
     if _ARM[0] is not PY:
-        return _h.combat_latched(nc.slot(observer), nc.slot(target))
+        return _h.sensor_kernel_latched(nc.slot(observer), nc.slot(target))
     return oracle._latched(observer, target)
 
 
@@ -219,10 +214,10 @@ def test_cloak_offline_sensorless_cases(answered):
 
     trace = _both(scenario)
     assert trace[0][0] is True and trace[1][0] is False      # the bubble
-    assert answered["combat_can_detect"] >= 11
-    assert answered["combat_effective_sensor_range"] >= 11
-    assert answered["combat_is_hidden_by_cloak"] >= 8
-    assert answered["combat_in_reach"] >= 9
+    assert answered["sensor_kernel_can_detect"] >= 11
+    assert answered["sensor_kernel_effective_sensor_range"] >= 11
+    assert answered["sensor_kernel_is_hidden_by_cloak"] >= 8
+    assert answered["sensor_kernel_in_reach"] >= 9
 
 
 def _latch_walk():
@@ -256,9 +251,9 @@ def test_nebula_latch_sequence(answered):
             if sd.LOCK_BREAK_T - sd.HYSTERESIS
             <= float.fromhex(step[2]) < sd.LOCK_BREAK_T]
     assert {step[0] for step in band} == {True, False}
-    assert answered["combat_can_detect"] == 40
+    assert answered["sensor_kernel_can_detect"] == 40
     # can_detect's own sample and the trace's direct one, per step.
-    assert answered["combat_concealment_at"] == 80
+    assert answered["sensor_kernel_concealment_at"] == 80
 
 
 def test_can_detect_feeds_the_kernel_both_clocks(monkeypatch):
@@ -319,8 +314,8 @@ def test_rock_occlusion_and_probe(answered):
     trace = _both(scenario)
     assert trace[0][:2] == (False, True)
     assert trace[1][0] is True                    # the probe sees past it
-    assert answered["combat_can_detect"] >= 4
-    assert answered["combat_occ_blocked"] >= 5
+    assert answered["sensor_kernel_can_detect"] >= 4
+    assert answered["sensor_kernel_occ_blocked"] >= 5
 
 
 def test_occlusion_cache_shared_with_scan_blocked(answered):
@@ -339,8 +334,8 @@ def test_occlusion_cache_shared_with_scan_blocked(answered):
 
     assert _both(scenario) == [True, False, True]
     # _scan_blocked's, and each can_detect's own occlusion test.
-    assert answered["combat_occ_blocked"] == 3
-    assert answered["combat_can_detect"] == 2
+    assert answered["sensor_kernel_occ_blocked"] == 3
+    assert answered["sensor_kernel_can_detect"] == 2
 
 
 def test_memo_staleness_matches(answered):
@@ -361,7 +356,7 @@ def test_memo_staleness_matches(answered):
         return trace
 
     assert _both(scenario) == [True, True, False]
-    assert answered["combat_can_detect"] == 3
+    assert answered["sensor_kernel_can_detect"] == 3
 
 
 def test_outermost_block_exit_clears_the_native_memo(answered):
@@ -378,7 +373,7 @@ def test_outermost_block_exit_clears_the_native_memo(answered):
         return trace
 
     assert _both(scenario) == [True, False]
-    assert answered["combat_can_detect"] == 2
+    assert answered["sensor_kernel_can_detect"] == 2
 
 
 class _Fake:
@@ -418,9 +413,9 @@ def test_an_unregistered_pair_is_refused(answered):
     assert got == [False, False, _hex(0.0), _hex(0.0), _hex(0.0), False,
                    False, False]
     assert sd.counts() == {"native": 1, "python_rowless": 8, "refused": 0}
-    assert answered["combat_can_detect"] == 1           # the twin's only
-    assert answered["combat_jammed"] == 0
-    assert answered["combat_occ_blocked"] == 1
+    assert answered["sensor_kernel_can_detect"] == 1           # the twin's only
+    assert answered["sensor_kernel_jammed"] == 0
+    assert answered["sensor_kernel_occ_blocked"] == 1
 
 
 def test_a_torpedo_is_refused(answered):
@@ -447,8 +442,8 @@ def test_a_torpedo_is_refused(answered):
         projectiles.expire(torp)
     assert got == [_hex(0.0), False, False, _hex(0.0), False, False]
     assert sd.counts() == {"native": 0, "python_rowless": 6, "refused": 0}
-    assert answered["combat_can_detect"] == 0
-    assert answered["combat_jammed"] == 0
+    assert answered["sensor_kernel_can_detect"] == 0
+    assert answered["sensor_kernel_jammed"] == 0
 
 
 def test_a_dropped_set_member_is_skipped_natively(answered):
@@ -478,7 +473,7 @@ def test_a_dropped_set_member_is_skipped_natively(answered):
 
     trace = _both(scenario)
     assert trace == [(False, True), (False, True), (True, False)]
-    assert answered["combat_can_detect"] == 3          # every call native
+    assert answered["sensor_kernel_can_detect"] == 3          # every call native
     assert skipped[-1] > 0, skipped                    # the native arm's
 
 
@@ -528,7 +523,7 @@ def test_a_python_probe_walk_stays_python(answered):
     assert _both(scenario) == [False, False, True, True]
     # The native arm (the last run): two refusals, two answers.
     assert sd.counts() == {"native": 2, "python_rowless": 0, "refused": 2}
-    assert answered["combat_in_reach"] >= 1
+    assert answered["sensor_kernel_in_reach"] >= 1
 
 
 def test_reset_concealment_state_clears_native_latch():
@@ -538,9 +533,9 @@ def test_reset_concealment_state_clears_native_latch():
     obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
     tgt = _bare(s, "tgt", 0.0)
     assert sd.can_detect(obs, tgt) is False
-    assert _h.combat_latched(nc.slot(obs), nc.slot(tgt)) is True
+    assert _h.sensor_kernel_latched(nc.slot(obs), nc.slot(tgt)) is True
     sd.reset_concealment_state()
-    assert _h.combat_latched(nc.slot(obs), nc.slot(tgt)) is False
+    assert _h.sensor_kernel_latched(nc.slot(obs), nc.slot(tgt)) is False
 
 
 def test_python_latch_writes_reach_the_native_latch():
@@ -550,10 +545,10 @@ def test_python_latch_writes_reach_the_native_latch():
     s = _set()
     a, b = _ship(s, "A", 0.0), _bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
-    assert _h.combat_latched(nc.slot(a), nc.slot(b)) is True
+    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is True
     assert sd._latched(a, b) is True
     sd._set_latched(a, b, False)
-    assert _h.combat_latched(nc.slot(a), nc.slot(b)) is False
+    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is False
     fake = _Fake(s, 0.0)
     sd._set_latched(a, fake, True)
     assert sd._latched(a, fake) is False
@@ -602,7 +597,7 @@ def test_concealment_at_nan_profile_term(monkeypatch, answered):
 
     trace = _both(scenario)
     assert not any(math.isnan(float.fromhex(v)) for v in trace)
-    assert answered["combat_concealment_at"] == 2
+    assert answered["sensor_kernel_concealment_at"] == 2
 
 
 # ── Dispatch counters (Task 7: the scene audit proves native ran) ────────────

@@ -166,7 +166,7 @@ The "compute" below is the one C++ call a release would bracket. Everything else
 
 ### 1.6 Sensor `can_detect` (Python callers)
 
-`combat_can_detect` (HB:11627-11644) → `cb::can_detect(cb::mirror(), ...)`. It is one tiny compute per call. Its callers are Python's dispatched `sensor_detection.can_detect` (AI, contacts, fallbacks; NC `_counts["native_calls"]`).
+`sensor_kernel_can_detect` (HB:11627-11644) → `cb::can_detect(cb::mirror(), ...)`. It is one tiny compute per call. Its callers are Python's dispatched `sensor_detection.can_detect` (AI, contacts, fallbacks; NC `_counts["native_calls"]`).
 
 It **writes** `SensorState`:
 - latch: `_set_latched`, `sensor_detect.cc:253-258, 620-626`;
@@ -277,10 +277,10 @@ Every main-thread writer races.
 - `combat_set_globals`, `k1_launch_recheck`'s globals.
 
 **SensorState writers:**
-- Python `combat_can_detect` from AI;
-- `combat_occ_begin_tick` (`engine/appc/sensor_occlusion.py:94`);
+- Python `sensor_kernel_can_detect` from AI;
+- `sensor_kernel_occ_begin_tick` (`engine/appc/sensor_occlusion.py:94`);
 - `step_memo.forget` → `combat_memo_clear` (NC:5513; `host_loop.py:1397-1448`, `combat.py:622-627`);
-- `combat_set_latched`, `combat_latch_restore`.
+- `sensor_kernel_set_latched`, `sensor_kernel_latch_restore`.
 
 **Other shared state:**
 - `step_scan()` rebuilds;
