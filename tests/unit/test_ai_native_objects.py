@@ -445,3 +445,17 @@ def test_a_reference_whose_row_is_gone_reads_its_keep():
     nc.forget_rows()
     _h.combat_clear()
     assert n.GetShip() is ship and n.GetObject() is ship
+
+
+# ── A condition's row held across Python: fetched again (OD-R7, checkpoint A
+# sweep A6-1 R-t8-2): bool() of the value makes conditions until this
+# condition's row has moved (the table's std::vector grew); the write lands
+# on the moved row.
+
+def test_a_condition_member_write_lands_on_the_moved_row():
+    from tests.helpers import row_growth
+    cond = TGCondition()
+    active = row_growth.Mover(True, _h.handle_of(cond), TGCondition)
+    ai_fields.put(cond, "_active", active)
+    assert active.moved
+    assert ai_fields.get(cond, "_active") is True

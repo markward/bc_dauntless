@@ -534,3 +534,69 @@ def test_deletion_is_marked_noticed_then_forgotten_in_order():
         globals().pop("_deleted_handler", None)
     assert seen == [(True, True)]
     assert ids.get_object_by_id(ship.GetObjID()) is None
+
+
+# ── A row held across Python: fetched again (OD-R7, checkpoint A sweep
+# A6-1 R-t8-2). The mirror's rows live in a std::vector that MOVES when a
+# new row grows it; each write below runs Python mid-call (a __float__, an
+# __index__, a __setattr__) that makes rows until the object's own row has
+# moved, and the write must land on the moved row (no use-after-free).
+
+from tests.helpers import row_growth
+
+
+def _moving(value, o):
+    return row_growth.Mover(value, _h.handle_of(o), DamageableObject)
+
+
+def test_set_splash_damage_writes_the_radius_to_the_moved_row():
+    o = DamageableObject()
+    radius = _moving(8.0, o)
+    o.SetSplashDamage(7.0, radius)
+    assert radius.moved
+    assert (o.GetSplashDamage(), o.GetSplashDamageRadius()) == (7.0, 8.0)
+
+
+def test_set_angular_velocity_writes_the_frame_to_the_moved_row():
+    o = PhysicsObjectClass()
+    space = _moving(PhysicsObjectClass.DIRECTION_MODEL_SPACE, o)
+    o.SetAngularVelocity(App.TGPoint3(0.0, 0.0, 1.0), space)
+    assert space.moved
+    assert _h.object_angular_space(o) == 0
+    w = o.GetAngularVelocityTG()
+    assert (w.x, w.y, w.z) == (0.0, 0.0, 1.0)
+
+
+def test_object_set_members_writes_each_member_to_the_moved_row():
+    o = DamageableObject()
+    radius, dead = _moving(9.0, o), _moving(True, o)
+    _h.object_set_members(o, _radius=radius, _scale=2.0, _dead=dead)
+    assert radius.moved and dead.moved
+    m = _h.object_members(o)
+    assert (m["_radius"], m["_scale"], m["_dead"]) == (9.0, 2.0, True)
+
+
+class _GrowsOnName(ObjectClass):
+    """object_init's `_name` store runs this __setattr__ (Python), which
+    moves the object's row before the record defaults are written."""
+    mover = None
+
+    def __setattr__(self, key, value):
+        m = type(self).mover
+        if key == "_name" and m is not None:
+            m._move()
+        super().__setattr__(key, value)
+
+
+def test_object_init_writes_the_defaults_to_the_moved_row():
+    o = _GrowsOnName()
+    o.SetScale(3.0)
+    o.SetRadius(5.0)
+    _GrowsOnName.mover = row_growth.Mover(0, _h.handle_of(o),
+                                          DamageableObject)
+    try:
+        _h.object_init(o, "object")
+    finally:
+        mover, _GrowsOnName.mover = _GrowsOnName.mover, None
+    assert mover.moved
+    assert (o.GetScale(), o.GetBaseRadius()) == (1.0, 0.0)

@@ -1163,20 +1163,27 @@ int member_write(PyObject* o, const Member& m, std::int64_t h, PyObject* v) {
     const Names* n = names();
     PyObject* name = n->*m.name;
     if (m.isa < 0) {
-        cb::ConditionRow* c = cb::mirror().condition_mut(h);
-        if (c == nullptr) {
-            PyErr_SetString(PyExc_ValueError, "a condition's record is gone");
-            return -1;
-        }
+        auto cond_row = [](std::int64_t ch) {
+            cb::ConditionRow* r = cb::mirror().condition_mut(ch);
+            if (r == nullptr) PyErr_SetString(PyExc_ValueError, "a condition's record is gone");
+            return r;
+        };
+        cb::ConditionRow* c = cond_row(h);
+        if (c == nullptr) return -1;
+        // The value is converted first; the conversion may run Python (an
+        // __int__, a __bool__) that grows the table and moves the row, so
+        // the row is fetched again for the write (OD-R7).
         std::int64_t x = 0;
         switch (m.kind) {
             case MKind::kCondStatus:
                 if (to_int64(name, v, &x) < 0) return -1;
+                if ((c = cond_row(h)) == nullptr) return -1;
                 c->cond_status = x;
                 bump();
                 return 0;
             case MKind::kCondActive:
                 if (to_truth(name, v, &x) < 0) return -1;
+                if ((c = cond_row(h)) == nullptr) return -1;
                 c->cond_active = x;
                 bump();
                 return 0;

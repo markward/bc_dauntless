@@ -42,6 +42,7 @@
 #include <initializer_list>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <exception>
 #include <string>
 #include <string_view>
@@ -1730,6 +1731,9 @@ PyObject* set_angular_velocity(PyObject* self, PyObject* const* args, Py_ssize_t
         sp = PyLong_AsLongLong(i);
         Py_DECREF(i);
         if (sp == -1 && PyErr_Occurred()) return nullptr;
+        // Fetched again: int() may have run Python that grew the table and
+        // moved the row (OD-R7).
+        if (!wrec(self, &w, kQual)) return nullptr;
     }
     w.r->_angular_space = sp;
     w.r->_angular_space_set = 1;
@@ -1957,6 +1961,9 @@ PyObject* set_splash_damage(PyObject* self, PyObject* const* args, Py_ssize_t na
         PyErr_Clear();
         Py_RETURN_NONE;
     }
+    // Fetched again: float() may have run Python that grew the table and
+    // moved the row (OD-R7).
+    if (!wrec(self, &w, "DamageableObject.SetSplashDamage")) return nullptr;
     w.r->_splash_damage_radius = r;
     w.done();
     Py_RETURN_NONE;
@@ -2413,8 +2420,9 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (kind == nullptr) return nullptr;
     Write w;
     if (!wrec(self, &w, "object_init")) return nullptr;
-    cb::ObjectRow& r = *w.r;
     if (std::strcmp(kind, "object") == 0) {
+        // Its Python first (a __setattr__, the dropped keep's dealloc), then
+        // the row: Python may grow the table and move the row (OD-R7).
         PyObject* empty = PyUnicode_FromString("");
         if (empty == nullptr) return nullptr;
         const int rc = PyObject_SetAttr(self, n.name, empty) < 0 ||
@@ -2424,15 +2432,19 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                            : 0;
         Py_DECREF(empty);
         if (rc < 0) return nullptr;
-        r._radius = 0.0;
-        r._scale = 1.0;
-        r._hidden = 0;
-        r._containing_set = -1;
         PyObject** dp = _PyObject_GetDictPtr(self);
         if (dp != nullptr && *dp != nullptr && PyDict_DelItem(*dp, n.keep) < 0) {
             if (!PyErr_ExceptionMatches(PyExc_KeyError)) return nullptr;
             PyErr_Clear();
         }
+        if (!wrec(self, &w, "object_init")) return nullptr;
+    }
+    cb::ObjectRow& r = *w.r;
+    if (std::strcmp(kind, "object") == 0) {
+        r._radius = 0.0;
+        r._scale = 1.0;
+        r._hidden = 0;
+        r._containing_set = -1;
         r.members.delete_me = false;
         r.members.hailable = false;
         r.members.scannable = true;
@@ -2495,6 +2507,8 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r._invincible = 0;
         r._stationary = 0;
         r.alert_level = 2;  // ShipClass.RED_ALERT (bible §13 N2)
+        // Last: these stores may run Python (OD-R7), so the row is not
+        // touched after them.
         PyObject* empty = PyUnicode_FromString("");
         PyObject* zero = empty ? PyLong_FromLong(0) : nullptr;
         PyObject* emitters = zero ? PyList_New(0) : nullptr;
@@ -3247,6 +3261,25 @@ PyObject* py_members(PyObject*, PyObject* o) {
     return out;
 }
 
+// combat_row_address(handle): the address of the object, subsystem or
+// condition row `handle` names, an int; None for no live row of those kinds.
+// TEST ONLY, stateless: a row lives in its table's std::vector, which moves
+// every row when it grows, so a test proves a write that runs Python
+// mid-call (a __float__ that makes rows) lands on the moved row (OD-R7).
+PyObject* py_row_address(PyObject*, PyObject* hv) {
+    const long long h = PyLong_AsLongLong(hv);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    const void* p = nullptr;
+    if (h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object)))
+        p = mirror().object(h);
+    else if (h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Subsystem)))
+        p = mirror().subsystem(h);
+    else if (h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Condition)))
+        p = mirror().condition(h);
+    if (p == nullptr) Py_RETURN_NONE;
+    return PyLong_FromVoidPtr(const_cast<void*>(p));
+}
+
 // object_set_members(obj, **members): raw writes of record members, by the
 // names object_members() answers, with none of the App setters' side
 // effects (no event, no registry, no contact mark): what a test's direct
@@ -3264,83 +3297,101 @@ PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
         return nullptr;
     }
     Write w;
-    if (!wrec(o, &w, "object_set_members")) return nullptr;
-    cb::ObjectRow& r = *w.r;
+    if (!wrec(o, &w, "object_set_members")) return nullptr;  // refused first
+    // Each value is converted first (float(), bool(), int() and a point's
+    // getattr may run Python, which may grow the table and move the row:
+    // OD-R7), then the row is fetched again and `put` writes it.
+    using Put = std::function<void(cb::ObjectRow&)>;
+#define DAUNTLESS_MEMBER(f) [](cb::ObjectRow & q) -> decltype(auto) { return (q.f); }
     const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
     for (Py_ssize_t k = 0; k < nkw; ++k) {
         const char* key = PyUnicode_AsUTF8(PyTuple_GET_ITEM(kwnames, k));
         PyObject* v = args[nargs + k];
         if (key == nullptr) return nullptr;
-        auto flt = [&](double* out) { return as_float(v, out) == 0; };
-        auto truth = [&](std::int64_t* out) {
-            const int t = PyObject_IsTrue(v);
-            if (t < 0) return false;
-            *out = t;
+        Put put;
+        auto flt = [&](auto sel) {
+            double d;
+            if (as_float(v, &d) < 0) return false;
+            put = [sel, d](cb::ObjectRow& q) { sel(q) = d; };
             return true;
         };
-        auto flag = [&](bool* out) {
+        // An int64 0/1 field or a bool member: bool(v).
+        auto truth = [&](auto sel) {
             const int t = PyObject_IsTrue(v);
             if (t < 0) return false;
-            *out = t != 0;
+            put = [sel, t](cb::ObjectRow& q) { sel(q) = t; };
             return true;
         };
-        auto point = [&](cb::Vec3* out, std::int64_t* state) {
+        auto point = [&](auto vec, auto state) {
             if (v == Py_None) {
-                *out = cb::Vec3{0.0, 0.0, 0.0};
-                *state = 0;  // the deleted optional point's None write
+                // the deleted optional point's None write
+                put = [vec, state](cb::ObjectRow& q) {
+                    vec(q) = cb::Vec3{0.0, 0.0, 0.0};
+                    state(q) = 0;
+                };
                 return true;
             }
             double xyz[3];
             if (attr_float(v, n.x, &xyz[0]) < 0 || attr_float(v, n.y, &xyz[1]) < 0 ||
                 attr_float(v, n.z, &xyz[2]) < 0)
                 return false;
-            *out = cb::Vec3{xyz[0], xyz[1], xyz[2]};
-            *state = 1;
+            const cb::Vec3 p{xyz[0], xyz[1], xyz[2]};
+            put = [vec, state, p](cb::ObjectRow& q) {
+                vec(q) = p;
+                state(q) = 1;
+            };
             return true;
         };
         bool ok;
         const std::string_view kk(key);
-        if (kk == "_radius") ok = flt(&r._radius);
-        else if (kk == "_scale") ok = flt(&r._scale);
-        else if (kk == "_hidden") ok = truth(&r._hidden);
-        else if (kk == "_mass") ok = flt(&r._mass);
-        else if (kk == "_static") ok = truth(&r._static);
-        else if (kk == "_dead") ok = truth(&r._dead);
-        else if (kk == "_dying") ok = truth(&r._dying);
-        else if (kk == "_life_time") ok = flt(&r._life_time);
-        else if (kk == "_splash_damage") ok = flt(&r._splash_damage);
-        else if (kk == "_splash_damage_radius") ok = flt(&r._splash_damage_radius);
-        else if (kk == "_velocity") ok = point(&r._velocity, &r._velocity_state);
+        if (kk == "_radius") ok = flt(DAUNTLESS_MEMBER(_radius));
+        else if (kk == "_scale") ok = flt(DAUNTLESS_MEMBER(_scale));
+        else if (kk == "_hidden") ok = truth(DAUNTLESS_MEMBER(_hidden));
+        else if (kk == "_mass") ok = flt(DAUNTLESS_MEMBER(_mass));
+        else if (kk == "_static") ok = truth(DAUNTLESS_MEMBER(_static));
+        else if (kk == "_dead") ok = truth(DAUNTLESS_MEMBER(_dead));
+        else if (kk == "_dying") ok = truth(DAUNTLESS_MEMBER(_dying));
+        else if (kk == "_life_time") ok = flt(DAUNTLESS_MEMBER(_life_time));
+        else if (kk == "_splash_damage") ok = flt(DAUNTLESS_MEMBER(_splash_damage));
+        else if (kk == "_splash_damage_radius") ok = flt(DAUNTLESS_MEMBER(_splash_damage_radius));
+        else if (kk == "_velocity")
+            ok = point(DAUNTLESS_MEMBER(_velocity), DAUNTLESS_MEMBER(_velocity_state));
         else if (kk == "_angular_velocity")
-            ok = point(&r._angular_velocity, &r._angular_velocity_state);
+            ok = point(DAUNTLESS_MEMBER(_angular_velocity), DAUNTLESS_MEMBER(_angular_velocity_state));
         else if (kk == "_angular_space") {
             if (v == Py_None) {
-                r._angular_space = 1;
-                r._angular_space_set = 0;
+                put = [](cb::ObjectRow& q) {
+                    q._angular_space = 1;
+                    q._angular_space_set = 0;
+                };
                 ok = true;
             } else {
                 const long long i = PyLong_AsLongLong(v);
                 ok = !(i == -1 && PyErr_Occurred());
-                if (ok) {
-                    r._angular_space = i;
-                    r._angular_space_set = 1;
-                }
+                put = [i](cb::ObjectRow& q) {
+                    q._angular_space = i;
+                    q._angular_space_set = 1;
+                };
             }
-        } else if (kk == "obj_deleted") ok = truth(&r.obj_deleted);
-        else if (kk == "delete_me") ok = flag(&r.members.delete_me);
-        else if (kk == "hailable") ok = flag(&r.members.hailable);
-        else if (kk == "scannable") ok = flag(&r.members.scannable);
-        else if (kk == "targetable") ok = flag(&r.members.targetable);
-        else if (kk == "use_physics") ok = flag(&r.members.use_physics);
-        else if (kk == "rotational_inertia") ok = flt(&r.members.rotational_inertia);
-        else if (kk == "vis_dmg_radius_mod") ok = flt(&r.members.vis_dmg_radius_mod);
-        else if (kk == "vis_dmg_strength_mod") ok = flt(&r.members.vis_dmg_strength_mod);
+        } else if (kk == "obj_deleted") ok = truth(DAUNTLESS_MEMBER(obj_deleted));
+        else if (kk == "delete_me") ok = truth(DAUNTLESS_MEMBER(members.delete_me));
+        else if (kk == "hailable") ok = truth(DAUNTLESS_MEMBER(members.hailable));
+        else if (kk == "scannable") ok = truth(DAUNTLESS_MEMBER(members.scannable));
+        else if (kk == "targetable") ok = truth(DAUNTLESS_MEMBER(members.targetable));
+        else if (kk == "use_physics") ok = truth(DAUNTLESS_MEMBER(members.use_physics));
+        else if (kk == "rotational_inertia") ok = flt(DAUNTLESS_MEMBER(members.rotational_inertia));
+        else if (kk == "vis_dmg_radius_mod") ok = flt(DAUNTLESS_MEMBER(members.vis_dmg_radius_mod));
+        else if (kk == "vis_dmg_strength_mod")
+            ok = flt(DAUNTLESS_MEMBER(members.vis_dmg_strength_mod));
         else {
             PyErr_Format(PyExc_KeyError, "object_set_members: no member %s", key);
             return nullptr;
         }
         if (!ok) return nullptr;
+        if (!wrec(o, &w, "object_set_members")) return nullptr;
+        put(*w.r);
     }
+#undef DAUNTLESS_MEMBER
     w.done();
     Py_RETURN_NONE;
 }
@@ -3605,6 +3656,8 @@ PyMethodDef kDefs[] = {
      "object_vis_radius_mod(obj): SetVisibleDamageRadiusModifier's value."},
     {"object_members", cxx_errors::meth<&py_members>(), METH_O,
      "object_members(obj): the record's family members, a dict (TEST ONLY)."},
+    {"combat_row_address", cxx_errors::meth<&py_row_address>(), METH_O,
+     "combat_row_address(handle): the row's address, None for none (TEST ONLY)."},
     {"object_set_members",
      cxx_errors::meth<&py_set_members>(),
      METH_FASTCALL | METH_KEYWORDS,
