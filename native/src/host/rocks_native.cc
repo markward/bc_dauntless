@@ -1,5 +1,6 @@
 // native/src/host/rocks_native.cc -- see rocks_native.h.
 #include "rocks_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "method_table.h"
 #include "objects_native.h"
@@ -475,7 +476,7 @@ PyObject* neg_radius(PyObject*, PyObject* d) {
     return r ? PyNumber_Negative(r.get()) : nullptr;
 }
 
-PyMethodDef kNegRadiusDef = {"_neg_radius", &neg_radius, METH_O, nullptr};
+PyMethodDef kNegRadiusDef = {"_neg_radius", cxx_errors::meth<&neg_radius>(), METH_O, nullptr};
 
 // The key callable, made once (held for good). Borrowed, or nullptr.
 PyObject* neg_radius_key() {
@@ -670,32 +671,32 @@ PyObject* py_strip_inward(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef kDefs[] = {
     {"rock_breakup_plan",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_plan)),
+     cxx_errors::meth<&py_plan>(),
      METH_FASTCALL | METH_KEYWORDS,
      "rock_breakup_plan(parent_name, parent_radius_gu, generation=0): THE PLAN "
      "(rocks_native.h): the list of breakup.PieceSpec. engine.rocks.breakup.plan is this "
      "function."},
     {"rock_debris_specs",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_debris_specs)),
+     cxx_errors::meth<&py_debris_specs>(),
      METH_FASTCALL | METH_KEYWORDS,
      "rock_debris_specs(name, pieces, at, loc, parent_v, vels, R, centre=None): THE DEBRIS "
      "(rocks_native.h). engine.rocks.death.debris_specs is this function."},
     {"rock_strip_inward",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_strip_inward)),
+     cxx_errors::meth<&py_strip_inward>(),
      METH_FASTCALL,
      "rock_strip_inward(vel, at, centre): vel without its component toward centre seen from "
      "at (vel itself when unchanged). engine.rocks.death._strip_inward is this function."},
-    {"object_is_rock", reinterpret_cast<PyCFunction>(&py_is_rock), METH_O,
+    {"object_is_rock", cxx_errors::meth<&py_is_rock>(), METH_O,
      "object_is_rock(obj): the rock flag of obj's record (rocks_native.h THE FLAG); False "
      "for an object with none. engine.rocks.rock.is_rock is this function."},
-    {"ship_become_rock", reinterpret_cast<PyCFunction>(&py_become), METH_O,
+    {"ship_become_rock", cxx_errors::meth<&py_become>(), METH_O,
      "ship_become_rock(ship): the rock flag, then BECOME (rocks_native.h): RockClass_Create's "
      "rock-making."},
-    {"ship_maybe_become_rock", reinterpret_cast<PyCFunction>(&py_maybe_become), METH_O,
+    {"ship_maybe_become_rock", cxx_errors::meth<&py_maybe_become>(), METH_O,
      "ship_maybe_become_rock(ship): SetupProperties' MAYBE BECOME (rocks_native.h): True when "
      "ship is (now) a rock."},
     {"_test_set_rock",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_test_set_rock)),
+     cxx_errors::meth<&py_test_set_rock>(),
      METH_FASTCALL,
      "TEST-ONLY: _test_set_rock(obj, flag): THE FLAG written alone (no BECOME), as the deleted "
      "`__class__` swap + native_combat.reclassify did for tests."},

@@ -1,5 +1,6 @@
 // native/src/host/subsystem_deliveries.cc -- see subsystem_deliveries.h.
 #include "subsystem_deliveries.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 
 #include "combat_effect_queue.h"
@@ -582,7 +583,7 @@ PyObject* py_cascade_wanted(PyObject*, PyObject* ship) {
 }
 
 PyMethodDef kDefs[] = {
-    {"subsys_cascade_wanted", &py_cascade_wanted, METH_O,
+    {"subsys_cascade_wanted", cxx_errors::meth<&py_cascade_wanted>(), METH_O,
      "subsystem_cascade's gate (TEST READBACK): the ship is not None and its "
      "IsDestroyBrokenSystems() (True when it does not implement one)."},
     {nullptr, nullptr, 0, nullptr},

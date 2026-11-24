@@ -56,14 +56,6 @@ ALLOW = {
 # skipped. Each A7b commit removes what it converted; the slice's last
 # commit deletes the set. A pair already clean fails (the set cannot rot).
 PENDING = {("native/src/host/" + f, kind) for kind, files in {
-    "methods": (
-        "ammo_native.cc evalfunc_verdict.cc event_bus.cc focus_edges.cc "
-        "native_base.cc native_context.h nebula_sensor.cc owned_descr.cc "
-        "proximity_pass.cc radiation_chunk.cc rocks_native.cc set_members.cc "
-        "ship_motion_native.cc ships_native.cc subsystem_deliveries.cc "
-        "subsystem_match.cc subsystems_native.cc tick_queues.cc "
-        "time_slice_bindings.cc timer_bindings.cc weapons_native.cc "
-    ),
     "slots": (
         "articulation_native.cc debris_chunks.cc event_bus.cc "
         "instance_id_type.cc native_base.cc owned_descr.cc particle_records.cc "
@@ -398,6 +390,33 @@ def test_a_dealloc_that_throws_is_unraisable_and_keeps_the_pending_error(
     held.pop()
     gc.collect()
     assert seen == []
+
+
+def test_a_varargs_function_runs_in_its_trampoline(fault):
+    """entry.cfunction through a module METH_VARARGS def (set_members.cc
+    _set_members_copy): no copy is made."""
+    copy = _h._set_members_copy
+    cls = _h.SetMembers
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        copy({"a": 1}, cls)
+    assert dict(copy({"a": 1}, cls)) == {"a": 1}
+
+
+def test_a_varargs_keywords_method_runs_in_its_trampoline(fault):
+    """entry.ternary through a METH_VARARGS | METH_KEYWORDS method (the
+    DAUNTLESS_REFUSE rows, set_members.cc): the refusal's TypeError is not
+    reached, and the members are untouched."""
+    members = _h._set_members_copy({"a": 1}, _h.SetMembers)
+    pop = members.pop
+    with pytest.raises(TypeError):
+        pop("a")
+    fault("entry.ternary")
+    with pytest.raises(MemoryError):
+        pop("a")
+    with pytest.raises(TypeError):
+        pop("a")
+    assert dict(members) == {"a": 1}
 
 # ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
 

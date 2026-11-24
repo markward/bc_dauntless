@@ -68,6 +68,7 @@
 // slow bodies call (combat_get_floats / _ids / _vec / _spheres,
 // combat_ids_contains) are raw C-API functions here too, no pybind11.
 #include "owned_descr.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <structmember.h>
 
@@ -482,7 +483,7 @@ void descr_dealloc(PyObject* self) {
 }
 
 PyMethodDef g_methods[] = {
-    {"_c_arm", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&c_arm)),
+    {"_c_arm", cxx_errors::meth<&c_arm>(),
      METH_FASTCALL,
      "_c_arm(kind, fid, sub): arm the C read (native_combat.OwnedField._arm "
      "decides): kind -1 never, 1 scalar (sub: 0 float, 1 int, 2 bool), 2 "
@@ -638,22 +639,22 @@ PyObject* get_spheres_fn(PyObject*, PyObject* arg) {
 
 PyMethodDef g_read_defs[] = {
     {"combat_get_floats",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&get_floats_fn)),
+     cxx_errors::meth<&get_floats_fn>(),
      METH_FASTCALL, "combat_get_floats(h, fid): a FloatList field as a tuple of floats."},
     {"combat_get_ids",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&get_ids_fn)),
+     cxx_errors::meth<&get_ids_fn>(),
      METH_FASTCALL, "combat_get_ids(h, fid): an id-list field as a tuple of ints."},
     {"combat_ids_contains",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&ids_contains_fn)),
+     cxx_errors::meth<&ids_contains_fn>(),
      METH_FASTCALL,
      "combat_ids_contains(h, fid, id): is `id` in an id-list field "
      "(OwnedIds.contains: no tuple or frozenset is built)?"},
     {"combat_get_vec",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&get_vec_fn)),
+     cxx_errors::meth<&get_vec_fn>(),
      METH_FASTCALL,
      "combat_get_vec(h, fid): a Vec3 / Vec4 field (OwnedVecTuple, "
      "OwnedHullBox) as a tuple of floats, or None when the row holds it unset."},
-    {"combat_get_spheres", &get_spheres_fn, METH_O,
+    {"combat_get_spheres", cxx_errors::meth<&get_spheres_fn>(), METH_O,
      "combat_get_spheres(h): an Object row's spheres (OwnedSpheres) as a "
      "tuple of (x, y, z, r) float tuples."},
     {nullptr, nullptr, 0, nullptr}};

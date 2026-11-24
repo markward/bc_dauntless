@@ -1,5 +1,6 @@
 // native/src/host/subsystem_match.cc -- see subsystem_match.h.
 #include "subsystem_match.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "ships_native.h"
 #include "subsystems_native.h"
 
@@ -309,7 +310,7 @@ PyObject* register_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef register_def = {
     "subsystem_match_register",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&register_fn)), METH_FASTCALL,
+    cxx_errors::meth<&register_fn>(), METH_FASTCALL,
     "subsystem_match_register(table, class_for_ct): hold subsystem_types' CT -> class table "
     "and its subsystem_class_for_ct for StartGetSubsystemMatch (registered at that module's "
     "import)."};

@@ -732,7 +732,7 @@ PyObject* py_resolve_torpedo_ammo(PyObject*, PyObject* const* args, Py_ssize_t n
 
 PyMethodDef kModuleMethods[] = {
     {"ship_resolve_torpedo_ammo",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_resolve_torpedo_ammo)),
+     cxx_errors::meth<&py_resolve_torpedo_ammo>(),
      METH_FASTCALL,
      "ship_resolve_torpedo_ammo(ts_prop, slot): the TorpedoAmmoType of a declared ammo slot "
      "(SetupProperties' pass 2; ships._resolve_torpedo_ammo is this function)."},
@@ -778,15 +778,15 @@ PyObject* py_set_slot(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 PyObject* py_consumers(PyObject*, PyObject* ship) { return powered_consumers_of(ship); }
 
 PyMethodDef kExportMethods[] = {
-    {"ship_detach_ai", reinterpret_cast<PyCFunction>(&py_detach_ai), METH_O,
+    {"ship_detach_ai", cxx_errors::meth<&py_detach_ai>(), METH_O,
      "ship_detach_ai(ship): the AI root cleared, no retirement, no ET_AI_DONE "
      "(ai_teardown.tear_down's and a rock's detach)."},
     {"ship_set_slot",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_slot)),
+     cxx_errors::meth<&py_set_slot>(),
      METH_FASTCALL,
      "ship_set_slot(ship, i, value): slot i (GetSubsystems' order) written, no attach "
      "(a rock's hull)."},
-    {"ship_powered_consumers", reinterpret_cast<PyCFunction>(&py_consumers), METH_O,
+    {"ship_powered_consumers", cxx_errors::meth<&py_consumers>(), METH_O,
      "ship_powered_consumers(ship): the power pump's consumers, a tuple in attach order."},
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1087,14 +1087,14 @@ PyObject* py_refresh_refs(PyObject*, PyObject* o) {
 }
 
 PyMethodDef kFieldMethods[] = {
-    {"ship_refresh_refs", reinterpret_cast<PyCFunction>(&py_refresh_refs), METH_O,
+    {"ship_refresh_refs", cxx_errors::meth<&py_refresh_refs>(), METH_O,
      "ship_refresh_refs(obj): the ship's row references from their keeps (the push)."},
-    {"ship_field", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_field)),
+    {"ship_field", cxx_errors::meth<&py_field>(),
      METH_FASTCALL,
      "ship_field(ship, name): a row-backed ship field from the native record (TEST-ONLY "
      "bridge, ships.py _ShipField; Task 20 deletes it)."},
     {"ship_field_set",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_field_set)), METH_FASTCALL,
+     cxx_errors::meth<&py_field_set>(), METH_FASTCALL,
      "ship_field_set(ship, name, value): its raw write (no attach, no event; off the main "
      "thread refused) (TEST-ONLY bridge)."},
     {nullptr, nullptr, 0, nullptr},
@@ -2134,9 +2134,8 @@ int pass1(PyObject* self, Setup& k) {
                 const char* get;
                 PyCFunction set;
             } pairs[] = {
-                {"GetMass", reinterpret_cast<PyCFunction>(&objects::set_mass)},
-                {"GetRotationalInertia",
-                 reinterpret_cast<PyCFunction>(&objects::set_rotational_inertia)},
+                {"GetMass", &objects::set_mass},
+                {"GetRotationalInertia", &objects::set_rotational_inertia},
                 {"GetGenus", &set_genus},
                 {"GetSpecies", &set_species},
                 {"GetAffiliation", &set_affiliation},

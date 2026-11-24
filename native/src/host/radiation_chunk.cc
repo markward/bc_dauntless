@@ -1,6 +1,7 @@
 // native/src/host/radiation_chunk.cc -- radiation's chunk in C (C runtime
 // phase 2 Task 19). The rules are in radiation_chunk.h.
 #include "radiation_chunk.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "method_table.h"
 #include "native_base.h"
@@ -278,15 +279,15 @@ PyObject* py_timing(PyObject*, PyObject*) {
 }
 
 PyMethodDef g_defs[] = {
-    {"radiation_apply_chunk", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_apply_chunk)),
+    {"radiation_apply_chunk", cxx_errors::meth<&py_apply_chunk>(),
      METH_FASTCALL,
      "radiation_apply_chunk(ship, radiation, mult, rng) -> bool: 1/16 s of radiation drain "
      "(shields per face, else the hull) and the outage roll from `rng` "
      "(native/src/host/radiation_chunk.h); True when the roll drew a subsystem with no row."},
     {"radiation_chunk_set_outage_timing",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_timing)), METH_FASTCALL,
+     cxx_errors::meth<&py_set_timing>(), METH_FASTCALL,
      "TEST ONLY: the outage roll's mean interval and duration bounds (seconds)."},
-    {"radiation_chunk_outage_timing", &py_timing, METH_NOARGS,
+    {"radiation_chunk_outage_timing", cxx_errors::meth<&py_timing>(), METH_NOARGS,
      "(mean interval, min, max) seconds the outage roll uses (radiation_chunk.cc)."},
     {nullptr, nullptr, 0, nullptr},
 };

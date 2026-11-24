@@ -12,6 +12,7 @@
 // may register a row (the mirror's tables grow), so every write takes its
 // record afresh (wrec) right before it stores.
 #include "subsystems_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "method_table.h"
 #include "subsystems_native_fns.h"
 #include "subsystem_deliveries.h"
@@ -4573,61 +4574,61 @@ PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 }
 
 PyMethodDef kDefs[] = {
-    {"subsystem_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_install)),
+    {"subsystem_install", cxx_errors::meth<&py_install>(),
      METH_FASTCALL, "subsystem_install(ShipSubsystem, CloakingSubsystem): the classes."},
-    {"subsystem_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_init)),
+    {"subsystem_init", cxx_errors::meth<&py_init>(),
      METH_FASTCALL,
      "subsystem_init(sub, kind, name=None): an __init__'s defaults into the record, its own "
      "level (kind 0 base .. 9 cloak: subsystems.py _INIT_*)."},
     {"subsystem_set_condition",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_condition)),
+     cxx_errors::meth<&py_set_condition>(),
      METH_FASTCALL,
      "subsystem_set_condition(sub, value, killer, ship): THE condition write (the native "
      "chain)."},
     {"subsystem_set_max_condition",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_max_condition)),
+     cxx_errors::meth<&py_set_max_condition>(),
      METH_FASTCALL, "subsystem_set_max_condition(sub, value): SetMaxCondition's C function."},
-    {"subsystem_watcher_guard", &py_watcher_guard, METH_O,
+    {"subsystem_watcher_guard", cxx_errors::meth<&py_watcher_guard>(), METH_O,
      "subsystem_watcher_guard(w): FloatRangeWatcher's first step on every write: "
      "RuntimeError off the main thread for a watcher a subsystem adopted."},
-    {"subsystem_watcher_changed", &py_watcher_changed, METH_O,
+    {"subsystem_watcher_changed", cxx_errors::meth<&py_watcher_changed>(), METH_O,
      "subsystem_watcher_changed(w): a check added or removed: its owner's watcher "
      "state into the record."},
-    {"subsystem_watcher_value", &py_watcher_value, METH_O,
+    {"subsystem_watcher_value", cxx_errors::meth<&py_watcher_value>(), METH_O,
      "subsystem_watcher_value(w): an adopted watcher's value, the record's "
      "(AttributeError: none to read)."},
     {"subsystem_watcher_set_value",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_watcher_set_value)),
+     cxx_errors::meth<&py_watcher_set_value>(),
      METH_FASTCALL,
      "subsystem_watcher_set_value(w, value): an adopted watcher's value into the "
      "record (True), else False (its own dict keeps it)."},
     {"subsystem_repair_priority_event",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&rp_priority_event)),
+     cxx_errors::meth<&rp_priority_event>(),
      METH_FASTCALL,
      "HandleRepairPriorityEvent(pObject, pEvent): a bay's ET_REPAIR_INCREASE_PRIORITY "
      "instance handler (subsystems.HandleRepairPriorityEvent): the toggle, then "
      "CallNextHandler."},
-    {"subsystem_record_kind", &py_record_kind, METH_O,
+    {"subsystem_record_kind", cxx_errors::meth<&py_record_kind>(), METH_O,
      "subsystem_record_kind(sub): (its kind record's name, powered) -- TEST ONLY."},
-    {"subsystem_refresh_refs", &py_refresh_refs, METH_O,
+    {"subsystem_refresh_refs", cxx_errors::meth<&py_refresh_refs>(), METH_O,
      "subsystem_refresh_refs(sub): the references' handles re-derived from their keeps."},
-    {"subsystem_parent_ship", &py_parent_ship, METH_O,
+    {"subsystem_parent_ship", cxx_errors::meth<&py_parent_ship>(), METH_O,
      "subsystem_parent_ship(sub): the raw _parent_ship field (no climb)."},
-    {"subsystem_parent_subsystem", &py_parent_subsystem, METH_O,
+    {"subsystem_parent_subsystem", cxx_errors::meth<&py_parent_subsystem>(), METH_O,
      "subsystem_parent_subsystem(sub): the _parent_subsystem field."},
-    {"subsystem_children", &py_children, METH_O,
+    {"subsystem_children", cxx_errors::meth<&py_children>(), METH_O,
      "subsystem_children(sub): the children, a tuple (a non-ShipSubsystem's _children)."},
-    {"combat_iter_subsystems", &py_iter_subsystems, METH_O,
+    {"combat_iter_subsystems", cxx_errors::meth<&py_iter_subsystems>(), METH_O,
      "combat._iter_subsystems(ship): every leaf subsystem, the hull excluded, a list "
      "(THE SUBSYSTEM WALK)."},
-    {"subsystem_member", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_member)),
+    {"subsystem_member", cxx_errors::meth<&py_member>(),
      METH_FASTCALL, "subsystem_member(sub, name): one member (TEST ONLY)."},
-    {"subsystem_member_names", &py_member_names, METH_NOARGS,
+    {"subsystem_member_names", cxx_errors::meth<&py_member_names>(), METH_NOARGS,
      "subsystem_member_names(): the member names (TEST ONLY)."},
-    {"subsystem_members", &py_members, METH_O,
+    {"subsystem_members", cxx_errors::meth<&py_members>(), METH_O,
      "subsystem_members(sub): the record's members by attribute name (TEST ONLY)."},
     {"subsystem_set_members",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_members)),
+     cxx_errors::meth<&py_set_members>(),
      METH_FASTCALL | METH_KEYWORDS,
      "subsystem_set_members(sub, **members): raw member writes (TEST ONLY)."},
     {nullptr, nullptr, 0, nullptr},

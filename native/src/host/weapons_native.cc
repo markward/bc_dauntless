@@ -7,6 +7,7 @@
 // A record pointer is never held across a call into Python (any Python may
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "torpedoes_native.h"
 #include "ammo_native.h"
@@ -2874,24 +2875,24 @@ PyObject* py_within_range(PyObject*, PyObject* args, PyObject* kw) {
 
 PyMethodDef kDefs[] = {
     {"weapon_emitter_world_direction",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_world_direction)),
+     cxx_errors::meth<&py_world_direction>(),
      METH_VARARGS | METH_KEYWORDS,
      "weapon_emitter_world_direction(emitter, ship): CalculateRoughDirection's world\n"
      "direction (weapon_geometry.h; the deleted weapon_subsystems._emitter_world_direction)."},
     {"weapon_emitter_in_arc",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_in_arc)),
+     cxx_errors::meth<&py_in_arc>(),
      METH_VARARGS | METH_KEYWORDS,
      "weapon_emitter_in_arc(emitter, ship, aim_world): `aim_world` in the emitter's firing\n"
      "arc (weapon_geometry.h; the deleted weapon_subsystems._emitter_in_arc)."},
     {"weapon_target_within_range_gu",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_within_range)),
+     cxx_errors::meth<&py_within_range>(),
      METH_VARARGS | METH_KEYWORDS,
      "weapon_target_within_range_gu(ship, target, max_range_gu): in range, the same-set\n"
      "guard included (weapon_geometry.h; the deleted _target_within_range_gu)."},
-    {"weapon_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_weapon_init)),
+    {"weapon_init", cxx_errors::meth<&py_weapon_init>(),
      METH_FASTCALL,
      "weapon_init(obj, kind): a weapon constructor's record defaults (weapons_native.h)."},
-    {"weapon_tractor_sync", &py_tractor_sync, METH_O,
+    {"weapon_tractor_sync", cxx_errors::meth<&py_tractor_sync>(), METH_O,
      "weapon_tractor_sync(system): the tractor system's firing-edge sync (weapons_native.h)."},
     {nullptr, nullptr, 0, nullptr},
 };

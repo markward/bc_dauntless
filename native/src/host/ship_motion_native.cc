@@ -759,18 +759,18 @@ PyObject* py_motion_no_thrust(PyObject*, PyObject* const* args, Py_ssize_t nargs
 }
 
 PyMethodDef kMethods[] = {
-    {"helm_fly", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_helm_fly)),
+    {"helm_fly", cxx_errors::meth<&py_helm_fly>(),
      METH_FASTCALL,
      "helm_fly(player, dt, impulse_level, speed, pitch, yaw, roll, drift, keys) -> (speed, "
      "pitch, yaw, roll, drift): the helm's flight by the motion law (ship_motion_native.h)."},
     {"helm_target_speed",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_helm_target_speed)),
+     cxx_errors::meth<&py_helm_target_speed>(),
      METH_FASTCALL, "helm_target_speed(player, impulse_level): the throttle's commanded speed."},
-    {"motion_limits", &py_motion_limits, METH_O,
+    {"motion_limits", cxx_errors::meth<&py_motion_limits>(), METH_O,
      "motion_limits(ship) -> (has_linear, max_speed, max_accel, has_angular, max_ang_vel, "
      "max_ang_accel): the impulse engine's live limits."},
     {"motion_no_thrust",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_motion_no_thrust)),
+     cxx_errors::meth<&py_motion_no_thrust>(),
      METH_FASTCALL,
      "motion_no_thrust(ship, drop_vector): no commanded acceleration (and the law's vector "
      "dropped)."},

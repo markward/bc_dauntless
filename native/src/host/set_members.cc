@@ -1,5 +1,6 @@
 // native/src/host/set_members.cc -- see set_members.h.
 #include "set_members.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 namespace dauntless::host::set_members {
 
@@ -34,9 +35,9 @@ int init(PyObject* /*self*/, PyObject* args, PyObject* kwargs) {
     return 0;
 }
 
-#define DAUNTLESS_REFUSE(name)                                                   \
-    {name, reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&refuse)), \
-     METH_VARARGS | METH_KEYWORDS, "Refused: SetMembers is read-only."}
+#define DAUNTLESS_REFUSE(name)                                    \
+    {name, cxx_errors::meth<&refuse>(), METH_VARARGS | METH_KEYWORDS, \
+     "Refused: SetMembers is read-only."}
 
 PyMethodDef g_methods[] = {
     DAUNTLESS_REFUSE("pop"),
@@ -93,7 +94,7 @@ PyObject* copy_fn(PyObject* /*module*/, PyObject* args) {
 }
 
 PyMethodDef g_copy_def = {
-    "_set_members_copy", &copy_fn, METH_VARARGS,
+    "_set_members_copy", cxx_errors::meth<&copy_fn>(), METH_VARARGS,
     "_set_members_copy(members, cls): a new cls (SetMembers or a subclass) "
     "holding members' items in order. Test-only."};
 

@@ -4,6 +4,7 @@
 // here as doubles exactly as Python's floats (the arithmetic itself is the
 // core's, time_slice_table.cc).
 #include "time_slice_bindings.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "instance_dict.h"
 #include "native_context.h"
@@ -668,13 +669,13 @@ PyObject* manager_tick(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 namespace {
 
 PyMethodDef g_record_def = {
-    "time_slice_record", &new_record, METH_NOARGS,
+    "time_slice_record", cxx_errors::meth<&new_record>(), METH_NOARGS,
     "time_slice_record(): a new ProcessRecord (priority 2, delay 0.0, game "
     "clock, unscheduled, no mark); TimeSliceProcess.__init__ stores it as "
     "`_process_record` (time_slice_bindings.h)."};
 
 PyMethodDef g_table_def = {
-    "time_slice_table", &new_table, METH_NOARGS,
+    "time_slice_table", cxx_errors::meth<&new_table>(), METH_NOARGS,
     "time_slice_table(): a new, empty ProcessTable; "
     "TimeSliceProcessManager.__init__ stores it as `_process_table` "
     "(time_slice_bindings.h)."};

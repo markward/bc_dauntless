@@ -11,6 +11,7 @@
 // clock's `time += delta` is Python's float add (no multiply to contract,
 // listed all the same, our design).
 #include "timer_bindings.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "object_ids.h"
 
@@ -459,19 +460,19 @@ PyGetSetDef table_getset[] = {
 };
 
 PyMethodDef table_methods[] = {
-    {"get", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_get)), METH_FASTCALL,
+    {"get", cxx_errors::meth<&view_get>(), METH_FASTCALL,
      "get(id[, default]): the timer for `id`, or `default` (None)."},
-    {"keys", view_keys, METH_NOARGS, "A new list of the timer ids, in walk order."},
-    {"values", view_values, METH_NOARGS, "A new list of the timers, in walk order."},
-    {"items", view_items, METH_NOARGS, "A new list of (id, timer), in walk order."},
-    {"clear", view_clear, METH_NOARGS, "Drop every timer from the table."},
-    {"pop", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"keys", cxx_errors::meth<&view_keys>(), METH_NOARGS, "A new list of the timer ids, in walk order."},
+    {"values", cxx_errors::meth<&view_values>(), METH_NOARGS, "A new list of the timers, in walk order."},
+    {"items", cxx_errors::meth<&view_items>(), METH_NOARGS, "A new list of (id, timer), in walk order."},
+    {"clear", cxx_errors::meth<&view_clear>(), METH_NOARGS, "Drop every timer from the table."},
+    {"pop", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused: DeleteTimer(id) removes a timer."},
-    {"popitem", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"popitem", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused (a read view)."},
-    {"setdefault", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"setdefault", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused: AddTimer(timer) adds one."},
-    {"update", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&view_refuse)),
+    {"update", cxx_errors::meth<&view_refuse>(),
      METH_FASTCALL, "Refused: AddTimer(timer) adds one."},
     {nullptr, nullptr, 0, nullptr},
 };
@@ -564,10 +565,10 @@ PyObject* get_field(PyObject* self) {
 }
 
 PyMethodDef module_defs[] = {
-    {"timer_record", make_record, METH_NOARGS,
+    {"timer_record", cxx_errors::meth<&make_record>(), METH_NOARGS,
      "timer_record(): a new TimerRecord (TGTimer.__init__'s numbers) for a TGTimer's "
      "__dict__ (timer_bindings.h)."},
-    {"timer_table", make_table, METH_NOARGS,
+    {"timer_table", cxx_errors::meth<&make_table>(), METH_NOARGS,
      "timer_table(): a new, empty TimerTable (clock 0.0) for a TGTimerManager's "
      "__dict__ (timer_bindings.h)."},
     {nullptr, nullptr, 0, nullptr},

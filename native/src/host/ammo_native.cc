@@ -2,6 +2,7 @@
 // runtime phase 2 Task 11c slice 3). ammo_native.h has the shape.
 
 #include "ammo_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <algorithm>
 #include <cstdint>
@@ -237,16 +238,16 @@ PyObject* py_member_names(PyObject*, PyObject*) {
 }
 
 PyMethodDef kMethods[] = {
-    {"ammo_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_init)),
+    {"ammo_init", cxx_errors::meth<&py_init>(),
      METH_FASTCALL,
      "ammo_init(self, name, launch_speed, power_cost, max_torpedoes, script): "
      "TorpedoAmmoType.__init__'s slots and record (ammo_native.h)."},
-    {"ammo_member", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_member)),
+    {"ammo_member", cxx_errors::meth<&py_member>(),
      METH_FASTCALL, "ammo_member(ammo, name): a record member, by the deleted attribute's name."},
     {"ammo_set_members",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_members)),
+     cxx_errors::meth<&py_set_members>(),
      METH_VARARGS | METH_KEYWORDS, "ammo_set_members(ammo, **members): raw record writes (tests)."},
-    {"ammo_member_names", &py_member_names, METH_NOARGS, "The names ammo_member answers."},
+    {"ammo_member_names", cxx_errors::meth<&py_member_names>(), METH_NOARGS, "The names ammo_member answers."},
     {nullptr, nullptr, 0, nullptr},
 };
 

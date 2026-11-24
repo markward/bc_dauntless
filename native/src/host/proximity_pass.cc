@@ -18,6 +18,7 @@
 // differential (tests/helpers/proximity_pass_diff.py) reads from this
 // file's readbacks.
 #include "proximity_pass.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "proximity_pass_core.h"
 
@@ -1002,15 +1003,15 @@ PyObject* always_rows_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef kDefs[] = {
-    {"proximity_touch", &touch_fn, METH_NOARGS,
+    {"proximity_touch", cxx_errors::meth<&touch_fn>(), METH_NOARGS,
      "proximity_touch(): move the proximity epoch (a door: a set dict, a "
      "set's manager, a check list, radius, anchor or registration "
      "changed), so the pass's pair table is stale; the table C holds is "
      "dropped."},
-    {"proximity_epoch", &epoch_fn, METH_NOARGS,
+    {"proximity_epoch", cxx_errors::meth<&epoch_fn>(), METH_NOARGS,
      "proximity_epoch() -> int: the proximity epoch. A table built at this "
      "epoch is reusable while it stays the same."},
-    {"proximity_install", reinterpret_cast<PyCFunction>(&install_fn),
+    {"proximity_install", cxx_errors::meth<&install_fn>(),
      METH_VARARGS | METH_KEYWORDS,
      "proximity_install(run, finish, observe=None): the pass's callables. "
      "run(check, obj, anchor) runs a reported row (truthy: a handler may "
@@ -1018,48 +1019,48 @@ PyMethodDef kDefs[] = {
      "finish(check, obj, anchor, rest, checks, ci, later_sets) finishes "
      "the pass the old way. observe(start, rows), a test seam, sees each "
      "report."},
-    {"proximity_installed", &installed_fn, METH_NOARGS,
+    {"proximity_installed", cxx_errors::meth<&installed_fn>(), METH_NOARGS,
      "proximity_installed() -> (run, finish, observe): what "
      "proximity_install registered (None for a missing one)."},
-    {"proximity_reusable_table", &reusable_table_fn, METH_NOARGS,
+    {"proximity_reusable_table", cxx_errors::meth<&reusable_table_fn>(), METH_NOARGS,
      "proximity_reusable_table() -> int | None: the build serial of the "
      "table the next pass reuses, or None when it rebuilds (no table, "
      "another epoch or another App.g_kSetManager set dict)."},
-    {"proximity_table_rows", &table_rows_fn, METH_NOARGS,
+    {"proximity_table_rows", cxx_errors::meth<&table_rows_fn>(), METH_NOARGS,
      "proximity_table_rows() -> list | None: the held table's rows, in "
      "order: (check, obj, anchor, (si, ci), r2, want, (anchor slot), "
      "(object slot)); a whole-check row has its explicit anchor and obj "
      "None. None when C holds no table."},
-    {"proximity_table_levels", &table_levels_fn, METH_NOARGS,
+    {"proximity_table_levels", cxx_errors::meth<&table_levels_fn>(), METH_NOARGS,
      "proximity_table_levels() -> (serial, [(set, checks or None)]) | None: "
      "the held table's build serial and the levels it was built from."},
-    {"proximity_table_clear", &table_clear_fn, METH_NOARGS,
+    {"proximity_table_clear", cxx_errors::meth<&table_clear_fn>(), METH_NOARGS,
      "proximity_table_clear(): drop the table C holds (the next pass "
      "rebuilds); the epoch does not move. The resets' (mission swap, "
      "tests)."},
-    {"proximity_builds", &builds_fn, METH_NOARGS,
+    {"proximity_builds", cxx_errors::meth<&builds_fn>(), METH_NOARGS,
      "proximity_builds() -> int: tables built since start."},
-    {"proximity_build_rows", &build_rows_fn, METH_O,
+    {"proximity_build_rows", cxx_errors::meth<&build_rows_fn>(), METH_O,
      "proximity_build_rows(levels) -> list: TEST SEAM. The rows the build "
      "makes now from levels [(set, checks or None)], held nowhere."},
     {"proximity_retrigger",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&retrigger_fn)),
+     cxx_errors::meth<&retrigger_fn>(),
      METH_FASTCALL,
      "proximity_retrigger(check, obj, tt): ProximityCheck.SetTriggerType(obj, "
      "tt) re-armed obj on check: patch the held table's want bytes."},
-    {"proximity_offmain_drain", &offmain_drain_fn, METH_NOARGS,
+    {"proximity_offmain_drain", cxx_errors::meth<&offmain_drain_fn>(), METH_NOARGS,
      "proximity_offmain_drain() -> bool: an off-main proximity_retrigger "
      "settled on the main thread (native_combat.drain()): the held table "
      "dropped, so the next pass rebuilds it from the check lists. True when "
      "one was pending."},
-    {"proximity_location_is_stored", &location_is_stored_fn, METH_O,
+    {"proximity_location_is_stored", cxx_errors::meth<&location_is_stored_fn>(), METH_O,
      "proximity_location_is_stored(obj) -> bool: is obj's GetWorldLocation "
      "exactly its transform-store slot? False for anything that answers "
      "GetWorldLocation itself."},
-    {"proximity_pass", &pass_fn, METH_NOARGS,
+    {"proximity_pass", cxx_errors::meth<&pass_fn>(), METH_NOARGS,
      "proximity_pass(): one ProximityCheck pass (planet."
      "evaluate_proximity_checks; engine/appc/proximity_table.py)."},
-    {"proximity_always_rows", &always_rows_fn, METH_NOARGS,
+    {"proximity_always_rows", cxx_errors::meth<&always_rows_fn>(), METH_NOARGS,
      "proximity_always_rows() -> int: reported _ALWAYS rows run since "
      "start (rows the store cannot test)."},
 };
@@ -1078,7 +1079,7 @@ PyObject* release_at_exit_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef kReleaseAtExit = {
-    "_proximity_release_at_exit", &release_at_exit_fn, METH_NOARGS,
+    "_proximity_release_at_exit", cxx_errors::meth<&release_at_exit_fn>(), METH_NOARGS,
     "Release the proximity pass's held table and callables (atexit)."};
 
 }  // namespace

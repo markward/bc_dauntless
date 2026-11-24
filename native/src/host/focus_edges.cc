@@ -1,5 +1,6 @@
 // native/src/host/focus_edges.cc -- see focus_edges.h.
 #include "focus_edges.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <vector>
 
@@ -162,8 +163,7 @@ PyObject* capture_count_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"aitree_focus_capture_count", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)(void)>(&capture_count_py)), METH_FASTCALL,
+    {"aitree_focus_capture_count", cxx_errors::meth<&capture_count_py>(), METH_FASTCALL,
      "aitree_focus_capture_count(): the focus captures held now (the pending "
      "GotFocus instances; Stage 9+10 Task B2; tests)."},
 };

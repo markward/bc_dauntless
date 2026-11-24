@@ -5,6 +5,7 @@
 // nebula_radiation_oracle.py), operand for operand: `base * clamp01(d)`
 // is one double product.
 #include "nebula_sensor.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "native_base.h"
 #include "objects_native.h"
@@ -101,12 +102,12 @@ PyObject* py_state(PyObject*, PyObject* ship) {
 }
 
 PyMethodDef kMethods[] = {
-    {"nebula_sensor_scale", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_scale)),
+    {"nebula_sensor_scale", cxx_errors::meth<&py_scale>(),
      METH_FASTCALL,
      "nebula_sensor_scale(ship, density): NEB_ENTER's sensor scale (nebula_sensor.h)."},
-    {"nebula_sensor_restore", &py_restore, METH_O,
+    {"nebula_sensor_restore", cxx_errors::meth<&py_restore>(), METH_O,
      "nebula_sensor_restore(ship): NEB_EXIT / NEB_RESTORE's restore (nebula_sensor.h)."},
-    {"nebula_sensor_state", &py_state, METH_O,
+    {"nebula_sensor_state", cxx_errors::meth<&py_state>(), METH_O,
      "nebula_sensor_state(ship): (saved, base) from the record, or None (TEST ONLY)."},
     {nullptr, nullptr, 0, nullptr},
 };

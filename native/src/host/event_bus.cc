@@ -8,6 +8,7 @@
 // reversed copy and append, an exact dict's get (no Python method can be
 // substituted on an exact builtin), and an exact str's rfind and slices.
 #include "event_bus.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "getters_internal.h"  // the helpers shared with the C getters
 #include "instance_dict.h"  // type_tag (the version-tag reader)
@@ -2569,7 +2570,7 @@ PyObject* py_add_event_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
 
 PyMethodDef g_add_event_body_def = {
     "add_event_body",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_add_event_body)),
+    cxx_errors::meth<&py_add_event_body>(),
     METH_FASTCALL, "TGEventManager.AddEvent's C body (the post observer's third argument)."};
 
 }  // namespace

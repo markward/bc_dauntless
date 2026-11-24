@@ -1,6 +1,7 @@
 // native/src/host/native_base.cc -- _dauntless_host.NativeBase and the
 // pending-free list (native_base.h; C runtime phase 2 Task 5).
 #include "native_base.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <pythread.h>
 
@@ -223,7 +224,7 @@ PyObject* py_handle_of(PyObject*, PyObject* o) {
 }
 
 PyMethodDef g_handle_of_def = {
-    "handle_of", &py_handle_of, METH_O,
+    "handle_of", cxx_errors::meth<&py_handle_of>(), METH_O,
     "handle_of(obj): the combat-mirror row handle `obj` carries (an int), "
     "or None: no row (none yet, forgotten, taken back), or `obj` is no "
     "NativeBase. THE one Python read of an App object's handle "

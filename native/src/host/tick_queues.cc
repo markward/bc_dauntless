@@ -16,6 +16,7 @@
 // Released batches are freed last to first, as the Python lists were
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "method_table.h"
 #include "walk_support.h"  // while_handling
@@ -385,31 +386,29 @@ PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"tickq_post_alert", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)()>(&post_alert)), METH_FASTCALL,
+    {"tickq_post_alert", cxx_errors::meth<&post_alert>(), METH_FASTCALL,
      "tickq_post_alert(ship, level): queue ship.SetAlertLevel(level) for "
      "the next drain (ShipClass.ProcessEvent, a passed ET_SET_ALERT_LEVEL)."},
-    {"tickq_post_group", &post_group, METH_O,
+    {"tickq_post_group", cxx_errors::meth<&post_group>(), METH_O,
      "tickq_post_group(group): queue the group's ET_OBJECT_GROUP_CHANGED for "
      "the next drain, once per group (identity), in first-mark order."},
-    {"tickq_post_condition", &post_condition, METH_O,
+    {"tickq_post_condition", cxx_errors::meth<&post_condition>(), METH_O,
      "tickq_post_condition(evt): queue a ConditionEventCreator's event for "
      "the next condition drain (no dedupe)."},
-    {"tickq_drain", &drain, METH_NOARGS,
+    {"tickq_drain", cxx_errors::meth<&drain>(), METH_NOARGS,
      "tickq_drain(): GameLoop.tick's drain: the alert levels, then the group "
      "changes, then the condition events (spec 8d Q1-Q4). Runs no Python "
      "when all three are empty."},
-    {"tickq_drain_conditions", &drain_conditions_fn, METH_NOARGS,
+    {"tickq_drain_conditions", cxx_errors::meth<&drain_conditions_fn>(), METH_NOARGS,
      "tickq_drain_conditions(): the condition events alone "
      "(effect_queue.boundary, Q4)."},
-    {"tickq_clear", &clear, METH_O,
+    {"tickq_clear", cxx_errors::meth<&clear>(), METH_O,
      "tickq_clear(kind): drop the queued 'alerts', 'groups' or 'conditions' "
      "(the mission-swap reset sites, Q5)."},
-    {"tickq_snapshot", &snapshot, METH_O,
+    {"tickq_snapshot", cxx_errors::meth<&snapshot>(), METH_O,
      "tickq_snapshot(kind): a copy of the queued 'alerts' ([(ship, level)]), "
      "'groups' or 'conditions', oldest first (tests)."},
-    {"tickq_install", reinterpret_cast<PyCFunction>(
-         reinterpret_cast<void (*)()>(&install_fn)), METH_FASTCALL,
+    {"tickq_install", cxx_errors::meth<&install_fn>(), METH_FASTCALL,
      "tickq_install(post_group_body, log_condition_failure): the Python "
      "bodies the drains call (ObjectGroup._post_changed, "
      "ai._log_condition_event_failure)."},
