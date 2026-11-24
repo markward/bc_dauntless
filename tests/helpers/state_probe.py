@@ -402,14 +402,21 @@ def _art_part(name, key):
     return entry
 
 
+def _is_ship_object(obj):
+    from engine.appc.objects import ObjectClass
+    return isinstance(obj, ObjectClass)
+
+
+# Only an ObjectClass has articulation state (its record's; the C reads
+# refuse anything else): another object's is absent, None.
 def _art_poses(obj):
     from _dauntless_host import art_poses
-    return art_poses(obj)
+    return art_poses(obj) if _is_ship_object(obj) else None
 
 
 def _art_transitions(obj):
     from _dauntless_host import art_transitions
-    return art_transitions(obj)
+    return art_transitions(obj) if _is_ship_object(obj) else None
 
 
 REGISTRY["_articulation_poses"] = _art_state("_articulation_poses",

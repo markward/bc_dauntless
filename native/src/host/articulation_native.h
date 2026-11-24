@@ -76,11 +76,11 @@
 // A6-4): an ObjectClass (objects::is_object_class, the real type) has its
 // leaf and pose state in its record whether it has a row, a parked record
 // or no record yet (a read answers the defaults; a write makes the parked
-// record), and no attribute of it is asked or grown. OWED (A6-4b part 2,
-// OD-A2): a ship argument that is no ObjectClass still reads and writes
-// its own `_articulation_*` attributes; it becomes RuntimeError "<entry>:
-// no native record (<type>)", the thread checked first, once the last test
-// doubles that reach it are real ships.
+// record), and no attribute of it is asked or grown. A ship argument that
+// is no ObjectClass (a test double, None) has no record and no Python path
+// (rulings T14-1, CPA-17 OD-A2, CPA-36): RuntimeError "<entry>: no native
+// record (<type>)", nothing of it read or written; a write checks the
+// thread first.
 //
 // THE MAIN-THREAD RULE (objects_native.h): every write (a template setter,
 // the store, a ship's leaf and pose state, the dev override, the

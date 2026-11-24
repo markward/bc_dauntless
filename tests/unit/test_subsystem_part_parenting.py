@@ -74,10 +74,19 @@ def test_an_unrigged_ship_is_byte_identical():
     assert (w.x, w.y, w.z) == pytest.approx(STAR_CANNON)
 
 
-def test_a_ship_without_articulation_support_still_works():
-    """A prop or test double with no `_articulation_leaf`/`_articulation_poses`
-    must not raise — this function is on the firing path for every weapon in
-    the game."""
+def test_a_real_ship_with_no_articulation_state_still_works():
+    """A ship nothing ever gave a leaf or a pose must not raise -- this
+    function is on the firing path for every weapon in the game -- and its
+    mount is the rest mount, exactly."""
+    from engine.appc.ships import ShipClass
+    w = subsystem_world_position(_Sub(STAR_CANNON), ShipClass())
+    assert (w.x, w.y, w.z) == STAR_CANNON
+
+
+def test_a_ship_that_is_no_objectclass_is_refused():
+    """The firing path only ever sees App ships. A double that is no
+    ObjectClass has no native record: the mount's articulation query refuses
+    it (Ruling CPA-17 OD-A2), it is not asked for attributes."""
     class _Bare:
         def GetWorldLocation(self):
             return TGPoint3(0.0, 0.0, 0.0)
@@ -85,8 +94,8 @@ def test_a_ship_without_articulation_support_still_works():
         def GetWorldRotation(self):
             return TGMatrix3()
 
-    w = subsystem_world_position(_Sub(STAR_CANNON), _Bare())
-    assert (w.x, w.y, w.z) == pytest.approx(STAR_CANNON)
+    with pytest.raises(RuntimeError, match=r"no native record \(_Bare\)"):
+        subsystem_world_position(_Sub(STAR_CANNON), _Bare())
 
 
 def test_ship_rotation_is_applied_after_the_part_transform():

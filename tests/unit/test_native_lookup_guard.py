@@ -682,7 +682,6 @@ HELPERS = {
     (_HB + "aitree.cc", "aitree::preprocess_step"): H(obj=0, name=0),
     (_HB + "aitree.cc", "aitree::preprocess_step_impl"): H(obj=3, name=3),
     # articulation_native.cc
-    (_HB + "articulation_native.cc", "articulation::attr_or_none"): H(obj=0, name=1),
     (_HB + "articulation_native.cc", "articulation::bridge"): H(name=0),
     (_HB + "articulation_native.cc", "articulation::call_module"): H(mod=0, name=1),
     # audio_attach.cc
@@ -955,8 +954,9 @@ _OBSERVER = ("python callee: a TEST-ONLY observer's body -- the host's own funct
 _DEV = "python callee: `developer_mode` is a VALUE the host sets (plan L2)"
 _SCRIPT = "python callee: the SDK script instance's own method (a Python class), not an App object"
 _TORP_MOD = "python callee: a torpedo script MODULE's function (SDK Python, plan P)"
-_ROWLESS_ART = ("fallback: no articulation record (a non-App part / property; A6-4 OD-A1 re-gates "
-                "the record-less arms by type)")
+_ROWLESS_ART = ("fallback: a PART or PROPERTY argument that is no template / native property "
+                "(a double, a physical_parents.PropRef; Ruling CPA-17 OD-A3: these stay). The "
+                "SHIP argument is routed by type and refused (A6-4)")
 _CLASS_PROBE = ("fallback: a class-MRO presence probe (engine.core.ids.implements' C twin, "
                 "_PyType_Lookup): nothing is called by name; the call that follows is gated "
                 "(ncall / call: call_native)")

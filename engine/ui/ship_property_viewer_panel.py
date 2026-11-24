@@ -388,7 +388,10 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         # be recorded ~0.9 ship units out at a wingtip. force_pose writes the
         # ONE dict every reader of a live pose consults, so the mesh, the
         # pins and the derived-box queries all resolve the same angle.
-        _articulation.force_pose(ship, None)
+        # No ship (the panel opened with no player): nothing to pose. The C
+        # query refuses anything that is not a ship, None included.
+        if ship is not None:
+            _articulation.force_pose(ship, None)
         # No part node survives a reopen: the pose just forced is the NIF
         # pose, which is what "no State Transformation selected" means.
         _spv.select_part_node(None, None)
@@ -507,7 +510,9 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         # the articulation step eases the rig from there toward the ship's state over
         # each part's transition, exactly as it would after an open/close with
         # nothing selected.
-        _articulation.force_pose(self._ship_getter(), None)
+        ship = self._ship_getter()
+        if ship is not None:
+            _articulation.force_pose(ship, None)
         _articulation.set_dev_override(None)
         _spv.select_model_part(None, self._model_part_nodes)
         self._applied_part_pose = None

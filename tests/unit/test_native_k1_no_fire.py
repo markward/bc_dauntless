@@ -42,6 +42,7 @@ from engine.appc import physical_parents  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.art_ship import art_ship  # noqa: E402
 from tests.helpers import register_spy  # noqa: E402
 
 _switch = k1._switch     # the dispatch module's per-test reset (autouse)
@@ -389,9 +390,9 @@ def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
         forget_row(vorcha)
         sub_h = handle_of(galaxy.GetPhaserSystem())
         assert (sub_h >> nc._KIND_SHIFT) != nc._kind("Object")
-        class _StandIn(NativeBase):
-            pass
-        stand_in = _StandIn()
+        # A real ship (the pump's bookkeeping reads its leaf: only a ship
+        # has one) whose native base names a row of ANOTHER kind.
+        stand_in = art_ship(name="StandIn")
         native_set_handle(stand_in, sub_h)
         ships = [galaxy, vorcha, types.SimpleNamespace(), stand_in]
         seen = []

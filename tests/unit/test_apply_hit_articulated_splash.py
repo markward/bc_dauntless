@@ -25,6 +25,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.subsystems import subsystem_world_position
 import App
 from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 STAR_CANNON = (1.008, 0.450, -0.670)   # BoP starboard wingtip, rest pose
 
@@ -45,8 +46,10 @@ class _Sub:
     def IsDestroyed(self):      return False
 
 
-class _Ship(App.TGEventHandlerObject):
-    """A Bird of Prey with both wings at their authored cruise pose."""
+class _Ship(ArtShip):
+    """A Bird of Prey with both wings at their authored cruise pose: a real
+    ship (its pose state is its record's) carrying the test's subsystem
+    doubles for the Python oracle."""
 
     def __init__(self, subs, wings_up=True):
         super().__init__()

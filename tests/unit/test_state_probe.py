@@ -313,6 +313,11 @@ def _old_read(obj, name):
     if name in _ART_READS:
         import _dauntless_host as _h
         from types import MappingProxyType
+        # Only a ship (an ObjectClass) has the state; the C read refuses
+        # anything else, which never held the old attribute either.
+        from engine.appc.objects import ObjectClass
+        if not isinstance(obj, ObjectClass):
+            raise AttributeError(name)
         v = getattr(_h, _ART_READS[name])(obj)
         if v is None:
             raise AttributeError(name)

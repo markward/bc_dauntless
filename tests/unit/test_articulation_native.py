@@ -323,3 +323,67 @@ def test_pose_for_part_views_the_state_again_after_the_parts_getname():
 
     assert articulation.pose_for_part(s, _Part()) == POSE2
     assert len(kept) == 4096
+
+
+class _NoRecord:
+    """An object that is no ObjectClass, with everything the deleted
+    attribute arms read or wrote."""
+    _articulation_leaf = LEAF
+    _articulation_poses = {"native wing": POSE}
+    _articulation_transitions = {}
+
+
+_SHIP_ENTRIES = (
+    # (name, call(ship), is a write)
+    ("art_leaf", lambda s: _h.art_leaf(s), False),
+    ("art_poses", lambda s: _h.art_poses(s), False),
+    ("art_transitions", lambda s: _h.art_transitions(s), False),
+    ("transitions_of", lambda s: articulation.transitions_of(s), False),
+    ("pose_for_part", lambda s: articulation.pose_for_part(s, "native wing"),
+     False),
+    ("posed_part_names", lambda s: articulation.posed_part_names(s), False),
+    ("leaf_for", lambda s: articulation.leaf_for(s), True),
+    ("art_set_leaf", lambda s: _h.art_set_leaf(s, "x"), True),
+    ("force_pose", lambda s: articulation.force_pose(s, "warp"), True),
+    ("force_part_pose",
+     lambda s: articulation.force_part_pose(s, "native wing", POSE), True),
+    ("force_state_poses",
+     lambda s: articulation.force_state_poses(s, {"native wing": POSE}),
+     True),
+)
+
+
+@pytest.mark.parametrize("name,call,write", _SHIP_ENTRIES,
+                         ids=[e[0] for e in _SHIP_ENTRIES])
+def test_articulation_refuses_a_non_object_after_the_thread_check(
+        name, call, write, off_main):
+    """A ship argument that is no ObjectClass (None too) has no native
+    record: RuntimeError "<entry>: no native record (<type>)", none of its
+    attributes read or written (Ruling CPA-17 OD-A2, CPA-36). A write
+    checks the thread FIRST: off the main thread the refusal is the
+    thread's."""
+    art_members.set_rig(LEAF, (_part(),))
+    for ship, tname in ((_NoRecord(), "_NoRecord"), (None, "NoneType")):
+        before = dict(vars(ship)) if ship is not None else None
+        with pytest.raises(RuntimeError) as e:
+            call(ship)
+        assert str(e.value).endswith(": no native record (%s)" % tname), e.value
+        if ship is not None:
+            assert vars(ship) == before
+    if write:
+        off_main()
+        with pytest.raises(RuntimeError) as e:
+            call(_NoRecord())
+        assert "main thread" in str(e.value), e.value
+        assert "no native record" not in str(e.value)
+
+
+def test_the_test_helper_fails_closed_on_a_non_object():
+    """art_members writes and reads a real ship's record only (A64-10)."""
+    for use in (lambda o: art_members.set_leaf(o, "x"),
+                lambda o: art_members.leaf(o),
+                lambda o: art_members.put(o, poses={})):
+        o = _NoRecord()
+        with pytest.raises(TypeError):
+            use(o)
+        assert vars(o) == {}

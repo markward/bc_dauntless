@@ -99,8 +99,34 @@ def _subsystem_world_position(ship, subsystem):
     """The deleted combat._subsystem_world_position forwarder: the splash
     catchment centre, subsystems.subsystem_world_position (the one Python
     mount formula, articulation included)."""
-    from engine.appc.subsystems import subsystem_world_position
-    return subsystem_world_position(subsystem, ship)
+    from engine.appc.objects import ObjectClass
+    if isinstance(ship, ObjectClass):
+        from engine.appc.subsystems import subsystem_world_position
+        return subsystem_world_position(subsystem, ship)
+    return _fake_ship_mount(ship, subsystem)
+
+
+def _fake_ship_mount(ship, subsystem):
+    """The mount on a test's FAKE ship (no ObjectClass: it has no native
+    record, and the C articulation queries refuse it; Ruling CPA-36). A
+    fake has no rig, so the part pose is identity and the mount is the
+    rest of subsystems._subsystem_world_position, operand for operand:
+    ship_loc + R . local. A test whose ship is articulated builds a real
+    one (tests/helpers/art_ship.py; art_members refuses a fake)."""
+    from engine.appc.math import TGMatrix3, TGPoint3
+    if not hasattr(ship, "GetWorldLocation"):
+        return TGPoint3(0.0, 0.0, 0.0)
+    ship_pos = ship.GetWorldLocation()
+    local = subsystem.GetPosition() if hasattr(subsystem, "GetPosition") else None
+    if not isinstance(local, TGPoint3):
+        return TGPoint3(ship_pos.x, ship_pos.y, ship_pos.z)
+    offset = TGPoint3(local.x, local.y, local.z)
+    if hasattr(ship, "GetWorldRotation"):
+        rot = ship.GetWorldRotation()
+        if isinstance(rot, TGMatrix3):
+            offset.MultMatrixLeft(rot)
+    return TGPoint3(ship_pos.x + offset.x, ship_pos.y + offset.y,
+                    ship_pos.z + offset.z)
 
 
 def _shield_face_from_hit_point(ship, hit_point) -> int:

@@ -6,35 +6,37 @@ direct attribute write (``ship._articulation_leaf = "birdofprey"``,
 ``ship._articulation_poses = {...}``), through descriptors that pushed into
 the ship's row. They are its native record's members now and no attribute
 holds them: these are those writes and reads. An object that is no
-ObjectClass (a test double) keeps its own attributes, as the C queries read
-them. Production code calls `engine.appc.articulation`; only tests use
-these.
+ObjectClass (a test double) has no record: the C queries refuse it, and
+these fail closed with TypeError (build a real ship:
+tests/helpers/art_ship.py). Production code calls
+`engine.appc.articulation`; only tests use these.
 """
 import _dauntless_host as _h
 
 _UNSET = object()
 
 
-def _is_object(obj) -> bool:
+def _need_object(obj, what) -> None:
     from engine.appc.objects import ObjectClass
-    return isinstance(obj, ObjectClass)
+    if not isinstance(obj, ObjectClass):
+        raise TypeError(
+            "art_members.%s: %s is no ObjectClass and has no articulation "
+            "record (tests/helpers/art_ship.py builds a real ship)"
+            % (what, type(obj).__name__))
 
 
 def set_leaf(obj, leaf) -> None:
     """The ship's hardpoint leaf (None: not resolved; "" resolved with no
     rig), as the deleted `_articulation_leaf` write: the part-slot
     bookkeeping runs (native_combat._art_leaf_written)."""
-    if _is_object(obj):
-        _h.art_set_leaf(obj, leaf)
-    else:
-        obj._articulation_leaf = leaf
+    _need_object(obj, "set_leaf")
+    _h.art_set_leaf(obj, leaf)
 
 
 def leaf(obj):
     """The ship's leaf as written, or None (not resolved)."""
-    if _is_object(obj):
-        return _h.art_leaf(obj)
-    return getattr(obj, "_articulation_leaf", None)
+    _need_object(obj, "leaf")
+    return _h.art_leaf(obj)
 
 
 def put(obj, poses=_UNSET, transitions=_UNSET) -> None:
@@ -43,12 +45,7 @@ def put(obj, poses=_UNSET, transitions=_UNSET) -> None:
     poses write re-derives the flag and the pose table
     (native_combat.push_posed_parts), as the deleted OwnedPoseMap setter
     did. A value the state cannot hold raises TypeError, nothing written."""
-    if not _is_object(obj):
-        if poses is not _UNSET:
-            obj._articulation_poses = poses
-        if transitions is not _UNSET:
-            obj._articulation_transitions = transitions
-        return
+    _need_object(obj, "put")
     kw = {}
     if poses is not _UNSET:
         kw["poses"] = poses
