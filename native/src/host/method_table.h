@@ -59,8 +59,7 @@
 // `PyObject_CallMethod*` on the name, or by calling the name outright;
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
-//   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
-//                    (:96, :127)                                       T19
+//   contacts_refresh.cc  the contact refresh's GetTranslate (:94)  T19b S5
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
