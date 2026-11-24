@@ -37,8 +37,9 @@
 // under THE PATTERN; on a throw it returns the signature's error value
 // (nullptr, or -1 for int / Py_ssize_t). A tp_dealloc reports the error as
 // unraisable (the type as its object), keeps a pending error and untracks a
-// GC object first: the object leaks instead of std::terminate. A
-// tp_traverse is `nothrow<&f>` and f is declared noexcept (a GC pass never
+// GC object first: the object leaks instead of std::terminate. That
+// void(PyObject*) shape is tp_dealloc's ONLY (see Guard<F, void(*)(PyObject*)>).
+// A tp_traverse is `nothrow<&f>` and f is declared noexcept (a GC pass never
 // sees a Python error). A noexcept f is its own trampoline. The trampoline
 // is keyed by f's ADDRESS, so two rows naming one function share one.
 // Spellings: a PyMethodDef row `{"name", cxx_errors::meth<&f>(), flags,
@@ -58,6 +59,11 @@
 // (tp_init, mp_ass_subscript), "entry.ssize_ass", "entry.objobj",
 // "entry.inquiry" (tp_clear), "entry.ssize" (tp_hash, mp_length),
 // "entry.new", "entry.richcompare", "entry.vectorcall", "entry.dealloc".
+// The name follows f's DECLARED C signature, not the row's flags: a
+// METH_NOARGS function declared with one parameter, PyObject*(PyObject*),
+// fires "entry.unary". A function-pointer signature not listed still
+// compiles (the generic Guard below) and fires the default "entry"; only a
+// non-function F fails to compile.
 // Not wrapped, by rule: a CPython function in a slot or getset (`Py...`,
 // C, cannot throw), a noexcept f (its own trampoline: cxx_set_fault, the
 // shuttle tick), a parameter that carries an already-guarded function
@@ -263,8 +269,12 @@ DAUNTLESS_CXX_COLD inline void unraisable_from_current(PyObject* self) noexcept 
 #endif
 }
 
+// Undefined for a non-function F, which does not compile. Every function
+// pointer matches a specialisation below: a signature kEntryFault does not
+// list compiles too, with the fault name "entry" (the source guard, not
+// the compiler, checks the slot it is registered in).
 template <auto F, class Sig = decltype(F)>
-struct Guard;  // undefined: an unknown signature does not compile
+struct Guard;
 
 template <auto F, class R, class... A>
 struct Guard<F, R (*)(A...)> {
@@ -278,8 +288,14 @@ struct Guard<F, R (*)(A...)> {
         }
     }
 };
+// tp_dealloc ONLY. Any void(PyObject*) F lands here, and this shape
+// untracks the object and reports the error as unraisable: right for a
+// dealloc, wrong for a tp_finalize / tp_del (the object lives on, still
+// tracked) or a PyCapsule destructor. Those need their own shape here
+// first; tests/unit/test_raw_entry_guard.py refuses guarded<> in a
+// tp_finalize or tp_del slot (none is registered today).
 template <auto F>
-struct Guard<F, void (*)(PyObject*)> {  // tp_dealloc (the only void entry)
+struct Guard<F, void (*)(PyObject*)> {
     static void call(PyObject* self) noexcept {
         try {
             if (g_fault != nullptr) fault_fire(kEntryFault<void (*)(PyObject*)>);
@@ -293,8 +309,14 @@ template <auto F, class R, class... A>
 struct Guard<F, R (*)(A...) noexcept> {  // cannot throw: F itself, no frame, no fault point
     static constexpr R (*call)(A...) noexcept = F;
 };
+// A getset's absent setter, spelled `cxx_errors::guarded<nullptr>` (or
+// plain `nullptr`). A row macro that takes the setter's NAME and spells
+// `guarded<&set>` (shuttle_native.cc SR_GETSET) cannot take one: `&nullptr`
+// is a compile error, never a silent raw entry; write that row by hand.
+// particle_records.cc's PR_D / PR_I take a field, not a setter: theirs is
+// always set_d / set_i.
 template <>
-struct Guard<nullptr> {  // a getset's absent setter
+struct Guard<nullptr> {
     static constexpr std::nullptr_t call = nullptr;
 };
 }  // namespace detail
