@@ -94,7 +94,7 @@ def _install_hull(ship, max_hp: float, radius_gu: float) -> None:
     hull.SetRadius(float(radius_gu))
     # The hull slot written as SetHull's slot write without its attach (no
     # parent ship, no consumer: the deleted direct `ship._hull = hull`).
-    _h.ship_set_slot(ship, 11, hull)
+    _h.ship_set_slot(ship, _h.SHIP_SLOT_HULL, hull)
 
 
 def _install_ship_property(ship) -> None:

@@ -205,6 +205,39 @@ def test_the_row_backed_state_parks_with_the_record():
     ship.ClearAI(0)
 
 
+SLOT_GETTERS = (
+    "GetSensorSubsystem", "GetImpulseEngineSubsystem",
+    "GetWarpEngineSubsystem", "GetTorpedoSystem", "GetPhaserSystem",
+    "GetPulseWeaponSystem", "GetTractorBeamSystem", "GetShieldSubsystem",
+    "GetPowerSubsystem", "GetRepairSubsystem", "GetCloakingSubsystem",
+    "GetHull")
+
+
+def test_the_hull_slot_constant_names_get_hulls_slot():
+    """ship_set_slot's index is GetSubsystems' order; SHIP_SLOT_HULL is the
+    one index engine Python uses (a rock's hull), exported by C so no caller
+    spells the number. It writes the slot GetHull reads and no other, and
+    it is the last of the twelve."""
+    ship = ShipClass_Create("Slots")
+    hull = ShipSubsystem("Hull")
+    _h.ship_set_slot(ship, _h.SHIP_SLOT_HULL, hull)
+    assert [g for g in SLOT_GETTERS if getattr(ship, g)() is hull] \
+        == ["GetHull"]
+    assert SLOT_GETTERS.index("GetHull") == _h.SHIP_SLOT_HULL
+    assert list(ship.GetSubsystems())[-1] is hull
+    with pytest.raises(IndexError):
+        _h.ship_set_slot(ship, _h.SHIP_SLOT_HULL + 1, hull)
+
+
+def test_each_slot_index_writes_its_getters_slot_in_order():
+    ship = ShipClass_Create("Slots")
+    subs = [ShipSubsystem("S%d" % i) for i in range(len(SLOT_GETTERS))]
+    for i, sub in enumerate(subs):
+        _h.ship_set_slot(ship, i, sub)
+    assert [getattr(ship, g)() for g in SLOT_GETTERS] == subs
+    assert list(ship.GetSubsystems()) == subs
+
+
 def test_setup_properties_calls_the_subsystems_c_setters_not_a_patch(
         monkeypatch):
     from engine.appc.properties import HullProperty

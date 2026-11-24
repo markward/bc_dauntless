@@ -1195,6 +1195,9 @@ int install(PyObject* module) {
         if ((*e.slot = intern(e.s)) == nullptr) return -1;
     if (PyModule_AddFunctions(module, kModuleMethods) < 0) return -1;
     if (PyModule_AddFunctions(module, kFieldMethods) < 0) return -1;
+    // ship_set_slot's index for the hull, so no Python caller spells the
+    // number (a rock's hull, engine/rocks/rock.py).
+    if (PyModule_AddIntConstant(module, "SHIP_SLOT_HULL", kHull) < 0) return -1;
     return PyModule_AddFunctions(module, kExportMethods);
 }
 

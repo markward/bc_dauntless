@@ -24,6 +24,18 @@ def test_rock_class_create_explicit_hull_and_mass_win():
     assert r.GetMass() == 7.0
 
 
+def test_the_rocks_hull_is_written_by_the_exported_slot_constant():
+    """rock.py names the hull slot by the C constant, never a number."""
+    import ast
+    import inspect
+    from engine.rocks import rock
+    calls = [n for n in ast.walk(ast.parse(inspect.getsource(rock)))
+             if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "ship_set_slot"]
+    assert [ast.unparse(c.args[1]) for c in calls] == ["_h.SHIP_SLOT_HULL"]
+
+
 def test_rock_model_override_is_a_catalogue_fragment():
     from engine.rocks.rock import RockClass_Create, rock_model_override
     r = RockClass_Create(1.2, family="silicate", seed="abc", name="p")
