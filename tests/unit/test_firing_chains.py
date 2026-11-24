@@ -118,3 +118,44 @@ def test_torpedo_system_set_single_fire_is_real_base_surface():
     assert sys_.GetSingleFire() == 1
     sys_.SetSingleFire(0)
     assert sys_.GetSingleFire() == 0
+
+
+def test_active_chain_groups_reads_the_mode_after_the_chains_length():
+    """A property that is no App class (a test double, a template's data
+    bag) is asked for its chains by attribute, so the list can be a subclass
+    whose `__len__` runs Python: here it moves the system's row and changes
+    its chain mode. The mode is read from the row AFTER the length
+    (checkpoint A sweep A9a fix round 1, M2)."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat
+    from tests.helpers import row_growth
+
+    sys_ = WeaponSystem("Torpedoes")
+    state = {"armed": False, "lens": 0}
+
+    class _Chains(list):
+        def __len__(self):
+            state["lens"] += 1
+            if state["armed"] and state["lens"] == 2:     # 1: the truth test
+                state["armed"] = False
+                keep = state.setdefault("keep", [])
+                state["moved"] = row_growth.grow_until_moved(
+                    _h.handle_of(sys_), lambda: WeaponSystem("Filler"), keep)
+                sys_.SetFiringChainMode(1)
+            return list.__len__(self)
+
+    class _Bag:
+        def GetFiringChains(self):
+            return _Chains([("Single", [1, 2, 3]), ("Dual", [5, 3])])
+
+    native_combat.configure({})
+    try:
+        sys_.SetProperty(_Bag())
+        assert _h.handle_of(sys_) is not None
+        assert sys_._active_chain_groups() == [1, 2, 3]
+        state["lens"] = 0
+        state["armed"] = True
+        assert sys_._active_chain_groups() == [5, 3]
+        assert state["moved"]
+    finally:
+        native_combat.reset()

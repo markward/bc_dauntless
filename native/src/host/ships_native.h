@@ -127,8 +127,8 @@ int write_slot(PyObject* ship, int i, PyObject* value);
 // row, each handle re-derived from its keep. A ShipClass's only (by its
 // real type): any other Object row is left alone. Python code can run in a
 // module attribute read, an exact dict's item writes (a dropped value's
-// dealloc) and the kept target's truth test; any error is cleared, and a C++ exception (an allocation's) loses the
-// references, never escapes.
+// dealloc) and the kept target's truth test; any error is cleared, and a
+// C++ exception (an allocation's) loses the references, never escapes.
 void park_refs(PyObject* o, const dauntless::combat::ObjectRow& row,
                dauntless::combat::ObjectRow& parked) noexcept;
 // unpark_refs takes the row's HANDLE and fetches the row itself, after the

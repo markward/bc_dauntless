@@ -309,11 +309,15 @@ int cannot_hold(int m, PyObject* value, const char* why) {
     return -1;
 }
 
-// A TGPoint3? 1, 0, -1.
+// A TGPoint3 by its REAL type (F3: never PyObject_IsInstance, which
+// honours a `__class__` claim and runs a metaclass's __instancecheck__;
+// checkpoint A sweep A9c)? 1, 0, -1. Runs no Python once the class is
+// cached.
 int is_point(PyObject* v) {
     PyObject* cls = point_cls();
     if (cls == nullptr) return -1;
-    return PyObject_IsInstance(v, cls);
+    return PyType_Check(cls) && PyObject_TypeCheck(v, reinterpret_cast<PyTypeObject*>(cls)) ? 1
+                                                                                            : 0;
 }
 
 // A TGPoint3's three components, each held exactly. 1, 0 (a component the
@@ -348,6 +352,12 @@ std::int64_t ref_for(const Rec& rec, PyObject* value, cb::Kind kind, const char*
 
 // A handle's object (None for a collected one), None for -1, `keep[i]`
 // (or the keep itself for i < 0) for -2. NEW.
+//
+// RUNS NO PYTHON (checkpoint A sweep A9a fix round 1, I1): read_member and
+// park hold a row / parked record across this. An indexed keep (the mount
+// key's) is the private tuple write_member and park store, read in place;
+// anything else found there (only a poke into the instance dict puts it
+// there) is never asked for an item and reads as no referent.
 PyObject* ref_read(std::int64_t h, PyObject* keep, int i) {
     if (h >= 0) {
         PyObject* o = rowobj::borrowed(h);
@@ -357,9 +367,7 @@ PyObject* ref_read(std::int64_t h, PyObject* keep, int i) {
     if (i < 0) return Py_NewRef(keep);
     if (PyTuple_Check(keep) && i < PyTuple_GET_SIZE(keep))
         return Py_NewRef(PyTuple_GET_ITEM(keep, i));
-    PyObject* item = PySequence_GetItem(keep, i);
-    if (item == nullptr) PyErr_Clear();
-    return item != nullptr ? item : Py_NewRef(Py_None);
+    Py_RETURN_NONE;
 }
 
 double& float_of(TorpedoRow& r, int m) {
@@ -581,7 +589,9 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
             const std::int64_t sh = ref_for(now, it[4], cb::Kind::Subsystem, "_mount_key");
             if (sh == -3) return -1;
             if (put_mount(now, true, th, sh, off) < 0) return -1;
-            return dict_set(t, n.mount_keep, value);
+            // The keep is the private tuple, never the caller's object: a
+            // later read takes its items in place (ref_read runs no Python).
+            return dict_set(t, n.mount_keep, seq.get());
         }
     }
 }

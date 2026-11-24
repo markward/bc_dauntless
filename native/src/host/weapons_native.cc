@@ -745,10 +745,15 @@ PyObject* ws_active_chain_groups(PyObject* self, PyObject*) {
     const int t = PyObject_IsTrue(chains.get());
     if (t < 0) return nullptr;
     if (!t) return Py_BuildValue("[i]", 0);
-    const Row* r = rd(self);
-    if (r == nullptr) return nullptr;
     const Py_ssize_t len = PyObject_Length(chains.get());
     if (len < 0) return nullptr;
+    // The row AFTER the length: a property that is no App class is asked by
+    // attribute (sh::prop_call), so the list may be a subclass whose
+    // __len__ runs Python that moves the row. The mode is copied out at
+    // once; nothing below reads the row (checkpoint A sweep A9a fix round 1,
+    // M2).
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
     Ref mode(PyLong_FromLongLong(r->wsys()._firing_chain_mode));
     Ref ln(PyLong_FromSsize_t(len));
     Ref idx(mode && ln ? PyNumber_Remainder(mode.get(), ln.get()) : nullptr);

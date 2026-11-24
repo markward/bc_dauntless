@@ -165,3 +165,33 @@ def test_aim_point_with_pose_of_and_no_subsystem_is_the_supplied_centre():
     p._sub = None
     a = target_aim_point(p, pose_of=lambda o: (TGPoint3(300, 5, 0), _identity()))
     assert (a.x, a.y, a.z) == (300, 5, 0)
+
+
+def test_aim_point_with_pose_of_follows_a_deflected_part_of_a_rigged_target():
+    """The half of the pose_of path an unrigged ship cannot show: the mount
+    is read from the REAL target through C, so a subsystem on an articulated
+    part (a Bird of Prey's wing cannon, wings up) is aimed at where the part
+    IS, placed with the supplied pose -- not at its rest mount."""
+    from engine.appc import articulation, part_pose
+    from engine.appc.articulation import part_transform_point
+    from tests.helpers.art_ship import art_ship
+    leaf, cannon = "birdofprey", (1.008, 0.450, -0.670)
+    tgt = art_ship(leaf, poses={
+        part.GetName(): part_pose.interpolate(
+            part_pose.IDENTITY, part.pose_for("cruise"), part.anchor, 1.0)
+        for part in articulation.rig_for(leaf)
+    }, loc=(200.0, 0.0, 0.0))
+    sub = _Sub("Star Cannon"); _sm.put(sub, _position=TGPoint3(*cannon))
+    sub.SetParentShip(tgt)
+    p = _ship(TGPoint3(0, 0, 0), _identity()); p._t = tgt; p._sub = sub
+    R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
+    a = target_aim_point(p, pose_of=lambda o: (TGPoint3(300, 5, 0), R))
+
+    def placed(body):
+        v = TGPoint3(*body); v.MultMatrixLeft(R)
+        return (300 + v.x, 5 + v.y, v.z)
+
+    posed = placed(part_transform_point(tgt, cannon))
+    rest = placed(cannon)
+    assert math.dist(posed, rest) > 0.5          # the wing really is up
+    assert math.dist((a.x, a.y, a.z), posed) < 1e-5

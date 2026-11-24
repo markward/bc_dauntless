@@ -924,15 +924,21 @@ void unpark_refs_body(PyObject* o, std::int64_t oh) {
     // and move the row (OD-R7) or drop the keep. The row is fetched only
     // after it (and after the hold's release), and nothing below runs
     // Python before the row's last write (checkpoint A sweep A9a item 2).
+    // The same Python can replace the object's instance dict: `d` is
+    // BORROWED, so it is read again after the test too; a failed test reads
+    // "no target" and its error is cleared at once (fix round 1, M1).
     int has_target = 0;
     {
         Ref held;
         if (PyObject* keep = d != nullptr ? PyDict_GetItemWithError(d, n.target_keep) : nullptr) {
             Py_INCREF(keep);
             held = Ref(keep);
-            has_target = PyObject_IsTrue(keep) > 0 ? 1 : 0;
+            const int truth = PyObject_IsTrue(keep);
+            if (truth < 0) PyErr_Clear();
+            has_target = truth > 0 ? 1 : 0;
         }
     }
+    d = exact_dict(o);
     Row* rp = mirror().object_mut(oh);
     if (rp == nullptr) return;  // the row went with the truth test
     Row& row = *rp;

@@ -569,6 +569,34 @@ def test_a_failed_tracking_allocation_leaves_no_orphan_rock(world):
     assert pset.GetObject("Field Rock 0005") is rock
 
 
+def test_a_failed_tracking_allocation_keeps_the_rocks_remembered_damage(world):
+    """The same failure for a rock that left damaged: its remembered hull
+    fraction is consumed only after the slot is reserved, so the faulted
+    tick loses nothing and the next tick brings it back damaged (not at
+    full hull)."""
+    pset, player = world
+    r = FakeR([hit(5, 100.0)])
+    promotion.tick(player, pset, 0.0, r)
+    hull = promotion.promoted()[5].GetHull()
+    hull.SetCondition(hull.GetMaxCondition() * 0.25)
+    _move_player(player, -600.0)
+    r.hits = []
+    promotion.tick(player, pset, 1.0, r)         # demoted, damage remembered
+    assert promotion.promoted() == {}
+    _move_player(player, 0.0)
+    r.hits = [hit(5, 100.0)]
+    _h.cxx_set_fault("promotion.track")
+    try:
+        promotion.tick(player, pset, 2.0, r)     # the tick swallows and logs
+    finally:
+        _h.cxx_set_fault(None)
+    assert promotion.promoted() == {}
+    assert pset.GetObject("Field Rock 0005") is None
+    promotion.tick(player, pset, 3.0, r)
+    h2 = promotion.promoted()[5].GetHull()
+    assert h2.GetCondition() / h2.GetMaxCondition() == pytest.approx(0.25)
+
+
 def test_a_failed_reap_allocation_keeps_the_rock_tracked(world):
     """Reaping a dying rock records its key as destroyed (an allocation)
     before it lets the rock go: a failure there leaves the rock tracked,

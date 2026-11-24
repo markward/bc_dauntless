@@ -147,7 +147,9 @@ PyObject* pop_promoted(Key key) {
 // only allocation tracking needs, so set_promoted after it cannot throw and
 // no rock is left in a set untracked (no half state after a C++ error;
 // checkpoint A sweep A9a item 12). Throws std::bad_alloc; TEST-ONLY fault
-// point "promotion.track".
+// point "promotion.track". reserve(size + 1) gives up the vector's
+// geometric growth (an exact-fit reallocation per new rock at capacity):
+// accepted, g_promoted never holds more than the promote_max dial.
 void reserve_promoted() {
     cxx_errors::fault_point("promotion.track");
     g_promoted.reserve(g_promoted.size() + 1);
@@ -564,6 +566,10 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
         Ref c(call(rock.get(), n.SetHailable, {off.get()}));
         if (!c) return -1;
     }
+    // The tracking slot BEFORE the remembered damage is consumed and before
+    // the add: a throw here loses nothing (the key keeps its fraction, no
+    // rock is in the set), and tracking the rock cannot fail after.
+    reserve_promoted();
     if (g_damaged.count(key) != 0) {
         Ref hull(call(rock.get(), n.GetHull, {}));
         if (!hull) return -1;
@@ -581,7 +587,6 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
     // try: view_set.AddObjectToSet(rock, name) finally: track it if it is
     // in the set -- a raising add (e.g. a set handler) may still have
     // inserted the rock: never orphan it.
-    reserve_promoted();   // before the add: tracking it cannot fail after
     Ref added(call(view_set, n.AddObjectToSet, {rock.get(), name.get()}));
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
     if (!added) PyErr_Fetch(&t, &v, &tb);

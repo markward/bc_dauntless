@@ -223,7 +223,7 @@ def test_set_velocity_refuses_what_a_ship_refuses(bad, exc):
     lambda t: t.SetVelocity(None),
 ], ids=["SetDamage", "SetTargetOffset", "SetGuidanceLifetime", "raw",
         "SetVelocity", "SetVelocity-bad-value"])
-def test_an_off_main_torpedo_write_is_refused_first(call):
+def test_an_off_main_torpedo_write_is_refused_first(call, request):
     t = Torpedo()
     before = {n: _member(t, n) for n in ("_damage", "_guidance_lifetime",
                                          "_age")}
@@ -239,6 +239,11 @@ def test_an_off_main_torpedo_write_is_refused_first(call):
     th.start()
     th.join()
     assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    # The entry's own thread refusal: its name leads the message.
+    entry = {"raw": "torpedo_set_members",
+             "SetVelocity-bad-value": "SetVelocity"}.get(
+                 request.node.callspec.id, request.node.callspec.id)
+    assert str(errors[0]).startswith("Torpedo.%s:" % entry), errors[0]
     assert {n: _member(t, n) for n in before} == before
     assert t.GetTargetOffset() is None
     v = t.GetVelocityTG()
@@ -415,3 +420,136 @@ def test_a_mount_key_list_emptied_by_its_number_check_is_still_written(live):
     _h.torpedo_set_members(t, _mount_key=key)
     assert key == []
     assert _member(t, "_mount_key") == (None, 1.0, 2.0, 3.0, None)
+
+
+# ── The mount keep is the private tuple (A9a fix round 1, I1) ───────────────
+
+class _HostileKey(list):
+    """A mount key whose item read runs `hook()` (and counts the reads)."""
+
+    hook = None
+    reads = 0
+
+    def __getitem__(self, i):
+        type(self).reads += 1
+        hook, self.hook = self.hook, None
+        if hook is not None:
+            hook()
+        return list.__getitem__(self, i)
+
+
+class _NoRowTarget:
+    """A mount target the mirror cannot name (it is read from the keep)."""
+
+
+@pytest.fixture
+def hostile_key():
+    _HostileKey.reads = 0
+    yield _HostileKey
+    _HostileKey.reads = 0
+
+
+def test_a_parked_mount_key_read_runs_no_item_read_of_the_callers_list(live, hostile_key):
+    """The keep is the private tuple write_member built, never the caller's
+    list: a parked read (every referent comes from the keep) runs none of
+    its `__getitem__`, so nothing can register the torpedo (and free the
+    parked record) under the read."""
+    t = Torpedo()
+    target = _NoRowTarget()
+    key = hostile_key([target, 1.0, 2.0, 3.0, None])
+    key.hook = lambda: projectiles._active.append(t)
+    _h.torpedo_set_members(t, _mount_key=key)
+    assert type(t.__dict__["_mount_key_keep"]) is tuple
+    got = _member(t, "_mount_key")
+    assert hostile_key.reads == 0
+    assert "_k3_row" not in t.__dict__
+    assert got == (target, 1.0, 2.0, 3.0, None) and got[0] is target
+
+
+def test_a_rows_mount_key_read_runs_no_item_read_that_could_move_the_row(live, hostile_key):
+    """The same for a table row whose mount target the mirror cannot name:
+    an item read that grew the torpedo table would move the row under it."""
+    t = Torpedo()
+    projectiles._active.append(t)
+    target = _NoRowTarget()
+    others = []
+    key = hostile_key([target, 4.0, 5.0, 6.0, None])
+
+    def _grow():
+        for _ in range(4096):
+            o = Torpedo()
+            others.append(o)
+            projectiles._active.append(o)
+    key.hook = _grow
+    _h.torpedo_set_members(t, _mount_key=key)
+    got = _member(t, "_mount_key")
+    assert hostile_key.reads == 0 and others == []
+    assert got == (target, 4.0, 5.0, 6.0, None) and got[0] is target
+
+
+def test_parking_a_row_runs_no_item_read_of_the_mount_key(live, hostile_key):
+    """park reads the mount key before it copies the row: no item read of
+    the caller's list runs there either."""
+    t = Torpedo()
+    projectiles._active.append(t)
+    target = _NoRowTarget()
+    others = []
+    key = hostile_key([target, 7.0, 8.0, 9.0, None])
+
+    def _grow():
+        for _ in range(4096):
+            o = Torpedo()
+            others.append(o)
+            projectiles._active.append(o)
+    key.hook = _grow
+    _h.torpedo_set_members(t, _mount_key=key)
+    projectiles._active.remove(t)
+    assert hostile_key.reads == 0 and others == []
+    assert "_k3_row" not in t.__dict__
+    got = _member(t, "_mount_key")
+    assert got == (target, 7.0, 8.0, 9.0, None) and got[0] is target
+
+
+def test_a_poked_mount_keep_that_is_no_tuple_is_read_as_no_referent(live, hostile_key):
+    """Only C writes the keep, and only a tuple. Something else poked into
+    the dict is never asked for an item (no Python under the record)."""
+    t = Torpedo()
+    target = _NoRowTarget()
+    _h.torpedo_set_members(t, _mount_key=(target, 1.0, 2.0, 3.0, None))
+    key = hostile_key([target, 1.0, 2.0, 3.0, None])
+    key.hook = lambda: projectiles._active.append(t)
+    t.__dict__["_mount_key_keep"] = key
+    got = _member(t, "_mount_key")
+    assert hostile_key.reads == 0
+    assert got == (None, 1.0, 2.0, 3.0, None)
+
+
+# ── A point is a TGPoint3 by its REAL type (checkpoint A sweep A9c, F3) ─────
+
+class _ClaimsPoint:
+    """No TGPoint3: only its `__class__` says so."""
+
+    x, y, z = 7.0, 8.0, 9.0
+    __class__ = property(lambda self: TGPoint3)
+
+
+def test_a_torpedo_point_member_asks_the_values_real_type():
+    fake = _ClaimsPoint()
+    assert isinstance(fake, TGPoint3)                # the claim
+    t = Torpedo()
+    with pytest.raises(TypeError):
+        _h.torpedo_set_members(t, _velocity=fake)
+    with pytest.raises(TypeError):
+        _h.torpedo_set_members(t, _last_seen_target_pos=fake)
+    # SetTargetOffset: a copy of a TGPoint3, else None.
+    t.SetTargetOffset(TGPoint3(1.0, 2.0, 3.0))
+    t.SetTargetOffset(fake)
+    assert t.GetTargetOffset() is None
+    # An offset member that is no TGPoint3 is kept and read back as itself,
+    # never copied as a vector.
+    _h.torpedo_set_members(t, _target_offset=fake)
+    assert _member(t, "_target_offset") is fake
+    # The control: a real point is copied.
+    _h.torpedo_set_members(t, _velocity=TGPoint3(7.0, 8.0, 9.0))
+    v = _member(t, "_velocity")
+    assert (v.x, v.y, v.z) == (7.0, 8.0, 9.0)
