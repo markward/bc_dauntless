@@ -651,3 +651,29 @@ def test_a_real_subsystem_enters_the_chosen_subsystems_block(monkeypatch):
     real = ShipSubsystem("Real")
     assert _sync_naming(real, monkeypatch) == [
         "GetShip", "GetTarget", "GetTarget", "GetTargetSubsystem"]
+
+
+def test_the_sync_needs_no_descriptor_class(tmp_path):
+    """R-t13rr-2: the C sync's host reads no descriptor-era class. In a
+    fresh process with native_combat.OwnedRef gone (T20 deletes it), the
+    host initialises at the first sync and the sync runs."""
+    import os
+    import subprocess
+    import textwrap
+    from pathlib import Path
+    env = dict(os.environ)
+    env["DAUNTLESS_DATA_DIR"] = str(tmp_path / "data")
+    code = textwrap.dedent("""
+        import App
+        import _dauntless_host as h
+        from engine.appc import native_combat as nc
+        if hasattr(nc, "OwnedRef"):
+            del nc.OwnedRef
+        h.fire_sync_target_subsystem(object())
+        print("SYNCED")
+    """)
+    out = subprocess.run([sys.executable, "-c", code],
+                         cwd=Path(__file__).resolve().parents[2], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().splitlines()[-1] == "SYNCED"

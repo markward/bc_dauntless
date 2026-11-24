@@ -16322,11 +16322,9 @@ PyMethodDef field_native_def = {
 //     (object_ids.h: the strong table, the weak one with a dead entry
 //     popped, then a condition from the native object-id map; ai_ids.h);
 //   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
-//   * for a ShipClass ship (a type test, as above): GetTarget as its slot getter reads it
-//     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
-//     SetTargetSubsystem as OwnedRef's main-thread store (Stage 7c:
-//     owned::ref_store -- the row, the name popped, the keep; else
-//     `setattr`, so the descriptor runs);
+//   * for a ShipClass ship (a type test, as above): GetTarget,
+//     GetTargetSubsystem and SetTargetSubsystem as their C functions
+//     (ships_native.h; C runtime phase 2 Task 13);
 //     any other ship has its methods called;
 //   * _subsystem_belongs_to: ShipSubsystem.GetParentShip / _climb_to_ship's
 //     `_parent_ship` / `_parent_subsystem` climb (a node that is not a
@@ -16351,20 +16349,10 @@ using pyhelp::Ref;
 using pyhelp::truth;
 
 struct Host {
-    PyObject *AI, *ShipClass, *ShipSubsystem, *OwnedRef;   // held
-    PyObject *s_lWeapons, *s_dict, *s_idTargetedSubsystem, *s_pCodeAI, *s_GetShip, *s_ship;
-    PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget, *s_target;
-    PyObject *s_target_subsystem, *s_get, *s_pop;
-    PyObject *s_parent_ship, *s_parent_subsystem, *s_GetParentSubsystem, *s_climb_to_ship;
-    PyObject *s_GetSubsystems, *s__name, *s__key, *s__target, *s_Subsystem;
-    PyObject *s__keep, *s__part_key, *s_keep_value;
-    PyObject* slots[12];
-    // ShipClass's `_target_subsystem` descriptor, checked to be the stock
-    // OwnedRef (exact type, name, key, target kind, keep, not lazy, no part
-    // key; Stage 7c Task 2) once per ShipClass version tag (a class setattr
-    // anywhere in its MRO moves it).
-    unsigned int ship_tag = 0;
-    PyObject* descr = nullptr;   // held; nullptr: not stock
+    PyObject *AI, *ShipClass, *ShipSubsystem;   // held
+    PyObject *s_lWeapons, *s_dict, *s_idTargetedSubsystem, *s_pCodeAI, *s_GetShip;
+    PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget;
+    PyObject *s_climb_to_ship, *s_GetSubsystems;
 };
 
 using pyhelp::intern;
@@ -16379,39 +16367,16 @@ Host& host() {
         p->AI = cls("engine.appc.ai", "ArtificialIntelligence");
         p->ShipClass = cls("engine.appc.ships", "ShipClass");
         p->ShipSubsystem = cls("engine.appc.subsystems", "ShipSubsystem");
-        p->OwnedRef = cls("engine.appc.native_combat", "OwnedRef");
         p->s_lWeapons = intern("lWeapons");
         p->s_dict = intern("__dict__");
         p->s_idTargetedSubsystem = intern("idTargetedSubsystem");
         p->s_pCodeAI = intern("pCodeAI");
         p->s_GetShip = intern("GetShip");
-        p->s_ship = intern("_ship");
         p->s_SetTargetSubsystem = intern("SetTargetSubsystem");
         p->s_GetTargetSubsystem = intern("GetTargetSubsystem");
         p->s_GetTarget = intern("GetTarget");
-        p->s_target = intern("_target");
-        p->s_target_subsystem = intern("_target_subsystem");
-        p->s_get = intern("get");
-        p->s_pop = intern("pop");
-        p->s_parent_ship = intern("_parent_ship");
-        p->s_parent_subsystem = intern("_parent_subsystem");
-        p->s_GetParentSubsystem = intern("GetParentSubsystem");
         p->s_climb_to_ship = intern("_climb_to_ship");
         p->s_GetSubsystems = intern("GetSubsystems");
-        p->s__name = intern("_name");
-        p->s__key = intern("_key");
-        p->s__target = intern("_target");
-        p->s_Subsystem = intern("Subsystem");
-        p->s__keep = intern("_keep");
-        p->s__part_key = intern("_part_key");
-        p->s_keep_value = intern("_target_subsystem_keep");
-        // ShipClass.GetSubsystems' slots, in its order (ships.py:1449-1462).
-        const char* slots[12] = {
-            "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
-            "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
-            "_tractor_beam_system", "_shield_subsystem", "_power_subsystem",
-            "_repair_subsystem", "_cloaking_subsystem", "_hull"};
-        for (int i = 0; i < 12; ++i) p->slots[i] = intern(slots[i]);
         return p;
     }();
     return *h;
@@ -16435,34 +16400,11 @@ Ref attr(PyObject* o, PyObject* name) { return own(PyObject_GetAttr(o, name)); }
 
 Ref call0(PyObject* o, PyObject* name) { return own(PyObject_CallMethodNoArgs(o, name)); }
 
-// `mapping.get(key)` (None when absent): an exact dict read in place, any
-// other mapping's own `get`.
-Ref get(PyObject* mapping, PyObject* key) {
-    if (PyDict_CheckExact(mapping)) {
-        PyObject* v = PyDict_GetItemWithError(mapping, key);
-        if (v == nullptr) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            return borrow(Py_None);
-        }
-        return borrow(v);
-    }
-    return own(PyObject_CallMethodOneArg(mapping, host().s_get, key));
-}
-
 // engine.core.ids.get_object_by_id(obj_id): THE OBJECT ID REGISTRY's own C
 // lookup (object_ids.h; C runtime phase 2 Task 8 fix round 1 -- before it,
 // the module's `_registry` / `_weak_registry` read in place).
 Ref object_by_id(PyObject* obj_id) {
     return own(dauntless::host::object_ids::get_object_by_id(obj_id));
-}
-
-// `node.GetParentSubsystem()`: ShipSubsystem's C function for one (the Appc
-// contract; its record, subsystems_native.h), else the method called.
-Ref parent_subsystem(PyObject* node) {
-    Host& h = host();
-    if (is_a(node, h.ShipSubsystem))
-        return own(dauntless::host::subsystems::get_parent_subsystem(node, nullptr));
-    return call0(node, h.s_GetParentSubsystem);
 }
 
 // ShipSubsystem._climb_to_ship(sub), sub a ShipSubsystem: its C function.
