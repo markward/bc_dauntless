@@ -891,19 +891,6 @@ namespace {
 
 // ── The ship's methods (methods/ship.def) ──────────────────────────────────
 
-template <class F>
-PyObject* guarded(F&& f) {
-    try {
-        return f();
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return nullptr;
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
-}
-
 py::object new_flight() {
     // Leaked on purpose: never released after the interpreter finalises.
     static PyObject* cls = py::object(py::module_::import("_dauntless_host").attr("WarpFlight")).release().ptr();
@@ -915,60 +902,56 @@ py::object new_flight() {
 // ShipClass.InSystemWarp(target, distance).
 PyObject* in_system_warp(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                          PyObject* kwnames) {
-    return guarded([&]() -> PyObject* {
-        if ((kwnames != nullptr && PyTuple_GET_SIZE(kwnames) > 0) || nargs != 2)
-            throw py::type_error("InSystemWarp(target, distance)");
-        py::handle ship(self);
-        py::handle target(args[0]);
-        if (target.is_none()) return PyLong_FromLong(0);
-        if (has_flight(self)) return PyLong_FromLong(1);
-        if (warp_consumed(ship)) return PyLong_FromLong(0);
-        may_write(self, "ShipClass.InSystemWarp");
-        need_row(ship, "ShipClass.InSystemWarp");
-        const auto target_loc = target_local(ship, target);
-        if (!target_loc) return PyLong_FromLong(0);
-        const double distance =
-            py::float_(py::reinterpret_borrow<py::object>(args[1])).cast<double>();
-        const double radius =
-            py::float_(is_object(target.ptr()) ? steal(mg::get_radius(target.ptr(), nullptr))
-                                               : target.attr("GetRadius")())
-                .cast<double>();
-        const double stop = distance + cb::py_max(0.0, radius);
-        const V3 ship_loc = world_location(ship);
-        const V3 diff{(*target_loc)[0] - ship_loc[0], (*target_loc)[1] - ship_loc[1],
-                      (*target_loc)[2] - ship_loc[2]};
-        const double d = std::sqrt(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]);
-        if (d <= stop) {
-            set_warp_consumed(ship, true, "ShipClass.InSystemWarp");
-            return PyLong_FromLong(0);
-        }
-        const V3 fwd = col(rotation(ship), 1);
-        const double cos_face = (fwd[0] * diff[0] + fwd[1] * diff[1] + fwd[2] * diff[2]) / d;
-        if (cos_face < kFacingCos) return PyLong_FromLong(0);
-        py::object fo = new_flight();
-        Flight& f = flight_of(fo);
-        f.kind = Target::Ship;
-        f.policy = Policy::Ai;
-        f.exit = Exit::KeepPreWarp;
-        f.drop_distance = stop;
-        if (PyDict_SetItem(instance_dict(fo), target_key(), target.ptr()) < 0)
-            throw py::error_already_set();
-        // warp_flight.begin_ai_warp: the parts' hold, then the state.
-        f.parts_hold = parts_time(ship);
-        set_warp_state(ship, f.parts_hold > 0.0 ? kWesWarpInitiated : kWesWarping);
-        begin_warp_flight(ship, fo);
-        return PyLong_FromLong(1);
-    });
+    if ((kwnames != nullptr && PyTuple_GET_SIZE(kwnames) > 0) || nargs != 2)
+        throw py::type_error("InSystemWarp(target, distance)");
+    py::handle ship(self);
+    py::handle target(args[0]);
+    if (target.is_none()) return PyLong_FromLong(0);
+    if (has_flight(self)) return PyLong_FromLong(1);
+    if (warp_consumed(ship)) return PyLong_FromLong(0);
+    may_write(self, "ShipClass.InSystemWarp");
+    need_row(ship, "ShipClass.InSystemWarp");
+    const auto target_loc = target_local(ship, target);
+    if (!target_loc) return PyLong_FromLong(0);
+    const double distance =
+        py::float_(py::reinterpret_borrow<py::object>(args[1])).cast<double>();
+    const double radius =
+        py::float_(is_object(target.ptr()) ? steal(mg::get_radius(target.ptr(), nullptr))
+                                           : target.attr("GetRadius")())
+            .cast<double>();
+    const double stop = distance + cb::py_max(0.0, radius);
+    const V3 ship_loc = world_location(ship);
+    const V3 diff{(*target_loc)[0] - ship_loc[0], (*target_loc)[1] - ship_loc[1],
+                  (*target_loc)[2] - ship_loc[2]};
+    const double d = std::sqrt(diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]);
+    if (d <= stop) {
+        set_warp_consumed(ship, true, "ShipClass.InSystemWarp");
+        return PyLong_FromLong(0);
+    }
+    const V3 fwd = col(rotation(ship), 1);
+    const double cos_face = (fwd[0] * diff[0] + fwd[1] * diff[1] + fwd[2] * diff[2]) / d;
+    if (cos_face < kFacingCos) return PyLong_FromLong(0);
+    py::object fo = new_flight();
+    Flight& f = flight_of(fo);
+    f.kind = Target::Ship;
+    f.policy = Policy::Ai;
+    f.exit = Exit::KeepPreWarp;
+    f.drop_distance = stop;
+    if (PyDict_SetItem(instance_dict(fo), target_key(), target.ptr()) < 0)
+        throw py::error_already_set();
+    // warp_flight.begin_ai_warp: the parts' hold, then the state.
+    f.parts_hold = parts_time(ship);
+    set_warp_state(ship, f.parts_hold > 0.0 ? kWesWarpInitiated : kWesWarping);
+    begin_warp_flight(ship, fo);
+    return PyLong_FromLong(1);
 }
 
 // ShipClass.StopInSystemWarp().
 PyObject* stop_in_system_warp(PyObject* self, PyObject*) {
-    return guarded([&]() -> PyObject* {
-        may_write(self, "ShipClass.StopInSystemWarp");
-        end_in_system_warp(self, "aborted");
-        set_warp_consumed(py::handle(self), false, "ShipClass.StopInSystemWarp");
-        Py_RETURN_NONE;
-    });
+    may_write(self, "ShipClass.StopInSystemWarp");
+    end_in_system_warp(self, "aborted");
+    set_warp_consumed(py::handle(self), false, "ShipClass.StopInSystemWarp");
+    Py_RETURN_NONE;
 }
 
 // ── The dash's flights (dash_native.cc) ────────────────────────────────────
@@ -2009,14 +1992,12 @@ PyObject* we_get_warp_state(PyObject* self, PyObject*) {
 
 // WarpEngineSubsystem.SetWarpState(state).
 PyObject* we_set_warp_state(PyObject* self, PyObject* state) {
-    return guarded([&]() -> PyObject* {
-        may_write(self, "WarpEngineSubsystem.SetWarpState");
-        std::int64_t h;
-        if (engine_row(self, "WarpEngineSubsystem.SetWarpState", &h) == nullptr)
-            throw py::error_already_set();
-        write_warp_state(h, int_of(state));
-        Py_RETURN_NONE;
-    });
+    may_write(self, "WarpEngineSubsystem.SetWarpState");
+    std::int64_t h;
+    if (engine_row(self, "WarpEngineSubsystem.SetWarpState", &h) == nullptr)
+        throw py::error_already_set();
+    write_warp_state(h, int_of(state));
+    Py_RETURN_NONE;
 }
 
 // WarpEngineSubsystem.IsWarping().

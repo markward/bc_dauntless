@@ -278,8 +278,10 @@ def test_a_cxx_exception_in_the_swallow_summary_is_a_memory_error(
 
 def test_a_cxx_exception_in_a_promotion_entry_is_a_memory_error(fault):
     """T19b S7a, X2: rock promotion's raw entries (promotion_native.cc) run
-    inside one guard with one fault point, "promotion.entry"."""
-    fault("promotion.entry")
+    inside THE GUARD (cxx_errors.h; its own file-local guard and its
+    "promotion.entry" point were absorbed, checkpoint A sweep A7b C3): a
+    METH_O entry's trampoline point is "entry.cfunction"."""
+    fault("entry.cfunction")
     with pytest.raises(MemoryError):
         _h.promotion_field_name(1)
     assert _h.promotion_field_name(1) == "Field Rock 0001"
@@ -287,13 +289,15 @@ def test_a_cxx_exception_in_a_promotion_entry_is_a_memory_error(fault):
 
 def test_a_cxx_exception_in_a_shuttle_entry_is_a_memory_error(fault):
     """T19b S7a, D7-11: the shuttle service's raw entries
-    (shuttle_native.cc) run inside one guard with one fault point,
-    "shuttle.entry"."""
+    (shuttle_native.cc) run inside THE GUARD (cxx_errors.h; the file-local
+    guard and "shuttle.entry" were absorbed, checkpoint A sweep A7b C3):
+    `_bands` is METH_O, so its trampoline point is "entry.cfunction"."""
     from engine.systems import shuttle_service as ss
-    fault("shuttle.entry")
+    bands = ss._bands
+    fault("entry.cfunction")
     with pytest.raises(MemoryError):
-        ss._bands("Dry Dock")
-    assert ss._bands("Dry Dock") == []      # no DryDock set here
+        bands("Dry Dock")
+    assert bands("Dry Dock") == []      # no DryDock set here
 
 
 def test_a_cxx_exception_in_the_shuttle_tick_is_its_tick_failure(fault, capsys):

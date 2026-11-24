@@ -59,9 +59,8 @@ PENDING = {("native/src/host/" + f, kind) for kind, files in {
     "methods": (
         "ammo_native.cc evalfunc_verdict.cc event_bus.cc focus_edges.cc "
         "host_bindings.cc native_base.cc native_context.h nebula_sensor.cc "
-        "owned_descr.cc promotion_native.cc proximity_pass.cc "
-        "radiation_chunk.cc rocks_native.cc set_members.cc "
-        "ship_motion_native.cc ships_native.cc shuttle_native.cc "
+        "owned_descr.cc proximity_pass.cc radiation_chunk.cc rocks_native.cc "
+        "set_members.cc ship_motion_native.cc ships_native.cc "
         "subsystem_deliveries.cc subsystem_match.cc subsystems_native.cc "
         "tick_queues.cc time_slice_bindings.cc timer_bindings.cc "
         "weapons_native.cc "
@@ -319,6 +318,23 @@ def test_a_def_fastcall_keywords_row_runs_in_its_trampoline(fault):
     assert (p.x, p.y, p.z) == (4.0, 5.0, 6.0)
 
 
+
+
+def test_in_system_warps_pybind_errors_keep_their_own_type(fault):
+    """OD-3 (Ruling CPA-7), checkpoint A sweep A7b C3: travel_native.cc's
+    lambda guard is absorbed by THE GUARD, so InSystemWarp's py::type_error
+    for a wrong arity is TypeError (the lambda made every std::exception a
+    RuntimeError), and its trampoline point is entry.fastcall_kw."""
+    ship = _ship()
+    target = _ship("Target")
+    warp = ship.InSystemWarp
+    with pytest.raises(TypeError, match=r"^InSystemWarp\(target, distance\)$"):
+        warp(target)
+    fault("entry.fastcall_kw")
+    with pytest.raises(MemoryError):
+        warp(None, 1.0)
+    assert warp(None, 1.0) == 0
+    assert not ship.IsDoingInSystemWarp()
 
 # ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
 

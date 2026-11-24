@@ -3227,7 +3227,8 @@ PyObject* void_entry(PyObject*, PyObject*) {
     Py_RETURN_NONE;
 }
 
-// tick(dt): NOT under THE GUARD (Ruling T19b-3); tick's own catches route a
+// tick(dt): NOT under THE GUARD's catch (Ruling T19b-3): noexcept, so
+// cxx_errors::meth<> registers it as itself; tick's own catches route a
 // C++ error through the Python `except` paths, and this last one keeps any
 // other from crossing the boundary (an error inside a handler propagates,
 // as in Python).
@@ -3458,33 +3459,6 @@ PyObject* py_turned(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return PyFloat_FromDouble(t);
 }
 
-// THE GUARD (cxx_errors.h; D7-11): every raw entry runs inside one
-// trampoline with one fault point.
-template <PyObject* (*F)(PyObject*, PyObject*)>
-PyObject* guarded(PyObject* m, PyObject* a) noexcept {
-    try {
-        cxx_errors::fault_point("shuttle.entry");
-        return F(m, a);
-    } catch (...) {
-        cxx_errors::set_from_current();
-        return nullptr;
-    }
-}
-
-template <PyObject* (*F)(PyObject*, PyObject* const*, Py_ssize_t)>
-PyObject* guarded(PyObject* m, PyObject* const* args, Py_ssize_t nargs) noexcept {
-    try {
-        cxx_errors::fault_point("shuttle.entry");
-        return F(m, args, nargs);
-    } catch (...) {
-        cxx_errors::set_from_current();
-        return nullptr;
-    }
-}
-
-using FastFn = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t);
-PyCFunction fast(FastFn f) { return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f)); }
-
 // ── THE STEP OBSERVER's bindings (TEST-ONLY) ─────────────────────────────
 
 // `(shuttle, phase)` as the enter step takes them: 0 with *code, or -1
@@ -3520,7 +3494,7 @@ PyObject* py_enter_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef g_enter_body_def = {
-    "shuttle_enter_body", fast(&guarded<&py_enter_body>), METH_FASTCALL,
+    "shuttle_enter_body", cxx_errors::meth<&py_enter_body>(), METH_FASTCALL,
     "The enter step's C body (the step observer's third argument): body(shuttle, phase)."};
 
 PyObject* py_set_step_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -3550,102 +3524,102 @@ PyObject* py_owns_bay_body(PyObject*, PyObject*) {
 }
 
 PyMethodDef g_owns_bay_body_def = {
-    "shuttle_player_owns_bay_body", &guarded<&py_owns_bay_body>, METH_NOARGS,
+    "shuttle_player_owns_bay_body", cxx_errors::meth<&py_owns_bay_body>(), METH_NOARGS,
     "The player_owns_bay step's C body (the step observer's third argument): body()."};
 
 PyObject* py_player_owns_bay(PyObject*, PyObject*) { return owns_bay_step(); }
 
 PyMethodDef g_defs[] = {
-    {"shuttle_install", fast(&guarded<&py_install>), METH_FASTCALL,
+    {"shuttle_install", cxx_errors::meth<&py_install>(), METH_FASTCALL,
      "shuttle_install(Phase, Loss): cache the Phase members by value and Loss "
      "(shuttle_service at import)."},
-    {"shuttle_roster", &guarded<&py_roster>, METH_NOARGS,
+    {"shuttle_roster", cxx_errors::meth<&py_roster>(), METH_NOARGS,
      "shuttle_roster(): the roster, the C-owned list itself."},
-    {"shuttle_losses", &guarded<&py_losses>, METH_NOARGS,
+    {"shuttle_losses", cxx_errors::meth<&py_losses>(), METH_NOARGS,
      "shuttle_losses(): every shuttle lost since the last reset(), oldest first (a copy)."},
-    {"shuttle_constants", &guarded<&py_constants>, METH_NOARGS,
+    {"shuttle_constants", cxx_errors::meth<&py_constants>(), METH_NOARGS,
      "shuttle_constants(): {name: value}, the service's constants (their one source)."},
-    {"shuttle_set_rng", &guarded<&py_set_rng>, METH_O,
+    {"shuttle_set_rng", cxx_errors::meth<&py_set_rng>(), METH_O,
      "shuttle_set_rng(r): copy random.Random r's state into the service's own stream."},
-    {"shuttle_rng_choice_index", &guarded<&py_choice_index>, METH_O,
+    {"shuttle_rng_choice_index", cxx_errors::meth<&py_choice_index>(), METH_O,
      "shuttle_rng_choice_index(n): the index random.Random.choice draws for a length-n list, "
      "from the service's own stream."},
-    {"shuttle_lane_name", &guarded<&py_lane_name>, METH_O,
+    {"shuttle_lane_name", cxx_errors::meth<&py_lane_name>(), METH_O,
      "shuttle_lane_name(s): 'SB12 Shuttle Lane <index>'."},
-    {"shuttle_approach_name", &guarded<&py_approach_name>, METH_O,
+    {"shuttle_approach_name", cxx_errors::meth<&py_approach_name>(), METH_O,
      "shuttle_approach_name(s): 'SB12 Shuttle Approach <index>'."},
-    {"shuttle_home_station", &guarded<&py_home_station>, METH_NOARGS,
+    {"shuttle_home_station", cxx_errors::meth<&py_home_station>(), METH_NOARGS,
      "shuttle_home_station(): Starbase 12 if in its set and alive, else None."},
-    {"shuttle_hardpoint_world", fast(&guarded<&py_hardpoint_world>), METH_FASTCALL,
+    {"shuttle_hardpoint_world", cxx_errors::meth<&py_hardpoint_world>(), METH_FASTCALL,
      "shuttle_hardpoint_world(station, hardpoint): world (location, forward, up)."},
-    {"shuttle_entry_points", &guarded<&py_entry_points>, METH_O,
+    {"shuttle_entry_points", cxx_errors::meth<&py_entry_points>(), METH_O,
      "shuttle_entry_points(station): the bay entry waypoints and the approach ring."},
-    {"shuttle_exit_point", &guarded<&py_exit_point>, METH_O,
+    {"shuttle_exit_point", cxx_errors::meth<&py_exit_point>(), METH_O,
      "shuttle_exit_point(station): the clearance point beyond 'Docking Exit End'."},
-    {"shuttle_bands", &guarded<&py_bands>, METH_O,
+    {"shuttle_bands", cxx_errors::meth<&py_bands>(), METH_O,
      "shuttle_bands(dock_name): the dock's orbit bands, (near, far) innermost first."},
-    {"shuttle_distance", fast(&guarded<&py_distance>), METH_FASTCALL,
+    {"shuttle_distance", cxx_errors::meth<&py_distance>(), METH_FASTCALL,
      "shuttle_distance(a, b): the world distance (the deleted Python's ** arithmetic)."},
-    {"shuttle_radial", fast(&guarded<&py_radial>), METH_FASTCALL,
+    {"shuttle_radial", cxx_errors::meth<&py_radial>(), METH_FASTCALL,
      "shuttle_radial(ship, dock): dock -> ship in the dock's frame."},
-    {"shuttle_turned", fast(&guarded<&py_turned>), METH_FASTCALL,
+    {"shuttle_turned", cxx_errors::meth<&py_turned>(), METH_FASTCALL,
      "shuttle_turned(a, b): the angle between directions a and b, 0..pi."},
     // S7b: the Starbase 12 half.
-    {"shuttle_stop_warp", &guarded<&py_stop_warp>, METH_O,
+    {"shuttle_stop_warp", cxx_errors::meth<&py_stop_warp>(), METH_O,
      "shuttle_stop_warp(ship): stop the NPC warp the ship is flying, if any."},
-    {"shuttle_dock", &guarded<&leg_entry<&dock>>, METH_O,
+    {"shuttle_dock", cxx_errors::meth<&leg_entry<&dock>>(), METH_O,
      "shuttle_dock(s): out of its set, no AI, no warp; DOCKED for DOCK_S."},
-    {"shuttle_launch", &guarded<&leg_entry<&launch>>, METH_O,
+    {"shuttle_launch", cxx_errors::meth<&leg_entry<&launch>>(), METH_O,
      "shuttle_launch(s): create or re-add at Starbase 12's bay exit and undock."},
-    {"shuttle_release_bay", &guarded<&leg_entry<&release_bay>>, METH_O,
+    {"shuttle_release_bay", cxx_errors::meth<&leg_entry<&release_bay>>(), METH_O,
      "shuttle_release_bay(s): collisions with the bay leg's station back on."},
-    {"shuttle_plain", fast(&guarded<&py_plain>), METH_FASTCALL,
+    {"shuttle_plain", cxx_errors::meth<&py_plain>(), METH_FASTCALL,
      "shuttle_plain(ship, name, module): an interruptable PlainAI."},
-    {"shuttle_start_departing", &guarded<&leg_entry<&start_departing>>, METH_O,
+    {"shuttle_start_departing", cxx_errors::meth<&leg_entry<&start_departing>>(), METH_O,
      "shuttle_start_departing(s): the DEPARTING leg."},
     // S7c: the dispatch.
-    {"shuttle_enter", fast(&guarded<&py_enter>), METH_FASTCALL,
+    {"shuttle_enter", cxx_errors::meth<&py_enter>(), METH_FASTCALL,
      "shuttle_enter(s, phase): move to `phase` and start its leg (the step \"enter\")."},
-    {"shuttle_player_owns_bay", &guarded<&py_player_owns_bay>, METH_NOARGS,
+    {"shuttle_player_owns_bay", cxx_errors::meth<&py_player_owns_bay>(), METH_NOARGS,
      "shuttle_player_owns_bay(): the player docks at, is docked in or undocks from "
      "Starbase 12 (the step \"player_owns_bay\")."},
     // S7d: the frame.
-    {"shuttle_tick", reinterpret_cast<PyCFunction>(&py_tick), METH_O,
+    {"shuttle_tick", cxx_errors::meth<&py_tick>(), METH_O,
      "shuttle_tick(dt): the service's tick (never raises an Exception)."},
-    {"shuttle_reset", &guarded<&py_reset>, METH_NOARGS,
+    {"shuttle_reset", cxx_errors::meth<&py_reset>(), METH_NOARGS,
      "shuttle_reset(): forget the roster and everything running (a mission change)."},
-    {"shuttle_enabled", &guarded<&py_enabled>, METH_NOARGS,
+    {"shuttle_enabled", cxx_errors::meth<&py_enabled>(), METH_NOARGS,
      "shuttle_enabled(): the dev-only off switch's state."},
-    {"shuttle_set_enabled", &guarded<&py_set_enabled>, METH_O,
+    {"shuttle_set_enabled", cxx_errors::meth<&py_set_enabled>(), METH_O,
      "shuttle_set_enabled(flag): the dev-only off switch (off: every flying shuttle docks)."},
-    {"shuttle_tick_errors", &guarded<&py_tick_errors>, METH_NOARGS,
+    {"shuttle_tick_errors", cxx_errors::meth<&py_tick_errors>(), METH_NOARGS,
      "shuttle_tick_errors(): the tick-failure lines printed (the C-owned set)."},
-    {"shuttle_on_region_built", fast(&guarded<&py_on_region_built>), METH_FASTCALL,
+    {"shuttle_on_region_built", cxx_errors::meth<&py_on_region_built>(), METH_FASTCALL,
      "shuttle_on_region_built(pSet, set_name): the lane point; a rebuilt set docks its "
      "shuttles; start when both regions are there."},
-    {"shuttle_restart", &guarded<&void_entry<&restart>>, METH_NOARGS,
+    {"shuttle_restart", cxx_errors::meth<&void_entry<&restart>>(), METH_NOARGS,
      "shuttle_restart(): every shuttle docked, staggered one a minute from the first."},
-    {"shuttle_owner_rebuild", fast(&guarded<&py_owner_rebuild>), METH_FASTCALL,
+    {"shuttle_owner_rebuild", cxx_errors::meth<&py_owner_rebuild>(), METH_FASTCALL,
      "shuttle_owner_rebuild(old, record): _ShuttleOwner.rebuild's body."},
-    {"shuttle_object_exploding", fast(&guarded<&py_object_exploding>), METH_FASTCALL,
+    {"shuttle_object_exploding", cxx_errors::meth<&py_object_exploding>(), METH_FASTCALL,
      "ObjectExploding(pObject, pEvent): remember who fired the blow that started a "
      "shuttle's death, then CallNextHandler."},
-    {"shuttle_on_lifecycle", fast(&guarded<&py_on_lifecycle>), METH_FASTCALL,
+    {"shuttle_on_lifecycle", cxx_errors::meth<&py_on_lifecycle>(), METH_FASTCALL,
      "shuttle_on_lifecycle(event, ship): a shuttle's ship destroyed: LOST, the loss recorded."},
-    {"shuttle_battle_running", &guarded<&py_battle_running>, METH_NOARGS,
+    {"shuttle_battle_running", cxx_errors::meth<&py_battle_running>(), METH_NOARGS,
      "shuttle_battle_running(): a Quick Battle is running (as far as the shuttles go)."},
-    {"shuttle_battle_started", &guarded<&void_entry<&battle_started>>, METH_NOARGS,
+    {"shuttle_battle_started", cxx_errors::meth<&void_entry<&battle_started>>(), METH_NOARGS,
      "shuttle_battle_started(): note the battle start (merges into a running one)."},
-    {"shuttle_battle_ended", &guarded<&void_entry<&battle_ended>>, METH_NOARGS,
+    {"shuttle_battle_ended", cxx_errors::meth<&void_entry<&battle_ended>>(), METH_NOARGS,
      "shuttle_battle_ended(): every shuttle the battle damaged or destroyed docks."},
-    {"shuttle_battle_drop", &guarded<&py_battle_drop>, METH_NOARGS,
+    {"shuttle_battle_drop", cxx_errors::meth<&py_battle_drop>(), METH_NOARGS,
      "shuttle_battle_drop(): no battle started (StartSimulation2 raised on a fresh start)."},
     // S7c: the step observer (TEST-ONLY).
-    {"shuttle_set_step_observer", fast(&guarded<&py_set_step_observer>), METH_FASTCALL,
+    {"shuttle_set_step_observer", cxx_errors::meth<&py_set_step_observer>(), METH_FASTCALL,
      "shuttle_set_step_observer(fn_or_None=None): TEST-ONLY. With a callable, every named "
      "step (C's and the binding's) calls fn(step, args, body) in place of its body; "
      "body(*args) runs it (shuttle_native.h)."},
-    {"shuttle_step_observer", &guarded<&py_step_observer>, METH_NOARGS,
+    {"shuttle_step_observer", cxx_errors::meth<&py_step_observer>(), METH_NOARGS,
      "shuttle_step_observer(): TEST-ONLY. The step observer, or None."},
     {nullptr, nullptr, 0, nullptr},
 };
