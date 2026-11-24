@@ -131,6 +131,7 @@ def test_active_chain_groups_reads_the_mode_after_the_chains_length():
     from tests.helpers import row_growth
 
     sys_ = WeaponSystem("Torpedoes")
+    row_growth.prepare(_h.handle_of(sys_))
     state = {"armed": False, "lens": 0}
 
     class _Chains(list):

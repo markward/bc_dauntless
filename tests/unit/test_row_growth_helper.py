@@ -95,6 +95,9 @@ def test_every_use_moves_the_row_and_no_use_pays_for_the_last(monkeypatch):
         o = DamageableObject()
         h = _h.handle_of(o)
         keep = []
+        # Prepared (as a Mover is at its making): the shrink inside the use
+        # is then no reallocation, and the cost is exact.
+        row_growth.prepare(h)
         _size, _capacity, free = _h.combat_row_capacity(h)
         monkeypatch.setattr(row_growth, "LIMIT", free + 1)
         assert row_growth.grow_until_moved(h, DamageableObject, keep) is True
@@ -123,3 +126,64 @@ def test_a_table_that_never_moves_says_what_it_would_have_cost(monkeypatch):
     monkeypatch.setattr(row_growth, "LIMIT", 0)
     with pytest.raises(AssertionError):
         row_growth.grow_until_moved(h, DamageableObject, [])
+
+
+class _ReusingTable:
+    """A row table whose allocator gives the regrown block the address the
+    shrink freed (what a coalescing allocator may do): `_h`'s three row
+    entries as the helper calls them."""
+    A, B, D = 0xA000, 0xB000, 0xD000
+
+    def __init__(self):
+        self.address = self.A
+        self.growths = [self.A, self.D]     # the first growth lands on A again
+
+    def combat_row_table_shrink(self, handle):
+        self.address = self.B               # A is freed
+        return True
+
+    def combat_row_address(self, handle):
+        return self.address
+
+    def combat_row_capacity(self, handle):
+        return (8, 8, 0)
+
+    def grow(self):
+        self.address = self.growths.pop(0)
+        return object()
+
+
+def test_a_regrown_block_at_the_address_the_caller_holds_is_no_move(monkeypatch):
+    """The C caller under test holds the address read BEFORE the shrink. A
+    growth that lands the rows back on that address would let a write
+    through a never-refetched pointer reach the live row: the helper keeps
+    growing until the row is at neither the held address nor the shrunk
+    block's (A9d fix round 1, I1)."""
+    table = _ReusingTable()
+    monkeypatch.setattr(row_growth, "_h", table)
+    keep = []
+    assert row_growth.grow_until_moved(7, table.grow, keep) is True
+    assert table.address == table.D
+    assert len(keep) == 2
+
+
+def test_a_mover_gives_the_spare_capacity_back_when_it_is_made():
+    """Outside the native call: the shrink inside the use then moves
+    nothing, so the growth allocates while the held block is still live
+    and can never land on it."""
+    o = DamageableObject()
+    h = _h.handle_of(o)
+    keep = []
+    for _ in range(row_growth.LIMIT):        # until the table holds spare rows
+        size, capacity, _free = _h.combat_row_capacity(h)
+        if capacity > size:
+            break
+        keep.append(DamageableObject())
+    assert capacity > size
+    mover = row_growth.Mover(1.0, h, DamageableObject)
+    size, capacity, _free = _h.combat_row_capacity(h)
+    assert capacity == size
+    held = _h.combat_row_address(h)
+    assert float(mover) == 1.0 and mover.moved
+    assert _h.combat_row_address(h) != held
+    del keep

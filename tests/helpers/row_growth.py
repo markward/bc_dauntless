@@ -10,7 +10,7 @@ after that call. These helpers build the Python that moves the row mid-call;
 
 One long pytest process (the merge gate) uses these many times on one
 table: see ``grow_until_moved`` for why each use first gives the table's
-spare capacity back.
+spare capacity back, and ``prepare`` for when.
 """
 import _dauntless_host as _h
 
@@ -18,9 +18,21 @@ import _dauntless_host as _h
 LIMIT = 200_000
 
 
+def prepare(handle):
+    """Give the spare capacity of ``handle``'s table back NOW, before the
+    native call under test takes its row pointer. The shrink inside
+    ``grow_until_moved`` is then no reallocation, so the growth allocates
+    the new block while the block the caller holds is still live and can
+    never land on it. A ``Mover`` does this when it is made; a test that
+    calls ``grow_until_moved`` from its own callout calls this first."""
+    assert _h.combat_row_table_shrink(handle), (
+        "no live row for handle %r" % (handle,))
+
+
 def grow_until_moved(handle, make, keep):
     """Call ``make()`` (each result kept alive in ``keep``) until the row
-    ``handle`` names moves; True once it has. AssertionError past LIMIT.
+    ``handle`` names has moved AWAY from where the caller holds it; True
+    once it has. AssertionError past LIMIT.
 
     The move is a REAL reallocation by growth, in any process state
     (checkpoint A sweep A9d): the table's spare capacity is given back
@@ -28,16 +40,24 @@ def grow_until_moved(handle, make, keep):
     first row made past the table's free slots. Without that each use paid
     twice the rows of the one before (a vector doubles when it grows, and
     the rows a use made are free slots for the next), and one long pytest
-    process ran past LIMIT. The address compared is read after the shrink:
+    process ran past LIMIT.
+
+    Two addresses are stale (A9d fix round 1, I1): the one read BEFORE the
+    shrink -- the native caller under test holds it -- and the shrunk
+    block's. An unprepared shrink frees the first, and the allocator may
+    give the regrown block that same address: a write through a pointer
+    that was never fetched again would then reach the live row and the
+    test would pass. So the helper grows until the row is at neither, and
     only a row ``make()`` made counts as the move."""
-    assert _h.combat_row_table_shrink(handle), (
-        "no live row for handle %r" % (handle,))
-    before = _h.combat_row_address(handle)
+    held = _h.combat_row_address(handle)
+    assert held is not None, "no live row for handle %r" % (handle,)
+    assert _h.combat_row_table_shrink(handle)
+    stale = {held, _h.combat_row_address(handle)}
     size, capacity, free = _h.combat_row_capacity(handle)
     assert capacity == size, "the shrink left %d spare rows" % (capacity - size)
     for _ in range(LIMIT):
         keep.append(make())
-        if _h.combat_row_address(handle) != before:
+        if _h.combat_row_address(handle) not in stale:
             return True
     raise AssertionError(
         "the row never moved in %d rows (the table had %d rows, %d free)"
@@ -54,6 +74,7 @@ class Mover:
         self.make = make
         self.keep = []
         self.moved = False
+        prepare(handle)
 
     def _move(self):
         if not self.moved:
