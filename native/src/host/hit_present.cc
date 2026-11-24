@@ -20,6 +20,7 @@
 #include <pybind11/stl.h>
 
 #include "app_rows.h"            // dmg_fast_handle
+#include "breakup_native.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"  // rowobj
 #include "dauntless/combat/mirror.h"
@@ -34,6 +35,7 @@
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
+namespace breakup = dauntless::host::breakup;
 namespace mq = dauntless::host::mesh_queries;
 
 namespace dauntless::host::hit_present {
@@ -396,7 +398,12 @@ double dist(const V3& a, const V3& b) {
 void after_wear(PyObject* ship, scenegraph::InstanceId iid) {
     if (ship == Py_None) return;
     swallow("hull_breakup.after_wear", [&] {
-        call(st().py->after_wear, py::handle(ship), py::cast(iid));
+        const py::object id = py::cast(iid);
+        // The part-check observer (TEST-ONLY, breakup_native.h) first.
+        PyObject* args[2] = {ship, id.ptr()};
+        const int seen = breakup::observe_after_wear(args, 2);
+        if (seen < 0) throw py::error_already_set();
+        if (seen == 0) call(st().py->after_wear, py::handle(ship), id);
     });
 }
 
@@ -844,9 +851,17 @@ void dispatch(const Hit& h) {
         const scenegraph::InstanceId id = *iid.id;
         const auto conv =
             world_to_body(id, shifted(h.point, view_of(id)), V3{0.0, 0.0, 1.0});
-        if (conv)
-            call(st().py->record_hit, py::handle(h.ship), py::cast(id), tup(conv->first),
-                 h.hull);
+        if (conv) {
+            const py::object iid_obj = py::cast(id);
+            const py::tuple point = tup(conv->first);
+            const py::float_ absorbed(h.hull);
+            // The severance observer (TEST-ONLY, breakup_native.h) first.
+            PyObject* args[4] = {h.ship, iid_obj.ptr(), point.ptr(), absorbed.ptr()};
+            const int seen = breakup::observe_record_hit(args, 4);
+            if (seen < 0) throw py::error_already_set();
+            if (seen == 0)
+                call(st().py->record_hit, py::handle(h.ship), iid_obj, point, absorbed);
+        }
     }
 }
 

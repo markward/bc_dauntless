@@ -18,6 +18,7 @@ from engine import host_io
 from engine.appc import internal_blast, plating_dials, visible_damage
 from engine.appc.math import TGPoint3
 from tests.helpers import obj_members
+from tests.helpers import part_check
 from tests.helpers.damage_queue_rig import rig as _rig
 
 MIN_HOLE_RADIUS_GU = visible_damage.MIN_HOLE_RADIUS_GU
@@ -400,10 +401,9 @@ def test_hole_scale_sizes_only_the_visible_entry():
 def test_add_damage_asks_for_severed_parts(rig, monkeypatch):
     """Once its Internal record is in the store, the part check runs (a dying
     ship sheds parts like a fighting one): after the add, once, with the map."""
-    from engine.appc import hull_breakup
-    monkeypatch.setattr(hull_breakup, "after_wear",
-                        lambda ship, iid, si=None: rig.calls.append(
-                            ("wear", (ship, iid, si))))
+    part_check.after_wear(
+        monkeypatch, lambda ship, iid, si=None: rig.calls.append(
+            ("wear", (ship, iid, si))))
     ship = rig.ship(10.0, 0.0)
     iid = rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(13.0, 30.0, 0.0), 0.6, 600.0)

@@ -11,6 +11,7 @@ from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import internal_blast as ib
+from tests.helpers import part_check
 from tests.helpers.damage_queue_rig import rig as _rig
 
 
@@ -121,13 +122,12 @@ def test_exit_points_add_internal_wear_records_not_decals(rig):
 
 
 def test_blast_asks_for_severed_parts_after_its_wear(rig, monkeypatch):
-    from engine.appc import hull_breakup
     ship = rig.ship()
     iid = rig.realise(ship)
     sensors = _sensors(ship)
     sensors.SetRadius(2.0)
-    monkeypatch.setattr(hull_breakup, "after_wear",
-                        lambda s, i, *a: rig.calls.append(("wear", (s, i) + a)))
+    part_check.after_wear(
+        monkeypatch, lambda s, i, *a: rig.calls.append(("wear", (s, i) + a)))
     ib.queue(sensors)
     ib.advance(0.0, ship_instances=rig.instances)
     names = [n for n, _ in rig.calls if n in ("hull_damage_add", "wear")]

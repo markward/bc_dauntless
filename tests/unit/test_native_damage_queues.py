@@ -16,6 +16,7 @@ import pytest
 import _dauntless_host as _h
 from engine.appc import internal_blast, visible_damage, warp_core_breach
 from engine.appc.math import TGPoint3
+from tests.helpers import part_check
 from tests.helpers.damage_queue_rig import rig as _rig
 
 
@@ -76,11 +77,10 @@ def test_a_growing_wound_with_nothing_due_grows_without_python(rig):
 
 def test_the_part_check_is_called_by_name_with_no_native_context(
         rig, monkeypatch):
-    from engine.appc import hull_breakup
     seen = []
-    monkeypatch.setattr(hull_breakup, "after_wear",
-                        lambda ship, iid, si=None: seen.append(
-                            (ship, _h.native_context())))
+    part_check.after_wear(
+        monkeypatch, lambda ship, iid, si=None: seen.append(
+            (ship, _h.native_context())))
     ship = rig.ship()
     rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
@@ -93,7 +93,6 @@ def test_an_exception_from_the_part_check_is_the_advances_swallow(
     """visible_damage's per-entry `except Exception` logs and drops the
     entry; the walk goes on to the next."""
     from engine import dev_mode
-    from engine.appc import hull_breakup
     logged = []
     swallow_observer.intercept(monkeypatch,
                                lambda ctx, exc=None, *a, **k: logged.append(
@@ -107,7 +106,7 @@ def test_an_exception_from_the_part_check_is_the_advances_swallow(
 
     def boom(*a, **k):
         raise KeyError("armed")
-    monkeypatch.setattr(hull_breakup, "after_wear", boom)
+    part_check.after_wear(monkeypatch, boom)
     ship = rig.ship()
     rig.realise(ship)
     for y in (30.0, 31.0):
@@ -120,11 +119,10 @@ def test_an_exception_from_the_part_check_is_the_advances_swallow(
 
 
 def test_a_base_exception_is_not_swallowed(rig, monkeypatch):
-    from engine.appc import hull_breakup
 
     def stop(*a, **k):
         raise KeyboardInterrupt
-    monkeypatch.setattr(hull_breakup, "after_wear", stop)
+    part_check.after_wear(monkeypatch, stop)
     ship = rig.ship()
     rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
@@ -212,7 +210,6 @@ def test_the_swallowed_exception_is_being_handled_while_it_is_logged(
     raised there gets it as __context__; after the walk nothing is being
     handled."""
     from engine import dev_mode
-    from engine.appc import hull_breakup
     seen = []
 
     def spy(ctx, exc=None, *a, **k):
@@ -222,7 +219,7 @@ def test_the_swallowed_exception_is_being_handled_while_it_is_logged(
 
     def boom(*a, **k):
         raise KeyError("armed")
-    monkeypatch.setattr(hull_breakup, "after_wear", boom)
+    part_check.after_wear(monkeypatch, boom)
     ship = rig.ship()
     rig.realise(ship)
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)

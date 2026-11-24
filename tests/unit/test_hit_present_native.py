@@ -50,11 +50,12 @@ pytestmark = pytest.mark.skipif(
 from engine import dev_mode  # noqa: E402
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import (hit_feedback, hull_breakup, hull_hit_smoke,  # noqa: E402
-                         hull_wear, part_severance)
+                         hull_wear)
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers import contract_vectors as cv  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
+from tests.helpers import part_check  # noqa: E402
 from tests.helpers import hit_present_corpus as corpus  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
 
@@ -169,12 +170,12 @@ def test_each_callout_is_looked_up_at_its_call(monkeypatch):
         monkeypatch.setattr(hit_feedback, "_play_audio",
                             lambda s, p, wt=None: seen.append(
                                 ("audio", int(s), (p.x, p.y, p.z), wt)))
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: seen.append(
-                                ("wear", w.labels.get(ship))))
-        monkeypatch.setattr(part_severance, "record_hit",
-                            lambda ship, iid, bp, a: seen.append(
-                                ("sever", w.labels.get(ship), a)))
+        part_check.after_wear(
+            monkeypatch, lambda ship, iid: seen.append(
+                ("wear", w.labels.get(ship))))
+        part_check.record_hit(
+            monkeypatch, lambda ship, iid, bp, a: seen.append(
+                ("sever", w.labels.get(ship), a)))
         monkeypatch.setattr(hit_vfx, "spawn",
                             lambda *a, **k: seen.append("spawn"))
         monkeypatch.setattr(host_io, "world_to_body",
@@ -294,8 +295,8 @@ def test_the_view_point_is_shifted_by_the_instances_own_view_offset(
 def test_the_pending_table_holds_its_ship_until_sent(monkeypatch):
     sent = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: sent.append(w.labels.get(ship)))
+        part_check.after_wear(
+            monkeypatch, lambda ship, iid: sent.append(w.labels.get(ship)))
         ship = w.ships["F"]
         game_clock.set_time(1.0)
         _deliver(_hit(w, "F", "hull", "phaser"))   # emitted: flushed at once
@@ -325,8 +326,8 @@ def test_the_pending_table_holds_its_ship_until_sent(monkeypatch):
 def test_drain_keeps_insertion_order(monkeypatch):
     sent = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: sent.append(w.labels.get(ship)))
+        part_check.after_wear(
+            monkeypatch, lambda ship, iid: sent.append(w.labels.get(ship)))
         for label, t in (("R", 1.0), ("E", 1.01), ("F", 1.02)):
             game_clock.set_time(t)
             _deliver(_hit(w, label, "hull", "phaser"))
@@ -547,7 +548,7 @@ def test_drain_sends_the_live_entry_a_callout_grew(monkeypatch):
             if w.labels.get(ship) == "R":
                 game_clock.set_time(1.12)            # not emitted: merged
                 _deliver(_hit(w, "E", "hull", "phaser"))
-        monkeypatch.setattr(hull_breakup, "after_wear", after_wear)
+        part_check.after_wear(monkeypatch, after_wear)
         hull_wear.drain(5.0)
         sent = [a[4] for kind, a in rows if kind == "hull_damage_add_body"]
         assert len(sent) == 2, rows
@@ -566,8 +567,8 @@ def test_drain_raises_keyerror_when_a_callout_took_a_later_entry(
         base = sys.getrefcount(ship_e)
         _two_held(w)
         assert sys.getrefcount(ship_e) == base + 1        # the table's
-        monkeypatch.setattr(
-            hull_breakup, "after_wear",
+        part_check.after_wear(
+            monkeypatch,
             lambda ship, iid: hull_wear.reset()
             if w.labels.get(ship) == "R" else None)
         with pytest.raises(KeyError):
@@ -588,7 +589,7 @@ def test_severance_reads_eligibility_after_a_callout_that_grows_the_table(
     the callout, at the deleted Python's time (is_eligible there), through
     the row's handle: no record_hit once flipped, one without (the
     control)."""
-    from engine.appc import damage_eligibility, part_severance
+    from engine.appc import damage_eligibility
     from engine.appc.objects import ObjectClass
     born, hits = [], []
     with _world(monkeypatch) as w:
@@ -598,8 +599,8 @@ def test_severance_reads_eligibility_after_a_callout_that_grows_the_table(
                 damage_eligibility.reset()
                 nc._k4_mark([])
         monkeypatch.setattr(hit_feedback, "_play_audio", audio)
-        monkeypatch.setattr(part_severance, "record_hit",
-                            lambda ship, *a: hits.append(w.labels.get(ship)))
+        part_check.record_hit(
+            monkeypatch, lambda ship, *a: hits.append(w.labels.get(ship)))
         game_clock.set_time(1.0)
         _deliver(_hit(w, "E", "hull", "torpedo"))
     assert len(born) == 5000
@@ -628,13 +629,10 @@ def test_the_callouts_iid_equals_the_session_maps(monkeypatch):
     """HIT_PRESENT hands after_wear and record_hit a fresh InstanceId object
     per call; it equals (and hashes as) the session map's own object, as
     the deleted Python's same object did, for every call."""
-    from engine.appc import part_severance
     got = []
     with _world(monkeypatch) as w:
-        monkeypatch.setattr(hull_breakup, "after_wear",
-                            lambda ship, iid: got.append(iid))
-        monkeypatch.setattr(part_severance, "record_hit",
-                            lambda ship, iid, *a: got.append(iid))
+        part_check.after_wear(monkeypatch, lambda ship, iid: got.append(iid))
+        part_check.record_hit(monkeypatch, lambda ship, iid, *a: got.append(iid))
         for t in (1.0, 1.5):
             game_clock.set_time(t)
             _deliver(_hit(w, "E", "hull", "torpedo"))

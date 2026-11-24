@@ -1866,6 +1866,13 @@ def _reset_leakable_engine_globals_body():
         # by the damage-queue recorder and the blast tests.
         if hasattr(_h_phase, "dq_set_hit_vfx_observer"):
             _h_phase.dq_set_hit_vfx_observer(None)
+        # The part check's TEST-ONLY observers (checkpoint A sweep A2,
+        # breakup_native.h THE PART-CHECK OBSERVERS): set by the recorders
+        # and the part-check tests through tests/helpers/part_check.py;
+        # never handed on.
+        if hasattr(_h_phase, "breakup_set_after_wear_observer"):
+            from tests.helpers import part_check as _part_check
+            _part_check.clear()
         # `_dispatch_lost_focus`'s C body's TEST-ONLY seam (OVR-1 fix round
         # 2 F4f, aitree.cc THE LOST-FOCUS OBSERVER): set by the detach
         # differential (test_stage910_edges); never handed on.

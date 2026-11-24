@@ -77,8 +77,9 @@ def rig(mp):
     installed; all of it torn down after."""
     import App
     import _dauntless_host as _h
-    from engine.appc import hull_breakup, internal_blast, visible_damage
+    from engine.appc import internal_blast, visible_damage
     from engine.appc import warp_core_breach
+    from tests.helpers import part_check
     from tests.helpers.headless_models import Models
     for m in (warp_core_breach, visible_damage, internal_blast):
         m.reset()
@@ -90,9 +91,11 @@ def rig(mp):
         with Models(mp) as models:
             r = Rig(mp, models)
             _h.dq_set_observer(lambda name, *args: r.calls.append((name, args)))
-            mp.setattr(hull_breakup, "after_wear",
-                       lambda ship, iid, ship_instances=None: r.wear.append(
-                           (ship, iid, ship_instances is not None)))
+            # The part check: its C callers' observer in place of the C
+            # after_wear, and the module patch (tests/helpers/part_check.py).
+            part_check.after_wear(
+                mp, lambda ship, iid, ship_instances=None: r.wear.append(
+                    (ship, iid, ship_instances is not None)))
             mp.setattr("builtins.print", lambda *a, **k: None)
             yield r
     finally:

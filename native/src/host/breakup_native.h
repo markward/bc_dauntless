@@ -74,4 +74,18 @@ PyObject* after_wear(PyObject* ship, PyObject* iid, PyObject* ship_instances, Py
 // part_severance.record_hit: the severed part name or None (NEW), or nullptr.
 PyObject* record_hit(PyObject* ship, PyObject* iid, PyObject* point, PyObject* absorbed);
 
+// THE PART-CHECK OBSERVERS (TEST-ONLY; never set in production; checkpoint
+// A sweep A2): the C callers of the two bodies (damage_queues.cc's part
+// check, HIT_PRESENT's hull wear and severance) ask these first. With an
+// observer set (`breakup_set_after_wear_observer(fn=None)` /
+// `severance_set_record_hit_observer(fn=None)`; None, or no argument: off)
+// the call is observer(args, body) INSTEAD: args = the tuple of the `n`
+// positional arguments the caller passes ((ship, iid) or (ship, iid,
+// ship_instances); record_hit's four), body = the binding
+// (breakup_after_wear / severance_record_hit, held from install). The
+// observer's result is discarded. 1: the observer ran, 0: none set, -1:
+// its error (set). The tuple is built only when an observer is set.
+int observe_after_wear(PyObject* const* args, Py_ssize_t n);
+int observe_record_hit(PyObject* const* args, Py_ssize_t n);
+
 }  // namespace dauntless::host::breakup

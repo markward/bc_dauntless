@@ -9,6 +9,7 @@
 #endif
 
 #include "damage_queues.h"
+#include "breakup_native.h"
 #include "cxx_errors.h"
 #include "method_table.h"
 #include "objects_native.h"
@@ -45,6 +46,7 @@
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
+namespace breakup = dauntless::host::breakup;
 namespace dq = dauntless::host::damage_queues;
 namespace mg = dauntless::host::method_getters::detail;
 namespace mq = dauntless::host::mesh_queries;
@@ -435,8 +437,13 @@ std::optional<std::pair<V3, V3>> io_world_to_body(py::handle iid, const V3& p,
     return out;
 }
 
-// hull_breakup.after_wear(ship, iid[, ship_instances]).
+// hull_breakup.after_wear(ship, iid[, ship_instances]). The part-check
+// observer (TEST-ONLY, breakup_native.h) stands in first.
 void after_wear(py::handle ship, py::handle iid, const py::object* si) {
+    PyObject* args[3] = {ship.ptr(), iid.ptr(), si != nullptr ? si->ptr() : nullptr};
+    const int seen = breakup::observe_after_wear(args, si != nullptr ? 3 : 2);
+    if (seen < 0) throw py::error_already_set();
+    if (seen) return;
     Obj fn = attr_of("engine.appc.hull_breakup", "after_wear");
     if (si != nullptr)
         fn(ship, iid, *si);

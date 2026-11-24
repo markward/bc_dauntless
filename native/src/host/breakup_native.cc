@@ -63,6 +63,13 @@ PyObject* g_severed = nullptr;     // id(ship) -> (weakref(ship), iid, {part, ..
 PyObject* g_labels = nullptr;      // iid -> (mask, {(x, y, z, scale): label})
 PyObject* g_announced = nullptr;   // (id(ship), part) -> quarter
 
+// THE PART-CHECK OBSERVERS (TEST-ONLY, breakup_native.h): null in
+// production. The bodies are the bindings, held from install.
+PyObject* g_after_wear_observer = nullptr;
+PyObject* g_after_wear_body = nullptr;
+PyObject* g_record_hit_observer = nullptr;
+PyObject* g_record_hit_body = nullptr;
+
 PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
     Ref m(PyImport_ImportModule(module));
     if (!m) return nullptr;
@@ -1079,7 +1086,53 @@ PyObject* py_reset_ship(PyObject*, PyObject* ship) {
     Py_RETURN_NONE;
 }
 
+// A part-check observer's setter: fn=None (None, or no argument: off).
+PyObject* set_observer(const char* what, PyObject** slot, PyObject* const* args,
+                       Py_ssize_t nargs, PyObject* kw) {
+    static const char* const kN[] = {"fn"};
+    PyObject* a[1] = {Py_None};
+    if (bind(what, args, nargs, kw, kN, 1, a) < 0) return nullptr;
+    PyObject* old = *slot;
+    *slot = a[0] == Py_None ? nullptr : Py_NewRef(a[0]);
+    Py_XDECREF(old);
+    Py_RETURN_NONE;
+}
+
+PyObject* py_set_after_wear_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                     PyObject* kw) {
+    return set_observer("breakup_set_after_wear_observer", &g_after_wear_observer, args,
+                        nargs, kw);
+}
+
+PyObject* py_set_record_hit_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                     PyObject* kw) {
+    return set_observer("severance_set_record_hit_observer", &g_record_hit_observer, args,
+                        nargs, kw);
+}
+
+// observer(args, body) for a set observer: 1, 0 (none set), or -1.
+int observe(PyObject* observer, PyObject* body, PyObject* const* args, Py_ssize_t n) {
+    if (observer == nullptr) return 0;
+    Ref fn(Py_NewRef(observer));  // held across the call
+    Ref tuple(PyTuple_New(n));
+    if (!tuple) return -1;
+    for (Py_ssize_t i = 0; i < n; ++i) PyTuple_SET_ITEM(tuple.get(), i, Py_NewRef(args[i]));
+    Ref r(PyObject_CallFunctionObjArgs(fn.get(), tuple.get(), body, nullptr));
+    return r ? 1 : -1;
+}
+
 PyMethodDef kDefs[] = {
+    {"breakup_set_after_wear_observer", cxx_errors::meth<&py_set_after_wear_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every part check a C caller makes (the damage queues', HIT_PRESENT's) "
+     "becomes fn(args, body) in place of the C after_wear; body(*args) runs it (None, or "
+     "no argument: off; tests/helpers/part_check.py; breakup_native.h THE PART-CHECK "
+     "OBSERVERS)."},
+    {"severance_set_record_hit_observer", cxx_errors::meth<&py_set_record_hit_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every severance HIT_PRESENT records becomes fn(args, body) in place of "
+     "the C record_hit; body(*args) runs it (None, or no argument: off; "
+     "tests/helpers/part_check.py; breakup_native.h THE PART-CHECK OBSERVERS)."},
     {"breakup_after_wear", cxx_errors::meth<&py_after_wear>(), METH_FASTCALL | METH_KEYWORDS,
      "hull_breakup.after_wear(ship, iid, ship_instances=None, now=None): the chunks this "
      "call spawned (breakup_native.h THE BREAKUP)."},
@@ -1222,6 +1275,12 @@ int install(PyObject* module) {
         }
     }
     Py_DECREF(mod_name);
+    for (auto [body, name] : {std::pair<PyObject**, const char*>{&g_after_wear_body,
+                                                                "breakup_after_wear"},
+                              {&g_record_hit_body, "severance_record_hit"}}) {
+        Py_CLEAR(*body);
+        if ((*body = PyObject_GetAttrString(module, name)) == nullptr) return -1;
+    }
     for (auto [name, v] : {std::pair<const char*, double>{"BREAKUP_CHECK_INTERVAL", kCheckInterval},
                            {"SEVERANCE_MODEL_TO_SHIP", kModelToShip}}) {
         PyObject* f = PyFloat_FromDouble(v);
@@ -1231,6 +1290,14 @@ int install(PyObject* module) {
         }
     }
     return 0;
+}
+
+int observe_after_wear(PyObject* const* args, Py_ssize_t n) {
+    return observe(g_after_wear_observer, g_after_wear_body, args, n);
+}
+
+int observe_record_hit(PyObject* const* args, Py_ssize_t n) {
+    return observe(g_record_hit_observer, g_record_hit_body, args, n);
 }
 
 }  // namespace dauntless::host::breakup

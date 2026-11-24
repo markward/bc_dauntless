@@ -47,9 +47,11 @@ AS PORTED (Task C3): :func:`tables` reads the native readbacks
 ``_dauntless_host.dq_set_observer`` (called after each REAL binding body,
 with the arguments the deleted Python passed host_io / shockwaves.spawn),
 producing the old spies' rows; an exit flash through the blast's
-``dq_set_hit_vfx_observer`` seam (OVR-1 fix round 2 F4d); ``after_wear`` is
-looked up by name at every call, so its spy needs no re-install; swallows are seen at the C log's observer (OVR-1 slice 4f: native
-code calls the log directly). :func:`tick` is unchanged.
+``dq_set_hit_vfx_observer`` seam (OVR-1 fix round 2 F4d); ``after_wear`` at
+the part check's TEST-ONLY observer (tests/helpers/part_check.py,
+checkpoint A sweep A2), in place of the C part check, and at its module
+patch for a Python caller; swallows are seen at the C log's observer (OVR-1
+slice 4f: native code calls the log directly). :func:`tick` is unchanged.
 """
 from __future__ import annotations
 from tests.helpers import sub_members as _sm
@@ -223,12 +225,14 @@ def install(w):
     clears the observer). An exit flash is seen through the blast's
     TEST-ONLY seam (``dq_set_hit_vfx_observer``; the blast calls the C spawn
     directly, OVR-1 fix round 2 F4d), a Python ``hit_vfx.spawn`` call at its
-    module patch; ``hull_breakup.after_wear`` is looked up by name at each
-    call, so its spy is a plain module patch; every swallow is seen at the C
-    log's observer (tests/helpers/swallow_observer.py)."""
+    module patch; ``hull_breakup.after_wear`` at the part check's TEST-ONLY
+    observer in place of the C part check, and at its module patch
+    (tests/helpers/part_check.py); every swallow is seen at the C log's
+    observer (tests/helpers/swallow_observer.py)."""
     import _dauntless_host as _h
-    from engine.appc import hit_vfx, hull_breakup
+    from engine.appc import hit_vfx
     from engine.appc.math import TGPoint3
+    from tests.helpers import part_check
     mp = w.mp
 
     def observe(name, *args):
@@ -277,7 +281,10 @@ def install(w):
         label = w.label(ship)
         w.row("after_wear", label, w.iid(iid), ship_instances is not None)
         w.fire("after_wear", label)
-    mp.setattr(hull_breakup, "after_wear", after_wear)
+    # The part check: the C callers' observer IN PLACE of the C after_wear
+    # (as the module patch stood in for it while they looked it up), and
+    # the module patch for a Python caller (checkpoint A sweep A2).
+    part_check.after_wear(mp, after_wear)
 
     # Every swallow, Python's and native code's (the C log's TEST-ONLY
     # observer, dev_log.h: native code calls it directly, OVR-1 slice 4f):

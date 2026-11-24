@@ -54,6 +54,11 @@ then re-install the native callouts (``_play_audio``, ``_emit_smoke``,
 ``after_wear``, ``record_hit``, ``log_swallowed``) with its stubs for the run
 and restore them after, observe the rest through D5's native presentation
 observer, and the P events through D1's draw log; the rows must not change.
+
+SINCE CHECKPOINT A SWEEP A2: ``after_wear`` and ``record_hit`` are C
+bodies (native/src/host/breakup_native.h), so their rows come from the
+part check's TEST-ONLY observers, which stand in for those bodies at
+HIT_PRESENT's calls (tests/helpers/part_check.py); the rows are unchanged.
 """
 from __future__ import annotations
 
@@ -190,19 +195,21 @@ class World:
 
 def install(w):
     """The spies and stubs, retargeted by D5 (module docstring). The native
-    body looks each callout up on its module at the call, so the callouts
-    are stubbed where they live (``_play_audio``, ``_emit_smoke``,
-    ``hull_breakup.after_wear``, ``part_severance.record_hit``); its swallow
+    body looks its Python callouts up on their modules at the call, so those
+    are stubbed where they live (``_play_audio``, ``_emit_smoke``); the part
+    check and the severance (``hull_breakup.after_wear``,
+    ``part_severance.record_hit``) at their TEST-ONLY observers in place of
+    the C bodies, and at their module patches for a Python caller
+    (tests/helpers/part_check.py, checkpoint A sweep A2); its swallow
     is seen at the C log's observer (tests/helpers/swallow_observer.py,
     OVR-1 slice 4f); everything else it does is observed through
     the TEST-ONLY presentation observer (native/src/host/
     presentation_observer.h), rebuilt into the rows the deleted host_io /
     hit_vfx spies logged (their arguments as the Python passed them: hit_vfx
     points as TGPoint3s, the rest as tuples); P through D1's draw log."""
-    from engine.appc import (hit_feedback, hull_hit_smoke, hull_breakup,
-                             part_severance)
+    from engine.appc import hit_feedback, hull_hit_smoke
     from engine.appc.math import TGPoint3
-    from tests.helpers import presentation_observer, swallow_observer
+    from tests.helpers import part_check, presentation_observer, swallow_observer
     mp = w.mp
 
     def pt(v):
@@ -242,11 +249,11 @@ def install(w):
         w.row("after_wear", w.labels.get(ship), w.iid(iid))
         if w.raise_after_wear:
             raise RuntimeError("armed after_wear")
-    mp.setattr(hull_breakup, "after_wear", after_wear)
-    mp.setattr(part_severance, "record_hit",
-               lambda ship, iid, bp, absorbed: w.row(
-                   "record_hit", w.labels.get(ship), w.iid(iid), bp,
-                   absorbed))
+    part_check.after_wear(mp, after_wear)
+    part_check.record_hit(mp,
+                          lambda ship, iid, bp, absorbed: w.row(
+                              "record_hit", w.labels.get(ship), w.iid(iid), bp,
+                              absorbed))
     # Every swallow, Python's and native code's (the C log's TEST-ONLY
     # observer, dev_log.h: native code calls it directly, OVR-1 slice 4f):
     # the row, then the log.

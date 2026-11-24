@@ -126,4 +126,10 @@ IN_FLIGHT_RESETS = (
     # argument: off; Ruling CPA-3 D4): left set, a finished test's spy would
     # stand in for every later shuttle's phase change.
     ("_dauntless_host", "shuttle_set_step_observer"),
+    # The part check's TEST-ONLY observers (checkpoint A sweep A2,
+    # breakup_native.h THE PART-CHECK OBSERVERS; no argument: off; Ruling
+    # CPA-3 D4): left set, a finished test's observer would stand in for
+    # every later part check and severance a C caller makes.
+    ("_dauntless_host", "breakup_set_after_wear_observer"),
+    ("_dauntless_host", "severance_set_record_hit_observer"),
 )

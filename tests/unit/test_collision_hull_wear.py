@@ -18,6 +18,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc import effect_queue
+from tests.helpers import part_check
 
 # ships/Hardpoints/Galaxy.py: `Galaxy.SetMass(120.0)`. NOT in
 # GlobalPropertyTemplates.py, which carries only 12 masses and no Galaxy.
@@ -49,7 +50,7 @@ def wear_boundary(monkeypatch):
     (instance_id, point, normal, radius, wear, kind); the mesh trace
     scripted, the after_wear callout stubbed, the clock pinned."""
     from engine import host_io
-    from engine.appc import hit_feedback, hull_breakup, hull_wear
+    from engine.appc import hit_feedback, hull_wear
     from tests.helpers import game_clock
     from tests.helpers.hit_present_spy import observe
 
@@ -57,7 +58,7 @@ def wear_boundary(monkeypatch):
     monkeypatch.setattr(host_io, "ray_trace_mesh",
                         lambda iid, o, d, m: ((1.0, 0.0, 0.0),
                                               (0.0, 0.0, 1.0), 0.5))
-    monkeypatch.setattr(hull_breakup, "after_wear", lambda *a, **k: [])
+    part_check.after_wear(monkeypatch, lambda *a, **k: [])
     monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
     game_clock.pin(monkeypatch, 100.0)
     hull_wear.reset()
