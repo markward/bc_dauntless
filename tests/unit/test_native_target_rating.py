@@ -559,6 +559,42 @@ def test_a_class_patched_after_a_native_call_is_not_seen(monkeypatch):
     assert (s["native"], s["python"]) == (2, 0), s
 
 
+def test_a_patched_getname_or_getcontainingset_is_not_seen(monkeypatch):
+    """The rating's GetName (the current-target and priority factors) and
+    GetContainingSet (the popularity factor) are the method table's C
+    functions (method_table.h THE RULE; 18-4): a class patch of either
+    moves the SDK body's answer, a Python caller's, and not the native
+    rating's."""
+    pSet, ours, them, inst = _pair()
+    other = _armed("Other")
+    pSet.AddObjectToSet(other, "Other")
+    other.SetTarget(them)                       # popularity: 1
+    inst.bSetShipTarget = 0
+    inst.sCurrentTarget = "Them"                # the current-target factor
+    want = inst.GetTargetRating(them)
+    assert want.hex() == _sdk(inst, them).hex()
+
+    with monkeypatch.context() as m:
+        m.setattr(ShipClass, "GetName", lambda self: "Nobody")
+        assert them.GetName() == "Nobody"       # a Python caller: the patch
+        by_name = _sdk(inst, them)
+        assert by_name != want
+        assert inst.GetTargetRating(them).hex() == want.hex()
+
+    with monkeypatch.context() as m:
+        m.setattr(ShipClass, "GetContainingSet", lambda self: None)
+        assert ours.GetContainingSet() is None
+        by_set = _sdk(inst, them)
+        assert by_set != want and by_set != by_name
+        assert inst.GetTargetRating(them).hex() == want.hex()
+
+        m.setattr(ShipClass, "GetName", lambda self: "Nobody")
+        assert _sdk(inst, them) not in (want, by_name, by_set)
+        assert inst.GetTargetRating(them).hex() == want.hex()
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (4, 0), s
+
+
 def test_a_shield_class_overriding_getshieldpercentage_is_not_seen():
     """The shield, weapon and hull factors are the method table's C
     functions' answers (C runtime phase 2 Task 18; method_table.h THE

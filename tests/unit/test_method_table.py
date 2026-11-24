@@ -965,3 +965,46 @@ def test_a_name_installed_on_tgobject_later_is_masked_too(monkeypatch):
         monkeypatch.undo()
         c_getters.install(TGObject)
     test_the_property_bag_masks_every_public_tgobject_name()
+
+
+# ── the remembered resolution follows the class's MRO ───────────────────────
+
+def test_a_remembered_miss_is_dropped_when_the_class_moves_onto_an_app_class(
+        monkeypatch):
+    """call_native remembers resolve_fixed's answer per (type, name) under
+    the type's version tag (method_table.cc resolve_remembered). A class
+    with no App class declaring AddEvent on its MRO is remembered as "ask
+    the attribute"; moved onto TGEventManager (`__bases__`), its tag is
+    renewed and the next native post calls the C AddEvent, never the
+    subclass's Python override (18-2)."""
+    import App
+    from engine.appc.events import TGEventManager, TGObject
+    from engine.appc.ships import ShipClass
+    from tests.helpers import event_posts
+
+    asked = []
+
+    class Sub(TGObject):
+        def AddEvent(self, evt):
+            asked.append(evt.GetEventType())
+
+    def native_post(manager):
+        monkeypatch.setattr(App, "g_kEventManager", manager)
+        ship = ShipClass()
+        _h.warp_start_flight(
+            ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
+
+    native_post(Sub())                      # the miss, remembered
+    native_post(Sub())                      # ... and answered from memory
+    assert asked == [App.ET_IN_SYSTEM_WARP] * 2
+
+    Sub.__bases__ = (TGEventManager,)
+    manager = Sub()
+    seen = []
+    event_posts.observe(
+        monkeypatch,
+        lambda evt, _orig: (seen.append(evt.GetEventType()), _orig(evt))[1],
+        manager=manager)
+    native_post(manager)
+    assert seen == [App.ET_IN_SYSTEM_WARP]  # the C AddEvent ran the post
+    assert len(asked) == 2                  # the override was not asked
