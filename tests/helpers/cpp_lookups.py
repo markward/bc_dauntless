@@ -3,15 +3,22 @@
 tests/unit/test_native_lookup_guard.py's parser (checkpoint A sweep A8c-2,
 Ruling OVR-1 option A): every place native code reaches a Python object or
 module BY NAME -- a lookup primitive (PyObject_GetAttr*, CallMethod*,
-VectorcallMethod, HasAttr*, pybind `.attr(` / getattr / hasattr, a module
-import, a module-dict read) and every call of a lookup HELPER -- with the
-name resolved to its literal where the source spells one.
+VectorcallMethod, HasAttr*, pybind `.attr(` / getattr / hasattr, a class
+attribute read `_PyType_Lookup` (the override test of an honour arm), a
+module import, a module-dict read incl. `sys.modules` and a module held in
+a member) and every call of a lookup HELPER -- with the name resolved to its
+literal where the source spells one.
 
-A HELPER is a function (or a named lambda) that passes one of its own
-PARAMETERS to a primitive, or to another helper, as the name, the module
-or the receiver: its own lookup is not a site (its callers are), and its
-signature (which argument is the receiver, the module, the name) is
-derived here, so a new wrapper is found by the rule, never by a list.
+A HELPER is a function, a named lambda or a function-like #define that
+passes one of its own PARAMETERS -- or a member / an element of one
+(`args[1]`, `f.name_str`), a row of a table parameter destructured by a
+range-for (`for (auto [module, fn] : order)`), or a parameter an unnamed
+lambda captures -- to a primitive or to another helper, as the name, the
+module or the receiver. Its own lookup is not a site (its callers are);
+its signature (which argument is the receiver, the module, the name, the
+table's fields, and a module FIXED in its body) is derived here, so a new
+wrapper is found by the rule, never by a list. A literal name read off a
+parameter module stays a site in the helper (R1 by name).
 
 No build, no import of the engine. Text handling as tests/helpers/
 cpp_rows.py: comments and literals are blanked first (offsets kept), so a
@@ -22,8 +29,10 @@ too for the brace scan (a site inside a #define body is attributed to
 Name resolution (Site.name; None = UNRESOLVED; a site whose name may be
 several -- a ternary, a table -- is one Site per name):
   * a string literal; `c ? a : b` (each arm);
-  * `f("X")` / `interned(slot, "X")`, an interner call with a literal;
-  * `f()`, a function of the file that interns exactly one literal;
+  * `f("X")` / `interned(slot, "X")`, an INTERNER call with a literal (an
+    interner-shaped callee only: `pick(b, "X")` is not "X");
+  * `f()`, a function of the file (else of the tree) that interns exactly
+    one literal;
   * an identifier traced in its function to exactly one binding: `x =
     ...("X")`, `Ref x(...("X"))`, `x = <expr>` (the expression resolved), a
     range-for over a braced or named table of rows with one literal each;
@@ -66,6 +75,15 @@ class H:
     mod: int | None = None
     name: int | tuple | None = None   # a tuple when it passes two parameters as names
     gated: bool = False
+    # The module the helper reads its parameter name off when that module is
+    # FIXED in its body (objects_global's "engine.appc.objects"): its callers'
+    # sites carry it (R3/R4). "?" = a module the guard cannot name (held in a
+    # member): the callers' names are module attributes, never R2.
+    module: str | None = None
+    # (module field, name field) when `mod` / `name` index a parameter that is
+    # a table of rows, destructured by a range-for (breakup::push's
+    # `{{"module", "fn"}, ...}`): each caller row is a site.
+    rows: tuple | None = None
 
     @property
     def names(self) -> tuple:
@@ -74,8 +92,9 @@ class H:
         return self.name if isinstance(self.name, tuple) else (self.name,)
 
     def __str__(self):
-        parts = ["%s=%s" % (k, v) for k, v in
-                 (("obj", self.obj), ("mod", self.mod), ("name", self.name)) if v is not None]
+        parts = ["%s=%r" % (k, v) for k, v in
+                 (("obj", self.obj), ("mod", self.mod), ("name", self.name),
+                  ("module", self.module), ("rows", self.rows)) if v is not None]
         return "H(%s)" % ", ".join(parts)
 
 
@@ -91,9 +110,10 @@ class Site:
     module: str | None     # the module, when the receiver is one by literal
     name: str | None       # the attribute (attr) or module (import) name; None = UNRESOLVED
     expr: str              # the name as written, whitespace collapsed
-    param: bool            # the name/module is the scope's own parameter (a helper's lookup)
+    param: bool            # the NAME is the scope's own parameter (a helper's lookup)
     helper: tuple | None   # (file, helper) when `via` is a helper
     pos: int
+    on_module: bool = False  # the receiver is a module the guard cannot name (never R2)
 
 
 # ── Text ────────────────────────────────────────────────────────────────────
@@ -155,6 +175,23 @@ def _macro_spans(st: str) -> list[tuple[int, int, str]]:
             b = nl
             break
         out.append((m.start(), b, m.group(1)))
+    return out
+
+
+def _macro_scopes(st: str, spans) -> dict:
+    """A function-like #define as a Scope (kind "macro", its parameters):
+    a macro that passes its parameter to a lookup is a helper like a
+    function. Keyed by the #define's start."""
+    out = {}
+    for a, b, name in spans:
+        m = re.compile(r"[ \t]*#[ \t]*define[ \t]+%s\(([^)]*)\)" % re.escape(name)).match(st, a)
+        if not m:
+            continue
+        params = [x.strip() for x in m.group(1).split(",")]
+        s = Scope("macro", name, [p if re.fullmatch(r"\w+", p) else None for p in params],
+                  m.end(), b)
+        s.qual = name
+        out[a] = s
     return out
 
 
@@ -340,9 +377,12 @@ class Source:
         self.ct = _code_text(raw, self.st)
         self.bt = _blank_pp(self.st)
         self.macros = _macro_spans(self.st)
+        self.macro_scopes = _macro_scopes(self.st, self.macros)
         self.scopes = _scan_scopes(self.bt)
         self._opens = [s.open for s in self.scopes]
         self._where: dict = {}
+        self._calls = None
+        self._fn_names = None
         self.aliases = {a: b.split("::")[-1] for a, b in
                         re.findall(r"\bnamespace\s+(\w+)\s*=\s*([\w:]+)\s*;", self.st)}
         self.includes = re.findall(r'^[ \t]*#[ \t]*include[ \t]*"(?:host/)?([\w.]+)"', raw, re.M)
@@ -354,6 +394,21 @@ class Source:
 
     def line(self, pos: int) -> int:
         return self.raw.count("\n", 0, pos) + 1
+
+    def fn_names(self) -> set:
+        if self._fn_names is None:
+            self._fn_names = {s.name for s in self.scopes if s.kind == "fn"}
+        return self._fn_names
+
+    _CALL = re.compile(r"(?<![\w.>])((?:\w+\s*::\s*)*)(\w+)\s*\(")
+
+    def call_index(self) -> list:
+        """Every `[q::]name(` in the stripped text, once: (position,
+        qualifier, name, the '(' offset)."""
+        if self._calls is None:
+            self._calls = [(m.start(), m.group(1).replace(" ", ""), m.group(2), m.end() - 1)
+                           for m in self._CALL.finditer(self.st)]
+        return self._calls
 
     def text(self, a: int, b: int) -> str:
         return re.sub(r"\s+", " ", self.raw[a:b]).strip()
@@ -381,7 +436,8 @@ class Source:
     def _where_at(self, pos: int):
         for a, b, name in self.macros:
             if a <= pos < b:
-                return "#define " + name, None, None
+                s = self.macro_scopes.get(a)
+                return "#define " + name, s, s
         ch = self.chain(pos)
         outer = next((s for s in ch if s.kind in ("fn", "var", "lambda")), None)
         inner = next((s for s in reversed(ch) if s.kind in ("fn", "lambda")), None)
@@ -408,6 +464,9 @@ PRIMS = {
     "PyObject_CallMethodOneArg": ("attr", 0, 1),
     "PyObject_CallMethodObjArgs": ("attr", 0, 1),
     "PyObject_VectorcallMethod": ("attr", None, 0),
+    # A class attribute by name (the override test of every honour arm): the
+    # receiver is a type.
+    "_PyType_Lookup": ("attr", 0, 1),
     "getattr": ("attr", 0, 1),        # py:: / pybind11::
     "hasattr": ("attr", 0, 1),
     "PyImport_ImportModule": ("import", None, 0),
@@ -430,6 +489,10 @@ _PRIM_RX = re.compile(
 
 GATE = re.compile(r"\b(resolve_fixed|resolve_remembered|call_native|is_object_class|record_of|reaches_fixed|"
                   r"condition_handle|native_call0|\w*_record|rec_of)\s*\(")
+# A helper with one of these names IS a gate: its class-attribute lookup only
+# finds the C entry (or reports an override); it never calls the attribute.
+GATE_NAMES = re.compile(r"(?:resolve_fixed|resolve_remembered|reaches_fixed|calls_own_fixed|"
+                        r"is_stock_method|is_c_get|descr_is_c|\w*_is_fixed)$")
 
 
 def _receiver_before(st: str, pos: int) -> tuple[int, int]:
@@ -481,6 +544,7 @@ class _Raw:
     name: tuple | None     # (a, b) span of the name / module expression
     mod: tuple | None = None  # (a, b) span of a module-NAME argument (helper calls)
     helper: tuple | None = None
+    modlit: str | None = None  # a helper's fixed module (H.module), carried to its callers
 
 
 @dataclass
@@ -524,8 +588,15 @@ def _strip_expr(e: str) -> str:
         e = new
 
 
-_AFTER_ASSIGN = re.compile(r'\s*=(?!=)\s*(?:[\w:]+\s*[(<][^;"]{0,60}?)?"([^"\\]*)"')
-_AFTER_CTOR = re.compile(r'\s*[({]\s*(?:[\w:]+\s*\(\s*){0,2}"([^"\\]*)"')
+# An interner-shaped callee (the only calls whose literal argument IS the name
+# they return): `intern("X")`, `PyUnicode_InternFromString("X")`,
+# `interned(slot, "X")`, `name_of(slot, "X")`, `own(...)` / `Ref(...)`
+# wrappers. `pick(b, "X")` is not one: its result is not "X".
+_INTERNER = (r'(?:\w+\s*::\s*)*(?:\w*[Ii]ntern\w*|name_of|name|nm|NM|N|str|'
+             r'PyUnicode_FromString|own|Ref|steal|Obj|need)')
+_CALLEE = r'(?:%s\s*\(\s*(?:[^;"(),]*,\s*)?)' % _INTERNER
+_AFTER_ASSIGN = re.compile(r'\s*=(?!=)\s*%s*"([^"\\]*)"\s*(?:\)\s*)*[;,)}]' % _CALLEE)
+_AFTER_CTOR = re.compile(r'\s*[({]\s*%s{0,2}"([^"\\]*)"\s*(?:\)\s*)*[)};,]' % _CALLEE)
 _AFTER_ROW = re.compile(r'\s*,\s*"([^"\\]*)"\s*[)}]')
 # A names row: `{&n.x, "X"}`, or an interner filling a slot by name:
 # `intern(n.x, "X")`, `interned(x, "X")`, `name_of(x, "X")`, an X-macro row
@@ -579,6 +650,7 @@ class _Resolver:
         self.src = src
         self._rx: dict = {}
         self._cache: dict = {}
+        self.global_returns: dict = {}  # the tree's name-returning functions (_Scanner)
 
     def _bindings(self, T: str, a: int, b: int, member=None) -> set:
         got = self._cache.get((T, a, b, member))
@@ -615,7 +687,7 @@ class _Resolver:
                 out += [n for n in v if n not in out]
             return out
         # An interner call: f("X"), or a slot-and-literal one: interned(slot, "X").
-        m = re.fullmatch(r'(?:\w+\s*::\s*)*\w+\s*\((?:[^()"]*,)?\s*"([^"\\]*)"\s*\)', e)
+        m = re.fullmatch(r'%s\s*\((?:[^()"]*,)?\s*"([^"\\]*)"\s*\)' % _INTERNER, e)
         if m:
             return [m.group(1)]
         m = re.fullmatch(r"(?:\w+\s*(?:\(\s*\))?\s*(?:\.|->|::)\s*)*(\w+)\s*(\(\s*\))?"
@@ -649,7 +721,15 @@ class _Resolver:
                 if v is not None:
                     return v
         if member:
-            v = self._bindings(T, 0, len(self.src.ct), member)
+            # The site's own namespace first (two `Host` structs in two
+            # namespaces may both name a member s_now), then the file.
+            v = set()
+            ns = next((s for s in reversed(self.src.chain(pos)) if s.kind == "ns" and s.name),
+                      None)
+            if ns is not None:
+                v = self._bindings(T, ns.open, ns.close, member)
+            if not v:
+                v = self._bindings(T, 0, len(self.src.ct), member)
             if not v:
                 v = self._positional(T, pos, depth)
         elif outer is not None and self._declared_in(T, outer):
@@ -666,7 +746,8 @@ class _Resolver:
         got = self._cache.get((T, "file"))
         if got is None:
             occ = list(_occurrences(self.src.ct, T, 0, len(self.src.ct)))
-            glob = any(self.src.where(i)[2] is None for i in occ)
+            glob = any(self.src.where(i)[2] is None or self.src.where(i)[2].kind == "macro"
+                       for i in occ)
             vals = _binding_values(self.src.ct, T, 0, len(self.src.ct), False) if glob else set()
             got = self._cache[(T, "file")] = frozenset(vals)
         return set(got)
@@ -676,22 +757,38 @@ class _Resolver:
     def _declared_in(self, T, scope) -> bool:
         """T is declared in the function (a local or a parameter), so it
         shadows any file-scope name."""
-        st = self.src.st
+        st, bt = self.src.st, self.src.bt
         rx = re.compile(r"(?<![\w.>])([A-Za-z_][\w:]*(?:<[^;{}()]*>)?)\s*[*&]*\s+[*&]*\s*%s"
                         r"\s*(?:=(?!=)|;|\(|\{|\[|,|\)|:)" % re.escape(T))
-        for m in rx.finditer(st, scope.open - 400 if scope.open >= 400 else 0, scope.close):
+        # From the function's header (its parameters), not the file before it.
+        head = max(bt.rfind(";", 0, scope.open), bt.rfind("}", 0, scope.open),
+                   bt.rfind("{", 0, scope.open)) + 1
+        for m in rx.finditer(st, head, scope.close):
             if m.group(1) not in self._NOT_TYPES:
                 return True
         return False
 
-    def _returned(self, f) -> str | None:
-        """`f()`, a function of this file that returns one interned name."""
+    def returned_names(self) -> dict:
+        """Every function of this file that returns one interned name: name ->
+        the literal (None when it interns several)."""
+        out = {}
         for s in self.src.scopes:
-            if s.kind == "fn" and s.name == f:
+            if s.kind == "fn":
                 lits = set(re.findall(r'\b(?:\w*[Ii]ntern\w*|name_of|name)\s*\((?:[^()"]*,)?\s*'
                                       r'"([^"\\]*)"\s*\)', self.src.ct[s.open:s.close]))
-                return lits.pop() if len(lits) == 1 else None
-        return None
+                if lits:
+                    out[s.name] = lits.pop() if len(lits) == 1 and s.name not in out else None
+        return out
+
+    def _returned(self, f) -> str | None:
+        """`f()`, a function of this file (else of another file of the tree:
+        getters_internal.h's getattribute_name) that returns one interned name."""
+        own = self._cache.get(("returned",))
+        if own is None:
+            own = self._cache[("returned",)] = self.returned_names()
+        if f in own:
+            return own[f]
+        return self.global_returns.get(f)
 
     def _range_for(self, T, outer, pos):
         """`for (auto [x, T] : {{..., "A"}, {..., "B"}})`: every element's one
@@ -843,13 +940,36 @@ class _Resolver:
             return out or None
         return None
 
-    def param_index(self, expr_span, pos) -> int | None:
-        """The innermost scope's parameter index `expr` is (or is made from
-        in one step, `PyObject* n = name(mod)`), else None."""
+    def param_scope(self, expr_span, pos):
+        """The scope whose parameter `expr` may be: the innermost function or
+        named lambda; an unnamed lambda that does not declare the name
+        captures it from the function around it (`[attr](x) {...}`)."""
         _fn, inner, _outer = self.src.where(pos)
+        e = _strip_expr(self.src.st[expr_span[0]:expr_span[1]])
+        base = re.match(r"\w+", e)
+        s = inner
+        while (s is not None and s.kind == "lambda" and s.name == "<lambda>"
+               and not (base and base.group(0) in s.params)):
+            s = s.parent
+            while s is not None and s.kind not in ("fn", "lambda", "macro"):
+                s = s.parent
+        return s
+
+    def param_index(self, expr_span, pos) -> int | None:
+        """The parameter index `expr` is of its param_scope (or is made from
+        in one step, `PyObject* n = name(mod)`), else None."""
+        inner = self.param_scope(expr_span, pos)
         if inner is None or not inner.params:
             return None
         e = _strip_expr(self.src.st[expr_span[0]:expr_span[1]])
+        m = re.fullmatch(r"(\w+)(?:\s*(?:\[[^\]]*\]|(?:\.|->)\s*\w+))+", e)
+        if m:
+            # A member or an element of a parameter (`args[1]`, `f.name_str`),
+            # unless it is a names struct's member the file binds to a literal
+            # (`n->update`).
+            if m.group(1) in inner.params and self.names(expr_span, pos) is None:
+                return inner.params.index(m.group(1))
+            return None
         if not re.fullmatch(r"\w+", e):
             return None
         if e in inner.params:
@@ -878,13 +998,46 @@ class _Resolver:
         return None
 
 
+    def row_param(self, expr_span, pos):
+        """(parameter index, field index or None) when `expr` is a range-for
+        variable over a PARAMETER: `for (auto [module, fn] : order)`."""
+        inner = self.param_scope(expr_span, pos)
+        if inner is None or not inner.params:
+            return None
+        st = self.src.st
+        e = _strip_expr(st[expr_span[0]:expr_span[1]])
+        if not re.fullmatch(r"\w+", e):
+            return None
+        for m in re.finditer(r"\bfor\s*\(", st[inner.open:pos]):
+            i = inner.open + m.end() - 1
+            j = close_of(st, i)
+            if j < 0 or j > pos:
+                continue
+            head = st[i + 1:j]
+            c = re.search(r"(?<!:):(?!:)\s*(\w+)\s*$", head)
+            if not c or c.group(1) not in inner.params:
+                continue
+            idx = inner.params.index(c.group(1))
+            lhs = head[:c.start()]
+            sb = re.search(r"\[([^\]]*)\]\s*$", lhs)
+            if sb:
+                fields = [x.strip() for x in sb.group(1).split(",")]
+                if e in fields:
+                    return idx, fields.index(e)
+            elif re.search(r"\b%s\s*$" % re.escape(e), lhs):
+                return idx, None
+        return None
+
+
 _BIND_OPEN = re.compile(r"\s*(=(?!=)|\(|\{)")
 _GLOBAL_ASSIGN = re.compile(r"\s*=(?!=)\s*([^;]*)")
 
 
 def _sig(d) -> H:
     names = tuple(sorted(d["names"]))
-    return H(d["obj"], d["mod"], names[0] if len(names) == 1 else (names or None))
+    module = d["module"] if d["module"] not in (None, "<several>") else None
+    return H(d["obj"], d["mod"], names[0] if len(names) == 1 else (names or None),
+             module=module, rows=d["rows"])
 
 
 class _Scanner:
@@ -892,6 +1045,12 @@ class _Scanner:
         self.sources = list(sources)
         self.by_rel = {s.rel: s for s in self.sources}
         self.res = {s.rel: _Resolver(s) for s in self.sources}
+        returns: dict = {}
+        for r in self.res.values():
+            for f, v in r.returned_names().items():
+                returns[f] = v if returns.get(f, v) == v else None
+        for r in self.res.values():
+            r.global_returns = returns
         self._globals: dict = {}
         self._mod_cache: dict = {}
         self.out = Scan()
@@ -953,7 +1112,12 @@ class _Scanner:
             q = close_of(src.st, p)
             args = split_top(src.st, p + 1, q) if q > 0 else []
             if fname == "PyModule_GetDict" and args:
-                return self.module_of(src, args[0], pos, depth + 1)
+                # A module's dict: the module's own name when the guard can
+                # read it, else a module it cannot name (one held in a member).
+                return self.module_of(src, args[0], pos, depth + 1) or ("unknown",)
+            if (fname == "PySys_GetObject" and len(args) == 1
+                    and self.res[src.rel].literal(args[0], pos) == "modules"):
+                return ("sysmodules",)
             if fname in ("PyImport_ImportModule", "PyImport_GetModule", "PyImport_Import",
                          "import") and args:
                 return self._modname(src, args[0], pos)
@@ -1012,6 +1176,9 @@ class _Scanner:
         p = self.res[src.rel].param_index(span, pos)
         if p is not None:
             return ("param", p)
+        rp = self.res[src.rel].row_param(span, pos)
+        if rp is not None:
+            return ("row",) + rp
         v = self.res[src.rel].literal(span, pos)
         return ("lit", v) if v is not None else None
 
@@ -1060,11 +1227,13 @@ class _Scanner:
                 o = o.parent
             if outer is not None and o.open == outer.open and c[2].open < pos:
                 return c
-        fns = [c for c in local if c[2].kind == "fn"]
+        fns = [c for c in local if c[2].kind in ("fn", "macro")]
         if fns:
             return self._nearest(fns, src, pos)
+        if fname in src.fn_names():
+            return None  # the file's own function of that name (no helper) shadows
         for c in cands:
-            if c[0][0] in vis and c[0][0].endswith(".h") and c[2].kind == "fn":
+            if c[0][0] in vis and c[0][0].endswith(".h") and c[2].kind in ("fn", "macro"):
                 return c
         # A function of another file in the caller's own namespace (declared
         # in a shared header: getters_internal.h's attr_of).
@@ -1103,9 +1272,25 @@ class _Scanner:
                     scope = sig.pop("scope")
                     d = derived.setdefault(key + (scope.open,), {
                         "obj": None, "mod": None, "names": set(), "scope": scope,
-                        "first": r.pos, "inner": set()})
+                        "first": r.pos, "inner": set(), "module": None, "rows": None})
                     for k, v in sig.items():
                         if v is None:
+                            continue
+                        if k == "rows" and d[k] is not None:
+                            # one site names the module field, another the name's
+                            merged = tuple(x if x is not None else y for x, y in zip(d[k], v))
+                            if merged != d[k]:
+                                d[k] = merged
+                                changed = True
+                            continue
+                        if k in ("module", "rows"):
+                            if d[k] is None:
+                                d[k] = v
+                                changed = True
+                            elif d[k] != v and k == "module" and d[k] != "<several>":
+                                d[k] = "<several>"
+                                conflicts.add("%s %s(): reads its parameter name off two "
+                                              "modules: the guard cannot read it" % key)
                             continue
                         if k == "name":
                             if v not in d["names"]:
@@ -1136,13 +1321,15 @@ class _Scanner:
         for key, d in derived.items():
             k2 = key[:2]
             h = _sig(d)
-            if k2 in self.out.helpers and (self.out.helpers[k2].mod, self.out.helpers[k2].name) \
-                    != (h.mod, h.name):
+            o = self.out.helpers.get(k2)
+            if o is not None and (o.mod, o.name, o.module, o.rows) != (h.mod, h.name, h.module,
+                                                                       h.rows):
                 conflicts.add("%s %s(): two helpers of this name with different signatures "
                               "(%s, %s): rename one" % (k2[0], k2[1], self.out.helpers[k2], h))
             self.out.helpers.setdefault(k2, h)
             src = self.by_rel[key[0]]
-            ok = bool(GATE.search(src.st, d["scope"].open, d["first"]))
+            ok = (bool(GATE.search(src.st, d["scope"].open, d["first"]))
+                  or bool(GATE_NAMES.match(k2[1].split("::")[-1])))
             self.out.gate_ok[k2] = self.out.gate_ok.get(k2, True) and ok
             self.out.helper_inner.setdefault(k2, set()).update(d["inner"])
         for src in self.sources:
@@ -1154,60 +1341,101 @@ class _Scanner:
         return self.out
 
     def _derive(self, src, r: _Raw):
-        """((file, scope name), signature) when r's name / module / receiver is
-        the innermost scope's parameter, else (None, None)."""
+        """((file, scope name), signature) when r's name or module is the
+        innermost scope's parameter (or a row of one), else (None, None). The
+        signature also carries the receiver parameter, and a FIXED module the
+        parameter name is read off (literal, or one the helper it calls fixes)."""
+        res = self.res[src.rel]
         _fn, inner, _outer = src.where(r.pos)
+        for span in (r.name, r.mod):
+            if span is not None and inner is not None and inner.name == "<lambda>":
+                s = res.param_scope(span, r.pos)
+                if s is not None and s.name != "<lambda>":
+                    inner = s  # a parameter the lambda captured
+                    break
         if inner is None or inner.name == "<lambda>":
             return None, None
-        res = self.res[src.rel]
-        sig = {"obj": None, "mod": None, "name": None, "scope": inner}
-        hit = False
+        sig = {"obj": None, "mod": None, "name": None, "module": None, "rows": None,
+               "scope": inner}
+        name_hit = False
+        mod_hit = False
+        fields = [None, None]  # (module field, name field) of a row parameter
         if r.name is not None:
             p = res.param_index(r.name, r.pos)
-            if p is not None:
-                sig["mod" if r.kind == "import" else "name"] = p
-                hit = True
+            rp = res.row_param(r.name, r.pos) if p is None else None
+            if p is not None or rp is not None:
+                idx = p if p is not None else rp[0]
+                if rp is not None:
+                    fields[1] = rp[1]
+                if r.kind == "import":
+                    sig["mod"] = idx
+                    mod_hit = True
+                    if rp is not None:
+                        fields = [rp[1], None]
+                else:
+                    sig["name"] = idx
+                    name_hit = True
         if r.mod is not None:
             p = res.param_index(r.mod, r.pos)
-            if p is not None:
-                sig["mod"] = p
-                hit = True
+            rp = res.row_param(r.mod, r.pos) if p is None else None
+            if p is not None or rp is not None:
+                sig["mod"] = p if p is not None else rp[0]
+                mod_hit = True
+                if rp is not None:
+                    fields[0] = rp[1]
+        mo = None
         if r.recv is not None and r.kind != "import":
             mo = self.module_of(src, r.recv, r.pos)
-            if mo is not None and mo[0] == "param":
+            if mo is not None and mo[0] in ("param", "row"):
                 sig["mod"] = mo[1]
-                hit = True
-            elif mo is None and hit:
+                mod_hit = True
+                if mo[0] == "row":
+                    fields[0] = mo[2]
+            elif mo is None and name_hit:
                 p = res.param_index(r.recv, r.pos)
                 if p is not None:
                     sig["obj"] = p
-        if not hit:
+        if not (name_hit or mod_hit):
             return None, None
-        if r.kind == "dict" and sig["mod"] is None:
-            return None, None
+        if r.kind == "dict":
+            if mo is not None and mo[0] == "sysmodules" and name_hit:
+                # `sys.modules.get(name)`: an import of the parameter.
+                sig["mod"], sig["name"] = sig["name"], None
+            elif mo is None:
+                return None, None  # a dict read, not a module's
+        if name_hit and not mod_hit:
+            if r.modlit is not None:
+                sig["module"] = r.modlit
+            elif mo is not None and mo[0] == "lit":
+                sig["module"] = mo[1]
+            elif mo is not None and mo[0] == "unknown":
+                sig["module"] = "?"
+        if fields != [None, None]:
+            sig["rows"] = tuple(fields)
         return (src.rel, inner.qual), sig
 
     def helper_calls(self, src: Source) -> list[_Raw]:
         out = []
-        names = [n for n in self._helpers]
-        if not names:
+        if not self._helpers:
             return out
-        rx = re.compile(r"(?<![\w.>])((?:\w+\s*::\s*)*)(%s)\s*\(" %
-                        "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)))
-        for m in rx.finditer(src.st):
-            q = m.group(1).replace(" ", "")
+        for pos, q, fname, i in src.call_index():
+            if fname not in self._helpers:
+                continue
             if q.split("::")[0] in ("std", "py", "pybind11"):
                 continue
-            fn, _inner, outer = src.where(m.start())
+            fn, inner, _outer = src.where(pos)
             if fn is None:
                 continue  # a definition or a declaration
-            h = self.helper_for(src, m.group(2), m.start(), q)
+            if inner is not None and inner.kind == "macro" and pos < inner.open:
+                continue  # the #define's own name
+            if inner is not None and fname in inner.params:
+                continue  # a parameter called (a functor), not the helper
+            h = self.helper_for(src, fname, pos, q)
             if h is None:
                 continue
             key, sig, scope = h
-            if scope.kind == "fn" and src.rel == key[0] and _is_header_of(src, scope, m.start()):
+            if scope.kind == "fn" and src.rel == key[0] and _is_header_of(src, scope, pos):
                 continue
-            i = m.end() - 1
             j = close_of(src.st, i)
             if j < 0:
                 continue
@@ -1215,46 +1443,92 @@ class _Scanner:
             need = max(x for x in (sig.obj, sig.mod) + sig.names if x is not None)
             if len(args) <= need:
                 src.problems.append("%s:%d %s(): %d argument(s), the helper's signature %s "
-                                    "needs %d" % (src.rel, src.line(m.start()), m.group(2),
+                                    "needs %d" % (src.rel, src.line(pos), fname,
                                                   len(args), sig, need + 1))
                 continue
             recv = args[sig.obj] if sig.obj is not None else None
+            if sig.rows is not None:
+                out.extend(self._row_calls(src, pos, fname, key, sig, args))
+                continue
             if not sig.names:
-                out.append(_Raw(src, m.start(), m.group(2), "import", None, args[sig.mod],
-                                None, key))
+                out.append(_Raw(src, pos, fname, "import", None, args[sig.mod], None, key))
             for ni in sig.names:
                 mod = args[sig.mod] if sig.mod is not None else None
-                out.append(_Raw(src, m.start(), m.group(2), "attr", recv, args[ni], mod, key))
+                out.append(_Raw(src, pos, fname, "attr", recv, args[ni], mod, key,
+                                modlit=sig.module))
+        return out
+
+    def _row_calls(self, src, pos, fname, key, sig, args):
+        """A table-parameter helper's call: one raw per row of its braced
+        table argument, the row's module and name fields."""
+        out = []
+        ti = sig.names[0] if sig.names else sig.mod
+        a, b = args[ti]
+        mf, nf = sig.rows
+        if src.st[a] != "{":
+            out.append(_Raw(src, pos, fname, "attr" if sig.names else "import", None,
+                            (a, b), None, key))
+            return out
+        for x, y in split_top(src.st, a + 1, close_of(src.st, a)):
+            if src.st[x] != "{":
+                out.append(_Raw(src, pos, fname, "attr", None, (x, y), None, key))
+                continue
+            f = split_top(src.st, x + 1, close_of(src.st, x))
+            if max(v for v in (mf, nf) if v is not None) >= len(f):
+                src.problems.append("%s:%d %s(): a table row with %d field(s)" % (
+                    src.rel, src.line(pos), fname, len(f)))
+                continue
+            if sig.names:
+                out.append(_Raw(src, pos, fname, "attr", None, f[nf],
+                                f[mf] if mf is not None else None, key, modlit=sig.module))
+            else:
+                out.append(_Raw(src, pos, fname, "import", None, f[mf], None, key))
         return out
 
     def site(self, src: Source, r: _Raw) -> list:
         fn, inner, _outer = src.where(r.pos)
         res = self.res[src.rel]
+        # The NAME is the scope's own parameter (or a row of one): the
+        # helper's callers are checked, not this lookup. A parameter MODULE
+        # with a literal name is still checked here (R1 by name).
         param = False
-        key, _sig = self._derive(src, r)
-        if key is not None:
-            param = True
+        if r.name is not None:
+            ps = res.param_scope(r.name, r.pos)
+            if ps is not None and ps.name != "<lambda>":
+                param = (res.param_index(r.name, r.pos) is not None
+                         or res.row_param(r.name, r.pos) is not None)
         module = None
-        if r.mod is not None:
-            v = res.literal(r.mod, r.pos)
-            module = v
+        on_module = False
+        kind = r.kind
+        if r.modlit is not None:
+            if r.modlit == "?":
+                on_module = True
+            else:
+                module = r.modlit
+        elif r.mod is not None:
+            module = res.literal(r.mod, r.pos)
+            on_module = module is None
         elif r.recv is not None and r.kind != "import":
             mo = self.module_of(src, r.recv, r.pos)
-            if mo is not None and mo[0] == "lit":
-                module = mo[1]
-        if r.kind == "dict":
-            if module is None:
+            if mo is not None:
+                if mo[0] == "lit":
+                    module = mo[1]
+                elif mo[0] == "sysmodules":
+                    kind = "import"
+                else:
+                    on_module = True
+        if kind == "dict":
+            if module is None and not on_module:
                 return []  # a dict read, not a module's
             kind = "attr"
-        else:
-            kind = r.kind
         names = res.names(r.name, r.pos) if (r.name is not None and not param) else None
         out = []
         for name in (names or [None]):
             m = name if kind == "import" else module
             out.append(Site(src.rel, src.line(r.pos), fn or "<file>",
                             inner.qual if inner else (fn or "<file>"), r.via, kind, m, name,
-                            src.text(*r.name) if r.name else "", param, r.helper, r.pos))
+                            src.text(*r.name) if r.name else "", param, r.helper, r.pos,
+                            on_module and kind != "import"))
         return out
 
 
@@ -1281,9 +1555,18 @@ def method_names() -> set:
     return out
 
 
-def honour_list() -> dict:
-    """method_table.h's honour list: file -> the method names its line names."""
-    text = (HOST / "method_table.h").read_text(encoding="utf-8")
+def honour_list(text: str | None = None, method_names: set | None = None) -> dict:
+    """method_table.h's honour list: file -> the METHOD names its entry names.
+
+    The list is the comment block after "These existing native readers
+    still honour": an entry line `//   <file>  <what> ... <owner>`, its
+    continuation lines indented under it, ended by the first `// (` note.
+    An entry's names are the identifiers of its text that are METHOD rows
+    (prose words are not)."""
+    if text is None:
+        text = (HOST / "method_table.h").read_text(encoding="utf-8")
+    if method_names is None:
+        method_names = globals()["method_names"]()
     start = text.index("These existing native readers still honour")
     out: dict = {}
     current = None
@@ -1292,12 +1575,13 @@ def honour_list() -> dict:
             break
         body = ln[2:]
         if body.startswith(" ("):
-            break  # the "(Ruling ... removed ...)" paragraphs after the list
+            break  # the "(Ruling ... removed ...)" notes after the list
         m = re.match(r"\s+(\w+\.(?:cc|h))\s+(.*)", body)
         if m:
             current = m.group(1)
             body = m.group(2)
-        if current is None:
-            continue
-        out.setdefault(current, set()).update(re.findall(r"\b([A-Z][a-z]\w*)\b", body))
+        elif current is None or not body.startswith("   "):
+            continue  # the block's own prose before the first entry
+        out.setdefault(current, set()).update(
+            w for w in re.findall(r"\b(\w+)\b", body) if w in method_names)
     return out

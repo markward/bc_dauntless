@@ -10,7 +10,9 @@ So code in native/src/host must not
   builtin (R3), or through a Python function that only forwards to one
   (R4, the thin wrappers);
 * call a C-implemented App method (a METHOD row of methods/*.def) by
-  attribute on an object (R2),
+  attribute on an object, or read it off the object's class
+  (`_PyType_Lookup`, an override test) unless method_table.h's honour list
+  names it (R2),
 
 except where an entry below says why (ALLOW), or where the retirement is
 still owed (TRANSITIONAL, each naming the commit that retires it).
@@ -24,9 +26,12 @@ name is a string literal or an identifier traced in its file to one; any
 other name is UNRESOLVED and fails unless UNRESOLVED_ALLOW says why.
 
 It fails CLOSED: an unclassified site fails; a helper the source has that
-HELPERS lacks, or the other way round, fails; an ALLOW / TRANSITIONAL /
-UNRESOLVED_ALLOW name that matches no site is stale and fails; and floors
-keep a parser that stopped matching from passing vacuously.
+HELPERS lacks, or the other way round, fails; an ALLOW / UNRESOLVED_ALLOW
+name that matches no site is stale and fails; a TRANSITIONAL name is stale
+once no rule flags its site (unless TRANSITIONAL_UNFLAGGED says why it names
+one); a parameter's own name can never be UNRESOLVED_ALLOWed (it is a
+helper); a table key written twice fails; and floors keep a parser that
+stopped matching from passing vacuously.
 
 Tables are keyed (file, function): `function` is the namespace-qualified
 enclosing function at file depth (a lambda counts as the function it is
@@ -37,14 +42,14 @@ App method (R2) says which class it is: `fallback:` (name the gate),
 `python callee:`, `honour:` (on method_table.h's honour list), `SDK caller
 semantics:` (Ruling CPA-17 OD-C8). A TRANSITIONAL reason starts with the
 commit that retires it: `A8c-4:` (an App method by attribute, plan §1.2
-(ii)). A8c-3 (C fetched by name, §1.2 (i)) retired every row it owned, so
-its prefix is no longer accepted: a new by-name fetch of C is fixed, not
-listed.
+(ii)) or `A6-4:` (a record_of-shaped gate, Ruling CPA-25). A8c-3 (C fetched
+by name, §1.2 (i)) retired every row it owned, so its prefix is no longer
+accepted: a new by-name fetch of C is fixed, not listed.
 """
 import ast
-import importlib
-import importlib.util
+import functools
 import re
+import sys
 
 import pytest
 
@@ -57,6 +62,9 @@ from tests.helpers.cpp_lookups import H
 # R2's reason classes (plan §1.3 R6, Ruling CPA-17 OD-C8: the native SDK-script
 # stand-ins are "SDK caller semantics", a python callee).
 _R2_REASONS = ("fallback:", "python callee:", "honour:", "SDK caller semantics:")
+# A TRANSITIONAL row names the commit that retires it: A8c-4 (an App method by
+# attribute, plan §1.2 (ii)) or A6-4 (a record_of-shaped gate, Ruling CPA-25).
+_TRANSITIONAL_PREFIX = r"(?:A8c-4|A6-4): "
 
 
 def _rows(table):
@@ -82,8 +90,12 @@ def _site_rules(site, ctx):
     if site.module == "_dauntless_host" or (site.name in ctx["host_exports"]
                                            and site.kind != "import"):
         out.append("R1")
-    if (site.kind == "attr" and site.module is None and site.name in ctx["method_names"]
-            and not ctx["gated"](site)):
+    if (site.kind == "attr" and site.module is None and not site.on_module
+            and site.name in ctx["method_names"] and not ctx["gated"](site)
+            and not (site.via == "_PyType_Lookup"
+                     and site.name in ctx["honour"].get(site.path.rsplit("/", 1)[-1], ()))):
+        # A class attribute read (`_PyType_Lookup`) is an override test: it
+        # passes only where method_table.h's honour list names the method.
         out.append("R2")
     if site.kind == "attr" and site.module is not None and site.name is not None:
         if ctx["c_builtin"](site.module, site.name):
@@ -104,8 +116,10 @@ _FIX = {
 
 
 def _gated_body(scan, helpers, key):
-    """A GATED helper's body reaches a gate before its own lookup, or its
-    only lookups are calls of GATED helpers (call_native's shape)."""
+    """A GATED helper's body reaches a gate before its own lookup (or the
+    helper IS a gate: resolve_fixed, reaches_fixed... read a class attribute
+    only to find the C entry), or its only lookups are calls of GATED
+    helpers (call_native's shape)."""
     if scan.gate_ok.get(key):
         return True
     inner = scan.helper_inner.get(key, set())
@@ -115,18 +129,24 @@ def _gated_body(scan, helpers, key):
 
 def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports,
            method_names, c_builtin=lambda m, a: False, thin_wrapper=lambda m, a: False,
-           facades=(), honour=None, honour_outside=None):
+           facades=(), honour=None, honour_outside=None, transitional_unflagged=None):
     """Every failure the tables leave, one string each (file:line, the
     function, the name and the fix)."""
     bad = list(scan.problems)
     honour_outside = honour_outside or {}
+    unflagged_n = _allowed_names(transitional_unflagged or {})
     ctx = dict(host_exports=host_exports, method_names=method_names,
                c_builtin=c_builtin, thin_wrapper=thin_wrapper, facades=facades,
+               honour=honour or {},
                gated=lambda s: s.helper is not None and helpers.get(s.helper, H()).gated)
     allow_n = _allowed_names(allow)
     trans_n = _allowed_names(transitional)
     unres_n = _allowed_names(unresolved_allow)
     used = set()
+    unflagged_t = set()  # TRANSITIONAL names whose site no rule flags
+    flagged_x = set()    # TRANSITIONAL_UNFLAGGED names a rule flags after all
+    orphan_x = set()     # TRANSITIONAL_UNFLAGGED names with no TRANSITIONAL row
+    honour_read = set()  # files whose honour-listed override test passed (R5)
 
     # The helper table against the helpers the source has.
     for key, got in scan.helpers.items():
@@ -134,7 +154,8 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
         if want is None:
             bad.append("%s %s(): a new lookup helper (it passes its parameter as the name: "
                        "%s) -- register it in HELPERS" % (key[0], key[1], got))
-        elif (want.obj, want.mod, want.name) != (got.obj, got.mod, got.name):
+        elif ((want.obj, want.mod, want.name, want.module, want.rows)
+              != (got.obj, got.mod, got.name, got.module, got.rows)):
             bad.append("%s %s(): HELPERS says %s, the source says %s" % (
                 key[0], key[1], want, got))
     for key, want in helpers.items():
@@ -160,12 +181,25 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
             continue
         rules = _site_rules(s, ctx)
         k = (s.path, s.function, s.name)
+        if (s.via == "_PyType_Lookup" and s.name in method_names and not rules
+                and s.name in ctx["honour"].get(s.path.rsplit("/", 1)[-1], ())):
+            honour_read.add(s.path.rsplit("/", 1)[-1])
         if k in trans_n:
-            # A TRANSITIONAL row names a site the plan retires, flagged by a
-            # rule or not (transform_store.get_store is no thin wrapper); it
-            # is stale only when the site is gone.
-            used.add(("T",) + k)
+            # A TRANSITIONAL row is used while a rule flags its site; a row
+            # for a site no rule flags (it now runs through a gated helper,
+            # say) is stale -- unless TRANSITIONAL_UNFLAGGED says why it names
+            # one (transform_store.get_store is no thin wrapper).
+            if rules or k in unflagged_n:
+                used.add(("T",) + k)
+                if k in unflagged_n and rules:
+                    flagged_x.add(k)
+                elif k in unflagged_n:
+                    used.add(("X",) + k)
+            else:
+                unflagged_t.add(k)
             continue
+        if k in unflagged_n:
+            orphan_x.add(k)
         if not rules:
             continue
         if k in allow_n:
@@ -178,16 +212,29 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
                    % (where, s.via, s.name, "+".join(rules),
                       "; ".join(_FIX[r] for r in rules)))
 
-    for tag, table in (("A", allow), ("T", transitional), ("U", unresolved_allow)):
-        label = {"A": "ALLOW", "T": "TRANSITIONAL", "U": "UNRESOLVED_ALLOW"}[tag]
+    for tag, table in (("A", allow), ("T", transitional), ("U", unresolved_allow),
+                       ("X", transitional_unflagged or {})):
+        label = {"A": "ALLOW", "T": "TRANSITIONAL", "U": "UNRESOLVED_ALLOW",
+                 "X": "TRANSITIONAL_UNFLAGGED"}[tag]
         for path, fn, names, reason in _rows(table):
             if not reason.strip():
                 bad.append("%s %s has no reason" % (label, (path, fn)))
-            if tag == "T" and not re.match(r"A8c-4: ", reason):
+            if tag == "T" and not re.match(_TRANSITIONAL_PREFIX, reason):
                 bad.append("TRANSITIONAL %s: the reason must start with the commit "
-                           "that retires it (\"A8c-4: \")" % ((path, fn),))
+                           "that retires it (\"A8c-4: \" or \"A6-4: \")" % ((path, fn),))
             for n in names:
-                if (tag, path, fn, n) not in used:
+                k = (path, fn, n)
+                if tag == "T" and k in unflagged_t and (tag,) + k not in used:
+                    bad.append("TRANSITIONAL %s %r: no rule flags it: stale, delete it (or "
+                               "list it in TRANSITIONAL_UNFLAGGED with why it names an "
+                               "unflagged site)" % ((path, fn), n))
+                elif tag == "X" and k in orphan_x:
+                    bad.append("TRANSITIONAL_UNFLAGGED %s %r: no TRANSITIONAL row names it"
+                               % ((path, fn), n))
+                elif tag == "X" and k in flagged_x:
+                    bad.append("TRANSITIONAL_UNFLAGGED %s %r: a rule flags it now: delete "
+                               "the exemption" % ((path, fn), n))
+                elif (tag,) + k not in used:
                     bad.append("%s %s %r matches no site: stale, delete it"
                                % (label, (path, fn), n))
 
@@ -201,7 +248,7 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
                     bad.append("ALLOW %s %r is honour:, but method_table.h's honour list "
                                "does not name it for %s" % ((path, fn), n, path))
         honoured = {p.rsplit("/", 1)[-1] for p, _fn, _n, r in _rows(allow)
-                    if r.startswith("honour:")}
+                    if r.startswith("honour:")} | honour_read
         for f in honour:
             if f in honour_outside:
                 if f in honoured:
@@ -334,7 +381,9 @@ def test_self_a_module_attribute_that_is_a_builtin_or_a_thin_wrapper_is_flagged(
 
 
 def test_self_unresolved_names_fail_unless_allowed():
-    text = 'void f(PyObject* o, PyObject** names) { PyObject_GetAttr(o, names[2]); }\n'
+    text = ('void f(PyObject* o) {\n'
+            '    PyObject* names[3] = {next(), next(), next()};\n'
+            '    PyObject_GetAttr(o, names[2]);\n}\n')
     _s, bad = _run(text)
     assert len(bad) == 1 and 'UNRESOLVED name "names[2]"' in bad[0]
     _s, bad = _run(text, unresolved={(_P, "f"): (("names[2]",), "a probe")})
@@ -399,8 +448,152 @@ def test_self_a_transitional_row_may_name_an_unflagged_site():
                                  ("native/src/host/callout.h", "callout::mod_attr"): H(mod=0, name=1),
                                  ("native/src/host/callout.h", "callout::module"): H(mod=0)},
                  allow={}, transitional={(_P, "f"): (("get_store",), "A8c-4: M21")},
-                 unresolved_allow={}, host_exports=set(), method_names=set())
+                 unresolved_allow={}, host_exports=set(), method_names=set(),
+                 transitional_unflagged={(_P, "f"): (("get_store",), "no thin wrapper")})
     assert bad == [], bad
+
+
+# ── Self-tests, fix round 1: the reviewer's blind-spot probes must FAIL ─────
+
+
+def test_self_a_module_dict_helper_with_a_literal_module_is_a_helper():
+    """I1a (objects_global's shape): the module is a literal, the name the
+    parameter. Its callers are sites, carrying the module; an
+    UNRESOLVED_ALLOW on the parameter cannot hide them."""
+    text = ('PyObject* og(const char* name) {\n'
+            '    return PyDict_GetItemString(\n'
+            '        PyModule_GetDict(PyImport_ImportModule("engine.appc.objects")), name);\n}\n'
+            'void f() { og("rng_gauss"); }\n')
+    _s, bad = _run(text, unresolved={(_P, "og"): (("name",), "the caller names")})
+    assert any("og(): a new lookup helper" in b for b in bad), bad
+    assert any("'name' matches no site: stale" in b for b in bad), bad
+    assert any('probe.cc:5 f() og "rng_gauss" (R1)' in b for b in bad), bad
+    found, bad = _run(text, helpers={(_P, "og"): H(name=0, module="engine.appc.objects")})
+    assert len(bad) == 1 and '"rng_gauss" (R1)' in bad[0], bad
+    assert [s.module for s in found.sites if s.function == "f"] == ["engine.appc.objects"]
+
+
+def test_self_a_table_parameter_helper_is_a_helper():
+    """I1b (breakup::push's shape): the (module, name) pairs are rows of a
+    parameter, destructured by a range-for. Each caller row is a site."""
+    text = ('int push(PyObject* s, std::initializer_list<std::pair<const char*, const char*>> o) {\n'
+            '    for (auto [module, fn] : o) {\n'
+            '        Ref m(PyImport_ImportModule(module));\n'
+            '        PyObject_GetAttrString(m.get(), fn);\n'
+            '    }\n'
+            '    return 0;\n}\n'
+            'void g(PyObject* s) { push(s, {{"engine.a", "ok"}, {"_dauntless_host", "rng_gauss"}}); }\n')
+    _s, bad = _run(text, unresolved={(_P, "push"): (("fn", "module"), "the caller names")})
+    assert any("push(): a new lookup helper" in b for b in bad), bad
+    assert any('probe.cc:8 g() push "rng_gauss" (R1)' in b for b in bad), bad
+    _s, bad = _run(text, helpers={(_P, "push"): H(mod=1, name=1, rows=(0, 1))})
+    assert len(bad) == 1 and '"rng_gauss" (R1)' in bad[0], bad
+
+
+def test_self_a_parameter_name_can_never_be_unresolved_allowed():
+    """I1b: a lookup whose name is (a member or an element of) the function's
+    own parameter is a helper; an UNRESOLVED_ALLOW row for it is refused."""
+    text = 'PyObject* f(PyObject* o, PyObject** args) { return PyObject_GetAttr(o, args[1]); }\n'
+    _s, bad = _run(text, unresolved={(_P, "f"): (("args[1]",), "a test passes it")})
+    assert any("f(): a new lookup helper" in b for b in bad), bad
+    assert any("'args[1]' matches no site: stale" in b for b in bad), bad
+
+
+def test_self_a_macro_wrapper_is_a_helper():
+    text = ('#define CALL0(o, n) PyObject_CallMethod(o, n, nullptr)\n'
+            'void f(PyObject* o) { CALL0(o, "GetName"); }\n')
+    _s, bad = _run(text, unresolved={(_P, "#define CALL0"): (("n",), "a probe")})
+    assert any("CALL0(): a new lookup helper" in b for b in bad), bad
+    _s, bad = _run(text, helpers={(_P, "CALL0"): H(obj=0, name=1)})
+    assert len(bad) == 1 and 'probe.cc:2 f() CALL0 "GetName" (R2)' in bad[0], bad
+
+
+def test_self_a_type_lookup_is_a_site_unless_the_honour_list_names_it():
+    """I2: `_PyType_Lookup(type, name)` then a call honours a class patch."""
+    text = ('static PyObject* kGetName = PyUnicode_InternFromString("GetName");\n'
+            'PyObject* f(PyObject* o) {\n'
+            '    PyObject* fn = _PyType_Lookup(Py_TYPE(o), kGetName);\n'
+            '    return PyObject_CallOneArg(fn, o);\n}\n')
+    _s, bad = _run(text)
+    assert len(bad) == 1 and 'probe.cc:3 f() _PyType_Lookup "GetName" (R2)' in bad[0], bad
+    _s, bad = _run(text, honour={"probe.cc": {"GetName"}})
+    assert bad == [], bad
+    _s, bad = _run(text, honour={"probe.cc": {"GetTranslate"}},
+                   honour_outside={"probe.cc": "a probe"})
+    assert len(bad) == 1 and '"GetName" (R2)' in bad[0], bad
+
+
+def test_self_a_transitional_row_goes_stale_when_no_rule_flags_its_site():
+    """I3: the site now runs through a GATED helper; the row is stale unless
+    TRANSITIONAL_UNFLAGGED says why it names an unflagged site."""
+    text = ('PyObject* nc(PyObject* o, const char* n) {\n'
+            '    if (auto* e = method_table::resolve_fixed(o, n)) return e->impl.fn(o, nullptr);\n'
+            '    return PyObject_CallMethod(o, n, nullptr);\n}\n'
+            'void f(PyObject* o) { nc(o, "GetName"); }\n')
+    helpers = {(_P, "nc"): H(obj=0, name=1, gated=True)}
+    row = {(_P, "f"): (("GetName",), "A8c-4: M2")}
+    _s, bad = _run(text, helpers=helpers, transitional=row)
+    assert len(bad) == 1 and "no rule flags it: stale" in bad[0], bad
+    _s, bad = _run(text, helpers=helpers, transitional=row,
+                   transitional_unflagged={(_P, "f"): (("GetName",), "a probe")})
+    assert bad == [], bad
+    _s, bad = _run(text, helpers=helpers,
+                   transitional_unflagged={(_P, "f"): (("GetName",), "a probe")})
+    assert len(bad) == 1 and "TRANSITIONAL_UNFLAGGED" in bad[0], bad
+
+
+def test_self_a_binding_through_any_function_is_not_its_literal():
+    """m1: `n = pick(b, "Other")` is not the name "Other"."""
+    text = ('PyObject* f(PyObject* o, PyObject* b) {\n'
+            '    PyObject* n = pick(b, "GetName");\n'
+            '    return PyObject_CallMethodNoArgs(o, n);\n}\n')
+    _s, bad = _run(text)
+    assert len(bad) == 1 and 'UNRESOLVED name "n"' in bad[0], bad
+    _s, bad = _run(text.replace("pick(b, ", "PyUnicode_InternFromString("))
+    assert len(bad) == 1 and '"GetName" (R2)' in bad[0], bad
+
+
+def test_self_a_helpers_own_literal_and_fixed_module_are_kept():
+    """m2: a literal name read off a parameter module is checked in the
+    helper; a fixed module reaches the helper's callers (R3/R4)."""
+    text = ('PyObject* hf(const char* mod) {\n'
+            '    Ref m(PyImport_ImportModule(mod));\n'
+            '    return PyObject_GetAttrString(m.get(), "rng_gauss");\n}\n'
+            'void f() { hf("engine.x"); }\n')
+    _s, bad = _run(text, helpers={(_P, "hf"): H(mod=0)})
+    assert len(bad) == 1 and 'probe.cc:3 hf() PyObject_GetAttrString "rng_gauss" (R1)' in bad[0]
+    text = ('PyObject* pres(const char* fn) {\n'
+            '    Ref m(PyImport_ImportModule("engine.appc.death_cascade"));\n'
+            '    return PyObject_GetAttrString(m.get(), fn);\n}\n'
+            'void f() { pres("on_death"); }\n')
+    builtin = lambda m, a: (m, a) == ("engine.appc.death_cascade", "on_death")
+    _s, bad = _run(text, helpers={(_P, "pres"): H(name=0, module="engine.appc.death_cascade")},
+                   c_builtin=builtin)
+    assert len(bad) == 1 and 'f() pres "on_death" (R3)' in bad[0], bad
+
+
+def test_self_sys_modules_and_member_held_module_reads_are_sites():
+    """m6: `sys.modules.get(name)` is an import; a module dict read through a
+    module held in a member is a module attribute (R1 by name)."""
+    text = ('void f() {\n'
+            '    PyObject* mods = PySys_GetObject("modules");\n'
+            '    PyDict_GetItemString(mods, "_dauntless_host");\n'
+            '    PyDict_GetItemString(PyModule_GetDict(n.an), "rng_gauss");\n}\n')
+    _s, bad = _run(text)
+    assert len(bad) == 2, bad
+    assert any('probe.cc:3 f() PyDict_GetItemString "_dauntless_host" (R1)' in b for b in bad)
+    assert any('probe.cc:4 f() PyDict_GetItemString "rng_gauss" (R1)' in b for b in bad)
+
+
+def test_self_the_honour_list_parser_reads_only_method_names():
+    """m7: an entry's names are METHOD rows, not any capitalised prose word."""
+    text = ('// NOT yet hold everywhere. These existing native readers still honour a\n'
+            '// patch:\n'
+            '//   probe.cc   The Python fallback GetName and ProcessEvent (:12)  T20\n'
+            '//              continued: GetTranslate on an override\n'
+            '// (Ruling X removed ...)\n')
+    got = cl.honour_list(text, method_names={"GetName", "ProcessEvent", "GetTranslate"})
+    assert got == {"probe.cc": {"GetName", "ProcessEvent", "GetTranslate"}}, got
 
 
 # ── The tree: tables ────────────────────────────────────────────────────────
@@ -411,7 +604,11 @@ _HB = "native/src/host/"
 # missing here, or listed here and gone, fails).
 HELPERS = {
     # ai_mutators.cc
+    (_HB + "ai_mutators.cc", "ai_mutators::class_method_flag_c"): H(obj=0, name=1),
     (_HB + "ai_mutators.cc", "ai_mutators::member_or_attr"): H(obj=0, name=1),
+    (_HB + "ai_mutators.cc", "ai_mutators::method_flag"): H(obj=0, name=1),
+    (_HB + "ai_mutators.cc", "ai_mutators::method_flag_of"): H(obj=0, name=1),
+    (_HB + "ai_mutators.cc", "ai_mutators::py_test_method_flags"): H(obj=1, name=1),
     # ai_native_objects.cc
     (_HB + "ai_native_objects.cc", "ai_objects::call_method"): H(obj=0, name=1),
     (_HB + "ai_native_objects.cc", "ai_objects::callable_attr"): H(obj=0, name=1),
@@ -428,6 +625,9 @@ HELPERS = {
     (_HB + "ai_teardown_native.cc", "ai_teardown::getattr_or_none"): H(obj=0, name=1),
     (_HB + "ai_teardown_native.cc", "ai_teardown::ncall"): H(name=1, gated=True),
     # aitree.cc
+    (_HB + "aitree.cc", "aitree::arity_impl"): H(obj=2, name=2),
+    (_HB + "aitree.cc", "aitree::arity_probe"): H(obj=0, name=0),
+    (_HB + "aitree.cc", "aitree::bind_method"): H(obj=0, name=0),
     (_HB + "aitree.cc", "aitree::getattr_or"): H(obj=0, name=1),
     (_HB + "aitree.cc", "aitree::held_module"): H(mod=1),
     (_HB + "aitree.cc", "aitree::kept_value"): H(obj=0, name=3),
@@ -436,6 +636,8 @@ HELPERS = {
     (_HB + "aitree.cc", "aitree::owned_get"): H(obj=0, name=1),
     (_HB + "aitree.cc", "aitree::owned_get_or"): H(obj=0, name=1),
     (_HB + "aitree.cc", "aitree::owned_lookup"): H(obj=0, name=1),
+    (_HB + "aitree.cc", "aitree::preprocess_step"): H(obj=0, name=0),
+    (_HB + "aitree.cc", "aitree::preprocess_step_impl"): H(obj=3, name=3),
     # articulation_native.cc
     (_HB + "articulation_native.cc", "articulation::attr_or_none"): H(obj=0, name=1),
     (_HB + "articulation_native.cc", "articulation::bridge"): H(name=0),
@@ -446,6 +648,7 @@ HELPERS = {
     (_HB + "breakup_native.cc", "breakup::getattr_or_none"): H(obj=0, name=1),
     (_HB + "breakup_native.cc", "breakup::has_attr"): H(obj=0, name=1),
     (_HB + "breakup_native.cc", "breakup::ncall"): H(name=1, gated=True),
+    (_HB + "breakup_native.cc", "breakup::push"): H(mod=1, name=1, rows=(0, 1)),
     # callout.h
     (_HB + "callout.h", "callout::call_mod"): H(mod=0, name=1),
     (_HB + "callout.h", "callout::mod_attr"): H(mod=0, name=1),
@@ -453,7 +656,9 @@ HELPERS = {
     # collision_stops.cc
     (_HB + "collision_stops.cc", "collision_stops::module"): H(mod=0),
     # condition_edges.cc
+    (_HB + "condition_edges.cc", "condition_edges::class_attr"): H(obj=0, name=1),
     (_HB + "condition_edges.cc", "condition_edges::instance_method_state"): H(obj=0, name=1),
+    (_HB + "condition_edges.cc", "condition_edges::none_holds"): H(obj=0, name=1),
     (_HB + "condition_edges.cc", "condition_edges::own_attr_has"): H(obj=0, name=1),
     # damage_queues.cc
     (_HB + "damage_queues.cc", "damage_queues::attr_of"): H(mod=0, name=1),
@@ -464,6 +669,7 @@ HELPERS = {
     (_HB + "death_native.cc", "death::float_call"): H(name=1, gated=True),
     (_HB + "death_native.cc", "death::getattr_or_none"): H(obj=0, name=1),
     (_HB + "death_native.cc", "death::has_attr"): H(obj=0, name=1),
+    (_HB + "death_native.cc", "death::implements"): H(name=1),
     (_HB + "death_native.cc", "death::ncall"): H(name=1, gated=True),
     (_HB + "death_native.cc", "death::present"): H(name=0),
     (_HB + "death_native.cc", "death::splash_value"): H(obj=0, name=1),
@@ -476,24 +682,51 @@ HELPERS = {
     # evalfunc_verdict.cc
     (_HB + "evalfunc_verdict.cc", "evalfunc_verdict::getattr_or_none"): H(obj=0, name=1),
     # event_bus.cc
+    (_HB + "event_bus.cc", "event_bus::dispatch_body"): H(obj=2, name=2),
     (_HB + "event_bus.cc", "event_bus::lookup_attr"): H(obj=0, name=1),
+    # getters_internal.h
+    (_HB + "getters_internal.h", "method_getters::detail::calls_own_fixed"): H(obj=0, name=2, gated=True),
+    (_HB + "getters_internal.h", "method_getters::detail::decide"): H(obj=0, name=1),
+    (_HB + "getters_internal.h", "method_getters::detail::dict_ok"): H(obj=0, name=1),
+    (_HB + "getters_internal.h", "method_getters::detail::dict_shortcut"): H(obj=0, name=1),
+    (_HB + "getters_internal.h", "method_getters::detail::reaches_fixed"): H(obj=0, name=2, gated=True),
     # getters_owned.cc
+    (_HB + "getters_owned.cc", "method_getters::detail::ask_python"): H(obj=1, name=0),
     (_HB + "getters_owned.cc", "method_getters::detail::attr_of"): H(obj=0, name=1),
+    (_HB + "getters_owned.cc", "method_getters::detail::dict_field"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::fast_dict"): H(obj=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::field_type_fast"): H(obj=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_fast"): H(obj=0, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_opt_tuple"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_opt_tuple_object"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_point"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_point_object"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_presence"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_ref_list_row"): H(obj=0, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_ref_object"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_scalar"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::owned_scalar_object"): H(obj=1, mod=0, name=0),
+    (_HB + "getters_owned.cc", "method_getters::detail::resolve_field"): H(mod=0, name=0),
     # getters_relpos.cc
     (_HB + "getters_relpos.cc", "method_getters::detail::relpos_attr_op"): H(obj=0, name=2),
+    (_HB + "getters_relpos.cc", "method_getters::detail::relpos_forward"): H(name=1),
+    # hit_present.cc
+    (_HB + "hit_present.cc", "hit_present::call"): H(mod=0, name=0),
+    (_HB + "hit_present.cc", "hit_present::lookup"): H(mod=0, name=0),
+    (_HB + "hit_present.cc", "hit_present::tunable"): H(name=0, module='?'),
     # host_bindings.cc
     (_HB + "host_bindings.cc", "avoid::float_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fieldstr::host::h::cls"): H(mod=0, name=1),
     (_HB + "host_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
     (_HB + "host_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
-    (_HB + "host_bindings.cc", "fire::app_call"): H(name=1),
+    (_HB + "host_bindings.cc", "fire::app_call"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fire::attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fire::call0"): H(name=1, gated=True),
     (_HB + "host_bindings.cc", "fire::call1"): H(name=1, gated=True),
     (_HB + "host_bindings.cc", "fire::exact_float_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fire::global"): H(name=1),
     (_HB + "host_bindings.cc", "fire::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "fire::method_of"): H(name=1),
+    (_HB + "host_bindings.cc", "fire::method_of"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fire::ncall"): H(name=1, gated=True),
     (_HB + "host_bindings.cc", "fire::ps"): H(name=1),
     (_HB + "host_bindings.cc", "fire::read_attr_point"): H(obj=0, name=1),
@@ -501,6 +734,7 @@ HELPERS = {
     (_HB + "host_bindings.cc", "firesync::call0"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "firesync::host::h::cls"): H(mod=0, name=1),
     (_HB + "host_bindings.cc", "firesync::lookup"): H(obj=0, name=1),
+    (_HB + "host_bindings.cc", "fireupd::ao_global"): H(name=1, module='?'),
     (_HB + "host_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
@@ -527,21 +761,26 @@ HELPERS = {
     (_HB + "host_bindings.cc", "startfire::host::h::globals_of"): H(mod=0),
     (_HB + "host_bindings.cc", "startfire::method"): H(name=1),
     # method_getters.cc
+    (_HB + "method_getters.cc", "method_getters::dict_ok"): H(obj=0, name=0),
+    (_HB + "method_getters.cc", "method_getters::from_dict"): H(obj=0, name=0),
     (_HB + "method_getters.cc", "method_getters::get"): H(obj=1, name=0),
     (_HB + "method_getters.cc", "method_getters::global_call"): H(name=0),
     # method_table.cc
     (_HB + "method_table.cc", "method_table::call_native"): H(name=2, gated=True),
     (_HB + "method_table.cc", "method_table::call_native_body"): H(name=2, gated=True),
     (_HB + "method_table.cc", "method_table::py_call_body"): H(name=0, gated=True),
-    # object_ids.cc
     # objects_native.cc
     (_HB + "objects_native.cc", "objects::attr_float"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::attr_if_any"): H(obj=0, name=1),
+    (_HB + "objects_native.cc", "objects::by_id_cast"): H(name=3, module='engine.appc.objects'),
     (_HB + "objects_native.cc", "objects::call_meth"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::call_meth_void"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::call_mod_none"): H(mod=0, name=1),
+    (_HB + "objects_native.cc", "objects::cast_to"): H(name=0, module='engine.appc.objects'),
     (_HB + "objects_native.cc", "objects::is_mod_instance"): H(mod=1, name=2),
-    (_HB + "objects_native.cc", "objects::new_event"): H(name=(0, 1)),
+    (_HB + "objects_native.cc", "objects::new_event"): H(name=(0, 1), module='App'),
+    (_HB + "objects_native.cc", "objects::objects_global"): H(name=0, module='engine.appc.objects'),
+    (_HB + "objects_native.cc", "objects::set_get_object"): H(name=2, module='engine.appc.objects'),
     # owned_descr.cc
     (_HB + "owned_descr.cc", "owned_descr::bench_getattr"): H(obj=0, name=1),
     # particle_records.cc
@@ -561,6 +800,7 @@ HELPERS = {
     # radiation_chunk.cc
     (_HB + "radiation_chunk.cc", "radiation_chunk::call"): H(name=1, gated=True),
     (_HB + "radiation_chunk.cc", "radiation_chunk::call_attr"): H(obj=0, name=1),
+    (_HB + "radiation_chunk.cc", "radiation_chunk::implements"): H(name=1),
     # rock_ghosts.cc
     (_HB + "rock_ghosts.cc", "rock_ghosts::isinstance_of"): H(mod=1, name=2),
     (_HB + "rock_ghosts.cc", "rock_ghosts::module_attr"): H(mod=0, name=1),
@@ -587,14 +827,14 @@ HELPERS = {
     # subsystem_deliveries.cc
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::call_mod"): H(mod=0, name=1),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::call_mod_r"): H(mod=0, name=1),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::fire"): H(name=1),
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::fire"): H(name=1, module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::has_attr"): H(obj=0, name=1),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall0"): H(obj=0, name=1, gated=True),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall1"): H(obj=0, name=1),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::post"): H(name=(0, 1)),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::repair_event"): H(name=1),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::threshold_event"): H(name=1),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::tractor"): H(name=1),
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::post"): H(name=(0, 1), module='App'),
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::repair_event"): H(name=1, module='App'),
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::threshold_event"): H(name=1, module='App'),
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::tractor"): H(name=1, module='App'),
     # subsystems_native.cc
     (_HB + "subsystems_native.cc", "subsystems::c_call0"): H(obj=0, name=1, gated=True),
     (_HB + "subsystems_native.cc", "subsystems::c_truth0"): H(obj=0, name=1, gated=True),
@@ -612,7 +852,7 @@ HELPERS = {
     (_HB + "subsystems_native.cc", "subsystems::copy_icon_i"): H(obj=1, name=2, gated=True),
     (_HB + "subsystems_native.cc", "subsystems::copy_number"): H(obj=1, name=2, gated=True),
     (_HB + "subsystems_native.cc", "subsystems::copy_point"): H(obj=1, name=2, gated=True),
-    (_HB + "subsystems_native.cc", "subsystems::fire"): H(name=1),
+    (_HB + "subsystems_native.cc", "subsystems::fire"): H(name=1, module='App'),
     (_HB + "subsystems_native.cc", "subsystems::has_attr_str"): H(obj=0, name=1),
     (_HB + "subsystems_native.cc", "subsystems::native_call0"): H(obj=0, name=1, gated=True),
     (_HB + "subsystems_native.cc", "subsystems::ncall0"): H(obj=0, name=1, gated=True),
@@ -631,7 +871,7 @@ HELPERS = {
     # torpedoes_native.cc
     (_HB + "torpedoes_native.cc", "torpedoes::mcall"): H(mod=0, name=1),
     (_HB + "torpedoes_native.cc", "torpedoes::mod_attr"): H(mod=0, name=1),
-    (_HB + "torpedoes_native.cc", "torpedoes::post_set_transition"): H(name=1),
+    (_HB + "torpedoes_native.cc", "torpedoes::post_set_transition"): H(name=1, module='App'),
     # walk_support.h
     (_HB + "walk_support.h", "walk_support::getattr_or_null"): H(obj=0, name=1),
     (_HB + "walk_support.h", "walk_support::present"): H(obj=0, name=1),
@@ -641,10 +881,13 @@ HELPERS = {
     (_HB + "weapons_native.cc", "weapons::has"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::mattr"): H(mod=0, name=1),
     (_HB + "weapons_native.cc", "weapons::mcall"): H(mod=0, name=1),
+    # Review m5, A8c-4's: gated by resolve_fixed, but a non-kFixed entry, METH_FASTCALL
+    # without KEYWORDS and METH_VARARGS|METH_KEYWORDS still fall to the attribute (no
+    # caller reaches one today: StopFiring, METH_O). Ungate it here if A8c-4 keeps it.
     (_HB + "weapons_native.cc", "weapons::ncall"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall0"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::opt_attr"): H(obj=0, name=1),
-    (_HB + "weapons_native.cc", "weapons::post"): H(name=(0, 1)),
+    (_HB + "weapons_native.cc", "weapons::post"): H(name=(0, 1), module='App'),
 }
 
 # ── Reasons used more than once ──
@@ -670,6 +913,9 @@ _SCRIPT = "python callee: the SDK script instance's own method (a Python class),
 _TORP_MOD = "python callee: a torpedo script MODULE's function (SDK Python, plan P)"
 _ROWLESS_ART = ("fallback: no articulation record (a non-App part / property; A6-4 OD-A1 re-gates "
                 "the record-less arms by type)")
+_CLASS_PROBE = ("fallback: a class-MRO presence probe (engine.core.ids.implements' C twin, "
+                "_PyType_Lookup): nothing is called by name; the call that follows is gated "
+                "(ncall / call: call_native)")
 _IS_OBJECT = ("fallback: `is_object` (record_of) is false -- a non-ObjectClass target; A6-4 OD-A1 "
               "re-gates it by type")
 
@@ -778,7 +1024,8 @@ ALLOW = {
     (_HB + "death_native.cc", "death::drawn_radius"): (("GetRadius",), _PROBE),
     (_HB + "death_native.cc", "death::splash_apply"): (
         ("GetSplashDamage", "GetSplashDamageRadius"), _PROBE),
-    (_HB + "death_native.cc", "death::ship_begin"): (("SetDying",), _PROBE),
+    (_HB + "death_native.cc", "death::ship_begin"): [
+        (("SetDying",), _PROBE), (("RunDeathScript",), _CLASS_PROBE)],
     (_HB + "death_native.cc", "death::expire_body"): (("IsDead",), _PROBE),
     # death_walk.cc
     (_HB + "death_walk.cc", "death_walk::mark_dead"): (
@@ -796,10 +1043,25 @@ ALLOW = {
     (_HB + "event_bus.cc", "event_bus::dispatch_body"): (
         ("ProcessEvent",), "honour: method_table.h's honour list, owner T20 (the handler "
                            "dispatch, T20-4 L-3)"),
-    # frames_rows.cc
-    (_HB + "frames_rows.cc", "frames_rows::sim_world_location"): (
-        ("GetWorldLocation",), "fallback: not an ObjectClass with a store row (the "
-                               "python_locations count)"),
+    # death_native.cc / radiation_chunk.cc / effect_drain.cc: class-MRO probes (fix round 1)
+    (_HB + "death_native.cc", "death::route_zero_crossing"): (
+        ("GetPowerSubsystem", "GetHull"), _CLASS_PROBE),
+    (_HB + "death_native.cc", "death::is_breached_plant"): (("GetPowerSubsystem",), _CLASS_PROBE),
+    (_HB + "death_native.cc", "death::check"): (("IsInvincible",), _CLASS_PROBE),
+    (_HB + "death_native.cc", "death::out_of_action"): (("IsDying", "IsDead"), _CLASS_PROBE),
+    (_HB + "radiation_chunk.cc", "radiation_chunk::shields_absorbing"): (
+        ("IsDisabled",), "fallback: a class-MRO presence probe (implements' C twin); the "
+                         "offline test that follows is subsystems._is_offline (Python)"),
+    (_HB + "radiation_chunk.cc", "radiation_chunk::maybe_start_outage"): (
+        ("GetSubsystems",), _CLASS_PROBE),
+    (_HB + "radiation_chunk.cc", "radiation_chunk::apply_chunk"): (
+        ("IsImmuneToDamage", "GetHull", "DamageSystem"), _CLASS_PROBE),
+    (_HB + "effect_drain.cc", "effect_drain::gone"): (
+        ("_owning_ship",), "fallback: a class-MRO presence probe before the C owning_ship "
+                           "(no call by name)"),
+    (_HB + "contacts_refresh.cc", "contacts_refresh::radius_of"): (
+        ("GetRadius",), "fallback: an observer that is no ObjectClass (is_object_class false; "
+                        "A8c-1 b): the class lookup tells absent (0.0) from the attribute"),
     # getters_rosters.cc
     (_HB + "getters_rosters.cc", "method_getters::detail::radius_value"): (
         ("GetRadius",), "fallback: a planet that is no ObjectClass (is_object_class false)"),
@@ -834,7 +1096,9 @@ ALLOW = {
     (_HB + "host_bindings.cc", "startfire::fallback"): (
         ("GetCurrentAmmoType", "GetAvailable"), _SDK),
     (_HB + "host_bindings.cc", "fire::get_target"): (("ObjectClass_GetObject",), _SDK),
-    (_HB + "host_bindings.cc", "fire::predict_after_cast"): (("Add",), _SDK),
+    (_HB + "host_bindings.cc", "fire::predict_after_cast"): (
+        ("Add",), "python callee: TGPoint3.Add (engine/appc/math.py); the name collides with "
+                  "TimeSliceProcessManager.Add"),
     (_HB + "host_bindings.cc", "fire::predict_after_ship"): (("PhysicsObjectClass_Cast",), _SDK),
     (_HB + "host_bindings.cc", "fire::predict_target_location"): (
         ("PhysicsObjectClass_Cast",), _SDK),
@@ -847,11 +1111,19 @@ ALLOW = {
     (_HB + "host_bindings.cc", "ppentry::names"): (
         ("count",), "python callee: a Python module's `count` function (the name collides "
                     "with TimeSliceProcessManager.count)"),
-    (_HB + "host_bindings.cc", "firesync::in_subsystems"): (("GetSubsystems",), _SDK),
-    (_HB + "host_bindings.cc", "firesync::belongs_to"): (("_climb_to_ship",), _SDK),
-    (_HB + "host_bindings.cc", "firesync::get_target"): (("GetTarget",), _SDK),
+    (_HB + "host_bindings.cc", "firesync::in_subsystems"): (
+        ("GetSubsystems",), "fallback: the target is no ShipClass (is_a(target, "
+                            "h.ShipClass) false; plan §1.2 (iii) target helpers)"),
+    (_HB + "host_bindings.cc", "firesync::belongs_to"): (
+        ("_climb_to_ship",), "fallback: a getattr probe after the native climb_to_ship "
+                             "(plan §1.2 (iii) target helpers)"),
+    (_HB + "host_bindings.cc", "firesync::get_target"): (
+        ("GetTarget",), "fallback: the ship is no ShipClass (ship_class false; plan §1.2 "
+                        "(iii) target helpers)"),
     (_HB + "host_bindings.cc", "firesync::sync"): (
-        ("GetShip", "SetTargetSubsystem", "GetTargetSubsystem"), _SDK),
+        ("GetShip", "SetTargetSubsystem", "GetTargetSubsystem"),
+        "fallback: pCodeAI is no AI (is_a(code_ai, h.AI) false) / the ship is no ShipClass "
+        "(ship_class false) / a getattr probe of the setter (plan §1.2 (iii) target helpers)"),
     # object_ids.cc
     (_HB + "object_ids.cc", "object_ids::obj_id"): (
         ("GetObjID",), "fallback: not a native base (native_base::check false)"),
@@ -941,9 +1213,9 @@ ALLOW = {
         ("torpedo_register",), _OBSERVER),
 }
 
-# Owed retirements (plan prepass-slices-plan.md §1.2, Ruling CPA-17): each names
-# the commit that retires it. A row may name a site no rule flags (M21's
-# get_store is no thin wrapper); it is stale when the site is gone.
+# Owed retirements (plan prepass-slices-plan.md §1.2, Rulings CPA-17 / CPA-25):
+# each names the commit that retires it, and goes stale once no rule flags
+# its site (TRANSITIONAL_UNFLAGGED lists the few that name an unflagged one).
 TRANSITIONAL = {
     # (ii) C App methods by attribute: A8c-4.
     (_HB + "torpedoes_native.cc", "torpedoes::register_torpedo"): (
@@ -957,10 +1229,15 @@ TRANSITIONAL = {
     (_HB + "subsystems_native.cc", "subsystems::iter_subsystems"): (
         ("GetChildSubsystem",), "A8c-4: M6"),
     (_HB + "audio_attach.cc", "audio_attach::owner_set"): (
-        ("GetContainingSet",), "A8c-4: M7 (re-mean g_python_containing)"),
+        ("GetContainingSet",),
+        "A8c-4: M7 -- A8c-4 adds the ObjectClass -> objects::get_containing_set arm; the "
+        "attribute arm stays for a non-ObjectClass owner, and this row then becomes a "
+        "`fallback:` ALLOW (re-mean g_python_containing)"),
     (_HB + "render_reconcile.cc", "render_reconcile::containing_set"): (
         ("GetContainingSet", "containing_set"),
-        "A8c-4: M8 (the Python-override arm to frames.containing_set goes)"),
+        "A8c-4: M8 -- the Python-override arm to frames.containing_set goes; an "
+        "ObjectClass reads its C getter; the attribute arm stays for a non-ObjectClass "
+        "player and becomes a `fallback:` ALLOW"),
     (_HB + "objects_native.cc", "objects::place_object_by_name"): (
         ("GetObject", "GetWorldLocation", "GetWorldRotation"), "A8c-4: M9"),
     (_HB + "objects_native.cc", "objects::collect_in_set"): (("GetObject",), "A8c-4: M10"),
@@ -973,9 +1250,13 @@ TRANSITIONAL = {
     (_HB + "breakup_native.cc", "breakup::mounted_subsystems"): (
         ("GetPosition",), "A8c-4: M15"),
     (_HB + "debris_chunks.cc", "debris_chunks::release_parent_mask_if_clear"): (
-        ("GetWorldLocation",), "A8c-4: M16"),
+        ("GetWorldLocation",),
+        "A8c-4: M16 -- an ObjectClass parent reads mg::get_world_location; the attribute arm "
+        "stays for a non-ObjectClass parent and becomes a `fallback:` ALLOW"),
     (_HB + "rock_ghosts.cc", "rock_ghosts::location"): (
-        ("GetWorldLocation",), "A8c-4: M17 kRowless -> the C getters"),
+        ("GetWorldLocation",),
+        "A8c-4: M17 kRowless -> the C getters; the kNone arm (no ObjectClass) keeps the "
+        "attribute and becomes a `fallback:` ALLOW"),
     (_HB + "rock_ghosts.cc", "rock_ghosts::containing_set"): (
         ("containing_set",), "A8c-4: M17 kRowless -> the C getters"),
     (_HB + "rock_ghosts.cc", "rock_ghosts::contact_radius"): (
@@ -986,6 +1267,10 @@ TRANSITIONAL = {
         "and frames.containing_set"),
     (_HB + "rock_ghosts.cc", "rock_ghosts::unmask"): (
         ("EnableCollisionsWith",), "A8c-4: M18"),
+    (_HB + "frames_rows.cc", "frames_rows::sim_world_location"): (
+        ("GetWorldLocation",), "A6-4: the record_of-shaped gate (no store row) -- a real "
+                               "ObjectClass before configure() takes the attribute; A6-4 "
+                               "re-gates by type (Ruling CPA-25)"),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::b_repair_add"): (
         ("AddToRepairList",), "A8c-4: M19 ncall1 -> call_native (its fast path needs kFixed "
                               "AND METH_O)"),
@@ -1022,6 +1307,28 @@ TRANSITIONAL = {
         ("GetNode",), "A8c-4: finding (not in the plan): M4's twin (ObjectClass.GetNode is C)"),
 }
 
+# TRANSITIONAL rows whose site no rule flags, and why the row names it anyway
+# (each must also be a TRANSITIONAL row; it goes stale when a rule flags it).
+TRANSITIONAL_UNFLAGGED = {
+    (_HB + "objects_native.cc", "objects::store_position"): (
+        ("get_store",), "M21: transform_store.get_store is a Python function, no thin wrapper "
+                        "(R4) and no host builtin (R3), yet it hands back the C store"),
+    (_HB + "objects_native.cc", "objects::store_rotation"): (
+        ("get_store",), "M21: as store_position"),
+    (_HB + "render_reconcile.cc", "render_reconcile::containing_set"): (
+        ("containing_set",), "M8's override arm calls frames.containing_set, a Python "
+                             "function (no rule flags a Python callee); A8c-4 deletes it"),
+    (_HB + "rock_ghosts.cc", "rock_ghosts::containing_set"): (
+        ("containing_set",), "M17's kRowless arm calls frames.containing_set (Python); A8c-4 "
+                             "reads the C getter for a row-less ObjectClass"),
+    (_HB + "rock_ghosts.cc", "rock_ghosts::contact_radius"): (
+        ("contact_radius",), "M17's kRowless arm calls collisions.contact_radius (Python); "
+                             "A8c-4 reads the C radius for a row-less ObjectClass"),
+    (_HB + "rock_ghosts.cc", "rock_ghosts::gone"): (
+        ("containing_set",), "M17's kRowless arm of gone() calls frames.containing_set "
+                             "(Python); A8c-4 reads the C getter"),
+}
+
 # method_table.h honour-list files whose honour is not a native lookup of the
 # name (so no honour: ALLOW row can name it).
 HONOUR_OUTSIDE = {
@@ -1031,10 +1338,39 @@ HONOUR_OUTSIDE = {
 }
 
 UNRESOLVED_ALLOW = {
+    # Fix round 1 (each a local or a global holding data, never the function's
+    # own parameter: that is a helper, refused here).
+    (_HB + "event_bus.cc", "event_bus::resolve"): [
+        (("func_name",), "a handler's registered function name (the event table's data)"),
+        (("mod_name",), "a handler function's own __module__ (data), looked up in "
+                        "sys.modules")],
+    (_HB + "event_bus.cc", "event_bus::dispatch"): (
+        ("L",), "the dispatch locals (DispatchLocals) carrying the event table's registered "
+                "method name to dispatch_body"),
+    (_HB + "getters_relpos.cc", "method_getters::detail::point_type_stock"): (
+        ("g_vec.n_xyz[k]",), "TGPoint3's x / y / z, interned at registration (type-layout check)"),
+    (_HB + "getters_relpos.cc", "method_getters::detail::matrix_type_stock"): (
+        ("g_vec.n_col1[k]",), "TGMatrix3's column names, interned at registration "
+                              "(type-layout check)"),
+    (_HB + "getters_relpos.cc", "method_getters::detail::relpos_register_vectors"): (
+        ("modname",), "the registered class's own __module__ (data), looked up in sys.modules"),
+    (_HB + "hit_present.cc", "hit_present::smoke"): (
+        ("st().py->emit_smoke",), "a callout table entry (module, attribute) installed from "
+                                  "Python, read at use"),
+    (_HB + "hit_present.cc", "hit_present::dispatch"): (
+        ("st().py->play_audio",), "a callout table entry (module, attribute) installed from "
+                                  "Python, read at use"),
+    (_HB + "host_bindings.cc", "k1session::launches_stale"): (
+        ("script",), "the pulse-module table's keys (data), looked up in sys.modules"),
+    (_HB + "method_getters.cc", "method_getters::install_slot"): (
+        ("s",), "a SLOT row's attribute (the getter pool's data)"),
+    (_HB + "method_getters.cc", "method_getters::slot_getter_path"): (
+        ("g_slots[idx]",), "a SLOT row's attribute (the getter pool's data)"),
+    (_HB + "method_getters.cc", "method_getters::init_names"): (
+        ("g_getattribute_name",), "the interned __getattribute__ (getters_internal.h's "
+                                  "getattribute_name binds it in another file)"),
     (_HB + "ai_mutators.cc", "ai_mutators::builder_body"): (
         ("func_name.get()",), "a builder's own function name (data), read off the module"),
-    (_HB + "ai_mutators.cc", "ai_mutators::py_test_method_flags"): (
-        ("args[1]",), "TEST-ONLY binding: the method name a test passes"),
     (_HB + "ai_native_objects.cc", "ai_objects::methods::ai_call_external_function"): (
         ("fname.get()",), "CallExternalFunction's SDK-given function name"),
     (_HB + "ai_native_objects.cc", "ai_objects::methods::plain_set_script_module"): (
@@ -1043,32 +1379,16 @@ UNRESOLVED_ALLOW = {
         ("PyList_GET_ITEM(parts.get(), i)",), "a dotted SDK module path, walked part by part"),
     (_HB + "ai_teardown_native.cc", "ai_teardown::release_tree_body"): (
         ("key",), "the instance-dict keys of the tree being released (data)"),
-    (_HB + "aitree.cc", "aitree::bind_method"): (
-        ("f.method.get()",), "an SDK-named method of a script instance (data)"),
     (_HB + "aitree.cc", "aitree::load_stock_classes"): (
         ("kStockClasses[i].name",), "the stock AI class table's class names (module attrs)"),
     (_HB + "aitree.cc", "aitree::bad_ref"): (
         ("name",), "a row field's attribute name (data), for the error the Python raised"),
-    (_HB + "breakup_native.cc", "breakup::push"): (
-        ("fn",), "the posed-parts push function name the caller passes"),
     (_HB + "contacts_refresh.cc", "contacts_refresh::replaced"): (
         ("name",), "a Contact dataclass field name (data)"),
-    (_HB + "event_bus.cc", "event_bus::resolve"): (
-        ("func_name",), "a handler's registered function name (the event table's data)"),
-    (_HB + "event_bus.cc", "event_bus::dispatch_body"): (
-        ("L.method_name",), "a method handler's registered name (the event table's data)"),
     (_HB + "event_bus.cc", "event_bus::wrapper_process_event"): (
         ("name",), "the wrapper's registered method names (the event table's data)"),
-    (_HB + "getters_owned.cc", "method_getters::detail::resolve_field"): (
-        ("f.module", "f.owner"), "the owned-field table's module / owner (data)"),
-    (_HB + "getters_owned.cc", "method_getters::detail::ask_python"): (
-        ("f.name_str",), "the owned-field table's field name (data attribute)"),
-    (_HB + "getters_owned.cc", "method_getters::detail::dict_field"): (
-        ("f.name_str",), "the owned-field table's field name (data attribute)"),
-    (_HB + "getters_relpos.cc", "method_getters::detail::relpos_forward"): (
-        ("k.get_col",), "TGMatrix3.GetCol of a Python matrix (engine Python math)"),
     (_HB + "getters_relpos.cc", "method_getters::detail::get_relative_position_info"): (
-        ("k->xyz[i]", "k->length", "k->xyz[0]", "k->xyz[1]", "k->xyz[2]"),
+        ("k->xyz[i]", "k->length", "k->xyz[0]", "k->xyz[1]", "k->xyz[2]", "*k"),
         "TGPoint3's x / y / z / Length (engine Python math)"),
     (_HB + "getters_rosters.cc", "method_getters::detail::planet_location"): (
         ("n",), "TGPoint3's x / y / z (engine Python math)"),
@@ -1076,17 +1396,6 @@ UNRESOLVED_ALLOW = {
         ("g_ship_dict.name_str",), "the instance-dict field name (data attribute)"),
     (_HB + "getters_rows.cc", "method_getters::detail::is_doing_in_system_warp"): (
         ("get",), "dict.get on the instance dict"),
-    (_HB + "hit_present.cc", "hit_present::lookup"): (
-        ("c.module.ptr()", "c.attr"), "the callout table's module / attribute (by-name "
-                                      "Python callouts, read at use)"),
-    (_HB + "host_bindings.cc", "istype::subsystem_is_type_of"): (
-        ("h.s_table",), "the subsystem-type table's module attribute (data)"),
-    (_HB + "host_bindings.cc", "k1session::drift_now"): (
-        ("h.s_now",), "native_combat's `now` (a module function); two Host structs name a "
-                      "member s_now"),
-    (_HB + "host_bindings.cc", "startfire::occ_now"): (
-        ("h.s_now",), "the occlusion module's `_now` (a module function); two Host structs "
-                      "name a member s_now"),
     (_HB + "host_bindings.cc", "rating::rate"): (
         ("h.s_weights[i]",), "SelectTarget's rating weight attributes (data)"),
     (_HB + "host_bindings.cc", "fire::exact_matrix"): (
@@ -1101,8 +1410,6 @@ UNRESOLVED_ALLOW = {
         ("g_slots[N]",), "a SLOT row's attribute (the getter pool, method_getters.cc)"),
     (_HB + "method_getters.cc", "method_getters::call_trampoline"): (
         ("g_calls[N]",), "a GLOBAL_CALL row's target (the call pool, method_getters.cc)"),
-    (_HB + "objects_native.cc", "objects::objects_global"): (
-        ("name",), "engine.appc.objects' module global the caller names"),
     (_HB + "objects_native.cc", "objects::forget_deleted_all"): (
         ("c.fn",), "the deleted-object callout table's function names (Python callouts)"),
     (_HB + "properties_native.cc", "properties::native_combat"): (
@@ -1128,16 +1435,44 @@ ALLOW_FACADES = {
 
 # ── The tree: the rule context ──────────────────────────────────────────────
 
-_MODULES = {}
+# R3 / R4 read the Python SOURCE of the module a native lookup names: no
+# engine module is imported into the shared pytest process for the guard
+# (review m8). The one exception is a module already imported (App, the
+# shim every test loads): its attributes are read as they are.
 
 
-def _module(name):
-    if name not in _MODULES:
-        try:
-            _MODULES[name] = importlib.import_module(name)
-        except Exception as e:  # noqa: BLE001 -- reported as a guard failure
-            _MODULES[name] = e
-    return _MODULES[name]
+def _module_source(mod):
+    """The tree's source file of `mod` (a module or a package), else None:
+    a stdlib or SDK-script module, never a _dauntless_host builtin's home."""
+    rel = mod.replace(".", "/")
+    for cand in (cl.ROOT / (rel + ".py"), cl.ROOT / rel / "__init__.py"):
+        if cand.is_file():
+            return cand
+    return None
+
+
+@functools.lru_cache(maxsize=None)
+def _module_ast(mod):
+    path = _module_source(mod)
+    return ast.parse(path.read_text(encoding="utf-8")) if path is not None else None
+
+
+@functools.lru_cache(maxsize=None)
+def _host_aliases(mod):
+    """The names `mod` binds to the _dauntless_host module (`import
+    _dauntless_host as _h`, in a try block too), and the names it imports
+    from it (`from _dauntless_host import f as g`: g -> f)."""
+    tree = _module_ast(mod)
+    aliases, imported = set(), {}
+    for node in ast.walk(tree) if tree is not None else ():
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == "_dauntless_host":
+                    aliases.add(a.asname or a.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "_dauntless_host":
+            for a in node.names:
+                imported[a.asname or a.name] = a.name
+    return frozenset(aliases), imported
 
 
 def _is_host_builtin(obj):
@@ -1146,23 +1481,36 @@ def _is_host_builtin(obj):
 
 
 def _c_builtin(mod, attr):
-    m = _module(mod)
-    if isinstance(m, BaseException):
+    """`mod.attr` is a _dauntless_host builtin: read off the module when it is
+    already imported, else from its source (`attr = _h.f`, or imported from
+    _dauntless_host under that name)."""
+    if mod == "_dauntless_host":
+        return _is_host_builtin(getattr(_h, attr, None))
+    m = sys.modules.get(mod)
+    if m is not None:
+        return _is_host_builtin(getattr(m, attr, None))
+    tree = _module_ast(mod)
+    if tree is None:
         return False
-    return _is_host_builtin(getattr(m, attr, None))
+    aliases, imported = _host_aliases(mod)
+    if attr in imported:
+        return True
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == attr
+                and isinstance(node.value, ast.Attribute)
+                and isinstance(node.value.value, ast.Name) and node.value.value.id in aliases):
+            return True
+    return False
 
 
 def _thin_wrapper(mod, attr):
     """`mod.attr` is a Python function whose body (minus its docstring and
     `if _h is None: return ...` guards) only forwards to a _dauntless_host
-    builtin: `return f(_h.g(...))` or `_h.g(...)`."""
-    m = _module(mod)
-    fn = getattr(m, attr, None) if not isinstance(m, BaseException) else None
-    code = getattr(fn, "__code__", None)
-    spec = importlib.util.find_spec(mod) if code is not None else None
-    if spec is None or not spec.origin or not spec.origin.endswith(".py"):
+    builtin: `return f(_h.g(...))` or `_h.g(...)`. Read from source."""
+    tree = _module_ast(mod)
+    if tree is None:
         return False
-    tree = ast.parse(open(spec.origin, encoding="utf-8").read())
     node = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == attr),
                 None)
     if node is None:
@@ -1181,7 +1529,7 @@ def _thin_wrapper(mod, attr):
     if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
             and isinstance(call.func.value, ast.Name)):
         return False
-    return getattr(m, call.func.value.id, None) is _h
+    return call.func.value.id in _host_aliases(mod)[0]
 
 
 def _context():
@@ -1202,11 +1550,7 @@ def tree_scan():
 def test_no_native_code_looks_c_up_by_name(tree_scan):
     bad = _check(tree_scan, helpers=HELPERS, allow=ALLOW, transitional=TRANSITIONAL,
                  unresolved_allow=UNRESOLVED_ALLOW, honour_outside=HONOUR_OUTSIDE,
-                 **_context())
-    for mod, m in _MODULES.items():
-        if isinstance(m, BaseException):
-            bad.append("module %s (named by a native lookup) does not import: %r -- the "
-                       "guard cannot check R3/R4 for it" % (mod, m))
+                 transitional_unflagged=TRANSITIONAL_UNFLAGGED, **_context())
     for mod, why in ALLOW_FACADES.items():
         if not why.strip():
             bad.append("ALLOW_FACADES %s has no reason" % mod)
@@ -1224,3 +1568,37 @@ def test_the_parser_still_finds_the_lookups(tree_scan):
     for what, (got, floor) in floors.items():
         assert got >= floor, ("the parser found %d %s (floor %d): the parser broke, not the "
                               "code" % (got, what, floor))
+
+
+_TABLES = ("HELPERS", "ALLOW", "TRANSITIONAL", "TRANSITIONAL_UNFLAGGED", "UNRESOLVED_ALLOW",
+           "HONOUR_OUTSIDE", "ALLOW_FACADES")
+
+
+def _duplicate_keys(text):
+    """A key written twice in a table literal: Python keeps the LAST, so the
+    first row would vanish without a failure."""
+    out = []
+    for node in ast.parse(text).body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id in _TABLES
+                and isinstance(node.value, ast.Dict)):
+            continue
+        seen = set()
+        for k in node.value.keys:
+            key = ast.unparse(k)
+            if key in seen:
+                out.append("%s: the key %s is written twice (line %d): merge the rows"
+                           % (node.targets[0].id, key, k.lineno))
+            seen.add(key)
+    return out
+
+
+def test_self_a_table_key_written_twice_is_found():
+    assert _duplicate_keys('ALLOW = {("a", "f"): 1, ("b", "f"): 2}\n') == []
+    bad = _duplicate_keys('ALLOW = {\n    ("a", "f"): 1,\n    ("a", "f"): 2,\n}\n')
+    assert len(bad) == 1 and "written twice (line 3)" in bad[0]
+
+
+def test_the_tables_have_no_key_written_twice():
+    bad = _duplicate_keys(open(__file__, encoding="utf-8").read())
+    assert not bad, "\n".join(bad)
