@@ -9,8 +9,10 @@ real headless hulls. This file pins what R9 cannot see:
 * QUIET: a HIT_PRESENT that opens none of its callouts' gates enters no
   Python frame (the drain's delivery included); one that opens a gate
   enters exactly that callout;
-* THE CALLOUTS are looked up on their modules at the call (a patch is
-  called), and nothing else of the deleted Python is (a patched
+* THE CALLOUTS (_play_audio, _emit_smoke) are looked up on their modules
+  at the call (a patch is called); the part check and the severance are
+  their C bodies, called directly (a module patch is not called; checkpoint
+  A sweep A2); nothing else of the deleted Python is (a patched
   hit_vfx.spawn / host_io.world_to_body is not);
 * THE SWALLOW keeps hit_feedback.present's scope: a row instance that is
   not an InstanceId raises TypeError where the deleted Python's first
@@ -158,8 +160,10 @@ def test_the_drain_api_and_the_python_body_are_gone():
 
 # ── The callouts ─────────────────────────────────────────────────────────────
 
-def test_each_callout_is_looked_up_at_its_call(monkeypatch):
-    """A patch made after hit_feedback's import is the one called; the
+def test_audio_is_looked_up_and_the_part_check_is_c(monkeypatch):
+    """An audio patch made after hit_feedback's import is the one called;
+    the part check and the severance are C bodies, seen at their TEST-ONLY
+    observers (tests/helpers/part_check.py; checkpoint A sweep A2); the
     deleted Python internals are not called (a patched hit_vfx.spawn /
     host_io.world_to_body is not obeyed: presentation internals are no mod
     surface)."""
@@ -184,6 +188,54 @@ def test_each_callout_is_looked_up_at_its_call(monkeypatch):
         _deliver(_hit(w, "E", "hull_big", "torpedo"))
     assert seen == [("audio", 1, (21.0, -1.0, 0.5), "torpedo"),
                     ("wear", "E"), ("sever", "E", 120.0)], seen
+
+
+def test_the_part_check_is_the_c_body_not_the_module_patch(monkeypatch):
+    """Option A (Ruling OVR-1; checkpoint A sweep A2): a structural hull
+    hit's part check is hull_breakup.after_wear's C body, called directly,
+    so a patch of the module's ``after_wear`` is not called by HIT_PRESENT;
+    the C body ran (its first by-name ask, damage_geometry.
+    breakables_allowed_for, saw the ship); a Python caller reaches the
+    patch."""
+    from engine.appc import damage_geometry
+    patched, asked = [], []
+    with _world(monkeypatch) as w:
+        monkeypatch.setattr(hull_breakup, "after_wear",
+                            lambda *a, **k: patched.append(a))
+        monkeypatch.setattr(damage_geometry, "breakables_allowed_for",
+                            lambda ship: asked.append(ship) or False)
+        ship = w.ships["E"]
+        game_clock.set_time(2.0)
+        _deliver(_hit(w, "E", "hull_big", "torpedo"))
+        assert patched == []
+        assert asked == [ship]
+        hull_breakup.after_wear(ship, None)
+        assert patched == [(ship, None)]
+
+
+def test_severance_is_the_c_record_hit_not_the_module_patch(monkeypatch):
+    """Option A (checkpoint A sweep A2): HIT_PRESENT's severance is
+    part_severance.record_hit's C body, called directly: E rigged as a Bird
+    of Prey and struck on its starboard wing, the patch is not called and
+    the wing's part damage grows by the absorbed hull; a Python caller
+    reaches the patch."""
+    from engine.appc import part_severance
+    from tests.helpers import art_members
+    patched = []
+    with _world(monkeypatch) as w:
+        ship = w.ships["E"]
+        art_members.set_leaf(ship, "birdofprey")
+        art_members.put(ship, poses={})
+        monkeypatch.setattr(part_severance, "record_hit",
+                            lambda *a, **k: patched.append(a))
+        before = part_severance.damage_on(ship, "left wing01")
+        game_clock.set_time(2.0)
+        _deliver(_hit(w, "E", "hull_big", "torpedo", point=(0.8, 0.0, -0.4)))
+        assert patched == []
+        assert part_severance.damage_on(ship, "left wing01") == (
+            pytest.approx(before + 120.0))
+        part_severance.record_hit(ship, None, (80.0, 0.0, -40.0), 1.0)
+        assert patched == [(ship, None, (80.0, 0.0, -40.0), 1.0)]
 
 
 def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):

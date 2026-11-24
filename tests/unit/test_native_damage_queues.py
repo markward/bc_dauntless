@@ -5,8 +5,9 @@ C3; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 The behaviour (the records, the callouts, each queue's quirk, the tables
 after every tick) is R7's (tests/unit/test_damage_queue_vectors.py). Here:
 each walk with entries but nothing due enters no Python at all; the
-per-frame entry points are C builtins; the callouts are looked up by name at
-every call, with no native context pushed; the readbacks answer."""
+per-frame entry points are C builtins; the part check is hull_breakup.
+after_wear's C body, called directly (checkpoint A sweep A2), with no native
+context pushed; the readbacks answer."""
 import functools
 from tests.helpers import swallow_observer
 import sys
@@ -75,8 +76,7 @@ def test_a_growing_wound_with_nothing_due_grows_without_python(rig):
         (0.1, 1)]
 
 
-def test_the_part_check_is_called_by_name_with_no_native_context(
-        rig, monkeypatch):
+def test_the_part_check_runs_with_no_native_context(rig, monkeypatch):
     seen = []
     part_check.after_wear(
         monkeypatch, lambda ship, iid, si=None: seen.append(
@@ -86,6 +86,31 @@ def test_the_part_check_is_called_by_name_with_no_native_context(
     visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
     visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
     assert seen == [(ship, _h.native_context())]
+
+
+def test_the_part_check_is_the_c_body_not_the_module_patch(rig, monkeypatch):
+    """Option A (Ruling OVR-1; checkpoint A sweep A2): a visible-damage hole's
+    part check is hull_breakup.after_wear's C body, called directly, so a
+    patch of the module's ``after_wear`` is not called by the queue; the C
+    body ran (its first by-name ask, damage_geometry.breakables_allowed_for,
+    saw the ship); a Python caller of ``hull_breakup.after_wear`` reaches
+    the patch."""
+    from engine.appc import damage_geometry, hull_breakup
+    part_check.off(monkeypatch)          # the rig's observer: not this pin's
+    patched, asked = [], []
+    monkeypatch.setattr(hull_breakup, "after_wear",
+                        lambda *a, **k: patched.append(a))
+    monkeypatch.setattr(damage_geometry, "breakables_allowed_for",
+                        lambda ship: asked.append(ship) or False)
+    ship = rig.ship()
+    iid = rig.realise(ship)
+    visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
+    visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
+    assert len(rig.named("hull_damage_add")) == 1
+    assert patched == []
+    assert asked == [ship]
+    hull_breakup.after_wear(ship, iid)
+    assert patched == [(ship, iid)]
 
 
 def test_an_exception_from_the_part_check_is_the_advances_swallow(

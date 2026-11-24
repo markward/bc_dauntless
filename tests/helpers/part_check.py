@@ -76,6 +76,14 @@ def record_hit(mp, fn):
     mp.setattr(part_severance, "record_hit", fn)
 
 
+def off(mp):
+    """No observer until ``mp`` is undone: the C callers run the C bodies
+    (a pin inside a fixture that installed one, e.g. the damage-queue
+    rig)."""
+    mp.setattr(_AFTER_WEAR, "fn", None)
+    mp.setattr(_RECORD_HIT, "fn", None)
+
+
 def clear():
     """No observers (tests/conftest.py's per-test block)."""
     _AFTER_WEAR.fn = None

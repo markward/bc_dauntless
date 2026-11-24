@@ -21,6 +21,7 @@
 
 #include "app_rows.h"            // dmg_fast_handle
 #include "breakup_native.h"
+#include "cxx_errors.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"  // rowobj
 #include "dauntless/combat/mirror.h"
@@ -195,6 +196,23 @@ py::object lookup(const Callout& c) {
 template <class... Args>
 void call(const Callout& c, Args&&... args) {
     lookup(c)(std::forward<Args>(args)...);
+}
+
+// A raw C body (breakup_native.h: NEW, or nullptr with the Python error
+// set), called directly (Ruling OVR-1 option A; checkpoint A sweep A2), its
+// result discarded. A C++ exception inside it is raised as the binding's
+// boundary raised it (OD-9), so swallow() below sees a Python error.
+template <class F>
+void c_body(F&& f) {
+    PyObject* r = nullptr;
+    try {
+        r = f();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        r = nullptr;
+    }
+    if (r == nullptr) throw py::error_already_set();
+    Py_DECREF(r);
 }
 
 // `except Exception as e: dev_mode.log_swallowed(context, e)` around `f`.
@@ -403,7 +421,8 @@ void after_wear(PyObject* ship, scenegraph::InstanceId iid) {
         PyObject* args[2] = {ship, id.ptr()};
         const int seen = breakup::observe_after_wear(args, 2);
         if (seen < 0) throw py::error_already_set();
-        if (seen == 0) call(st().py->after_wear, py::handle(ship), id);
+        if (seen == 0)
+            c_body([&] { return breakup::after_wear(ship, id.ptr(), Py_None, Py_None); });
     });
 }
 
@@ -860,7 +879,10 @@ void dispatch(const Hit& h) {
             const int seen = breakup::observe_record_hit(args, 4);
             if (seen < 0) throw py::error_already_set();
             if (seen == 0)
-                call(st().py->record_hit, py::handle(h.ship), iid_obj, point, absorbed);
+                c_body([&] {
+                    return breakup::record_hit(h.ship, iid_obj.ptr(), point.ptr(),
+                                               absorbed.ptr());
+                });
         }
     }
 }
