@@ -10,6 +10,7 @@
 
 #include "damage_queues.h"
 #include "breakup_native.h"
+#include "callout.h"
 #include "cxx_errors.h"
 #include "method_table.h"
 #include "objects_native.h"
@@ -138,11 +139,10 @@ auto cxx(F&& f) -> decltype(f()) {
 
 // ── Callouts: getattr(module, name) at every call ───────────────────────────
 
+// The module and the name through callout.h (no import machinery on a
+// sys.modules hit); the attribute read here, at each call.
 Obj attr_of(const char* module, const char* name) {
-    PyObject* mod = PyImport_ImportModule(module);
-    if (mod == nullptr) throw py::error_already_set();
-    PyObject* f = PyObject_GetAttrString(mod, name);
-    Py_DECREF(mod);
+    PyObject* f = callout::mod_attr(module, name);
     if (f == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<Obj>(f);
 }

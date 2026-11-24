@@ -11,6 +11,7 @@
 #include "event_bus.h"
 #include "torpedoes_native.h"
 #include "ammo_native.h"
+#include "callout.h"
 
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
@@ -160,23 +161,14 @@ int has(PyObject* obj, const char* name) {
     return r;
 }
 
-// The module `name` from sys.modules (imported when absent), NEW.
-PyObject* module(const char* name) {
-    PyObject* n = nm(name);
-    if (n == nullptr) return nullptr;
-    PyObject* m = PyImport_GetModule(n);
-    if (m != nullptr || PyErr_Occurred()) return m;
-    return PyImport_Import(n);
-}
-
-// `module.attr` / `module.fn(*args)`, looked up at each call, NEW.
+// `module.attr` / `module.fn(*args)`, looked up at each call, NEW: the
+// module from sys.modules (imported when absent, a None entry kept: the
+// sys_module.h rule), callout.h.
 PyObject* mattr(const char* mod, const char* attr) {
-    Ref m(module(mod));
-    return m ? PyObject_GetAttrString(m.get(), attr) : nullptr;
+    return callout::mod_attr(mod, attr, callout::NoneEntry::kKeep);
 }
 PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*> args) {
-    Ref f(mattr(mod, fn));
-    return f ? call(f.get(), args) : nullptr;
+    return callout::call_mod(mod, fn, args, callout::NoneEntry::kKeep);
 }
 
 // `try: ... except Exception as e: dev_mode.log_swallowed(what, e)` for the

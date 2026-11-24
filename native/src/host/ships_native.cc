@@ -6,6 +6,7 @@
 #include "ai_teardown_native.h"
 #include "aitree.h"
 #include "app_rows.h"
+#include "callout.h"
 #include "combat_write_apply.h"
 #include "cxx_errors.h"
 #include "dev_log.h"
@@ -106,26 +107,15 @@ PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
 
 // ── Calls ───────────────────────────────────────────────────────────────────
 
-// `module.attr`, NEW.
-PyObject* mod_attr(const char* module, const char* attr) {
-    PyObject* m = PyImport_ImportModule(module);
-    if (m == nullptr) return nullptr;
-    PyObject* a = PyObject_GetAttrString(m, attr);
-    Py_DECREF(m);
-    return a;
-}
+// `module.attr` / `module.fn(*args)`, NEW, read at each call (callout.h).
+using callout::call_mod;
+using callout::mod_attr;
 
 PyObject* vcall(PyObject* f, std::initializer_list<PyObject*> args, PyObject* kwnames = nullptr) {
     std::vector<PyObject*> v(args);
     const Py_ssize_t pos = static_cast<Py_ssize_t>(v.size()) -
                            (kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0);
     return PyObject_Vectorcall(f, v.data(), static_cast<size_t>(pos), kwnames);
-}
-
-// `module.fn(*args)`, NEW.
-PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    Ref f(mod_attr(module, fn));
-    return f ? vcall(f.get(), args) : nullptr;
 }
 
 int call_mod_void(const char* module, const char* fn, std::initializer_list<PyObject*> args) {

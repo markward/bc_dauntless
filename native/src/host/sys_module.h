@@ -17,22 +17,16 @@
 
 #include <pybind11/pybind11.h>
 
+#include "callout.h"
+
 namespace dauntless::host {
 
-// sys.modules[name], imported when absent. Throws pybind11::
-// error_already_set on a failed import.
+// sys.modules[name] (the entry as found, a None entry included), imported
+// when absent. Throws pybind11::error_already_set on a failed import. The
+// lookup is callout.h's (checkpoint A sweep A5b: the name interned once,
+// no str built per call), with its NoneEntry::kKeep: this header's rule.
 inline pybind11::object sys_module(const char* name) {
-    PyObject* n = PyUnicode_FromString(name);
-    if (n == nullptr) throw pybind11::error_already_set();
-    PyObject* m = PyImport_GetModule(n);
-    if (m == nullptr) {
-        if (PyErr_Occurred()) {
-            Py_DECREF(n);
-            throw pybind11::error_already_set();
-        }
-        m = PyImport_Import(n);
-    }
-    Py_DECREF(n);
+    PyObject* m = callout::module(name, callout::NoneEntry::kKeep);
     if (m == nullptr) throw pybind11::error_already_set();
     return pybind11::reinterpret_steal<pybind11::object>(m);
 }

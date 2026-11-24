@@ -5,6 +5,7 @@
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "object_ids.h"
+#include "callout.h"
 
 #include <cmath>
 #include <cstdint>
@@ -117,28 +118,17 @@ PyObject* g_live_set = nullptr;   // projectiles.LIVE_SET
 std::int64_t g_next_id = 1;       // the deleted projectiles._next_id
 
 // `<mod>.<name>`, NEW: the module from sys.modules, imported only when
-// absent (sys_module.h's rule; Task 11 fix round 2), so no
-// builtins.__import__ runs per call on the scan path (scan_touch,
+// absent (sys_module.h's rule, a None entry kept; Task 11 fix round 2), so
+// no builtins.__import__ runs per call on the scan path (scan_touch,
 // mirror_live, active); the attribute is read at each call (a test's patch
-// is the one read, a replaced module the one found).
+// is the one read, a replaced module the one found). callout.h.
 PyObject* mod_attr(const char* mod, const char* name) {
-    Ref n(PyUnicode_FromString(mod));
-    if (!n) return nullptr;
-    Ref m(PyImport_GetModule(n.get()));
-    if (!m) {
-        if (PyErr_Occurred()) return nullptr;
-        m.reset(PyImport_Import(n.get()));
-        if (!m) return nullptr;
-    }
-    return PyObject_GetAttrString(m.get(), name);
+    return callout::mod_attr(mod, name, callout::NoneEntry::kKeep);
 }
 
 // `<mod>.<fn>(*args)`, the function looked up at call time. NEW.
 PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*> args) {
-    Ref f(mod_attr(mod, fn));
-    if (!f) return nullptr;
-    std::vector<PyObject*> v(args);
-    return PyObject_Vectorcall(f.get(), v.data(), v.size(), nullptr);
+    return callout::call_mod(mod, fn, args, callout::NoneEntry::kKeep);
 }
 
 const char* kProj = "engine.appc.projectiles";
