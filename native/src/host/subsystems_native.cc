@@ -721,20 +721,25 @@ bool owned_watchers(PyObject* owner, const Row& r, std::vector<PyObject*>* ws) {
 // deleted push_shield_watch / push_power_watch): ok 1 when every watcher is
 // a FloatRangeWatcher this owner adopted at its index, its values (its own
 // copy, else the record's) and its encoded checks; else ok 0, the rest
-// kept. On ok the record owns every value (each copy dropped). 0, or -1.
+// kept -- a generator whose `_shield_watchers` is no list of seven too
+// (checkpoint A sweep 10f-M2). On ok the record owns every value (each copy
+// dropped). Another kind writes nothing. 0, or -1.
 int push_owned_watch(PyObject* owner) {
     if (watch_names() < 0) return -1;
     const Row* cr = rrec(owner);
     if (cr == nullptr) return -1;
     const bool shields = cr->kind() == cb::SubsystemKind::Shields;
+    if (!shields && cr->kind() != cb::SubsystemKind::PowerPlant) return 0;
     std::vector<PyObject*> ws;
-    if (!owned_watchers(owner, *cr, &ws)) return 0;
-    const std::vector<double>& old =
+    int ok = owned_watchers(owner, *cr, &ws) ? 1 : 0;
+    // A copy: the checks below may run Python (an index's __index__, a
+    // direction's __eq__) that moves the row (OD-R7).
+    const std::vector<double> old =
         shields ? cr->shields().shield_watch_values : cr->plant().power_watch_values;
+    cr = nullptr;
     PyObject* cls = frw_cls();
     if (cls == nullptr) return -1;
     std::vector<double> values, checks;
-    int ok = 1;
     for (std::size_t i = 0; ok == 1 && i < ws.size(); ++i) {
         PyObject* w = ws[i];
         PyObject* d = w != nullptr ? dict_of(w) : nullptr;

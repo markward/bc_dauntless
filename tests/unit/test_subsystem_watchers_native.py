@@ -71,6 +71,25 @@ def test_the_generators_seven_are_adopted_and_the_record_owns_them():
     assert gen.GetShieldWatcher(2) is ws[2]
 
 
+def test_a_generator_whose_list_is_not_seven_reads_ok_0():
+    """A push over a `_shield_watchers` that is no list of seven writes
+    shield_watch_ok 0 (the record's values kept), as any other unowned
+    watcher does (checkpoint A sweep A6-1, 10f-M2)."""
+    gen = ShieldSubsystem("Shields")
+    ws = gen.__dict__["_shield_watchers"]
+    ws[2]._update(0.25)
+    assert _row(gen)["shield_watch_ok"] == 1
+    for bad in (ws[:6], tuple(ws)):                       # six; no list
+        gen.__dict__["_shield_watchers"] = ws
+        cid = ws[2].AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, None)
+        assert _row(gen)["shield_watch_ok"] == 1
+        gen.__dict__["_shield_watchers"] = bad
+        ws[2].RemoveRangeCheck(cid)
+        row = _row(gen)
+        assert row["shield_watch_ok"] == 0, type(bad)
+        assert row["shield_watch_values"][2] == 0.25
+
+
 def test_the_plants_two_are_adopted_and_the_record_owns_them():
     plant = PowerSubsystem("Warp Core")
     main = plant.GetMainBatteryWatcher()
