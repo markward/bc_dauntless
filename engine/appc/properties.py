@@ -9,12 +9,6 @@ import _dauntless_host as _h
 from engine.appc import c_getters as _c_getters
 from engine.core.ids import TGObject
 
-#: The mask TGModelProperty puts on a name a base defines (C:
-#: _dauntless_host.PropertyMask; properties_native.h THE MASK): a read raises
-#: AttributeError, so the data bag answers the name, as it did before
-#: TGModelProperty was a TGObject (C runtime phase 2 Task 5).
-_BagFallthrough = _h.PropertyMask
-
 #: read_indexed_setter_args(prop, field, index) -> tuple | None: the trailing
 #: args of the last ``Set<field>(index, *args)`` -- the multi-component
 #: indexed setters (``SetGlowRegionPosition(0, x, y, z)``) a plain
@@ -64,11 +58,11 @@ def _mask_inherited_names(installed=None) -> None:
             for n in vars(base) if not n.startswith("_")}
     own = vars(TGModelProperty)
     for name in [n for n, v in own.items()
-                 if isinstance(v, _BagFallthrough) and n not in want]:
+                 if isinstance(v, _h.PropertyMask) and n not in want]:
         type.__delattr__(TGModelProperty, name)
     for name in sorted(want):
         if name not in own:
-            type.__setattr__(TGModelProperty, name, _BagFallthrough(name))
+            type.__setattr__(TGModelProperty, name, _h.PropertyMask(name))
 
 
 _mask_inherited_names()

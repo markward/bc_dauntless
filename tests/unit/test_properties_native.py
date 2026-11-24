@@ -176,6 +176,15 @@ def test_the_catch_all_is_the_c_bag():
         is None
 
 
+def test_the_mask_is_the_c_type_under_its_own_name():
+    """The masks on TGModelProperty are _dauntless_host.PropertyMask
+    instances, and the module keeps no second name for the type."""
+    masks = [v for v in vars(P.TGModelProperty).values()
+             if type(v) is _h.PropertyMask]
+    assert masks
+    assert [n for n, v in vars(P).items() if v is _h.PropertyMask] == []
+
+
 def test_a_patch_reaches_python_callers_only(monkeypatch):
     """ShipSubsystem.GetMaxCondition (a C getter: native code) reads the
     property's MaxCondition through the C function; a patch of the

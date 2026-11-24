@@ -932,9 +932,9 @@ def test_the_property_bag_masks_every_public_tgobject_name():
     from engine.appc.properties import TGModelProperty
     own = vars(TGModelProperty)
     masked = {n for n, v in own.items()
-              if isinstance(v, properties._BagFallthrough)}
+              if isinstance(v, _h.PropertyMask)}
     real = {n for n, v in own.items()
-            if not isinstance(v, properties._BagFallthrough)}
+            if not isinstance(v, _h.PropertyMask)}
     assert masked == _public_tgobject_names() - real
     assert "GetObjID" in masked
 
@@ -953,7 +953,7 @@ def test_a_name_installed_on_tgobject_later_is_masked_too(monkeypatch):
         c_getters.install(TGObject)
         assert type(vars(TGObject)["GetDelay"]).__name__ == "method_descriptor"
         assert isinstance(vars(TGModelProperty)["GetDelay"],
-                          properties._BagFallthrough)
+                          _h.PropertyMask)
         p = ShieldProperty("probe")
         p.SetDelay(7)               # the bag's setter, as before
         assert p.GetDelay() == 7    # the bag's getter, not the timer's C one
