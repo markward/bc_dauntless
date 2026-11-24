@@ -683,7 +683,7 @@ void chunk_dealloc(PyObject* o) {
     Py_TYPE(o)->tp_free(o);
 }
 
-int chunk_traverse(PyObject*, visitproc, void*) { return 0; }
+int chunk_traverse(PyObject*, visitproc, void*) noexcept { return 0; }
 int chunk_clear_slots(PyObject*) { return 0; }
 
 bool ready_type() {
@@ -696,10 +696,10 @@ bool ready_type() {
     g_type.tp_doc =
         "A debris chunk's native part (debris_chunks.h): its record's key "
         "while live, its released copy after; the record's getters.";
-    g_type.tp_new = chunk_new;
-    g_type.tp_dealloc = chunk_dealloc;
-    g_type.tp_traverse = chunk_traverse;
-    g_type.tp_clear = chunk_clear_slots;
+    g_type.tp_new = cxx_errors::guarded<&chunk_new>;
+    g_type.tp_dealloc = cxx_errors::guarded<&chunk_dealloc>;
+    g_type.tp_traverse = cxx_errors::nothrow<&chunk_traverse>;
+    g_type.tp_clear = cxx_errors::guarded<&chunk_clear_slots>;
     g_type.tp_methods = g_methods;
     if (PyType_Ready(&g_type) < 0) return false;
     ready = true;

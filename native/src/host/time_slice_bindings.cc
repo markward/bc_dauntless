@@ -59,12 +59,12 @@ PyObject* rec_mark(PyObject* o, void*) {
 }
 
 PyGetSetDef g_record_getset[] = {
-    {"priority", rec_priority, nullptr, "The priority band (lower runs first).", nullptr},
-    {"delay", rec_delay, nullptr, "The delay, in seconds.", nullptr},
-    {"uses_game_time", rec_uses, nullptr, "1: game clock; 0: real clock.", nullptr},
-    {"next_fire", rec_next_fire, nullptr,
+    {"priority", cxx_errors::guarded<&rec_priority>, nullptr, "The priority band (lower runs first).", nullptr},
+    {"delay", cxx_errors::guarded<&rec_delay>, nullptr, "The delay, in seconds.", nullptr},
+    {"uses_game_time", cxx_errors::guarded<&rec_uses>, nullptr, "1: game clock; 0: real clock.", nullptr},
+    {"next_fire", cxx_errors::guarded<&rec_next_fire>, nullptr,
      "The next due time: None until first seen, inf once a one-shot is spent.", nullptr},
-    {"mark", rec_mark, nullptr,
+    {"mark", cxx_errors::guarded<&rec_mark>, nullptr,
      "The dedupe mark: (table serial, epoch) of the manager that added it, or None.",
      nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
@@ -212,7 +212,7 @@ struct TableObj {
     ProcessTable* table;
 };
 
-int table_traverse(PyObject* o, visitproc visit, void* arg) {
+int table_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     ProcessTable* t = reinterpret_cast<TableObj*>(o)->table;
     if (t == nullptr) return 0;
     return t->visit_refs([&](void* ref) -> int {
@@ -255,9 +255,9 @@ PyObject* table_size(PyObject* o, void*) {
 }
 
 PyGetSetDef g_table_getset[] = {
-    {"serial", table_serial, nullptr, "The table's serial (never 0, never reused).", nullptr},
-    {"epoch", table_epoch, nullptr, "How many times clear() has run.", nullptr},
-    {"size", table_size, nullptr,
+    {"serial", cxx_errors::guarded<&table_serial>, nullptr, "The table's serial (never 0, never reused).", nullptr},
+    {"epoch", cxx_errors::guarded<&table_epoch>, nullptr, "How many times clear() has run.", nullptr},
+    {"size", cxx_errors::guarded<&table_size>, nullptr,
      "The entry count, dead entries not yet compacted included (tests).", nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
@@ -271,9 +271,9 @@ PyTypeObject* table_type() {
         t.tp_basicsize = sizeof(TableObj);
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "A TimeSlice manager's process table (time_slice_bindings.h).";
-        t.tp_traverse = table_traverse;
-        t.tp_clear = table_clear;
-        t.tp_dealloc = table_dealloc;
+        t.tp_traverse = cxx_errors::nothrow<&table_traverse>;
+        t.tp_clear = cxx_errors::guarded<&table_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&table_dealloc>;
         t.tp_getset = g_table_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;

@@ -1802,9 +1802,9 @@ int install_list_type(PyObject* module) {
                        {&g_list_reverse, "reverse"}};
     for (const auto& b : bases)
         if ((*b.slot = PyObject_GetAttrString(L, b.name)) == nullptr) return -1;
-    g_seq.sq_inplace_concat = &al_inplace_concat;
-    g_seq.sq_ass_item = &al_ass_item;
-    g_map.mp_ass_subscript = &al_ass_subscript;
+    g_seq.sq_inplace_concat = cxx_errors::guarded<&al_inplace_concat>;
+    g_seq.sq_ass_item = cxx_errors::guarded<&al_ass_item>;
+    g_map.mp_ass_subscript = cxx_errors::guarded<&al_ass_subscript>;
     Py_SET_REFCNT(&ActiveListType, 1);  // PyVarObject_HEAD_INIT(nullptr, 0)
     ActiveListType.tp_name = "_dauntless_host.TorpedoActiveList";
     ActiveListType.tp_doc =

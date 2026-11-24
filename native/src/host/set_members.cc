@@ -55,12 +55,12 @@ PyMethodDef g_methods[] = {
 PyMappingMethods g_mapping = {
     nullptr,     // mp_length: dict's (inherited)
     nullptr,     // mp_subscript: dict's (inherited)
-    refuse_ass,  // mp_ass_subscript: __setitem__ / __delitem__
+    cxx_errors::guarded<&refuse_ass>,  // mp_ass_subscript: __setitem__ / __delitem__
 };
 
 PyNumberMethods g_number = [] {
     PyNumberMethods n{};
-    n.nb_inplace_or = refuse_ior;  // nb_or (m | x, a plain dict) inherited
+    n.nb_inplace_or = cxx_errors::guarded<&refuse_ior>;  // nb_or (m | x, a plain dict) inherited
     return n;
 }();
 
@@ -121,7 +121,7 @@ PyTypeObject* type() {
         t.tp_methods = g_methods;
         t.tp_as_mapping = &g_mapping;
         t.tp_as_number = &g_number;
-        t.tp_init = init;
+        t.tp_init = cxx_errors::guarded<&init>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }

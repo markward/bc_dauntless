@@ -118,9 +118,9 @@ def split_top(s: str, a: int, b: int) -> list[tuple[int, int]]:
     spans.append((start, b))
     out = []
     for x, y in spans:
-        while x < y and s[x].isspace():
+        while x < y and (s[x].isspace() or s[x] == "\\"):  # a macro's continuation too
             x += 1
-        while y > x and s[y - 1].isspace():
+        while y > x and (s[y - 1].isspace() or s[y - 1] == "\\"):
             y -= 1
         if x < y:
             out.append((x, y))
@@ -132,7 +132,7 @@ def _line(text: str, pos: int) -> int:
 
 
 def _collapse(s: str) -> str:
-    return re.sub(r"\s+", " ", s).strip()
+    return re.sub(r"\s+", " ", re.sub(r"\\\n", " ", s)).strip()
 
 
 _DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)\(([^)]*)\)", re.M)

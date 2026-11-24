@@ -1727,10 +1727,10 @@ int install(PyObject* module) {
         "PropertyMask(name): on TGModelProperty, a name a base defines; a read "
         "raises AttributeError so the property data bag answers it "
         "(properties_native.h THE MASK).";
-    g_mask_type.tp_new = mask_new;
-    g_mask_type.tp_dealloc = mask_dealloc;
-    g_mask_type.tp_descr_get = mask_get;
-    g_mask_type.tp_repr = mask_repr;
+    g_mask_type.tp_new = cxx_errors::guarded<&mask_new>;
+    g_mask_type.tp_dealloc = cxx_errors::guarded<&mask_dealloc>;
+    g_mask_type.tp_descr_get = cxx_errors::guarded<&mask_get>;
+    g_mask_type.tp_repr = cxx_errors::guarded<&mask_repr>;
     g_mask_type.tp_members = g_mask_members;
     if (PyType_Ready(&g_mask_type) < 0) return -1;
     Py_INCREF(&g_mask_type);

@@ -20,6 +20,7 @@
 #endif
 
 #include "particle_records.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <cstdint>
 #include <cstring>
@@ -388,17 +389,19 @@ int set_pivot(PyObject* o, PyObject* v, void*) {
     return 0;
 }
 
-#define PR_D(name, field, doc)                                                       \
-    {name, get_d<&ParticleState::field>, set_d<&ParticleState::field>, doc,          \
+#define PR_D(name, field, doc)                                   \
+    {name, cxx_errors::guarded<&get_d<&ParticleState::field>>,   \
+     cxx_errors::guarded<&set_d<&ParticleState::field>>, doc,    \
      const_cast<char*>(name)}
-#define PR_I(name, field, doc)                                                       \
-    {name, get_i<&ParticleState::field>, set_i<&ParticleState::field>, doc,          \
+#define PR_I(name, field, doc)                                   \
+    {name, cxx_errors::guarded<&get_i<&ParticleState::field>>,   \
+     cxx_errors::guarded<&set_i<&ParticleState::field>>, doc,    \
      const_cast<char*>(name)}
 
 PyGetSetDef record_getset[] = {
-    {"color_keys", get_color_keys, set_color_keys, "[(t, r, g, b)], as added.", nullptr},
-    {"alpha_keys", get_alpha_keys, set_alpha_keys, "[(t, a)], as added.", nullptr},
-    {"size_keys", get_size_keys, set_size_keys, "[(t, s)], as added.", nullptr},
+    {"color_keys", cxx_errors::guarded<&get_color_keys>, cxx_errors::guarded<&set_color_keys>, "[(t, r, g, b)], as added.", nullptr},
+    {"alpha_keys", cxx_errors::guarded<&get_alpha_keys>, cxx_errors::guarded<&set_alpha_keys>, "[(t, a)], as added.", nullptr},
+    {"size_keys", cxx_errors::guarded<&get_size_keys>, cxx_errors::guarded<&set_size_keys>, "[(t, s)], as added.", nullptr},
     PR_D("emit_velocity", emit_velocity, "SetEmitVelocity's value."),
     PR_D("angle_variance", angle_variance, "SetAngleVariance's value (degrees)."),
     PR_D("emit_life", emit_life, "SetEmitLife's value."),
@@ -407,13 +410,13 @@ PyGetSetDef record_getset[] = {
     PR_D("effect_life_time", effect_life_time, "SetEffectLifeTime's value."),
     PR_D("inherit", inherit, "SetInheritsVelocity: 1.0 or 0.0."),
     PR_I("draw_old_to_new", draw_old_to_new, "SetDrawOldToNew: 1 or 0."),
-    {"texture_path", get_texture_path, set_texture_path, "CreateTarget's texture.", nullptr},
-    {"emit_pos", get_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>,
-     set_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>,
+    {"texture_path", cxx_errors::guarded<&get_texture_path>, cxx_errors::guarded<&set_texture_path>, "CreateTarget's texture.", nullptr},
+    {"emit_pos", cxx_errors::guarded<&get_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>>,
+     cxx_errors::guarded<&set_op<&ParticleState::has_emit_pos, &ParticleState::emit_pos>>,
      "SetEmitPositionAndDirection's position, copied: (x, y, z) or None.",
      const_cast<char*>("emit_pos")},
-    {"emit_dir", get_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>,
-     set_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>,
+    {"emit_dir", cxx_errors::guarded<&get_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>>,
+     cxx_errors::guarded<&set_op<&ParticleState::has_emit_dir, &ParticleState::emit_dir>>,
      "SetEmitPositionAndDirection's direction, copied: (x, y, z) or None.",
      const_cast<char*>("emit_dir")},
     PR_D("emit_radius", emit_radius, "SetEmitRadius's value."),
@@ -426,18 +429,18 @@ PyGetSetDef record_getset[] = {
     PR_I("playback", playback, "The sprite library's playback code."),
     PR_D("fps", fps, "The sprite library's loop rate."),
     PR_D("size_scale", size_scale, "The sprite library's size scale."),
-    {"pivot", get_pivot, set_pivot, "The sprite library's quad anchor (x, y).", nullptr},
+    {"pivot", cxx_errors::guarded<&get_pivot>, cxx_errors::guarded<&set_pivot>, "The sprite library's quad anchor (x, y).", nullptr},
     PR_I("orient", orient, "The sprite library's orientation code."),
     PR_D("roll_rate", roll_rate, "Billboard tumble, radians/sec."),
     PR_D("seed", seed, "The per-emitter hash seed, drawn from P at construction."),
     PR_D("damping", damping, "SparkParticleController.SetDamping's value."),
     PR_D("tail_length", tail_length, "SparkParticleController.SetTailLength's value."),
-    {"duration", get_od<&ParticleState::has_duration, &ParticleState::duration>,
-     set_od<&ParticleState::has_duration, &ParticleState::duration>,
+    {"duration", cxx_errors::guarded<&get_od<&ParticleState::has_duration, &ParticleState::duration>>,
+     cxx_errors::guarded<&set_od<&ParticleState::has_duration, &ParticleState::duration>>,
      "A spark's emission window, or None.", const_cast<char*>("duration")},
     PR_D("effect_age", effect_age, "The effect's age (the registry's advance)."),
-    {"stop_age", get_od<&ParticleState::has_stop_age, &ParticleState::stop_age>,
-     set_od<&ParticleState::has_stop_age, &ParticleState::stop_age>,
+    {"stop_age", cxx_errors::guarded<&get_od<&ParticleState::has_stop_age, &ParticleState::stop_age>>,
+     cxx_errors::guarded<&set_od<&ParticleState::has_stop_age, &ParticleState::stop_age>>,
      "The age emission stopped at, or None while emitting.",
      const_cast<char*>("stop_age")},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
@@ -465,8 +468,8 @@ PyTypeObject* record_type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT;  // NOT HAVE_GC: it holds no Python object
         t.tp_doc = "A particle controller's numbers, in its __dict__ as _prec "
                    "(particle_records.h). Not picklable.";
-        t.tp_dealloc = record_dealloc;
-        t.tp_repr = record_repr;
+        t.tp_dealloc = cxx_errors::guarded<&record_dealloc>;
+        t.tp_repr = cxx_errors::guarded<&record_repr>;
         t.tp_getset = record_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;

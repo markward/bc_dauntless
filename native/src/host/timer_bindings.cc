@@ -97,12 +97,12 @@ PyObject* record_get_done(PyObject* o, void*) {
 }
 
 PyGetSetDef record_getset[] = {
-    {"start", record_get_start, nullptr, "SetTimerStart's value.", nullptr},
-    {"delay", record_get_delay, nullptr, "SetDelay's value (<= 0: a one-shot).", nullptr},
-    {"duration", record_get_duration, nullptr,
+    {"start", cxx_errors::guarded<&record_get_start>, nullptr, "SetTimerStart's value.", nullptr},
+    {"delay", cxx_errors::guarded<&record_get_delay>, nullptr, "SetDelay's value (<= 0: a one-shot).", nullptr},
+    {"duration", cxx_errors::guarded<&record_get_duration>, nullptr,
      "SetDuration's value: the ABSOLUTE time it stops at (<= 0: never).", nullptr},
-    {"next_fire", record_get_next_fire, nullptr, "When it next fires.", nullptr},
-    {"done", record_get_done, nullptr, "Finished (sticky: nothing resets it).", nullptr},
+    {"next_fire", cxx_errors::guarded<&record_get_next_fire>, nullptr, "When it next fires.", nullptr},
+    {"done", cxx_errors::guarded<&record_get_done>, nullptr, "Finished (sticky: nothing resets it).", nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
@@ -125,7 +125,7 @@ PyTypeObject* record_type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT;  // NOT HAVE_GC: it holds no Python object
         t.tp_doc = "A TGTimer's numbers (start, delay, duration, next fire, done), "
                    "in its __dict__ as _trec (timer_bindings.h). Not picklable.";
-        t.tp_repr = record_repr;
+        t.tp_repr = cxx_errors::guarded<&record_repr>;
         t.tp_getset = record_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
@@ -211,7 +211,7 @@ void clear_table(Table* t) {
     for (PyObject* v : values) Py_DECREF(v);
 }
 
-int table_traverse(PyObject* o, visitproc visit, void* arg) {
+int table_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     // No allocation (timer_table.h for_each_live): a GC pass may visit it.
     return as_table(o)->ids.for_each_live([&](PyObject* const& v) -> int {
         Py_VISIT(v);
@@ -454,7 +454,7 @@ int table_set_time(PyObject* o, PyObject* v, void*) {
 }
 
 PyGetSetDef table_getset[] = {
-    {"time", table_get_time, table_set_time,
+    {"time", cxx_errors::guarded<&table_get_time>, cxx_errors::guarded<&table_set_time>,
      "The manager's clock, in seconds (TGTimerManager._time; get_time() reads it).", nullptr},
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
@@ -477,27 +477,27 @@ PyMethodDef table_methods[] = {
     {nullptr, nullptr, 0, nullptr},
 };
 
-PyMappingMethods table_mapping = {view_len, view_subscript, view_ass_subscript};
+PyMappingMethods table_mapping = {cxx_errors::guarded<&view_len>, cxx_errors::guarded<&view_subscript>, cxx_errors::guarded<&view_ass_subscript>};
 PySequenceMethods table_sequence = {};
 
 PyTypeObject* table_type() {
     static PyTypeObject t{PyVarObject_HEAD_INIT(nullptr, 0)};
     static bool ready = false;
     if (!ready) {
-        table_sequence.sq_contains = view_contains;
+        table_sequence.sq_contains = cxx_errors::guarded<&view_contains>;
         t.tp_name = "_dauntless_host.TimerTable";
         t.tp_basicsize = sizeof(Table);
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "A timer manager's timers {obj_id: TGTimer} in insertion order, and its "
                    "clock (timer_bindings.h). The manager's _timers: a live read view.";
-        t.tp_traverse = table_traverse;
-        t.tp_clear = table_clear;
-        t.tp_dealloc = table_dealloc;
-        t.tp_repr = view_repr;
+        t.tp_traverse = cxx_errors::nothrow<&table_traverse>;
+        t.tp_clear = cxx_errors::guarded<&table_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&table_dealloc>;
+        t.tp_repr = cxx_errors::guarded<&view_repr>;
         t.tp_as_mapping = &table_mapping;
         t.tp_as_sequence = &table_sequence;
-        t.tp_iter = view_iter;
-        t.tp_richcompare = view_richcompare;
+        t.tp_iter = cxx_errors::guarded<&view_iter>;
+        t.tp_richcompare = cxx_errors::guarded<&view_richcompare>;
         t.tp_hash = PyObject_HashNotImplemented;  // unhashable, as a dict
         t.tp_methods = table_methods;
         t.tp_getset = table_getset;

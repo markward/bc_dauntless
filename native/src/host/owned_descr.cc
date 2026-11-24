@@ -681,8 +681,8 @@ PyTypeObject* type() {
             "7-14); every other read is "
             "`self._get_slow(obj, owner)`.";
         t.tp_new = PyType_GenericNew;
-        t.tp_dealloc = descr_dealloc;
-        t.tp_descr_get = descr_get;
+        t.tp_dealloc = cxx_errors::guarded<&descr_dealloc>;
+        t.tp_descr_get = cxx_errors::guarded<&descr_get>;
         t.tp_methods = g_methods;
         t.tp_members = g_members;
         if (PyType_Ready(&t) < 0) return nullptr;
@@ -691,7 +691,7 @@ PyTypeObject* type() {
     return &t;
 }
 
-bool is_c_get(PyTypeObject* t) { return t->tp_descr_get == &descr_get; }
+bool is_c_get(PyTypeObject* t) { return t->tp_descr_get == cxx_errors::guarded<&descr_get>; }
 
 PyObject* bench_getattr(PyObject* obj, PyObject* name, long long n) {
     const auto t0 = std::chrono::steady_clock::now();

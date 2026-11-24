@@ -62,7 +62,7 @@ PyTypeObject* g_iter_type = nullptr;
 // GC support (the list_iterator it replaces was GC-tracked): the items are
 // strong references, so a cycle through an iterator kept on its ship must be
 // visible to the collector.
-int iter_traverse(PyObject* o, visitproc visit, void* arg) {
+int iter_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     auto* it = reinterpret_cast<MatchIter*>(o);
     Py_VISIT(Py_TYPE(o));
     for (Py_ssize_t k = it->i; k < it->n; ++k) Py_VISIT(it->items[k]);
@@ -316,11 +316,11 @@ PyMethodDef register_def = {
     "import)."};
 
 PyType_Slot iter_slots[] = {
-    {Py_tp_dealloc, reinterpret_cast<void*>(&iter_dealloc)},
-    {Py_tp_traverse, reinterpret_cast<void*>(&iter_traverse)},
-    {Py_tp_clear, reinterpret_cast<void*>(&iter_clear)},
-    {Py_tp_iter, reinterpret_cast<void*>(&iter_self)},
-    {Py_tp_iternext, reinterpret_cast<void*>(&iter_next)},
+    {Py_tp_dealloc, reinterpret_cast<void*>(cxx_errors::guarded<&iter_dealloc>)},
+    {Py_tp_traverse, reinterpret_cast<void*>(cxx_errors::nothrow<&iter_traverse>)},
+    {Py_tp_clear, reinterpret_cast<void*>(cxx_errors::guarded<&iter_clear>)},
+    {Py_tp_iter, reinterpret_cast<void*>(cxx_errors::guarded<&iter_self>)},
+    {Py_tp_iternext, reinterpret_cast<void*>(cxx_errors::guarded<&iter_next>)},
     {0, nullptr},
 };
 PyType_Spec iter_spec = {"_dauntless_host.subsystem_match_iterator",

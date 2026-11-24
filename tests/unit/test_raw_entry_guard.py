@@ -55,19 +55,7 @@ ALLOW = {
 # THE TRANSITIONAL RATCHET (OD-6): (file, kind) pairs not converted yet,
 # skipped. Each A7b commit removes what it converted; the slice's last
 # commit deletes the set. A pair already clean fails (the set cannot rot).
-PENDING = {("native/src/host/" + f, kind) for kind, files in {
-    "slots": (
-        "articulation_native.cc debris_chunks.cc event_bus.cc "
-        "instance_id_type.cc native_base.cc owned_descr.cc particle_records.cc "
-        "properties_native.cc proximity_pass.cc set_members.cc "
-        "shuttle_native.cc subsystem_match.cc time_slice_bindings.cc "
-        "timer_bindings.cc torpedoes_native.cc "
-    ),
-    "getset": (
-        "articulation_native.cc particle_records.cc shuttle_native.cc "
-        "time_slice_bindings.cc timer_bindings.cc "
-    ),
-}.items() for f in files.split()}
+PENDING = set()
 
 _GLOBAL_BANS = [
     (re.compile(r"reinterpret_cast\s*<\s*PyCFunction\s*>"), "a hand cast to PyCFunction"),
@@ -417,6 +405,183 @@ def test_a_varargs_keywords_method_runs_in_its_trampoline(fault):
     with pytest.raises(TypeError):
         pop("a")
     assert dict(members) == {"a": 1}
+
+
+# ── Slot and getset probes (C6) ─────────────────────────────────────────────
+
+
+def _timer_manager():
+    from engine.appc.events import TGEventManager
+    from engine.appc.timers import TGTimerManager
+    return TGTimerManager(TGEventManager())
+
+
+def test_a_getter_runs_in_its_trampoline(fault):
+    """entry.getter through a PyGetSetDef getter (a TimerRecord's start)."""
+    rec = _h.timer_record()
+    want = rec.start
+    fault("entry.getter")
+    with pytest.raises(MemoryError):
+        rec.start
+    assert rec.start == want
+
+
+def test_a_setter_runs_in_its_trampoline(fault):
+    """entry.setter through a PyGetSetDef setter in a macro row (PR_D, a
+    ParticleRecord's emit_life): the value is not written."""
+    from engine.appc import particles as P
+    rec = P.AnimTSParticleController().__dict__["_prec"]
+    before = rec.emit_life
+    fault("entry.setter")
+    with pytest.raises(MemoryError):
+        rec.emit_life = before + 1.0
+    assert rec.emit_life == before
+    rec.emit_life = before + 1.0
+    assert rec.emit_life == before + 1.0
+
+
+def test_a_repr_slot_runs_in_its_trampoline(fault):
+    """entry.unary through tp_repr (a TimerRecord)."""
+    rec = _h.timer_record()
+    want = repr(rec)
+    fault("entry.unary")
+    with pytest.raises(MemoryError):
+        repr(rec)
+    assert repr(rec) == want
+
+
+def test_an_iternext_slot_runs_in_its_trampoline(fault):
+    """entry.unary through a PyType_Slot tp_iternext (the subsystem match
+    iterator, subsystem_match.cc): NULL with an error is the error, not
+    StopIteration; the faulted step consumed no item."""
+    import App
+    from engine.appc.ships import ShipClass_Create
+    ship = ShipClass_Create("Probe")
+    first = next(ship.StartGetSubsystemMatch(App.CT_WEAPON_SYSTEM))
+    assert first is not None
+    it = ship.StartGetSubsystemMatch(App.CT_WEAPON_SYSTEM)
+    fault("entry.unary")
+    with pytest.raises(MemoryError):
+        next(it)
+    assert next(it) is first
+
+
+def test_a_new_slot_runs_in_its_trampoline(fault):
+    """entry.new through tp_new (PropertyMask, properties_native.cc)."""
+    mask = _h.PropertyMask
+    fault("entry.new")
+    with pytest.raises(MemoryError):
+        mask("probe")
+    assert type(mask("probe")) is mask
+
+
+def test_an_init_slot_runs_in_its_trampoline(fault):
+    """entry.int_ternary through tp_init (SetMembers, set_members.cc): its
+    no-arguments TypeError is not reached."""
+    cls = _h.SetMembers
+    with pytest.raises(TypeError):
+        cls(1)
+    fault("entry.int_ternary")
+    with pytest.raises(MemoryError):
+        cls(1)
+    assert dict(cls()) == {}
+
+
+def test_a_mapping_assign_slot_runs_in_its_trampoline(fault):
+    """entry.int_ternary through a positional PyMappingMethods'
+    mp_ass_subscript (SetMembers' refusal): nothing is written."""
+    members = _h._set_members_copy({"a": 1}, _h.SetMembers)
+    with pytest.raises(TypeError):
+        members["b"] = 2
+    fault("entry.int_ternary")
+    with pytest.raises(MemoryError):
+        members["b"] = 2
+    assert dict(members) == {"a": 1}
+
+
+def test_a_number_slot_runs_in_its_trampoline(fault):
+    """entry.cfunction through nb_inplace_or (SetMembers' refusal)."""
+    members = _h._set_members_copy({"a": 1}, _h.SetMembers)
+    with pytest.raises(TypeError):
+        members |= {"b": 2}
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        members |= {"b": 2}
+    assert dict(members) == {"a": 1}
+
+
+def test_the_timer_views_slots_run_in_their_trampolines(fault):
+    """A TimerTable view (timer_bindings.cc): mp_length (entry.ssize),
+    sq_contains (entry.objobj), mp_subscript (entry.cfunction)."""
+    view = _timer_manager()._timers
+    assert len(view) == 0 and 7 not in view
+    fault("entry.ssize")
+    with pytest.raises(MemoryError):
+        len(view)
+    fault("entry.objobj")
+    with pytest.raises(MemoryError):
+        7 in view
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        view[7]
+    with pytest.raises(KeyError):
+        view[7]
+    assert len(view) == 0 and 7 not in view
+
+
+def test_the_instance_ids_hash_and_compare_run_in_their_trampolines(fault):
+    """entry.ssize through tp_hash and entry.richcompare through
+    tp_richcompare (InstanceId, instance_id_type.cc)."""
+    a, b = _h.InstanceId(), _h.InstanceId()
+    want = hash(a)
+    fault("entry.ssize")
+    with pytest.raises(MemoryError):
+        hash(a)
+    fault("entry.richcompare")
+    with pytest.raises(MemoryError):
+        a == b
+    assert hash(a) == want and a == b
+
+
+def test_a_list_subtypes_slots_run_in_their_trampolines(fault):
+    """TorpedoActiveList (torpedoes_native.cc): mp_ass_subscript
+    (entry.int_ternary) and sq_inplace_concat (entry.cfunction). Its
+    sq_ass_item is not reachable from Python (PyObject_SetItem prefers
+    mp_ass_subscript), so it is not probed."""
+    al = _h.TorpedoActiveList()
+    fault("entry.int_ternary")
+    with pytest.raises(MemoryError):
+        del al[0:0]
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        al += []
+    del al[0:0]
+    al += []
+    assert list(al) == []
+
+
+def test_an_owned_descr_read_runs_in_its_trampoline(fault):
+    """entry.ternary through OwnedDescr's tp_descr_get (owned_descr.cc), the
+    C get that _descr_get_is_c recognises (is_c_get compares against the
+    trampoline)."""
+    from engine.appc import native_combat as nc
+    from engine.appc.subsystems import ShipSubsystem
+
+    class Holder(ShipSubsystem):
+        y = nc.OwnedScalar(float, key="_length")
+
+        def __init__(self) -> None:
+            pass
+    assert _h._descr_get_is_c(type(vars(Holder)["y"]))
+    h = Holder()
+    nc.register(h, "Subsystem")
+    h.y = 3.0
+    get = type(vars(Holder)["y"]).__get__
+    d = vars(Holder)["y"]
+    fault("entry.ternary")
+    with pytest.raises(MemoryError):
+        get(d, h, Holder)
+    assert get(d, h, Holder) == 3.0
 
 # ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
 

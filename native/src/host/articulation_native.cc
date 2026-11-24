@@ -1721,13 +1721,13 @@ PyObject* get_break_fraction(PyObject* self, void*) {
 }
 
 PyGetSetDef kPartGetSet[] = {
-    {"anchor", &get_anchor, nullptr,
+    {"anchor", cxx_errors::guarded<&get_anchor>, nullptr,
      "Swing centre (ship units, body frame), or None. A legacy hinge with no "
      "explicit anchor anchors at its pivot.",
      nullptr},
-    {"transition_seconds", &get_transition_seconds, nullptr,
+    {"transition_seconds", cxx_errors::guarded<&get_transition_seconds>, nullptr,
      "The seconds a FULL swing takes (SetTransitionSeconds; 2.0 by default).", nullptr},
-    {"break_fraction", &get_break_fraction, nullptr,
+    {"break_fraction", cxx_errors::guarded<&get_break_fraction>, nullptr,
      "Fraction of the ship's MAX hull accumulated ON this part that shears it, "
      "or None (never breaks).",
      nullptr},
@@ -1741,9 +1741,9 @@ int ready_part_type() {
     g_part_type.tp_doc =
         "The native base of ArticulatedPartProperty (articulation_native.h): "
         "its struct owns the template's record.";
-    g_part_type.tp_new = part_new;
-    g_part_type.tp_init = part_init;
-    g_part_type.tp_dealloc = part_dealloc;
+    g_part_type.tp_new = cxx_errors::guarded<&part_new>;
+    g_part_type.tp_init = cxx_errors::guarded<&part_init>;
+    g_part_type.tp_dealloc = cxx_errors::guarded<&part_dealloc>;
     g_part_type.tp_getset = kPartGetSet;
     return PyType_Ready(&g_part_type);
 }

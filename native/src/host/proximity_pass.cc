@@ -213,7 +213,7 @@ void clear_body(Body& b) {
         Py_XDECREF(old.anchor_args[i]);
 }
 
-int table_traverse(PyObject* o, visitproc visit, void* arg) {
+int table_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     const Body& b = body_of(o);
     Py_VISIT(b.set_dict);
     for (const Level& l : b.levels) {
@@ -251,9 +251,9 @@ PyTypeObject* table_type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "The proximity pass's pair table (proximity_pass.h): held by C, "
                    "never handed to Python; read back with proximity_table_rows.";
-        t.tp_traverse = table_traverse;
-        t.tp_clear = table_clear;
-        t.tp_dealloc = table_dealloc;
+        t.tp_traverse = cxx_errors::nothrow<&table_traverse>;
+        t.tp_clear = cxx_errors::guarded<&table_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&table_dealloc>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }

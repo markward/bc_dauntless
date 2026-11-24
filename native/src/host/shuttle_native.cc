@@ -518,8 +518,9 @@ int set_held(PyObject* o, PyObject* v, void* c) {
     return 0;
 }
 
-#define SR_GETSET(field, get, set, doc) \
-    {#field, get, set, doc, const_cast<char*>(#field)}
+#define SR_GETSET(field, get, set, doc)                                \
+    {#field, cxx_errors::guarded<&get>, cxx_errors::guarded<&set>, doc, \
+     const_cast<char*>(#field)}
 
 // In the dataclass's field order: record_init reads its arguments in it.
 PyGetSetDef g_record_getset[] = {
@@ -586,7 +587,7 @@ int record_init(PyObject* self, PyObject* args, PyObject* kwds) {
     return 0;
 }
 
-int record_traverse(PyObject* o, visitproc visit, void* arg) {
+int record_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     Record* r = rec(o);
     Py_VISIT(r->name);
     Py_VISIT(r->ship);
@@ -639,12 +640,12 @@ PyTypeObject* record_type() {
         t.tp_doc = "Shuttle(index, name, phase=Phase.DOCKED, ship=None, timer=0.0, ...): one "
                    "Tau Ceti shuttle (native/src/host/shuttle_native.h; bound as "
                    "shuttle_service.Shuttle).";
-        t.tp_new = record_new;
-        t.tp_init = record_init;
-        t.tp_dealloc = record_dealloc;
-        t.tp_traverse = record_traverse;
-        t.tp_clear = record_clear;
-        t.tp_repr = record_repr;
+        t.tp_new = cxx_errors::guarded<&record_new>;
+        t.tp_init = cxx_errors::guarded<&record_init>;
+        t.tp_dealloc = cxx_errors::guarded<&record_dealloc>;
+        t.tp_traverse = cxx_errors::nothrow<&record_traverse>;
+        t.tp_clear = cxx_errors::guarded<&record_clear>;
+        t.tp_repr = cxx_errors::guarded<&record_repr>;
         t.tp_getset = g_record_getset;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;

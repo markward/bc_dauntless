@@ -112,7 +112,7 @@ struct Frame {
     bool passed;       // the walk ran past the oldest handler
 };
 
-int frame_traverse(PyObject* o, visitproc visit, void* arg) {
+int frame_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     auto* f = reinterpret_cast<Frame*>(o);
     Py_VISIT(f->chain);
     Py_VISIT(f->event);
@@ -140,9 +140,9 @@ PyTypeObject* frame_type() {
         t.tp_basicsize = sizeof(Frame);
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "One dispatch of an instance handler chain (event_bus.h).";
-        t.tp_traverse = frame_traverse;
-        t.tp_clear = frame_clear;
-        t.tp_dealloc = frame_dealloc;
+        t.tp_traverse = cxx_errors::nothrow<&frame_traverse>;
+        t.tp_clear = cxx_errors::guarded<&frame_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&frame_dealloc>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }
@@ -193,7 +193,7 @@ struct Tables {
     PyObject* methods;          // {event_type: HandlerList}
 };
 
-int tables_traverse(PyObject* o, visitproc visit, void* arg) {
+int tables_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     auto* t = reinterpret_cast<Tables*>(o);
     Py_VISIT(t->handlers);
     Py_VISIT(t->stack);
@@ -227,9 +227,9 @@ PyTypeObject* tables_type() {
         t.tp_basicsize = sizeof(Tables);
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "An object's event handler tables, owned by the bus (event_bus.h).";
-        t.tp_traverse = tables_traverse;
-        t.tp_clear = tables_clear;
-        t.tp_dealloc = tables_dealloc;
+        t.tp_traverse = cxx_errors::nothrow<&tables_traverse>;
+        t.tp_clear = cxx_errors::guarded<&tables_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&tables_dealloc>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }
@@ -249,7 +249,7 @@ struct HandlerList {
     PyObject* dedupe;
 };
 
-int handler_list_traverse(PyObject* o, visitproc visit, void* arg) {
+int handler_list_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     Py_VISIT(reinterpret_cast<HandlerList*>(o)->dedupe);
     return PyList_Type.tp_traverse(o, visit, arg);
 }
@@ -274,9 +274,9 @@ PyTypeObject* handler_list_type() {
         t.tp_base = &PyList_Type;
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
         t.tp_doc = "One event type's method-handler list with its dedupe index (event_bus.h).";
-        t.tp_traverse = handler_list_traverse;
-        t.tp_clear = handler_list_clear;
-        t.tp_dealloc = handler_list_dealloc;
+        t.tp_traverse = cxx_errors::nothrow<&handler_list_traverse>;
+        t.tp_clear = cxx_errors::guarded<&handler_list_clear>;
+        t.tp_dealloc = cxx_errors::guarded<&handler_list_dealloc>;
         if (PyType_Ready(&t) < 0) return nullptr;
         ready = true;
     }

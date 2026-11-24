@@ -185,7 +185,7 @@ void nb_dealloc(PyObject* o) {
     Py_TYPE(o)->tp_free(o);
 }
 
-int nb_traverse(PyObject*, visitproc, void*) {
+int nb_traverse(PyObject*, visitproc, void*) noexcept {
     // The base holds no Python reference (the instance dict is the
     // subclass's: CPython's subtype_traverse visits it).
     return 0;
@@ -206,10 +206,10 @@ bool ready_type() {
         "The native base of every App object: carries its combat-mirror row "
         "handle and transform slot (native/src/host/native_base.h). Its "
         "dealloc records their free for native_combat.drain().";
-    g_type.tp_new = nb_new;
-    g_type.tp_dealloc = nb_dealloc;
-    g_type.tp_traverse = nb_traverse;
-    g_type.tp_clear = nb_clear;
+    g_type.tp_new = cxx_errors::guarded<&nb_new>;
+    g_type.tp_dealloc = cxx_errors::guarded<&nb_dealloc>;
+    g_type.tp_traverse = cxx_errors::nothrow<&nb_traverse>;
+    g_type.tp_clear = cxx_errors::guarded<&nb_clear>;
     if (PyType_Ready(&g_type) < 0) return false;
     g_ready = true;
     return true;
