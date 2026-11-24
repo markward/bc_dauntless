@@ -157,15 +157,19 @@ def test_every_write_refuses_off_the_main_thread(off_main):
     p = articulated_part.parts_for_leaf(LEAF)[0]
     poses_before = art_members.poses(s)
     off_main()
-    for call in (lambda: p.SetAnchor(9.0, 9.0, 9.0),
-                 lambda: p.SetStatePose("red", 1, 1, 1, 1, 1, 1),
-                 lambda: articulation.set_dev_override("warp"),
-                 lambda: art_members.set_leaf(s, "other"),
-                 lambda: articulation.force_pose(s, "warp"),
-                 lambda: articulated_part.reset(),
-                 lambda: physical_parents.set_preview(LEAF, {"a": None})):
-        with pytest.raises(RuntimeError):
+    # Each refusal is that entry's own: its name leads the message (some
+    # other RuntimeError met off the main thread would not).
+    for door, call in (
+            ("ArticulatedPartProperty.SetAnchor", lambda: p.SetAnchor(9.0, 9.0, 9.0)),
+            ("ArticulatedPartProperty.SetStatePose", lambda: p.SetStatePose("red", 1, 1, 1, 1, 1, 1)),
+            ("set_dev_override", lambda: articulation.set_dev_override("warp")),
+            ("art_set_leaf", lambda: art_members.set_leaf(s, "other")),
+            ("force_pose", lambda: articulation.force_pose(s, "warp")),
+            ("art_rig_reset", lambda: articulated_part.reset()),
+            ("set_preview", lambda: physical_parents.set_preview(LEAF, {"a": None}))):
+        with pytest.raises(RuntimeError) as e:
             call()
+        assert str(e.value).startswith(door + ":"), e.value
     assert p.anchor == (0.2, 0.0, 0.0)
     assert p.pose6_for("red") is None
     assert articulation.dev_override() is None

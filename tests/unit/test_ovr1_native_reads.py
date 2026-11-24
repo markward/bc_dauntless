@@ -111,16 +111,23 @@ def test_a_region_subsystem_overriding_a_predicate_is_stepped_natively(
     assert _native_glow(sub) == _native_glow(make(stock))
 
 
-@pytest.mark.parametrize("name", ["IsDisabled", "IsDestroyed",
-                                  "GetConditionPercentage",
-                                  "GetMaxCondition"])
+#: Each predicate patched to an answer that, IF the native glow state read
+#: it, would take the region out of "healthy": disabled, destroyed, no
+#: condition left, a condition that is a vanishing fraction of its maximum.
+#: (A value that still reads healthy could not fail the last assert.)
+_FLIPPING = {"IsDisabled": 1, "IsDestroyed": 1,
+             "GetConditionPercentage": 0.0, "GetMaxCondition": 1e9}
+
+
+@pytest.mark.parametrize("name", sorted(_FLIPPING))
 def test_a_patch_of_a_predicate_is_not_looked_for(name, monkeypatch):
     from engine.appc.subsystems import ShipSubsystem
     unpatched = _native_glow(_sensors())
-    monkeypatch.setattr(ShipSubsystem, name, lambda self: 7)
+    value = _FLIPPING[name]
+    monkeypatch.setattr(ShipSubsystem, name, lambda self: value)
     sub = _sensors()
     assert nrf._glow_predicates_native(sub) is True
-    assert getattr(sub, name)() == 7
+    assert getattr(sub, name)() == value
     # The native glow state is the record's, patch or no patch.
     assert _native_glow(sub) == unpatched
 

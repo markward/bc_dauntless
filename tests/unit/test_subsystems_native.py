@@ -180,7 +180,7 @@ def test_a_deferred_subsystems_references_resolve_once_every_row_exists():
 ], ids=["SetRadius", "SetCritical", "SetDamaged", "TurnOn",
         "SetPowerPercentageWanted", "SetMaxShields", "SetCurrentShields",
         "SetProperty", "AddChildSubsystem"])
-def test_an_off_main_record_write_is_refused_every_time(call):
+def test_an_off_main_record_write_is_refused_every_time(call, request):
     global _KID
     _KID = ShieldSubsystem("Kid")       # built on the main thread
     sub = ShieldSubsystem("Shields")
@@ -197,6 +197,10 @@ def test_an_off_main_record_write_is_refused_every_time(call):
     t.start()
     t.join()
     assert len(errors) == 3, errors
+    # The refusal is THIS entry's own (its name leads the message), not
+    # some other RuntimeError met off the main thread.
+    door = "ShieldSubsystem.%s:" % request.node.callspec.id
+    assert all(e.startswith(door) for e in errors), errors
     assert _h.subsystem_members(sub) == before
 
 
@@ -234,7 +238,7 @@ def _bad_point():
         "SetCritical", "SetRepairComplexity", "AddPower", "DeductPower",
         "StealPower", "AddProbe"])
 def test_an_off_main_write_of_a_bad_value_is_refused_before_the_conversion(
-        make, call):
+        make, call, request):
     """R-t9-2 (OD-R4): THE MAIN-THREAD RULE is checked FIRST, before the
     value is converted: off the main thread a value float() / int() /
     bool() / the point read would refuse raises RuntimeError, not that
@@ -255,6 +259,9 @@ def test_an_off_main_write_of_a_bad_value_is_refused_before_the_conversion(
     t.start()
     t.join()
     assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    # The entry's own thread refusal: its name leads the message.
+    door = "%s.%s:" % (make.__name__, request.node.callspec.id)
+    assert str(errors[0]).startswith(door), errors[0]
     assert _h.subsystem_members(sub) == before
 
 

@@ -39,7 +39,7 @@ def _refused(monkeypatch, name, args, readback):
     with _off_main(monkeypatch):
         with pytest.raises(RuntimeError) as e:
             getattr(_h, name)(*args)
-    assert str(e.value).startswith(name), e.value
+    assert str(e.value).startswith(name + ":"), e.value
     assert readback() == before, name
 
 
@@ -648,7 +648,7 @@ def test_the_import_installs_refuse_off_main(monkeypatch, name):
         with _off_main(monkeypatch):
             with pytest.raises(RuntimeError) as e:
                 getattr(_h, name)(junk)
-        assert str(e.value).startswith(name), e.value
+        assert str(e.value).startswith(name + ":"), e.value
         ship, _sensor = _real_ship()
         eq.reset()
         eq.emit(eq.SPLASH, ship)

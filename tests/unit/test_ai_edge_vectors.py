@@ -229,40 +229,8 @@ def test_scene_replays(name, request):
     assert msg is None, "%s: %s" % (name, msg)
 
 
-class _Selected:
-    """A selected ``test_scene_replays`` case, as the session lists it."""
-    originalname = "test_scene_replays"
-
-    def __init__(self, name):
-        import types
-        self.callspec = types.SimpleNamespace(params={"name": name})
-
-
-def test_a_recording_run_without_one_selected_scene_is_refused(monkeypatch):
-    """The record env set and every scene selected (no ``-k``): a case
-    refuses before anything is run or written. Nothing can be written from
-    here whatever happens: the writers are made to raise."""
-    def no_write(*args, **kwargs):
-        raise AssertionError("a recording run reached the writer")
-    monkeypatch.setattr(cv, "record_case", no_write)
-    monkeypatch.setattr(cv, "write", no_write)
-    monkeypatch.setenv(cv.RECORD_ENV, FILE.name)
-    assert cv.recording(FILE)
-    before = FILE.read_bytes()
-    names = sorted(scenes.SCENES)
-    assert len(names) > 1
-
-    class _Request:
-        class session:
-            items = [_Selected(n) for n in names]
-
-    with pytest.raises(pytest.UsageError):
-        test_scene_replays(names[0], _Request)
-    with pytest.raises(pytest.UsageError):
-        _recorded_case([])
-    # Exactly one selected scene is the one a run may record.
-    assert _recorded_case([_Selected(names[1])]) == names[1]
-    assert FILE.read_bytes() == before
+# (The recording guard's own test lives in test_ai_edge_record_guard.py: this
+# file is deep-tier as a whole, and the guard must run in the merge tier.)
 
 
 # ── R1 on the digest vectors (controller ruling, 2026-11-19) ────────────────

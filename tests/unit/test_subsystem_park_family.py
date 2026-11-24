@@ -34,7 +34,7 @@ CLASSES = (ss.HullSubsystem, ss.ShieldSubsystem, ss.PowerSubsystem,
            ss.SensorSubsystem, ss.ImpulseEngineSubsystem,
            ss.WarpEngineSubsystem, ss.RepairSubsystem, ss.CloakingSubsystem,
            ws.PhaserBank, ws.PulseWeapon, ws.TractorBeam, ws.TorpedoTube,
-           ws.TorpedoSystem, ws.PhaserSystem)
+           ws.TorpedoSystem, ws.PhaserSystem, ws.TractorBeamSystem)
 
 #: Not the parked record's to keep: each is written again when the row is
 #: registered, from the class or the instance, never copied. A NEW field
@@ -136,7 +136,7 @@ _CORE_REFS = ("_parent_ship", "_parent_subsystem", "_property", "_children")
 #: write: a row is one kind).
 _KIND_REFS = {
     ss.SensorSubsystem: ("_known_objects", "_probe_ids"),
-    ss.RepairSubsystem: ("_queue",),
+    ss.RepairSubsystem: ("_queue", "_cannot_complete_notified"),
     ws.PhaserBank: ("_target", "_held_target", "_target_list",
                     "_target_offset", "_held_offset"),
     ws.PulseWeapon: ("_target", "_held_target", "_target_list",
@@ -150,19 +150,34 @@ _KIND_REFS = {
                        "_selected_slot"),
     ws.PhaserSystem: ("_target", "_held_target", "_target_list",
                       "_target_offset", "_held_offset"),
+    ws.TractorBeamSystem: ("_target", "_held_target", "_target_list",
+                           "_target_offset", "_held_offset", "_engage_state"),
 }
+
+#: A bay's notified set names queue members by their ROW HANDLE. A parked
+#: bay holds no live handle (its queue entries are unnamed, the set kept as
+#: queue positions) and unpark re-derives the handles, so this member is
+#: compared by the OBJECTS its handles name, and only while the bay has a
+#: row.
+_BY_HANDLE = {"_cannot_complete_notified"}
 
 
 def _norm(v):
-    """A member's value, comparable: a point by its components, anything
-    else as it is (an object compares by identity)."""
+    """A member's value, comparable: a point by its components (inside a
+    dict too: the tractor's engage state), anything else as it is (an
+    object compares by identity)."""
     if isinstance(v, TGPoint3):
         return ("point", v.x, v.y, v.z)
+    if isinstance(v, dict):
+        return {k: _norm(x) for k, x in v.items()}
     return v
 
 
 def _members(sub):
-    return {k: _norm(v) for k, v in _h.subsystem_members(sub).items()}
+    out = {k: _norm(v) for k, v in _h.subsystem_members(sub).items()}
+    for name in _BY_HANDLE & set(out):
+        out[name] = [_h.combat_row_object(h) for h in out[name]]
+    return out
 
 
 @pytest.mark.parametrize("cls", CLASSES, ids=lambda c: c.__name__)
@@ -182,6 +197,8 @@ def test_a_parked_and_unparked_row_keeps_every_reference_and_list(cls):
         "_held_offset": TGPoint3(4.0, 5.0, 6.0),
         "_ammo_by_slot": {0: kid}, "_selected_slot": 1,
         "_reload_timers": (1.5,), "_reload_advanced_at": (2.5,),
+        "_cannot_complete_notified": [_h.handle_of(kid)],
+        "_engage_state": {"tow_offset": TGPoint3(7.0, 8.0, 9.0)},
     }
     fresh = _members(sub)
     names = _CORE_REFS + _KIND_REFS.get(cls, ())
@@ -197,7 +214,11 @@ def test_a_parked_and_unparked_row_keeps_every_reference_and_list(cls):
     nc.configure()
     assert _h.handle_of(sub) is None
     # Parked, each still answers (its keep, or the parked record's value).
-    assert _members(sub) == before
+    parked = _members(sub)
+    assert {k: v for k, v in parked.items() if k not in _BY_HANDLE} == \
+        {k: v for k, v in before.items() if k not in _BY_HANDLE}
+    if _BY_HANDLE & set(names):
+        nc.register(kid, "Subsystem")   # the handle unpark re-derives
     nc.register(sub, "Subsystem")
     after = _members(sub)
     lost = {k: (before[k], after[k]) for k in before if after[k] != before[k]}
