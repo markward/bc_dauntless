@@ -88,9 +88,11 @@
 //   native_combat.damage_system / push_posed_parts / push_art_detached,
 //   rocks.death.begin, combat.apply_hit / _resolve_hit_point,
 //   collisions.world_radius, frames.containing_set / offset_between,
-//   ship_iter.iter_ships, objects.broadcast_object_deleted,
+//   ship_iter.iter_ships,
 //   death_cascade._debris_explosion / _tune / _light / _death_sound (in
 //   the presentation scope);
+// (objects.broadcast_object_deleted is its C body, called directly:
+// objects_native.h broadcast_deleted; checkpoint A sweep A8a);
 // and module attributes read at use: death_cascade.BLAST_SIZE_TIERS,
 // ships.ShipClass, math.TGPoint3. A swallow logs through the C
 // log_swallowed (dev_log.h; Ruling OVR-1 slice 4c: no lookup).

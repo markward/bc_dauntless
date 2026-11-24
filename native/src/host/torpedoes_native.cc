@@ -1852,13 +1852,7 @@ PyObject* py_sized_in(PyObject*, PyObject* pset) {
 }
 
 PyObject* py_forget(PyObject*, PyObject* t) {
-    Ref act(active());
-    if (!act) return nullptr;
-    Ref r(PyObject_CallMethod(act.get(), "remove", "O", t));
-    if (!r) {
-        if (!PyErr_ExceptionMatches(PyExc_ValueError)) return nullptr;
-        PyErr_Clear();
-    }
+    if (forget_torpedo(t) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1871,8 +1865,10 @@ PyObject* py_reset(PyObject*, PyObject*) {
         if (!any) break;
         Ref t(PyObject_CallMethod(act.get(), "pop", nullptr));
         if (!t) return nullptr;
-        Ref r(mcall("engine.appc.objects", "release_ids", {t.get()}));
-        if (!r) return nullptr;
+        // objects.release_ids's C body, called directly (checkpoint A sweep
+        // A8a; OD-9).
+        if (cxx_errors::call_direct([&] { return objects::release_ids(t.get()); }) < 0)
+            return nullptr;
     }
     Py_RETURN_NONE;
 }
@@ -2201,6 +2197,20 @@ PyObject* register_torpedo(PyObject* t, PyObject* kset) {
     Py_RETURN_NONE;
 }
 
+int forget_torpedo(PyObject* t) {
+    // TEST-ONLY (cxx_errors.h THE FAULT SEAM): a C++ throw inside the body,
+    // through the binding or a C caller's direct call (OD-9).
+    cxx_errors::fault_point("torpedo.forget");
+    Ref act(reg::active());
+    if (!act) return -1;
+    Ref r(PyObject_CallMethod(act.get(), "remove", "O", t));
+    if (!r) {
+        if (!PyErr_ExceptionMatches(PyExc_ValueError)) return -1;
+        PyErr_Clear();
+    }
+    return 0;
+}
+
 PyObject* expire_torpedo(PyObject* t) {
     // THE MAIN-THREAD RULE first (it writes the registry, the set and the
     // ids): refused off the main thread, nothing written.
@@ -2226,9 +2236,9 @@ PyObject* expire_torpedo(PyObject* t) {
         if (post_set_transition(t, "ET_TORPEDO_EXITED_SET") < 0) return nullptr;
     }
     // Gone from the world: its id stops resolving, and the strong id
-    // registry no longer keeps it alive.
-    r.reset(mcall("engine.appc.objects", "release_ids", {t}));
-    if (!r) return nullptr;
+    // registry no longer keeps it alive (objects.release_ids's C body,
+    // called directly: checkpoint A sweep A8a; OD-9).
+    if (cxx_errors::call_direct([&] { return objects::release_ids(t); }) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 

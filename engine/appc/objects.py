@@ -384,9 +384,10 @@ forget_deleted = _host_mod.object_forget_deleted
 
 #: forget_deleted_all(objs): forget_deleted for each, with ONE scan of the id
 #: registry for what is attached to them. Each is marked gone first; a
-#: torpedo's table entry goes (projectiles.forget); any other object's AI
-#: tree (a ship's), planet, ship_lifecycle, registry_texture and target_menu
-#: entries go, in that order; then its own ids.
+#: torpedo's table entry goes (projectiles.forget's C body, called directly:
+#: a patch of projectiles.forget reaches Python callers only); any other
+#: object's AI tree (a ship's), planet, ship_lifecycle, registry_texture and
+#: target_menu entries go, in that order; then its own ids.
 forget_deleted_all = _host_mod.object_forget_deleted_all
 
 #: forget_deleted_with_sets(sets, spare_in_transit): `sets` were deleted

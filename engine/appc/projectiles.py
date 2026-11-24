@@ -103,6 +103,10 @@ LIVE_SET = object()
 # AIScriptAssist_GetIncomingTorpIDsInSet through the incoming-torpedo table.
 # `sized_torpedo_in(pSet)`: a torpedo with a radius > 0 is in the set (the
 # proximity walk, planet.ProximityManager._candidates).
+# The C callers (the launch, objects.forget_deleted) call register's and
+# forget's C bodies directly, so a patch of these names reaches Python
+# callers only (checkpoint A sweep A8a; tests/helpers/register_spy.py
+# watches the launch's registrations).
 _h_objects.torpedo_install(Torpedo, LIVE_SET)
 register = _h_objects.torpedo_register
 expire = _h_objects.torpedo_expire

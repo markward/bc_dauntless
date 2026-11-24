@@ -119,6 +119,14 @@ dauntless::combat::ObjectRow* member_record_read(PyObject* self);
 // 0, or -1 with a Python error. Main thread, the GIL held.
 int broadcast_deleted(PyObject* obj);
 
+// objects.release_ids(obj): its own ids, then (never for a torpedo) what
+// was attached to it. 0, or -1 with a Python error. Main thread, the GIL
+// held. Its C callers (torpedoes_native.cc: a torpedo's expiry, the
+// registry's reset) call it directly (checkpoint A sweep A8a). Fault
+// points (cxx_errors.h THE FAULT SEAM, TEST-ONLY) "objects.release_ids"
+// and "objects.broadcast_deleted" at the top of the two bodies.
+int release_ids(PyObject* obj);
+
 // THE MAIN-THREAD RULE for a native writer of `self`'s record (the C
 // setters' own check, objects_native.cc): 0 on the main thread, else -1
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.

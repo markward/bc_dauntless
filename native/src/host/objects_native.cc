@@ -2854,9 +2854,10 @@ int forget_deleted_all(PyObject* objs) {
         const int t = rc == 0 ? PyObject_IsInstance(obj, torp) : -1;
         if (t < 0) rc = -1;
         else if (t) {
-            PyObject* r = call_mod_none("engine.appc.projectiles", "forget", {obj});
-            if (r == nullptr) rc = -1;
-            Py_XDECREF(r);
+            // projectiles.forget's C body, called directly (torpedoes_
+            // native.h forget_torpedo; checkpoint A sweep A8a; OD-9).
+            if (cxx_errors::call_direct([&] { return torpedoes::forget_torpedo(obj); }) < 0)
+                rc = -1;
         } else {
             // The deleted body's imports, in its order (a first import runs
             // the module); ai_teardown's left with its tear_down (Ruling
@@ -2927,6 +2928,9 @@ PyObject* py_mark_gone(PyObject*, PyObject* obj) {
 // posted (source == destination == obj; a handler's Exception logged by
 // _log_broadcast_failure, as BC reports and continues), then forgotten.
 PyObject* py_broadcast_deleted(PyObject*, PyObject* obj) {
+    // TEST-ONLY (cxx_errors.h THE FAULT SEAM): a C++ throw inside the body,
+    // through the binding or a C caller's direct call (OD-9).
+    cxx_errors::fault_point("objects.broadcast_deleted");
     if (mark_gone(obj) < 0) return nullptr;
     PyObject* app;
     PyObject* evt = new_event("TGEvent_Create", "ET_DELETE_OBJECT_PUBLIC", &app);
@@ -2962,18 +2966,9 @@ PyObject* py_broadcast_deleted(PyObject*, PyObject* obj) {
     return py_forget_deleted(nullptr, obj);
 }
 
-// release_ids(obj): its own ids, then (never for a torpedo) what was
-// attached to it.
+// release_ids(obj): objects_native.h.
 PyObject* py_release_ids(PyObject*, PyObject* obj) {
-    const int t = is_mod_instance(obj, "engine.appc.projectiles", "Torpedo");
-    if (t < 0 || release_own_ids(obj) < 0) return nullptr;
-    if (!t) {
-        PyObject* one = PyTuple_Pack(1, obj);
-        if (one == nullptr) return nullptr;
-        const int rc = release_attached_ids(one);
-        Py_DECREF(one);
-        if (rc < 0) return nullptr;
-    }
+    if (release_ids(obj) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -3570,6 +3565,20 @@ int broadcast_deleted(PyObject* obj) {
     PyObject* r = py_broadcast_deleted(nullptr, obj);
     if (r == nullptr) return -1;
     Py_DECREF(r);
+    return 0;
+}
+
+int release_ids(PyObject* obj) {
+    cxx_errors::fault_point("objects.release_ids");  // as broadcast_deleted's
+    const int t = is_mod_instance(obj, "engine.appc.projectiles", "Torpedo");
+    if (t < 0 || release_own_ids(obj) < 0) return -1;
+    if (!t) {
+        PyObject* one = PyTuple_Pack(1, obj);
+        if (one == nullptr) return -1;
+        const int rc = release_attached_ids(one);
+        Py_DECREF(one);
+        if (rc < 0) return -1;
+    }
     return 0;
 }
 

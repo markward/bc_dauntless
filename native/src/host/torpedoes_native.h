@@ -78,8 +78,9 @@
 // incoming-torpedo table's store check (torpedo_scan.get_scan),
 // frames.containing_set / offset_between (incoming_ids),
 // proximity_cache.bump, the set doors (`AddObjectToSet`,
-// `RemoveObjectFromSet`), ids.implements, objects.release_ids, and every
-// event posted through `App.g_kEventManager.AddEvent`.
+// `RemoveObjectFromSet`), ids.implements, and every event posted through
+// `App.g_kEventManager.AddEvent`. objects.release_ids is its C body,
+// called directly (objects_native.h; checkpoint A sweep A8a).
 //
 // THREADS -- THE MAIN-THREAD RULE (as objects_native.h): every write of a
 // torpedo's record -- each C setter, torpedo_init, the raw test writer,
@@ -142,6 +143,12 @@ int velocity_of(PyObject* t, double xyz[3]);
 // "torpedo.register" (cxx_errors.h THE FAULT SEAM) at its top.
 PyObject* register_torpedo(PyObject* t, PyObject* kset);
 PyObject* expire_torpedo(PyObject* t);
+
+// projectiles.forget(t): out of flight, no event (already gone: nothing).
+// 0, or -1 with the error. Its C caller (objects_native.cc
+// forget_deleted_all) calls it directly (checkpoint A sweep A8a); fault
+// point "torpedo.forget" at its top.
+int forget_torpedo(PyObject* t);
 
 // ── The method table's C functions (methods/projectile.def) ───────────────
 using Fast = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);

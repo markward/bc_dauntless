@@ -12,6 +12,7 @@
 #include "dev_log.h"
 #include "game_rng.h"
 #include "method_table.h"
+#include "objects_native.h"
 #include "presentation_rng.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
@@ -979,7 +980,10 @@ int broadcast_destroyed(PyObject* ship) {
 
 // _remove: the locks, the set removal by name (only when the entry is this
 // ship: a rebuilt namesake survives; its own swallow), then the delete
-// broadcast (objects.broadcast_object_deleted, by name).
+// broadcast: objects.broadcast_object_deleted's C body, called directly
+// (objects_native.h broadcast_deleted; checkpoint A sweep A8a: a patch of
+// the module attribute reaches Python callers only), a C++ exception in it
+// the binding's error (OD-9).
 int remove(PyObject* ship) {
     if (death_walk::clear_ship_locks(ship) < 0) return -1;
     auto body = [&]() -> int {
@@ -1003,8 +1007,7 @@ int remove(PyObject* ship) {
         return r ? 0 : -1;
     };
     if (body() < 0 && swallow("remove dead ship from set") < 0) return -1;
-    Ref r(call_mod("engine.appc.objects", "broadcast_object_deleted", {ship}));
-    return r ? 0 : -1;
+    return cxx_errors::call_direct([&] { return objects::broadcast_deleted(ship); });
 }
 
 // ── splash_damage ──────────────────────────────────────────────────────────

@@ -9,6 +9,15 @@ Python caller reaches the patch):
     torpedoes::register_torpedo, never ``projectiles.register``. (A test
     that watches the launch's registrations sets its observer:
     tests/helpers/register_spy.py.)
+  * B2: the death walk's remove (death_native.cc) broadcasts the delete
+    through objects::broadcast_deleted, never
+    ``objects.broadcast_object_deleted``.
+  * B3: a torpedo's expiry and the registry's reset (torpedoes_native.cc)
+    release its ids through objects::release_ids, never
+    ``objects.release_ids``.
+  * B4: forgetting a deleted torpedo (objects_native.cc forget_deleted_all)
+    takes it out of flight through torpedoes::forget_torpedo, never
+    ``projectiles.forget``.
 """
 import pytest
 
@@ -79,6 +88,103 @@ def test_the_spawn_registers_through_the_c_body_not_the_module_patch(
     assert t not in projectiles._active
 
 
+
+# ── B2: objects.broadcast_object_deleted (the death walk's remove) ─────────
+
+_DELETE_SEEN = []
+
+
+def _delete_handler(pObject, pEvent):
+    _DELETE_SEEN.append(pEvent.GetDestination())
+
+
+def _ship_in_a_set(monkeypatch, name):
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import HullSubsystem
+    pset = App.SetClass_Create()
+    pset.SetName("A8a")
+    monkeypatch.setitem(App.g_kSetManager._sets, "A8a", pset)
+    ship = ShipClass()
+    ship._hull = HullSubsystem("H")
+    ship._hull.SetMaxCondition(1000.0)
+    pset.AddObjectToSet(ship, name)
+    return pset, ship
+
+
+def test_the_death_remove_broadcasts_through_the_c_body_not_the_module_patch(
+        monkeypatch):
+    from engine.appc import objects, ship_death
+    from engine.appc.ships import ShipClass
+    patched = []
+    monkeypatch.setattr(objects, "broadcast_object_deleted", patched.append)
+    pset, ship = _ship_in_a_set(monkeypatch, "Bart")
+    del _DELETE_SEEN[:]
+    ship.AddPythonFuncHandlerForInstance(
+        App.ET_DELETE_OBJECT_PUBLIC, __name__ + "._delete_handler")
+    oid = ship.GetObjID()
+    assert App.TGObject_GetTGObjectPtr(oid) is ship
+    ship_death._remove(ship)                    # _h.death_remove
+    assert patched == []
+    # The C body ran: marked gone, its notice delivered once, its id
+    # released (forgotten), and out of its set.
+    assert _h.object_is_deleted(ship)
+    assert _DELETE_SEEN == [ship]
+    assert App.TGObject_GetTGObjectPtr(oid) is None
+    assert pset.GetObject("Bart") is None
+    other = ShipClass()
+    objects.broadcast_object_deleted(other)     # a Python caller
+    assert patched == [other]
+    assert not _h.object_is_deleted(other)
+
+
+# ── B3: objects.release_ids (a torpedo's expiry, the registry's reset) ─────
+
+def _registered():
+    t = Torpedo()
+    projectiles.register(t)
+    return t, t.GetObjID()
+
+
+@pytest.mark.parametrize("how", ["expire", "reset"])
+def test_a_torpedos_ids_are_released_through_the_c_body_not_the_module_patch(
+        monkeypatch, how):
+    from engine.appc import objects
+    patched = []
+    monkeypatch.setattr(objects, "release_ids", patched.append)
+    t, oid = _registered()
+    assert t in projectiles._active
+    assert App.TGObject_GetTGObjectPtr(oid) is t
+    if how == "expire":
+        projectiles.expire(t)                   # _h.torpedo_expire
+    else:
+        projectiles.reset()                     # _h.torpedo_reset
+    assert patched == []
+    assert t not in projectiles._active
+    assert App.TGObject_GetTGObjectPtr(oid) is None     # the C body ran
+    u, uid = _registered()
+    objects.release_ids(u)                      # a Python caller
+    assert patched == [u]
+    assert App.TGObject_GetTGObjectPtr(uid) is u
+
+
+# ── B4: projectiles.forget (objects.forget_deleted of a torpedo) ───────────
+
+def test_a_deleted_torpedo_is_forgotten_through_the_c_body_not_the_patch(
+        monkeypatch):
+    from engine.appc import objects
+    patched = []
+    monkeypatch.setattr(projectiles, "forget", patched.append)
+    t, _oid = _registered()
+    assert t in projectiles._active
+    objects.forget_deleted(t)                   # _h.object_forget_deleted
+    assert patched == []
+    assert t not in projectiles._active         # the C body ran
+    u, _uid = _registered()
+    projectiles.forget(u)                       # a Python caller
+    assert patched == [u]
+    assert u in projectiles._active
+
+
 # ── OD-9: a C++ exception inside a direct call ──────────────────────────────
 #
 # No binding boundary (THE GUARD, cxx_errors.h) stands between a C++ throw
@@ -116,5 +222,48 @@ def test_a_cxx_exception_in_the_launchs_registration_is_the_bindings_error(
     got = _raises("torpedo.register", kind, launch)
     want = _raises("torpedo.register", kind,
                    lambda: _h.torpedo_register(Torpedo()))
+    assert want[0] is _ERRORS[kind]
+    assert got == want
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+def test_a_cxx_exception_in_the_death_removes_broadcast_is_the_bindings_error(
+        monkeypatch, kind):
+    """The death walk's remove calls broadcast_deleted directly: a throw
+    in it is the binding's error, raised out of ship_death._remove."""
+    from engine.appc import ship_death
+    from engine.appc.ships import ShipClass
+    _pset, ship = _ship_in_a_set(monkeypatch, "Bart")
+    got = _raises("objects.broadcast_deleted", kind,
+                  lambda: ship_death._remove(ship))
+    want = _raises("objects.broadcast_deleted", kind,
+                   lambda: _h.object_broadcast_deleted(ShipClass()))
+    assert want[0] is _ERRORS[kind]
+    assert got == want
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+@pytest.mark.parametrize("how", ["expire", "reset"])
+def test_a_cxx_exception_in_a_torpedos_release_ids_is_the_bindings_error(
+        how, kind):
+    t, _oid = _registered()
+    call = projectiles.expire if how == "expire" else (
+        lambda _t: projectiles.reset())
+    got = _raises("objects.release_ids", kind, lambda: call(t))
+    u, _uid = _registered()
+    want = _raises("objects.release_ids", kind,
+                   lambda: _h.object_release_ids(u))
+    assert want[0] is _ERRORS[kind]
+    assert got == want
+
+
+@pytest.mark.parametrize("kind", sorted(_KINDS))
+def test_a_cxx_exception_in_a_deleted_torpedos_forget_is_the_bindings_error(
+        kind):
+    from engine.appc import objects
+    t, _oid = _registered()
+    got = _raises("torpedo.forget", kind, lambda: objects.forget_deleted(t))
+    u, _uid = _registered()
+    want = _raises("torpedo.forget", kind, lambda: _h.torpedo_forget(u))
     assert want[0] is _ERRORS[kind]
     assert got == want
