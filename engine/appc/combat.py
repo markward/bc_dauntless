@@ -429,6 +429,13 @@ def apply_hit(ship, damage: float, hit_point, source, **kwargs) -> None:
     detach a part a mount sits on, so the combat step's memoised answers are
     dropped on the way in and on the way out (engine.core.step_memo).
 
+    A POSED SHIP'S PART SLOTS must be current: a hit on a ship posed in the
+    same step, before the step boundary has resolved its part slots again
+    (native_combat.resolve_part_slots), is refused -- it raises, naming
+    part_stale. In play the boundary runs first; a test that poses a ship
+    and hits it at once resolves the slots itself
+    (tests/integration/test_splash_attribution_galaxy.py).
+
     A hit is gameplay: it must never run inside a presentation scope, where
     its draws would come from the presentation generator (raises under
     tests, logs once under --developer:
