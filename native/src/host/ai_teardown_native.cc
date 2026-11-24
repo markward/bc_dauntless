@@ -639,7 +639,7 @@ PyObject* py_release_body(PyObject*, PyObject* args, PyObject* kw) {
 }
 
 PyMethodDef g_release_body_def = {
-    "release_tree_body", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_release_body)),
+    "release_tree_body", cxx_errors::meth<&py_release_body>(),
     METH_VARARGS | METH_KEYWORDS,
     "ai_teardown.release_tree's C body (the release observer's third argument)."};
 
@@ -675,19 +675,19 @@ PyObject* py_silence(PyObject*, PyObject* owners) {
 }
 
 PyMethodDef kDefs[] = {
-    {"ai_teardown_silence", &py_silence, METH_O,
+    {"ai_teardown_silence", cxx_errors::meth<&py_silence>(), METH_O,
      "ai_teardown.silence(owners): stop every wrapper, broadcast handler and time-slice "
      "process that belongs to one of `owners` (native/src/host/ai_teardown_native.h)."},
     {"ai_teardown_release_tree",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_release_tree)),
+     cxx_errors::meth<&py_release_tree>(),
      METH_VARARGS | METH_KEYWORDS,
      "ai_teardown.release_tree(root, spare=None): release the AI tree under `root` as BC "
      "deletes it, sparing what `spare` reaches (native/src/host/ai_teardown_native.h)."},
-    {"ai_teardown_tear_down", &py_tear_down, METH_O,
+    {"ai_teardown_tear_down", cxx_errors::meth<&py_tear_down>(), METH_O,
      "ai_teardown.tear_down(ship): release `ship`'s AI tree and detach it; nothing for a "
      "ship with no AI (native/src/host/ai_teardown_native.h)."},
     {"ai_set_release_tree_observer",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_release_observer)),
+     cxx_errors::meth<&py_set_release_observer>(),
      METH_FASTCALL,
      "ai_set_release_tree_observer(fn_or_None=None): TEST-ONLY. With a callable, every "
      "release_tree (native or Python caller) calls fn(root, spare, body) in place of its "

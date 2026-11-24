@@ -1,5 +1,6 @@
 // native/src/host/ai_native_objects.cc -- see ai_native_objects.h.
 #include "ai_native_objects.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 
 #include <algorithm>
@@ -1451,7 +1452,7 @@ PyObject* py_fire_ai_done_body(PyObject*, PyObject* const* args, Py_ssize_t narg
 
 PyMethodDef g_ai_done_body_def = {
     "fire_ai_done_body",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_fire_ai_done_body)),
+    cxx_errors::meth<&py_fire_ai_done_body>(),
     METH_FASTCALL, "fire_ai_done's C body (the observer's third argument)."};
 
 }  // namespace
@@ -1531,7 +1532,7 @@ PyObject* py_ensure_select_body(PyObject*, PyObject* inst) {
 
 PyMethodDef g_select_body_def = {
     "ensure_select_body",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_ensure_select_body)),
+    cxx_errors::meth<&py_ensure_select_body>(),
     METH_O, "_ensure_select_target_initialized's C body (the observer's second argument)."};
 
 }  // namespace
@@ -1720,7 +1721,7 @@ PyObject* py_get_ship_body(PyObject*, PyObject* code_ai) { return get_ship_body(
 
 PyMethodDef g_get_ship_body_def = {
     "get_ship_body",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_get_ship_body)), METH_O,
+    cxx_errors::meth<&py_get_ship_body>(), METH_O,
     "The AI node's GetShip as native code calls it (the observer's second argument)."};
 
 }  // namespace
@@ -1901,7 +1902,7 @@ PyObject* handler_freed(PyObject* me, PyObject*) {
     if (PyObject_SetAttr(cond, n->handlers, out.get()) < 0) return nullptr;
     Py_RETURN_NONE;
 }
-PyMethodDef g_freed_def = {"_handler_freed", handler_freed, METH_O,
+PyMethodDef g_freed_def = {"_handler_freed", cxx_errors::meth<&handler_freed>(), METH_O,
                            "A weakly held condition handler was freed: its entry dropped."};
 
 // The data bag or the instance a non-CodeID external-function mapping
@@ -3404,30 +3405,30 @@ PyObject* node_setstate(PyObject* self, PyObject* state) {
     Py_RETURN_NONE;
 }
 
-PyMethodDef g_tgcondition_init = {"__init__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(tgcondition_init)),
+PyMethodDef g_tgcondition_init = {"__init__", cxx_errors::meth<&tgcondition_init>(),
                                   METH_VARARGS | METH_KEYWORDS,
                                   "The condition's record (status 0, inactive), its object id, "
                                   "an empty handler list."};
-PyMethodDef g_cs_init = {"__init__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(conditionscript_init)),
+PyMethodDef g_cs_init = {"__init__", cxx_errors::meth<&conditionscript_init>(),
                          METH_VARARGS | METH_KEYWORDS,
                          "ConditionScript(module_name='', class_name='', *args): the condition, "
                          "then <module>.<class>(self, *args) as its script instance (None, the "
                          "error kept, when that raises an Exception)."};
-PyMethodDef g_ai_init = {"__init__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(ai_init)),
+PyMethodDef g_ai_init = {"__init__", cxx_errors::meth<&ai_init>(),
                          METH_VARARGS | METH_KEYWORDS,
                          "ArtificialIntelligence(pShip=None, name=''): the node's record at its "
                          "class's defaults, the name, an empty external-function registry, the "
                          "node's AI id."};
-PyMethodDef g_builder_init = {"__init__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(builder_init)),
+PyMethodDef g_builder_init = {"__init__", cxx_errors::meth<&builder_init>(),
                               METH_VARARGS | METH_KEYWORDS,
                               "BuilderAI(pShip=None, name='', module_name=''): the node, then "
                               "its blocks and dependencies (empty)."};
-PyMethodDef g_cec_init = {"__init__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(cec_init)),
+PyMethodDef g_cec_init = {"__init__", cxx_errors::meth<&cec_init>(),
                           METH_VARARGS | METH_KEYWORDS,
                           "No conditions, no event."};
-PyMethodDef g_reduce = {"__reduce_ex__", node_reduce_ex, METH_O,
+PyMethodDef g_reduce = {"__reduce_ex__", cxx_errors::meth<&node_reduce_ex>(), METH_O,
                         "A copy or pickle: a fresh record, then the state (ai_rebuild)."};
-PyMethodDef g_setstate = {"__setstate__", node_setstate, METH_O,
+PyMethodDef g_setstate = {"__setstate__", cxx_errors::meth<&node_setstate>(), METH_O,
                           "The state written back: a member through its write, anything "
                           "else as an attribute."};
 
@@ -3623,55 +3624,50 @@ PyObject* py_condition_release(PyObject*, PyObject* cond) {
     Py_RETURN_NONE;
 }
 
-template <PyObject* (*F)(PyObject*, PyObject* const*, Py_ssize_t)>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
-}
-
 PyMethodDef kDefs[] = {
-    {"ai_objects_install", fast<py_install>(), METH_FASTCALL,
+    {"ai_objects_install", cxx_errors::meth<&py_install>(), METH_FASTCALL,
      "ai_objects_install(TGCondition, ConditionScript, ArtificialIntelligence, PlainAI, "
      "PriorityListAI, SequenceAI, RandomAI, ConditionalAI, PreprocessingAI, BuilderAI, "
      "_AIScriptInstance, ConditionEventCreator): engine.appc.ai at import "
      "(ai_native_objects.h)."},
-    {"ai_rebuild", fast<py_rebuild>(), METH_FASTCALL,
+    {"ai_rebuild", cxx_errors::meth<&py_rebuild>(), METH_FASTCALL,
      "ai_rebuild(cls, kind): a copy's or unpickle's fresh instance (no __init__)."},
-    {"ai_node_field", fast<py_field>(), METH_FASTCALL,
+    {"ai_node_field", cxx_errors::meth<&py_field>(), METH_FASTCALL,
      "TEST AND DEV ONLY: ai_node_field(obj, name) -> a member's value (ai_native_objects.h)."},
-    {"ai_node_set_field", fast<py_set_field>(), METH_FASTCALL,
+    {"ai_node_set_field", cxx_errors::meth<&py_set_field>(), METH_FASTCALL,
      "TEST AND DEV ONLY: ai_node_set_field(obj, name, value): a member's write."},
-    {"ai_node_fields", py_fields, METH_O,
+    {"ai_node_fields", cxx_errors::meth<&py_fields>(), METH_O,
      "TEST AND DEV ONLY: ai_node_fields(obj) -> {name: value} of every member obj has."},
-    {"ai_fire_ai_done", fast<py_fire_ai_done>(), METH_FASTCALL,
+    {"ai_fire_ai_done", cxx_errors::meth<&py_fire_ai_done>(), METH_FASTCALL,
      "ai_driver.fire_ai_done's body: ET_AI_DONE for `ai` on `ship`."},
-    {"ai_set_fire_ai_done_observer", fast<py_set_ai_done_observer>(), METH_FASTCALL,
+    {"ai_set_fire_ai_done_observer", cxx_errors::meth<&py_set_ai_done_observer>(), METH_FASTCALL,
      "ai_set_fire_ai_done_observer(fn_or_None): TEST-ONLY. With a callable, every "
      "fire_ai_done (native or Python caller) calls fn(ship, ai, body) in place of "
      "its body; fn calls body(ship, ai) (ai_native_objects.h)."},
-    {"ai_set_ensure_select_observer", fast<py_set_select_observer>(), METH_FASTCALL,
+    {"ai_set_ensure_select_observer", cxx_errors::meth<&py_set_select_observer>(), METH_FASTCALL,
      "ai_set_ensure_select_observer(fn_or_None): TEST-ONLY. With a callable, every "
      "_ensure_select_target_initialized (the walk's gate or a Python caller) calls "
      "fn(inst, body) in place of its body; fn calls body(inst) (ai_native_objects.h)."},
-    {"ai_set_get_ship_observer", fast<py_set_get_ship_observer>(), METH_FASTCALL,
+    {"ai_set_get_ship_observer", cxx_errors::meth<&py_set_get_ship_observer>(), METH_FASTCALL,
      "ai_set_get_ship_observer(fn_or_None): TEST-ONLY. With a callable, every native "
      "stand-in of an SDK body's self.pCodeAI.GetShip() calls fn(code_ai, body) in "
      "place of its body; fn calls body(code_ai) (ai_native_objects.h)."},
-    {"ai_ensure_select_target_initialized", py_ensure_select, METH_O,
+    {"ai_ensure_select_target_initialized", cxx_errors::meth<&py_ensure_select>(), METH_O,
      "ai_driver._ensure_select_target_initialized's body (the native CodeAISet's "
      "registrations for a SelectTarget instance)."},
-    {"ai_node_release", fast<py_node_release>(), METH_FASTCALL,
+    {"ai_node_release", cxx_errors::meth<&py_node_release>(), METH_FASTCALL,
      "ai_node_release(node, script, pre): the AI teardown's release of a node's "
      "script / preprocessing instance and its native memos (ai_teardown.py)."},
-    {"condition_live_handlers", py_condition_live_handlers, METH_O,
+    {"condition_live_handlers", cxx_errors::meth<&py_condition_live_handlers>(), METH_O,
      "condition_live_handlers(obj): a condition's live handlers in registration "
      "order (its `_handlers` slot), or None with no handler list (ai_teardown.py)."},
-    {"condition_release", py_condition_release, METH_O,
+    {"condition_release", cxx_errors::meth<&py_condition_release>(), METH_O,
      "condition_release(cond): the AI teardown's release of a ConditionScript's "
      "script instance (ai_teardown.py)."},
-    {"ai_member_counts", py_member_counts, METH_NOARGS,
+    {"ai_member_counts", cxx_errors::meth<&py_member_counts>(), METH_NOARGS,
      "TEST ONLY: {'last_status_coerced': n}: `_last_preprocess_status` writes of a "
      "value the record holds only by the R9 mapping (process lifetime)."},
-    {"ai_random_draw", py_random_draw, METH_O,
+    {"ai_random_draw", cxx_errors::meth<&py_random_draw>(), METH_O,
      "TEST ONLY: a RandomAI's draw as the walk makes it; the drawn child."},
 };
 

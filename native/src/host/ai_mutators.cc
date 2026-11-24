@@ -1,5 +1,6 @@
 // native/src/host/ai_mutators.cc -- see ai_mutators.h.
 #include "ai_mutators.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <algorithm>
 #include <cstdint>
@@ -668,22 +669,17 @@ PyObject* py_test_method_flags(PyObject*, PyObject* const* args, Py_ssize_t narg
     return Py_BuildValue("(Li)", static_cast<long long>(flag), state);
 }
 
-template <PyObject* (*F)(PyObject*, PyObject* const*, Py_ssize_t)>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
-}
-
 PyMethodDef kDefs[] = {
-    {"aitree_activate_builder", fast<py_activate_builder>(), METH_FASTCALL,
+    {"aitree_activate_builder", cxx_errors::meth<&py_activate_builder>(), METH_FASTCALL,
      "aitree_activate_builder(ai): the BuilderAI activation (ai_mutators.h)."},
-    {"ai_mutators_install", fast<py_mutators_install>(), METH_FASTCALL,
+    {"ai_mutators_install", cxx_errors::meth<&py_mutators_install>(), METH_FASTCALL,
      "ai_mutators_install(native_combat_globals): the method-name table and the "
      "Python flag rules the C flags hand a foreign metatype to (engine.appc.ai at "
      "import)."},
-    {"_test_method_flags", fast<py_test_method_flags>(), METH_FASTCALL,
+    {"_test_method_flags", cxx_errors::meth<&py_test_method_flags>(), METH_FASTCALL,
      "_test_method_flags(value, name) -> (method_flag, instance_method_state): "
      "TEST-ONLY, the C twins of native_combat._method_flag (ai_mutators.cc)."},
-    {"aitree_builder_install", fast<py_builder_install>(), METH_FASTCALL,
+    {"aitree_builder_install", cxx_errors::meth<&py_builder_install>(), METH_FASTCALL,
      "aitree_builder_install(driver_globals): ai_driver's module dict "
      "(engine.appc.ai_driver at import)."},
 };

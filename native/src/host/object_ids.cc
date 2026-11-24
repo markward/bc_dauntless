@@ -1,6 +1,7 @@
 // THE OBJECT ID REGISTRY: object_ids.h is the authority.
 
 #include "object_ids.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include "ai_ids.h"
 #include "debris_chunks.h"
@@ -81,7 +82,7 @@ PyObject* gone(PyObject* key, PyObject* ref) {
     Py_RETURN_NONE;
 }
 
-PyMethodDef g_gone_def = {"_gone", &gone, METH_O,
+PyMethodDef g_gone_def = {"_gone", cxx_errors::meth<&gone>(), METH_O,
                           "THE WEAK TABLE's entry callback (object_ids.h)."};
 
 // A weak table entry for `obj` under `key` that removes itself when `obj`
@@ -137,7 +138,7 @@ PyObject* tgobject_init(PyObject* self, PyObject*) {
 }
 
 PyMethodDef g_init_def = {
-    "__init__", &tgobject_init, METH_NOARGS,
+    "__init__", cxx_errors::meth<&tgobject_init>(), METH_NOARGS,
     "TGObject.__init__(self): the next id from THE COUNTER, entered in THE "
     "STRONG TABLE (native/src/host/object_ids.h)."};
 
@@ -421,60 +422,57 @@ PyObject* py_restore(PyObject*, PyObject* snap) {
     Py_RETURN_NONE;
 }
 
-#define FASTCALL(fn) reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&fn))
-
 PyMethodDef kDefs[] = {
-    {"ids_install_tgobject", &py_install_tgobject, METH_O,
+    {"ids_install_tgobject", cxx_errors::meth<&py_install_tgobject>(), METH_O,
      "ids_install_tgobject(TGObject): its C __init__ (object_ids.h)."},
-    {"ids_allocate", &py_allocate, METH_NOARGS,
+    {"ids_allocate", cxx_errors::meth<&py_allocate>(), METH_NOARGS,
      "ids_allocate() -> int: the next id, no TGObject made (ids.allocate_id)."},
-    {"ids_get_object_by_id", &py_get, METH_O,
+    {"ids_get_object_by_id", cxx_errors::meth<&py_get>(), METH_O,
      "ids_get_object_by_id(id): the object, or None (ids.get_object_by_id)."},
-    {"ids_unregister", &py_unregister, METH_O,
+    {"ids_unregister", cxx_errors::meth<&py_unregister>(), METH_O,
      "ids_unregister(id): out of both tables (ids.unregister)."},
-    {"ids_register", &py_register, METH_O,
+    {"ids_register", cxx_errors::meth<&py_register>(), METH_O,
      "ids_register(obj): back in the strong table (ids.register)."},
-    {"ids_clear_weak", &py_clear_weak, METH_NOARGS,
+    {"ids_clear_weak", cxx_errors::meth<&py_clear_weak>(), METH_NOARGS,
      "ids_clear_weak(): every weakly held entry gone (ids.clear_weak)."},
-    {"ids_hold_weakly", &py_hold_weakly, METH_O,
+    {"ids_hold_weakly", cxx_errors::meth<&py_hold_weakly>(), METH_O,
      "ids_hold_weakly(obj): its strong entry becomes weak (ids.hold_weakly)."},
-    {"ids_hold_tree_weakly", &py_hold_tree_weakly, METH_O,
+    {"ids_hold_tree_weakly", cxx_errors::meth<&py_hold_tree_weakly>(), METH_O,
      "ids_hold_tree_weakly(roots): a deleted UI subtree held weakly "
      "(ids.hold_tree_weakly)."},
-    {"ids_set_findable_hook", &py_set_hook, METH_O,
+    {"ids_set_findable_hook", cxx_errors::meth<&py_set_hook>(), METH_O,
      "ids_set_findable_hook(fn | None): (obj, findable) on a strong entry's "
      "exit or return (native_combat._obj_id_findable)."},
-    {"ids_strong_get", &py_strong_get, METH_O,
+    {"ids_strong_get", cxx_errors::meth<&py_strong_get>(), METH_O,
      "ids_strong_get(id): the strongly held object, or None."},
-    {"ids_strong_objects", &py_strong_objects, METH_NOARGS,
+    {"ids_strong_objects", cxx_errors::meth<&py_strong_objects>(), METH_NOARGS,
      "ids_strong_objects(): the strong table's objects, in order (a copy)."},
-    {"ids_strong_items", &py_strong_items, METH_NOARGS,
+    {"ids_strong_items", cxx_errors::meth<&py_strong_items>(), METH_NOARGS,
      "ids_strong_items(): the strong table's (id, object) pairs, in order."},
-    {"ids_strong_ids", &py_strong_ids, METH_NOARGS, "ids_strong_ids(): its ids, in order."},
-    {"ids_strong_count", &py_strong_count, METH_NOARGS, "ids_strong_count(): its size."},
-    {"ids_strong_pop", &py_strong_pop, METH_O,
+    {"ids_strong_ids", cxx_errors::meth<&py_strong_ids>(), METH_NOARGS, "ids_strong_ids(): its ids, in order."},
+    {"ids_strong_count", cxx_errors::meth<&py_strong_count>(), METH_NOARGS, "ids_strong_count(): its size."},
+    {"ids_strong_pop", cxx_errors::meth<&py_strong_pop>(), METH_O,
      "ids_strong_pop(id): TEST ONLY: the raw pop (no hook), the object or None."},
-    {"ids_strong_clear", &py_strong_clear, METH_NOARGS,
+    {"ids_strong_clear", cxx_errors::meth<&py_strong_clear>(), METH_NOARGS,
      "ids_strong_clear(): TEST ONLY: the strong table emptied (the per-test reset)."},
-    {"ids_weak_ids", &py_weak_ids, METH_NOARGS, "ids_weak_ids(): the weak table's ids."},
-    {"ids_weak_count", &py_weak_count, METH_NOARGS, "ids_weak_count(): its size."},
-    {"ids_weak_ref", &py_weak_ref, METH_O,
+    {"ids_weak_ids", cxx_errors::meth<&py_weak_ids>(), METH_NOARGS, "ids_weak_ids(): the weak table's ids."},
+    {"ids_weak_count", cxx_errors::meth<&py_weak_count>(), METH_NOARGS, "ids_weak_count(): its size."},
+    {"ids_weak_ref", cxx_errors::meth<&py_weak_ref>(), METH_O,
      "ids_weak_ref(id): TEST ONLY: the weak entry (a weakref), or None."},
-    {"ids_weak_put", FASTCALL(py_weak_put), METH_FASTCALL,
+    {"ids_weak_put", cxx_errors::meth<&py_weak_put>(), METH_FASTCALL,
      "ids_weak_put(id, ref | None): TEST ONLY: a raw weak entry set (None: popped)."},
-    {"ids_weak_objects", &py_weak_objects, METH_NOARGS,
+    {"ids_weak_objects", cxx_errors::meth<&py_weak_objects>(), METH_NOARGS,
      "ids_weak_objects(): the weak table's live objects, in order."},
-    {"ids_peek_next", &py_peek_next, METH_NOARGS,
+    {"ids_peek_next", cxx_errors::meth<&py_peek_next>(), METH_NOARGS,
      "ids_peek_next(): TEST ONLY: the id the counter hands out next."},
-    {"ids_set_next", &py_set_next, METH_O,
+    {"ids_set_next", cxx_errors::meth<&py_set_next>(), METH_O,
      "ids_set_next(n): TEST ONLY: the counter's next id (the `_counter` seam)."},
-    {"ids_snapshot", &py_snapshot, METH_NOARGS,
+    {"ids_snapshot", cxx_errors::meth<&py_snapshot>(), METH_NOARGS,
      "ids_snapshot(): TEST ONLY: (next, strong copy, weak copy)."},
-    {"ids_restore", &py_restore, METH_O, "ids_restore(snapshot): TEST ONLY."},
+    {"ids_restore", cxx_errors::meth<&py_restore>(), METH_O, "ids_restore(snapshot): TEST ONLY."},
     {nullptr, nullptr, 0, nullptr},
 };
 
-#undef FASTCALL
 
 }  // namespace
 
@@ -556,7 +554,7 @@ PyObject* release_at_exit(PyObject*, PyObject*) {
     Py_RETURN_NONE;
 }
 
-PyMethodDef g_release_at_exit = {"_ids_release_at_exit", &release_at_exit, METH_NOARGS,
+PyMethodDef g_release_at_exit = {"_ids_release_at_exit", cxx_errors::meth<&release_at_exit>(), METH_NOARGS,
                                  "Empty the object id tables (atexit; object_ids.h)."};
 
 }  // namespace

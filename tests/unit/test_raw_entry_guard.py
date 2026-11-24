@@ -57,14 +57,12 @@ ALLOW = {
 # commit deletes the set. A pair already clean fails (the set cannot rot).
 PENDING = {("native/src/host/" + f, kind) for kind, files in {
     "methods": (
-        "ai_ids.cc ai_mutators.cc ai_native_objects.cc ai_teardown_native.cc "
-        "aitree.cc ammo_native.cc articulation_native.cc breakup_native.cc "
+        "ammo_native.cc articulation_native.cc breakup_native.cc "
         "death_native.cc debris_chunks.cc dev_log.cc effect_drain.cc "
         "evalfunc_verdict.cc event_bus.cc focus_edges.cc game_rng.cc "
         "host_bindings.cc native_base.cc native_context.h nebula_sensor.cc "
-        "object_ids.cc objects_native.cc owned_descr.cc presentation_rng.cc "
-        "promotion_native.cc properties_native.cc proximity_pass.cc "
-        "radiation_chunk.cc rocks_native.cc set_members.cc "
+        "owned_descr.cc presentation_rng.cc promotion_native.cc "
+        "proximity_pass.cc radiation_chunk.cc rocks_native.cc set_members.cc "
         "ship_motion_native.cc ships_native.cc shuttle_native.cc "
         "subsystem_deliveries.cc subsystem_match.cc subsystems_native.cc "
         "tick_queues.cc time_slice_bindings.cc timer_bindings.cc "

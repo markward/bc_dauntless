@@ -1,5 +1,6 @@
 // native/src/host/ai_ids.cc -- see ai_ids.h.
 #include "ai_ids.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "object_ids.h"
 
 #include <cmath>
@@ -240,27 +241,27 @@ PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"ai_ids_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&install_fn)),
+    {"ai_ids_install", cxx_errors::meth<&install_fn>(),
      METH_FASTCALL,
      "ai_ids_install(ai_class): ArtificialIntelligence, whose _next_id is "
      "read at call time (ai_ids.h)."},
-    {"ai_id_init", &ai_id_init, METH_O,
+    {"ai_id_init", cxx_errors::meth<&ai_id_init>(), METH_O,
      "ai_id_init(node): node._id from ArtificialIntelligence._next_id, the "
      "counter advanced, the id entered (ai_ids.h)."},
-    {"condition_script_id_bind", &condition_script_id_bind, METH_O,
+    {"condition_script_id_bind", cxx_errors::meth<&condition_script_id_bind>(), METH_O,
      "condition_script_id_bind(cond): cond._obj_id entered for "
      "ConditionScript_GetByID (ai_ids.h)."},
-    {"ai_by_id", &ai_by_id, METH_O, "ai_by_id(id): the AI node, or None."},
-    {"condition_script_by_id", &condition_script_by_id, METH_O,
+    {"ai_by_id", cxx_errors::meth<&ai_by_id>(), METH_O, "ai_by_id(id): the AI node, or None."},
+    {"condition_script_by_id", cxx_errors::meth<&condition_script_by_id>(), METH_O,
      "condition_script_by_id(id): the ConditionScript, or None."},
-    {"condition_by_obj_id", &condition_by_obj_id, METH_O,
+    {"condition_by_obj_id", cxx_errors::meth<&condition_by_obj_id>(), METH_O,
      "condition_by_obj_id(id): the condition entered under its object id, or "
      "None."},
-    {"condition_obj_id_forget", &condition_obj_id_forget, METH_O,
+    {"condition_obj_id_forget", cxx_errors::meth<&condition_obj_id_forget>(), METH_O,
      "condition_obj_id_forget(id): the object-id entry gone (ids.unregister)."},
-    {"condition_obj_ids_clear", &condition_obj_ids_clear, METH_NOARGS,
+    {"condition_obj_ids_clear", cxx_errors::meth<&condition_obj_ids_clear>(), METH_NOARGS,
      "condition_obj_ids_clear(): every object-id entry gone (ids.clear_weak)."},
-    {"ai_ids_sizes", &sizes, METH_NOARGS,
+    {"ai_ids_sizes", cxx_errors::meth<&sizes>(), METH_NOARGS,
      "ai_ids_sizes() -> (ai, script, object id, rows): the maps' entry counts "
      "(tests: bounded by the live rows)."},
 };

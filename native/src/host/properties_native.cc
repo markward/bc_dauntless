@@ -7,6 +7,7 @@
 // store lands where the body's would have been read back from. The P-a..P-d
 // contracts (tests/helpers/p2_property_scenes.py) pin the answers.
 #include "properties_native.h"
+#include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <structmember.h>
 
@@ -697,10 +698,10 @@ PyObject* bag_getter_call(PyObject* bound, PyObject* args) {
     return lookup(PyTuple_GET_ITEM(bound, 0), PyTuple_GET_ITEM(bound, 1),
                   &PyTuple_GET_ITEM(args, 0), PyTuple_GET_SIZE(args));
 }
-PyMethodDef g_setter_def = {"setter", reinterpret_cast<PyCFunction>(bag_setter_call),
+PyMethodDef g_setter_def = {"setter", cxx_errors::meth<&bag_setter_call>(),
                             METH_VARARGS,
                             "The property data bag's Set<field>(*args) (the C catch-all)."};
-PyMethodDef g_getter_def = {"getter", reinterpret_cast<PyCFunction>(bag_getter_call),
+PyMethodDef g_getter_def = {"getter", cxx_errors::meth<&bag_getter_call>(),
                             METH_VARARGS,
                             "The property data bag's Get<field>(*args) (the C catch-all)."};
 
@@ -787,16 +788,16 @@ PyObject* p_repr(PyObject* self, PyObject*) {
     return out;
 }
 
-PyMethodDef g_init_def = {"__init__", reinterpret_cast<PyCFunction>(p_init),
+PyMethodDef g_init_def = {"__init__", cxx_errors::meth<&p_init>(),
                           METH_VARARGS | METH_KEYWORDS,
                           "Make the template's native record (a second call resets it): "
                           "every typed member at its class default, the data bag empty, "
                           "the name str(name)."};
-PyMethodDef g_getattr_def = {"__getattr__", p_getattr, METH_O,
+PyMethodDef g_getattr_def = {"__getattr__", cxx_errors::meth<&p_getattr>(), METH_O,
                              "The data bag (the C catch-all): a missing Set<F> / Get<F> "
                              "name stores or reads (F, args) in the instance-dict "
                              "mapping; any other missing name raises AttributeError."};
-PyMethodDef g_repr_def = {"__repr__", p_repr, METH_NOARGS, "<Class 'name'>."};
+PyMethodDef g_repr_def = {"__repr__", cxx_errors::meth<&p_repr>(), METH_NOARGS, "<Class 'name'>."};
 
 // ── PropertyMask: the bag's mask of a base's name ──────────────────────────
 
@@ -990,26 +991,21 @@ PyObject* property_color_tracking(PyObject*, PyObject* on) {
     Py_RETURN_NONE;
 }
 
-template <auto F>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
-}
-
 PyMethodDef kDefs[] = {
-    {"property_install", fast<property_install>(), METH_FASTCALL,
+    {"property_install", cxx_errors::meth<&property_install>(), METH_FASTCALL,
      "property_install(TGModelProperty, WeaponSystemProperty): the property "
      "type's C __init__ (the native record), __getattr__ (the data bag) and "
      "__repr__ (properties_native.h)."},
-    {"property_indexed_args", fast<property_indexed_args>(), METH_FASTCALL,
+    {"property_indexed_args", cxx_errors::meth<&property_indexed_args>(), METH_FASTCALL,
      "read_indexed_setter_args(prop, field, index) -> tuple | None: the "
      "trailing args of the last Set<field>(index, *args)."},
-    {"property_torpedo_script", fast<property_torpedo_script>(), METH_FASTCALL,
+    {"property_torpedo_script", cxx_errors::meth<&property_torpedo_script>(), METH_FASTCALL,
      "property_torpedo_script(prop, slot) -> str | None: the slot's script, "
      "read from the record."},
-    {"property_set_slot0", fast<property_set_slot0>(), METH_FASTCALL,
+    {"property_set_slot0", cxx_errors::meth<&property_set_slot0>(), METH_FASTCALL,
      "property_set_slot0(prop, state, speed): the template's slot-0 launch "
      "(native_combat.push_slot0_launch's resolve), written into its record."},
-    {"property_color_tracking", property_color_tracking, METH_O,
+    {"property_color_tracking", cxx_errors::meth<&property_color_tracking>(), METH_O,
      "property_color_tracking(on): the dev colour tracker's state."},
     {nullptr, nullptr, 0, nullptr},
 };

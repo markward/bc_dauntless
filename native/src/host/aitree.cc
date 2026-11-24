@@ -1746,11 +1746,6 @@ private:
     AllowPythonScope allow_;
 };
 
-template <auto F>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(F));
-}
-
 // `_note_due(when)`'s body: `float(when)` into the core's slot (P12:
 // `if when < slot: slot = when`, as doubles). 0, or -1.
 int note_due_value(PyObject* when) {
@@ -3120,7 +3115,7 @@ PyObject* kind_handler_py(PyObject* self, PyObject* const* args, Py_ssize_t narg
 
 PyMethodDef g_kind_handler_def = {
     "stock_ai_handler",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&kind_handler_py)),
+    cxx_errors::meth<&kind_handler_py>(),
     METH_FASTCALL,
     "A stock AI kind's native body on (ai, game_time): the breakdown's handler "
     "(aitree.cc THE BREAKDOWN'S C HANDLERS)."};
@@ -4389,7 +4384,7 @@ PyObject* lost_focus_body_py(PyObject*, PyObject* node) {
 }
 
 PyMethodDef g_lost_focus_body_def = {
-    "dispatch_lost_focus_body", &lost_focus_body_py, METH_O,
+    "dispatch_lost_focus_body", cxx_errors::meth<&lost_focus_body_py>(), METH_O,
     "_dispatch_lost_focus's C body (the lost-focus observer's second argument)."};
 
 // The departure: the observer when one is set, else the C body. Owned
@@ -4952,109 +4947,109 @@ PyObject* constants(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"aitree_set_children", fast<set_children>(), METH_FASTCALL,
+    {"aitree_set_children", cxx_errors::meth<&set_children>(), METH_FASTCALL,
      "aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed): a container "
      "node's `_ais` into its row in one step; a rebind takes a fresh version and "
      "stashes the old content into an open loop's pin (Stage 7c §5)."},
-    {"condition_set_active", fast<condition_set_active_py>(), METH_FASTCALL,
+    {"condition_set_active", cxx_errors::meth<&condition_set_active_py>(), METH_FASTCALL,
      "condition_set_active(cond, on, body=-1): cond.SetActive() (on) / "
      "SetInactive() on the condition's row, the C body of its kind (Stage 9+10 "
      "Task B1; Ruling OVR-1); body 0 / 1 runs TGCondition's / ConditionScript's "
      "C body itself."},
-    {"aitree_deactivate_tree", fast<deactivate_tree_py>(), METH_FASTCALL,
+    {"aitree_deactivate_tree", cxx_errors::meth<&deactivate_tree_py>(), METH_FASTCALL,
      "aitree_deactivate_tree(root): ShipClass._deactivate_ai_tree (Stage 9+10 "
      "Task B4): per node of GetAllAIsInTree on the rows, LostFocus where it has "
      "focus, then the SetInactive edge; then the root's two lists emptied."},
-    {"aitree_list_counts", fast<list_counts>(), METH_FASTCALL,
+    {"aitree_list_counts", cxx_errors::meth<&list_counts>(), METH_FASTCALL,
      "aitree_list_counts() -> {stashed, child_store_c, child_store_attr} (test-only)."},
-    {"aitree_bridge_counts", fast<bridge_counts>(), METH_FASTCALL,
+    {"aitree_bridge_counts", cxx_errors::meth<&bridge_counts>(), METH_FASTCALL,
      "aitree_bridge_counts() -> {walks, bridge_free_walks, <op>: count, "
      "held_ships, python_calls, ops_last_tick, ops_max_tick}: the AI walk "
      "core's bridge ops, the calls into Python the walk's host made (Stage 5c), "
      "and the ops of the last aitree_tick_all and the most in one (Stage 11+12)."},
-    {"aitree_set_walk_observer", fast<set_walk_observer>(), METH_FASTCALL,
+    {"aitree_set_walk_observer", cxx_errors::meth<&set_walk_observer>(), METH_FASTCALL,
      "aitree_set_walk_observer(fn_or_None): TEST-ONLY. With a callable, the "
      "walk calls fn(node) at each node dispatch, where _dispatch_ai calls "
      "ai.GetShip(); None (the default) calls nothing."},
-    {"aitree_set_lost_focus_observer", fast<set_lost_focus_observer>(), METH_FASTCALL,
+    {"aitree_set_lost_focus_observer", cxx_errors::meth<&set_lost_focus_observer>(), METH_FASTCALL,
      "aitree_set_lost_focus_observer(fn_or_None=None): TEST-ONLY. With a callable, "
      "every _dispatch_lost_focus body call (the forwarder's and the row-less "
      "detach's) is fn(node, body) in place of it; body(node) runs it."},
-    {"aitree_constants", fast<constants>(), METH_FASTCALL,
+    {"aitree_constants", cxx_errors::meth<&constants>(), METH_FASTCALL,
      "aitree_constants() -> the walk core's US_*, PS_* and DYING_THRESHOLD."},
-    {"aitree_run", fast<run>(), METH_FASTCALL,
+    {"aitree_run", cxx_errors::meth<&run>(), METH_FASTCALL,
      "aitree_run(name, globals, *args): the native body of the ai_driver "
      "forwarder `name` (a _tick_* handler, or _dispatch_lost_focus)."},
-    {"aitree_tick_all", fast<tick_all>(), METH_FASTCALL,
+    {"aitree_tick_all", cxx_errors::meth<&tick_all>(), METH_FASTCALL,
      "aitree_tick_all(game_time, globals): ai_driver's per-tick roster and "
      "sleep scheduling; each root walk is the native walk (ai_driver's "
      "tick_ai is not looked up); `globals` is ai_driver's module dict."},
-    {"aitree_note_due", fast<note_due>(), METH_FASTCALL,
+    {"aitree_note_due", cxx_errors::meth<&note_due>(), METH_FASTCALL,
      "aitree_note_due(when): record a node's next-update time in the walk in "
      "progress (ai_driver._note_due)."},
-    {"aitree_walk_min_due", fast<walk_min_due>(), METH_FASTCALL,
+    {"aitree_walk_min_due", cxx_errors::meth<&walk_min_due>(), METH_FASTCALL,
      "aitree_walk_min_due() -> the earliest due time noted since the reset."},
-    {"aitree_walk_min_due_reset", fast<walk_min_due_reset>(), METH_FASTCALL,
+    {"aitree_walk_min_due_reset", cxx_errors::meth<&walk_min_due_reset>(), METH_FASTCALL,
      "aitree_walk_min_due_reset(): the slot back to float('inf')."},
-    {"aitree_roster_no_row", fast<roster_no_row>(), METH_FASTCALL,
+    {"aitree_roster_no_row", cxx_errors::meth<&roster_no_row>(), METH_FASTCALL,
      "aitree_roster_no_row(reset=False) -> (zeroed after, when reset) ships the roster refused (not walked) "
      "because they had no mirror row (ai_roster_refusals no_row)."},
-    {"aitree_is_defensive", fast<is_defensive_py>(), METH_FASTCALL,
+    {"aitree_is_defensive", cxx_errors::meth<&is_defensive_py>(), METH_FASTCALL,
      "aitree_is_defensive(handle) -> whether the AI roster skips the ship "
      "as hiding (its row's def_hiding)."},
-    {"aitree_roster_count", fast<roster_count>(), METH_FASTCALL,
+    {"aitree_roster_count", cxx_errors::meth<&roster_count>(), METH_FASTCALL,
      "aitree_roster_count() -> how many native rosters have started."},
-    {"aitree_refresh_conditional", fast<refresh_conditional>(), METH_FASTCALL,
+    {"aitree_refresh_conditional", cxx_errors::meth<&refresh_conditional>(), METH_FASTCALL,
      "aitree_refresh_conditional(ai, globals): ai_driver's "
      "_refresh_conditional_status (the memoised EvalFunc, or the "
      "any-non-zero rule, then the contained-DONE fold)."},
-    {"aitree_eval_conditional", fast<eval_conditional>(), METH_FASTCALL,
+    {"aitree_eval_conditional", cxx_errors::meth<&eval_conditional>(), METH_FASTCALL,
      "aitree_eval_conditional(ai, eval_fn, args, globals) -> ai_driver's "
      "_eval_conditional: the pre-fold status, through the memo."},
-    {"aitree_tick", fast<tick>(), METH_FASTCALL,
+    {"aitree_tick", cxx_errors::meth<&tick>(), METH_FASTCALL,
      "aitree_tick(ai, game_time, globals): ai_driver's tick_ai (the native "
      "walk: _dispatch_ai and every stock _tick_* handler); `globals` is "
      "ai_driver's module dict."},
-    {"aitree_walk_counts", fast<walk_counts>(), METH_FASTCALL,
+    {"aitree_walk_counts", cxx_errors::meth<&walk_counts>(), METH_FASTCALL,
      "aitree_walk_counts() -> (native walks started, then native runs of each "
      "stock handler kind: plain, priority list, sequence, random, "
      "conditional, preprocessing, builder)."},
-    {"aitree_kind_cache_clear", fast<kind_cache_clear_py>(), METH_FASTCALL,
+    {"aitree_kind_cache_clear", cxx_errors::meth<&kind_cache_clear_py>(), METH_FASTCALL,
      "aitree_kind_cache_clear(): drop the walk's per-type handler-kind cache "
      "(it holds a strong reference to each node type it has seen; the test "
      "suite's per-test reset calls this)."},
-    {"aitree_kind_of", fast<kind_of_py>(), METH_FASTCALL,
+    {"aitree_kind_of", cxx_errors::meth<&kind_of_py>(), METH_FASTCALL,
      "aitree_kind_of(type) -> the walk's handler kind of a node type (0 "
      "NotStock, 1 Plain ... 7 Builder)"},
-    {"aitree_object_of", fast<object_of>(), METH_FASTCALL,
+    {"aitree_object_of", cxx_errors::meth<&object_of>(), METH_FASTCALL,
      "aitree_object_of(handle) -> the live object of an AiNode / Condition "
      "row; ValueError stale or unknown, RuntimeError object gone"},
-    {"aitree_owned_counts", fast<owned_counts>(), METH_FASTCALL,
+    {"aitree_owned_counts", cxx_errors::meth<&owned_counts>(), METH_FASTCALL,
      "aitree_owned_counts() -> (row reads, row writes, descriptor reads, "
      "descriptor writes) of the walk's owned node scalars (Stage 5c)."},
-    {"aitree_set_phase_key_fn", fast<set_phase_key_fn>(), METH_FASTCALL,
+    {"aitree_set_phase_key_fn", cxx_errors::meth<&set_phase_key_fn>(), METH_FASTCALL,
      "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
      "walk's avoidance phase factor keys on fn(node), where "
      "ai_optimized._phase_factor calls _phase_key(node); None (the default) "
      "keys natively. A patch of _phase_key itself is not seen by the walk."},
-    {"aitree_phase_key_fn", fast<phase_key_fn>(), METH_FASTCALL,
+    {"aitree_phase_key_fn", cxx_errors::meth<&phase_key_fn>(), METH_FASTCALL,
      "aitree_phase_key_fn() -> the phase-key test hook, or None."},
-    {"aitree_death_checks", fast<death_checks>(), METH_FASTCALL,
+    {"aitree_death_checks", cxx_errors::meth<&death_checks>(), METH_FASTCALL,
      "aitree_death_checks() -> how many times the walk has computed a "
      "ship's out-of-action fact in C: every miss of the one-slot cache, "
      "non-DamageableObject decisions included; process lifetime."},
-    {"aitree_focus_depth", fast<focus_depth_py>(), METH_FASTCALL,
+    {"aitree_focus_depth", cxx_errors::meth<&focus_depth_py>(), METH_FASTCALL,
      "aitree_focus_depth() -> the walk's nesting depth (0 between walks)."},
-    {"aitree_release_walk_state", fast<release_walk_state_py>(), METH_FASTCALL,
+    {"aitree_release_walk_state", cxx_errors::meth<&release_walk_state_py>(), METH_FASTCALL,
      "aitree_release_walk_state() -> bool: drop the last root walk's state "
      "(the out-of-action slot's ship, the reached and pending lists) as "
      "aitree_tick_all does when it returns. False, dropping nothing, inside "
      "a walk; else whether it dropped something (the test reset)."},
-    {"aitree_reconcile_counts", fast<reconcile_counts>(), METH_FASTCALL,
+    {"aitree_reconcile_counts", cxx_errors::meth<&reconcile_counts>(), METH_FASTCALL,
      "aitree_reconcile_counts() -> (native runs of _reconcile_focus, "
      "_flush_pending_got_focus and _reconcile_active, then native SetActive / "
      "SetInactive edge tests on an ArtificialIntelligence that found no edge)."},
-    {"aitree_conditional_counts", fast<conditional_counts>(), METH_FASTCALL,
+    {"aitree_conditional_counts", cxx_errors::meth<&conditional_counts>(), METH_FASTCALL,
      "aitree_conditional_counts() -> (native condition-evaluation entries, "
      "TGCondition statuses read from _status)."},
 };
