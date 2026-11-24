@@ -108,34 +108,60 @@ def test_invincible_ship_at_hull_zero_keeps_its_systems():
     assert subsystem_cascade.entries() == []
 
 
-def test_invincible_ship_reactor_at_zero_does_not_arm_a_breach(monkeypatch):
-    armed = []
-    monkeypatch.setattr(warp_core_breach, "arm", lambda s: armed.append(s))
+# The breach is armed in C (death_native.cc route_zero_crossing, the
+# plant's native _trigger_breach -> damage_queues::breach_arm), never through
+# the module name: the live signal is the breach queue's readback, with a
+# mortal twin that must arm (checkpoint A sweep A4, CPA-11).
+
+def _reactor_ship(invincible):
     ship = _ship()
     core = PowerSubsystem("Warp Core")
     core.SetMaxCondition(500.0)
     ship.SetPowerSubsystem(core)
-    ship.SetInvincible(1)
+    ship.SetInvincible(invincible)
+    return ship, core
+
+
+def _reactor_to_zero_by_damage(invincible):
+    ship, core = _reactor_ship(invincible)
     ship.DamageSystem(core, 900.0)
     effect_queue.boundary()
-    assert armed == []
+    return ship
 
 
-def test_invincible_ship_destroyed_reactor_does_not_breach_on_update(monkeypatch):
-    """The plant's own destroyed-reactor trigger (the plant's native tick, THE POWER PIECE ->
-    _trigger_breach) honours invincibility too: no breach, no death."""
-    armed = []
-    monkeypatch.setattr(warp_core_breach, "arm", lambda s: armed.append(s))
-    ship = _ship()
-    core = PowerSubsystem("Warp Core")
-    core.SetMaxCondition(500.0)
-    ship.SetPowerSubsystem(core)
-    ship.SetInvincible(1)
+def _reactor_destroyed_then_ticked(invincible):
+    ship, core = _reactor_ship(invincible)
     _sm.put(core, _condition=0.0)                 # destroyed, by whatever path
     tick_subsystem(core, 1.0 / 60.0)
     effect_queue.boundary()
-    assert armed == []
+    return ship
+
+
+def test_invincible_ship_reactor_at_zero_does_not_arm_a_breach():
+    _reactor_to_zero_by_damage(1)
+    assert warp_core_breach.armed() == []
+    assert warp_core_breach.breached() == []
+
+
+def test_mortal_ship_reactor_at_zero_arms_a_breach():
+    """The twin: the same zero crossing on a mortal ship arms it."""
+    ship = _reactor_to_zero_by_damage(0)
+    assert warp_core_breach.armed() == [ship]
+
+
+def test_invincible_ship_destroyed_reactor_does_not_breach_on_update():
+    """The plant's own destroyed-reactor trigger (the plant's native tick, THE POWER PIECE ->
+    _trigger_breach) honours invincibility too: no breach, no death."""
+    ship = _reactor_destroyed_then_ticked(1)
+    assert warp_core_breach.armed() == []
+    assert warp_core_breach.breached() == []
     assert ship.IsDying() == 0
+
+
+def test_mortal_ship_destroyed_reactor_breaches_on_update():
+    """The twin: the same tick on a mortal ship arms the breach."""
+    ship = _reactor_destroyed_then_ticked(0)
+    assert warp_core_breach.armed() == [ship]
 
 
 def test_invincible_subsystem_takes_nothing():
