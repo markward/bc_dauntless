@@ -604,7 +604,14 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     bool has_drift = args[7] != Py_None;
     Vec3 drift{0.0, 0.0, 0.0};
     if (has_drift && raw_point(args[7], &drift) < 0) return nullptr;
-    if (refetch(s, kWhat) < 0) return nullptr;  // the conversions may run Python
+    // pose() reads `_xform` (a GetAttr when the dict shortcut misses) and
+    // may take the store's generic route: Python, like the conversions
+    // above. So it runs first, and the ship's row and the impulse engine's
+    // are taken after it (checkpoint A sweep A6-1 fix round 1, I1).
+    Mat3 R;
+    Vec3 here;
+    if (pose(player, &R, &here) < 0) return nullptr;
+    if (refetch(s, kWhat) < 0) return nullptr;
 
     const std::int64_t ref = ies_ref(s);
     bool err;
@@ -618,9 +625,6 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         raise_cpp(kWhat, e);
         return nullptr;
     }
-    Mat3 R;
-    Vec3 here;
-    if (pose(player, &R, &here) < 0) return nullptr;
 
     // ── Total loss -> inertial drift ──
     if (f <= 0.0) {

@@ -331,3 +331,175 @@ def test_no_thrust_drops_the_motion_vector_of_the_moved_row():
     _h.motion_no_thrust(ship, drop)
     assert drop.mover.moved
     assert _h.combat_get_floats(h, fid) == ()
+
+
+# ── A6-1 fix round 1 (I1, I3): every re-fetch site of ship_motion_native.cc
+# has a test that moves the row from Python mid-call and then writes it;
+# each fails with its re-fetch removed. The write switches the ship to a
+# slower impulse engine (and, where the read follows, sets its turn rate or
+# motion vector); the result must equal a TWIN ship set up that way before
+# the call.
+
+_SLOW = dict(max_av=0.1, max_aa=0.05, max_speed=2.0, max_accel=0.5)
+
+
+class _HookedShip(ShipClass):
+    """A ship whose `_xform` is a property (so read_xform's GetAttr runs
+    Python): the `hook_at`-th read runs `hook()`. helm_fly reads it first in
+    pose(), second in the rotation's write."""
+
+    @property
+    def _xform(self):
+        d = self.__dict__
+        d["_reads"] = d.get("_reads", 0) + 1
+        hook = d.get("_hook")
+        if hook is not None and d["_reads"] == d.get("_hook_at"):
+            hook()
+        return d["_xform"]
+
+    @_xform.setter
+    def _xform(self, v):
+        self.__dict__["_xform"] = v
+
+
+def _engine(max_av, max_aa, max_speed, max_accel):
+    ies = ImpulseEngineSubsystem("IES")
+    ies.SetMaxSpeed(max_speed)
+    ies.SetMaxAccel(max_accel)
+    ies.SetMaxAngularVelocity(max_av)
+    ies.SetMaxAngularAccel(max_aa)
+    return ies
+
+
+def _hooked():
+    ship = _HookedShip()
+    ship.SetImpulseEngineSubsystem(_engine(0.28, 0.12, 6.3, 1.5))
+    return ship
+
+
+def _twin(cav=None, motion_vel=None):
+    ship = ShipClass()
+    ship.SetImpulseEngineSubsystem(_engine(**_SLOW))
+    if cav is not None:
+        _h.combat_set_fv(_h.handle_of(ship), _nc._fid("_current_angular_velocity"),
+                         list(cav))
+    if motion_vel is not None:
+        _h.combat_set_floats(_h.handle_of(ship), _nc._fid("_motion_vel"),
+                             list(motion_vel))
+    return ship
+
+
+def _moving_write(ship, cav=None, motion_vel=None, switch=True):
+    """The hook: the ship's row moved (the object table grown), then the
+    moved row written."""
+    mover = row_growth.Mover(0, _h.handle_of(ship), DamageableObject)
+
+    def hook():
+        mover._move()
+        h = _h.handle_of(ship)
+        if switch:
+            ship.SetImpulseEngineSubsystem(_engine(**_SLOW))
+        if cav is not None:
+            _h.combat_set_fv(h, _nc._fid("_current_angular_velocity"), list(cav))
+        if motion_vel is not None:
+            _h.combat_set_floats(h, _nc._fid("_motion_vel"), list(motion_vel))
+    return mover, hook
+
+
+def _motion_state(ship):
+    h = _h.handle_of(ship)
+    return (_h.combat_get_vec(h, _nc._fid("_current_angular_velocity")),
+            _h.combat_get_floats(h, _nc._fid("_motion_vel")))
+
+
+_CAV = (0.01, 0.0, 0.0)
+_FLY = (9, 0.5, 0.05, 0.0, 0.0, None, 2)  # level, speed, p, y, r, drift, keys
+
+
+class _Float:
+    """A dt whose float() runs `hook` first."""
+
+    def __init__(self, value, hook):
+        self.value, self.hook = value, hook
+
+    def __float__(self):
+        self.hook()
+        return self.value
+
+
+def test_helm_fly_reads_the_moved_row_after_its_argument_conversions():
+    ship = _hooked()
+    mover, hook = _moving_write(ship, cav=_CAV)
+    out = _h.helm_fly(ship, _Float(1.0 / 60.0, hook), *_FLY)
+    assert mover.moved
+    twin = _twin(cav=_CAV)
+    assert out == _h.helm_fly(twin, 1.0 / 60.0, *_FLY)
+    assert _motion_state(ship) == _motion_state(twin)
+
+
+def test_helm_fly_reads_the_moved_rows_after_pose():
+    """I1: pose()'s `_xform` read runs Python; the ship's row and the
+    impulse engine are taken after it."""
+    ship = _hooked()
+    mover, hook = _moving_write(ship, cav=_CAV)
+    ship.__dict__.update(_hook=hook, _hook_at=1, _reads=0)
+    out = _h.helm_fly(ship, 1.0 / 60.0, *_FLY)
+    assert mover.moved
+    twin = _twin(cav=_CAV)
+    assert out == _h.helm_fly(twin, 1.0 / 60.0, *_FLY)
+    assert _motion_state(ship) == _motion_state(twin)
+
+
+def test_helm_fly_reads_the_moved_motion_vector_after_the_rotation_write():
+    ship = _hooked()
+    mv = (0.3, 0.4, 0.0, 0.5)   # its speed is _FLY's: the law steps from it
+    mover, hook = _moving_write(ship, motion_vel=mv, switch=False)
+    ship.__dict__.update(_hook=hook, _hook_at=2, _reads=0)
+    out = _h.helm_fly(ship, 1.0 / 60.0, *_FLY)
+    assert mover.moved
+    twin = ShipClass()
+    twin.SetImpulseEngineSubsystem(_engine(0.28, 0.12, 6.3, 1.5))
+    _h.combat_set_floats(_h.handle_of(twin), _nc._fid("_motion_vel"), list(mv))
+    assert out == _h.helm_fly(twin, 1.0 / 60.0, *_FLY)
+    assert _motion_state(ship) == _motion_state(twin)
+
+
+class _Index:
+    def __init__(self, value, hook):
+        self.value, self.hook = value, hook
+
+    def __index__(self):
+        self.hook()
+        return self.value
+
+
+def test_helm_target_speed_reads_the_moved_row_after_int():
+    ship = _hooked()
+    mover, hook = _moving_write(ship)
+    got = _h.helm_target_speed(ship, _Index(3, hook))
+    assert mover.moved
+    assert got == _h.helm_target_speed(_twin(), 3)
+
+
+def test_a_turn_reads_the_moved_row_after_its_point_conversion():
+    """begin_turn_goal's entry re-fetch: TurnTowardDirection's direction
+    `.x` moves the row and switches the engine; the ETA is the slow
+    engine's."""
+    ship = _hooked()
+    mover, hook = _moving_write(ship)
+
+    class _Dir:
+        done = False
+
+        @property
+        def x(self):
+            if not _Dir.done:
+                _Dir.done = True
+                hook()
+            return 1.0
+        y = 0.0
+        z = 0.0
+    eta = ship.TurnTowardDirection(_Dir())
+    assert mover.moved
+    assert eta == _twin().TurnTowardDirection(TGPoint3(1.0, 0.0, 0.0))
+    assert eta == math.acos(0.0) / _SLOW["max_av"]
