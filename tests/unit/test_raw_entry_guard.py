@@ -58,15 +58,14 @@ ALLOW = {
 PENDING = {("native/src/host/" + f, kind) for kind, files in {
     "methods": (
         "ammo_native.cc evalfunc_verdict.cc event_bus.cc focus_edges.cc "
-        "host_bindings.cc native_base.cc native_context.h nebula_sensor.cc "
-        "owned_descr.cc proximity_pass.cc radiation_chunk.cc rocks_native.cc "
-        "set_members.cc ship_motion_native.cc ships_native.cc "
-        "subsystem_deliveries.cc subsystem_match.cc subsystems_native.cc "
-        "tick_queues.cc time_slice_bindings.cc timer_bindings.cc "
-        "weapons_native.cc "
+        "native_base.cc native_context.h nebula_sensor.cc owned_descr.cc "
+        "proximity_pass.cc radiation_chunk.cc rocks_native.cc set_members.cc "
+        "ship_motion_native.cc ships_native.cc subsystem_deliveries.cc "
+        "subsystem_match.cc subsystems_native.cc tick_queues.cc "
+        "time_slice_bindings.cc timer_bindings.cc weapons_native.cc "
     ),
     "slots": (
-        "articulation_native.cc debris_chunks.cc event_bus.cc host_bindings.cc "
+        "articulation_native.cc debris_chunks.cc event_bus.cc "
         "instance_id_type.cc native_base.cc owned_descr.cc particle_records.cc "
         "properties_native.cc proximity_pass.cc set_members.cc "
         "shuttle_native.cc subsystem_match.cc time_slice_bindings.cc "
@@ -145,6 +144,11 @@ def _structural():
         if "guarded<" not in body:
             out.append("native/src/host/method_getters.cc: %s must return "
                        "cxx_errors::guarded<&...> trampolines" % fn)
+    hb = cpp_rows.Source(cpp_rows.HOST / "host_bindings.cc")
+    calls = re.findall(r"\bmake\(&\w+Type,\s*([^,]+),", hb.st)
+    if len(calls) != 2 or not all(_GUARDED.fullmatch(c.strip()) for c in calls):
+        out.append("native/src/host/host_bindings.cc: both make(&...Type, vc, ...) callers "
+                   "must pass cxx_errors::guarded<&...> (found %r)" % (calls,))
     return out
 
 
@@ -335,6 +339,65 @@ def test_in_system_warps_pybind_errors_keep_their_own_type(fault):
         warp(None, 1.0)
     assert warp(None, 1.0) == 0
     assert not ship.IsDoingInSystemWarp()
+
+
+class _Base:
+    pass
+
+
+def test_a_vectorcall_slot_runs_in_its_trampoline(fault):
+    """entry.vectorcall through a FireUpdate's per-object vectorcall
+    (host_bindings.cc fireupd): its wrong-arity error is not reached."""
+    fu = _h.make_fire_update(_Base)
+    with pytest.raises(TypeError):
+        fu()
+    fault("entry.vectorcall")
+    with pytest.raises(MemoryError):
+        fu()
+    with pytest.raises(TypeError):
+        fu()
+
+
+def test_a_descr_get_slot_runs_in_its_trampoline(fault):
+    """entry.ternary through a FireUpdate's tp_descr_get (bound like a
+    function): no method is made."""
+    fu = _h.make_fire_update(_Base)
+    get = type(fu).__get__
+    obj = _Base()
+    fault("entry.ternary")
+    with pytest.raises(MemoryError):
+        get(fu, obj, _Base)
+    assert get(fu, obj, _Base).__self__ is obj
+
+
+def test_a_dealloc_that_throws_is_unraisable_and_keeps_the_pending_error(
+        fault, monkeypatch):
+    """entry.dealloc through a FireUpdate's tp_dealloc, run while a KeyError
+    is propagating (the last reference is a frame local): the trampoline
+    reports MemoryError as unraisable with the TYPE as its object, the
+    KeyError still propagates, and the leaked object was untracked first
+    (a gc pass after does not crash)."""
+    import gc
+    import sys
+    seen = []
+    monkeypatch.setattr(sys, "unraisablehook",
+                        lambda u: seen.append((u.exc_type, u.object)))
+    held = [_h.make_fire_update(_Base)]
+    kind = type(held[0])
+
+    def drop():
+        o = held.pop()  # noqa: F841  (the last reference)
+        raise KeyError("pending")
+    fault("entry.dealloc")
+    with pytest.raises(KeyError, match="pending"):
+        drop()
+    assert seen == [(MemoryError, kind)]
+    gc.collect()
+    del seen[:]
+    held.append(_h.make_fire_update(_Base))
+    held.pop()
+    gc.collect()
+    assert seen == []
 
 # ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
 

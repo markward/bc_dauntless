@@ -278,6 +278,8 @@
 static std::string g_frame_png_path;
 
 namespace py = pybind11;
+// THE GUARD (cxx_errors.h): every raw entry below registers through it.
+namespace cxx_errors = ::dauntless::host::cxx_errors;
 
 // Toggle for the HDR resolve pass. Defined in frame.cc (librenderer).
 // Forward-declared here (before the anonymous namespace) so frame() inside
@@ -5454,8 +5456,7 @@ PyObject* combat_push_scalar(PyObject*, PyObject* const* args,
 
 PyMethodDef g_push_scalar_def = {
     "combat_push_scalar",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_push_scalar)),
+    cxx_errors::meth<&combat_push_scalar>(),
     METH_FASTCALL,
     "combat_push_scalar(h, fid, code, value): NativeField._push for a "
     "scalar field in one call. Encodes `value` by `code` "
@@ -5517,8 +5518,7 @@ PyObject* combat_get_scalar(PyObject*, PyObject* const* args,
 
 PyMethodDef g_get_scalar_def = {
     "combat_get_scalar",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_get_scalar)),
+    cxx_errors::meth<&combat_get_scalar>(),
     METH_FASTCALL,
     "combat_get_scalar(h, fid, code): read a scalar field of a mirror row, "
     "typed by the push code (float, int or bool). A stale handle or a "
@@ -5573,8 +5573,7 @@ PyObject* combat_get_ref(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef g_get_ref_def = {
     "combat_get_ref",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_get_ref)),
+    cxx_errors::meth<&combat_get_ref>(),
     METH_FASTCALL,
     "combat_get_ref(h, fid): a ref field as an int (a handle, -1 none, -2 "
     "a referent the mirror cannot name). A stale handle or a non-ref field "
@@ -5613,8 +5612,7 @@ PyObject* combat_get_offset(PyObject*, PyObject* const* args,
 
 PyMethodDef g_get_offset_def = {
     "combat_get_offset",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_get_offset)),
+    cxx_errors::meth<&combat_get_offset>(),
     METH_FASTCALL,
     "combat_get_offset(h, fid): an offset field as (x, y, z), or None when "
     "unset. A stale handle or a non-offset field raises ValueError; a "
@@ -5828,8 +5826,7 @@ PyObject* combat_dmg_set_condition(PyObject*, PyObject* const* args,
 
 PyMethodDef g_dmg_set_condition_def = {
     "combat_dmg_set_condition",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_dmg_set_condition)),
+    cxx_errors::meth<&combat_dmg_set_condition>(),
     METH_FASTCALL,
     "combat_dmg_set_condition(sub, value, killer, ship, ctx): "
     "native_combat.set_condition's common case in one call (THE FAST "
@@ -5885,8 +5882,7 @@ PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
 
 PyMethodDef g_dmg_damage_system_def = {
     "combat_dmg_damage_system",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_dmg_damage_system)),
+    cxx_errors::meth<&combat_dmg_damage_system>(),
     METH_FASTCALL,
     "combat_dmg_damage_system(ship, sub, amount, source, ctx, "
     "ship_subsystem): native_combat.damage_system's common case in one "
@@ -5928,8 +5924,7 @@ PyObject* combat_dmg_set_max_condition(PyObject*, PyObject* const* args,
 
 PyMethodDef g_dmg_set_max_condition_def = {
     "combat_dmg_set_max_condition",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_dmg_set_max_condition)),
+    cxx_errors::meth<&combat_dmg_set_max_condition>(),
     METH_FASTCALL,
     "combat_dmg_set_max_condition(sub, value, ctx): "
     "native_combat.set_max_condition in one call (THE FAST DAMAGE "
@@ -6232,8 +6227,7 @@ static PyObject* bench_slots_point_fn(PyObject*, PyObject* const* args,
 }
 static PyMethodDef g_bench_slots_def = {
     "bench_slots_point",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&bench_slots_point_fn)),
+    cxx_errors::meth<&bench_slots_point_fn>(),
     METH_FASTCALL, "bench_slots_point(i, g): make_point(store position)."};
 
 // transform_point(index, generation): the stored position as a fresh TGPoint3
@@ -6293,8 +6287,7 @@ static PyObject* transform_point_fn(PyObject*, PyObject* const* args,
 }
 static PyMethodDef g_transform_point_def = {
     "transform_point",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&transform_point_fn)),
+    cxx_errors::meth<&transform_point_fn>(),
     METH_FASTCALL, "transform_point(index, generation): a fresh TGPoint3."};
 
 // point_copy(p): a fresh TGPoint3 equal to TGPoint3(p.x, p.y, p.z). For an
@@ -6364,7 +6357,7 @@ static PyObject* point_copy_fn(PyObject*, PyObject* const* args,
 }
 static PyMethodDef g_point_copy_def = {
     "point_copy",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&point_copy_fn)),
+    cxx_errors::meth<&point_copy_fn>(),
     METH_FASTCALL, "point_copy(p): a fresh TGPoint3 copy of p."};
 
 // combat_get_point(h, fid): an owned point field (native_combat.OwnedPoint,
@@ -6420,8 +6413,7 @@ static PyObject* combat_get_point_fn(PyObject*, PyObject* const* args,
 }
 static PyMethodDef g_get_point_def = {
     "combat_get_point",
-    reinterpret_cast<PyCFunction>(
-        reinterpret_cast<void (*)()>(&combat_get_point_fn)),
+    cxx_errors::meth<&combat_get_point_fn>(),
     METH_FASTCALL,
     "combat_get_point(h, fid): an owned point field as a fresh TGPoint3, or "
     "None when unset. An unrepresentable (state 2) point raises TypeError; "
@@ -7853,13 +7845,13 @@ PyObject* force_off(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"ai_memo_status", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(status)),
+    {"ai_memo_status", cxx_errors::meth<&status>(),
      METH_FASTCALL,
      "ai_memo_status() -> {compiled, self_test, forced_off, enabled}: whether the "
      "native AI memos may answer (compiled for 3.11, self-test passed, not "
      "forced off by DAUNTLESS_AI_MEMOS=0 or ai_memo_force_off)."},
     {"ai_memo_force_off",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(force_off)), METH_FASTCALL,
+     cxx_errors::meth<&force_off>(), METH_FASTCALL,
      "ai_memo_force_off(flag): with True every memo answers 'ask Python' (tests)."},
 };
 
@@ -8835,14 +8827,14 @@ PyObject* subsystem_class_for_ct_register_fn(PyObject*, PyObject* fn) {
 
 PyMethodDef is_type_of_def = {
     "is_type_of",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&is_type_of_fn)),
+    cxx_errors::meth<&is_type_of_fn>(),
     METH_FASTCALL, "is_type_of(obj, cls, cache): ObjectClass.IsTypeOf."};
 PyMethodDef subsystem_is_type_of_def = {
     "subsystem_is_type_of",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&subsystem_is_type_of_fn)),
+    cxx_errors::meth<&subsystem_is_type_of_fn>(),
     METH_FASTCALL, "subsystem_is_type_of(obj, cls): ShipSubsystem.IsTypeOf."};
 PyMethodDef subsystem_class_for_ct_register_def = {
-    "subsystem_class_for_ct_register", &subsystem_class_for_ct_register_fn, METH_O,
+    "subsystem_class_for_ct_register", cxx_errors::meth<&subsystem_class_for_ct_register_fn>(), METH_O,
     "subsystem_class_for_ct_register(fn): hold subsystem_types.subsystem_class_for_ct "
     "for subsystem_is_type_of (registered at that module's import)."};
 
@@ -8942,17 +8934,17 @@ PyObject* reset_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef counts_def = {
-    "fire_fallback_counts", &counts_fn, METH_NOARGS,
+    "fire_fallback_counts", cxx_errors::meth<&counts_fn>(), METH_NOARGS,
     "fire_fallback_counts() -> {name: n}: every native fire body's hand-backs to "
     "Python since the last reset, by name, zeros included (spec B13)."};
 PyMethodDef native_counts_def = {
-    "fire_native_counts", &native_counts_fn, METH_NOARGS,
+    "fire_native_counts", cxx_errors::meth<&native_counts_fn>(), METH_NOARGS,
     "fire_native_counts() -> {target_visible_native, hidden_native, start_firing, "
     "system_session: n}: TargetVisible gates and subsystems_hidden calls a native fire "
     "body answered itself, entries to the start-firing body and K1 system sessions "
     "begun, since the last fire_fallback_reset."};
 PyMethodDef reset_def = {
-    "fire_fallback_reset", &reset_fn, METH_NOARGS,
+    "fire_fallback_reset", cxx_errors::meth<&reset_fn>(), METH_NOARGS,
     "fire_fallback_reset(): zero fire_fallback_counts() and fire_native_counts()."};
 
 }  // namespace firefb
@@ -9270,7 +9262,7 @@ PyObject* combat_row_object(PyObject*, PyObject* arg) {
 }
 
 PyMethodDef g_row_object_def = {
-    "combat_row_object", &combat_row_object, METH_O,
+    "combat_row_object", cxx_errors::meth<&combat_row_object>(), METH_O,
     "combat_row_object(handle): the live object of mirror row `handle`, or "
     "None (no such row: never registered, freed, forgotten or a stale "
     "generation; or its object is gone). One native table for every row "
@@ -10051,22 +10043,22 @@ PyObject* entry_fn(PyObject*, PyObject* ships) {
 
 PyMethodDef system_def = {
     "combat_k1_session_system",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&system_fn)), METH_FASTCALL,
+    cxx_errors::meth<&system_fn>(), METH_FASTCALL,
     "combat_k1_session_system(system, dt): native_combat.k1_system's body (frozen in "
     "tests/helpers/start_firing_oracle.py): StartFiring's immediate update as one session."};
 PyMethodDef tractor_def = {
     "combat_k1_session_tractor",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&tractor_fn)), METH_FASTCALL,
+    cxx_errors::meth<&tractor_fn>(), METH_FASTCALL,
     "combat_k1_session_tractor(system, target, offset): native_combat.k1_tractor_start's "
     "body: the engage intent written, then the engage session."};
 PyMethodDef run_def = {
     "combat_k1_session_run",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&run_fn)),
+    cxx_errors::meth<&run_fn>(),
     METH_FASTCALL | METH_KEYWORDS,
     "combat_k1_session_run(dt, system=None) -> int: native_combat.run_k1's body: the "
     "begun session run whole inside its own deferral; its result."};
 PyMethodDef entry_def = {
-    "combat_k1_session_entry", &entry_fn, METH_O,
+    "combat_k1_session_entry", cxx_errors::meth<&entry_fn>(), METH_O,
     "combat_k1_session_entry(ships) -> (now, use_memo, drift): native_combat._k1_entry's "
     "body: the drain point, stale launches and part slots, then the clocks."};
 
@@ -10723,21 +10715,21 @@ PyObject* descriptor_fn(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 
 PyMethodDef descriptor_defs[kKinds] = {
     {"StartFiring",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Base>)),
+     cxx_errors::meth<&descriptor_fn<Kind::Base>>(),
      METH_FASTCALL | METH_KEYWORDS,
      DAUNTLESS_STARTFIRING_DOC("Arm the BC tick: the gates, the writes, one immediate K1 "
                                "update (dt 0)")},
     {"StartFiring",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Held>)),
+     cxx_errors::meth<&descriptor_fn<Kind::Held>>(),
      METH_FASTCALL | METH_KEYWORDS,
      DAUNTLESS_STARTFIRING_DOC("No target, nothing to fire at; else the base kind")},
     {"StartFiring",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Torpedo>)),
+     cxx_errors::meth<&descriptor_fn<Kind::Torpedo>>(),
      METH_FASTCALL | METH_KEYWORDS,
      DAUNTLESS_STARTFIRING_DOC("The ammo reserve gate (ET_CANT_FIRE on a finite empty type), "
                                "then the base kind")},
     {"StartFiring",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&descriptor_fn<Kind::Tractor>)),
+     cxx_errors::meth<&descriptor_fn<Kind::Tractor>>(),
      METH_FASTCALL | METH_KEYWORDS,
      DAUNTLESS_STARTFIRING_DOC("The gates, then the native engage (the intent recorded "
                                "before the range check)")},
@@ -10807,11 +10799,11 @@ PyObject* test_kind_of_fn(PyObject*, PyObject* cls) {
 
 PyMethodDef install_def = {
     "install_start_firing",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&install_fn)), METH_FASTCALL,
+    cxx_errors::meth<&install_fn>(), METH_FASTCALL,
     "install_start_firing(cls, kind): set cls.StartFiring to the C method descriptor of "
     "`kind` (base, held, torpedo, tractor); the torpedo kind captures cls._post_cant_fire."};
 PyMethodDef test_kind_of_def = {
-    "_test_start_firing_kind_of", &test_kind_of_fn, METH_O,
+    "_test_start_firing_kind_of", cxx_errors::meth<&test_kind_of_fn>(), METH_O,
     "_test_start_firing_kind_of(cls): the StartFiring kind fire::update runs for a "
     "system of class `cls` (kind_of), or None. Tests only."};
 
@@ -11160,7 +11152,7 @@ PyObject* prox_near_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 PyMethodDef prox_near_def = {
     "prox_near",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&prox_near_fn)),
+    cxx_errors::meth<&prox_near_fn>(),
     METH_FASTCALL,
     "prox_near(cand, px, py, pz, r): ProximityManager._near_objects_cached, "
     "radii and participation read natively from the engine's state."};
@@ -11170,7 +11162,7 @@ PyObject* prox_memo_hits_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef prox_memo_hits_def = {
-    "_test_prox_memo_hits", &prox_memo_hits_fn, METH_NOARGS,
+    "_test_prox_memo_hits", cxx_errors::meth<&prox_memo_hits_fn>(), METH_NOARGS,
     "_test_prox_memo_hits() -> int: TEST ONLY. How many radius reads "
     "prox_near's per-call TypeMemo served from its fast verdict."};
 
@@ -11179,7 +11171,7 @@ PyObject* radius_row_reads_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef radius_row_reads_def = {
-    "_test_radius_row_reads", &radius_row_reads_fn, METH_NOARGS,
+    "_test_radius_row_reads", cxx_errors::meth<&radius_row_reads_fn>(), METH_NOARGS,
     "_test_radius_row_reads() -> int: TEST ONLY. How many radius reads "
     "prox_near and the avoidance scan answered in C from the Object row "
     "(or a row-less object's dict) (Stage 7b Task 3)."};
@@ -11206,7 +11198,7 @@ PyObject* test_read_radius_fn(PyObject*, PyObject* o) {
 }
 
 PyMethodDef test_read_radius_def = {
-    "_test_read_radius", &test_read_radius_fn, METH_O,
+    "_test_read_radius", cxx_errors::meth<&test_read_radius_fn>(), METH_O,
     "_test_read_radius(o) -> float | None: TEST ONLY. The avoidance scan's "
     "radius read of `o` (avoid::read_radius), or None when it reads none."};
 
@@ -14052,17 +14044,17 @@ PyObject* remember(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"ai_stock_check", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(check)),
+    {"ai_stock_check", cxx_errors::meth<&check>(),
      METH_FASTCALL,
      "ai_stock_check(inst, name, methods) -> True / False / None: the stock "
      "verdict ai_native.preprocessor_is_stock stored for type(inst) under its "
      "current version tag, with the instance-dict half checked; None: ask Python."},
-    {"ai_stock_tag", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(tag)),
+    {"ai_stock_tag", cxx_errors::meth<&tag>(),
      METH_FASTCALL,
      "ai_stock_tag(cls) -> the version tag a verdict for cls is stored under "
      "(0: it cannot be)."},
     {"ai_stock_remember",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(remember)), METH_FASTCALL,
+     cxx_errors::meth<&remember>(), METH_FASTCALL,
      "ai_stock_remember(cls, name, methods, verdict, tag): store Python's class "
      "verdict, if cls still has the tag it was decided under."},
 };
@@ -14207,15 +14199,15 @@ PyObject* put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyMethodDef kDefs[] = {
-    {"ai_memo_tags", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(tags)),
+    {"ai_memo_tags", cxx_errors::meth<&tags>(),
      METH_FASTCALL,
      "ai_memo_tags(watched) -> the version tags of the dicts / types in "
      "`watched` now, or None when one cannot be tagged."},
-    {"ai_memo_get", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(get)),
+    {"ai_memo_get", cxx_errors::meth<&get>(),
      METH_FASTCALL,
      "ai_memo_get(key, miss) -> the answer stored for `key` while every tag "
      "it was stored with holds; `miss` otherwise."},
-    {"ai_memo_put", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(put)),
+    {"ai_memo_put", cxx_errors::meth<&put>(),
      METH_FASTCALL,
      "ai_memo_put(key, watched, tags, answer): store Python's answer, if the "
      "tags read before deciding still hold."},
@@ -14599,7 +14591,7 @@ PyObject* descr_get(PyObject* self, PyObject* obj, PyObject*) {
     return PyMethod_New(self, obj);
 }
 
-int traverse(PyObject* self, visitproc visit, void* arg) {
+int traverse(PyObject* self, visitproc visit, void* arg) noexcept {
     auto* fu = reinterpret_cast<FireUpdate*>(self);
     Py_VISIT(fu->base);
     Py_VISIT(fu->dict);
@@ -14640,12 +14632,12 @@ bool ready() {
                "namespace fireupd; frozen in tests/helpers/fire_glue_oracle.py).";
     t.tp_vectorcall_offset = offsetof(FireUpdate, vectorcall);
     t.tp_call = PyVectorcall_Call;
-    t.tp_descr_get = descr_get;
+    t.tp_descr_get = cxx_errors::guarded<&descr_get>;
     t.tp_dictoffset = offsetof(FireUpdate, dict);
     t.tp_getset = getset;
-    t.tp_traverse = traverse;
-    t.tp_clear = clear;
-    t.tp_dealloc = dealloc;
+    t.tp_traverse = cxx_errors::nothrow<&traverse>;
+    t.tp_clear = cxx_errors::guarded<&clear>;
+    t.tp_dealloc = cxx_errors::guarded<&dealloc>;
     if (PyType_Ready(&t) < 0) return false;
     done = true;
     return true;
@@ -14664,7 +14656,7 @@ PyObject* make_fn(PyObject*, PyObject* base) {
         if (fu == nullptr) throw py::error_already_set();
         fu->base = Py_NewRef(base);
         fu->dict = PyDict_New();
-        fu->vectorcall = vectorcall;
+        fu->vectorcall = cxx_errors::guarded<&vectorcall>;
         if (fu->dict == nullptr) {
             Py_DECREF(fu->base);
             fu->base = nullptr;
@@ -14681,12 +14673,12 @@ PyObject* rng_draws_fn(PyObject*, PyObject*) {
 }
 
 PyMethodDef make_def = {
-    "make_fire_update", &make_fn, METH_O,
+    "make_fire_update", cxx_errors::meth<&make_fn>(), METH_O,
     "make_fire_update(base): FireScript's Update for the engine's FireScript class "
     "(base: the SDK FireScript), a C callable bound like a function; the caller adds "
     "functools.update_wrapper(..., base.Update)'s metadata to its __dict__."};
 PyMethodDef rng_draws_def = {
-    "combat_ai_fire_rng_draws", &rng_draws_fn, METH_NOARGS,
+    "combat_ai_fire_rng_draws", cxx_errors::meth<&rng_draws_fn>(), METH_NOARGS,
     "combat_ai_fire_rng_draws(): the subsystem-choice RNG draws the native FireScript "
     "Update made since the module loaded (monotonic; the A/B helper's native count)."};
 
@@ -15191,7 +15183,7 @@ PyObject* descr_get(PyObject* self, PyObject* obj, PyObject*) {
     return PyMethod_New(self, obj);
 }
 
-int traverse(PyObject* self, visitproc visit, void* arg) {
+int traverse(PyObject* self, visitproc visit, void* arg) noexcept {
     auto* e = reinterpret_cast<Entry*>(self);
     Py_VISIT(e->base);
     Py_VISIT(e->fallback);
@@ -15231,12 +15223,12 @@ bool ready_one(PyTypeObject& t, const char* name, const char* doc) {
     t.tp_doc = doc;
     t.tp_vectorcall_offset = offsetof(Entry, vectorcall);
     t.tp_call = PyVectorcall_Call;
-    t.tp_descr_get = descr_get;
+    t.tp_descr_get = cxx_errors::guarded<&descr_get>;
     t.tp_dictoffset = offsetof(Entry, dict);
     t.tp_getset = getset;
-    t.tp_traverse = traverse;
-    t.tp_clear = clear;
-    t.tp_dealloc = dealloc;
+    t.tp_traverse = cxx_errors::nothrow<&traverse>;
+    t.tp_clear = cxx_errors::guarded<&clear>;
+    t.tp_dealloc = cxx_errors::guarded<&dealloc>;
     return PyType_Ready(&t) == 0;
 }
 
@@ -15285,7 +15277,7 @@ PyObject* make_rating_fn(PyObject*, PyObject* base) {
         return nullptr;
     }
     if (!ready()) return nullptr;
-    return make(&RatingType, vectorcall_rating, base, nullptr);
+    return make(&RatingType, cxx_errors::guarded<&vectorcall_rating>, base, nullptr);
 }
 
 // make_test_course_override(base, non_lethal) -> CourseOverride.
@@ -15296,17 +15288,17 @@ PyObject* make_course_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         return nullptr;
     }
     if (!ready()) return nullptr;
-    return make(&CourseType, vectorcall_course, args[0], args[1]);
+    return make(&CourseType, cxx_errors::guarded<&vectorcall_course>, args[0], args[1]);
 }
 
 PyMethodDef make_rating_def = {
-    "make_target_rating", &make_rating_fn, METH_O,
+    "make_target_rating", cxx_errors::meth<&make_rating_fn>(), METH_O,
     "make_target_rating(base): SelectTarget's GetTargetRating for the engine's SelectTarget "
     "class (base: the SDK SelectTarget), a C callable bound like a function; the caller adds "
     "functools.update_wrapper(..., base.GetTargetRating)'s metadata to its __dict__."};
 PyMethodDef make_course_def = {
     "make_test_course_override",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(make_course_fn)),
+    cxx_errors::meth<&make_course_fn>(),
     METH_FASTCALL,
     "make_test_course_override(base, non_lethal): AvoidObstacles' TestCourseOverride for the "
     "engine's AvoidObstacles class (base: the SDK AvoidObstacles; non_lethal: the class the "
@@ -16277,38 +16269,38 @@ PyObject* field_native_fn(PyObject*, PyObject* obj) {
 }
 
 PyMethodDef push_tiles_def = {
-    "combat_field_push_tiles", &push_tiles_fn, METH_O,
+    "combat_field_push_tiles", cxx_errors::meth<&push_tiles_fn>(), METH_O,
     "combat_field_push_tiles(tiles): far_tier._tiles changed (a list of DiscSources, kept "
     "by identity; None for _UNSET)."};
 PyMethodDef push_belt_def = {
     "combat_field_push_belt",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&push_belt_fn)), METH_FASTCALL,
+    cxx_errors::meth<&push_belt_fn>(), METH_FASTCALL,
     "combat_field_push_belt(system, profile_handle, sources): far_tier._belt_cache[system] "
     "was filled with `sources` (kept by identity); profile_handle is native_combat."
     "_profiles[system][1], or REF_NONE."};
-PyMethodDef clear_def = {"combat_field_clear", &clear_fn, METH_NOARGS,
+PyMethodDef clear_def = {"combat_field_clear", cxx_errors::meth<&clear_fn>(), METH_NOARGS,
                          "combat_field_clear(): far_tier.reset: no tiles (_UNSET), no belt."};
 PyMethodDef counts_def = {
-    "combat_field_counts", &counts_fn, METH_NOARGS,
+    "combat_field_counts", cxx_errors::meth<&counts_fn>(), METH_NOARGS,
     "combat_field_counts() -> {\"hidden_belt_fill\": n}: belt-cache fills the native "
     "subsystems_hidden made (one far_tier._fill_belt call each; not a fallback: spec "
     "§7.2, B9 amended)."};
-PyMethodDef reset_counts_def = {"combat_field_reset_counts", &reset_counts_fn, METH_NOARGS,
+PyMethodDef reset_counts_def = {"combat_field_reset_counts", cxx_errors::meth<&reset_counts_fn>(), METH_NOARGS,
                                 "combat_field_reset_counts(): zero combat_field_counts()."};
 PyMethodDef dump_def = {
-    "combat_field_dump", &dump_fn, METH_NOARGS,
+    "combat_field_dump", cxx_errors::meth<&dump_fn>(), METH_NOARGS,
     "combat_field_dump() -> dict: the pushed tiles and belt (the objects themselves, "
     "whether they parsed, and what to). For tests."};
 PyMethodDef hidden_def = {
-    "combat_subsystems_hidden", &hidden_fn, METH_O,
+    "combat_subsystems_hidden", cxx_errors::meth<&hidden_fn>(), METH_O,
     "combat_subsystems_hidden(obj) -> bool: sensor_media.subsystems_hidden(obj), native, "
     "with its counted fallbacks (spec B9, B13)."};
 PyMethodDef hidden_native_def = {
-    "combat_subsystems_hidden_native", &hidden_native_fn, METH_O,
+    "combat_subsystems_hidden_native", cxx_errors::meth<&hidden_native_fn>(), METH_O,
     "combat_subsystems_hidden_native(obj) -> bool | None: as combat_subsystems_hidden, "
     "None where a fallback would be taken (none is taken or counted). For tests."};
 PyMethodDef field_native_def = {
-    "combat_field_strength_native", &field_native_fn, METH_O,
+    "combat_field_strength_native", cxx_errors::meth<&field_native_fn>(), METH_O,
     "combat_field_strength_native(obj) -> float | None: far_tier.field_strength_at(obj) "
     "natively, None where subsystems_hidden would fall back. For tests."};
 
@@ -16622,7 +16614,7 @@ PyObject* sync_body_fn(PyObject*, PyObject* inst) {
     Py_RETURN_NONE;
 }
 
-PyMethodDef sync_body_def = {"fire_sync_body", &sync_body_fn, METH_O,
+PyMethodDef sync_body_def = {"fire_sync_body", cxx_errors::meth<&sync_body_fn>(), METH_O,
                              "The FireScript sync's C body (the observer's second argument)."};
 
 PyObject* sync_fn(PyObject*, PyObject* inst) {
@@ -16640,7 +16632,7 @@ PyObject* set_sync_observer_fn(PyObject*, PyObject* fn) {
 }
 
 PyMethodDef set_sync_observer_def = {
-    "fire_sync_set_observer", &set_sync_observer_fn, METH_O,
+    "fire_sync_set_observer", cxx_errors::meth<&set_sync_observer_fn>(), METH_O,
     "fire_sync_set_observer(fn_or_None): TEST-ONLY. With a callable, every "
     "FireScript target-subsystem sync (the AI walk's or a Python caller's) calls "
     "fn(inst, body) in place of its body; fn calls body(inst) (host_bindings.h)."};
@@ -16661,12 +16653,12 @@ PyObject* test_object_by_id_fn(PyObject*, PyObject* obj_id) {
 }
 
 PyMethodDef test_object_by_id_def = {
-    "_test_object_by_id", &test_object_by_id_fn, METH_O,
+    "_test_object_by_id", cxx_errors::meth<&test_object_by_id_fn>(), METH_O,
     "_test_object_by_id(id): the FireScript sync's C twin of "
     "ids.get_object_by_id (test only)."};
 
 PyMethodDef sync_def = {
-    "fire_sync_target_subsystem", &sync_fn, METH_O,
+    "fire_sync_target_subsystem", cxx_errors::meth<&sync_fn>(), METH_O,
     "fire_sync_target_subsystem(inst) -> None: a FireScript's chosen target subsystem "
     "mirrored onto its firing ship (ai_driver._sync_fire_script_target_subsystem, "
     "native; Stage 5b spec B8)."};
