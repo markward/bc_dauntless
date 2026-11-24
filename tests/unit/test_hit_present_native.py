@@ -191,9 +191,11 @@ def test_the_part_check_is_the_c_body_not_the_module_patch(monkeypatch):
 def test_severance_is_the_c_record_hit_not_the_module_patch(monkeypatch):
     """Option A (checkpoint A sweep A2): HIT_PRESENT's severance is
     part_severance.record_hit's C body, called directly: E rigged as a Bird
-    of Prey and struck on its starboard wing, the patch is not called and
-    the wing's part damage grows by the absorbed hull; a Python caller
-    reaches the patch."""
+    of Prey and struck on its starboard wing (+x), the patch is not called
+    and the wing's part damage grows by the absorbed hull; a Python caller
+    reaches the patch. The starboard wing's NIF node is "left wing01": a 3ds
+    Max clone suffix, not anatomy (its geometry spans X +12.4..+102.6;
+    engine/appc/articulation.py)."""
     from engine.appc import part_severance
     from tests.helpers import art_members
     patched = []
