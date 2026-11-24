@@ -722,12 +722,21 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
                       [_h.handle_of(sub)])
     native_combat._take_back_rows([_h.handle_of(ship)])
     native_combat.drain()
+    # The Mover is made BEFORE the native call (A9d fix round 1 re-review):
+    # made inside the callout, its prepare() would shrink the table after
+    # unpark took its row pointer, and the block unpark holds would not be
+    # among the addresses the growth must leave. The parked ship has no row
+    # yet, so the Mover watches a peer row of the same table: one vector,
+    # so the ship's row moves when the peer's does.
+    peer = DamageableObject()
+    mover = row_growth.Mover(0, _h.handle_of(peer), DamageableObject)
     state = {}
 
     def hook():
         h = _h.handle_of(ship)
-        state["mover"] = m = row_growth.Mover(0, h, DamageableObject)
-        m._move()
+        state["held"] = _h.combat_row_address(h)
+        mover._move()
+        state["now"] = _h.combat_row_address(h)
         _h.combat_set_ref(h, native_combat._fid("_containing_set"), -2)
     side = ship.__dict__["_powered_consumers_unnamed"]
     ship.__dict__["_powered_consumers_unnamed"] = [object(), _DyingHook(hook)]
@@ -735,7 +744,7 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
     # The row made and bound (unpark runs) with nothing pushed after it:
     # register()'s _push_all would re-derive the set handle on its own.
     native_combat._register_row(ship, "Object")
-    assert state["mover"].moved
+    assert mover.moved and state["now"] != state["held"]
     assert _h.combat_dump(_h.handle_of(ship))["_containing_set"] == \
         _h.handle_of(pset)
 
@@ -753,8 +762,9 @@ def test_unpark_writes_the_moved_row_after_the_targets_truth_test():
             if state.get("armed"):
                 state["armed"] = False
                 h = _h.handle_of(ship)
-                state["mover"] = m = row_growth.Mover(0, h, DamageableObject)
-                m._move()
+                state["held"] = _h.combat_row_address(h)
+                state["mover"]._move()
+                state["now"] = _h.combat_row_address(h)
             return False
 
     ship, target, sub = ShipClass(), Target(), ShipSubsystem("Aimed")
@@ -767,9 +777,13 @@ def test_unpark_writes_the_moved_row_after_the_targets_truth_test():
     assert ship.__dict__["_target_keep"] is target
     # Named while parked: only the unpark's own write puts it on the row.
     ship.__dict__["_target_subsystem_keep"] = sub
+    # Made BEFORE the native call, on a peer row of the ship's table (the
+    # parked ship has none yet): see the unpark test above.
+    peer = DamageableObject()
+    state["mover"] = row_growth.Mover(0, _h.handle_of(peer), DamageableObject)
     state["armed"] = True
     native_combat._register_row(ship, "Object")
-    assert state["mover"].moved
+    assert state["mover"].moved and state["now"] != state["held"]
     row = _h.combat_dump(_h.handle_of(ship))
     assert row["has_target"] == 0
     assert row["ship_target"] == _h.handle_of(target)
