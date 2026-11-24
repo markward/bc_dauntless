@@ -504,7 +504,8 @@ int condition_percentage(PyObject* self, double* out) {
 // deferred off the main thread (Stage 3d). Its refusal (counted there) does
 // what the deleted Python body did up to its first error (T3-1, like for
 // like): float(value) -- a value float() refuses raises its error -- and
-// the value written, then the percentage the body's watchers read, so a
+// the value written floored at zero (the body's max(0.0, float(value))),
+// then the percentage the body's watchers read, so a
 // max the chain cannot represent (a property's MaxCondition "abc") raises
 // that read's error with the value landed. A refusal that raises nothing
 // there (no stock case: every subsystem has its row once configure() has
@@ -523,7 +524,7 @@ PyObject* chain_set_condition(PyObject* self, PyObject* value, PyObject* killer,
         bool row;
         Row* r = wrec(self, "SetCondition", &row);
         if (r == nullptr) return nullptr;
-        r->_condition = v;
+        r->_condition = v > 0.0 ? v : 0.0;  // max(0.0, float(value)): NaN, -0.0 -> 0.0
         wrote(row);
         double pct;
         if (condition_percentage(self, &pct) < 0) return nullptr;

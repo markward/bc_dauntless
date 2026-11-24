@@ -340,6 +340,44 @@ def test_a_bad_condition_value_raises_floats_error():
     assert sub.GetCondition() == 1.0
 
 
+class _RefusedOnce:
+    """float() refuses it once (the native chain's float, which then hands
+    the write back), then answers `value` (the refused path's float)."""
+    def __init__(self, value):
+        self.value = value
+        self.calls = 0
+
+    def __float__(self):
+        self.calls += 1
+        if self.calls == 1:
+            raise ValueError("refused once")
+        return self.value
+
+
+@pytest.mark.parametrize("value", [-5.0, float("nan"), -0.0])
+def test_the_refused_condition_write_floors_at_zero(value):
+    """The chain's refused write (R-t9-1) is the deleted Python body's
+    `max(0.0, float(value))` (subsystems.py before 4510b63e0): a negative,
+    NaN or negative-zero condition reads 0.0, as on the native path."""
+    sub = HullSubsystem("Hull")
+    sub.SetMaxCondition(100.0)
+    refused = native_combat.damage_python_calls().get("unrepresentable", 0)
+    v = _RefusedOnce(value)
+    sub.SetCondition(v)
+    assert v.calls == 2           # the chain's float refused, the body's taken
+    assert native_combat.damage_python_calls()["unrepresentable"] == refused + 1
+    got = sub.GetCondition()
+    assert got == 0.0 and str(got) == "0.0", got
+    assert str(_h.combat_dump(_h.handle_of(sub))["_condition"]) == "0.0"
+
+
+def test_the_refused_condition_write_keeps_a_positive_value():
+    sub = HullSubsystem("Hull")
+    sub.SetMaxCondition(100.0)
+    sub.SetCondition(_RefusedOnce(42.5))
+    assert sub.GetCondition() == 42.5
+
+
 # ── A bad write raises and leaves the row (checkpoint A sweep A4, m20) ─────
 # The members test_stage3e_setter_validation's descriptor cases covered
 # before Task 9 moved them onto the record: the C member writer (the test
