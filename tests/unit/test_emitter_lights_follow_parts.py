@@ -23,7 +23,7 @@ from engine.appc.properties import SubsystemProperty
 from engine.host_loop import _build_emitter_light_render_data
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
 from tests.helpers import art_members
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 
 @pytest.fixture(autouse=True)
@@ -63,9 +63,21 @@ class _Sub:
     def IsDisabled(self):   return False
 
 
+def _quarter_turn():
+    m = TGMatrix3()
+    m.MakeZRotation(math.pi / 2.0)
+    return m
+
+
 class _Ship(ArtShip):
+    """The lights are body-frame: the producer must not read the ship's
+    rotation. A Python read raises (GetWorldRotation below); a C read asks
+    the record instead, so the record holds a quarter turn, and every
+    position asserted here would be moved by a producer that applied it."""
+
     def __init__(self, wings_up=True, leaf="birdofprey"):
         super().__init__()
+        place(self, (0.0, 0.0, 0.0), _quarter_turn())
         art_members.set_leaf(self, leaf)
         from engine.appc import part_pose
         art_members.put(self, poses={

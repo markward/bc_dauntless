@@ -21,7 +21,7 @@ import pytest
 from engine.appc import articulation
 from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers import art_members
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 STAR_CANNON = (1.008, 0.450, -0.670)     # starboard wingtip, rest pose
 TARGET_POS = (0.0, 100.0, 0.0)
@@ -41,6 +41,9 @@ class _BoP(ArtShip):
         super().__init__()
         from engine.appc import part_pose
         self._cannon = _Cannon()
+        # The record holds the position the getter answers (art_ship's
+        # rule): a C reader sees TARGET_POS too.
+        place(self, TARGET_POS)
         art_members.set_leaf(self, leaf)
         art_members.put(self, poses={
             p.GetName(): (p.pose_for("cruise") if wings_up

@@ -3,7 +3,7 @@ import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.subsystems import ShipSubsystem
 from engine.ui.target_reticle import target_aim_point, build_target_reticle
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 
 class _Sub(ShipSubsystem):
@@ -16,6 +16,9 @@ def _ship(loc, rot, radius=5.0):
             super().__init__()
             self._t = None
             self._sub = None
+            # The record holds what the getters answer (art_ship's rule).
+            place(self, (loc.x, loc.y, loc.z), rot)
+            self.SetRadius(float(radius))
         def GetWorldLocation(self): return loc
         def GetWorldRotation(self): return rot
         def GetRadius(self): return radius

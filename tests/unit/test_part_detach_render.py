@@ -26,7 +26,7 @@ import _dauntless_host as _h
 from engine.appc import part_detach_render
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers import art_members
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 
 class _FakeRenderer:
@@ -79,6 +79,9 @@ class _Ship(ArtShip):
         self._loc = TGPoint3(10.0, 20.0, 30.0)
         self._rot = TGMatrix3()
         self._set = pSet
+        # The record holds the same pose the getters answer (art_ship's
+        # rule): a C reader sees (10, 20, 30) too.
+        place(self, (10.0, 20.0, 30.0), self._rot)
 
     def GetContainingSet(self): return self._set
 

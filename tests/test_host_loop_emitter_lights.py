@@ -20,7 +20,7 @@ from engine.host_loop import (
     _build_emitter_light_render_data,
     _build_ship_emitter_cache,
 )
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 
 def _point_prop(position, color=(1.0, 0.5, 0.25), radius=3.0, intensity=2.5):
@@ -81,12 +81,19 @@ def _bind_viewed_set():
 
 
 class _Ship(ArtShip):
-    """Fake ship: only the getters the producer/cache-build actually touch."""
+    """Fake ship: only the getters the producer/cache-build actually touch.
+
+    Its pose is in the native record too (art_ship's rule), so the "must
+    not read the rotation" guard below, which only a Python read trips, has
+    a twin for a C read: the rotated-ship tests assert body-frame positions
+    with the rotation in the record, and a producer that read and applied
+    the record's rotation would move them."""
 
     def __init__(self, loc=(0.0, 0.0, 0.0), rot=None):
         super().__init__()
         self._loc = TGPoint3(*loc)
         self._rot = rot if rot is not None else TGMatrix3()
+        place(self, loc, self._rot)
 
     def GetWorldLocation(self):
         return self._loc

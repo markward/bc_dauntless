@@ -764,6 +764,7 @@ def test_selecting_a_state_node_shows_the_move_gizmo_at_the_posed_anchor(
     g = p.transform_gizmo()
     assert g is not None
     assert g["origin"] == pytest.approx(spv.world_from_body(offset, q))
+    assert g["origin"] != pytest.approx(q), "fixture: world differs from body"
 
 
 def test_selecting_a_state_node_keeps_rotate_whose_gizmo_is_the_marker(
