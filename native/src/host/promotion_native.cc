@@ -569,6 +569,8 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
     // The tracking slot BEFORE the remembered damage is consumed and before
     // the add: a throw here loses nothing (the key keeps its fraction, no
     // rock is in the set), and tracking the rock cannot fail after.
+    // From here to set_promoted below nothing may promote a rock
+    // re-entrantly: a second append to g_promoted would spend the slot.
     reserve_promoted();
     if (g_damaged.count(key) != 0) {
         Ref hull(call(rock.get(), n.GetHull, {}));
@@ -576,13 +578,19 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
         double mx;
         Ref m(call(hull.get(), n.GetMaxCondition, {}));
         if (!m || as_double(m.get(), &mx) < 0) return -1;
-        auto it = g_damaged.find(key);
-        const double frac = it->second;
-        g_damaged.erase(it);
-        Ref v(PyFloat_FromDouble(mx * frac));
-        if (!v) return -1;
-        Ref done(call(hull.get(), n.SetCondition, {v.get()}));
-        if (!done) return -1;
+        // Those calls can run Python, which may have forgotten the record
+        // (promotion_reset): the key is looked up again, and a rock with
+        // nothing remembered is promoted undamaged. No iterator is held
+        // across SetCondition, and the fraction is forgotten only once the
+        // hull took it: a raising SetCondition loses nothing.
+        const auto it = g_damaged.find(key);
+        if (it != g_damaged.end()) {
+            Ref v(PyFloat_FromDouble(mx * it->second));
+            if (!v) return -1;
+            Ref done(call(hull.get(), n.SetCondition, {v.get()}));
+            if (!done) return -1;
+            g_damaged.erase(key);
+        }
     }
     // try: view_set.AddObjectToSet(rock, name) finally: track it if it is
     // in the set -- a raising add (e.g. a set handler) may still have

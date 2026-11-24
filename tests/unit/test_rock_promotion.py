@@ -615,3 +615,67 @@ def test_a_failed_reap_allocation_keeps_the_rock_tracked(world):
     promotion.tick(player, pset, 2.0, r)
     assert 5 not in promotion.promoted()
     assert 5 in r.promoted_pushes[-1]
+
+
+def _leave_damaged(world, fraction=0.25):
+    """Rock 5 promoted, damaged to `fraction`, demoted (the fraction is
+    remembered) and back in range: the next tick promotes it again."""
+    pset, player = world
+    r = FakeR([hit(5, 100.0)])
+    promotion.tick(player, pset, 0.0, r)
+    hull = promotion.promoted()[5].GetHull()
+    hull.SetCondition(hull.GetMaxCondition() * fraction)
+    _move_player(player, -600.0)
+    r.hits = []
+    promotion.tick(player, pset, 1.0, r)
+    assert promotion.promoted() == {}
+    _move_player(player, 0.0)
+    r.hits = [hit(5, 100.0)]
+    return pset, player, r
+
+
+def test_a_raising_set_condition_keeps_the_rocks_remembered_damage(world):
+    """The remembered hull fraction is forgotten only after the hull's
+    SetCondition took it: a SetCondition that raises fails that promotion
+    and the next tick brings the rock back damaged (checkpoint A sweep A9d,
+    Ruling CPA-45)."""
+    pset, player, r = _leave_damaged(world)
+
+    def observe(obj, name, args, body):
+        if name == "SetCondition":
+            raise RuntimeError("the hull refused")
+        return body(obj, *args)
+
+    _h.method_table_set_call_observer(observe)
+    try:
+        promotion.tick(player, pset, 2.0, r)     # the tick swallows and logs
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert promotion.promoted() == {}
+    promotion.tick(player, pset, 3.0, r)
+    h2 = promotion.promoted()[5].GetHull()
+    assert h2.GetCondition() / h2.GetMaxCondition() == pytest.approx(0.25)
+
+
+def test_a_record_forgotten_under_the_hull_read_promotes_at_full_hull(world):
+    """Python that runs between the "is damage remembered" test and its
+    read (the hull's GetMaxCondition) may forget the session record: the
+    record is looked up again, and a rock with nothing remembered is
+    promoted undamaged (Ruling CPA-45: the read was of end())."""
+    pset, player, r = _leave_damaged(world)
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name == "GetMaxCondition" and not seen:
+            seen.append(name)
+            promotion.reset()
+        return body(obj, *args)
+
+    _h.method_table_set_call_observer(observe)
+    try:
+        promotion.tick(player, pset, 2.0, r)
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert seen == ["GetMaxCondition"]
+    h2 = promotion.promoted()[5].GetHull()
+    assert h2.GetCondition() == h2.GetMaxCondition()
