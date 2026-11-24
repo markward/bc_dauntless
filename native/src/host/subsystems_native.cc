@@ -675,6 +675,10 @@ int encode_checks(PyObject* w, std::vector<double>* out, std::size_t* count) {
     Py_ssize_t pos = 0;
     PyObject *k, *e;
     int ok = 1;
+    // The compares below may run Python (a direction constant's reflected
+    // __eq__) that empties or replaces the checks: the dict and the entry
+    // being read are HELD across them (checkpoint A sweep A9a item 3).
+    Py_INCREF(cd);
     while (ok == 1 && PyDict_Next(cd, &pos, &k, &e)) {
         if (!PyTuple_CheckExact(e) || PyTuple_GET_SIZE(e) != 3 ||
             !PyFloat_CheckExact(PyTuple_GET_ITEM(e, 0)) ||
@@ -682,34 +686,60 @@ int encode_checks(PyObject* w, std::vector<double>* out, std::size_t* count) {
             ok = 0;
             break;
         }
+        Py_INCREF(e);
         PyObject* d = PyTuple_GET_ITEM(e, 1);
         const int b = PyObject_RichCompareBool(d, below, Py_EQ);
         const int a = b == 1 ? 0 : PyObject_RichCompareBool(d, above, Py_EQ);
         if (b < 0 || a < 0) {
+            Py_DECREF(e);
             ok = -1;
             break;
         }
         out->push_back(PyFloat_AS_DOUBLE(PyTuple_GET_ITEM(e, 0)));
         out->push_back(b == 1 ? 2.0 : a == 1 ? 1.0 : 3.0);
+        Py_DECREF(e);
     }
+    Py_DECREF(cd);
     Py_DECREF(below);
     Py_DECREF(above);
     return ok;
 }
 
-// The owner's watchers in index order (BORROWED from its dict), or false:
-// a generator's `_shield_watchers` (a list of seven), a plant's two slots.
-bool owned_watchers(PyObject* owner, const Row& r, std::vector<PyObject*>* ws) {
+// The owner's watchers in index order, each HELD (a strong reference, or
+// nullptr for an empty plant slot), or false: a generator's
+// `_shield_watchers` (a list of seven), a plant's two slots. Held, not
+// borrowed: the push's checks run Python (an index's __index__, a
+// direction's __eq__) that can replace an entry of the owner's list, and
+// the push drops each watcher's value copy afterwards (checkpoint A sweep
+// A9a item 3). Runs no Python.
+struct HeldWatchers {
+    std::vector<PyObject*> ws;
+    HeldWatchers() = default;
+    HeldWatchers(const HeldWatchers&) = delete;
+    HeldWatchers& operator=(const HeldWatchers&) = delete;
+    ~HeldWatchers() {
+        for (PyObject* w : ws) Py_XDECREF(w);
+    }
+    void hold(PyObject* w) {
+        ws.push_back(nullptr);   // the slot first: a throw holds nothing
+        Py_XINCREF(w);
+        ws.back() = w;
+    }
+};
+
+bool owned_watchers(PyObject* owner, const Row& r, HeldWatchers* held) {
     PyObject* d = dict_of(owner);
     if (r.kind() == cb::SubsystemKind::Shields) {
         PyObject* l = dget(d, n.shield_watchers);
         if (l == nullptr || !PyList_CheckExact(l) || PyList_GET_SIZE(l) != 7) return false;
-        for (Py_ssize_t i = 0; i < 7; ++i) ws->push_back(PyList_GET_ITEM(l, i));
+        held->ws.reserve(7);
+        for (Py_ssize_t i = 0; i < 7; ++i) held->hold(PyList_GET_ITEM(l, i));
         return true;
     }
     if (r.kind() == cb::SubsystemKind::PowerPlant) {
-        ws->push_back(dget(d, n.main_battery_watcher));
-        ws->push_back(dget(d, n.backup_battery_watcher));
+        held->ws.reserve(2);
+        held->hold(dget(d, n.main_battery_watcher));
+        held->hold(dget(d, n.backup_battery_watcher));
         return true;
     }
     return false;
@@ -730,8 +760,9 @@ int push_owned_watch(PyObject* owner) {
     if (cr == nullptr) return -1;
     const bool shields = cr->kind() == cb::SubsystemKind::Shields;
     if (!shields && cr->kind() != cb::SubsystemKind::PowerPlant) return 0;
-    std::vector<PyObject*> ws;
-    int ok = owned_watchers(owner, *cr, &ws) ? 1 : 0;
+    HeldWatchers held;   // released last: after the record's last use
+    int ok = owned_watchers(owner, *cr, &held) ? 1 : 0;
+    const std::vector<PyObject*>& ws = held.ws;
     // A copy: the checks below may run Python (an index's __index__, a
     // direction's __eq__) that moves the row (OD-R7).
     const std::vector<double> old =

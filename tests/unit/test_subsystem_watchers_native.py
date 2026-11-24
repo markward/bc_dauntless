@@ -10,7 +10,9 @@ watcher off the main thread is refused first, nothing written; the parked
 record carries the watcher state across a reset; a native delivery reads
 the watcher from the subsystem's slot, never through an attribute.
 """
+import gc
 import threading
+import weakref
 
 import pytest
 
@@ -191,3 +193,70 @@ def test_a_delivery_reads_the_watcher_slot_not_an_attribute(monkeypatch):
     eq.emit(eq.SHIELD_CROSS, gen, 3, 0.6, 0.4)
     eq.flush(boundary=False)
     assert seen == [w]
+
+
+# --- the push HOLDS what it reads across Python (checkpoint A sweep A9a 3) --
+
+def test_the_push_holds_a_watcher_its_index_check_replaces():
+    """The push's index check can run Python (`__index__`) that replaces an
+    entry of the generator's list. The push read its seven before that, so
+    it holds each: the replaced watcher is alive until the push returns
+    (borrowed, it was freed and then read and written)."""
+    gen = ShieldSubsystem("Shields")
+    ws = gen.__dict__["_shield_watchers"]
+    seen = {}
+
+    class Idx:
+        def __index__(self):
+            if "alive" not in seen:
+                old = weakref.ref(ws[3])
+                fresh = FloatRangeWatcher(0.0)
+                fresh.__dict__["_watch_owner"] = gen
+                fresh.__dict__["_watch_index"] = 3
+                ws[3] = fresh
+                gc.collect()
+                seen["alive"] = old() is not None
+                seen["old"] = old
+            return 0
+
+    ws[0].__dict__["_watch_index"] = Idx()
+    cid = ws[2].AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, None)
+    assert seen["alive"] is True
+    gc.collect()
+    assert seen["old"]() is None          # released when the push ended
+    ws[0].__dict__["_watch_index"] = 0
+    ws[2].RemoveRangeCheck(cid)
+    assert _row(gen)["shield_watch_ok"] == 1
+
+
+def test_the_push_holds_a_check_entry_across_the_direction_compare(monkeypatch):
+    """A direction constant's reflected `__eq__` can empty the watcher's
+    checks while the push is reading one: the entry is held across the
+    compare (its event is alive inside it)."""
+    gen = ShieldSubsystem("Shields")
+    w = gen.__dict__["_shield_watchers"][2]
+    seen = {}
+
+    class Event:
+        pass
+
+    class Below:
+        def __eq__(self, other):
+            if "alive" not in seen and seen.get("armed"):
+                w.__dict__["_checks"] = {}
+                gc.collect()
+                seen["alive"] = seen["event"]() is not None
+            return other == 2
+
+        __hash__ = None
+
+    ev = Event()
+    seen["event"] = weakref.ref(ev)
+    monkeypatch.setattr(FloatRangeWatcher, "FRW_BELOW", Below())
+    w.__dict__["_checks"][1] = (0.5, 2, ev)
+    del ev
+    seen["armed"] = True
+    w.RemoveRangeCheck(99)                 # no such check: a re-encode only
+    assert seen["alive"] is True
+    gc.collect()
+    assert seen["event"]() is None

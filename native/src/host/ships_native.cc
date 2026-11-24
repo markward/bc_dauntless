@@ -817,7 +817,7 @@ bool real_ship(PyObject* o) {
 }
 
 void park_refs_body(PyObject* o, const Row& row, Row& parked);
-void unpark_refs_body(PyObject* o, Row& row);
+void unpark_refs_body(PyObject* o, std::int64_t h);
 
 }  // namespace
 
@@ -837,12 +837,12 @@ void park_refs(PyObject* o, const Row& row, Row& parked) noexcept {
     PyErr_Restore(et, ev, tb);
 }
 
-void unpark_refs(PyObject* o, Row& row) noexcept {
+void unpark_refs(PyObject* o, std::int64_t h) noexcept {
     if (n.ai_keep == nullptr) return;
     PyObject *et, *ev, *tb;
     PyErr_Fetch(&et, &ev, &tb);
     try {
-        if (real_ship(o)) unpark_refs_body(o, row);
+        if (real_ship(o)) unpark_refs_body(o, h);
     } catch (...) {
     }
     PyErr_Clear();
@@ -917,14 +917,30 @@ void park_refs_body(PyObject* o, const Row& live, Row& parked) {
     Py_XDECREF(members);
 }
 
-void unpark_refs_body(PyObject* o, Row& row) {
+void unpark_refs_body(PyObject* o, std::int64_t oh) {
     PyObject* d = exact_dict(o);
+    // The target's truth FIRST, its keep held across it: the test runs the
+    // target's __bool__ / __len__, Python that can grow the object table
+    // and move the row (OD-R7) or drop the keep. The row is fetched only
+    // after it (and after the hold's release), and nothing below runs
+    // Python before the row's last write (checkpoint A sweep A9a item 2).
+    int has_target = 0;
+    {
+        Ref held;
+        if (PyObject* keep = d != nullptr ? PyDict_GetItemWithError(d, n.target_keep) : nullptr) {
+            Py_INCREF(keep);
+            held = Ref(keep);
+            has_target = PyObject_IsTrue(keep) > 0 ? 1 : 0;
+        }
+    }
+    Row* rp = mirror().object_mut(oh);
+    if (rp == nullptr) return;  // the row went with the truth test
+    Row& row = *rp;
     for (const RefDef& r : ref_defs()) {
         PyObject* keep = d != nullptr ? PyDict_GetItemWithError(d, *r.keep) : nullptr;
         row.*r.field = keep != nullptr ? ref_handle(keep, r.kind) : -1;
         if (r.field == &Row::ship_target) {
-            const int t = keep != nullptr ? PyObject_IsTrue(keep) : 0;
-            row.has_target = t > 0 ? 1 : 0;
+            row.has_target = keep != nullptr ? has_target : 0;
         } else if (r.field == &Row::ai_root) {
             row.has_ai = keep != nullptr ? 1 : 0;
         }
@@ -1112,7 +1128,7 @@ PyObject* py_refresh_refs(PyObject*, PyObject* o) {
     const std::int64_t h = handle(o);
     Row* r = h >= 0 ? mirror().object_mut(h) : nullptr;
     if (r == nullptr) Py_RETURN_NONE;
-    unpark_refs(o, *r);
+    unpark_refs(o, h);
     bump();
     Py_RETURN_NONE;
 }

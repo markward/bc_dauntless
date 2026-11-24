@@ -189,21 +189,27 @@ const std::vector<py::object>& field_names(PyTypeObject* t) {
                             "must be called with a dataclass type or instance");
             throw py::error_already_set();
         }
+        // HELD before anything below can run Python (field_sentinel's cold
+        // import, a field's `_field_type` read): the lookup's result is
+        // borrowed from the type (checkpoint A sweep A9a item 4).
+        const py::object hold = py::reinterpret_borrow<py::object>(d);
         PyObject* sentinel = field_sentinel();
         name_of(field_type, "_field_type");
         FieldNames fresh;
         fresh.type = py::reinterpret_borrow<py::object>(
             reinterpret_cast<PyObject*>(t));
-        const py::object hold = py::reinterpret_borrow<py::object>(d);
         Py_ssize_t pos = 0;
         PyObject* key;
         PyObject* field;
         while (PyDict_Next(d, &pos, &key, &field)) {
+            // The entry too: the read may empty the dict it came from.
+            const py::object key_hold = py::reinterpret_borrow<py::object>(key);
+            const py::object field_hold = py::reinterpret_borrow<py::object>(field);
             PyObject* kind = PyObject_GetAttr(field, field_type);
             if (kind == nullptr) throw py::error_already_set();
             const bool keep = kind == sentinel;
             Py_DECREF(kind);
-            if (keep) fresh.names.push_back(py::reinterpret_borrow<py::object>(key));
+            if (keep) fresh.names.push_back(key_hold);
         }
         *cache = std::move(fresh);
     }

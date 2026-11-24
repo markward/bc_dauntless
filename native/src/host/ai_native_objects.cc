@@ -2764,10 +2764,13 @@ PyObject* seq_remove_ai_by_index(PyObject* self, PyObject* index) {
 }
 
 PyObject* seq_get_ai(PyObject* self, PyObject* index) {
-    const cb::AiNodeRow* r = checked_node(self);
-    if (r == nullptr) return nullptr;
+    if (checked_node(self) == nullptr) return nullptr;
     Ref i(PyNumber_Long(index));
     if (!i) return nullptr;
+    // The row only AFTER int(index), which may run Python that moves it
+    // (OD-R7; checkpoint A sweep A9a item 2).
+    const cb::AiNodeRow* r = checked_node(self);
+    if (r == nullptr) return nullptr;
     Ref cur(ais_tuple_of(self, r));
     if (!cur) return nullptr;
     int overflow = 0;

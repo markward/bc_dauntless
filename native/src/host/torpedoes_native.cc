@@ -495,13 +495,22 @@ int put_mount(const Rec& rec, bool set, std::int64_t target, std::int64_t sub, c
 
 // Member `m` := `value` (the deleted descriptor's assignment: the value
 // checked first, nothing written when it is refused). 0, or -1.
+//
+// THE RECORD AGAIN AFTER A CONVERSION (checkpoint A sweep A9a item 2): a
+// value's check may run Python (a float subclass's __eq__, a point's
+// component read) that registers the torpedo (its parked record is deleted
+// and a table row made) or takes its row back (parked again). `rec` is the
+// caller's fetch from BEFORE the check, so every branch that converts
+// fetches the record again (`now`) before it writes.
 int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
+    Rec now;
     if (is_float_member(m)) {
         double v;
         const int ok = num(value, &v);
         if (ok < 0) return -1;
         if (ok == 0) return cannot_hold(m, value, "not a number the torpedo row holds exactly");
-        return put_f(rec, m, v);
+        if (rec_of(t, &now, kMembers[m].name) < 0) return -1;
+        return put_f(now, m, v);
     }
     switch (m) {
         case kVelocity:
@@ -520,7 +529,8 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
                     return cannot_hold(m, value,
                                        m == kVelocity ? "not a TGPoint3" : "not a TGPoint3 or None");
             }
-            if (put_v(rec, m, set, v) < 0) return -1;
+            if (rec_of(t, &now, kMembers[m].name) < 0) return -1;
+            if (put_v(now, m, set, v) < 0) return -1;
             return m == kVelocity ? reg::scan_follow(t, m) : 0;
         }
         case kTargetOffset: {
@@ -533,7 +543,8 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
                 if (ok == 0)
                     return cannot_hold(m, value, "a TGPoint3 whose components are not numbers");
             }
-            if (put_v(rec, m, p != 0, v) < 0) return -1;
+            if (rec_of(t, &now, kMembers[m].name) < 0) return -1;
+            if (put_v(now, m, p != 0, v) < 0) return -1;
             // An offset that is no TGPoint3 reads back as itself (kept).
             return dict_set(t, n.offset_keep, p || value == Py_None ? nullptr : value);
         }
@@ -550,7 +561,9 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
                 if (put_mount(rec, false, -1, -1, {0.0, 0.0, 0.0}) < 0) return -1;
                 return dict_set(t, n.mount_keep, nullptr);
             }
-            Ref seq(PySequence_Fast(value, "not a sequence"));
+            // A private tuple: the number checks below may run Python that
+            // empties a list `value` (its item array would go with it).
+            Ref seq(PySequence_Tuple(value));
             if (!seq || PySequence_Fast_GET_SIZE(seq.get()) != 5) {
                 PyErr_Clear();
                 return cannot_hold(m, value, "not None or (target, x, y, z, subsystem)");
@@ -562,11 +575,12 @@ int write_member(PyObject* t, const Rec& rec, int m, PyObject* value) {
                 if (ok < 0) return -1;
                 if (ok == 0) return cannot_hold(m, value, "not None or (target, x, y, z, subsystem)");
             }
-            const std::int64_t th = ref_for(rec, it[0], cb::Kind::Object, "_mount_key");
+            if (rec_of(t, &now, kMembers[m].name) < 0) return -1;
+            const std::int64_t th = ref_for(now, it[0], cb::Kind::Object, "_mount_key");
             if (th == -3) return -1;
-            const std::int64_t sh = ref_for(rec, it[4], cb::Kind::Subsystem, "_mount_key");
+            const std::int64_t sh = ref_for(now, it[4], cb::Kind::Subsystem, "_mount_key");
             if (sh == -3) return -1;
-            if (put_mount(rec, true, th, sh, off) < 0) return -1;
+            if (put_mount(now, true, th, sh, off) < 0) return -1;
             return dict_set(t, n.mount_keep, value);
         }
     }
@@ -2304,10 +2318,13 @@ namespace {
 
 // A float member's setter: `self.<m> = float(v)`.
 PyObject* set_float(PyObject* self, PyObject* v, int m, const char* method) {
+    // The thread first; the record only AFTER float(v), which may run
+    // Python that registers the torpedo or takes its row back (A9a item 2).
     Rec rec;
     if (wrec_of(self, &rec, method) < 0) return nullptr;
     Ref f(PyNumber_Float(v));
     if (!f) return nullptr;
+    if (rec_of(self, &rec, method) < 0) return nullptr;
     if (put_f(rec, m, PyFloat_AS_DOUBLE(f.get())) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2430,10 +2447,15 @@ PyObject* get_damage_radius_factor(PyObject* self, PyObject*) {
 PyObject* set_guidance_lifetime(PyObject* self, PyObject* v) {
     Rec rec;
     if (wrec_of(self, &rec, "Torpedo.SetGuidanceLifetime") < 0) return nullptr;
+    // The record again after each float(v) (set_float's rule).
     Ref a(PyNumber_Float(v));
-    if (!a || put_f(rec, kGuidanceLifetime, PyFloat_AS_DOUBLE(a.get())) < 0) return nullptr;
+    if (!a || rec_of(self, &rec, "Torpedo.SetGuidanceLifetime") < 0 ||
+        put_f(rec, kGuidanceLifetime, PyFloat_AS_DOUBLE(a.get())) < 0)
+        return nullptr;
     Ref b(PyNumber_Float(v));
-    if (!b || put_f(rec, kGuidanceInitial, PyFloat_AS_DOUBLE(b.get())) < 0) return nullptr;
+    if (!b || rec_of(self, &rec, "Torpedo.SetGuidanceLifetime") < 0 ||
+        put_f(rec, kGuidanceInitial, PyFloat_AS_DOUBLE(b.get())) < 0)
+        return nullptr;
     Py_RETURN_NONE;
 }
 

@@ -212,3 +212,44 @@ def test_randomized_differential_against_the_deleted_body_hex():
             assert _hexrow(g) == _hexrow(x)
     finally:
         _end()
+
+
+def test_a_field_entry_is_held_across_its_kind_read():
+    """The record builder reads each field's kind (`_field_type`), which
+    can run Python for a record type that is not a real dataclass; that
+    read may empty the fields dict. The entry being read is held across it
+    (checkpoint A sweep A9a item 4): its key is alive and is the field."""
+    import gc
+    import weakref
+
+    class Key(str):
+        pass
+
+    seen = {}
+
+    class Field:
+        @property
+        def _field_type(self):
+            Record.__dataclass_fields__.clear()
+            gc.collect()
+            seen["alive"] = seen["key"]() is not None
+            return dataclasses._FIELD
+
+    class Record:
+        __dataclass_fields__ = {}
+
+        def __init__(self, ship):
+            self.ship = ship
+            self.surface_gu = 0.0
+
+    key = Key("surface_gu")
+    seen["key"] = weakref.ref(key)
+    Record.__dataclass_fields__[key] = Field()
+    del key
+    try:
+        w, (alpha, big, haven, other) = _scene()
+        got = _h.contacts_refresh((Record(alpha),), w.observer)[0]
+        assert seen["alive"] is True
+        assert type(got) is Record and got.surface_gu == 10.0 - 1.0
+    finally:
+        _end()

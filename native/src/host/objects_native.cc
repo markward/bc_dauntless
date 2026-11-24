@@ -699,6 +699,10 @@ int dying_of(PyObject* self) {
     if (r->_dying) return 1;
     double th;
     if (dying_threshold(&th) < 0) return -1;
+    // Fetched again: the threshold's read can run Python (its float()),
+    // which may move the row (OD-R7; checkpoint A sweep A9a item 2).
+    r = rec(self);
+    if (r == nullptr) return -1;
     return r->_life_time < th ? 1 : 0;
 }
 
@@ -975,7 +979,7 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     }
     if (b->parked == nullptr) return;
     copy_family(*b->parked, *row);
-    ships::unpark_refs(o, *row);  // the ship's references from their keeps
+    ships::unpark_refs(o, h);  // the ship's references from their keeps
     delete b->parked;
     b->parked = nullptr;
     // Fetched again: unpark_refs' side-list store may drop the last
@@ -3310,8 +3314,9 @@ PyObject* py_members(PyObject*, PyObject* o) {
     return out;
 }
 
-// combat_row_address(handle): the address of the object, subsystem or
-// condition row `handle` names, an int; None for no live row of those kinds.
+// combat_row_address(handle): the address of the object, subsystem,
+// condition or AI node row `handle` names, an int; None for no live row of
+// those kinds.
 // TEST ONLY, stateless: a row lives in its table's std::vector, which moves
 // every row when it grows, so a test proves a write that runs Python
 // mid-call (a __float__ that makes rows) lands on the moved row (OD-R7).
@@ -3325,6 +3330,8 @@ PyObject* py_row_address(PyObject*, PyObject* hv) {
         p = mirror().subsystem(h);
     else if (h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Condition)))
         p = mirror().condition(h);
+    else if (h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::AiNode)))
+        p = mirror().ai_node(h);
     if (p == nullptr) Py_RETURN_NONE;
     return PyLong_FromVoidPtr(const_cast<void*>(p));
 }

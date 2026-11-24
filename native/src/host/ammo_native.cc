@@ -154,7 +154,10 @@ PyObject* read_field(const Rec& r, Field f) {
 
 // The member's raw write, typed as the deleted descriptor took it
 // (OwnedScalar(bool): bool(v); OwnedScalar(int): int(v), int64).
-int write_field(const Rec& r, Field f, PyObject* v) {
+// The record is fetched only AFTER the conversion, which may run Python
+// that gives the type a row (its parked record is deleted) or takes the
+// row back (checkpoint A sweep A9a item 2).
+int write_field(PyObject* o, const char* method, Field f, PyObject* v) {
     std::int64_t x;
     if (f == Field::_unlimited) {
         const int t = PyObject_IsTrue(v);
@@ -163,6 +166,8 @@ int write_field(const Rec& r, Field f, PyObject* v) {
     } else if (to_i64(v, &x) < 0) {
         return -1;
     }
+    Rec r;
+    if (rec_of(o, &r, method) < 0) return -1;
     return put(r, f, x);
 }
 
@@ -228,7 +233,7 @@ PyObject* py_set_members(PyObject*, PyObject* args, PyObject* kw) {
             PyErr_Format(PyExc_KeyError, "no ammo member %R", k);
             return nullptr;
         }
-        if (write_field(r, f, v) < 0) return nullptr;
+        if (write_field(o, "ammo_set_members", f, v) < 0) return nullptr;
     }
     Py_RETURN_NONE;
 }

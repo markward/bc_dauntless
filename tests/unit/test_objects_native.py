@@ -740,6 +740,69 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
         _h.handle_of(pset)
 
 
+def test_unpark_writes_the_moved_row_after_the_targets_truth_test():
+    """ships unpark_refs: the kept target's truth test runs its __bool__,
+    which moves the ship's row; the references and `has_target` are
+    written to the moved row (checkpoint A sweep A9a item 2)."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
+    state = {}
+
+    class Target(ShipClass):
+        def __bool__(self):
+            if state.get("armed"):
+                state["armed"] = False
+                h = _h.handle_of(ship)
+                state["mover"] = m = row_growth.Mover(0, h, DamageableObject)
+                m._move()
+            return False
+
+    ship, target, sub = ShipClass(), Target(), ShipSubsystem("Aimed")
+    h = _h.handle_of(ship)
+    _h.combat_set_ref(h, native_combat._fid("ship_target"),
+                      _h.handle_of(target))
+    _h.combat_set_i(h, native_combat._fid("has_target"), 1)
+    native_combat._take_back_rows([h])
+    native_combat.drain()
+    assert ship.__dict__["_target_keep"] is target
+    # Named while parked: only the unpark's own write puts it on the row.
+    ship.__dict__["_target_subsystem_keep"] = sub
+    state["armed"] = True
+    native_combat._register_row(ship, "Object")
+    assert state["mover"].moved
+    row = _h.combat_dump(_h.handle_of(ship))
+    assert row["has_target"] == 0
+    assert row["ship_target"] == _h.handle_of(target)
+    assert row["_target_subsystem"] == _h.handle_of(sub)
+
+
+def test_the_dying_edge_reads_the_moved_row_after_the_thresholds_float(monkeypatch):
+    """SetDying's "was it dying" read: the threshold's float() runs Python
+    that moves the row and shortens the object's life; the life is read
+    from the moved row, so the object was dying already and SetDying(0)
+    (still dying by its life) marks no edge (checkpoint A sweep A9a item 2)."""
+    from engine.appc import contact_refresh
+    from engine.appc import objects as objects_mod
+    o = DamageableObject()
+    h = _h.handle_of(o)
+    mover = row_growth.Mover(objects_mod.DYING_THRESHOLD, h, DamageableObject)
+
+    class Threshold:
+        def __float__(self):
+            first = not mover.moved
+            value = float(mover)
+            if first:
+                _h.object_set_members(o, _life_time=1.0)
+            return value
+
+    marks = []
+    monkeypatch.setattr(contact_refresh, "mark_dirty", marks.append)
+    monkeypatch.setattr(objects_mod, "DYING_THRESHOLD", Threshold())
+    o.SetDying(0)
+    assert mover.moved
+    assert marks == []
+
+
 def test_object_init_drops_the_keep_after_the_scalars_then_reads_the_moved_row():
     """M1 (A6-1 fix round 1): the deleted body's order -- the scalars
     (`_containing_set = -1` among them) written before the keep's drop, so

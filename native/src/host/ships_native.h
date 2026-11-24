@@ -125,13 +125,15 @@ int write_slot(PyObject* ship, int i, PyObject* value);
 // row's referents kept in their `<name>_keep` and the parked fields -2 (a
 // keep answers; a handle can go stale while the ship has no row); at a new
 // row, each handle re-derived from its keep. A ShipClass's only (by its
-// real type): any other Object row is left alone. No Python code runs
-// beyond a module attribute read and an exact dict's item writes; any
-// error is cleared, and a C++ exception (an allocation's) loses the
+// real type): any other Object row is left alone. Python code can run in a
+// module attribute read, an exact dict's item writes (a dropped value's
+// dealloc) and the kept target's truth test; any error is cleared, and a C++ exception (an allocation's) loses the
 // references, never escapes.
 void park_refs(PyObject* o, const dauntless::combat::ObjectRow& row,
                dauntless::combat::ObjectRow& parked) noexcept;
-void unpark_refs(PyObject* o, dauntless::combat::ObjectRow& row) noexcept;
+// unpark_refs takes the row's HANDLE and fetches the row itself, after the
+// one read that runs Python (the kept target's truth test).
+void unpark_refs(PyObject* o, std::int64_t h) noexcept;
 
 // ── The method table's C functions (methods/ship.def) ──────────────────────
 using Fast = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);

@@ -459,3 +459,27 @@ def test_a_condition_member_write_lands_on_the_moved_row():
     ai_fields.put(cond, "_active", active)
     assert active.moved
     assert ai_fields.get(cond, "_active") is True
+
+
+def test_sequence_get_ai_reads_the_moved_row_after_int_of_its_index():
+    """SequenceAI.GetAI(index): int(index) runs Python that moves the
+    node's row and adds a child; the children are read from the moved row
+    (checkpoint A sweep A9a item 2)."""
+    from tests.helpers import row_growth
+    seq = SequenceAI(None, "S")
+    child = PlainAI(None, "c")
+    state = {"keep": []}
+
+    class Index:
+        def __index__(self):
+            if "moved" not in state:
+                state["moved"] = row_growth.grow_until_moved(
+                    _h.handle_of(seq), lambda: PlainAI(None, "x"),
+                    state["keep"])
+                seq.AddAI(child)
+            return 0
+
+        __int__ = __index__
+
+    assert seq.GetAI(Index()) is child
+    assert state["moved"]

@@ -201,3 +201,21 @@ def test_set_torpedo_script_runs_no_import(monkeypatch):
     assert "engine.appc.native_combat" not in seen
     assert pushed == [a]
     assert a.GetTorpedoScript() == "Tactical.Projectiles.QuantumTorpedo"
+
+
+def test_a_member_write_lands_in_the_row_its_conversion_registered():
+    """ammo_set_members: int(v) gives the type a row (its parked record is
+    deleted); the write goes to the row, the record fetched only after the
+    conversion (checkpoint A sweep A9a item 2)."""
+    a = TorpedoAmmoType("Photon", max_torpedoes=4)
+    forget_row(a)
+
+    class Count:
+        def __int__(self):
+            nc.register(a, "Ammo")
+            return 2
+
+        __index__ = __int__
+
+    _h.ammo_set_members(a, _available=Count())
+    assert _h.combat_dump(_h.handle_of(a))["_available"] == 2

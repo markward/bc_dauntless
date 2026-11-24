@@ -334,3 +334,83 @@ def test_an_off_main_expire_is_refused_first():
         assert t not in projectiles._active
     finally:
         App.g_kSetManager.DeleteSet("ExpireOffMain")
+
+
+# ── The record is fetched again after a conversion (A9a item 2) ─────────────
+
+class _Hooked(float):
+    """A float whose conversion / compare first runs `hook()` once."""
+
+    def __new__(cls, value, hook):
+        self = float.__new__(cls, value)
+        self.hook = hook
+        return self
+
+    def _run(self):
+        hook, self.hook = self.hook, None
+        if hook is not None:
+            hook()
+
+    def __float__(self):
+        self._run()
+        return float.__float__(self)
+
+    def __eq__(self, other):
+        self._run()
+        return float.__eq__(self, other)
+
+    __hash__ = float.__hash__
+
+
+@pytest.mark.parametrize("write", [
+    lambda t, v: t.SetDamage(v),
+    lambda t, v: _h.torpedo_set_members(t, _damage=v),
+], ids=["SetDamage", "set_members"])
+def test_a_float_write_lands_in_the_row_its_conversion_registered(live, write):
+    """float(v) / v's compare registers the torpedo: its parked record is
+    deleted and a row made. The write goes to the row (the record is
+    fetched again after the conversion), never the freed parked record."""
+    t = Torpedo()
+    write(t, _Hooked(9.0, lambda: projectiles._active.append(t)))
+    assert _h.combat_torp_dump(t.__dict__["_k3_row"])["damage"] == 9.0
+
+
+@pytest.mark.parametrize("write", [
+    lambda t, v: t.SetDamage(v),
+    lambda t, v: _h.torpedo_set_members(t, _damage=v),
+], ids=["SetDamage", "set_members"])
+def test_a_float_write_lands_in_the_record_its_conversion_parked(live, write):
+    """The other way: the conversion takes the row back; the write lands in
+    the parked record (it raised ValueError for the stale row)."""
+    t = Torpedo()
+    projectiles._active.append(t)
+    write(t, _Hooked(9.0, lambda: projectiles._active.remove(t)))
+    assert "_k3_row" not in t.__dict__
+    assert t.GetDamage() == 9.0
+
+
+def test_guidance_lifetime_lands_in_the_row_its_conversion_registered(live):
+    t = Torpedo()
+    t.SetGuidanceLifetime(_Hooked(7.25, lambda: projectiles._active.append(t)))
+    row = _h.combat_torp_dump(t.__dict__["_k3_row"])
+    assert (row["guidance_lifetime"], row["guidance_initial"]) == (7.25, 7.25)
+
+
+def test_a_point_write_lands_in_the_row_its_component_registered(live):
+    t = Torpedo()
+    p = TGPoint3(1.0, 2.0, 3.0)
+    p.z = _Hooked(3.0, lambda: projectiles._active.append(t))
+    _h.torpedo_set_members(t, _target_offset=p)
+    row = _h.combat_torp_dump(t.__dict__["_k3_row"])
+    assert row["target_offset"] == (1.0, 2.0, 3.0)
+
+
+def test_a_mount_key_list_emptied_by_its_number_check_is_still_written(live):
+    """The key's items are read from a private copy: a number check that
+    empties the caller's list changes nothing written."""
+    t = Torpedo()
+    key = [None, 1.0, 2.0, 3.0, None]
+    key[2] = _Hooked(2.0, key.clear)
+    _h.torpedo_set_members(t, _mount_key=key)
+    assert key == []
+    assert _member(t, "_mount_key") == (None, 1.0, 2.0, 3.0, None)
