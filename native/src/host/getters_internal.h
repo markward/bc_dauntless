@@ -342,6 +342,11 @@ PyObject* read_xform(PyObject* self);
 bool exact_handle(PyObject* x, std::uint32_t* i, std::uint32_t* g);
 PyObject* store_failed(const std::exception& e);
 PyObject* store_position_x(PyObject* x);
+// GetWorldLocation's x, y, z as the roster read takes them (getters_store.cc;
+// checkpoint A sweep A5b, R-t8-5): 1 with v[] filled, no point built, where
+// the C function's point would be read back as its slots' doubles; 0 with
+// *point the C function's point (NEW) otherwise; -1 with the error.
+int world_location_doubles(PyObject* self, double v[3], PyObject** point);
 PyObject* store_rotation_x(PyObject* x);
 PyObject* get_world_location(PyObject* self, PyObject*);
 PyObject* get_translate(PyObject* self, PyObject*);

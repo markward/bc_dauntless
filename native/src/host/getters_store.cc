@@ -247,6 +247,41 @@ PyObject* store_position_x(PyObject* x) {
     return r;
 }
 
+// The no-point twin of `c = GetWorldLocation(); c.x, c.y, c.z` for the
+// roster reads (planet_location; checkpoint A sweep A5b, R-t8-5). Taken
+// only where that pair could not differ from it: an exact handle (the
+// store read store_position_x would make) AND the point it would build
+// read back by point_doubles (make_point_nothrow's registered type is
+// g_vec.point, still stock: its slots the floats just written). The same
+// reads in the same order (`self._xform`, the store) and the same sites
+// counted (store_read, point_doubles); the point's allocation is what is
+// saved. Anything else builds the point exactly as before (*point).
+int world_location_doubles(PyObject* self, double v[3], PyObject** point) {
+    *point = nullptr;
+    PyObject* x = read_xform(self);
+    if (x == nullptr) return -1;
+    std::uint32_t i, g;
+    const PyTypeObject* built = registered_point_type();
+    if (exact_handle(x, &i, &g) && built != nullptr && built == g_vec.point && point_stock()) {
+        Py_DECREF(x);
+        fast_hit(kFastStoreRead);
+        std::array<double, 3> p;
+        try {
+            p = dauntless::transform_store().position(i, g);
+        } catch (const std::exception& e) {
+            store_failed(e);
+            return -1;
+        }
+        fast_hit(kFastPointDoubles);
+        v[0] = p[0];
+        v[1] = p[1];
+        v[2] = p[2];
+        return 1;
+    }
+    *point = store_position_x(x);
+    return *point != nullptr ? 0 : -1;
+}
+
 namespace {
 
 PyObject* store_position(PyObject* self) {

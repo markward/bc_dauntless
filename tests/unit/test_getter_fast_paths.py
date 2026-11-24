@@ -166,6 +166,22 @@ def test_the_planet_rows_take_their_fast_paths():
     assert out is False
 
 
+def test_the_planet_location_is_the_store_read_unless_the_point_is_patched(monkeypatch):
+    """Checkpoint A sweep A5b (R-t8-5): an ObjectClass planet's location
+    comes from the store with the same sites as before (the store read, the
+    point's doubles) and no TGPoint3 built for it; a patched TGPoint3 slot
+    still builds the point and reads it as Python does."""
+    p = Planet()
+    p.SetTranslateXYZ(7.0, 8.0, 9.0)
+    out, sites = _sites(p, "k2_planet_location")
+    assert out == (7.0, 8.0, 9.0)
+    assert sites == {"xform_dict", "store_read", "point_doubles"}
+    monkeypatch.setattr(TGPoint3, "x", property(lambda self: 42.0))
+    out, sites = _sites(p, "k2_planet_location")
+    assert out == (42.0, 8.0, 9.0)
+    assert sites == {"xform_dict", "store_read"}
+
+
 # ── the hook reports a generic call as generic ─────────────────────────────
 
 def test_an_override_is_never_called():

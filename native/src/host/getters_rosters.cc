@@ -110,7 +110,23 @@ int planet_location(PyObject* obj, PyObject* xyz[3]) {
     const int object = dauntless::host::objects::is_object_class(obj);
     if (object < 0) return -1;
     if (object) {
-        c.reset(get_world_location(obj, nullptr));  // the C function
+        // The C function: its doubles where no point need be built
+        // (world_location_doubles, R-t8-5), else its point.
+        double v[3];
+        PyObject* point;
+        const int got = world_location_doubles(obj, v, &point);
+        if (got < 0) return -1;
+        if (got == 1) {
+            for (int k = 0; k < 3; ++k) {
+                xyz[k] = PyFloat_FromDouble(v[k]);
+                if (xyz[k] == nullptr) {
+                    for (int j = 0; j < k; ++j) Py_CLEAR(xyz[j]);
+                    return -1;
+                }
+            }
+            return 0;
+        }
+        c.reset(point);
     } else {
         PyObject* name = get_world_location_name();
         if (name == nullptr) return -1;
