@@ -2103,6 +2103,15 @@ PyObject* make(PyObject* cls, PyObject* name) { return vcall(cls, {name}); }
 
 // isinstance / exact type.
 int isa(PyObject* o, const Ref& cls) { return PyObject_IsInstance(o, cls.get()); }
+// A native object whose REAL type is `cls` or a subclass (F3's is_object
+// shape), for a gate a record read follows: never PyObject_IsInstance,
+// which honours a `__class__` claiming the class (a Mock(spec=PhaserBank)
+// has no record, and the record functions reinterpret_cast its memory).
+// Checkpoint A sweep A7-X6 (memory safety). No error set.
+bool is_native(PyObject* o, const Ref& cls) {
+    return PyType_Check(cls.get()) && native_base::check(o) &&
+           PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(cls.get()));
+}
 bool exact(PyObject* o, const Ref& cls) {
     return reinterpret_cast<PyObject*>(Py_TYPE(o)) == cls.get();
 }
@@ -2464,19 +2473,20 @@ int pass4(PyObject* self, Setup& k) {
                 copy_pair(prop, "GetMaxCondition", child.get(), "SetMaxCondition") < 0 ||
                 copy_pair(prop, "GetTargetable", child.get(), "SetTargetable") < 0)
                 return -1;
-            int is;
-            if ((is = isa(child.get(), k.PhaserBank)) != 0) {
-                if (is < 0 || copy_energy_weapon_fields(child.get(), prop) < 0) return -1;
-            } else if ((is = isa(child.get(), k.PulseWeapon)) != 0) {
-                if (is < 0 || copy_energy_weapon_fields(child.get(), prop) < 0 ||
+            // The writes go into the child's record: by its REAL type
+            // (is_native; A7-X6). A lookalike gets none.
+            if (is_native(child.get(), k.PhaserBank)) {
+                if (copy_energy_weapon_fields(child.get(), prop) < 0) return -1;
+            } else if (is_native(child.get(), k.PulseWeapon)) {
+                if (copy_energy_weapon_fields(child.get(), prop) < 0 ||
                     copy_weapon_field(prop, "GetCooldownTime", child.get(),
                                       ws::set_f<&ws::Pulse::_cooldown_time, "SetupProperties">) <
                         0)
                     return -1;
-            } else if ((is = isa(child.get(), k.TractorBeam)) != 0) {
-                if (is < 0 || copy_energy_weapon_fields(child.get(), prop) < 0) return -1;
-            } else if ((is = isa(child.get(), k.TorpedoTube)) != 0) {
-                if (is < 0 || copy_torpedo_tube_fields(child.get(), prop) < 0) return -1;
+            } else if (is_native(child.get(), k.TractorBeam)) {
+                if (copy_energy_weapon_fields(child.get(), prop) < 0) return -1;
+            } else if (is_native(child.get(), k.TorpedoTube)) {
+                if (copy_torpedo_tube_fields(child.get(), prop) < 0) return -1;
             }
             if (ccall_void(parent.get(), "AddChildSubsystem", {child.get()}) < 0) return -1;
             break;
