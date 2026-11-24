@@ -1526,6 +1526,8 @@ public:
     // so the next row past its free slots reallocates it. A vector doubles
     // when it grows: without this each test that grows the table to move a
     // row pays twice the rows of the one before. False for another kind.
+    // Throws std::logic_error while a released compute holds row references
+    // (refuse_during_compute, as register_row).
     bool shrink_row_table(int64_t h);
 
     const ObjectRow* object(int64_t h) const;

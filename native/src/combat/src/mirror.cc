@@ -2016,6 +2016,7 @@ bool Mirror::row_table_stats(int64_t h, RowTableStats* out) const {
     return false;
 }
 bool Mirror::shrink_row_table(int64_t h) {
+    refuse_during_compute("shrink_row_table");  // it moves every row
     if (h < 0) return false;
     if (handle_is_kind(h, static_cast<int64_t>(Kind::Object))) objects_.rows.shrink_to_fit();
     else if (handle_is_kind(h, static_cast<int64_t>(Kind::Subsystem))) subsystems_.rows.shrink_to_fit();

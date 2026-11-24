@@ -127,6 +127,22 @@ TEST(Mirror, RegisterAndUnregisterThrowWhileAComputeIsReleased) {
     EXPECT_FALSE(f.m.valid(s));
 }
 
+// The TEST-ONLY shrink moves every row of a table: refused under a released
+// compute like every other change of a table's storage (A9d fix round 1, M2).
+TEST(Mirror, ShrinkRowTableIsRefusedDuringACompute) {
+    Fixture f;
+    const int64_t h = f.m.register_row(Kind::Object, 1, 1, 5);
+    Mirror::RowTableStats before;
+    ASSERT_TRUE(f.m.row_table_stats(h, &before));
+    compute_depth().fetch_add(1);
+    EXPECT_THROW(f.m.shrink_row_table(h), std::logic_error);
+    compute_depth().fetch_sub(1);
+    Mirror::RowTableStats after;
+    ASSERT_TRUE(f.m.row_table_stats(h, &after));
+    EXPECT_EQ(after.capacity, before.capacity);
+    EXPECT_TRUE(f.m.shrink_row_table(h));  // depth 0: allowed again
+}
+
 TEST(Mirror, StaleHandleRejected) {
     Fixture f;
     int64_t a = f.m.register_row(Kind::Subsystem);
