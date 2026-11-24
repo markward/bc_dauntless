@@ -521,11 +521,12 @@ class _NotAnObject(App.TGEventHandlerObject):
 
 
 def test_a_row_owner_that_is_no_object_class_is_refused(audio, scene):
-    """What A6-4d changed for the pump: a row owner that is no ObjectClass
-    has no native record and no Python path, so the pump refuses by name
-    (RuntimeError, the entry leading the message) instead of asking its
-    GetWorldLocation attribute. Nothing in the engine attaches one: here an
-    attached ship's class is swapped under the record."""
+    """What A6-4d changed for the pump: a row owner is routed by TYPE, not
+    by "has a record". One that is no ObjectClass has no Python path, so
+    the pump refuses by name (RuntimeError, the entry leading the message),
+    even though this one still HAS its record (before, a record sent it to
+    the store read). Nothing in the engine attaches one: here an attached
+    ship's class is swapped under the record."""
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
     own = _ship(s, "Own", (1.0, 2.0, 3.0))
