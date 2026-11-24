@@ -84,14 +84,25 @@ from __future__ import annotations
 import _dauntless_host as _h
 
 from engine.appc import contact_refresh
-from engine.core.ids import implements
+from engine.core.ids import TGObject as _TGObject, implements
 
 
 def target_id(target) -> int:
     """The count key of a ship's target: its GetObjID(), -1 for none.
     ShipClass.SetTarget's C function (ships_native.cc index_target) keys an
-    ObjectClass target in C and asks this for any other referent."""
-    if target is None or not implements(target, "GetObjID"):
+    ObjectClass target in C and asks this for any other referent.
+
+    ONE KEY PER INDEX: an App object (a TGObject by its real type) is keyed
+    by TGObject's own C GetObjID (`_GET_OBJ_ID`), the id the C writers use,
+    whatever a subclass defines or a patch assigns (Ruling OVR-1: native
+    code ignores Python overrides). A reader that asked the override would
+    look under a key nothing was written under. Anything else (a test
+    double) is asked by attribute."""
+    if target is None:
+        return -1
+    if _TGObject in type(target).__mro__:
+        return int(_GET_OBJ_ID(target))
+    if not implements(target, "GetObjID"):
         return -1
     return int(target.GetObjID())
 
@@ -346,3 +357,8 @@ _ShipClass, _Nebula, _Planet, _Sun = _configure()
 #: count whatever a subclass defines or a patch assigns later (Ruling OVR-1:
 #: native code ignores Python overrides; Python callers still see them).
 _GET_TARGET = _ShipClass.__dict__["GetTarget"]
+
+
+#: TGObject and its own C GetObjID, captured at import as `_GET_TARGET` is:
+#: the id every C writer of the index keys an App object under (target_id).
+_GET_OBJ_ID = _TGObject.__dict__["GetObjID"]

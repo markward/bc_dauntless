@@ -384,3 +384,34 @@ def test_target_has_one_writer():
     assert owners == set(), owners
     import _dauntless_host as _h
     assert "SetTarget" in dict(_h.method_table("ShipClass"))
+
+
+# ── one key per index (checkpoint A sweep A9a item 14) ───────────────────────
+
+class _OwnId(ShipClass):
+    """A target class with its own GetObjID (a mod's)."""
+
+    def GetObjID(self):
+        return 424242
+
+
+def test_a_target_overriding_get_obj_id_is_read_under_the_key_it_was_written():
+    """SetTarget writes the index under the target's C id (native code
+    ignores Python overrides); the readers ask under the same key, never the
+    override's answer."""
+    pSet = _set()
+    a, b = _ship("A"), _ship("B")
+    odd = _OwnId()
+    odd.SetName("Odd")
+    for obj, name in ((a, "A"), (b, "B"), (odd, "Odd")):
+        pSet.AddObjectToSet(obj, name)
+    a.SetTarget(odd)
+    b.SetTarget(odd)
+    assert odd.GetObjID() == 424242                    # a Python caller: the override
+    assert _count(pSet, odd) == 2
+    assert set_index.targeting(pSet, odd) == [a, b]
+    assert set_index.popularity(pSet, a, odd) == 1.0
+    # ... and the odd ship's own targets are counted under their keys.
+    odd.SetTarget(a)
+    assert _count(pSet, a) == 1
+    assert set_index.targeting(pSet, a) == [odd]
