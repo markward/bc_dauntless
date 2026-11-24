@@ -3514,11 +3514,19 @@ PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     // The RepairSubsystem class, cached at first use (a strong reference).
     static PyObject* bay_cls = nullptr;
     if (bay_cls == nullptr) bay_cls = mod_attr("engine.appc.subsystems", "RepairSubsystem");
-    const int is_bay = bay_cls == nullptr ? -1 : PyObject_IsInstance(obj, bay_cls);
-    if (is_bay < 0) {
+    if (bay_cls == nullptr) {
         Py_DECREF(sub);
         return nullptr;
     }
+    // Its REAL type decides (F3's is_object shape): a native object whose
+    // type is RepairSubsystem or a subclass. Never PyObject_IsInstance,
+    // which honours a `__class__` claiming the class (a
+    // Mock(spec=RepairSubsystem)): such an object has no record, and the
+    // toggle reads one through rrec (a reinterpret_cast of its memory).
+    // Checkpoint A sweep A7-X5 (memory safety). A lookalike only passes the
+    // event on.
+    const bool is_bay = PyType_Check(bay_cls) && native_base::check(obj) &&
+                        PyObject_TypeCheck(obj, reinterpret_cast<PyTypeObject*>(bay_cls));
     if (is_bay && sub != Py_None) {
         PyObject* r = rp_handle_increase_priority(obj, sub);
         if (r == nullptr) {

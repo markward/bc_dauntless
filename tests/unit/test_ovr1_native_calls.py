@@ -171,6 +171,65 @@ def test_the_repair_priority_handler_calls_the_c_call_next_handler(
     assert patched == [1]
 
 
+class _SubEvent:
+    def __init__(self, sub):
+        self._sub = sub
+
+    def GetObjPtr(self):
+        return self._sub
+
+
+def test_a_bay_lookalike_is_not_read_as_a_bay():
+    """Checkpoint A sweep A7-X5 (memory safety, F3's class): the handler
+    toggles only a REAL RepairSubsystem (a native object of that type): a
+    Mock(spec=RepairSubsystem) claims the class through `__class__`
+    (isinstance is True) but has no record, which the C toggle would read
+    through a reinterpret_cast of its memory. The toggle's first step is
+    its main-thread check, so run off the main thread: the toggle is never
+    entered for the lookalike (no refusal), and the event passes on
+    through its CallNextHandler."""
+    from unittest import mock
+    from engine.appc import subsystems
+    fake = mock.Mock(spec=RepairSubsystem)
+    assert isinstance(fake, RepairSubsystem)
+    evt = _SubEvent(SensorSubsystem("Sensors"))
+    assert _off_main(
+        lambda: subsystems.HandleRepairPriorityEvent(fake, evt)) is None
+    fake.CallNextHandler.assert_called_once_with(evt)
+
+
+def test_a_real_bay_enters_the_toggle():
+    """The control: a real bay does enter the toggle (off the main thread,
+    its main-thread refusal)."""
+    from engine.appc import subsystems
+    bay = RepairSubsystem("Repair")
+    evt = _SubEvent(SensorSubsystem("Sensors"))
+    err = _off_main(lambda: subsystems.HandleRepairPriorityEvent(bay, evt))
+    assert isinstance(err, RuntimeError)
+    assert "HandleIncreasePriority" in str(err) and "main thread" in str(err)
+
+
+def test_a_real_bay_still_toggles_from_the_priority_event():
+    """The real bay keeps its toggle under the real-type gate (one team:
+    the waiting entry promotes to the head), and the chain goes on."""
+    from engine.appc import subsystems
+    from engine.appc.properties import RepairSubsystemProperty
+    from engine.appc.subsystems import ShipSubsystem
+    bay = RepairSubsystem("Repair")
+    prop = RepairSubsystemProperty("Repair")
+    prop.SetNumRepairTeams(1)
+    bay.SetProperty(prop)
+    a, b = ShipSubsystem("a"), ShipSubsystem("b")
+    for s in (a, b):
+        s.SetMaxCondition(1000.0)
+        s.SetCondition(100.0)
+    assert bay.AddToRepairList(a) == 1 and bay.AddToRepairList(b) == 1
+    assert bay._repair_queue() == (a, b)
+    assert subsystems.HandleRepairPriorityEvent(bay, _SubEvent(b)) is None
+    assert bay._repair_queue() == (b, a)
+    bay._clear_repair_queue()
+
+
 # ── articulation.leaf_for's GetScript ────────────────────────────────────
 
 class _ScriptOverride(ShipClass):
