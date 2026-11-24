@@ -222,7 +222,6 @@ const char* k0_reason_name(K0Reason r) {
         case K0Reason::Parent: return "parent";
         case K0Reason::Unrepresentable: return "unrepresentable";
         case K0Reason::UnknownKind: return "unknown_kind";
-        case K0Reason::Watcher: return "watcher";
         case K0Reason::kCount: break;
     }
     return "?";
@@ -324,9 +323,6 @@ void energy_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
 void pulse_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
     if (w == nullptr) return refuse(s, K0Reason::StaleRow);
-    // A watcher the weapon does not own (WATCH_ALWAYS) runs its own
-    // `_update` at the step's last line: the whole step is refused.
-    if (w->pulse()._watch_checks < 0) return refuse(s, K0Reason::Watcher);
     if (w->pulse()._cooldown_remaining > 0.0)
         push_float(s, Field::_cooldown_remaining,
                    py_max(0.0, w->pulse()._cooldown_remaining - dt));
@@ -342,7 +338,6 @@ void pulse_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
 void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
     if (w == nullptr) return refuse(s, K0Reason::StaleRow);
-    if (w->pulse()._watch_checks < 0) return refuse(s, K0Reason::Watcher);
     // PulseWeapon.GetChargePercentage (WS:2841).
     const double value =
         (w->energy()._max_charge <= 0.0) ? 0.0 : w->energy()._charge_level / w->energy()._max_charge;

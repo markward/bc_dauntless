@@ -1159,24 +1159,7 @@ PyObject* ew_update_charge(PyObject* self, PyObject* dt_obj) {
         if (!pulse) Py_RETURN_NONE;
         // The watcher line, on the record the step just wrote.
         const cb::K0Step w = cb::pulse_watch(m, h);
-        if (w.refusal) {
-            if (*w.refusal != cb::K0Reason::Watcher) return refused(self, *w.refusal);
-            // A watcher the cannon does not own (its own `_update`): the
-            // deleted line, `self._charge_watcher._update(pct)`, called.
-            const Row* rr = m.subsystem(h);
-            const double mx = rr != nullptr ? rr->energy()._max_charge : 0.0;
-            const double pct = mx <= 0.0 ? 0.0 : rr->energy()._charge_level / mx;
-            PyObject* slot = sh::slot_get(self, NM("_charge_watcher"));
-            if (slot == nullptr) {
-                if (!PyErr_Occurred()) PyErr_SetString(PyExc_AttributeError, "_charge_watcher");
-                return nullptr;
-            }
-            Ref watcher(Py_NewRef(slot));
-            Ref v(PyFloat_FromDouble(pct));
-            if (!watcher || !v) return nullptr;
-            Ref out(PyObject_CallMethod(watcher.get(), "_update", "O", v.get()));
-            return out ? none() : nullptr;
-        }
+        if (w.refusal) return refused(self, *w.refusal);
         apply_step(m, h, w);
         m.bump_epoch();
         if (step_effect(self, w) < 0) return nullptr;

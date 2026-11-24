@@ -557,23 +557,6 @@ TEST(K0Charging, PulseDepleteStopsThenWatcherLine) {
     q.w.k.end();
 }
 
-TEST(K0Charging, PulseWatcherNotOwnedIsRefused) {
-    // `_watch_checks` WATCH_ALWAYS (-1): a watcher the weapon does not own
-    // (a subclass, another weapon's) runs its own `_update` -- the whole
-    // weapon is refused, decided before any write.
-    Pulse q(0.5);
-    q.w.m.set_i(q.p, Field::_watch_checks, -1);
-    const K0Step s = step_pulse(q.w.m, q.p, kDt);
-    ASSERT_TRUE(s.refusal);
-    EXPECT_EQ(*s.refusal, K0Reason::Watcher);
-    EXPECT_TRUE(s.writes.empty());
-    q.w.k.begin({q.ship}, kDt, kNow);
-    EXPECT_EQ(q.w.run(), (V{"DONE"}));
-    EXPECT_EQ(q.w.refusals(), (V{"watcher 1"}));
-    EXPECT_EQ(q.w.m.get_f(q.p, Field::_cooldown_remaining), 0.5);
-    EXPECT_STREQ(k0_reason_name(K0Reason::Watcher), "watcher");
-}
-
 TEST(K0Charging, AnIdenticalWatcherValueIsNotLogged) {
     // Phase 6 A2: an idle full cannon's watcher line commits the value the
     // watcher already holds (`_watch_value` mirrors the owned watcher's
@@ -893,18 +876,18 @@ TEST(K0Charging, EachRefusalReasonIsReportedOnce) {
     // DONE's refused_new: the reasons counted for the first time since
     // reset_counts, one bit each (the driver logs one line per reason).
     Pulse q(0.5);
-    q.w.m.set_i(q.p, Field::_watch_checks, -1);  // watcher
-    q.w.k.begin({-1, q.ship}, kDt, kNow);         // no_row
+    q.w.m.set_ref(q.p, Field::_parent_subsystem, kRefUnrepresentable);  // parent
+    q.w.k.begin({-1, q.ship}, kDt, kNow);                                 // no_row
     K0Record r = q.w.k.next();
     EXPECT_EQ(r.refused_new,
               (1u << static_cast<int>(K0Reason::NoRow)) |
-                  (1u << static_cast<int>(K0Reason::Watcher)));
+                  (1u << static_cast<int>(K0Reason::Parent)));
     q.w.k.end();
     q.w.k.begin({-1, q.ship}, kDt, kNow);
     r = q.w.k.next();
     EXPECT_EQ(r.refused_new, 0u);  // already reported
     q.w.k.end();
-    EXPECT_EQ(q.w.refusals(), (V{"no_row 2", "watcher 2"}));
+    EXPECT_EQ(q.w.refusals(), (V{"no_row 2", "parent 2"}));
     q.w.k.reset_counts();
     q.w.k.begin({-1}, kDt, kNow);
     EXPECT_EQ(q.w.k.next().refused_new,
@@ -1318,7 +1301,7 @@ TEST(K0Charging, Protocol) {
     EXPECT_FALSE(w.k.open());
     EXPECT_STREQ(k0_kind_name(K0Kind::HOLD_STOP), "HOLD_STOP");
     EXPECT_EQ(static_cast<int>(K0Kind::kCount), 5);  // no RUN_PYTHON
-    EXPECT_EQ(static_cast<int>(K0Reason::kCount), 9);  // no override, audit
+    EXPECT_EQ(static_cast<int>(K0Reason::kCount), 8);  // no override, audit, watcher
     EXPECT_STREQ(k0_reason_name(K0Reason::NotWeaponSystem), "not_weapon_system");
     EXPECT_STREQ(k0_reason_name(K0Reason::SlotHeal), "slot_heal");
 }

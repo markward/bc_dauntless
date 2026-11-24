@@ -28,10 +28,10 @@ from tests.helpers.k0_fight import DT, World  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 PHASER = 0
-#: The nine K0Reason names left once `override` and `audit` went.
+#: The eight K0Reason names left once `override`, `audit` and `watcher`
+#: (checkpoint A sweep A3, M9: no producer wrote `_watch_checks` -1) went.
 REASONS = {"no_row", "not_weapon_system", "stale_row", "slot_heal",
-           "power_level", "parent", "unrepresentable", "unknown_kind",
-           "watcher"}
+           "power_level", "parent", "unrepresentable", "unknown_kind"}
 
 
 @pytest.fixture(autouse=True)

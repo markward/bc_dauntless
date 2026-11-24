@@ -62,9 +62,9 @@
 //       follows it), then, when the watcher has checks (`_watch_checks >
 //       0`), WATCH(weapon, old, new) with old the mirrored `_watch_value`:
 //       delivery fires the checks crossed between them (ruling E3: the
-//       handler reads the committed value). A watcher the weapon does not
-//       own (`_watch_checks` -1, WATCH_ALWAYS) runs its own `_update`: the
-//       cannon is refused whole (reason `watcher`) before any write.
+//       handler reads the committed value). The watcher is always the
+//       cannon's own (the C weapon_init makes and adopts it, ruling T10-2;
+//       `_watch_checks` is its check count, never negative).
 //       A native WATCH names the WEAPON: delivery finds its watcher then
 //       (`weapon._charge_watcher`), where Python's WATCH names the watcher
 //       object it was produced by -- the two differ only if a handler
@@ -123,9 +123,6 @@
 //     unrepresentable    anything else the mirror cannot answer (an
 //                        unnamed child, a property or ammo row it cannot
 //                        name)
-//     watcher            a pulse cannon whose charge watcher it does not own
-//                        (`_watch_checks` WATCH_ALWAYS: a subclass with its
-//                        own `_update`, another weapon's watcher)
 
 namespace dauntless::combat {
 
@@ -174,12 +171,11 @@ enum class K0Reason : int32_t {
     Parent,
     Unrepresentable,
     UnknownKind,
-    Watcher,
     kCount
 };
 // The Python counter key (k0_refusals): "no_row", "not_weapon_system",
 // "stale_row", "slot_heal", "power_level", "parent", "unrepresentable",
-// "unknown_kind", "watcher".
+// "unknown_kind".
 const char* k0_reason_name(K0Reason r);
 
 // One write a pure step makes, before the session logs it. Ref: a handle
@@ -225,8 +221,8 @@ K0Step step_pulse(const Mirror& m, int64_t weapon, double dt);
 // The watcher line on the mirror as it is now: the Watcher write of
 // GetChargePercentage() (WS:2841: 0.0 if `_max_charge <= 0.0` else
 // `_charge_level / _max_charge`), and WATCH (from the mirrored
-// `_watch_value` to it) when the watcher has checks. A row gone or a
-// watcher not owned (`_watch_checks` < 0) is refused (stale_row, watcher).
+// `_watch_value` to it) when the watcher has checks. A row gone is
+// refused (stale_row).
 K0Step pulse_watch(const Mirror& m, int64_t weapon);
 
 // The tube reload this ports: TorpedoTube.UpdateReload (WS:3589) and the

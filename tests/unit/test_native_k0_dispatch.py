@@ -34,7 +34,6 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
-from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
 from tests.helpers.k0_fight import (  # noqa: E402
     DT, GALAXY_VORCHA, World, charge_toggle_type, run_both,
 )
@@ -416,53 +415,11 @@ def test_none_child_is_skipped(monkeypatch):
     assert _reasons(counts).get("unrepresentable", 0) == 5, counts
 
 
-# ── The pulse watcher guard ──────────────────────────────────────────────────
-
-class _LoudWatcher(FloatRangeWatcher):
-    """A watcher whose _update K0 cannot stand in for."""
-    calls = 0
-
-    def _update(self, new_value):
-        _LoudWatcher.calls += 1
-        FloatRangeWatcher._update(self, new_value)
-
-
-# (test_replaced_watcher_keeps_k0_exact, test_replacing_a_watcher_detaches_
-# the_old_one and test_unadopted_watcher_owned_by_the_weapon_is_released left
-# with ruling T10-2: they pinned ChargeWatcherField's adoption of a watcher
-# assigned by hand. The C weapon_init makes and adopts the cannon's watcher,
-# and no SDK setter replaces it; test_weapons_native pins the adoption.)
-
-
-
-def test_unowned_watcher_cannon_is_refused(monkeypatch):
-    """A cannon whose record says its watcher is not one K0 stands in for
-    (`_watch_checks` -1: the kernel's refusal; since ruling T10-2 no engine
-    path writes it, the watcher being C-made and adopted, so the test writes
-    the record): the cannon is refused (`watcher`) every tick -- not
-    charged, its cooldown not run down, no `_update` called -- where the old
-    kernel handed it to Python (Stage 3b, spec 2026-11-13 §4.4)."""
-    ticks = 30
-    with monkeypatch.context() as mp:
-        w = World(mp, True, "k0_unowned_watcher")
-        try:
-            _LoudWatcher.calls = 0
-            w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
-            cannon = w.weapons("Vorcha", PULSE)[0]
-            cannon._charge_watcher = _LoudWatcher()
-            _sm.put(cannon, _watch_checks=-1)
-            _watch(w, cannon)
-            cannon.SetChargeLevel(cannon.GetMaxCharge() * 0.25)
-            _sm.put(cannon, _cooldown_remaining=0.5)
-            before = cannon.GetChargeLevel()
-            for _ in range(ticks):
-                w.tick()
-            assert cannon.GetChargeLevel() == before
-            assert _sm.get(cannon, '_cooldown_remaining') == 0.5
-            assert _LoudWatcher.calls == 0
-            assert _reasons(nc.counts()) == {"watcher": ticks}, nc.counts()
-        finally:
-            w.close()
+# (The pulse watcher guard left: ruling T10-2 made the cannon's watcher
+# C-made and adopted, so no engine path wrote `_watch_checks` -1, and
+# checkpoint A sweep A3 (M9) deleted the kernel's `watcher` refusal with
+# test_unowned_watcher_cannon_is_refused. test_weapons_native pins the
+# adoption.)
 
 
 # ── Delivery ───────────────────────────────────────────────────────────────
@@ -581,8 +538,7 @@ def test_counts_keys_and_reset(monkeypatch):
     # No "override" / "audit": deleted with their gates (Stage 3b).
     assert set(c["k0_refusals"]) == {
         "no_row", "not_weapon_system", "stale_row", "slot_heal",
-        "power_level", "parent", "unrepresentable", "unknown_kind",
-        "watcher"}
+        "power_level", "parent", "unrepresentable", "unknown_kind"}
     assert set(c["k0_logged"]) == {"deplete_stop", "reload", "watch",
                                    "hold_stop"}
     assert set(c["k0_entries"]) == {"LOOP_STOP", "TORPEDO_RELOAD", "WATCH"}
