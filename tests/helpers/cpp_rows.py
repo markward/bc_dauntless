@@ -7,6 +7,12 @@ METHOD row -- found by its registration syntax, with the function
 expression as written. The test then checks each expression is spelled
 through cxx_errors.h's guard. No build, no import of the engine.
 
+Fails closed: whatever looks like a registration but cannot be read (a
+table item that is neither a braced row nor a row macro of the same file,
+a row too short for its function field, a def type outside a scanned
+declaration, a METHOD row not of four fields) is recorded in
+Source.problems, which the guard reports.
+
 Text handling: comments and string/char literals are blanked first (the
 offsets kept), so a row in a comment or a docstring never counts; names
 and expressions are read from the raw text at the same offsets.
@@ -177,6 +183,12 @@ class Source:
         self.st = strip(self.raw)
         self.macros = macros(self.st)
         self.macro_defs = macro_defs(self.st)
+        # What the parser could not read (fail closed: each is a guard
+        # failure, never a skip).
+        self.problems: list[str] = []
+
+    def problem(self, pos: int, what: str) -> None:
+        self.problems.append(f"{self.rel}:{_line(self.raw, pos)} {what}")
 
     def entry(self, kind, role, key, a, b) -> Entry:
         return Entry(self.rel, _line(self.raw, a), kind, role, key,
@@ -193,64 +205,58 @@ _METHODDEF_EXPR = re.compile(r"\bPyMethodDef\s*\{")
 _FIXED_ROW = re.compile(r'\{\s*"[^"]*"\s*,([^{};]{1,400}?),\s*METH_', re.S)
 
 
-def _row_fields(src: Source, a: int, b: int, field: int, kind: str, role_of):
-    """One braced row's content s[a:b]: the entry at `field`."""
+_SENTINEL = re.compile(r"nullptr|NULL|0")
+
+
+def _row(src: Source, a: int, b: int, kind: str, roles, key=None) -> list[Entry]:
+    """One braced row's content src.st[a:b]: an entry per role. Empty braces
+    (a value-initialised def) and an all-null row (a table's sentinel) hold
+    no function; a row too short to hold every role's field is a problem."""
     fields = split_top(src.st, a, b)
-    if len(fields) <= field:
+    if not fields or all(_SENTINEL.fullmatch(src.st[x:y].strip()) for x, y in fields):
         return []
-    out = []
-    roles = role_of if isinstance(role_of, tuple) else ((field, role_of),)
-    key = src.text(*fields[0]) if fields else ""
-    for idx, role in roles:
-        if idx < len(fields):
-            out.append(src.entry(kind, role, key, *fields[idx]))
-    return out
+    need = max(idx for idx, _role in roles) + 1
+    if len(fields) < need:
+        src.problem(a, f"a {kind} row with {len(fields)} field(s): the guard reads its "
+                       f"function at field {need - 1} -- write every field")
+        return []
+    key = src.text(*fields[0]) if key is None else key
+    return [src.entry(kind, role, key, *fields[idx]) for idx, role in roles]
 
 
-def _macro_row(src: Source, name: str, kind: str, roles, seen: set):
-    """A table item NAME(...) whose #define is in this file: its body is the
-    row (checked once per macro)."""
-    if name not in src.macros or name in seen:
+def _macro_row(src: Source, a: int, b: int, name: str, kind: str, roles) -> list[Entry]:
+    """A table item NAME(...): NAME must be a function-like #define in this
+    file whose body is one braced row (that body is the row, read for every
+    use). Anything else is a problem: the guard cannot see the function."""
+    if name not in src.macros:
+        src.problem(a, f"{kind} table item {name}(...): not a function-like macro "
+                       "#define'd in this file -- the guard cannot read the row")
         return []
-    seen.add(name)
-    a, b = src.macros[name]
-    i = src.st.find("{", a, b)
+    ma, mb = src.macros[name]
+    i = src.st.find("{", ma, mb)
     if i < 0:
+        src.problem(ma, f"{kind} row macro {name}: its body is not a braced row")
         return []
-    j = close_of(src.st, i)
-    out = []
-    fields = split_top(src.st, i + 1, j)
-    for idx, role in roles:
-        if idx < len(fields):
-            out.append(src.entry(kind, role, name, *fields[idx]))
-    return out
+    return _row(src, i + 1, close_of(src.st, i), kind, roles, key=name)
 
 
-def _table(src: Source, i: int, j: int, kind: str, roles, seen: set):
-    """The braced initialiser src.st[i..j]: a list of rows, or one row."""
+def _table(src: Source, i: int, j: int, kind: str, roles, single: bool) -> list[Entry]:
+    """The braced initialiser src.st[i..j]: one row (`single`, a def or a
+    PyMethodDef{...} expression) or a table of rows. A table item that is
+    neither a braced row nor a same-file row macro is a problem."""
+    if single:
+        return _row(src, i + 1, j, kind, roles)
     out = []
-    k = i + 1
-    while k < j and src.st[k].isspace():
-        k += 1
-    if src.st[k] != "{" and not re.match(r"\w+\s*\(", src.st[k:j]):
-        fields = split_top(src.st, i + 1, j)
-        key = src.text(*fields[0]) if fields else ""
-        for idx, role in roles:
-            if idx < len(fields):
-                out.append(src.entry(kind, role, key, *fields[idx]))
-        return out
     for a, b in split_top(src.st, i + 1, j):
         if src.st[a] == "{":
-            c = close_of(src.st, a)
-            fields = split_top(src.st, a + 1, c)
-            key = src.text(*fields[0]) if fields else ""
-            for idx, role in roles:
-                if idx < len(fields):
-                    out.append(src.entry(kind, role, key, *fields[idx]))
+            out.extend(_row(src, a + 1, close_of(src.st, a), kind, roles))
+            continue
+        m = re.fullmatch(r"(\w+)\s*\(.*\)", src.st[a:b], re.S)
+        if m:
+            out.extend(_macro_row(src, a, b, m.group(1), kind, roles))
         else:
-            m = re.match(r"(\w+)\s*\(", src.st[a:b])
-            if m:
-                out.extend(_macro_row(src, m.group(1), kind, roles, seen))
+            src.problem(a, f'{kind} table item "{src.text(a, b)}": not a braced row or a '
+                           "row macro of this file -- the guard cannot read it")
     return out
 
 
@@ -260,15 +266,16 @@ def method_rows(src: Source) -> list[Entry]:
     METH_...} row (struct tables such as kTestFixed)."""
     out = []
     covered = []
-    seen = set()
     for rx in (_METHODDEF_DECL, _METHODDEF_EXPR):
         for m in rx.finditer(src.st):
             i = m.end() - 1
             j = close_of(src.st, i)
             if j < 0:
+                src.problem(i, "a PyMethodDef initialiser with no closing brace")
                 continue
             covered.append((i, j))
-            out.extend(_table(src, i, j, "methods", ((1, "meth"),), seen))
+            single = rx is _METHODDEF_EXPR or m.group(1) is None
+            out.extend(_table(src, i, j, "methods", ((1, "meth"),), single))
     for m in _FIXED_ROW.finditer(src.st):
         if any(a <= m.start() <= b for a, b in covered):
             continue
@@ -289,12 +296,39 @@ _GETSET_DECL = re.compile(r"\bPyGetSetDef\s+\w+\s*(\[[^\]]*\])?\s*=?\s*\{")
 
 def getset_rows(src: Source) -> list[Entry]:
     out = []
-    seen = set()
     for m in _GETSET_DECL.finditer(src.st):
         i = m.end() - 1
         j = close_of(src.st, i)
-        out.extend(_table(src, i, j, "getset", ((1, "get"), (2, "set")), seen))
+        out.extend(_table(src, i, j, "getset", ((1, "get"), (2, "set")),
+                          m.group(1) is None))
     return out
+
+
+# ── Every other mention of a def type ───────────────────────────────────────
+
+_DEF_TOKEN = re.compile(r"\b(PyMethodDef|PyGetSetDef)\b")
+
+
+def stray_defs(src: Source) -> None:
+    """A PyMethodDef / PyGetSetDef the readers above do not scan is a
+    problem (a row in a std::array, a vector filled at run time, a struct
+    member initialised elsewhere...). Accepted: a pointer or reference to
+    one (a scanned table's element), a std::span<PyMethodDef> (a view of a
+    scanned table), and the shapes the readers scan."""
+    readers = {"PyMethodDef": (_METHODDEF_DECL, _METHODDEF_EXPR),
+               "PyGetSetDef": (_GETSET_DECL,)}
+    for m in _DEF_TOKEN.finditer(src.st):
+        after = src.st[m.end():m.end() + 200]
+        if re.match(r"\s*(\*|&)", after):
+            continue
+        if any(rx.match(src.st, m.start()) for rx in readers[m.group(1)]):
+            continue  # the very regex its reader scans with
+        if (m.group(1) == "PyMethodDef" and re.match(r"\s*>", after)
+                and re.search(r"std::span\s*<\s*$", src.st[max(0, m.start() - 40):m.start()])):
+            continue
+        src.problem(m.start(), f"{m.group(1)} outside a scanned declaration "
+                               f'("{_collapse(src.raw[m.start():m.end() + 40])}"): declare the '
+                               f"rows as `{m.group(1)} name[] = {{...}}`")
 
 
 # ── Type slots ──────────────────────────────────────────────────────────────
@@ -387,6 +421,8 @@ def def_rows(src: Source) -> list[Entry]:
         j = close_of(src.st, i)
         fields = split_top(src.st, i + 1, j)
         if len(fields) != 4:
+            src.problem(i, "a METHOD row with %d field(s), not 4 (class, name, function, "
+                           "flags): the guard cannot read it" % len(fields))
             continue
         key = src.text(*fields[0]) + "." + src.text(*fields[1])
         out.append(src.entry("def", "meth", key, *fields[2]))

@@ -13,8 +13,10 @@ Two halves:
 
 * THE SOURCE GUARD reads native/src/host (tests/helpers/cpp_rows.py, no
   build) and fails on any registration not spelled that way, naming the
-  file, line and the spelling to use. A CPython function (`Py...`) and
-  `nullptr` are accepted by rule; ALLOW names the rest, each with a reason.
+  file, line and the spelling to use. It fails CLOSED: a row, table item
+  or def it cannot read is a failure too, never a skip. A function or
+  object CPython's headers declare (PyAPI_FUNC / PyAPI_DATA) and `nullptr`
+  are accepted by rule; ALLOW names the rest, each with a reason.
 * THE PROBES arm each signature's trampoline fault point
   (`_h.cxx_set_fault("entry.<sig>")`) and make exactly one call through a
   real entry: MemoryError proves the call went through that signature's
@@ -40,7 +42,7 @@ _METH = re.compile(_NS + r"meth<.+>\(\)")
 _GUARDED = re.compile(_NS + r"guarded<.+>")
 _NOTHROW = re.compile(_NS + r"nothrow<.+>")
 _NULL = re.compile(r"nullptr|NULL|0")
-_CPYTHON = re.compile(r"&?_?Py[\w.]*")
+_CPYTHON = re.compile(r"&?(_?Py\w+)(?:\.(?:tp|mp|sq|nb|am)_\w+)?")
 _DEF_FN = re.compile(r"\(?[\w:]+(<.*>)?\)?|SLOT\(\w+\)|GLOBAL_CALL\(\w+, ?\w+\)")
 
 # (file, key) -> why the entry is not spelled through the guard. `key` is
@@ -60,24 +62,61 @@ _GLOBAL_BANS = [
     (re.compile(r"\(\s*PyCFunction\s*\)"), "a C cast to PyCFunction"),
     (re.compile(r"#\s*define\s+(FASTCALL|FC|FAST|OBJ_FASTCALL)\b"), "a per-file cast macro"),
     (re.compile(r"PyCFunction\s+(fast|fc)\s*\("), "a per-file cast helper"),
+    (re.compile(r"(?:\.|->)\s*ml_meth\s*=(?!=)"),
+     "an ml_meth written outside a scanned row (a run-time or designated write)"),
 ]
 # Files that may cast to PyCFunction: the guard itself, and the method
 # table's Impl (it stores a trampoline of any signature as a PyCFunction).
 _BAN_EXEMPT = {"native/src/host/cxx_errors.h", "native/src/host/method_table.h"}
 
 
+def _cpython_symbols():
+    """Every function and object CPython's headers declare (PyAPI_FUNC /
+    PyAPI_DATA): a slot or getset may name one of these, and nothing else
+    with a Py prefix (an own `PyFoo_dealloc` is a raw entry)."""
+    import sysconfig
+    from pathlib import Path
+    inc = Path(sysconfig.get_paths()["include"])
+    assert (inc / "Python.h").is_file(), "no CPython headers at %s" % inc
+    decl = re.compile(r"PyAPI_(?:FUNC|DATA)\(([^()]|\([^()]*\))*\)\s*[\s*]*(\w+)")
+    out = set()
+    for h in inc.rglob("*.h"):
+        out.update(m.group(2) for m in decl.finditer(h.read_text(errors="replace")))
+    return out
+
+
+_CPYTHON_SYMBOLS = _cpython_symbols()
+
+
+def _is_cpython(x):
+    m = _CPYTHON.fullmatch(x)
+    return bool(m) and m.group(1) in _CPYTHON_SYMBOLS
+
+
+# Slots whose C signature is tp_dealloc's, void(PyObject*), but whose
+# contract is not: Guard<F, void(*)(PyObject*)> untracks the object and
+# reports unraisable, which is right for a dealloc only. A tp_finalize or
+# tp_del needs its own trampoline shape in cxx_errors.h first.
+_NOT_DEALLOC_SHAPE = {"tp_finalize", "tp_del"}
+
+
 def _accepted(e):
     x = e.expr
+    if e.role in _NOT_DEALLOC_SHAPE:
+        return _NULL.fullmatch(x) or _is_cpython(x)
     if e.kind == "methods":
         return _METH.fullmatch(x) or _NULL.fullmatch(x)
     if e.kind == "def":
         return _DEF_FN.fullmatch(x)
     if e.role == "tp_traverse":
-        return _NOTHROW.fullmatch(x) or _NULL.fullmatch(x) or _CPYTHON.fullmatch(x)
-    return _GUARDED.fullmatch(x) or _NULL.fullmatch(x) or _CPYTHON.fullmatch(x)
+        return _NOTHROW.fullmatch(x) or _NULL.fullmatch(x) or _is_cpython(x)
+    return _GUARDED.fullmatch(x) or _NULL.fullmatch(x) or _is_cpython(x)
 
 
 def _advice(e):
+    if e.role in _NOT_DEALLOC_SHAPE:
+        return ("guarded<> has tp_dealloc's shape only (untrack + unraisable): add a "
+                "%s trampoline shape to cxx_errors.h first" % e.role)
     if e.kind == "methods":
         return "write cxx_errors::meth<&f>() (cxx_errors.h THE GUARD)"
     if e.kind == "def":
@@ -93,15 +132,19 @@ def _what(e):
 
 
 def _scan():
+    """Every entry, and every place the parser could not read (fails
+    closed: an unreadable row is a guard failure, never a skip)."""
     entries, problems = [], []
     for src in cpp_rows.sources():
         entries += cpp_rows.method_rows(src)
         entries += cpp_rows.getset_rows(src)
+        cpp_rows.stray_defs(src)
         slots, probs = cpp_rows.slot_rows(src)
         entries += slots
-        problems += probs
+        problems += probs + src.problems
     for src in cpp_rows.def_sources():
         entries += cpp_rows.def_rows(src)
+        problems += src.problems
     return entries, problems
 
 
@@ -156,7 +199,7 @@ def test_every_raw_entry_is_registered_through_the_guard():
             bad.append("ALLOW %s has no reason" % (key,))
         if key not in used_allow:
             bad.append("ALLOW %s matches no entry: stale, delete it" % (key,))
-    assert not bad, "\n".join(sorted(bad))
+    assert not bad, "\n".join(sorted(set(bad)))
 
 
 _TRASHCAN = re.compile(r"\bPy_TRASHCAN_(\w+)\s*\(")
@@ -217,10 +260,15 @@ def test_the_parser_still_finds_the_rows():
     entries, _ = _scan()
     count = {}
     for e in entries:
-        if e.kind == "methods" and _NULL.fullmatch(e.expr):
-            continue  # a table's sentinel
+        if _NULL.fullmatch(e.expr):
+            continue  # an absent setter / slot: no function to check
         count[e.kind] = count.get(e.kind, 0) + 1
-    floors = {"def": 1000, "methods": 585, "slots": 70, "getset": 75}
+    # The plan's floors (a7b-plan.md §3.1.8), each below the count at
+    # checkpoint A sweep A7b fix round 1 (def 1029, methods 598, slots 80,
+    # getset 122), counted on FUNCTION positions only (a sentinel, an
+    # absent setter or slot is not one) and with a row macro counted once
+    # per use. A drop under one means a reader stopped matching.
+    floors = {"def": 1000, "methods": 590, "slots": 70, "getset": 115}
     for kind, floor in floors.items():
         assert count.get(kind, 0) >= floor, (
             "the parser found %d %s entries (floor %d): the parser broke, not the code"
