@@ -58,6 +58,15 @@ def _xyz(p):
     return (p.x, p.y, p.z)
 
 
+# The Python record fields the native record replaced (Stage 11+12 Task C2).
+# A write of one would land in the chunk's __dict__ and move nothing: it is
+# refused. (Not __slots__: the native type keeps CPython's own __dict__ for
+# the Python-object slots, and the engine reads it.)
+_DELETED_RECORD_NAMES = frozenset((
+    "_loc", "_vel", "_rot", "_current_angular_velocity", "_containing_set",
+    "_frame_hidden", "mass"))
+
+
 class DebrisChunk(_h.DebrisChunkBase):
     """The record's GetWorldLocation is the PIECE's centre (the component
     centroid in world space), not the parent's origin. The renderer instance
@@ -78,6 +87,13 @@ class DebrisChunk(_h.DebrisChunkBase):
     (it is born INSIDE its parent's sphere and recedes at
     kChunkSeparationSpeed, so without it the grind channel abrades the
     parent for the ~20 s it takes to clear)."""
+
+    def __setattr__(self, name, value):
+        if name in _DELETED_RECORD_NAMES:
+            raise AttributeError(
+                "DebrisChunk.%s is the native record's (read and write it "
+                "through the getters / _h.chunk_set)" % name)
+        super().__setattr__(name, value)
 
     def __init__(self, iid, origin_ship, component_cells, mass, radius,
                  scale, centroid_body, loc, rot, vel, angular, obj_id):

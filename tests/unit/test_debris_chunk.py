@@ -124,6 +124,36 @@ def test_the_chunk_record_is_the_pose_row_the_native_collision_step_reads():
     assert vel == (c.GetVelocity().x, c.GetVelocity().y, c.GetVelocity().z)
 
 
+#: The Python record fields the native record replaced (Stage 11+12 Task C2):
+#: a write of one would land in the chunk's __dict__ and change nothing.
+_DELETED_RECORD_NAMES = ("_loc", "_vel", "_rot", "_current_angular_velocity",
+                         "_containing_set", "_frame_hidden", "mass")
+
+
+@pytest.mark.parametrize("name", _DELETED_RECORD_NAMES)
+def test_a_write_of_a_deleted_record_field_is_refused(name):
+    """Checkpoint A sweep A3 (m12): a stale `chunk._loc = ...` raises
+    instead of landing silently in __dict__ while the record (the pose the
+    collision step reads) keeps its value."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    before = _h.chunk_row(c)
+    with pytest.raises(AttributeError, match=name):
+        setattr(c, name, TGPoint3(1.0, 2.0, 3.0))
+    assert name not in c.__dict__
+    assert _h.chunk_row(c) == before
+
+
+def test_the_python_object_slots_still_write():
+    """The refusal names only the deleted record fields: the Python-object
+    slots in __dict__ (`iid`, and any other name) still write."""
+    from engine.appc import debris_chunk as dc
+    c = _spawn(dc)
+    c.iid = 77
+    c.note = "kept"
+    assert c.iid == 77 and c.__dict__["note"] == "kept"
+
+
 def test_a_move_of_a_released_chunk_makes_no_orphan_row():
     """A chunk released (evicted, cleared: its row forgotten) that is moved
     afterwards (an ASK's SetTranslateXYZ) moves its own last record; it
