@@ -75,7 +75,8 @@ import math
 from engine.appc.math import TGPoint3
 from tests.helpers.impulse_oracle import impulse_output_fraction
 
-# Match _PlayerControl.FALLBACK_MAX_ACCEL in engine/host_loop.py:613.
+# The frozen law's value. The C law's is motion_step.h kFallbackMaxAccel,
+# held equal to this one by tests/unit/test_native_motion_kernel.py.
 # Used when a ship has no ImpulseEngineSubsystem with non-zero MaxSpeed
 # (i.e. test ships built with ShipClass() directly, before SetupProperties).
 FALLBACK_MAX_ACCEL = 1.0e9

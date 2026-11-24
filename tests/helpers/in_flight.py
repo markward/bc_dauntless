@@ -33,7 +33,9 @@ IN_FLIGHT_RESETS = (
     # Every TEST-ONLY seam, first: no test's observer runs inside a table's
     # reset (checkpoint A sweep A8b END-1a; Rulings CPA-3 D4, CPA-8 OD8).
     # One list (TEST_SEAMS below), so the per-test reset and the reset
-    # between a test's arms clear the same seams by construction.
+    # between a test's arms clear the same seams by construction. So a seam
+    # armed BEFORE a scene build that calls clear_in_flight is lost: arm a
+    # recorder or an observer after the build.
     ("tests.helpers.in_flight", "clear_test_seams"),
     ("engine.appc.ship_death", "reset"),
     # The per-ship breakup throttle, its pending and awaiting ships, the
@@ -201,7 +203,9 @@ _SPY_LISTS = ("tests.helpers.event_posts", "tests.helpers.shuttle_steps")
 import _dauntless_host as _h  # noqa: E402
 
 # Read once, when this module is first imported: at collection, or at the
-# first test's reset (tests/conftest.py), before any test has run.
+# first test's reset (tests/conftest.py), before any test has run. It is
+# whatever the timing was THEN, not the build's constants: something that
+# set the timing before this import would be what every reset restores.
 _OUTAGE_TIMING = tuple(_h.radiation_chunk_outage_timing())
 
 

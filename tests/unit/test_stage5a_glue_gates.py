@@ -1,5 +1,5 @@
 """Stage 5a Task 3: the native AI walk decides in C whether to call the two
-engine glue functions (their bodies stay Python).
+engine glue functions (their bodies are C too: ai_driver binds the names).
 
 Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 (R3, R8 class ii). ``ai_driver._ensure_select_target_initialized`` is called
@@ -8,11 +8,10 @@ for a SelectTarget-shaped preprocessor only while its
 falsy; ``ai_driver._sync_fire_script_target_subsystem`` only when the
 instance has ``lWeapons`` (getattr, AttributeError reads as absent) and
 ``idTargetedSubsystem`` in its own ``__dict__`` (the first two statements of
-the Python body). ``_sync_fire_script_target_subsystem`` is still called by
-module-global name when the gate passes, so its tests count by patching the
-name; ``_ensure_select_target_initialized``'s body is C, which the walk calls
-directly since Ruling OVR-1 (a patch of the name is not seen), so its tests
-count through the TEST-ONLY C observer (tests/helpers/glue_observers.py).
+the deleted Python body). The walk calls both C bodies directly since Ruling
+OVR-1 (a patch of either ai_driver name is not seen), so the tests count
+through the TEST-ONLY C observers (tests/helpers/glue_observers.py:
+observe_select, observe_sync).
 """
 import pytest
 

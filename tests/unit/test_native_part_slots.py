@@ -399,8 +399,9 @@ def test_each_trigger_bumps_generation(scene, trigger, monkeypatch):
 def test_slot_resolved_before_model_learned_reads_stale_after(
         scene, monkeypatch):
     """Review Focus 1: a slot resolved by the box rule before the leaf's
-    model was learned must read stale once `model_nearest_part` would
-    answer differently -- never the old part."""
+    model was learned must read stale once the learned model's nearest-part
+    query (C: mesh_queries::nearest_part) would answer differently -- never
+    the old part."""
     bop, _galaxy = scene
     art_members.forget(models=False, mounts=True)
     _cruise(bop)

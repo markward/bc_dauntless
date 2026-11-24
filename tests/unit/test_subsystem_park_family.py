@@ -26,7 +26,9 @@ CLASSES = (ss.HullSubsystem, ss.ShieldSubsystem, ss.PowerSubsystem,
            ws.TorpedoSystem, ws.PhaserSystem)
 
 #: Not the parked record's to keep: each is written again when the row is
-#: registered, from the class or the instance, never copied.
+#: registered, from the class or the instance, never copied. A NEW field
+#: that is re-written at registration must be added here with its reason;
+#: any other new row field belongs in copy_family.
 REDERIVED = {
     # Class facts (native_combat's registration flags).
     "dmg_class": "the damage rules' class flag",

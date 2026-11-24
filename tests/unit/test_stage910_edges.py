@@ -973,9 +973,9 @@ def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
 
 # ── the attribute body (B4 review m-2) ──────────────────────────────────────
 #
-# `detach_by_attributes` (aitree.cc) is the one body for every off-main
-# detach and for a row-less root with a GetAllAIsInTree (duck AIs). It is
-# compared here with the old Python body, frozen at b5a32ad60^ -- the
+# `detach_by_attributes` (aitree.cc) is the body for a root with no AiNode
+# row that has a GetAllAIsInTree (duck AIs); an off-main detach is refused
+# before it (the test above). It is compared here with the old Python body, frozen at b5a32ad60^ -- the
 # oracle -- whose departure, under Ruling OVR-1 option A (fix round 2 F4f),
 # is `_dispatch_lost_focus`'s C body (aitree_run), as the native detach
 # calls it directly, not the ai_driver global by name:

@@ -8,7 +8,8 @@ combat_stress plus the second Bird of Prey and realizes every ship through
 host_loop's own `realize_set_objects`, as the K2/K3 host differentials do:
 radii and shield hull boxes from the models, the Bird of Prey's per-part
 boxes DERIVED from its model and its leaf model learned (so a mount is
-attributed by `model_nearest_part`, not the box rule), K2 and K3 tracing the
+attributed by the model's nearest part, C mesh_queries::nearest_part, not
+the box rule), K2 and K3 tracing the
 real hull meshes, and a severed wing handed to the renderer with the real
 instance id.
 

@@ -314,7 +314,8 @@ def test_an_instance_level_hook_is_override_on_the_edges_only():
 
 def test_a_non_callable_class_attribute_is_the_stale_exception():
     """B1 review N-3 (standing): NONE by the flag, but not the narrow case,
-    so an edge asks Python (refresh_verdict) every time."""
+    so an edge takes the Python path every time (condition_edges.h: Stale
+    sends the core there)."""
     assert _h._test_method_flags(_Neither(), "GotFocus") == (NONE, _STALE)
 
 
