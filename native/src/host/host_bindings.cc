@@ -16376,8 +16376,8 @@ PyMethodDef field_native_def = {
 // statement for statement, with its reads made in place:
 //   * the FireScript gate (`lWeapons`, `idTargetedSubsystem` in __dict__),
 //     kept for direct callers;
-//   * pCodeAI -> ship: `_ship` (the slot getter's read) for an
-//     engine.appc.ai.ArtificialIntelligence; any other object has GetShip()
+//   * pCodeAI -> ship: the record's `_ship` (ai_get_ship, the C GetShip)
+//     for an engine.appc.ai.ArtificialIntelligence; any other object has GetShip()
 //     called (a type test, not an override check: programme spec §3.2);
 //   * App.TGObject_GetTGObjectPtr(id): THE OBJECT ID REGISTRY's C lookup
 //     (object_ids.h: the strong table, the weak one with a dead entry
@@ -16387,9 +16387,9 @@ PyMethodDef field_native_def = {
 //     GetTargetSubsystem and SetTargetSubsystem as their C functions
 //     (ships_native.h; C runtime phase 2 Task 13);
 //     any other ship has its methods called;
-//   * _subsystem_belongs_to: ShipSubsystem.GetParentShip / _climb_to_ship's
-//     `_parent_ship` / `_parent_subsystem` climb (a node that is not a
-//     ShipSubsystem has its GetParentSubsystem called), then, for a
+//   * _subsystem_belongs_to: the C climb_to_ship only (the record's
+//     `_parent_ship` / `_parent_subsystem` chain; no GetParentSubsystem is
+//     called on any node), then, for a
 //     ShipClass target, GetSubsystems' 12 slots read and compared as `in`
 //     does (any other target has GetSubsystems() called), inside the
 //     body's `try` (an Exception -> False);

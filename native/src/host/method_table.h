@@ -239,7 +239,11 @@ PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObjec
 // The TEST-ONLY App-call observer (OVR-1 slice 3e; the AddEvent seam's
 // shape, Ruling OVR-6): with `fn` set, every call_native call is handed to
 // fn(obj, name, args, body) in place of its body (`args` a tuple) and fn
-// calls body(obj, *args); nullptr clears it (one null check). Python:
+// calls body(obj, *args); nullptr clears it (one null check). Its scope,
+// both ways: it is PROCESS-WIDE while set (every call_native of every
+// family: the death walk, the tick queues, breakup, rocks, the event bus),
+// and it sees ONLY call_native: a C function called directly (call_fixed /
+// call_fixed0, a family's own C entry) never reaches it. Python:
 // method_table_set_call_observer(fn_or_None); the conftest per-test reset
 // clears it.
 void set_call_observer(PyObject* fn);

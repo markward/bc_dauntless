@@ -21,10 +21,11 @@
 //    OWN hooks (`_on_activated`, SetActive, ConditionScript's super()) are
 //    no verdict since Ruling OVR-1: the C bodies of the row's kind run
 //    (ai_walk.h THE PATCH RULE). Never leaves an error set.
-//  - condition_instance(cond, h): `cond._instance` as its OwnedKeptInstance
-//    descriptor reads it, with no Python run where the row proves it (the
-//    row's `cond_inst_set` 0 -> None, 1 -> `__dict__["_instance_keep"]`),
-//    else the attribute. Owned, or nullptr with an error.
+//  - condition_instance(cond, h): a ConditionScript's `_instance` slot
+//    (ai_native_objects.h THE SLOTS; the deleted OwnedKeptInstance
+//    descriptor's read), with no Python run where the row proves it (the
+//    row's `cond_inst_set` 0 -> None, 1 -> `__dict__["_instance"]`), else
+//    the attribute. Owned, or nullptr with an error.
 #pragma once
 
 #include <Python.h>

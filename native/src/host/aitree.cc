@@ -4406,8 +4406,10 @@ PyObject* lost_focus_dispatch(const Ctx& c, PyObject* node) {
 }
 
 // THE TREE DETACH (Stage 9+10 Task B4, spec §5.2 B-E5): ai_driver's
-// module dict (the script step's `_report_script_error`, `_dispatch_lost_
-// focus` for the attribute body). Borrowed, or nullptr with an error.
+// module dict, for the names a step loads from it at call time (the script
+// step's `_report_script_error`). `_dispatch_lost_focus` is NOT one of
+// them: the attribute body below calls its C body (lost_focus_dispatch)
+// directly. Borrowed, or nullptr with an error.
 PyObject* g_ai_driver = nullptr;  // engine.appc.ai_driver, held for good
 PyObject* driver_globals() {
     PyObject* mod = held_module(&g_ai_driver, "engine.appc.ai_driver");
@@ -4512,7 +4514,7 @@ PyObject* deactivate_tree_impl(PyObject* root) {
 }
 
 // `_h.aitree_deactivate_tree(root)` (Stage 9+10 Task B4, spec §5.2 B-E5):
-// ShipClass._deactivate_ai_tree's body.
+// the body of the deleted Python ShipClass._deactivate_ai_tree.
 PyObject* deactivate_tree_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1) {
         PyErr_SetString(PyExc_TypeError, "aitree_deactivate_tree(root)");

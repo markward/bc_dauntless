@@ -462,7 +462,8 @@ PyMethodDef kDefs[] = {
      "function on `obj` directly, as native code does."},
     {"method_table_set_call_observer", cxx_errors::meth<&set_call_observer>(), METH_FASTCALL,
      "method_table_set_call_observer(fn_or_None): TEST-ONLY. With a callable, "
-     "every native App call (call_native) calls fn(obj, name, args, body) in "
+     "every call_native call in the process (and only those: a direct C call "
+     "is not seen) calls fn(obj, name, args, body) in "
      "place of its body; fn calls body(obj, *args) (method_table.h)."},
 };
 
