@@ -1563,6 +1563,15 @@ void park_weapon_refs(PyObject* o, Row& p) noexcept {
 
 // Unpark's half: each -2 weapon reference re-derived from its keep.
 void rederive_weapon_refs(PyObject* o, Row* row) noexcept {
+    // A side entry's store or delete below may drop the last reference to
+    // its old value, whose dealloc may run Python that grows the table and
+    // moves the row (OD-R7): the row is fetched again after each
+    // (checkpoint A sweep A6-1 fix round 1, I2).
+    const std::int64_t own = base(o)->h;
+    auto again = [&]() {
+        row = has_row(o) ? mirror().subsystem_mut(own) : nullptr;
+        return row != nullptr;
+    };
     PyObject** dp = _PyObject_GetDictPtr(o);
     PyObject* d = dp != nullptr ? *dp : nullptr;
     if (d == nullptr || !PyDict_CheckExact(d)) return;
@@ -1606,14 +1615,16 @@ void rederive_weapon_refs(PyObject* o, Row* row) noexcept {
                                    : PyDict_DelItemString(d, "_target_list_unnamed");
                 if (rc < 0) PyErr_Clear();
                 Py_DECREF(still);
+                if (!again()) return;
             }
         }
     }
     if (row->kind() == cb::SubsystemKind::TorpedoSystem) {
         PyObject* side = PyDict_GetItemString(d, "_ammo_by_slot_unnamed");
         if (side != nullptr && PyDict_Check(side)) {
-            cb::SubsystemTorpedoSystem& t = row->torpedo_system_mut();
-            for (std::size_t i = 0; i + 1 < t._ammo_by_slot.size(); i += 2) {
+            Py_INCREF(side);  // held: a dealloc below may replace the dict's entry
+            for (std::size_t i = 0; i + 1 < row->torpedo_system()._ammo_by_slot.size(); i += 2) {
+                cb::SubsystemTorpedoSystem& t = row->torpedo_system_mut();
                 if (t._ammo_by_slot[i + 1] != cb::kRefUnrepresentable) continue;
                 PyObject* slot = PyLong_FromLongLong(t._ammo_by_slot[i]);
                 PyObject* ref = slot != nullptr ? PyDict_GetItem(side, slot) : nullptr;
@@ -1621,9 +1632,14 @@ void rederive_weapon_refs(PyObject* o, Row* row) noexcept {
                 t._ammo_by_slot[i + 1] = nh;
                 if (nh >= 0 && slot != nullptr && PyDict_DelItem(side, slot) < 0) PyErr_Clear();
                 Py_XDECREF(slot);
+                if (!again()) {
+                    Py_DECREF(side);
+                    return;
+                }
             }
             if (PyDict_GET_SIZE(side) == 0 && PyDict_DelItemString(d, "_ammo_by_slot_unnamed") < 0)
                 PyErr_Clear();
+            Py_DECREF(side);  // after the row's last use
         }
     }
 }
@@ -1686,6 +1702,10 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
 void rederive_refs(PyObject* o, Row* row) noexcept {
     if (n.property_keep == nullptr) return;  // install() never ran: no keeps
     rederive_weapon_refs(o, row);
+    // Fetched again: rederive_weapon_refs' side stores may run Python
+    // (a dropped entry's dealloc) that moves the row (OD-R7).
+    row = has_row(o) ? mirror().subsystem_mut(base(o)->h) : nullptr;
+    if (row == nullptr) return;
     row->_property = unparked_ref(o, row->_property, n.property_keep, cb::Kind::Property);
     row->_parent_ship = unparked_ref(o, row->_parent_ship, n.parent_ship_keep, cb::Kind::Object);
     row->_parent_subsystem =
@@ -3794,10 +3814,20 @@ int known_id(PyObject* obj, const char* method, std::int64_t* oid) {
 PyObject* known_write(PyObject* self, PyObject* obj, bool add) {
     const char* method = add ? "AddKnownObject" : "RemoveKnownObject";
     if (main_only(self, method) < 0) return nullptr;
-    bool row;
+    // The check reads (rrec: a stale handle's ValueError; nothing made for
+    // a row-less sensor, A6-1 fix round 1 M2) and trips the compute guard
+    // as wrec would; the write below takes wrec.
     {
-        const Row* r = wrec(self, method, &row);
+        const Row* r = rrec(self);
         if (r == nullptr) return nullptr;
+        if (has_row(self)) {
+            try {
+                cb::refuse_during_compute("a subsystem's record write");
+            } catch (const std::logic_error& e) {
+                PyErr_SetString(PyExc_RuntimeError, e.what());
+                return nullptr;
+            }
+        }
         constexpr auto want = cb::kind_of<Sensors>();
         if (r->kind() != cb::SubsystemKind::None && r->kind() != want) {
             kind_mismatch(*r, want, method);
@@ -3808,6 +3838,7 @@ PyObject* known_write(PyObject* self, PyObject* obj, bool add) {
     const int got = known_id(obj, method, &oid);
     if (got < 0) return nullptr;
     if (got == 0) Py_RETURN_NONE;
+    bool row;
     Row* r = wrec(self, method, &row);
     if (r == nullptr) return nullptr;
     Sensors* sn = part_mut<Sensors>(*r, method);
@@ -3968,6 +3999,13 @@ PyObject* py_set_condition(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         return nullptr;
     }
     return chain_set_condition(args[0], args[1], args[2], args[3]);
+}
+
+// subsystem_has_parked(sub): whether `sub` carries a parked record (the
+// record a row-less subsystem's writes make). TEST ONLY, stateless.
+PyObject* py_has_parked(PyObject*, PyObject* sub) {
+    if (!native_base::check(sub)) Py_RETURN_FALSE;
+    return PyBool_FromLong(base(sub)->sub_parked != nullptr);
 }
 
 // subsystem_refresh_refs(sub): the references re-derived from their keeps
@@ -4663,6 +4701,8 @@ PyMethodDef kDefs[] = {
      "CallNextHandler."},
     {"subsystem_record_kind", cxx_errors::meth<&py_record_kind>(), METH_O,
      "subsystem_record_kind(sub): (its kind record's name, powered) -- TEST ONLY."},
+    {"subsystem_has_parked", cxx_errors::meth<&py_has_parked>(), METH_O,
+     "subsystem_has_parked(sub): whether it carries a parked record (TEST ONLY)."},
     {"subsystem_refresh_refs", cxx_errors::meth<&py_refresh_refs>(), METH_O,
      "subsystem_refresh_refs(sub): the references' handles re-derived from their keeps."},
     {"subsystem_parent_ship", cxx_errors::meth<&py_parent_ship>(), METH_O,

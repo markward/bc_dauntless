@@ -851,9 +851,16 @@ void unpark_refs(PyObject* o, Row& row) noexcept {
 
 namespace {
 
-void park_refs_body(PyObject* o, const Row& row, Row& parked) {
+void park_refs_body(PyObject* o, const Row& live, Row& parked) {
     PyObject* d = exact_dict(o);
+    // A keep's store below replaces its old value: dropping the last
+    // reference to it may run Python (a dealloc) that grows the object
+    // table and moves the row (OD-R7), so the row is fetched again after
+    // each store (checkpoint A sweep A6-1 fix round 1, I2).
+    const std::int64_t oh = handle(o);
+    const Row* rp = &live;
     for (const RefDef& r : ref_defs()) {
+        const Row& row = *rp;
         const std::int64_t h = row.*r.field;
         std::int64_t p = h;
         if (h >= 0) {
@@ -867,9 +874,12 @@ void park_refs_body(PyObject* o, const Row& row, Row& parked) {
                 p = -2;
             else if (d != nullptr && PyDict_GetItemWithError(d, *r.keep) != nullptr)
                 p = -2;
+            rp = oh >= 0 ? mirror().object(oh) : nullptr;
+            if (rp == nullptr) return;  // the row went with the dealloc: nothing more to keep
         }
         parked.*r.field = p;
     }
+    const Row& row = *rp;
     parked.has_target = row.has_target;
     parked.has_ai = row.has_ai;
     // The consumers: every member unnamed (-2), in order. Their keep holds

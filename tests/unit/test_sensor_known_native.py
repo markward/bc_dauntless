@@ -221,3 +221,17 @@ def test_a_known_write_lands_on_the_row_moved_by_get_obj_id():
     assert _known(s) == (4242,)
     s.RemoveKnownObject(_MovingId())
     assert _known(s) == ()
+
+
+def test_a_swallowed_id_makes_no_record_for_a_row_less_sensor(monkeypatch):
+    """M2 (A6-1 fix round 1): the record check before GetObjID reads the
+    record (stale handle, compute tripwire, kind) without making a parked
+    one, so a swallowed id leaves a row-less sensor with none."""
+    s = SensorSubsystem.__new__(SensorSubsystem)      # no row, no record
+    assert _h.subsystem_has_parked(s) is False
+    swallow_observer.intercept(monkeypatch, lambda what, e: None)
+    s.AddKnownObject(_RaisingId())
+    s.RemoveKnownObject(_RaisingId())
+    assert _h.subsystem_has_parked(s) is False
+    s.AddKnownObject(App.ShipClass_Create())          # a write makes one
+    assert _h.subsystem_has_parked(s) is True

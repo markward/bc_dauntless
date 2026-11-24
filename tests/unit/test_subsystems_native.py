@@ -645,3 +645,82 @@ def test_the_parked_record_keeps_the_kind_record():
     assert _h.handle_of(shields) is not None
     assert _h.subsystem_record_kind(shields) == ("shields", True)
     assert shields.GetCurrentShields(2) == 30.0
+
+
+# ── A6-1 fix round 1 (I2): the references' re-derivation (rederive_refs)
+# stores and deletes side entries; dropping an entry's last reference runs
+# its dealloc (Python), which here grows the subsystem table until the row
+# moves. Every read and write after it lands on the moved row.
+
+from tests.helpers import row_growth
+
+
+class _DyingHook:
+    def __init__(self, hook):
+        self.hook = hook
+
+    def __del__(self):
+        self.hook()
+
+
+def _grows(sub):
+    return row_growth.Mover(0, _h.handle_of(sub),
+                            lambda: subsystems.ShipSubsystem("Grow"))
+
+
+def test_rederive_reads_the_moved_row_after_the_target_side_list():
+    from engine.appc.ships import ShipClass
+    from engine.appc.weapon_subsystems import PhaserSystem
+    ship = ShipClass()
+    ps = PhaserSystem("Phasers")
+    h = _h.handle_of(ps)
+    mover = _grows(ps)
+
+    def hook():
+        mover._move()
+        _h.combat_set_ref(h, native_combat._fid("_parent_ship"), -2)
+    _h.combat_set_ids(h, native_combat._fid("_target_list"), [-2])
+    ps.__dict__["_parent_ship_keep"] = ship
+    ps.__dict__["_target_list_unnamed"] = [object(), _DyingHook(hook)]
+    _h.subsystem_refresh_refs(ps)
+    assert mover.moved
+    assert _h.combat_dump(h)["_parent_ship"] == _h.handle_of(ship)
+
+
+def _torps_with_two_slots():
+    from engine.appc.weapon_subsystems import TorpedoAmmoType, TorpedoSystem
+    torps = TorpedoSystem("Torps")
+    a1 = TorpedoAmmoType("Quantum", launch_speed=1.0, power_cost=30.0,
+                         max_torpedoes=5)
+    h = _h.handle_of(torps)
+    _h.combat_set_ids(h, native_combat._fid("_ammo_by_slot"), [0, -2, 1, -2])
+    return torps, h, a1, TorpedoAmmoType
+
+
+def test_rederive_reads_the_moved_row_after_the_target_list_for_the_ammo():
+    torps, h, a1, _ammo = _torps_with_two_slots()
+    a0 = _ammo("Photon", launch_speed=1.0, power_cost=30.0, max_torpedoes=5)
+    mover = _grows(torps)
+    _h.combat_set_ids(h, native_combat._fid("_target_list"), [-2])
+    torps.__dict__["_target_list_unnamed"] = [object(),
+                                              _DyingHook(mover._move)]
+    torps.__dict__["_ammo_by_slot_unnamed"] = {0: a0, 1: a1}
+    _h.subsystem_refresh_refs(torps)
+    assert mover.moved
+    assert _h.combat_dump(h)["_ammo_by_slot"] == [
+        0, _h.handle_of(a0), 1, _h.handle_of(a1)]
+
+
+def test_rederive_reads_the_moved_row_after_an_ammo_entry_drop():
+    torps, h, a1, ammo_cls = _torps_with_two_slots()
+    mover = _grows(torps)
+
+    class _DyingAmmo(ammo_cls):
+        def __del__(self):
+            mover._move()
+    torps.__dict__["_ammo_by_slot_unnamed"] = {
+        0: _DyingAmmo("Photon", launch_speed=1.0, power_cost=30.0,
+                      max_torpedoes=5), 1: a1}
+    _h.subsystem_refresh_refs(torps)
+    assert mover.moved
+    assert _h.combat_dump(h)["_ammo_by_slot"][2:] == [1, _h.handle_of(a1)]

@@ -386,6 +386,11 @@ int log_broadcast_failure(PyObject* app, PyObject* text, PyObject* evt, PyObject
     PyObject* saved = PyErr_GetHandledException();
     PyErr_SetHandledException(exc);
     const int rc = call_meth_void(em, "_log_broadcast_failure", {text, evt});
+    // Not an exact inverse in one corner: PyErr_GetHandledException answers
+    // the topmost NON-EMPTY exc_info item, PyErr_SetHandledException writes
+    // the TOP item, so a handled exception of an outer item (an enclosing
+    // generator's) is left on the top item too. sys.exception() answers the
+    // same object either way (A6-1 fix round 1, M3).
     PyErr_SetHandledException(saved);
     Py_XDECREF(saved);
     Py_DECREF(em);
@@ -973,6 +978,11 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     ships::unpark_refs(o, *row);  // the ship's references from their keeps
     delete b->parked;
     b->parked = nullptr;
+    // Fetched again: unpark_refs' side-list store may drop the last
+    // reference to an old entry, whose dealloc may run Python that moves
+    // the row (OD-R7; A6-1 fix round 1, I2).
+    row = mirror().object_mut(h);
+    if (row == nullptr) return;
     // The leaf's interned id is the mirror's (articulation_native.h).
     row->art_leaf = row->members.art_leaf_set ? mirror().leaf_id(row->members.art_leaf_lower) : -1;
     // The set's handle as a fresh registration would have pushed it: the
@@ -2448,8 +2458,11 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Write w;
     if (!wrec(self, &w, "object_init")) return nullptr;
     if (std::strcmp(kind, "object") == 0) {
-        // Its Python first (a __setattr__, the dropped keep's dealloc), then
-        // the row: Python may grow the table and move the row (OD-R7).
+        // The deleted body's order: the name stores, the scalars, the keep's
+        // drop, the members. The stores (a __setattr__) and the drop (the
+        // old set's dealloc) may run Python that grows the table and moves
+        // the row (OD-R7), so the row is fetched again after each (A6-1 fix
+        // round 1, M1: a dealloc the drop runs reads a row naming no set).
         PyObject* empty = PyUnicode_FromString("");
         if (empty == nullptr) return nullptr;
         const int rc = PyObject_SetAttr(self, n.name, empty) < 0 ||
@@ -2459,6 +2472,11 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                            : 0;
         Py_DECREF(empty);
         if (rc < 0) return nullptr;
+        if (!wrec(self, &w, "object_init")) return nullptr;
+        w.r->_radius = 0.0;
+        w.r->_scale = 1.0;
+        w.r->_hidden = 0;
+        w.r->_containing_set = -1;
         PyObject** dp = _PyObject_GetDictPtr(self);
         if (dp != nullptr && *dp != nullptr && PyDict_DelItem(*dp, n.keep) < 0) {
             if (!PyErr_ExceptionMatches(PyExc_KeyError)) return nullptr;
@@ -2468,10 +2486,6 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     cb::ObjectRow& r = *w.r;
     if (std::strcmp(kind, "object") == 0) {
-        r._radius = 0.0;
-        r._scale = 1.0;
-        r._hidden = 0;
-        r._containing_set = -1;
         r.members.delete_me = false;
         r.members.hailable = false;
         r.members.scannable = true;
@@ -2617,6 +2631,13 @@ int set_containing_set(PyObject* o, PyObject* s) {
     }
     Py_DECREF(d);
     if (rc < 0) {
+        Py_XDECREF(old);
+        return -1;
+    }
+    // Fetched again: the keep's replacement or deletion may drop the last
+    // reference to the old referent, whose dealloc may run Python that
+    // grows the table and moves the row (OD-R7; A6-1 fix round 1, I2).
+    if (!wrec(o, &w, "ObjectClass._containing_set")) {
         Py_XDECREF(old);
         return -1;
     }

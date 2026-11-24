@@ -639,3 +639,125 @@ def test_the_name_index_prunes_dead_groups_when_one_is_added():
     live.AddName(name)
     assert _h.object_groups_index_entries(name) == 1
     assert _h.object_groups_holding(name) == [live]
+
+
+# ── A6-1 fix round 1 (I2): set_containing_set writes the row after the
+# keep's drop, which may dealloc the old set and run its Python.
+
+def test_set_containing_set_writes_the_row_after_the_old_sets_dealloc():
+    """The old keep is the only reference to its referent (a plain object
+    here: a SetClass is held by the id registry), whose __del__ grows the
+    object table; the row write after the drop lands on the moved row."""
+    obj = DamageableObject()
+    h = _h.handle_of(obj)
+
+    class _Dying:
+        def __init__(self):
+            self.mover = row_growth.Mover(0, h, DamageableObject)
+
+        def __del__(self):
+            self.mover._move()      # the object table grows: obj's row moves
+
+    from engine.appc.sets import SetClass
+    real = SetClass()
+    assert _h.handle_of(real) is not None          # a Set row: its handle
+    for new, want in ((real, _h.handle_of(real)), (None, -1)):
+        old = _Dying()
+        mover = old.mover
+        _h.object_set_containing_set(obj, old)
+        assert _h.combat_dump(h)["_containing_set"] == -2
+        del old
+        _h.object_set_containing_set(obj, new)       # the drop: __del__ runs
+        assert mover.moved
+        assert _h.object_containing_set(obj) is new
+        assert _h.combat_dump(h)["_containing_set"] == want
+
+
+class _DyingHook:
+    """A plain object whose dealloc runs `hook()` (a dict entry's last
+    reference: dropping it runs Python)."""
+
+    def __init__(self, hook):
+        self.hook = hook
+
+    def __del__(self):
+        self.hook()
+
+
+def test_park_reads_the_moved_row_after_a_keep_store():
+    """ships park_refs: storing the target's keep drops the old keep's last
+    reference; its dealloc moves the ship's row and names a target
+    subsystem on the moved row, which the park keeps."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
+    ship, target, sub = ShipClass(), ShipClass(), ShipSubsystem("Aimed")
+    h = _h.handle_of(ship)
+    mover = row_growth.Mover(0, h, DamageableObject)
+
+    def hook():
+        mover._move()
+        _h.combat_set_ref(h, native_combat._fid("_target_subsystem"),
+                          _h.handle_of(sub))
+    ship.__dict__["_target_keep"] = _DyingHook(hook)
+    _h.combat_set_ref(h, native_combat._fid("ship_target"),
+                      _h.handle_of(target))
+    native_combat._take_back_rows([h])
+    native_combat.drain()
+    assert mover.moved and _h.handle_of(ship) is None
+    assert ship.__dict__["_target_keep"] is target
+    assert ship.__dict__.get("_target_subsystem_keep") is sub
+
+
+def test_unpark_reads_the_moved_row_after_the_ship_references():
+    """objects unpark: unpark_refs' side-list store drops an old entry's
+    last reference; its dealloc moves the row and writes its set handle,
+    which unpark then re-derives on the moved row."""
+    from engine.appc.sets import SetClass
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
+    ship, sub, pset = ShipClass(), ShipSubsystem("P"), SetClass()
+    _h.object_set_containing_set(ship, pset)
+    _h.combat_set_ids(_h.handle_of(ship),
+                      native_combat._fid("_powered_consumers"),
+                      [_h.handle_of(sub)])
+    native_combat._take_back_rows([_h.handle_of(ship)])
+    native_combat.drain()
+    state = {}
+
+    def hook():
+        h = _h.handle_of(ship)
+        state["mover"] = m = row_growth.Mover(0, h, DamageableObject)
+        m._move()
+        _h.combat_set_ref(h, native_combat._fid("_containing_set"), -2)
+    side = ship.__dict__["_powered_consumers_unnamed"]
+    ship.__dict__["_powered_consumers_unnamed"] = [object(), _DyingHook(hook)]
+    del side
+    # The row made and bound (unpark runs) with nothing pushed after it:
+    # register()'s _push_all would re-derive the set handle on its own.
+    native_combat._register_row(ship, "Object")
+    assert state["mover"].moved
+    assert _h.combat_dump(_h.handle_of(ship))["_containing_set"] == \
+        _h.handle_of(pset)
+
+
+def test_object_init_drops_the_keep_after_the_scalars_then_reads_the_moved_row():
+    """M1 (A6-1 fix round 1): the deleted body's order -- the scalars
+    (`_containing_set = -1` among them) written before the keep's drop, so
+    a dealloc that drop runs reads a row naming no set; the members after
+    it land on the row that dealloc moved."""
+    o = DamageableObject()
+    h = _h.handle_of(o)
+    o.SetTargetable(0)
+    mover = row_growth.Mover(0, h, DamageableObject)
+    seen = []
+
+    def hook():
+        seen.append((_h.combat_dump(h)["_containing_set"],
+                     _h.combat_dump(h)["_radius"]))
+        mover._move()
+    o.SetRadius(4.0)
+    _h.object_set_containing_set(o, _DyingHook(hook))
+    _h.object_init(o, "object")
+    assert seen == [(-1, 0.0)]
+    assert mover.moved
+    assert o.IsTargetable() == 1
