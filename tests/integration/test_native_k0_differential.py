@@ -29,7 +29,7 @@ ET_TORPEDO_RELOAD, ET_CHARGE_TOGGLE and ET_WEAPON_FIRED is logged, in
 order; the queued kinds also compare per tick as an ordered list of their
 own (tests/helpers/effect_split.py, the K1 scene's). A launch's
 ET_WEAPON_FIRED is also logged where it is POSTED (the producer's call
-that acts, `_post_weapon_fired` with nothing deferring), with the state of
+that acts, the C WEAPON_FIRED delivery with nothing deferring), with the state of
 every weapon of its ship when the op or the tick step that produced it
 ends: the moment both arms share. Since launch deferral a tube's, a dumb
 fire's and a cannon's launch is the kernel's (a SPAWN, posted when the

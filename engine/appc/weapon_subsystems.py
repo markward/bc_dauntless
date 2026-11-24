@@ -18,7 +18,7 @@ import math as _math
 import _dauntless_host as _host_mod
 
 from engine.core import ids
-from engine.appc import c_getters as _c_getters, effect_queue, native_combat
+from engine.appc import c_getters as _c_getters, native_combat
 from engine.appc.native_combat import OwnedClassDefault
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
@@ -528,17 +528,6 @@ def _target_undetectable(weapon_system, target) -> bool:
 # InitKind): weapon_init(self, kind) after super().__init__.
 _INIT_WEAPON, _INIT_SYSTEM, _INIT_TORPEDO_SYS, _INIT_PHASER_SYS, \
     _INIT_TRACTOR_SYS, _INIT_ENERGY, _INIT_PULSE, _INIT_TUBE = range(8)
-
-
-# K1Spawn::Kind (k1_fire_control.h): a SPAWN entry's kind operand.
-SPAWN_TUBE, SPAWN_PULSE, SPAWN_DUMB = range(3)
-
-
-def _post_weapon_fired(weapon, target) -> None:
-    """ET_WEAPON_FIRED for `weapon`'s shot at `target`: the WEAPON_FIRED
-    delivery acting now (it queues itself while the effect queue defers;
-    weapons_native.cc)."""
-    _host_mod.effect_deliver_now(effect_queue.WEAPON_FIRED, weapon, target)
 
 
 class _EnergyWeaponFireMixin:

@@ -32,7 +32,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.actions import TGObjPtrEvent  # noqa: E402
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
-from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import event_posts, weapon_fired  # noqa: E402
 
 
 
@@ -127,12 +127,22 @@ def test_native_minus_one_handle_is_none(events):
         (App.ET_WEAPON_FIRED, bank, None)]
 
 
+def test_the_engine_keeps_no_test_only_weapon_fired_producer():
+    """Checkpoint A sweep A3 (m7, m8): WEAPON_FIRED's only producers are C
+    (K1's entries, a SPAWN delivery); the Python one these tests drive is
+    the frozen helper tests/helpers/weapon_fired.py, and K1Spawn::Kind's
+    unused Python names are gone."""
+    for name in ("_post_weapon_fired", "SPAWN_TUBE", "SPAWN_PULSE",
+                 "SPAWN_DUMB"):
+        assert not hasattr(ws, name), name
+
+
 # ── The scope ────────────────────────────────────────────────────────────────
 
 def test_outside_the_scope_producers_act_at_once(events):
     bank, target = _bank("A"), _bank("T")
     assert not eq.deferring()
-    ws._post_weapon_fired(bank, target)
+    weapon_fired._post_weapon_fired(bank, target)
     assert [(e[0], e[1], e[3]) for e in events] == [
         (App.ET_WEAPON_FIRED, bank, target)]
     assert _h.combat_effect_take() == []
@@ -142,7 +152,7 @@ def test_inside_the_scope_producers_append(events):
     bank, target = _bank("A"), _bank("T")
     with eq.scope():
         assert eq.deferring()
-        ws._post_weapon_fired(bank, target)
+        weapon_fired._post_weapon_fired(bank, target)
         assert events == []
     assert not eq.deferring()
     assert [(e[0], e[1], e[3]) for e in events] == [
@@ -177,7 +187,7 @@ def test_delivery_acts_at_once(monkeypatch, events):
 
     def play(self):
         seen.append(eq.deferring())
-        ws._post_weapon_fired(self, target)
+        weapon_fired._post_weapon_fired(self, target)
         seen.append(len(events))
     hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
@@ -458,7 +468,7 @@ def test_a_session_defers_every_producer_until_it_ends(calls, events):
         _post_native(eq.FIRE_SOUND, handle_of(a))
         _sm.put(b, _firing=True)
         b.StopFiring()                      # a Python producer: queued
-        ws._post_weapon_fired(b, t)
+        weapon_fired._post_weapon_fired(b, t)
         assert calls == [] and events == []
     assert not eq.deferring()
     assert calls == [("play", "A"), ("stop", "B")]

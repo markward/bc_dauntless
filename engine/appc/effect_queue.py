@@ -25,7 +25,9 @@ code; weapon_subsystems / float_range_watcher):
   LOOP_STOP(bank)             _EnergyWeaponFireMixin.StopFiring of a firing
                               bank (its loop handle may not exist yet: a
                               FIRE_SOUND queued this tick)
-  WEAPON_FIRED(weapon, target)  _post_weapon_fired
+  WEAPON_FIRED(weapon, target)  K1's entries and a SPAWN delivery (C);
+                              tests drive it through tests/helpers/
+                              weapon_fired.py's _post_weapon_fired
   WEAPON_FIRE_FAILED(tube)    TorpedoTube._broadcast_weapon_fire_failed
   TORPEDO_FIRED(tube, torp)   TorpedoTube._broadcast_torpedo_fired
   AMMO_CONSUMED(tube)         TorpedoTube._broadcast_ammo_consumed_if_player
