@@ -5,7 +5,8 @@ member of the object's NATIVE RECORD (native/src/host/objects_native.h:
 three doubles, the row's or the parked record's), so no object holds an
 arbitrary value for the copy to convert: the dict-held-value tests of the
 descriptor era (a non-float component, a non-point object, a TGPoint3
-subclass) are retired with the descriptor."""
+subclass) are retired with the descriptor; the same inputs are pinned
+through the C SetVelocity instead (checkpoint A sweep A4, m21)."""
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import struct
@@ -67,6 +68,61 @@ def test_velocity_is_a_fresh_object(name):
     a.Subtract(TGPoint3(1.0, 1.0, 1.0))
     assert (obj_members.get(o, "_velocity").x, obj_members.get(o, "_velocity").y, obj_members.get(o, "_velocity").z) == (1.0, 2.0, 3.0)
     assert b.x == 1.0
+
+
+# ── SetVelocity's conversion (checkpoint A sweep A4, m21) ─────────────────
+# The descriptor era's non-float and non-point cases, through the C setter
+# (objects_native.cc set_velocity: the components read as .x / .y / .z, each
+# float()ed) into the record, read back by both getters.
+
+@pytest.mark.parametrize("name", ["GetVelocityTG", "GetVelocity"])
+def test_set_velocity_coerces_each_component_like_float(name):
+    o = PhysicsObjectClass()
+    v = TGPoint3(0.0, 0.0, 0.0)
+    v.x, v.y, v.z = 3, True, "2.5"
+    o.SetVelocity(v)
+    new = getattr(o, name)()
+    assert (new.x, new.y, new.z) == (3.0, 1.0, 2.5)
+    assert all(type(c) is float for c in (new.x, new.y, new.z))
+
+
+@pytest.mark.parametrize("name", ["GetVelocityTG", "GetVelocity"])
+def test_set_velocity_takes_a_duck_point_and_a_point_subclass(name):
+    class Duck:
+        x, y, z = 1, 2.5, False
+
+    class Sub(TGPoint3):
+        __slots__ = ()
+    o = PhysicsObjectClass()
+    o.SetVelocity(Duck())
+    new = getattr(o, name)()
+    assert type(new) is TGPoint3 and (new.x, new.y, new.z) == (1.0, 2.5, 0.0)
+    o.SetVelocity(Sub(7.0, 8.0, 9.0))
+    new = getattr(o, name)()
+    assert type(new) is TGPoint3 and (new.x, new.y, new.z) == (7.0, 8.0, 9.0)
+
+
+class _NoZ:
+    x, y = 1.0, 2.0
+
+
+@pytest.mark.parametrize("bad, err", [
+    (_NoZ(), AttributeError), ((1.0, 2.0, 3.0), AttributeError),
+    (None, AttributeError), ("nope", ValueError)],
+    ids=["no-z", "tuple", "None", "component-str"])
+def test_set_velocity_refuses_what_float_or_the_point_read_refuses(bad, err):
+    """A duck missing a component or a non-point raises the attribute
+    read's AttributeError; a component float() refuses raises its
+    ValueError. The velocity is unchanged either way."""
+    o = PhysicsObjectClass()
+    o.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
+    if bad == "nope":
+        bad = TGPoint3(0.0, 0.0, 0.0)
+        bad.z = "nope"
+    with pytest.raises(err):
+        o.SetVelocity(bad)
+    p = o.GetVelocityTG()
+    assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
 
 
 def test_torpedo_velocity_copy():
