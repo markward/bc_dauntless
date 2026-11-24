@@ -346,6 +346,32 @@ def test_the_selected_slot_reads_none_from_the_row():
     assert _sm.get(ts, '_selected_slot') is None
 
 
+@pytest.mark.parametrize("value, reads", [
+    (-1, None), (2.5, 2), ("1", 1), (True, 1), (-2, -2), (3.0, 3)])
+def test_the_selected_slot_writer_coerces_with_int(value, reads):
+    """The C member writer (weapons_native.cc `_selected_slot`) converts
+    with int(): a float truncates, a numeric str parses, -1 is the
+    no-selection sentinel and reads None (checkpoint A sweep A4, m6)."""
+    ts = TorpedoSystem()
+    _sm.put(ts, _selected_slot=value)
+    assert _sm.get(ts, '_selected_slot') == reads
+    if reads is None:
+        assert _sm.get(ts, '_selected_slot') is None
+        assert _int(ts, "_selected_slot") == -1
+
+
+@pytest.mark.parametrize("value, error", [
+    ("x", ValueError), (object(), TypeError), (2 ** 70, OverflowError)])
+def test_the_selected_slot_writer_refuses_what_int_cannot_hold(value, error):
+    """What int() refuses (or a 64-bit row cannot hold) raises, and the row
+    keeps its slot (checkpoint A sweep A4, m6)."""
+    ts = TorpedoSystem()
+    _sm.put(ts, _selected_slot=3)
+    with pytest.raises(error):
+        _sm.put(ts, _selected_slot=value)
+    assert _sm.get(ts, '_selected_slot') == 3 and _int(ts, "_selected_slot") == 3
+
+
 # ── a power slider and the switch ─────────────────────────────────────────
 
 def test_turn_on_and_off_and_the_slider_write_the_row():
