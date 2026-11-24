@@ -662,12 +662,13 @@ int no_record(PyObject* o, const char* entry) {
     return -1;
 }
 
-// A WRITE's door for its ship argument: 0 for an ObjectClass; -1 with the
-// error for anything else -- the thread's refusal off the main thread
-// (checked FIRST), else "no native record".
+// A WRITE's door for its ship argument, whatever it is: THE MAIN-THREAD
+// RULE first (the thread's refusal off the main thread, for an ObjectClass
+// too, before its type is looked at, an argument validated or the ship
+// script asked), then 0 for an ObjectClass, else -1 "no native record".
 int ship_for_write(PyObject* ship, const char* entry) {
-    if (objects::is_object_class(ship)) return 0;
     if (main_only_door(entry) < 0) return -1;
+    if (objects::is_object_class(ship)) return 0;
     return no_record(ship, entry);
 }
 
@@ -683,10 +684,11 @@ int srec(PyObject* ship, const char* entry, const cb::ObjectRow** out) {
 }
 
 // Write the ship's leaf (None: not resolved), then the bridge's
-// bookkeeping. 0, or -1. An object that is no ObjectClass is refused, the
-// thread checked first (the leaf write is a write).
-int write_leaf(PyObject* ship, PyObject* leaf) {
-    if (ship_for_write(ship, "art_set_leaf") < 0) return -1;
+// bookkeeping, for the entry `entry` (its refusals' name). 0, or -1. The
+// thread is checked first (the leaf write is a write), then an object that
+// is no ObjectClass refused, then the leaf's type.
+int write_leaf(PyObject* ship, PyObject* leaf, const char* entry) {
+    if (ship_for_write(ship, entry) < 0) return -1;
     std::string as_written, lower;
     const bool set = leaf != Py_None;
     if (set) {
@@ -700,7 +702,7 @@ int write_leaf(PyObject* ship, PyObject* leaf) {
         if (lower_of(leaf, &lower) < 0) return -1;
     }
     bool row = false;
-    cb::ObjectRow* r = objects::record_for_write(ship, "art_set_leaf", &row);
+    cb::ObjectRow* r = objects::record_for_write(ship, entry, &row);
     if (r == nullptr) return PyErr_Occurred() ? -1 : 0;
     r->members.art_leaf_set = set;
     r->members.art_leaf = as_written;
@@ -709,21 +711,26 @@ int write_leaf(PyObject* ship, PyObject* leaf) {
     return bridge("_art_leaf_written", &ship, 1);
 }
 
-// The leaf as written, a NEW reference (None: not resolved), or nullptr.
-PyObject* cached_leaf(PyObject* ship) {
+// The leaf as written, a NEW reference (None: not resolved), or nullptr
+// (no ObjectClass: refused under the entry's own name).
+PyObject* cached_leaf(PyObject* ship, const char* entry) {
     const cb::ObjectRow* r;
-    if (srec(ship, "leaf_for", &r) < 0) return nullptr;
+    if (srec(ship, entry, &r) < 0) return nullptr;
     if (r == nullptr || !r->members.art_leaf_set) Py_RETURN_NONE;
     return str_of(r->members.art_leaf);
 }
 
 // articulation.leaf_for: the ship's leaf, resolved once and kept ("" for a
 // ship whose script cannot be resolved: that keeps too). A NEW reference.
-PyObject* leaf_for(PyObject* ship) {
-    PyObject* cached = cached_leaf(ship);
+// `entry` is the entry asking (its refusals' name). A leaf not resolved yet
+// is resolved and WRITTEN, so THE MAIN-THREAD RULE is checked before the
+// ship script is asked; a leaf already kept is a read and answers anywhere.
+PyObject* leaf_for(PyObject* ship, const char* entry) {
+    PyObject* cached = cached_leaf(ship, entry);
     if (cached == nullptr) return nullptr;
     if (cached != Py_None) return cached;
     Py_DECREF(cached);
+    if (main_only_door(entry) < 0) return nullptr;
     // The ship script's GetShipStats (SDK script code), any error "": the
     // script name is ObjectClass's C GetScript (method_table.h THE RULE;
     // Ruling OVR-1: a patch or override of it is seen by Python callers
@@ -758,7 +765,7 @@ PyObject* leaf_for(PyObject* ship) {
     PyObject* low = PyObject_CallMethod(leaf, "lower", nullptr);
     Py_DECREF(leaf);
     if (low == nullptr) return nullptr;
-    if (write_leaf(ship, low) < 0) {
+    if (write_leaf(ship, low, entry) < 0) {
         Py_DECREF(low);
         return nullptr;
     }
@@ -766,8 +773,8 @@ PyObject* leaf_for(PyObject* ship) {
 }
 
 // leaf_for as a lowercased string: 0, or -1.
-int leaf_for_str(PyObject* ship, std::string* out) {
-    PyObject* l = leaf_for(ship);
+int leaf_for_str(PyObject* ship, std::string* out, const char* entry) {
+    PyObject* l = leaf_for(ship, entry);
     if (l == nullptr) return -1;
     const int rc = lower_of(l, out);
     Py_DECREF(l);
@@ -808,13 +815,13 @@ std::vector<std::string> rig_names(const std::string& leaf) {
 }
 
 // articulation.posed_part_names: the rig's parts in rig order, then every
-// other posed name, sorted. 0, or -1.
-int posed_names(PyObject* ship, std::vector<std::string>* out) {
+// other posed name, sorted, for the entry `entry`. 0, or -1.
+int posed_names(PyObject* ship, std::vector<std::string>* out, const char* entry) {
     std::string leaf;
-    if (leaf_for_str(ship, &leaf) < 0) return -1;
+    if (leaf_for_str(ship, &leaf, entry) < 0) return -1;
     *out = rig_names(leaf);
     StateView v;
-    if (view_state(ship, &v, "posed_part_names") < 0) return -1;
+    if (view_state(ship, &v, entry) < 0) return -1;
     const cb::ArtShipState* s = v.s;
     if (s == nullptr || !s->poses_set || s->poses.empty()) return 0;
     std::vector<std::string> extra;
@@ -1043,10 +1050,11 @@ int store_forced(PyObject* ship, const std::vector<std::pair<std::string, Pose>>
 }
 
 // The rig's identity entries for `ship` (force_part_pose / _state_poses'
-// base): every rigged part at the NIF pose. 0, or -1.
-int rig_identities(PyObject* ship, std::vector<std::pair<std::string, Pose>>* out) {
+// base): every rigged part at the NIF pose, for the entry `entry`. 0, or -1.
+int rig_identities(PyObject* ship, std::vector<std::pair<std::string, Pose>>* out,
+                   const char* entry) {
     std::string leaf;
-    if (leaf_for_str(ship, &leaf) < 0) return -1;
+    if (leaf_for_str(ship, &leaf, entry) < 0) return -1;
     for (const std::string& n : rig_names(leaf)) {
         bool dup = false;
         for (auto& e : *out)
@@ -1356,11 +1364,12 @@ int point_arg(PyObject* p, V3* out);
 // articulation._live_part: the NAME of the ship's posable, not-detached
 // part `name` (attributed from `point` when `name` is None), or nullopt.
 // `point` (None / nullptr: none) is read only when attributed. -1 in *err.
+// `entry` is the entry asking (its refusals' name).
 std::optional<std::string> live_part(PyObject* ship, PyObject* name, PyObject* point, bool authored,
-                                     PyObject* prop, int* err) {
+                                     PyObject* prop, int* err, const char* entry) {
     *err = 0;
     std::vector<std::string> names;
-    if (posed_names(ship, &names) < 0) {
+    if (posed_names(ship, &names, entry) < 0) {
         *err = -1;
         return std::nullopt;
     }
@@ -1369,7 +1378,7 @@ std::optional<std::string> live_part(PyObject* ship, PyObject* name, PyObject* p
     if (name == nullptr || name == Py_None) {
         if (point == nullptr || point == Py_None) return std::nullopt;
         std::string leaf;
-        if (leaf_for_str(ship, &leaf) < 0) {
+        if (leaf_for_str(ship, &leaf, entry) < 0) {
             *err = -1;
             return std::nullopt;
         }
@@ -1887,7 +1896,7 @@ PyObject* py_set_leaf(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "art_set_leaf(ship, leaf)");
         return nullptr;
     }
-    if (write_leaf(args[0], args[1]) < 0) return nullptr;
+    if (write_leaf(args[0], args[1], "art_set_leaf") < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1896,7 +1905,7 @@ PyObject* py_set_leaf(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // anything is asked or converted, even for a leaf already cached.
 PyObject* py_leaf_for(PyObject*, PyObject* ship) {
     if (objects::main_only(ship, "art_leaf_for") < 0) return nullptr;
-    return leaf_for(ship);
+    return leaf_for(ship, "leaf_for");
 }
 
 PyObject* names_tuple(const std::vector<std::string>& names) {
@@ -1915,7 +1924,7 @@ PyObject* names_tuple(const std::vector<std::string>& names) {
 
 PyObject* py_posed_part_names(PyObject*, PyObject* ship) {
     std::vector<std::string> names;
-    if (posed_names(ship, &names) < 0) return nullptr;
+    if (posed_names(ship, &names, "posed_part_names") < 0) return nullptr;
     return names_tuple(names);
 }
 
@@ -1977,7 +1986,7 @@ PyObject* py_time_to_reach(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (g_dev_override >= 0) return PyFloat_FromDouble(0.0);
     PyObject* ship = args[0];
     std::string leaf;
-    if (leaf_for_str(ship, &leaf) < 0) return nullptr;
+    if (leaf_for_str(ship, &leaf, "time_to_reach") < 0) return nullptr;
     const auto* parts = parts_of(leaf);
     if (parts == nullptr || parts->empty()) return PyFloat_FromDouble(0.0);
     const int target_state = state_index(args[1]);
@@ -2045,7 +2054,7 @@ PyObject* py_force_pose(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     PyObject* state = args[1];
     if (ship_for_write(ship, "force_pose") < 0) return nullptr;
     std::string leaf;
-    if (leaf_for_str(ship, &leaf) < 0) return nullptr;
+    if (leaf_for_str(ship, &leaf, "force_pose") < 0) return nullptr;
     const auto* parts = parts_of(leaf);
     std::vector<std::pair<std::string, Pose>> poses;
     if (parts == nullptr || parts->empty()) {
@@ -2081,7 +2090,7 @@ PyObject* py_force_part_pose(PyObject*, PyObject* const* args, Py_ssize_t nargs)
     }
     if (ship_for_write(args[0], "force_part_pose") < 0) return nullptr;
     std::vector<std::pair<std::string, Pose>> poses;
-    if (rig_identities(args[0], &poses) < 0) return nullptr;
+    if (rig_identities(args[0], &poses, "force_part_pose") < 0) return nullptr;
     PyObject* s = PyObject_Str(args[1]);
     if (s == nullptr) return nullptr;
     const auto name = utf8_of(s);
@@ -2108,7 +2117,7 @@ PyObject* py_force_state_poses(PyObject*, PyObject* const* args, Py_ssize_t narg
     }
     if (ship_for_write(args[0], "force_state_poses") < 0) return nullptr;
     std::vector<std::pair<std::string, Pose>> poses;
-    if (rig_identities(args[0], &poses) < 0) return nullptr;
+    if (rig_identities(args[0], &poses, "force_state_poses") < 0) return nullptr;
     PyObject* items = PyMapping_Items(args[1]);
     if (items == nullptr) return nullptr;
     const Py_ssize_t n = PyList_GET_SIZE(items);
@@ -2225,7 +2234,8 @@ PyObject* py_part_transform_point(PyObject*, PyObject* const* args, Py_ssize_t n
         if (authored < 0) return nullptr;
     }
     int err = 0;
-    const auto found = live_part(a[0], a[2], a[1], authored != 0, a[4], &err);
+    const auto found =
+        live_part(a[0], a[2], a[1], authored != 0, a[4], &err, "part_transform_point");
     if (err < 0) return nullptr;
     if (!found) {
         Py_INCREF(a[1]);
@@ -2259,7 +2269,7 @@ PyObject* py_live_part(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObj
         if (authored < 0) return nullptr;
     }
     int err = 0;
-    const auto found = live_part(a[0], a[1], a[2], authored != 0, a[4], &err);
+    const auto found = live_part(a[0], a[1], a[2], authored != 0, a[4], &err, "art_live_part");
     if (err < 0) return nullptr;
     return opt_str(found);
 }
@@ -2270,7 +2280,8 @@ PyObject* py_part_transform_vector(PyObject*, PyObject* const* args, Py_ssize_t 
         return nullptr;
     }
     int err = 0;
-    const auto found = live_part(args[0], args[2], nullptr, true, nullptr, &err);
+    const auto found =
+        live_part(args[0], args[2], nullptr, true, nullptr, &err, "part_transform_vector");
     if (err < 0) return nullptr;
     if (!found) {
         Py_INCREF(args[1]);
@@ -2398,7 +2409,7 @@ PyObject* py_part_for_live_point(PyObject*, PyObject* const* args, Py_ssize_t na
     PyObject* a[3];
     if (parse("part_for_live_point", args, nargs, kw, names, 2, a) < 0) return nullptr;
     std::string leaf;
-    if (leaf_for_str(a[0], &leaf) < 0) return nullptr;
+    if (leaf_for_str(a[0], &leaf, "part_for_live_point") < 0) return nullptr;
     V3 p;
     if (read_v3(a[1], &p) < 0) return nullptr;
     int err = 0;
@@ -2406,7 +2417,7 @@ PyObject* py_part_for_live_point(PyObject*, PyObject* const* args, Py_ssize_t na
     if (err < 0) return nullptr;
     if (plain) return str_of(*plain);
     std::vector<std::string> names_now;
-    if (posed_names(a[0], &names_now) < 0) return nullptr;
+    if (posed_names(a[0], &names_now, "part_for_live_point") < 0) return nullptr;
     for (const std::string& name : names_now) {
         Pose pose;
         if (pose_for_name(a[0], name, &pose) < 0) return nullptr;

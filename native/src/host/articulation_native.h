@@ -79,16 +79,23 @@
 // record), and no attribute of it is asked or grown. A ship argument that
 // is no ObjectClass (a test double, None) has no record and no Python path
 // (rulings T14-1, CPA-17 OD-A2, CPA-36): RuntimeError "<entry>: no native
-// record (<type>)", nothing of it read or written; a write checks the
-// thread first.
+// record (<type>)", nothing of it read or written, <entry> the entry that
+// was called (posed_part_names, time_to_reach, part_transform_point ...),
+// never an inner helper's.
 //
 // THE MAIN-THREAD RULE (objects_native.h): every write (a template setter,
 // the store, a ship's leaf and pose state, the dev override, the
 // attribution table) refuses off the main thread with RuntimeError, checked
-// FIRST, nothing written. A read that fills a cache is a write: leaf_for
-// (art_leaf_for, leaf_of) asks the ship script and fills the ship's leaf,
-// so it refuses off the main thread first too, even for a leaf already
-// cached. Other reads answer anywhere. The GIL is held.
+// FIRST, nothing written: before the ship's type is looked at (an
+// ObjectClass and a ship that is none alike), before an argument is
+// validated and before the ship script is asked (ship_for_write: the leaf
+// write, force_pose, force_part_pose, force_state_poses). A read that fills
+// a cache is a write: leaf_for (art_leaf_for, leaf_of) asks the ship script
+// and fills the ship's leaf, so it refuses off the main thread first too,
+// even for a leaf already cached; any other entry that needs a leaf not
+// resolved yet (posed_part_names, time_to_reach, part_transform_point /
+// _vector, part_for_live_point) refuses off the main thread before the
+// script is asked. Other reads answer anywhere. The GIL is held.
 #pragma once
 
 #include <Python.h>

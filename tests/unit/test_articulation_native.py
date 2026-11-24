@@ -26,7 +26,7 @@ from engine.appc import (articulated_part, articulation, native_combat,
                          part_pose, part_severance, physical_parents)
 from engine.appc.articulated_part import ArticulatedPartProperty
 from engine.appc.ships import ShipClass, ShipClass_Create
-from tests.helpers import art_members
+from tests.helpers import art_members, row_growth
 
 LEAF = "nativeartleaf"
 
@@ -313,16 +313,20 @@ def test_pose_for_part_views_the_state_again_after_the_parts_getname():
     s = _ship()
     articulation.force_part_pose(s, "native wing", POSE)
     kept = []
+    moved = []
 
     class _Part:
         def GetName(self):
-            # Enough new rows that the mirror's Object rows move.
-            kept.extend(ShipClass() for _ in range(4096))
+            # New rows until the ship's own row has MOVED (whatever the
+            # table's capacity was when this test began), proved by the
+            # row's address.
+            moved.append(row_growth.grow_until_moved(
+                _h.handle_of(s), ShipClass, kept))
             art_members.put(s, poses={"native wing": POSE2})
             return "native wing"
 
     assert articulation.pose_for_part(s, _Part()) == POSE2
-    assert len(kept) == 4096
+    assert moved == [True]
 
 
 class _NoRecord:
@@ -342,6 +346,17 @@ _SHIP_ENTRIES = (
     ("pose_for_part", lambda s: articulation.pose_for_part(s, "native wing"),
      False),
     ("posed_part_names", lambda s: articulation.posed_part_names(s), False),
+    ("time_to_reach", lambda s: articulation.time_to_reach(s, "warp"), False),
+    ("part_transform_point",
+     lambda s: articulation.part_transform_point(s, (1.0, 0.0, 0.0),
+                                                 "native wing"), False),
+    ("part_transform_vector",
+     lambda s: articulation.part_transform_vector(s, (1.0, 0.0, 0.0),
+                                                  "native wing"), False),
+    ("art_live_part",
+     lambda s: art_members.live_part(s, "native wing", None), False),
+    ("part_for_live_point",
+     lambda s: part_severance.part_for_live_point(s, (1.0, 0.0, 0.0)), False),
     ("leaf_for", lambda s: articulation.leaf_for(s), True),
     ("art_set_leaf", lambda s: _h.art_set_leaf(s, "x"), True),
     ("force_pose", lambda s: articulation.force_pose(s, "warp"), True),
@@ -358,16 +373,16 @@ _SHIP_ENTRIES = (
 def test_articulation_refuses_a_non_object_after_the_thread_check(
         name, call, write, off_main):
     """A ship argument that is no ObjectClass (None too) has no native
-    record: RuntimeError "<entry>: no native record (<type>)", none of its
-    attributes read or written (Ruling CPA-17 OD-A2, CPA-36). A write
-    checks the thread FIRST: off the main thread the refusal is the
-    thread's."""
+    record: RuntimeError "<entry>: no native record (<type>)", the entry
+    the one called, none of its attributes read or written (Ruling CPA-17
+    OD-A2, CPA-36). A write checks the thread FIRST: off the main thread
+    the refusal is the thread's."""
     art_members.set_rig(LEAF, (_part(),))
     for ship, tname in ((_NoRecord(), "_NoRecord"), (None, "NoneType")):
         before = dict(vars(ship)) if ship is not None else None
         with pytest.raises(RuntimeError) as e:
             call(ship)
-        assert str(e.value).endswith(": no native record (%s)" % tname), e.value
+        assert str(e.value) == "%s: no native record (%s)" % (name, tname)
         if ship is not None:
             assert vars(ship) == before
     if write:
@@ -376,6 +391,58 @@ def test_articulation_refuses_a_non_object_after_the_thread_check(
             call(_NoRecord())
         assert "main thread" in str(e.value), e.value
         assert "no native record" not in str(e.value)
+
+
+_WRITE_DOORS = (
+    ("art_set_leaf", lambda s: _h.art_set_leaf(s, "x")),
+    # A leaf of the wrong type: the thread is refused before it is looked at.
+    ("art_set_leaf", lambda s: _h.art_set_leaf(s, 5)),
+    ("leaf_for", lambda s: articulation.leaf_for(s)),
+    ("force_pose", lambda s: articulation.force_pose(s, "warp")),
+    ("force_part_pose",
+     lambda s: articulation.force_part_pose(s, "native wing", POSE)),
+    ("force_state_poses",
+     lambda s: articulation.force_state_poses(s, {"native wing": POSE})),
+    # Reads that fill the leaf cache when it is empty (a record write).
+    ("posed_part_names", lambda s: articulation.posed_part_names(s)),
+    ("time_to_reach", lambda s: articulation.time_to_reach(s, "warp")),
+    ("part_transform_point",
+     lambda s: articulation.part_transform_point(s, (1.0, 0.0, 0.0),
+                                                 "native wing")),
+    ("part_for_live_point",
+     lambda s: part_severance.part_for_live_point(s, (1.0, 0.0, 0.0))),
+)
+
+
+@pytest.mark.parametrize("name,call", _WRITE_DOORS,
+                         ids=["%d-%s" % (i, e[0])
+                              for i, e in enumerate(_WRITE_DOORS)])
+def test_a_write_door_checks_the_thread_first_for_a_real_ship(
+        name, call, off_main, monkeypatch):
+    """THE MAIN-THREAD RULE is checked FIRST for an ObjectClass too (fix
+    round 1, M5 / m2): off the main thread a real ship whose leaf is not
+    resolved yet gets the thread's refusal from every write door, and from
+    every read that would fill the leaf cache, before the ship script is
+    asked, an argument is validated or anything is written."""
+    asked = []
+    from engine.appc import override_routing
+    for fn in ("hardpoint_leaf_for_script", "hardpoint_leaf_for_ship"):
+        real = getattr(override_routing, fn)
+        monkeypatch.setattr(override_routing, fn,
+                            lambda a, _r=real, _n=fn: asked.append(_n) or _r(a))
+    art_members.set_rig(LEAF, (_part(),))
+    s = ShipClass_Create("NativeArtUnresolved")
+    assert art_members.leaf(s) is None
+    off_main()
+    with pytest.raises(RuntimeError) as e:
+        call(s)
+    assert "main thread" in str(e.value), e.value
+    # leaf_for's own door is the object rule's (objects::main_only).
+    door = "ShipClass.art_leaf_for" if name == "leaf_for" else name
+    assert str(e.value).startswith(door + ":"), e.value
+    assert asked == []
+    assert art_members.leaf(s) is None
+    assert art_members.poses(s) is None
 
 
 def test_the_test_helper_fails_closed_on_a_non_object():
