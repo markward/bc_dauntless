@@ -3996,7 +3996,7 @@ def reset_sdk_globals() -> None:
     handler is immediately re-registered so that the input pipeline stays
     functional across mission swaps.  _next_event_type_id is NOT reset: SDK
     modules stay imported across a swap, so a number one took at import must
-    never be issued again (the allocator skips Dauntless's fixed ints).
+    never be issued again (the allocator skips every fixed ET_* value).
     """
     import App
     from engine.appc.placement import _waypoint_registry

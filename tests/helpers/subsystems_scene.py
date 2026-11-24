@@ -26,7 +26,7 @@ from engine.appc.subsystems import ShipSubsystem, iter_subsystems
 from engine.core import loop as game_loop
 from engine.core.ids import TGObject
 from engine.core.loop import TICK_DELTA
-from tests.helpers import event_posts
+from tests.helpers import dynamic_event_types, event_posts
 from tests.helpers import golden_rows, headless_mission, state_probe
 
 SHIPS = "16"
@@ -156,7 +156,7 @@ class _World:
             return "watcher"            # our range checks' type
         if et == getattr(self, "bet", None):
             return "battery"            # ... on the battery watchers
-        if isinstance(et, int) and 1200 <= et < 0x10000:
+        if et in dynamic_event_types.DYNAMIC:
             return self.dynamic.setdefault(et, "dyn#%d" % len(self.dynamic))
         return et
 

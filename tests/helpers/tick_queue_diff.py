@@ -399,6 +399,13 @@ class LiveImpl:
             grp.SetEventFlag(App.ObjectGroup.GROUP_CHANGED)
             grp._tq_label = g
             self.groups[g] = grp
+        # The vectors hold these types as numbers, recorded from 1200 (where
+        # the per-test reset once put the counter, which is never reset now:
+        # checkpoint A sweep R1, Ruling CPA-20 (2)). Taken from 1200 here,
+        # whatever ran before in the process; monkeypatch puts the counter
+        # back after (the scene's types die with it, and the per-test reset
+        # leaves no other handler to hear them).
+        monkeypatch.setattr(App, "_next_event_type_id", 1200)
         self.cond_types = tuple(App.Mission_GetNextEventType() for _ in EVENTS)
         self.et_group_changed = App.ET_OBJECT_GROUP_CHANGED
         self._et_alert = App.ET_SET_ALERT_LEVEL

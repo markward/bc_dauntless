@@ -137,3 +137,43 @@ def test_a_round_trip_with_live_radii_flies_its_open_legs_straight(
         warp.configure_warp_vfx()
     for leg, bound in _LEG_BOUND_S.items():
         assert leg_s[leg] <= bound, (leg, leg_s)
+
+
+def test_a_round_trip_after_a_campaign_mission_warped_in_the_same_process(
+        capsys, monkeypatch, tmp_path):
+    """Both scenarios in one test, the per-test reset between them exactly
+    as pytest runs it (checkpoint A sweep R1, Ruling CPA-20 (2)). E6M3
+    imports AI.PlainAI.Warp, whose ET_AI_EXITED_WARP is taken at import and
+    kept for the process; the reset once put the event-type counter back to
+    1200, so Quick Battle's ET_PRELOAD_DONE was the same number, every
+    shuttle warp exit reached its StartSimulation2 and a battle parked the
+    recreated player in the Starbase 12 bay mouth for the rest of the trip.
+    """
+    import App
+    import tests.conftest as conftest
+    from engine.systems import shuttle_service as ss
+    hm.load("Maelstrom.Episode6.E6M3.E6M3")
+    import AI.PlainAI.Warp as W
+    held = (W.ET_TOW_INCREMENT, W.ET_AI_EXITED_WARP)
+
+    conftest._reset_leakable_engine_globals_body()
+
+    from tests.host.test_quickbattle_boot import _fresh_quickbattle_loader
+    from engine.quickbattle import presets, spawn
+    from engine.ui.quick_battle_setup_panel import QuickBattleSetupPanel
+    _hl, controller = _fresh_quickbattle_loader(monkeypatch)
+    controller.loader.load_quickbattle()
+    panel = QuickBattleSetupPanel(
+        on_start=lambda: controller.loader.start_quickbattle(),
+        presets=presets.load_presets(tmp_path / "p.json"))
+    panel.open()
+    panel.render_payload()
+    try:
+        import QuickBattle.QuickBattle as QB
+        assert QB.ET_PRELOAD_DONE not in held
+        assert App.g_kSetManager.GetSet("QuickBattleRegion") is not None
+        _fly_round_trip(capsys, monkeypatch)
+        assert not ss._battle_running()
+    finally:
+        spawn.set_provider(None)
+

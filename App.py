@@ -1090,19 +1090,45 @@ ET_PRELOAD_DONE = 108
 # in the q13 dump.
 ET_POWER_FRACTION_CHANGED = 1075
 
-_next_event_type_id = 1200
+_next_event_type_id = 1200  # _EVENT_TYPE_FLOOR
 
 # Dauntless's own fixed event ints inside the allocator's range (our design):
 # ET_KEYBOARD_EVENT, the Tactical weapon-command fallback, and the action
 # sequence plumbing (engine/appc/{events,weapon_tactical_commands,actions}.py).
 # The counter is never reset (modules stay imported, so a number an SDK module
-# took at import must never be issued again), so it can climb to these.
+# took at import must never be issued again; not by a mission swap, not by the
+# per-test conftest reset), so it can climb to these, and over a long process
+# (a one-process pytest run) to BC's own fixed ET_* values (131075 = 0x20003
+# and up): the allocator skips those too, every int App ET_* constant at or
+# above the floor (_fixed_event_types).
 _RESERVED_EVENT_TYPES = frozenset((0x1000, 0x1400, 0x5E01, 0x5E02, 0x5E03))
+_EVENT_TYPE_FLOOR = 1200
+
+# (len(globals()) when built, the set): rebuilt when App's namespace grows or
+# shrinks, so a constant set after the first allocation is skipped as well.
+_fixed_event_types_cache = (-1, frozenset())
+
+
+def _fixed_event_types() -> frozenset:
+    """Every int App ET_* value at or above the allocator's floor, plus
+    _RESERVED_EVENT_TYPES. Built lazily (after constants_apply has run at
+    import end) and rebuilt when App's namespace changes size."""
+    global _fixed_event_types_cache
+    import builtins
+    g = builtins.globals()   # App binds its own `globals` (SWIG's cvar)
+    size, fixed = _fixed_event_types_cache
+    if size != len(g):
+        fixed = _RESERVED_EVENT_TYPES | frozenset(
+            v for k, v in list(g.items())
+            if k.startswith("ET_") and type(v) is int and v >= _EVENT_TYPE_FLOOR)
+        _fixed_event_types_cache = (len(g), fixed)
+    return fixed
 
 
 def Game_GetNextEventType() -> int:
     global _next_event_type_id
-    while _next_event_type_id in _RESERVED_EVENT_TYPES:
+    fixed = _fixed_event_types()
+    while _next_event_type_id in fixed:
         _next_event_type_id += 1
     result = _next_event_type_id
     _next_event_type_id += 1

@@ -1420,10 +1420,12 @@ def _reset_leakable_engine_globals_body():
         register_input_handlers(ev)
     except Exception:
         pass
-    try:
-        App._next_event_type_id = 1200
-    except Exception:
-        pass
+    # App._next_event_type_id is NOT reset (checkpoint A sweep R1, Ruling
+    # CPA-20 (2)), as reset_mission_state / reset_sdk_globals never reset it:
+    # SDK modules stay imported for the process and keep the numbers they
+    # took (AI/PlainAI/Warp.py:22-23 at import), so restarting the counter
+    # handed a later test's Quick Battle Warp's ET_AI_EXITED_WARP as its
+    # ET_PRELOAD_DONE. The allocator skips BC's fixed ET_* values instead.
     # Undefined-event-type ledger: module-global and reported from an atexit
     # hook, so without this every pytest run ends with a summary block naming
     # the deliberately-undefined ET_* names the hardening tests register.

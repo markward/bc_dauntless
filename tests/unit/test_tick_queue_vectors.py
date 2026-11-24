@@ -74,3 +74,20 @@ def test_live_engine_replays_every_vector(live):
         expected, actual = diff.replay_vector(vec, live)
         where = diff.first_difference(expected, actual)
         assert where is None, "seed %d: %s" % (vec["seed"], where)
+
+
+def test_a_replay_does_not_depend_on_the_event_type_counter(monkeypatch):
+    """The vectors hold the scene's condition event types as numbers (1200
+    up: the counter where the per-test reset once put it). The counter is
+    never reset now (checkpoint A sweep R1, Ruling CPA-20 (2)), so LiveImpl
+    takes them from 1200 itself, whatever ran before in the process."""
+    import App
+    monkeypatch.setattr(App, "_next_event_type_id",
+                        App._next_event_type_id + 4321)
+    impl = diff.LiveImpl(monkeypatch)
+    try:
+        vec = _load()["vectors"][0]
+        expected, actual = diff.replay_vector(vec, impl)
+        assert diff.first_difference(expected, actual) is None
+    finally:
+        impl.clear_all()
