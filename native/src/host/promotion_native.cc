@@ -582,14 +582,14 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
         // (promotion_reset): the key is looked up again, and a rock with
         // nothing remembered is promoted undamaged. No iterator is held
         // across SetCondition, and the fraction is forgotten only once the
-        // hull took it: a raising SetCondition loses nothing.
+        // rock is tracked (below): a raising SetCondition, or an add that
+        // raises and leaves no rock in the set, loses nothing.
         const auto it = g_damaged.find(key);
         if (it != g_damaged.end()) {
             Ref v(PyFloat_FromDouble(mx * it->second));
             if (!v) return -1;
             Ref done(call(hull.get(), n.SetCondition, {v.get()}));
             if (!done) return -1;
-            g_damaged.erase(key);
         }
     }
     // try: view_set.AddObjectToSet(rock, name) finally: track it if it is
@@ -603,7 +603,12 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
         if (t != nullptr) chain_exceptions(t, v, tb);
         return -1;
     }
-    if (got.get() == rock.get()) set_promoted(key, rock.get());
+    if (got.get() == rock.get()) {
+        set_promoted(key, rock.get());
+        // Tracked: its remembered damage is the hull's now (by key: Python
+        // ran since the lookup; nothing to erase for an undamaged rock).
+        g_damaged.erase(key);
+    }
     if (t != nullptr) {
         PyErr_Restore(t, v, tb);
         return -1;

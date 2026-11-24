@@ -679,3 +679,27 @@ def test_a_record_forgotten_under_the_hull_read_promotes_at_full_hull(world):
     assert seen == ["GetMaxCondition"]
     h2 = promotion.promoted()[5].GetHull()
     assert h2.GetCondition() == h2.GetMaxCondition()
+
+
+def test_a_raising_add_that_leaves_no_rock_keeps_the_remembered_damage(world):
+    """The fraction is forgotten only once the rock is tracked: an
+    AddObjectToSet that raises and leaves no rock in the set fails that
+    promotion with nothing lost, and the next tick brings the rock back
+    damaged (A9d fix round 1, M1)."""
+    pset, player, r = _leave_damaged(world)
+
+    def observe(obj, name, args, body):
+        if name == "AddObjectToSet":
+            raise RuntimeError("the set refused")
+        return body(obj, *args)
+
+    _h.method_table_set_call_observer(observe)
+    try:
+        promotion.tick(player, pset, 2.0, r)     # the tick swallows and logs
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert promotion.promoted() == {}
+    assert pset.GetObject("Field Rock 0005") is None
+    promotion.tick(player, pset, 3.0, r)
+    h2 = promotion.promoted()[5].GetHull()
+    assert h2.GetCondition() / h2.GetMaxCondition() == pytest.approx(0.25)
