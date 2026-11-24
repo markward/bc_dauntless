@@ -233,7 +233,8 @@ int table_clear(PyObject* o) {
 
 void table_dealloc(PyObject* o) {
     PyObject_GC_UnTrack(o);
-    Py_TRASHCAN_BEGIN(o, table_dealloc)
+    // The slot's guarded trampoline: _PyTrash_cond compares by identity.
+    Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&table_dealloc>)
     TableObject* t = reinterpret_cast<TableObject*>(o);
     clear_body(*t->body);
     delete t->body;

@@ -228,8 +228,10 @@ void table_dealloc(PyObject* o) {
     PyObject_GC_UnTrack(o);
     // The container convention: a long chain of deallocs (a table whose
     // timers' last references free other tables...) is deferred, not
-    // recursed into.
-    Py_TRASHCAN_BEGIN(o, table_dealloc)
+    // recursed into. It names the guarded trampoline the tp_dealloc slot
+    // holds: CPython's _PyTrash_cond compares the two by identity
+    // (tests/unit/test_raw_entry_guard.py checks every trashcan).
+    Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&table_dealloc>)
     Table* t = as_table(o);
     clear_table(t);
     t->ids.~Ids();

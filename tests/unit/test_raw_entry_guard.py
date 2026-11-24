@@ -26,6 +26,7 @@ Two halves:
   mp_ass_subscript first). The source guard covers both registrations.
 """
 import re
+import sys
 
 import pytest
 
@@ -156,6 +157,58 @@ def test_every_raw_entry_is_registered_through_the_guard():
         if key not in used_allow:
             bad.append("ALLOW %s matches no entry: stale, delete it" % (key,))
     assert not bad, "\n".join(sorted(bad))
+
+
+_TRASHCAN = re.compile(r"\bPy_TRASHCAN_(\w+)\s*\(")
+_DEALLOC_DEF = re.compile(r"\b(\w+)\s*\(\s*PyObject\s*\*\s*\w*\s*\)\s*(?:noexcept\s*)?\{")
+
+
+def _trashcan_problems():
+    """Every Py_TRASHCAN_BEGIN(op, dealloc) in native/src/host names, as its
+    `dealloc`, exactly what its type's tp_dealloc slot registers: CPython's
+    _PyTrash_cond compares the two by identity, so naming the raw f under a
+    guarded<&f> slot silently turns the trashcan off. Fails closed: a
+    trashcan outside a `void f(PyObject*)` body, one whose f no tp_dealloc
+    slot in the file registers, and the other trashcan spellings are
+    problems."""
+    out = []
+    count = 0
+    for src in cpp_rows.sources():
+        deallocs = [e for e in cpp_rows.slot_rows(src)[0] if e.role == "tp_dealloc"]
+        for m in _TRASHCAN.finditer(src.st):
+            where = "%s:%d" % (src.rel, src.raw.count("\n", 0, m.start()) + 1)
+            if m.group(1) != "BEGIN":
+                out.append("%s Py_TRASHCAN_%s: write Py_TRASHCAN_BEGIN(op, "
+                           "cxx_errors::guarded<&f>) (the guard reads no other spelling)"
+                           % (where, m.group(1)))
+                continue
+            count += 1
+            i = m.end() - 1
+            args = cpp_rows.split_top(src.st, i + 1, cpp_rows.close_of(src.st, i))
+            fns = [f for f in _DEALLOC_DEF.finditer(src.st, 0, m.start())
+                   if f.group(1) not in ("if", "for", "while", "switch")]
+            if len(args) != 2 or not fns:
+                out.append("%s Py_TRASHCAN_BEGIN: not two arguments inside a "
+                           "`void f(PyObject*)` body: the guard cannot read it" % where)
+                continue
+            name = fns[-1].group(1)
+            named = src.text(*args[1])
+            want = [e.expr for e in deallocs
+                    if re.fullmatch(_NS + r"guarded<&(?:\w+::)*%s>" % re.escape(name), e.expr)]
+            if not want:
+                out.append("%s Py_TRASHCAN_BEGIN in %s: no tp_dealloc slot in this file "
+                           "registers cxx_errors::guarded<&%s>" % (where, name, name))
+            elif named not in want:
+                out.append('%s Py_TRASHCAN_BEGIN in %s names "%s": write "%s" (the '
+                           "function its tp_dealloc slot registers; _PyTrash_cond compares "
+                           "them by identity)" % (where, name, named, want[0]))
+    return out, count
+
+
+def test_every_trashcan_names_the_guarded_dealloc():
+    bad, count = _trashcan_problems()
+    assert not bad, "\n".join(sorted(bad))
+    assert count >= 3, "the guard found %d Py_TRASHCAN_BEGIN: the parser broke" % count
 
 
 def test_the_parser_still_finds_the_rows():
@@ -366,6 +419,98 @@ def test_a_dealloc_that_throws_is_unraisable_and_keeps_the_pending_error(
     held.pop()
     gc.collect()
     assert seen == []
+
+
+# ── The trashcan names the guarded dealloc (A7b fix round 1, I1) ────────────
+#
+# CPython's Py_TRASHCAN_BEGIN(op, dealloc) engages only while
+# `Py_TYPE(op)->tp_dealloc == dealloc` (_PyTrash_cond), so a dealloc whose
+# slot is cxx_errors::guarded<&f> must name guarded<&f>, not f, or a long
+# chain of deallocs recurses on the C stack instead of being deferred. Each
+# probe below drops a chain of 200 records, each the only holder of the
+# next, with a marker freed AFTER its next link: the markers die innermost
+# first, in one unbroken run, unless the trashcan deferred the deep part.
+# 200 is far below a stack overflow, so a regression fails here instead of
+# crashing the process. 3.11 / 3.12 defer at a nesting level of 50
+# (_PyTrash_UNWIND_LEVEL); 3.13 counts the C recursion budget instead, which
+# a chain this short never reaches.
+
+_CHAIN = 200
+_trashcan_by_level = pytest.mark.skipif(
+    sys.version_info >= (3, 13),
+    reason="3.13's trashcan defers on the C recursion budget, not a nesting level of 50")
+
+
+def _descending_runs(log):
+    """The lengths of log's maximal runs i, i-1, i-2, ..."""
+    out, cur = [], 1
+    for a, b in zip(log, log[1:]):
+        if b == a - 1:
+            cur += 1
+        else:
+            out.append(cur)
+            cur = 1
+    return out + [cur]
+
+
+def _marker(i, log, refs):
+    """A function (its dealloc has no trashcan of its own, so it dies
+    inline) whose death logs i."""
+    import weakref
+
+    def m():
+        pass
+    refs.append(weakref.ref(m, lambda _r, i=i: log.append(i)))
+    return m
+
+
+def _assert_deferred(log):
+    assert sorted(log) == list(range(_CHAIN))
+    assert log[0] != _CHAIN - 1 and max(_descending_runs(log)) <= 50, (
+        "the chain was freed by plain recursion (innermost marker first, a run of %d): "
+        "the dealloc's Py_TRASHCAN_BEGIN does not name the function its tp_dealloc "
+        "slot registers (cxx_errors::guarded<&f>)" % max(_descending_runs(log)))
+
+
+@_trashcan_by_level
+def test_a_shuttle_record_chain_is_freed_through_the_trashcan():
+    """ShuttleRecord (shuttle_native.cc record_dealloc): record_clear drops
+    `ship` (the next record) before `killer` (the marker)."""
+    log, refs = [], []
+    head = None
+    for i in reversed(range(_CHAIN)):
+        r = _h.ShuttleRecord(i + 1, "Probe")
+        r.ship = head
+        r.killer = _marker(i, log, refs)
+        head = r
+    del r
+    head = None
+    _assert_deferred(log)
+
+
+@_trashcan_by_level
+def test_a_timer_table_chain_is_freed_through_the_trashcan():
+    """TimerTable (timer_bindings.cc table_dealloc). Each table's one value
+    is a function standing in for a TGTimer (a TimerRecord as _trec, a
+    GetObjID): a function's dealloc has no trashcan, and func_clear drops
+    __module__ (the next table) before __doc__ (the marker)."""
+    log, refs = [], []
+    mgr = _timer_manager()
+    head = None
+    for i in reversed(range(_CHAIN)):
+        def timer():
+            pass
+        timer._trec = _h.timer_record()
+        timer.GetObjID = lambda i=i: i
+        timer.__module__ = head
+        timer.__doc__ = _marker(i, log, refs)
+        mgr._timer_table = _h.timer_table()
+        mgr.AddTimer(timer)
+        head = mgr._timer_table
+    del timer
+    mgr._timer_table = _h.timer_table()
+    head = None
+    _assert_deferred(log)
 
 
 def test_a_varargs_function_runs_in_its_trampoline(fault):

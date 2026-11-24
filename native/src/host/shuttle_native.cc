@@ -615,7 +615,8 @@ int record_clear(PyObject* o) {
 
 void record_dealloc(PyObject* o) {
     PyObject_GC_UnTrack(o);
-    Py_TRASHCAN_BEGIN(o, record_dealloc)
+    // The slot's guarded trampoline: _PyTrash_cond compares by identity.
+    Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&record_dealloc>)
     record_clear(o);
     Py_TYPE(o)->tp_free(o);
     Py_TRASHCAN_END
