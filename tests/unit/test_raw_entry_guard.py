@@ -1,0 +1,324 @@
+"""No C++ exception crosses a raw CPython entry (checkpoint A sweep A7b,
+Ruling CPA-3 D1).
+
+A raw entry -- a PyMethodDef's function, a type slot, a PyGetSetDef
+getter / setter, a method table METHOD row -- has no pybind dispatcher
+around it: a C++ exception leaving one reaches std::terminate. Every one in
+native/src/host is registered through cxx_errors.h's guard (THE GUARD):
+`cxx_errors::meth<&f>()` for a PyMethodDef, `cxx_errors::guarded<&f>` for a
+slot or getset position, `cxx_errors::nothrow<&f>` for a tp_traverse (f
+declared noexcept), and the METHOD macro wraps every .def row itself.
+
+Two halves:
+
+* THE SOURCE GUARD reads native/src/host (tests/helpers/cpp_rows.py, no
+  build) and fails on any registration not spelled that way, naming the
+  file, line and the spelling to use. A CPython function (`Py...`) and
+  `nullptr` are accepted by rule; ALLOW names the rest, each with a reason.
+* THE PROBES arm each signature's trampoline fault point
+  (`_h.cxx_set_fault("entry.<sig>")`) and make exactly one call through a
+  real entry: MemoryError proves the call went through that signature's
+  trampoline (without the guard the point does not exist and the call
+  returns normally), then the entry works once more and nothing was
+  written. tp_clear is not probed: CPython reaches it only from a GC pass,
+  whose own code reports its error.
+"""
+import re
+
+import pytest
+
+import _dauntless_host as _h
+from tests.helpers import cpp_rows
+
+# ── THE SOURCE GUARD ────────────────────────────────────────────────────────
+
+_NS = r"(?:::)?(?:dauntless::host::)?(?:cxx_errors|cxe)::"
+_METH = re.compile(_NS + r"meth<.+>\(\)")
+_GUARDED = re.compile(_NS + r"guarded<.+>")
+_NOTHROW = re.compile(_NS + r"nothrow<.+>")
+_NULL = re.compile(r"nullptr|NULL|0")
+_CPYTHON = re.compile(r"&?_?Py[\w.]*")
+_DEF_FN = re.compile(r"\(?[\w:]+(<.*>)?\)?|SLOT\(\w+\)|GLOBAL_CALL\(\w+, ?\w+\)")
+
+# (file, key) -> why the entry is not spelled through the guard. `key` is
+# the row's function expression.
+ALLOW = {
+    ("native/src/host/method_getters.cc", "fn"):
+        "make_def's PyMethodDef{..., fn, ...}: `fn` is a parameter; its sources "
+        "(kTrampolines, kCallTrampolines, a table entry's impl.fn) are guarded where "
+        "they are made (the pool check below, the METHOD macro check)",
+    ("native/src/host/host_bindings.cc", "vc"):
+        "make()'s `e->vectorcall = vc`: `vc` is a parameter; both callers pass a "
+        "guarded<> (the make() check below)",
+}
+
+# THE TRANSITIONAL RATCHET (OD-6): (file, kind) pairs not converted yet,
+# skipped. Each A7b commit removes what it converted; the slice's last
+# commit deletes the set. A pair already clean fails (the set cannot rot).
+PENDING = {("native/src/host/" + f, kind) for kind, files in {
+    "methods": (
+        "ai_ids.cc ai_mutators.cc ai_native_objects.cc ai_teardown_native.cc "
+        "aitree.cc ammo_native.cc articulation_native.cc breakup_native.cc "
+        "death_native.cc debris_chunks.cc dev_log.cc effect_drain.cc "
+        "evalfunc_verdict.cc event_bus.cc focus_edges.cc game_rng.cc "
+        "host_bindings.cc native_base.cc native_context.h nebula_sensor.cc "
+        "object_ids.cc objects_native.cc owned_descr.cc presentation_rng.cc "
+        "promotion_native.cc properties_native.cc proximity_pass.cc "
+        "radiation_chunk.cc rocks_native.cc set_members.cc "
+        "ship_motion_native.cc ships_native.cc shuttle_native.cc "
+        "subsystem_deliveries.cc subsystem_match.cc subsystems_native.cc "
+        "tick_queues.cc time_slice_bindings.cc timer_bindings.cc "
+        "torpedoes_native.cc weapons_native.cc "
+    ),
+    "slots": (
+        "articulation_native.cc debris_chunks.cc event_bus.cc host_bindings.cc "
+        "instance_id_type.cc native_base.cc owned_descr.cc particle_records.cc "
+        "properties_native.cc proximity_pass.cc set_members.cc "
+        "shuttle_native.cc subsystem_match.cc time_slice_bindings.cc "
+        "timer_bindings.cc torpedoes_native.cc "
+    ),
+    "getset": (
+        "articulation_native.cc particle_records.cc shuttle_native.cc "
+        "time_slice_bindings.cc timer_bindings.cc "
+    ),
+}.items() for f in files.split()}
+
+_GLOBAL_BANS = [
+    (re.compile(r"reinterpret_cast\s*<\s*PyCFunction\s*>"), "a hand cast to PyCFunction"),
+    (re.compile(r"\(\s*PyCFunction\s*\)"), "a C cast to PyCFunction"),
+    (re.compile(r"#\s*define\s+(FASTCALL|FC|FAST|OBJ_FASTCALL)\b"), "a per-file cast macro"),
+    (re.compile(r"PyCFunction\s+(fast|fc)\s*\("), "a per-file cast helper"),
+]
+# Files that may cast to PyCFunction: the guard itself, and the method
+# table's Impl (it stores a trampoline of any signature as a PyCFunction).
+_BAN_EXEMPT = {"native/src/host/cxx_errors.h", "native/src/host/method_table.h"}
+
+
+def _accepted(e):
+    x = e.expr
+    if e.kind == "methods":
+        return _METH.fullmatch(x) or _NULL.fullmatch(x)
+    if e.kind == "def":
+        return _DEF_FN.fullmatch(x)
+    if e.role == "tp_traverse":
+        return _NOTHROW.fullmatch(x) or _NULL.fullmatch(x) or _CPYTHON.fullmatch(x)
+    return _GUARDED.fullmatch(x) or _NULL.fullmatch(x) or _CPYTHON.fullmatch(x)
+
+
+def _advice(e):
+    if e.kind == "methods":
+        return "write cxx_errors::meth<&f>() (cxx_errors.h THE GUARD)"
+    if e.kind == "def":
+        return "name the C function itself (no cast, no lambda): the METHOD macro guards it"
+    if e.role == "tp_traverse":
+        return "write cxx_errors::nothrow<&f> and declare f noexcept"
+    return "write cxx_errors::guarded<&f> (cxx_errors.h THE GUARD)"
+
+
+def _what(e):
+    return {"methods": "PyMethodDef", "def": "METHOD", "getset": "PyGetSetDef"}.get(
+        e.kind, "slot")
+
+
+def _scan():
+    entries, problems = [], []
+    for src in cpp_rows.sources():
+        entries += cpp_rows.method_rows(src)
+        entries += cpp_rows.getset_rows(src)
+        slots, probs = cpp_rows.slot_rows(src)
+        entries += slots
+        problems += probs
+    for src in cpp_rows.def_sources():
+        entries += cpp_rows.def_rows(src)
+    return entries, problems
+
+
+def _structural():
+    """The registrations that are not rows: the METHOD macro, the two
+    trampoline pools, host_bindings' vectorcall make() callers."""
+    out = []
+    mt = cpp_rows.Source(cpp_rows.HOST / "method_table.cc")
+    bodies = [mt.raw[a:b] for name, a, b in mt.macro_defs
+              if name == "METHOD" and "mt::Entry{" in mt.st[a:b]]
+    if len(bodies) != 1 or "impl_of(" not in bodies[0]:
+        out.append("native/src/host/method_table.cc: the METHOD macro that builds mt::Entry{ "
+                   "must register its c_function through impl_of( (cxx_errors::guarded)")
+    mg = cpp_rows.Source(cpp_rows.HOST / "method_getters.cc")
+    for fn in ("make_trampolines", "make_call_trampolines"):
+        m = re.search(r"\b%s\s*\([^)]*\)\s*\{" % fn, mg.st)
+        body = mg.raw[m.end():cpp_rows.close_of(mg.st, m.end() - 1)] if m else ""
+        if "guarded<" not in body:
+            out.append("native/src/host/method_getters.cc: %s must return "
+                       "cxx_errors::guarded<&...> trampolines" % fn)
+    return out
+
+
+def test_every_raw_entry_is_registered_through_the_guard():
+    entries, problems = _scan()
+    pending_dirty = set()
+    used_allow = set()
+    bad = list(problems) + _structural()
+    for e in entries:
+        if (e.path, e.expr) in ALLOW:
+            used_allow.add((e.path, e.expr))
+            continue
+        if _accepted(e):
+            continue
+        if (e.path, e.kind) in PENDING:
+            pending_dirty.add((e.path, e.kind))
+            continue
+        bad.append('%s:%d %s %s %s: "%s" is a raw entry -- %s, or add (file, key): '
+                   "reason to ALLOW" % (e.path, e.line, _what(e), e.key, e.role, e.expr,
+                                        _advice(e)))
+    for src in cpp_rows.sources():
+        if src.rel in _BAN_EXEMPT:
+            continue
+        for rx, what in _GLOBAL_BANS:
+            for m in rx.finditer(src.st):
+                if (src.rel, "methods") in PENDING:
+                    pending_dirty.add((src.rel, "methods"))
+                    continue
+                bad.append("%s:%d %s (%s): register through cxx_errors::meth<&f>()"
+                           % (src.rel, src.raw.count("\n", 0, m.start()) + 1, what,
+                              m.group(0)))
+    for key, why in ALLOW.items():
+        if not why.strip():
+            bad.append("ALLOW %s has no reason" % (key,))
+        if key not in used_allow:
+            bad.append("ALLOW %s matches no entry: stale, delete it" % (key,))
+    for pair in sorted(PENDING - pending_dirty):
+        bad.append("PENDING %s is already clean: remove it from PENDING" % (pair,))
+    assert not bad, "\n".join(sorted(bad))
+
+
+def test_the_parser_still_finds_the_rows():
+    """Floors, not pins: a regex that stops matching fails here instead of
+    passing the guard vacuously."""
+    entries, _ = _scan()
+    count = {}
+    for e in entries:
+        if e.kind == "methods" and _NULL.fullmatch(e.expr):
+            continue  # a table's sentinel
+        count[e.kind] = count.get(e.kind, 0) + 1
+    floors = {"def": 1000, "methods": 585, "slots": 70, "getset": 75}
+    for kind, floor in floors.items():
+        assert count.get(kind, 0) >= floor, (
+            "the parser found %d %s entries (floor %d): the parser broke, not the code"
+            % (count.get(kind, 0), kind, floor))
+
+
+# ── THE PROBES: one per C signature, through a real entry ───────────────────
+
+
+@pytest.fixture
+def fault():
+    def arm(name):
+        _h.cxx_set_fault(name)
+    yield arm
+    _h.cxx_set_fault(None)
+
+
+def _ship(name="Probe"):
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetName(name)
+    return ship
+
+
+def test_a_def_noargs_row_runs_in_its_trampoline(fault):
+    """entry.cfunction through a .def METH_NOARGS row (ShipClass.GetAI)."""
+    ship = _ship()
+    get_ai = ship.GetAI
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        get_ai()
+    assert get_ai() is None
+
+
+def test_a_def_meth_o_row_runs_in_its_trampoline(fault):
+    """entry.cfunction through a .def METH_O row (ObjectClass.SetName): the
+    name is not written."""
+    ship = _ship("Before")
+    set_name = ship.SetName
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        set_name("After")
+    assert ship.GetName() == "Before"
+    set_name("After")
+    assert ship.GetName() == "After"
+
+
+def test_a_slot_row_runs_in_its_pool_trampoline(fault):
+    """entry.cfunction through the SLOT pool (TGObject.GetObjID,
+    method_getters.cc kTrampolines)."""
+    ship = _ship()
+    get_id = ship.GetObjID
+    want = get_id()
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        get_id()
+    assert get_id() == want
+
+
+class _Target:
+    """A GLOBAL_CALL target that reaches no native entry of its own."""
+    def go(self):
+        return 7
+
+
+_TARGET = _Target()
+
+
+def test_a_global_call_row_runs_in_its_pool_trampoline(fault):
+    """entry.cfunction through the GLOBAL_CALL pool (method_getters.cc
+    kCallTrampolines; a .def GLOBAL_CALL row is installed the same way),
+    with a pure Python target so the pool's trampoline is the only entry."""
+    class Probe:
+        pass
+    _h.install_global_call(Probe, "Go", globals(), "_TARGET", "go", "probe")
+    go = Probe().Go
+    fault("entry.cfunction")
+    with pytest.raises(MemoryError):
+        go()
+    assert go() == 7
+
+
+def test_a_def_fastcall_row_runs_in_its_trampoline(fault):
+    """entry.fastcall through a .def METH_FASTCALL row (TGCondition.SetActive):
+    the condition stays inactive."""
+    from engine.appc.ai import TGCondition
+    cond = TGCondition()
+    set_active = cond.SetActive
+    fault("entry.fastcall")
+    with pytest.raises(MemoryError):
+        set_active()
+    assert not cond.IsActive()
+    set_active()
+    assert cond.IsActive()
+
+
+def test_a_module_fastcall_function_runs_in_its_trampoline(fault):
+    """entry.fastcall through a module PyMethodDef (method_table.cc kDefs)."""
+    families = _h.method_table_families
+    want = families()
+    fault("entry.fastcall")
+    with pytest.raises(MemoryError):
+        families()
+    assert families() == want
+
+
+def test_a_def_fastcall_keywords_row_runs_in_its_trampoline(fault):
+    """entry.fastcall_kw through a .def METH_FASTCALL | METH_KEYWORDS row
+    (ObjectClass.SetTranslateXYZ): the translation is not written."""
+    ship = _ship()
+    move = ship.SetTranslateXYZ
+    move(1.0, 2.0, 3.0)
+    fault("entry.fastcall_kw")
+    with pytest.raises(MemoryError):
+        move(4.0, 5.0, 6.0)
+    p = ship.GetTranslate()
+    assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
+    move(4.0, 5.0, 6.0)
+    p = ship.GetTranslate()
+    assert (p.x, p.y, p.z) == (4.0, 5.0, 6.0)
+

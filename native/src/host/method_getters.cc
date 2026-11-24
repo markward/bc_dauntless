@@ -10,6 +10,7 @@
 #include "particle_records.h"  // the particle controllers (Stage 9+10 Task D3)
 #include "subsystem_match.h"   // the rating's match callbacks (Stage 11+12 Task E3)
 #include "method_table.h"     // the generated method tables (C runtime phase 2 Task 6)
+#include "cxx_errors.h"     // THE GUARD: every pool and test entry
 
 #include <array>
 #include <cstddef>
@@ -148,7 +149,7 @@ PyObject* trampoline(PyObject* self, PyObject* /*unused*/) {
 template <std::size_t... I>
 constexpr std::array<PyCFunction, sizeof...(I)> make_trampolines(
     std::index_sequence<I...>) {
-    return {&trampoline<I>...};
+    return {cxx_errors::guarded<&trampoline<I>>...};
 }
 constexpr auto kTrampolines = make_trampolines(std::make_index_sequence<kPool>{});
 
@@ -359,7 +360,7 @@ PyObject* call_trampoline(PyObject* /*self*/, PyObject* /*unused*/) {
 template <std::size_t... I>
 constexpr std::array<PyCFunction, sizeof...(I)> make_call_trampolines(
     std::index_sequence<I...>) {
-    return {&call_trampoline<I>...};
+    return {cxx_errors::guarded<&call_trampoline<I>>...};
 }
 constexpr auto kCallTrampolines =
     make_call_trampolines(std::make_index_sequence<kCallPool>{});
@@ -527,11 +528,6 @@ PyObject* test_owned_ref(PyObject* self, PyObject*) {
 }
 
 
-template <auto F>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
-}
-
 struct Fixed {
     const char* id;
     PyCFunction fn;
@@ -542,14 +538,14 @@ struct Fixed {
 // method is in its family's .def, method_table.h): install_fixed_getter
 // and _test_getter_fast_path find an id here first, then in the registry.
 const Fixed kTestFixed[] = {
-    {"_test_echo_arg", &test_echo_arg, METH_O},
-    {"_test_shared_a", &test_shared, METH_NOARGS},
-    {"_test_shared_b", &test_shared, METH_NOARGS},
+    {"_test_echo_arg", cxx_errors::meth<&test_echo_arg>(), METH_O},
+    {"_test_shared_a", cxx_errors::meth<&test_shared>(), METH_NOARGS},
+    {"_test_shared_b", cxx_errors::meth<&test_shared>(), METH_NOARGS},
     // The owned-read family, one entry per kind (tests only).
-    {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
-    {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
-    {"_test_owned_acceleration", &test_owned_acceleration, METH_NOARGS},
-    {"_test_owned_ref", &test_owned_ref, METH_NOARGS},
+    {"_test_owned_drift", cxx_errors::meth<&test_owned_drift>(), METH_NOARGS},
+    {"_test_owned_ang", cxx_errors::meth<&test_owned_ang>(), METH_NOARGS},
+    {"_test_owned_acceleration", cxx_errors::meth<&test_owned_acceleration>(), METH_NOARGS},
+    {"_test_owned_ref", cxx_errors::meth<&test_owned_ref>(), METH_NOARGS},
 };
 
 // The fixed function `id` names: a test entry, else a method table entry
@@ -847,52 +843,52 @@ PyObject* type_tag_force_fail_(PyObject*, PyObject* flag) {
 }
 
 PyMethodDef kDefs[] = {
-    {"type_tag_of", &type_tag_of, METH_O,
+    {"type_tag_of", cxx_errors::meth<&type_tag_of>(), METH_O,
      "type_tag_of(cls) -> int: cls's version tag as every native cache reads "
      "it (instance_dict.h's type_tag; 0: none) (tests)."},
-    {"type_tag_probe", &type_tag_probe, METH_NOARGS,
+    {"type_tag_probe", cxx_errors::meth<&type_tag_probe>(), METH_NOARGS,
      "type_tag_probe() -> bool: whether type_tag hands out tags (its "
      "once-per-process self-probe passed and no forced failure) (tests)."},
-    {"_type_tag_force_fail", &type_tag_force_fail_, METH_O,
+    {"_type_tag_force_fail", cxx_errors::meth<&type_tag_force_fail_>(), METH_O,
      "_type_tag_force_fail(flag): TEST ONLY. True forces type_tag's probe-"
      "failure path (every tag 0: every cache misses, answers stay exact); "
      "False lifts it."},
-    {"install_slot_getter", fast<install_slot_getter>(), METH_FASTCALL,
+    {"install_slot_getter", cxx_errors::meth<&install_slot_getter>(), METH_FASTCALL,
      "install_slot_getter(cls, method_name, attr_name, doc): put on `cls` a "
      "C method descriptor `method_name` whose call is exactly "
      "getattr(self, attr_name) (method_getters.h)."},
-    {"install_global_call", fast<install_global_call>(), METH_FASTCALL,
+    {"install_global_call", cxx_errors::meth<&install_global_call>(), METH_FASTCALL,
      "install_global_call(cls, method_name, globals, global_name, call_name, "
      "doc): put on `cls` a C method descriptor `method_name` whose call is "
      "exactly `return <global_name>.<call_name>()` with `globals` as the "
      "function's globals, the global looked up at call time "
      "(method_getters.h)."},
-    {"install_fixed_getter", fast<install_fixed_getter>(), METH_FASTCALL,
+    {"install_fixed_getter", cxx_errors::meth<&install_fixed_getter>(), METH_FASTCALL,
      "install_fixed_getter(cls, method_name, getter_id, doc): put on `cls` a "
      "C method descriptor `method_name` bound to the fixed C getter "
      "`getter_id` (method_getters.h)."},
-    {"slot_getter_path", fast<slot_getter_path>(), METH_FASTCALL,
+    {"slot_getter_path", cxx_errors::meth<&slot_getter_path>(), METH_FASTCALL,
      "slot_getter_path(obj, cls, method_name) -> 'dict' | 'getattr': the "
      "path the installed getter takes on `obj` (tests)."},
-    {"slot_getter_pool", fast<slot_getter_pool>(), METH_FASTCALL,
+    {"slot_getter_pool", cxx_errors::meth<&slot_getter_pool>(), METH_FASTCALL,
      "slot_getter_pool() -> (trampolines used, capacity) (tests)."},
-    {"relpos_register_vectors", fast<relpos_register_vectors>(), METH_FASTCALL,
+    {"relpos_register_vectors", cxx_errors::meth<&relpos_register_vectors>(), METH_FASTCALL,
      "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
      "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "
      "after both class bodies)."},
-    {"event_bus_register", fast<event_bus::register_bus>(), METH_FASTCALL,
+    {"event_bus_register", cxx_errors::meth<&event_bus::register_bus>(), METH_FASTCALL,
      "event_bus_register(events_globals, wrapper_cls): hold events' namespace "
      "and the wrapper's stock GetPyWrapper / _owner_gone for the C AddEvent "
      "(event_bus.h; c_getters.register_event_bus)."},
-    {"event_set_post_observer", fast<event_bus::set_post_observer>(), METH_FASTCALL,
+    {"event_set_post_observer", cxx_errors::meth<&event_bus::set_post_observer>(), METH_FASTCALL,
      "event_set_post_observer(fn_or_None): TEST-ONLY. With a callable, every "
      "TGEventManager.AddEvent post (native or Python) calls fn(manager, event, "
      "body) before it runs; fn calls body(manager, event) (event_bus.h)."},
-    {"_test_getter_fast_path", fast<test_getter_fast_path>(), METH_FASTCALL,
+    {"_test_getter_fast_path", cxx_errors::meth<&test_getter_fast_path>(), METH_FASTCALL,
      "_test_getter_fast_path(obj, getter_id, *args) -> (result, sites): TEST "
      "ONLY. Calls the fixed getter (or roster read) `getter_id` on `obj` and "
      "names the stock fast paths it took (method_getters.cc)."},
-    {"method_getter_target", fast<method_getter_target>(), METH_FASTCALL,
+    {"method_getter_target", cxx_errors::meth<&method_getter_target>(), METH_FASTCALL,
      "method_getter_target(descr) -> None | (cls, method_name, reads): what "
      "an installed C getter descriptor calls (c_getters.install_all)."},
 };

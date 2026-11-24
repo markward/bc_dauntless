@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <type_traits>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -94,9 +95,23 @@ const char* const kFamilies[] = {
 #define DOC(Class, Name, text)
 #define ENGINE(Class, Name, track)
 #define EXTENSION(Class, Name, why)
-#define METHOD(Class, Name, c_function, flags)                                         \
-    mt::Entry{kFam, #Class, #Name, #Class "." #Name, mt::impl(c_function), flags, nullptr, \
-              nullptr, nullptr},
+// A row's c_function, evaluated inside a lambda (a SLOT / GLOBAL_CALL is
+// no constant a template takes): a C function is registered as its
+// cxx_errors.h trampoline, keyed by its VALUE (two rows naming one function
+// share one trampoline); SLOT / GLOBAL_CALL rows are installed through
+// method_getters.cc's pools, guarded there.
+template <class L>
+mt::Impl impl_of(L) {
+    constexpr auto f = L{}();
+    using T = std::remove_cv_t<decltype(f)>;
+    if constexpr (std::is_same_v<T, mt::SlotRead> || std::is_same_v<T, mt::GlobalCall>)
+        return mt::impl(f);
+    else
+        return mt::impl(cxx_errors::guarded<f>);
+}
+#define METHOD(Class, Name, c_function, flags)                                            \
+    mt::Entry{kFam, #Class, #Name, #Class "." #Name, impl_of([] { return c_function; }), \
+              flags, nullptr, nullptr, nullptr},
 const mt::Entry kEntries[] = {
 #include "methods/families.inc"
 };
@@ -426,31 +441,26 @@ PyObject* set_call_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     Py_RETURN_NONE;
 }
 
-template <auto F>
-PyCFunction fast() {
-    return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
-}
-
 PyMethodDef kDefs[] = {
-    {"method_table", fast<method_table>(), METH_FASTCALL,
+    {"method_table", cxx_errors::meth<&method_table>(), METH_FASTCALL,
      "method_table(class_name) -> ((name, id), ...): the class's entries in "
      "the generated method table, in .def order (method_table.h)."},
-    {"method_table_classes", fast<method_table_classes>(), METH_FASTCALL,
+    {"method_table_classes", cxx_errors::meth<&method_table_classes>(), METH_FASTCALL,
      "method_table_classes() -> (class_name, ...): every class the method "
      "table names, in registry order."},
-    {"method_table_families", fast<method_table_families>(), METH_FASTCALL,
+    {"method_table_families", cxx_errors::meth<&method_table_families>(), METH_FASTCALL,
      "method_table_families() -> (family, ...): the .def families, in "
      "registry order."},
-    {"method_table_info", fast<method_table_info>(), METH_FASTCALL,
+    {"method_table_info", cxx_errors::meth<&method_table_info>(), METH_FASTCALL,
      "method_table_info(id) -> dict: the entry's class, name, id, family, "
      "kind, reads, flags, engine mark, doc and C function address."},
-    {"install_method", fast<install_method>(), METH_FASTCALL,
+    {"install_method", cxx_errors::meth<&install_method>(), METH_FASTCALL,
      "install_method(cls, id, globals): put the method table entry `id` on "
      "`cls` as a C method descriptor (c_getters.install)."},
-    {"method_table_call", fast<method_table_call>(), METH_FASTCALL,
+    {"method_table_call", cxx_errors::meth<&method_table_call>(), METH_FASTCALL,
      "method_table_call(id, obj, *args): TEST ONLY. Call the entry's C "
      "function on `obj` directly, as native code does."},
-    {"method_table_set_call_observer", fast<set_call_observer>(), METH_FASTCALL,
+    {"method_table_set_call_observer", cxx_errors::meth<&set_call_observer>(), METH_FASTCALL,
      "method_table_set_call_observer(fn_or_None): TEST-ONLY. With a callable, "
      "every native App call (call_native) calls fn(obj, name, args, body) in "
      "place of its body; fn calls body(obj, *args) (method_table.h)."},
@@ -593,8 +603,7 @@ PyObject* py_call_body(PyObject* pyname, PyObject* const* args, Py_ssize_t nargs
 }
 
 PyMethodDef g_call_body_def = {
-    "call_native_body",
-    reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(py_call_body)), METH_FASTCALL,
+    "call_native_body", cxx_errors::meth<&py_call_body>(), METH_FASTCALL,
     "call_native's body (the App-call observer's fourth argument): body(obj, *args)."};
 
 // Both paths (the direct call and the observer's body, a PyCFunction)
