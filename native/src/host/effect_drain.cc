@@ -260,6 +260,22 @@ int is_deleted(PyObject* subject) {
     return v == Py_True ? 1 : 0;
 }
 
+// The kind's delivery body on `ops` (a tuple): its native body, else
+// effect_queue._DELIVER[k](*ops). The tail a queued delivery (Hooks::deliver)
+// and a direct one (deliver_now) share, after the stub.
+int deliver_body(EffectKind k, PyObject* ops) {
+    if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops);
+    if (need_module() < 0) return -1;
+    Owned table(PyObject_GetAttr(g_module, g_n.deliver));
+    if (table.get() == nullptr) return -1;
+    Owned index(PyLong_FromLong(static_cast<long>(k)));
+    if (index.get() == nullptr) return -1;
+    Owned fn(PyObject_GetItem(table.get(), index.get()));
+    if (fn.get() == nullptr) return -1;
+    Owned r(PyObject_Call(fn.get(), ops, nullptr));
+    return r.get() == nullptr ? -1 : 0;
+}
+
 // ── The hooks (effect_drain_core.h) ─────────────────────────────────────────
 
 struct Hooks {
@@ -320,15 +336,7 @@ struct Hooks {
             // NotImplemented: this kind is delivered as without the stub.
             if (r.get() != Py_NotImplemented) return 0;
         }
-        if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops.get());
-        Owned table(PyObject_GetAttr(g_module, g_n.deliver));
-        if (table.get() == nullptr) return -1;
-        Owned index(PyLong_FromLong(static_cast<long>(k)));
-        if (index.get() == nullptr) return -1;
-        Owned fn(PyObject_GetItem(table.get(), index.get()));
-        if (fn.get() == nullptr) return -1;
-        Owned r(PyObject_Call(fn.get(), ops.get(), nullptr));
-        return r.get() == nullptr ? -1 : 0;
+        return deliver_body(k, ops.get());
     }
 
     // `except Exception as x`: the pending error taken (its traceback on
@@ -724,16 +732,7 @@ int deliver_now(EffectKind k, PyObject* ops) {
         if (r.get() == nullptr) return -1;
         if (r.get() != Py_NotImplemented) return 0;
     }
-    if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops);
-    if (need_module() < 0) return -1;
-    Owned table(PyObject_GetAttr(g_module, g_n.deliver));
-    if (table.get() == nullptr) return -1;
-    Owned index(PyLong_FromLong(static_cast<long>(k)));
-    if (index.get() == nullptr) return -1;
-    Owned fn(PyObject_GetItem(table.get(), index.get()));
-    if (fn.get() == nullptr) return -1;
-    Owned r(PyObject_Call(fn.get(), ops, nullptr));
-    return r.get() == nullptr ? -1 : 0;
+    return deliver_body(k, ops);
 }
 
 void set_native_body(EffectKind kind, NativeBody body) {

@@ -752,7 +752,6 @@ PyObject* py_init(PyObject*, PyObject* t) {
         // A second __init__ in flight: the defaults through the row.
         TorpedoRow d;
         defaults(d);
-        Rec dr{&d, -1};
         for (int m = kAge; m <= kDamageRadiusFactor; ++m)
             if (put_f(rec, m, float_of(d, m)) < 0) return nullptr;
         if (put_v(rec, kVelocity, true, d.vel) < 0) return nullptr;
@@ -763,7 +762,6 @@ PyObject* py_init(PyObject*, PyObject* t) {
             write_member(t, rec, kTarget, Py_None) < 0 ||
             write_member(t, rec, kSource, Py_None) < 0)
             return nullptr;
-        (void)dr;
     } else {
         defaults(*rec.r);
         for (PyObject* k : {n.target_keep, n.source_keep, n.mount_keep, n.offset_keep})

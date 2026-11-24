@@ -10575,15 +10575,15 @@ void base_python(Host& h, PyObject* sys, PyObject* target, PyObject* offset) {
     //         and not self._can_engage(self.GetParentShip(), target)): return
     if (target != Py_None) {
         // `self._can_engage` as native code calls it (C runtime phase 2
-        // Task 11, THE RULE): the weapon family's C function; only an
-        // object no App class declares it on is asked by attribute.
+        // Task 11, THE RULE): the weapon family's C function, called by
+        // its row's flags (call_fixed: nothing ties a row's flags to its
+        // function's signature); only an object no App class declares it
+        // on is asked by attribute.
         if (const dauntless::host::method_table::Entry* e =
                 dauntless::host::method_table::resolve_fixed(sys, "_can_engage")) {
             Ref ship = method(sys, h.s_GetParentShip, {});
             PyObject* a[2] = {ship.p, target};
-            auto f = reinterpret_cast<_PyCFunctionFastWithKeywords>(
-                reinterpret_cast<void (*)()>(e->impl.fn));
-            if (!truth(own(f(sys, a, 2, nullptr)).p)) return;
+            if (!truth(own(dauntless::host::method_table::call_fixed(*e, sys, a, 2)).p)) return;
         } else if (has(sys, h.s_can_engage)) {
             Ref engage = attr(sys, h.s_can_engage);
             Ref ship = method(sys, h.s_GetParentShip, {});
