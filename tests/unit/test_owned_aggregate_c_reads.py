@@ -22,6 +22,7 @@ pybind11 binding: ≈ 1.1-1.3 µs a read on Debug. The ruling:
 Tested on test-only classes made without __init__ holding existing row
 field ids. Boots nothing."""
 from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
+from tests.helpers.art_ship import RowlessObject  # noqa: E402
 import sys
 import threading
 
@@ -34,11 +35,10 @@ from engine.appc.math import TGPoint3
 from engine.appc.subsystems import ShipSubsystem
 
 
-class _Ship(NativeBase):
-    """A test-only Object referent: an Object row needs only GetObjID."""
-
-    def GetObjID(self):
-        return 1
+class _Ship(RowlessObject):
+    """A test-only Object referent: a REAL ObjectClass the test registers
+    itself (tests/helpers/art_ship.py RowlessObject: an Object row's
+    registration asks the object's native record for its leaf)."""
 
 
 class _Plain:

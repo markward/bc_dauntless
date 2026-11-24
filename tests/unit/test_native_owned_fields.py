@@ -5,7 +5,7 @@ subclass (only a ShipSubsystem gets a Subsystem row, Stage 3e) holding one
 existing Subsystem float field id, made without ShipSubsystem.__init__ so
 each test registers it itself."""
 from tests.helpers import sub_members as _sm
-from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -19,6 +19,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
+from tests.helpers.art_ship import ArtShip  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 
@@ -430,11 +431,11 @@ def test_stage_writes_are_read_back():
 from engine.appc.math import TGPoint3  # noqa: E402
 
 
-class _Ship(NativeBase):
-    """A test-only Object referent: an Object row needs only GetObjID."""
-
-    def GetObjID(self):
-        return 1
+class _Ship(ArtShip):
+    """A test-only Object referent. A REAL ship (tests/helpers/art_ship.py):
+    registering an Object row asks articulation for its leaf, and that asks
+    the object's native record -- an object that is no ObjectClass has none
+    and is refused (Ruling CPA-17 OD-A2)."""
 
 
 class _Plain:
@@ -455,7 +456,8 @@ class _OwnedRefs(ShipSubsystem):
 
 def _object():
     s = _Ship()
-    nc.register(s, "Object")
+    if handle_of(s) is None:        # a ship registers itself when live
+        nc.register(s, "Object")
     return s
 
 
@@ -652,8 +654,14 @@ def test_owned_refs_keep_their_referents_alive():
     and the target list still read the same objects."""
     import gc
     import weakref
+    from engine.core import ids
     o = _refs()
     s, a = _object(), _object()
+    # A real App object is also held by the object-id table: held weakly
+    # there (the engine's own hold for objects the SDK drops freely), so
+    # the owned ref is the ONLY thing keeping each alive below.
+    ids.hold_weakly(s)
+    ids.hold_weakly(a)
     ws, wa = weakref.ref(s), weakref.ref(a)
     o.t = s
     o.tl = [a]

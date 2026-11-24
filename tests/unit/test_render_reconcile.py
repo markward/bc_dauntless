@@ -574,8 +574,9 @@ def test_a_ship_that_is_no_object_class_is_refused(hl, session):
     a set's ship records: here a ship's class is swapped under the index.
 
     (The other half, an ObjectClass with no record at all taking the store
-    read, has no Python entry: every initialised ObjectClass has a record,
-    parked while the mirror is not live.)"""
+    read, has no engine entry: every initialised ObjectClass has a record,
+    parked while the mirror is not live. It is pinned through the read's
+    TEST-ONLY door, below.)"""
     s = _make_set("S")
     App.g_kSetManager.MakeRenderedSet("S")
     p = _add_ship(s, "Player")
@@ -630,3 +631,29 @@ def test_the_counts_are_zeroed_by_reset_mission_state(hl, session):
     hl.reset_mission_state(None)
     assert _h.render_reconcile_counts() == {
         "python_offsets": 0, "python_containing": 0}
+
+
+def test_an_object_class_with_no_record_takes_the_store_read():
+    """The other half of what A6-4d changed (item 8), through the read's
+    TEST-ONLY door (`frame_sim_world_location`: the function the reconcile
+    and the audio pump call): an ObjectClass with NO record -- neither a
+    mirror row nor a parked record, which only an object whose `__init__`
+    never ran is -- is routed by its TYPE to the transform store's read.
+    (Before, "has a record" was the gate: no record meant no store read.)"""
+    from engine.appc.objects import ObjectClass
+    from engine.appc.ships import ShipClass
+    donor = ShipClass()
+    donor.SetTranslateXYZ(11.0, 22.0, 33.0)
+    bare = ObjectClass.__new__(ObjectClass)
+    assert _h.handle_of(bare) is None and vars(bare) == {}
+    # No transform slot yet: the store read fails as the C getter does,
+    # which is still the store's path, not the no-record refusal.
+    with pytest.raises(AttributeError):
+        _h.frame_sim_world_location(bare)
+    # With a slot (the donor's), the store answers for it.
+    vars(bare)["_xform"] = vars(donor)["_xform"]
+    assert _h.frame_sim_world_location(bare) == ("doubles", (11.0, 22.0, 33.0))
+    # The control: an object that is no ObjectClass is refused by name.
+    with pytest.raises(RuntimeError) as e:
+        _h.frame_sim_world_location(_NotAnObject())
+    assert str(e.value).startswith("frame_sim_world_location:"), e.value

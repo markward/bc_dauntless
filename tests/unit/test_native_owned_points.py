@@ -3,8 +3,10 @@ Stage 3c Task 4): the row owns a TGPoint3-or-None and an optional n-tuple of
 floats. Tested on a test-only Object-kind class holding the existing motion
 field ids (`_drift_velocity`, `_current_angular_velocity`, `_motion_vel`,
 `_acceleration`); Task 5 applies them to the ship."""
-from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
+
+from tests.helpers.art_ship import RowlessObject
 
 try:
     import _dauntless_host as _h
@@ -19,16 +21,13 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 
 
-class _Pts(NativeBase):
+class _Pts(RowlessObject):
     drift = nc.OwnedPoint(key="_drift_velocity", optional=True)
     ang = nc.OwnedPoint(key="_current_angular_velocity")
     opt = nc.OwnedPoint(key="_target_angular_velocity_setpoint",
                         optional=True)
     mv = nc.OwnedOptTuple(4, key="_motion_vel")
     acc = nc.OwnedOptTuple(3, key="_acceleration")
-
-    def GetObjID(self):
-        return 1
 
 
 @pytest.fixture(autouse=True)

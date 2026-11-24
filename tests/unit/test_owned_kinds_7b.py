@@ -15,6 +15,7 @@ generation hook and the three read bindings (`_row_state` left with the
 AI descriptors, C runtime phase 2 Task 17: a node pickles its members). Boots nothing."""
 from tests.helpers import sub_members as _sm
 from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
+from tests.helpers.art_ship import RowlessObject  # noqa: E402
 import threading
 
 import pytest
@@ -30,11 +31,10 @@ from tests.helpers.rowless import forget_row
 from tests.helpers import obj_members  # noqa: E402
 
 
-class _Ship(NativeBase):
-    """A test-only Object referent: an Object row needs only GetObjID."""
-
-    def GetObjID(self):
-        return 1
+class _Ship(RowlessObject):
+    """A test-only Object referent: a REAL ObjectClass the test registers
+    itself (tests/helpers/art_ship.py RowlessObject: an Object row's
+    registration asks the object's native record for its leaf)."""
 
 
 class _Plain:
@@ -85,16 +85,13 @@ class _SubLow(_Sub):
     MODE = nc.OwnedClassDefault(int, 7, key="POWER_MODE")
 
 
-class _Obj(NativeBase):
+class _Obj(RowlessObject):
     box = nc.OwnedHullBox()
     spheres = nc.OwnedSpheres()
     fbm = nc.OwnedVecTuple(3, key="_fbm")
     seed = nc.OwnedVecTuple(3, key="_seed", optional=True)
     sensors = nc.OwnedMountRef(key="_sensor_subsystem")
     hull = nc.OwnedMountRef(key="_hull", arriving=True)
-
-    def GetObjID(self):
-        return 1
 
 
 _MAIN = threading.main_thread().ident
@@ -849,13 +846,10 @@ def _bank():
     return _sub(_EnergyRyw)
 
 
-class _ObjRyw(NativeBase):
+class _ObjRyw(RowlessObject):
     tsub = nc.OwnedRef("Subsystem", key="_target_subsystem")
     off = nc.OwnedOffset(key="_manual_target_offset")
     cons = nc.OwnedRefList("Subsystem", key="_powered_consumers")
-
-    def GetObjID(self):
-        return 1
 
 
 def _ryw():

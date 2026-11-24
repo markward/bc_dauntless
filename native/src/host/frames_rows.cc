@@ -285,6 +285,28 @@ void install(py::module_& m) {
     m.def("frame_view_handle", [] { return view_handle(); },
           "The viewed set's handle as last pushed (-1: none, row-less, or "
           "its row freed since).");
+    m.def("frame_sim_world_location",
+          [](py::handle obj) -> py::object {
+              cb::Vec3 out{0.0, 0.0, 0.0};
+              py::object point;
+              switch (sim_world_location(obj.ptr(), "frame_sim_world_location",
+                                         out, point)) {
+                  case SimLocation::kDoubles:
+                      return py::make_tuple("doubles",
+                                            py::make_tuple(out[0], out[1], out[2]));
+                  case SimLocation::kPoint:
+                      return py::make_tuple("point", point);
+                  default:
+                      throw py::error_already_set();
+              }
+          },
+          py::arg("obj"),
+          "TEST ONLY (stateless): sim_world_location(obj) as the scene "
+          "reconcile and the audio pump call it -- ('doubles', (x, y, z)) "
+          "or ('point', p); RuntimeError '<entry>: no native record "
+          "(<type>)' for an object that is no ObjectClass. The one door to "
+          "an ObjectClass with NO record (neither a row nor a parked one): "
+          "no engine entry can hand one over.");
 }
 
 }  // namespace dauntless::host::frames_rows

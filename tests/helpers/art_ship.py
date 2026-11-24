@@ -82,3 +82,38 @@ def real_ship_getter(**kw):
     a bare `object()`."""
     ship = art_ship(**kw)
     return lambda: ship
+
+
+def _real_object_class():
+    from engine.appc.objects import ObjectClass
+    return ObjectClass
+
+
+class RowlessObject(_real_object_class()):
+    """The base of a test double that must be a REAL ObjectClass (an Object
+    row's registration asks articulation for its leaf, which asks the
+    object's native record: Ruling CPA-17 OD-A2) but that the test registers
+    ITSELF: it is built like any ObjectClass and the row a live mirror gave
+    it is dropped at once, nothing handed back to its `__dict__`, so it
+    starts exactly as the bare native-base double it replaces did: no row,
+    no owned value written. Adds nothing else to ObjectClass."""
+
+    def __init__(self):
+        super().__init__()
+        drop_row(self)
+
+
+def drop_row(obj):
+    """`obj`'s mirror row forgotten and freed (its record parked), its
+    owned descriptors' values NOT handed back. A no-op with no row."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat as nc
+    h = _h.handle_of(obj)
+    if h is None:
+        return
+    obj.__dict__.pop("_native_pieces_state", None)
+    _h.set_index_set_handle(obj, -1)
+    _h.combat_row_forget(h)
+    nc._forget_part_caches(h)
+    nc.defer_free(h)
+    nc.drain()
