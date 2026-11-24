@@ -127,9 +127,11 @@ IN_FLIGHT_RESETS = (
     # stand in for every later shuttle's phase change.
     ("_dauntless_host", "shuttle_set_step_observer"),
     # The part check's TEST-ONLY observers (checkpoint A sweep A2,
-    # breakup_native.h THE PART-CHECK OBSERVERS; no argument: off; Ruling
-    # CPA-3 D4): left set, a finished test's observer would stand in for
-    # every later part check and severance a C caller makes.
-    ("_dauntless_host", "breakup_set_after_wear_observer"),
-    ("_dauntless_host", "severance_set_record_hit_observer"),
+    # breakup_native.h THE PART-CHECK OBSERVERS; Ruling CPA-3 D4): left
+    # set, a finished test's observer would stand in for every later part
+    # check and severance a C caller makes. Through the helper that sets
+    # them (A2 fix round 1), which clears the C seams AND its slots: a
+    # stale slot would be a later install's "old" value, and its undo
+    # would re-arm the cleared observer.
+    ("tests.helpers.part_check", "clear"),
 )

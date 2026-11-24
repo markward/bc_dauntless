@@ -145,12 +145,77 @@ def test_the_record_hit_observer_stands_in_for_severance(
     assert [p for p in patched if p[0] == "record_hit"] == []
 
 
-def test_the_seams_clear_with_no_argument():
-    for setter in (_h.breakup_set_after_wear_observer,
-                   _h.severance_set_record_hit_observer):
-        setter(lambda args, body: None)
-        setter()
-        setter(None)
+def _c_calls(w, t):
+    """One structural hull_big torpedo on E at ``t``: HIT_PRESENT's two C
+    calls, the hull wear's part check (after_wear) and the severance
+    (record_hit)."""
+    game_clock.set_time(t)
+    _deliver(w, "E", "hull_big", "torpedo")
+
+
+@pytest.mark.parametrize("off", ["no argument", "None"])
+def test_the_seams_clear_with_no_argument_or_none(monkeypatch, off):
+    """``setter()`` and ``setter(None)`` turn a seam off: the next C call
+    runs the C body (the part check's by-name ask sees the ship), not the
+    observer. The control hit, with both observers set, reaches both."""
+    setters = {"after_wear": _h.breakup_set_after_wear_observer,
+               "record_hit": _h.severance_set_record_hit_observer}
+    seen = []
+    with corpus.world(monkeypatch) as w:
+        ship = w.ships["E"]
+        asked = _asked(monkeypatch)
+        try:
+            for name, setter in setters.items():
+                setter(lambda args, body, name=name: seen.append(name))
+            _c_calls(w, 2.0)
+            control = sorted(seen)
+            for setter in setters.values():
+                if off == "None":
+                    setter(None)
+                else:
+                    setter()
+            _c_calls(w, 4.0)
+        finally:
+            for setter in setters.values():
+                setter(None)
+    assert control == ["after_wear", "record_hit"]
+    assert sorted(seen) == control                 # nothing after the clear
+    assert asked == [ship]
+
+
+def test_clear_in_flight_clears_the_seams_and_the_helpers_slots(monkeypatch):
+    """tests/helpers/in_flight.py IN_FLIGHT_RESETS (headless_mission.
+    clear_in_flight, between a test's arms) turns both seams off AND the
+    helper's slots: a later install on the same MonkeyPatch, undone, leaves
+    no observer. A stale slot would be that install's "old" value, and the
+    undo would hand the cleared observers back to C."""
+    from tests.helpers import headless_mission
+    seen = []
+    inner = pytest.MonkeyPatch()
+    try:
+        with corpus.world(monkeypatch) as w:
+            ship = w.ships["E"]
+            asked = _asked(monkeypatch)
+            part_check.install_after_wear(
+                inner, lambda args, body: seen.append("first after_wear"))
+            part_check.install_record_hit(
+                inner, lambda args, body: seen.append("first record_hit"))
+            headless_mission.clear_in_flight()
+            slots = (part_check._AFTER_WEAR.fn, part_check._RECORD_HIT.fn)
+            _c_calls(w, 2.0)
+            cleared = (list(seen), list(asked))
+            part_check.install_after_wear(
+                inner, lambda args, body: seen.append("second after_wear"))
+            part_check.install_record_hit(
+                inner, lambda args, body: seen.append("second record_hit"))
+            inner.undo()
+            _c_calls(w, 4.0)
+    finally:
+        inner.undo()
+    assert slots == (None, None)
+    assert cleared == ([], [ship])
+    assert seen == []
+    assert asked == [ship, ship]
 
 
 def test_the_helper_stands_in_for_c_and_python_callers(monkeypatch):
