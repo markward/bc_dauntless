@@ -343,7 +343,7 @@ double apply_damage(Session& S, int64_t shields, int face, double amt) {
     return b * amt - nw;
 }
 
-// combat._splash_weight (DM H3).
+// The deleted combat._splash_weight (DM H3).
 double splash_weight(double r_sub, double r_hit, double d) {
     if (r_hit <= 0.0) return 0.0;
     const double raw = (r_sub + r_hit - d) / r_hit;

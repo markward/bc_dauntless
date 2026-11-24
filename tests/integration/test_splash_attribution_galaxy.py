@@ -7,6 +7,14 @@ Loads the real Galaxy ship via loadspacehelper, fires a synthesized
 phaser hit at the world-space position of the Sensors subsystem, and
 asserts both hull and sensors took damage.
 
+Every hit goes through combat.apply_hit, THE DAMAGE ENTRY (native,
+damage.h). Checkpoint A sweep A3 (M7) added the real-ship pins for what the
+unit files pin only on the frozen oracle (tests/helpers/oracle_apply_hit.py,
+their targets being row-less fakes): the attribution of one hit across
+every subsystem it reaches (partial weights included), the LIGHT phaser
+(damage_hull=False) and the articulated splash (a real Bird of Prey, the
+only stock ship with a rig, its wings in their cruise pose).
+
 No ``headless_app`` fixture exists in this project; tests own their
 own App state via the standard ``_isolate`` pattern (App.SetClass_Create
 + explicit teardown).
@@ -17,6 +25,8 @@ import sys
 import pytest
 
 import App
+import _dauntless_host as _h
+from engine.appc import articulation, combat, native_combat
 from engine.appc.combat import apply_hit
 from engine.appc.subsystems import subsystem_world_position
 from engine.appc.math import TGPoint3
@@ -146,3 +156,137 @@ def test_phaser_far_from_any_subsystem_only_damages_hull(galaxy_ship):
                 f"{getattr(s, 'GetName', lambda: '?')()} should not be damaged "
                 "by a hit 1000 GU from the ship"
             )
+
+
+# ── Real-ship pins for the oracle-only unit files (checkpoint A sweep A3, M7) ──
+
+def _conditions(ship):
+    """{name: condition} for the hull and every subsystem the hit walk
+    visits (combat._iter_subsystems: top-level subsystems and children)."""
+    out = {ship.GetHull().GetName(): ship.GetHull().GetCondition()}
+    for s in combat._iter_subsystems(ship):
+        out[s.GetName()] = s.GetCondition()
+    return out
+
+
+def _dist(a, b):
+    return ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2) ** 0.5
+
+
+def test_one_hit_is_attributed_to_every_subsystem_it_reaches(galaxy_ship):
+    """test_apply_hit_splash's model on a real Galaxy (with
+    test_subsystem_takes_full_residual's rule): the hull takes the full
+    damage, and every subsystem whose catchment (its mount and radius, plus
+    R_hit: a falloff weight above 0) holds the impact takes the FULL damage
+    too, independently -- a partial weight decides reach (and the primary),
+    not a share; the rest take nothing. The impact sits between the Sensor
+    Array and the impulse engines, so some subsystems are reached at full
+    weight, some at a partial one, and most not at all."""
+    ship = galaxy_ship
+    sensors = _subsystem_named(ship, "Sensor Array")
+    r_hit = 0.2
+    c = subsystem_world_position(sensors, ship)
+    # 0.38 GU below the sensors' mount: inside its 0.28 + 0.2 reach, so
+    # its weight is (0.48 - 0.38) / 0.2 = 0.5.
+    hit_point = TGPoint3(c.x, c.y - 0.38, c.z)
+    weights = {}
+    for s in combat._iter_subsystems(ship):
+        d = _dist(subsystem_world_position(s, ship), hit_point)
+        weights[s.GetName()] = _h.death_splash_weight(s.GetRadius(), r_hit, d)
+    before = _conditions(ship)
+
+    apply_hit(ship, damage=100.0, hit_point=hit_point, source=None,
+              normal=None, splash_radius=r_hit)
+
+    after = _conditions(ship)
+    hull = ship.GetHull().GetName()
+    assert before[hull] - after[hull] == pytest.approx(100.0)
+    taken = {n: before[n] - after[n] for n in weights}
+    assert taken == pytest.approx(
+        {n: (100.0 if w > 0.0 else 0.0) for n, w in weights.items()})
+    assert weights["Sensor Array"] == pytest.approx(0.5)
+    assert taken["Sensor Array"] == pytest.approx(100.0)
+    # The scene is the one the docstring claims: full, partial and missed
+    # subsystems all present.
+    assert any(w == 1.0 for w in weights.values()), weights
+    assert any(0.0 < w < 1.0 for n, w in weights.items()
+               if n != "Sensor Array"), weights
+    assert any(w == 0.0 for w in weights.values()), weights
+
+
+def test_a_light_phaser_hit_spares_the_hull_and_damages_the_subsystem(
+        galaxy_ship):
+    """test_apply_hit_intensity's LIGHT phaser (PP_LOW, "disable, don't
+    destroy": damage_hull=False) on a real Galaxy: the hull's condition is
+    untouched, the subsystem at the impact still takes its full share."""
+    sensors = _subsystem_named(galaxy_ship, "Sensor Array")
+    hull = galaxy_ship.GetHull()
+    hull_before = hull.GetCondition()
+    sensors_before = sensors.GetCondition()
+    hit_point = subsystem_world_position(sensors, galaxy_ship)
+
+    apply_hit(galaxy_ship, damage=100.0, hit_point=hit_point, source=None,
+              normal=TGPoint3(0.0, 1.0, 0.0), damage_hull=False)
+
+    assert hull.GetCondition() == hull_before
+    assert sensors_before - sensors.GetCondition() == pytest.approx(100.0)
+
+
+@pytest.fixture
+def bird_of_prey():
+    """A real Bird of Prey (the stock ship with a rig: two wings), shields
+    down, at the origin, wings at rest until a test poses them."""
+    import loadspacehelper
+    pSet = App.SetClass_Create()
+    pSet.SetName("splash_test_bop")
+    App.g_kSetManager._sets["splash_test_bop"] = pSet
+    ship = loadspacehelper.CreateShip("BirdOfPrey", pSet, "Bird of Prey",
+                                      None, 0, 0)
+    assert ship is not None
+    ship.SetTranslateXYZ(0.0, 0.0, 0.0)
+    assert [p.GetName() for p in articulation.parts_for_ship(ship)] == [
+        "left wing", "left wing01"]
+    shields = ship.GetShields()
+    if shields is not None:
+        shields.TurnOff()
+    return ship
+
+
+def _cannon_hit(ship, point):
+    """A 0.05 GU splash at `point`; True if the Star Cannon took damage."""
+    cannon = _subsystem_named(ship, "Star Cannon")
+    before = cannon.GetCondition()
+    apply_hit(ship, damage=100.0, hit_point=point, source=None,
+              splash_radius=0.05)
+    return cannon.GetCondition() < before
+
+
+@pytest.mark.parametrize("where", ["drawn", "rest"])
+def test_an_articulated_splash_reaches_the_cannon_where_its_wing_carries_it(
+        bird_of_prey, where):
+    """test_apply_hit_articulated_splash on a real Bird of Prey: with the
+    wings in their cruise pose the wingtip Star Cannon's catchment is where
+    the wing carries it (subsystem_world_position, the point the SPV pins
+    and the fire origin use), not its rest mount, which is empty space."""
+    ship = bird_of_prey
+    cannon = _subsystem_named(ship, "Star Cannon")
+    rest = subsystem_world_position(cannon, ship)
+    articulation.force_pose(ship, "cruise")
+    # The step boundary's part-slot resolution (resolve_stale_part_slots):
+    # until it runs, the posed ship's slots are stale and the native hit
+    # refuses the mount (part_stale).
+    native_combat.resolve_part_slots(ship)
+    drawn = subsystem_world_position(cannon, ship)
+    assert _dist(rest, drawn) > 0.5        # the wing really moved it
+    if where == "drawn":
+        assert _cannon_hit(ship, drawn)
+    else:
+        assert not _cannon_hit(ship, rest)
+
+
+def test_wings_at_rest_the_rest_mount_is_the_catchment(bird_of_prey):
+    """Unposed, the articulated path is the plain mount: a hit on the rest
+    mount reaches the cannon."""
+    cannon = _subsystem_named(bird_of_prey, "Star Cannon")
+    assert _cannon_hit(bird_of_prey,
+                       subsystem_world_position(cannon, bird_of_prey))

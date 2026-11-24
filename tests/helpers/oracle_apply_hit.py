@@ -29,6 +29,30 @@ combat.py at a413d4e67, statement for statement, with two substitutions:
 
 install(mp) routes combat.apply_hit through this oracle for the life of
 `mp` (the reference arm). Never imported by engine/. Our design.
+
+RETIREMENT (checkpoint A sweep A3, M7; ruling OD-R12). Eleven files PIN
+this oracle rather than hold the native hit to it: their targets are
+row-less fakes the native entry refuses (damage_refusals no_row), so they
+test this frozen Python, not the game. They are kept, not deleted, and
+retire with this module:
+  tests/unit/test_apply_hit_splash.py
+  tests/unit/test_apply_hit_splash_radius_override.py
+  tests/unit/test_apply_hit_articulated_splash.py
+  tests/unit/test_apply_hit_intensity.py
+  tests/unit/test_apply_hit_routing.py
+  tests/unit/test_apply_hit_state_diff.py
+  tests/unit/test_combat_primary_for_dispatch.py
+  tests/unit/test_subsystem_takes_full_residual.py
+  tests/unit/test_torpedo_decal_emission.py
+  tests/integration/test_combat_routes_through_host_io.py
+  tests/integration/test_damage_severity_sequence.py
+Their models on real ships through the native entry: tests/integration/
+test_splash_attribution_galaxy.py (splash attribution and the full-damage
+offer on a Galaxy, the LIGHT phaser, the articulated splash on a Bird of
+Prey). The differentials that hold the native hit to this oracle
+(test_native_damage_differential, test_native_k2_dispatch,
+test_native_k3_dispatch, and k1_fight's reference arm) are not pins, and
+keep it alive while they need it.
 """
 from tests.helpers import sub_members as _sm
 from tests.helpers.oracle_death import _splash_weight

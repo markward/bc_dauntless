@@ -234,9 +234,11 @@ bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship);
 // and the binding combat_test_shield_face).
 int shield_face(const Mirror& m, int64_t ship, const Vec3& point);
 
-// combat._splash_weight (DM H3): the linear falloff, 1 inside the
+// The deleted combat._splash_weight (DM H3; frozen as tests/helpers/
+// oracle_death.py _splash_weight): the linear falloff, 1 inside the
 // subsystem sphere, 0 at or past the combined edge, 0 for r_hit <= 0. Also
-// the death splash's weight (host death_native.h).
+// the death splash's weight (host death_native.h); binding
+// death_splash_weight.
 double splash_falloff(double r_sub, double r_hit, double d);
 
 }  // namespace dauntless::combat
