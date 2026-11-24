@@ -4396,7 +4396,10 @@ PyMethodDef g_lost_focus_body_def = {
 // None, or nullptr with an error.
 PyObject* lost_focus_dispatch(const Ctx& c, PyObject* node) {
     if (g_lost_focus_observer == nullptr) return lost_focus_raw(c, node);
-    static PyObject* const body_fn = PyCFunction_New(&g_lost_focus_body_def, nullptr);
+    // Retry-safe (A7-X11): a failed creation leaves the slot empty for the
+    // next call, never a null with no error set.
+    static PyObject* body_fn = nullptr;
+    if (body_fn == nullptr) body_fn = PyCFunction_New(&g_lost_focus_body_def, nullptr);
     if (body_fn == nullptr) return nullptr;
     Ref fn(Py_NewRef(g_lost_focus_observer));  // the call may clear the hook
     PyObject* const a[2] = {node, body_fn};

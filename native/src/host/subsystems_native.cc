@@ -3539,7 +3539,10 @@ PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     // TGEventHandlerObject's C CallNextHandler (method_table.h THE RULE;
     // Ruling OVR-1): a patch or override of it is seen by Python callers
     // only.
-    static PyObject* next_name = PyUnicode_InternFromString("CallNextHandler");
+    // Retry-safe (A7-X11): a failed intern leaves the slot empty for the
+    // next call, never a null with no error set.
+    static PyObject* next_name = nullptr;
+    if (next_name == nullptr) next_name = PyUnicode_InternFromString("CallNextHandler");
     if (next_name == nullptr) return nullptr;
     PyObject* r = method_table::call_native(obj, "CallNextHandler", next_name, &evt, 1);
     if (r == nullptr) return nullptr;

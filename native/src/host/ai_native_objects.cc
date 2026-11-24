@@ -1463,7 +1463,10 @@ PyMethodDef g_ai_done_body_def = {
 // exactly as the retired module-attribute wrapper did.
 int fire_ai_done(PyObject* ship, PyObject* ai) {
     if (g_ai_done_observer == nullptr) return fire_ai_done_body(ship, ai);
-    static PyObject* const body = PyCFunction_New(&g_ai_done_body_def, nullptr);
+    // Retry-safe (A7-X11): a failed creation leaves the slot empty for the
+    // next call, never a null with no error set.
+    static PyObject* body = nullptr;
+    if (body == nullptr) body = PyCFunction_New(&g_ai_done_body_def, nullptr);
     if (body == nullptr) return -1;
     Ref fn(Py_NewRef(g_ai_done_observer));  // the call may clear the hook
     PyObject* a[3] = {ship, ai, body};
@@ -1540,7 +1543,8 @@ PyMethodDef g_select_body_def = {
 // logs the call exactly as the retired module-attribute wrapper did.
 int ensure_select_target_initialized(PyObject* inst) {
     if (g_select_observer == nullptr) return ensure_select_body(inst);
-    static PyObject* const body = PyCFunction_New(&g_select_body_def, nullptr);
+    static PyObject* body = nullptr;  // retry-safe (A7-X11)
+    if (body == nullptr) body = PyCFunction_New(&g_select_body_def, nullptr);
     if (body == nullptr) return -1;
     Ref fn(Py_NewRef(g_select_observer));  // the call may clear the hook
     PyObject* a[2] = {inst, body};
@@ -1726,7 +1730,8 @@ PyMethodDef g_get_ship_body_def = {
 // body) in place of the body, and calls body(code_ai) itself.
 PyObject* sdk_get_ship(PyObject* code_ai) {
     if (g_get_ship_observer == nullptr) return get_ship_body(code_ai);
-    static PyObject* const body = PyCFunction_New(&g_get_ship_body_def, nullptr);
+    static PyObject* body = nullptr;  // retry-safe (A7-X11)
+    if (body == nullptr) body = PyCFunction_New(&g_get_ship_body_def, nullptr);
     if (body == nullptr) return nullptr;
     Ref fn(Py_NewRef(g_get_ship_observer));  // the call may clear the hook
     PyObject* a[2] = {code_ai, body};

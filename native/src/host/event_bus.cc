@@ -2580,7 +2580,10 @@ PyMethodDef g_add_event_body_def = {
 // which an instance-patched AddEvent saw the post).
 PyObject* add_event(PyObject* self, PyObject* event) {
     if (g_post_observer == nullptr) return add_event_body(self, event);
-    static PyObject* const body = PyCFunction_New(&g_add_event_body_def, nullptr);
+    // Retry-safe (A7-X11; `interned`'s shape): a failed creation leaves the
+    // slot empty for the next call, never a null with no error set.
+    static PyObject* body = nullptr;
+    if (body == nullptr) body = PyCFunction_New(&g_add_event_body_def, nullptr);
     if (body == nullptr) return nullptr;
     PyObject* fn = Py_NewRef(g_post_observer);  // the call may clear the hook
     PyObject* a[3] = {self, event, body};
