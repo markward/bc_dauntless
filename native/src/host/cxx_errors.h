@@ -21,15 +21,19 @@
 //
 // THE FAULT SEAM (TEST ONLY; Ruling OVR-6 shape): `cxx_set_fault(name)`
 // arms ONE named fault point; the next fault_point(name) reached throws
-// std::bad_alloc there, and disarms (one shot). Unset, each point is one
-// null check. Never set in engine/; the conftest per-test reset clears it.
-// tests/unit/test_ovr1_cxx_errors.py drives each point.
+// std::bad_alloc there, and disarms (one shot). `cxx_set_fault(name, what)`
+// throws std::runtime_error(what) instead (the probe for a guard that
+// catches std::bad_alloc only; checkpoint A sweep A7-X4). Unset, each
+// point is one null check. Never set in engine/; the conftest per-test
+// reset clears it. tests/unit/test_ovr1_cxx_errors.py drives each point.
 #pragma once
 
 #include <Python.h>
 
 #include <exception>
 #include <new>
+#include <stdexcept>
+#include <string>
 
 #include <pybind11/pybind11.h>
 
@@ -52,13 +56,20 @@ inline void set_from_current() noexcept {
     }
 }
 
-// The armed fault point's name (a str, owned), or nullptr.
+// The armed fault point's name (a str, owned), or nullptr; and the
+// runtime_error's message it throws (a str, owned), or nullptr: bad_alloc.
 inline PyObject* g_fault = nullptr;
+inline PyObject* g_fault_what = nullptr;
 
 inline void fault_fire(const char* name) {
     if (PyUnicode_CompareWithASCIIString(g_fault, name) != 0) return;
     Py_CLEAR(g_fault);
-    throw std::bad_alloc();
+    if (g_fault_what == nullptr) throw std::bad_alloc();
+    const char* w = PyUnicode_AsUTF8(g_fault_what);
+    std::string what = w != nullptr ? w : "";
+    if (w == nullptr) PyErr_Clear();
+    Py_CLEAR(g_fault_what);
+    throw std::runtime_error(what);
 }
 
 // A fault point: one null check unless a test armed one.
@@ -66,22 +77,26 @@ inline void fault_point(const char* name) {
     if (g_fault != nullptr) fault_fire(name);
 }
 
-// cxx_set_fault(name_or_None=None), METH_FASTCALL: TEST ONLY.
+// cxx_set_fault(name_or_None=None, what=None), METH_FASTCALL: TEST ONLY.
 inline PyObject* py_set_fault(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     PyObject* v = nargs >= 1 ? args[0] : Py_None;
-    if (nargs > 1 || (v != Py_None && !PyUnicode_Check(v))) {
-        PyErr_SetString(PyExc_TypeError, "cxx_set_fault(name_or_None=None)");
+    PyObject* w = nargs >= 2 ? args[1] : Py_None;
+    if (nargs > 2 || (v != Py_None && !PyUnicode_Check(v)) ||
+        (w != Py_None && !PyUnicode_Check(w))) {
+        PyErr_SetString(PyExc_TypeError, "cxx_set_fault(name_or_None=None, what=None)");
         return nullptr;
     }
     Py_XSETREF(g_fault, v == Py_None ? nullptr : Py_NewRef(v));
+    Py_XSETREF(g_fault_what, v == Py_None || w == Py_None ? nullptr : Py_NewRef(w));
     Py_RETURN_NONE;
 }
 
 inline PyMethodDef kDefs[] = {
     {"cxx_set_fault", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_fault)),
      METH_FASTCALL,
-     "cxx_set_fault(name_or_None=None): TEST-ONLY. Arms one C++ fault point "
-     "(native/src/host/cxx_errors.h): the next one reached throws std::bad_alloc, once."},
+     "cxx_set_fault(name_or_None=None, what=None): TEST-ONLY. Arms one C++ fault point "
+     "(native/src/host/cxx_errors.h): the next one reached throws std::bad_alloc "
+     "(std::runtime_error(what) when what is a str), once."},
     {nullptr, nullptr, 0, nullptr},
 };
 

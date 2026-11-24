@@ -313,3 +313,59 @@ def test_a_cxx_exception_in_the_shuttle_tick_is_its_tick_failure(fault, capsys):
         assert capsys.readouterr().out == ""
     finally:
         ss.reset()
+
+
+def test_the_fault_seam_can_throw_a_non_memory_exception(fault):
+    """`cxx_set_fault(name, what)` arms the point to throw
+    std::runtime_error(what) instead (one shot too): the probe for a
+    guard that catches std::bad_alloc only."""
+    _h.cxx_set_fault("ai_teardown.silence", "a probe")
+    with pytest.raises(RuntimeError, match="^a probe$"):
+        _h.ai_teardown_silence([_Owner()])
+    assert _h.ai_teardown_silence([_Owner()]) is None
+    with pytest.raises(TypeError):
+        _h.cxx_set_fault("ai_teardown.silence", 1)
+
+
+def test_a_cxx_exception_in_the_lost_focus_body_is_a_python_error(fault):
+    """Checkpoint A sweep A7-X4: `_dispatch_lost_focus`'s C body (the
+    lost-focus observer's second argument, a PyCFunction) translates EVERY
+    C++ exception (its guard caught std::bad_alloc only)."""
+    from engine.appc import ai_driver
+    node = PlainAI_Create(ShipClass(), "Lost")
+    bodies = []
+    _h.aitree_set_lost_focus_observer(lambda n, body: bodies.append(body))
+    try:
+        ai_driver._dispatch_lost_focus(node)
+    finally:
+        _h.aitree_set_lost_focus_observer(None)
+    (body,) = bodies
+    _h.cxx_set_fault("aitree.lost_focus_body", "lost focus probe")
+    with pytest.raises(RuntimeError, match="^lost focus probe$"):
+        body(node)
+    fault("aitree.lost_focus_body")
+    with pytest.raises(MemoryError):
+        body(node)
+    assert body(node) is None
+
+
+def test_a_cxx_exception_in_a_breakdown_kind_handler_is_a_python_error(
+        fault, monkeypatch):
+    """Checkpoint A sweep A7-X4: a stock kind's C handler (handed to
+    `_timed_dispatch` with DAUNTLESS_AI_BREAKDOWN on, a PyCFunction)
+    translates EVERY C++ exception (it caught std::bad_alloc only)."""
+    from engine.appc import ai_driver
+    seen = []
+    monkeypatch.setattr(ai_driver, "_AI_BREAKDOWN", {})
+    monkeypatch.setattr(ai_driver, "_timed_dispatch",
+                        lambda h, ai, t: seen.append(h) or ai_driver.US_ACTIVE)
+    node = PlainAI_Create(ShipClass(), "Timed")
+    ai_driver.tick_ai(node, 1.0)
+    (handler,) = seen
+    _h.cxx_set_fault("aitree.kind_handler", "kind handler probe")
+    with pytest.raises(RuntimeError, match="^kind handler probe$"):
+        handler(node, 2.0)
+    fault("aitree.kind_handler")
+    with pytest.raises(MemoryError):
+        handler(node, 2.0)
+    handler(node, 3.0)

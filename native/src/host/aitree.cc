@@ -15,6 +15,7 @@
 
 #include "aitree.h"
 #include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
+#include "cxx_errors.h"         // set_from_current, the fault seam
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
 #include "host_bindings.h"  // owned::try_ref_store (the `_current_child` store)
@@ -3105,13 +3106,15 @@ PyObject* kind_handler_py(PyObject* self, PyObject* const* args, Py_ssize_t narg
     if (kind == -1 && PyErr_Occurred()) return nullptr;
     if (require_configured() < 0) return nullptr;
     try {
+        cxx_errors::fault_point("aitree.kind_handler");
         const Names* n = names();
         if (n == nullptr) return nullptr;
         PyObject* g = driver_globals();
         if (g == nullptr) return nullptr;
         return run_node_impl(Ctx{g, n}, static_cast<int>(kind), args[0], args[1]);
-    } catch (const std::bad_alloc&) {
-        return PyErr_NoMemory();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
     }
 }
 
@@ -4243,12 +4246,16 @@ PyObject* walk_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
                          k.kind_runs[kPreprocessing], k.kind_runs[kBuilder]);
 }
 
+// A raw entry's body: EVERY C++ exception is the Python error pybind's
+// dispatcher made of it (cxx_errors.h THE PATTERN; checkpoint A sweep
+// A7-X4: std::bad_alloc only, before), never one out of the entry.
 template <typename F>
 PyObject* guarded(F&& body) {
     try {
         return body();
-    } catch (const std::bad_alloc&) {
-        return PyErr_NoMemory();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
     }
 }
 
@@ -4372,6 +4379,7 @@ PyObject* driver_globals();
 
 PyObject* lost_focus_body_py(PyObject*, PyObject* node) {
     return guarded([&]() -> PyObject* {
+        cxx_errors::fault_point("aitree.lost_focus_body");
         const Names* n = names();
         if (n == nullptr) return nullptr;
         PyObject* g = driver_globals();
