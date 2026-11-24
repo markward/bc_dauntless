@@ -63,7 +63,22 @@ def _subsystem_world_position(sub, ship):
         ship = sub._climb_to_ship() if hasattr(sub, "_climb_to_ship") else None
     if ship is None or not hasattr(ship, "GetWorldLocation"):
         return TGPoint3(0.0, 0.0, 0.0)
-    ship_pos = ship.GetWorldLocation()
+    return _mount_at_pose(sub, ship, ship.GetWorldLocation(),
+                          ship.GetWorldRotation)
+
+
+def subsystem_position_at_pose(sub, ship, loc, rot):
+    """``sub``'s mount on the REAL ``ship`` (its part's articulation read
+    through C), placed with the pose (``loc``, ``rot``) instead of the
+    ship's live one: what a camera asks with the render-interpolated pose.
+    With the live pose this is subsystem_world_position's answer exactly
+    (one formula, ``_mount_at_pose``)."""
+    return _mount_at_pose(sub, ship, loc, lambda: rot)
+
+
+def _mount_at_pose(sub, ship, ship_pos, rotation):
+    """``ship_pos + rotation() · (the mount carried by its part)``.
+    ``rotation`` is called only when there is a mount to rotate."""
     local = sub.GetPosition() if hasattr(sub, "GetPosition") else None
     if not isinstance(local, TGPoint3):
         return TGPoint3(ship_pos.x, ship_pos.y, ship_pos.z)
@@ -79,7 +94,7 @@ def _subsystem_world_position(sub, ship):
     offset = TGPoint3(px, py, pz)
     # The ship is an ObjectClass here (part_transform_point refuses anything
     # else), so it has a GetWorldRotation.
-    rot = ship.GetWorldRotation()
+    rot = rotation()
     if isinstance(rot, TGMatrix3):
         offset.MultMatrixLeft(rot)   # R · offset (column-vector)
     return TGPoint3(ship_pos.x + offset.x,

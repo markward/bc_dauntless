@@ -123,3 +123,45 @@ def test_bar_alignment_fore_abeam_aft():
     # Target dead astern (-Y) -> alignment ~ -1.
     tgt3 = _ship(TGPoint3(0, -100, 0), _identity()); p._t = tgt3
     assert build_target_reticle(p).bar_alignment < -0.99
+
+
+# --- pose_of + a locked subsystem (the TRACKING / CHASE camera's call) ------
+
+def _locked(R=None):
+    R = R if R is not None else _identity()
+    tgt = _ship(TGPoint3(200, 0, 0), R)
+    sub = _Sub("Port Nacelle"); _sm.put(sub, _position=TGPoint3(10, 2, 3))
+    sub.SetParentShip(tgt)
+    p = _ship(TGPoint3(0, 0, 0), _identity()); p._t = tgt; p._sub = sub
+    return p, tgt
+
+
+def test_aim_point_with_pose_of_and_a_locked_subsystem_is_the_live_answer():
+    R = TGMatrix3(); R.MakeZRotation(0.7)
+    p, tgt = _locked(R)
+    live = target_aim_point(p)
+    a = target_aim_point(
+        p, pose_of=lambda o: (o.GetWorldLocation(), o.GetWorldRotation()))
+    assert (a.x, a.y, a.z) == (live.x, live.y, live.z)
+
+
+def test_aim_point_with_pose_of_follows_the_supplied_pose():
+    p, tgt = _locked()
+    R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
+    seen = []
+
+    def pose_of(o):
+        seen.append(o)
+        return TGPoint3(300, 5, 0), R
+
+    a = target_aim_point(p, pose_of=pose_of)
+    assert seen == [tgt]
+    # (300,5,0) + Rz(90)·(10,2,3) = (300-2, 5+10, 3)
+    assert abs(a.x - 298) < 1e-5 and abs(a.y - 15) < 1e-5 and abs(a.z - 3) < 1e-5
+
+
+def test_aim_point_with_pose_of_and_no_subsystem_is_the_supplied_centre():
+    p, tgt = _locked()
+    p._sub = None
+    a = target_aim_point(p, pose_of=lambda o: (TGPoint3(300, 5, 0), _identity()))
+    assert (a.x, a.y, a.z) == (300, 5, 0)
