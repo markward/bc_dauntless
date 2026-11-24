@@ -394,12 +394,14 @@ def test_a_descr_get_slot_runs_in_its_trampoline(fault):
 def test_a_dealloc_that_throws_is_unraisable_and_keeps_the_pending_error(
         fault, monkeypatch):
     """entry.dealloc through a FireUpdate's tp_dealloc, run while a KeyError
-    is propagating (the last reference is a frame local): the trampoline
-    reports MemoryError as unraisable with the TYPE as its object, the
-    KeyError still propagates, and the leaked object was untracked first
-    (a gc pass after does not crash)."""
+    is propagating: the trampoline reports MemoryError as unraisable with
+    the TYPE as its object, the KeyError still propagates (not replaced, not
+    cleared into a SystemError), and the leaked object was untracked first
+    (a gc pass after does not crash). The object's last reference is an
+    operand on drop()'s value stack, so it dies DURING the unwind, with the
+    KeyError set (A7b fix round 1, I2: a frame local died only after the
+    error was caught, with nothing pending)."""
     import gc
-    import sys
     seen = []
     monkeypatch.setattr(sys, "unraisablehook",
                         lambda u: seen.append((u.exc_type, u.object)))
@@ -407,11 +409,16 @@ def test_a_dealloc_that_throws_is_unraisable_and_keeps_the_pending_error(
     kind = type(held[0])
 
     def drop():
-        o = held.pop()  # noqa: F841  (the last reference)
-        raise KeyError("pending")
+        return (held.pop(), {}["pending"])
     fault("entry.dealloc")
+    in_unwind = None
     with pytest.raises(KeyError, match="pending"):
-        drop()
+        try:
+            drop()
+        except KeyError:
+            in_unwind = list(seen)  # the dealloc already ran: in the unwind
+            raise
+    assert in_unwind == [(MemoryError, kind)]
     assert seen == [(MemoryError, kind)]
     gc.collect()
     del seen[:]
