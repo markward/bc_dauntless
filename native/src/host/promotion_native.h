@@ -53,7 +53,10 @@
 // demote_all's per-key demote); everything else propagates.
 // Every raw entry runs inside one guard (cxx_errors.h; T19b S7a): a C++
 // exception in a body is a Python error (bad_alloc: MemoryError), with one
-// TEST-ONLY fault point, "promotion.entry".
+// TEST-ONLY fault point, "promotion.entry". The acting tick's body converts
+// its own C++ errors first, so one takes the "rock promotion tick" swallow
+// and the `finally: _push(r)` as the Python did (TEST-ONLY fault point
+// "promotion.tick" at the body's start).
 //
 // Arithmetic is IEEE-exact with Python's left-to-right order (this file is
 // in DAUNTLESS_HOST_EXACT_FP_SOURCES): math.dist is combat::dist3, `min` /

@@ -437,6 +437,27 @@ def test_the_push_survives_a_raising_tick_body(world, monkeypatch):
     assert r.promoted_pushes == [[5], [5]]
 
 
+def test_a_cxx_error_in_the_tick_body_is_swallowed_and_pushed(world):
+    """A C++ error (bad_alloc) inside the acting tick's body (fault point
+    "promotion.tick", one shot) takes the Python's path: swallowed as
+    "rock promotion tick" (no raise) and the `finally: _push(r)` runs."""
+    pset, player = world
+    r = FakeR([hit(5, 50.0)])
+    promotion.tick(player, pset, 0.0, r)
+    seen = []
+    _h.dev_set_swallow_observer(
+        lambda ctx, exc, body: seen.append((ctx, type(exc).__name__)))
+    try:
+        _h.cxx_set_fault("promotion.tick")
+        assert promotion.tick(player, pset, 1.0, r) is None
+    finally:
+        _h.cxx_set_fault(None)
+        _h.dev_set_swallow_observer(None)
+    assert seen == [("rock promotion tick", "MemoryError")]
+    assert r.promoted_pushes == [[5], [5]]
+    assert 5 in promotion.promoted()
+
+
 def test_game_time_going_backwards_acts(world):
     """Review fix 2: now < _last (no reset) acts instead of stalling."""
     pset, player = world

@@ -709,8 +709,10 @@ int lifecycle(PyObject* player, PyObject* view_set, PyObject* r) {
     return demote_all(r) < 0 ? -1 : 1;
 }
 
-// tick's third block (the acting tick's body): 0, or -1.
+// tick's third block (the acting tick's body): 0, or -1. TEST-ONLY fault
+// point "promotion.tick" first.
 int body(PyObject* player, PyObject* view_set, double now, PyObject* r) {
+    cxx_errors::fault_point("promotion.tick");
     if (reap() < 0) return -1;
     Ref hits(PyList_New(0));
     if (!hits) return -1;
@@ -779,7 +781,15 @@ PyObject* py_tick(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         Py_RETURN_NONE;
     }
     if (d == 0) Py_RETURN_NONE;
-    int rc = body(player, view_set, now, r);
+    // The `try` body: a C++ error (bad_alloc) is converted to its Python
+    // error here, so it takes the swallow and the push as the Python did.
+    int rc;
+    try {
+        rc = body(player, view_set, now, r);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        rc = -1;
+    }
     if (rc < 0 && ws::swallow_logged("rock promotion tick") == 0) rc = 0;
     // finally: _push(r) -- ruling R-A: every acting tick.
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
