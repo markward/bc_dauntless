@@ -281,14 +281,15 @@ def _undetectable(w, mp):
     w.firer.GetSensorSubsystem().SetDestroyed(1)
 
 
-def _can_detect_raises(w, mp):
+def _rowless_target(w, mp):
     """The target has no row, so the rows cannot answer the gates: the
     prescan falls back (counted prescan_target_row) and the gates are the
     Python functions. Their can_detect is the C entry, which REFUSES a
     row-less target (counted python_rowless; T20 slice 20k-c): not
     detectable, so nothing is written and nothing fires. Row-less via
-    forget_rows (3e Task 6). Formerly a patched can_detect that raised
-    (B3: engine internals are not patchable)."""
+    forget_rows (3e Task 6). Formerly named `can_detect_raises`, for the
+    patched can_detect that raised (B3: engine internals are not
+    patchable); nothing raises now."""
     from tests.helpers import rowless
     rowless.forget_row(w.target)
 
@@ -348,7 +349,7 @@ SCENARIOS = {
     "radiation_truthy_not_true": _radiation_truthy_not_true,
     "parent_radiation": _parent_radiation, "dying": _dying, "dead": _dead,
     "cloaked": _cloaked, "decloaking": _decloaking, "dewarping": _dewarping,
-    "undetectable": _undetectable, "can_detect_raises": _can_detect_raises,
+    "undetectable": _undetectable, "rowless_target": _rowless_target,
     "out_of_range": _out_of_range,
     "cloaked_and_undetectable": _cloaked_and_undetectable,
     "nothing": _nothing,

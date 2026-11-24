@@ -31,6 +31,19 @@ reason. Use real objects with rows and the kernel's test seam
 The tally is ``_h.sensor_refusal_totals()``: counted since the process
 started and never reset, so a ``reset_counts()`` inside the test (a mission
 load does one, and so does ``native_combat.reset()``) hides nothing.
+
+WHAT THE GUARD CANNOT SEE (a green guard does not cover these):
+
+  * the combat kernels' OWN ``can_detect`` calls, which never pass through
+    the entry bodies. A refusal there lands in the calling kernel's own
+    count, not this tally: K1's pump gate (a ``k1_no_fire`` reason,
+    native/src/combat/src/k1_fire_control.cc), K2's beams (its
+    "can_detect" refusal, k2_beams.cc) and K3's guidance
+    (projectile_geometry.cc). A "did not fire" assertion through the
+    held-trigger pump, a beam or a torpedo in flight needs those counts
+    checked too (``native_combat.counts()``);
+  * ``sensor_detection._latched`` on a pair with no row, or a stale one: it
+    answers False and counts nothing (such a pair has no latch at all).
 """
 import contextlib
 

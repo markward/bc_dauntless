@@ -54,8 +54,8 @@ _FALLBACK_KEYS = frozenset({
 })
 
 #: The scenario table's scenes that are stock (rows answer every gate);
-#: can_detect_raises is the row-less-target fallback scene.
-_STOCK_SCENARIOS = sorted(set(fire_diff.SCENARIOS) - {"can_detect_raises"})
+#: rowless_target is the row-less-target fallback scene.
+_STOCK_SCENARIOS = sorted(set(fire_diff.SCENARIOS) - {"rowless_target"})
 
 #: The gate functions the old body calls back by name.
 _GATES = frozenset({"_is_offline", "_cloak_blocks_fire",

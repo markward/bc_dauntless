@@ -278,7 +278,22 @@ def test_can_detect_feeds_the_kernel_both_clocks(monkeypatch):
         sd.can_detect(a, b)
     with pytest.raises(OverflowError):
         oracle.can_detect(a, b)
-    assert occ.blocked(a, b) is False                   # its clock is finite
+    # The OCCLUSION clock is the Utopia time, never the drift clock: a
+    # block cached at the Utopia time is still can_detect's answer while the
+    # drift clock reads another finite time (fed the drift clock, the cache
+    # would miss, and the rock, moved off the line, would block nothing).
+    monkeypatch.setattr(type(App.g_kTimerManager), "GetGameTime",
+                        lambda self: 7.0, raising=False)
+    assert _h.sensor_clocks() == (7.0, 42.5)
+    s2 = _set()
+    c, d = _ship(s2, "C", 0.0), _ship(s2, "D", 100.0)
+    rock = make_major_rock(s2, "Rock", at=(50.0, 0.0, 0.0), radius_gu=3.0)
+    assert occ.blocked(c, d) is True                    # cached at 42.5
+    rock.SetTranslateXYZ(50.0, 100.0, 0.0)              # off the line
+    assert sd.can_detect(c, d) is False                 # the cached block
+    App.g_kTimerManager.tick(1.0)                       # a new Utopia time
+    assert _h.sensor_clocks() == (7.0, 43.5)
+    assert sd.can_detect(c, d) is True                  # recomputed: clear
 
 
 def test_rock_occlusion_and_probe(answered):

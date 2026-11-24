@@ -81,13 +81,13 @@ struct Answered {
 
 [[noreturn]] void fall_back(const char* why) {
     throw std::invalid_argument(std::string("combat sensor_detect: ") + why +
-                                " -- answer in Python");
+                                " -- the query is refused");
 }
 
 // A ref `field` the mirror cannot name (-2) or whose row is gone.
 [[noreturn]] void unnamed_ref(const char* field) {
     throw UnnamedRef(std::string("combat sensor_detect: ") + field +
-                     " ref is unnamed -- answer in Python");
+                     " ref is unnamed -- the query is refused");
 }
 
 // ── Row and ref access: -1 is None, -2 / a gone row falls back ──────────────
@@ -192,7 +192,7 @@ bool _out_of_action(const Mirror& m, int64_t ship) {
     const ObjectRow& o = obj(m, ship);
     // implements(ship, "IsDying") / ("IsDead"): DamageableObject surface.
     // The mirror answers it for a ShipClass (is_ship_class; ShipClass is a
-    // DamageableObject). Any other parent goes to the Python.
+    // DamageableObject). Any other parent is refused.
     if (!o.is_ship_class) fall_back("parent ship is not a ShipClass row");
     // DamageableObject.IsDying (objects.py:886) / IsDead (objects.py:912).
     const bool dying = (o._dying != 0) || (o._life_time < kDyingThreshold);
@@ -575,7 +575,7 @@ bool jammed(const Mirror& m, int64_t observer, int64_t target) {
         if (!nr) continue;  // unnamed: jams nothing
         const ObjectRow& neb = *nr;
         // jammed does not cast: a plain App.Nebula would answer through a
-        // truthy explicit stub (CDM §9.14). Only the Python can say what it says.
+        // truthy explicit stub (CDM §9.14), which the kernel cannot read: refused.
         if (!neb.is_meta_nebula) fall_back("plain Nebula in jammed");
         if (IsObjectInNebula(m, neb, observer) ||
             IsObjectInNebula(m, neb, target))
@@ -598,9 +598,9 @@ bool in_reach(Mirror& m, int64_t observer, int64_t target) {
            _probe_in_reach(m, observer, target);
 }
 
-// sensor_occlusion.blocked. Python swallows any
-// exception as "not blocked"; here the fallback re-runs the Python, which
-// swallows it as it always did.
+// sensor_occlusion.blocked. A throw from here is a refusal at the entry
+// (sensor_queries.h: counted, "not blocked"), the answer the deleted Python
+// gave when it swallowed any exception.
 bool occ_blocked(Mirror& m, int64_t observer, int64_t target, double now) {
     const Answered answered(sensor_query_counts().blocked);
     if (!m.globals().occ_enabled) return false;
@@ -737,8 +737,9 @@ void occ_reset(Mirror& m) {
 void latch_reset(Mirror& m) { m.sensor_state().latch.clear(); }
 
 // sensor_detection._latched for a registered pair. Both handles must be live
-// Object rows (a stale one throws), so a read and a write agree on who owns
-// the pair: native, or the Python fallback.
+// Object rows (a stale one throws), so a read and a write agree on whether
+// the pair has a latch at all (a stale pair has none: the entry answers
+// False for the read and counts a refusal for the write).
 bool latched(const Mirror& m, int64_t observer, int64_t target) {
     obj(m, observer);
     obj(m, target);
@@ -747,7 +748,7 @@ bool latched(const Mirror& m, int64_t observer, int64_t target) {
 
 // sensor_detection._set_latched for a registered pair (Task 6, ruling R7:
 // the Python's own writes land in this one latch). Both handles must be live
-// Object rows, or nothing is written and the Python keeps the pair.
+// Object rows, or nothing is written (a throw: the entry's counted refusal).
 void set_latched(Mirror& m, int64_t observer, int64_t target, bool broken) {
     obj(m, observer);
     obj(m, target);

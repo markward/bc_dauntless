@@ -166,7 +166,7 @@ The "compute" below is the one C++ call a release would bracket. Everything else
 
 ### 1.6 Sensor `can_detect` (Python callers)
 
-`sensor_kernel_can_detect` (HB:11627-11644) → `cb::can_detect(cb::mirror(), ...)`. It is one tiny compute per call. Its callers are Python's dispatched `sensor_detection.can_detect` (AI, contacts, fallbacks; NC `_counts["native_calls"]`).
+`sensor_kernel_can_detect` (HB:11627-11644) → `cb::can_detect(cb::mirror(), ...)`. It is one tiny compute per call. Since the sensor queries became C entry points (`native/src/host/sensor_queries.{h,cc}`) the engine no longer calls this handle-level binding: `sensor_detection.can_detect` is bound to `sensor_can_detect`, and the native callers (StartFiring's detect gate, the AI's TargetVisible gate) call `sensor_queries::can_detect_rows` / `can_detect_objects`, all of which reach the same `cb::can_detect`. The binding remains for tests. Counts: `sensor_queries::counts()` (`native`, `python_rowless`, `refused`).
 
 It **writes** `SensorState`:
 - latch: `_set_latched`, `sensor_detect.cc:253-258, 620-626`;
