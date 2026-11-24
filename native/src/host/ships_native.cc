@@ -1,5 +1,6 @@
 // native/src/host/ships_native.cc -- see ships_native.h.
 #include "ships_native.h"
+#include "refusals.h"
 #include "rocks_native.h"
 
 #include "ai_native_objects.h"
@@ -476,24 +477,8 @@ int as_int(PyObject* v, std::int64_t* out) {
     return 0;
 }
 
-// The deleted owned descriptors' refusal (native_combat._cannot_hold's
-// shape, as ai_native_objects.cc's): TypeError "<name> cannot hold <type>:
-// <why>", counted in native_combat.setter_refusals() under `name`. -1.
-int cannot_hold(const char* name, PyObject* value, const char* why) {
-    Ref nc(PyImport_ImportModule("engine.appc.native_combat"));
-    Ref counts(nc ? PyObject_GetAttrString(nc.get(), "_setter_refusals") : nullptr);
-    Ref key(counts ? PyUnicode_FromString(name) : nullptr);
-    if (key && PyDict_Check(counts.get())) {
-        PyObject* was = PyDict_GetItemWithError(counts.get(), key.get());
-        const long long c = was != nullptr ? PyLong_AsLongLong(was) : 0;
-        Ref now(PyErr_Occurred() ? nullptr : PyLong_FromLongLong(c + 1));
-        if (now) PyDict_SetItem(counts.get(), key.get(), now.get());
-    }
-    PyErr_Clear();  // best effort: a failure to count is dropped
-    PyErr_Format(PyExc_TypeError, "%s cannot hold %.100s: %s", name, Py_TYPE(value)->tp_name,
-                 why);
-    return -1;
-}
+// The deleted owned descriptors' refusal: refusals.h's (the one copy).
+using refusals::cannot_hold;
 
 // A row-backed int field's App setter (SetAlertLevel, SetStationary): int(v)
 // with int()'s own error, then the int64 check of the deleted

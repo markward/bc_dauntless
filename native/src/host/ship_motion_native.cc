@@ -13,6 +13,7 @@
 #include "getters_internal.h"  // read_xform, exact_handle, store_failed, store_*_x
 #include "native_base.h"
 #include "objects_native.h"
+#include "refusals.h"
 #include "travel_native.h"
 
 #include "dauntless/combat/impulse.h"
@@ -303,10 +304,13 @@ int output_fraction(std::int64_t ref, const char* what, double* out) {
 int write_speed_setpoint(Ship& s, double speed, const Vec3& d, PyObject* frame_int,
                          const char* what) {
     // The row holds the frame as a double: an int it cannot hold exactly is
-    // refused, as OwnedSpeedSetpoint refuses it (TypeError).
+    // refused, as OwnedSpeedSetpoint refuses it (TypeError), and counted in
+    // setter_refusals() under `_speed_setpoint` as its _cannot_hold counted
+    // it (checkpoint A sweep R-t14-4).
     const double f = PyLong_AsDouble(frame_int);
     if (f == -1.0 && PyErr_Occurred()) {
         PyErr_Clear();
+        refusals::count("_speed_setpoint");
         PyErr_Format(PyExc_TypeError, "%s: the frame is not exact as a double", what);
         return -1;
     }
@@ -316,6 +320,7 @@ int write_speed_setpoint(Ship& s, double speed, const Vec3& d, PyObject* frame_i
     Py_DECREF(back);
     if (same < 0) return -1;
     if (!same) {
+        refusals::count("_speed_setpoint");
         PyErr_Format(PyExc_TypeError, "%s: the frame is not exact as a double", what);
         return -1;
     }

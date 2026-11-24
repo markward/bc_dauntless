@@ -1,5 +1,6 @@
 // native/src/host/ai_native_objects.cc -- see ai_native_objects.h.
 #include "ai_native_objects.h"
+#include "refusals.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 
@@ -379,28 +380,9 @@ std::int64_t handle_for(PyObject* value, cb::Kind kind) {
 
 // ── Coercions (the deleted OwnedScalar kinds) ───────────────────────────────
 
-// native_combat.setter_refusals()'s count for `name`, one more (the deleted
-// _cannot_hold's count). Best effort: a failure to count is dropped.
-void count_refusal(PyObject* name) {
-    Ref nc(import("engine.appc.native_combat"));
-    Ref counts(nc ? PyObject_GetAttrString(nc.get(), "_setter_refusals") : nullptr);
-    if (counts && PyDict_Check(counts.get())) {
-        PyObject* was = PyDict_GetItemWithError(counts.get(), name);
-        const long long n = was != nullptr ? PyLong_AsLongLong(was) : 0;
-        Ref now(PyErr_Occurred() ? nullptr : PyLong_FromLongLong(n + 1));
-        if (now) PyDict_SetItem(counts.get(), name, now.get());
-    }
-    PyErr_Clear();
-}
-
-// TypeError "cannot hold" (native_combat._cannot_hold's shape), counted in
-// setter_refusals() under the member's name.
-int cannot_hold(PyObject* name, PyObject* value, const char* why) {
-    count_refusal(name);
-    PyErr_Format(PyExc_TypeError, "%U cannot hold %.100s: %s", name, Py_TYPE(value)->tp_name,
-                 why);
-    return -1;
-}
+// TypeError "cannot hold" (native_combat._cannot_hold's text), counted in
+// setter_refusals() under the member's name: refusals.h's (the one copy).
+using refusals::cannot_hold;
 
 // OwnedScalar(int): an int, a bool or an integral float within int64.
 int to_int64(PyObject* name, PyObject* value, std::int64_t* out) {

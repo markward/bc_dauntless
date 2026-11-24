@@ -413,7 +413,7 @@ def test_the_alert_drain_raise_loses_the_rest_of_the_batch():
         _post_alert_event(s1, 1)
         group.RemoveName(diff._ABSENT_NAME)
         assert [lv for _s, lv in _h.tickq_snapshot("alerts")] == [2 ** 64, 1]
-        with pytest.raises(TypeError, match="cannot hold int"):
+        with pytest.raises(TypeError, match="cannot hold 'int'"):
             _h.tickq_drain()
         assert (s0.GetAlertLevel(), s1.GetAlertLevel()) == before
         assert before[1] == 0
