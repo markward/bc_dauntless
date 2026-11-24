@@ -369,3 +369,80 @@ def test_a_cxx_exception_in_a_breakdown_kind_handler_is_a_python_error(
     with pytest.raises(MemoryError):
         handler(node, 2.0)
     handler(node, 3.0)
+
+
+# ── Checkpoint A sweep A7-X9: the thread check comes before the fault point
+#
+# AB-2 (thread check first): off the main thread each entry refuses with
+# its RuntimeError before its fault point is reached, so an armed fault
+# stays armed for the next on-main call.
+
+def _off_main(fn):
+    """fn() on another thread: the exception it raised, or None."""
+    import threading
+    out = []
+
+    def run():
+        try:
+            fn()
+            out.append(None)
+        except BaseException as e:      # noqa: BLE001  the answer
+            out.append(e)
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return out[0]
+
+
+def test_retire_refuses_off_main_before_its_fault_point(fault):
+    from engine.appc.objects import DamageableObject
+    a = DamageableObject()
+    fault("death.retire")
+    err = _off_main(lambda: _h.death_retire(a))
+    assert isinstance(err, RuntimeError) and "main thread" in str(err)
+    assert a.IsDead() == 0
+    with pytest.raises(MemoryError):     # still armed
+        _h.death_retire(a)
+    _h.death_retire(a)
+    assert a.IsDead() == 1
+
+
+def test_silence_refuses_off_main_before_anything(fault):
+    """The silence's own thread check (it had none: reached off the main
+    thread it walked and wrote the manager's handler lists), before its
+    fault point."""
+    owner, w = _watched_owner()
+    err = _off_main(lambda: _h.ai_teardown_silence([owner]))
+    assert isinstance(err, RuntimeError) and "main thread" in str(err)
+    assert w.GetPyWrapper() is owner and len(_handlers(w)) == 1
+    fault("ai_teardown.silence")
+    err = _off_main(lambda: _h.ai_teardown_silence([owner]))
+    assert isinstance(err, RuntimeError) and "main thread" in str(err)
+    with pytest.raises(MemoryError):     # still armed
+        _h.ai_teardown_silence([owner])
+    _h.ai_teardown_silence([owner])
+    assert w.GetPyWrapper() is None and _handlers(w) == []
+
+
+class _Timed:
+    """Not a DamageableObject: the countdown reads its own `_life_time`
+    attribute and writes no record, so its step has no thread check and the
+    expiry is reached off the main thread."""
+
+    def __init__(self, life):
+        self._life_time = life
+
+
+def test_an_expiry_refuses_off_main_before_its_fault_point(fault, monkeypatch):
+    from engine.appc import object_lifetime
+    seen = _swallowed(monkeypatch)
+    obj = _Timed(0.25)
+    object_lifetime.register(obj)
+    fault("death.expire")
+    assert _off_main(lambda: object_lifetime.advance(0.25)) is None
+    assert [c for c, _ in seen] == ["expire lifetime object"]
+    assert seen[0][1] is RuntimeError
+    obj2 = _Timed(0.25)
+    object_lifetime.register(obj2)
+    object_lifetime.advance(0.25)        # still armed: on the main thread
+    assert seen[1:] == [("expire lifetime object", MemoryError)]

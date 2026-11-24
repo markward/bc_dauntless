@@ -13,6 +13,7 @@
 #include "game_rng.h"
 #include "method_table.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"
 #include "subsystems_native.h"
 
 #include "dauntless/combat/damage.h"
@@ -1528,10 +1529,30 @@ int fire_final(PyObject* ship) {
 int broadcast_destroyed_ship(PyObject* ship) { return broadcast_destroyed(ship); }
 int remove_ship(PyObject* ship) { return remove(ship); }
 
+namespace {
+
+// THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A7-X9): 0 on
+// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// `method`, before anything is read or written (and before the fault
+// point, so an off-main call never throws the seam's fault).
+int main_first(const char* method) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "death.%s: an object is retired on the main thread only "
+                 "(native_combat._MAIN_IDENT); nothing was written",
+                 method);
+    return -1;
+}
+
+}  // namespace
+
 // No C++ exception leaves it (cxx_errors.h; OVR-1 fix round 1 F2): its
 // callers are raw C (the binding, the expiry, the rock countdown).
 int retire(PyObject* ship) {
     if (ship == Py_None) return 0;
+    if (main_first("retire") < 0) return -1;
     try {
         cxx_errors::fault_point("death.retire");
         return death_walk::mark_dead_ship(ship) < 0 || remove(ship) < 0 ? -1 : 0;
@@ -1562,12 +1583,16 @@ int expire_body(PyObject* obj) {
 }  // namespace
 
 // A C++ exception in the body is its Python error (cxx_errors.h; OVR-1
-// fix round 1 F2), swallowed as any Exception the body raises.
+// fix round 1 F2), swallowed as any Exception the body raises; so is the
+// off-main refusal, which comes first (AB-2; checkpoint A sweep A7-X9).
 int expire(PyObject* obj) {
     int rc;
     try {
-        cxx_errors::fault_point("death.expire");
-        rc = expire_body(obj);
+        rc = main_first("expire");
+        if (rc == 0) {
+            cxx_errors::fault_point("death.expire");
+            rc = expire_body(obj);
+        }
     } catch (...) {
         cxx_errors::set_from_current();
         rc = -1;

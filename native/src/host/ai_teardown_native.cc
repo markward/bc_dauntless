@@ -699,7 +699,11 @@ PyMethodDef kDefs[] = {
 
 // The body's C++ containers may throw std::bad_alloc: the Python error
 // (cxx_errors.h; OVR-1 fix round 1 F2), the frame released by the unwind.
+// The main-thread rule FIRST (AB-2; checkpoint A sweep A7-X9): the silence
+// writes the manager's handler lists and the wrappers, so off the main
+// thread it refuses before reading `owners` or reaching its fault point.
 int silence(PyObject* owners) {
+    if (main_first("silence") < 0) return -1;
     const int any = PyObject_IsTrue(owners);
     if (any <= 0) return any;
     try {
