@@ -9,6 +9,14 @@ mirror names (combat_field_names), writes each a value it does not hold,
 round-trips the row, and compares: a field added to the row but not to
 copy_family comes back at its default and fails here, unless it is one of
 the named re-derived fields below.
+
+The field-id walk writes numbers and float lists only. The record's
+REFERENCES and its other lists (the parent ship and subsystem, the
+property, the children, a bay's queue, a sensor's probe ids and known
+objects, a weapon's targets, offsets, slot table and reload timers) are
+walked by the second test, through the record's member read
+(``subsystem_members``): each is written a referent or a value it does not
+hold, the row round-trips, and every member must read the same after.
 """
 import pytest
 
@@ -17,6 +25,9 @@ import _dauntless_host as _h
 from engine.appc import native_combat as nc
 from engine.appc import subsystems as ss
 from engine.appc import weapon_subsystems as ws
+from engine.appc.math import TGPoint3
+from engine.appc.ships import ShipClass
+from tests.helpers import sub_members as _sm
 
 #: One class per subsystem kind and weapon part.
 CLASSES = (ss.HullSubsystem, ss.ShieldSubsystem, ss.PowerSubsystem,
@@ -37,9 +48,6 @@ REDERIVED = {
     "power_kind": "the power rules' class flag",
     "warp_in_kind": "a class flag",
     "weapon_kind": "the weapon class tag",
-    # A class value an instance write pushes (OwnedClassDefault): pushed
-    # again at registration from the instance or the class.
-    "DRAWS_DIRECT_FROM_MAIN": "the class value, re-pushed at registration",
     # A pulse cannon's projectile module (ruling P6): push_pulse_params
     # re-reads it at registration.
     "launch_speed": "push_pulse_params at registration",
@@ -117,3 +125,80 @@ def test_every_rederived_name_is_a_subsystem_field():
     names = _h.combat_field_names()
     for key in REDERIVED:
         assert key in names, key
+
+
+# ── The reference half: members the field-id walk cannot write ──────────────
+
+#: Written on every kind.
+_CORE_REFS = ("_parent_ship", "_parent_subsystem", "_property", "_children")
+
+#: Written on the kinds whose record holds them (another kind refuses the
+#: write: a row is one kind).
+_KIND_REFS = {
+    ss.SensorSubsystem: ("_known_objects", "_probe_ids"),
+    ss.RepairSubsystem: ("_queue",),
+    ws.PhaserBank: ("_target", "_held_target", "_target_list",
+                    "_target_offset", "_held_offset"),
+    ws.PulseWeapon: ("_target", "_held_target", "_target_list",
+                     "_target_offset", "_held_offset"),
+    ws.TractorBeam: ("_target", "_held_target", "_target_list",
+                     "_target_offset", "_held_offset"),
+    ws.TorpedoTube: ("_target", "_target_offset", "_reload_timers",
+                     "_reload_advanced_at"),
+    ws.TorpedoSystem: ("_target", "_held_target", "_target_list",
+                       "_target_offset", "_held_offset", "_ammo_by_slot",
+                       "_selected_slot"),
+    ws.PhaserSystem: ("_target", "_held_target", "_target_list",
+                      "_target_offset", "_held_offset"),
+}
+
+
+def _norm(v):
+    """A member's value, comparable: a point by its components, anything
+    else as it is (an object compares by identity)."""
+    if isinstance(v, TGPoint3):
+        return ("point", v.x, v.y, v.z)
+    return v
+
+
+def _members(sub):
+    return {k: _norm(v) for k, v in _h.subsystem_members(sub).items()}
+
+
+@pytest.mark.parametrize("cls", CLASSES, ids=lambda c: c.__name__)
+def test_a_parked_and_unparked_row_keeps_every_reference_and_list(cls):
+    sub = cls("ParkRefs")
+    ship = ShipClass()
+    target = ShipClass()
+    owner = ss.ShipSubsystem("Owner")
+    kid = ss.ShipSubsystem("Kid")
+    prop = object()
+    values = {
+        "_parent_ship": ship, "_parent_subsystem": owner, "_property": prop,
+        "_children": (kid,), "_queue": (kid,),
+        "_known_objects": (5, 11), "_probe_ids": (7, 9),
+        "_target": target, "_held_target": target, "_target_list": (target,),
+        "_target_offset": TGPoint3(1.0, 2.0, 3.0),
+        "_held_offset": TGPoint3(4.0, 5.0, 6.0),
+        "_ammo_by_slot": {0: kid}, "_selected_slot": 1,
+        "_reload_timers": (1.5,), "_reload_advanced_at": (2.5,),
+    }
+    fresh = _members(sub)
+    names = _CORE_REFS + _KIND_REFS.get(cls, ())
+    for name in names:
+        _sm.put(sub, **{name: values[name]})
+    before = _members(sub)
+    # Not vacuous: every named member took its write.
+    assert [n for n in names if before[n] == fresh[n]] == []
+    assert before["_parent_ship"] is ship
+    assert before["_children"] == (kid,)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure()
+    assert _h.handle_of(sub) is None
+    # Parked, each still answers (its keep, or the parked record's value).
+    assert _members(sub) == before
+    nc.register(sub, "Subsystem")
+    after = _members(sub)
+    lost = {k: (before[k], after[k]) for k in before if after[k] != before[k]}
+    assert lost == {}, lost

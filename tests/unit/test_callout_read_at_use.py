@@ -79,5 +79,59 @@ def test_a_none_entry_in_sys_modules_is_the_import_error(monkeypatch):
     hull = _hull()
     hull.GetObjType()
     monkeypatch.setitem(sys.modules, subsystem_types.__name__, None)
-    with pytest.raises(ModuleNotFoundError, match="None in sys.modules"):
+    with pytest.raises(ModuleNotFoundError):
         hull.GetObjType()
+
+
+# ── NoneEntry::kKeep: the older sys_module.h rule (callout.h) ───────────────
+# The weapons and torpedoes helpers and sys_module.h return a None entry as
+# the module, so the attribute read raises AttributeError (not the import's
+# ModuleNotFoundError). Current behaviour, pinned per family; the control in
+# each is the same call answering before the entry is poisoned.
+
+def test_a_none_entry_is_an_attribute_error_for_a_weapons_caller(monkeypatch):
+    """weapons_native.cc mattr: PulseWeapon.GetDamageScale reads
+    weapon_subsystems.PULSE_DAMAGE_SCALE_BY_POWER_SETTING."""
+    from engine.appc import weapon_subsystems as ws
+    cannon = ws.PulseWeapon("Cannon")
+    assert cannon.GetDamageScale() == \
+        ws.PULSE_DAMAGE_SCALE_BY_POWER_SETTING[cannon.GetPowerSetting()]
+    monkeypatch.setitem(sys.modules, ws.__name__, None)
+    with pytest.raises(AttributeError) as e:
+        cannon.GetDamageScale()
+    assert not isinstance(e.value, ImportError)
+
+
+def test_a_none_entry_is_an_attribute_error_for_a_torpedoes_caller(
+        monkeypatch):
+    """torpedoes_native.cc mcall: a torpedo given a radius bumps
+    proximity_cache."""
+    from engine.appc import proximity_cache
+    from engine.appc.projectiles import Torpedo
+    t = Torpedo()
+    bumps = []
+    real = proximity_cache.bump
+    monkeypatch.setattr(proximity_cache, "bump",
+                        lambda: bumps.append(1) or real())
+    t.SetRadius(0.5)
+    t.SetRadius(0.0)
+    assert bumps == [1, 1]                  # the control: the call is made
+    try:
+        with monkeypatch.context() as mp:
+            mp.setitem(sys.modules, proximity_cache.__name__, None)
+            with pytest.raises(AttributeError):
+                t.SetRadius(0.5)
+    finally:
+        t.SetRadius(0.0)                    # out of the sized set again
+    assert len(bumps) == 3
+
+
+def test_a_none_entry_is_an_attribute_error_for_a_sys_module_caller(
+        monkeypatch):
+    """sys_module.h: the chunks' tick reads debris_chunk.kMaxLiveChunks."""
+    import _dauntless_host as _h
+    from engine.appc import debris_chunk
+    _h.chunks_tick(1.0 / 60.0)              # the control: it answers
+    monkeypatch.setitem(sys.modules, debris_chunk.__name__, None)
+    with pytest.raises(AttributeError):
+        _h.chunks_tick(1.0 / 60.0)

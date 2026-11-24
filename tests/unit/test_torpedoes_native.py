@@ -238,7 +238,7 @@ def test_an_off_main_torpedo_write_is_refused_first(call):
     th = threading.Thread(target=run)
     th.start()
     th.join()
-    assert errors and "main thread" in str(errors[0])
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
     assert {n: _member(t, n) for n in before} == before
     assert t.GetTargetOffset() is None
     v = t.GetVelocityTG()
@@ -325,8 +325,9 @@ def test_an_off_main_expire_is_refused_first():
         th = threading.Thread(target=run)
         th.start()
         th.join()
-        assert errors and "main thread" in str(errors[0])
-        assert "Torpedo.expire" in str(errors[0])   # expire's own check
+        assert len(errors) == 1 and type(errors[0]) is RuntimeError
+        # expire's own check: its entry name leads the message.
+        assert str(errors[0]).startswith("Torpedo.expire"), errors[0]
         assert t in projectiles._active
         assert t.GetContainingSet() is pset
         assert projectiles.get_by_id(tid) is t

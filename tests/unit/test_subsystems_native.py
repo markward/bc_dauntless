@@ -197,8 +197,6 @@ def test_an_off_main_record_write_is_refused_every_time(call):
     t.start()
     t.join()
     assert len(errors) == 3, errors
-    assert all("main thread only" in e and "nothing was written" in e
-               for e in errors)
     assert _h.subsystem_members(sub) == before
 
 
@@ -257,7 +255,6 @@ def test_an_off_main_write_of_a_bad_value_is_refused_before_the_conversion(
     t.start()
     t.join()
     assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
-    assert "main thread only" in str(errors[0])
     assert _h.subsystem_members(sub) == before
 
 

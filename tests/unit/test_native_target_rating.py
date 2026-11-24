@@ -520,7 +520,7 @@ def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index(
     counted by what the index holds, its native record's target, natively
     (Ruling OVR-1, Mark's option A: native code ignores the override; the
     SDK's Python loop, a Python caller, still sees it). Both index feeds:
-    SetTarget's (set_index.on_target_changed) and the add door's
+    SetTarget's C index write (ships_native.cc index_target) and the add door's
     (set_index.record_args)."""
     pSet, ours, them, inst = _pair()
     liar = _Liar()

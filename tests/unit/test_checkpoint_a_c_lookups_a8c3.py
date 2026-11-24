@@ -142,8 +142,82 @@ def _orientation_draw():
     return tuple(v.hex() for v in obj.GetWorldRotation().as_tuple()), _h.rng_state()
 
 
-@pytest.mark.parametrize("draw", [_point_draw, _presentation_point_draw,
-                                  _orientation_draw])
+#: A render instance's baked hull surface points (headless there is no
+#: instance, so the surface-point branch needs these stood in).
+_SURFACE = tuple((float(i), 0.5 * i, -float(i)) for i in range(1, 8))
+_IID = 41
+
+
+def _with_surface(obj, body):
+    """`body()` with `obj` given a render instance whose surface points
+    are _SURFACE (render_instances.instance_for and renderer.
+    instance_surface_points are Python, read by name at use)."""
+    from engine import renderer
+    from engine.appc import render_instances
+    saved = (render_instances.instance_for, renderer.instance_surface_points)
+    render_instances.instance_for = (
+        lambda o: _IID if o is obj else None)
+    renderer.instance_surface_points = (
+        lambda iid, drawn=False: list(_SURFACE) if iid == _IID else [])
+    try:
+        return body()
+    finally:
+        render_instances.instance_for, renderer.instance_surface_points = saved
+
+
+def _surface_point_draw():
+    """H4's randrange half on the game stream: one index draw over the
+    surface points."""
+    obj = ObjectClass()
+    obj.SetTranslateXYZ(1.0, 2.0, 3.0)
+    obj.SetRadius(10.0)
+    _h.rng_seed(1234)
+    p = _with_surface(obj, obj.GetRandomPointOnModel)
+    return (p.x.hex(), p.y.hex(), p.z.hex()), _h.rng_state()
+
+
+def _presentation_surface_point_draw():
+    """The same inside a presentation scope: the presentation generator's
+    randrange, the game stream untouched."""
+    from engine.appc import presentation_rng
+    obj = ObjectClass()
+    obj.SetTranslateXYZ(-4.0, 0.5, 9.0)
+    obj.SetRadius(3.0)
+    _h.presrng_reset(77)
+    before = _h.rng_state()
+
+    def body():
+        with presentation_rng.scope():
+            return obj.GetRandomPointOnModel()
+    p = _with_surface(obj, body)
+    assert _h.rng_state() == before                 # the game stream untouched
+    return (p.x.hex(), p.y.hex(), p.z.hex()), _h.presrng_state()
+
+
+def test_the_surface_draws_take_the_surface_point_branch():
+    """The two surface draws are not the bounding-sphere fallback: each
+    answers the surface point one randrange over the list picks, and leaves
+    its stream where that one draw leaves it (a Python caller's draw on the
+    same seed is the oracle)."""
+    point, state = _surface_point_draw()
+    _h.rng_seed(1234)
+    k = _h.rng_randrange(len(_SURFACE))
+    assert point == tuple(v.hex() for v in _SURFACE[k])
+    assert state == _h.rng_state()
+    point, state = _presentation_surface_point_draw()
+    _h.presrng_reset(77)
+    k = _h.presrng_randrange(len(_SURFACE))
+    assert point == tuple(v.hex() for v in _SURFACE[k])
+    assert state == _h.presrng_state()
+    # The sphere fallback on the same seed is another point.
+    assert _point_draw()[0] != _surface_point_draw()[0]
+
+
+_DRAWS = (_point_draw, _presentation_point_draw, _orientation_draw,
+          _surface_point_draw, _presentation_surface_point_draw)
+
+
+@pytest.mark.parametrize("draw", _DRAWS)
 def test_the_draws_are_the_c_streams_not_the_host_names(monkeypatch, draw):
     oracle = draw()                                 # unpatched
     booms = _patch(monkeypatch, *_RNG_NAMES)
@@ -272,28 +346,37 @@ def test_the_dash_arrival_turn_rate_is_the_c_limits_and_k_turn_rate(monkeypatch)
     dash.cancel_arrival_turn(player)
 
 
-def test_a_flight_and_a_dash_are_the_c_types(monkeypatch):
-    """H11: InSystemWarp's flight and a dash's record are the C types, not
-    whatever `_dauntless_host.WarpFlight` / `.Dash` name."""
+class _Fake:
+    """What a patched `_dauntless_host.WarpFlight` / `.Dash` names."""
+
+
+def _flight_and_dash_types(setattr_):
+    """H11's scene: a flight and a dash made while `_dauntless_host.
+    WarpFlight` / `.Dash` name _Fake; (the flight is the C type, the dash is
+    the C type). `setattr_(obj, name, value)` makes each patch."""
     from engine.appc import dash
     real_flight, real_dash = _h.WarpFlight, _h.Dash
-
-    class Fake:
-        pass
-    monkeypatch.setattr(_h, "WarpFlight", Fake)
-    monkeypatch.setattr(_h, "Dash", Fake)
-    monkeypatch.setattr(dash, "_heading_standoffs", lambda p: {})
+    setattr_(_h, "WarpFlight", _Fake)
+    setattr_(_h, "Dash", _Fake)
+    setattr_(dash, "_heading_standoffs", lambda p: {})
     ship = _ship("W", _set("A8c-3 Flight"))
     target = _ship("T", pos=(0.0, 10000.0, 0.0))
     assert ship.InSystemWarp(target, 100.0) == 1
-    assert type(_h.warp_flight_of(ship)) is real_flight
+    flight_is_c = type(_h.warp_flight_of(ship)) is real_flight
     player = _ship("P", _set("A8c-3 Dash"))
-    monkeypatch.setattr(dash, "_take_conn", lambda p: None)
-    monkeypatch.setattr(dash, "_helm_sync", lambda p: None)
-    monkeypatch.setattr(dash, "_start_enter_warp", lambda p: None)
+    setattr_(dash, "_take_conn", lambda p: None)
+    setattr_(dash, "_helm_sync", lambda p: None)
+    setattr_(dash, "_start_enter_warp", lambda p: None)
     assert dash.start_heading(player, {}) is True
-    assert type(dash._state(player)) is real_dash
+    dash_is_c = type(dash._state(player)) is real_dash
     dash.abandon(player)
+    return flight_is_c, dash_is_c
+
+
+def test_a_flight_and_a_dash_are_the_c_types(monkeypatch):
+    """H11: InSystemWarp's flight and a dash's record are the C types, not
+    whatever `_dauntless_host.WarpFlight` / `.Dash` name."""
+    assert _flight_and_dash_types(monkeypatch.setattr) == (True, True)
 
 
 def test_the_parts_time_observers_body_is_the_c_time_to_reach(monkeypatch):
@@ -324,19 +407,84 @@ def test_the_row_and_store_getters_never_fetch_the_host_functions(
     transform_point, not `_dauntless_host.transform_point`."""
     booms = (_patch(monkeypatch, "point_copy", "transform_point")
              if round_ != "unpatched" else {})
+    assert _getter_reads() == _GETTER_READS
+    assert all(b.calls == [] for b in booms.values())
+
+
+_GETTER_READS = ((1.5, -2.25, 3.0), 2.0, (0.0, 0.0, 0.0))
+
+
+def _getter_reads():
+    """H12 / H13's reads: a world location through the body's generic
+    `_xform` route, a radius and a velocity off the row."""
     o = ObjectClass()
     o.SetTranslateXYZ(1.5, -2.25, 3.0)
     i, g = o._xform
     o._xform = [i, g]                                 # the body's generic way
     p = o.GetWorldLocation()
-    assert (p.x, p.y, p.z) == (1.5, -2.25, 3.0)
     o._xform = (i, g)
     ship = ShipClass()
     ship.SetRadius(2.0)
-    assert ship.GetRadius() == 2.0
     v = ship.GetVelocityTG()
-    assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
-    assert all(b.calls == [] for b in booms.values())
+    return (p.x, p.y, p.z), ship.GetRadius(), (v.x, v.y, v.z)
+
+
+# ── H4, H11-H13 with NOTHING latched: a fresh process ───────────────────────
+# The pins above run in a process where an earlier test (or their own
+# unpatched oracle) may already have used the real function, so a by-name
+# fetch that LATCHES its first answer would pass them. Here the host names
+# are patched before anything in the process has drawn, read a getter or
+# made a flight, and the answers are compared with this process's unpatched
+# ones.
+
+_LATCHED_NAMES = _RNG_NAMES + ("point_copy", "transform_point")
+
+
+def _fresh_process_answers():
+    """Run in the child: patch first, then every scene; the answers and the
+    patched names that were called."""
+    from engine.appc import native_combat as nc
+    nc.configure({})
+    called = []
+
+    def boom(name):
+        def patched(*args, **kwargs):
+            called.append(name)
+            raise AssertionError(name)
+        return patched
+    for name in _LATCHED_NAMES:
+        setattr(_h, name, boom(name))
+    answers = {"types": _flight_and_dash_types(setattr),
+               "getters": _getter_reads()}
+    for draw in _DRAWS:
+        answers[draw.__name__] = draw()
+    answers["called"] = called
+    return answers
+
+
+def test_nothing_latched_a_patch_before_first_use_is_not_followed(tmp_path):
+    import ast
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    env = dict(os.environ)
+    env["DAUNTLESS_DATA_DIR"] = str(tmp_path / "data")
+    code = ("import App\n"
+            "from tests.unit import test_checkpoint_a_c_lookups_a8c3 as t\n"
+            "print('ANSWERS', repr(t._fresh_process_answers()))\n")
+    out = subprocess.run([sys.executable, "-c", code],
+                         cwd=Path(__file__).resolve().parents[2], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    line = [ln for ln in out.stdout.splitlines() if ln.startswith("ANSWERS ")]
+    got = ast.literal_eval(line[-1][len("ANSWERS "):])
+    assert got.pop("called") == []
+    assert got.pop("types") == (True, True)
+    assert got.pop("getters") == _GETTER_READS
+    assert sorted(got) == sorted(d.__name__ for d in _DRAWS)
+    for draw in _DRAWS:
+        assert got[draw.__name__] == draw(), draw.__name__
 
 
 # ── torpedoes (torpedoes_native.cc H14) ─────────────────────────────────────
