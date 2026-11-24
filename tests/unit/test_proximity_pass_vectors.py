@@ -29,7 +29,7 @@ A difference in an ``op`` / ``act`` row is a drift of the generator
 (tests/helpers/proximity_pass_diff.py), not of the pass.
 
 The oracle is gone, so the only recorder left is LIVE itself
-(``python -m tests.helpers.proximity_pass_diff --record``: this file run
+(``python -m tests.helpers.proximity_pass_record --record``: this file run
 under ``contract_vectors.RECORD_ENV``, every stream written from today's
 run, then the whole file replayed). That moves the contract to whatever
 live does today, so it needs Mark's ruling each time; never hand-edit the
@@ -316,7 +316,7 @@ def test_the_vectors_cover_every_op_and_rule():
 
 def test_a_recording_run_writes_the_file():
     """Under ``contract_vectors.RECORD_ENV`` (the recorder,
-    ``python -m tests.helpers.proximity_pass_diff --record``) the replays
+    ``python -m tests.helpers.proximity_pass_record --record``) the replays
     above collected live's streams instead of comparing: write them, whole,
     in the canonical form. An ordinary run records nothing."""
     if not cv.recording(VECTORS):

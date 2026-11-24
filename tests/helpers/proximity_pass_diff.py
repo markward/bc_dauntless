@@ -1846,12 +1846,3 @@ for _door, _change in DOORS.items():
                    [("tick", 2), ("act", "door"), ("finish", "C0", "B1")]),
         ref=_door in ("assign", "swap", "pm_recreated", "pm_raw"))
 
-
-if __name__ == "__main__":
-    # The pass vectors' recorder (tests/unit/test_proximity_pass_vectors.py:
-    # every stream from LIVE, then the whole file replayed). A re-record
-    # moves the contract: Mark's ruling first.
-    import sys
-    from tests.helpers import contract_vectors as _cv
-    sys.exit(_cv.run_recorder("tests/unit/test_proximity_pass_vectors.py",
-                              "proximity_pass_vectors.json.gz"))
