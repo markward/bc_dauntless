@@ -211,6 +211,13 @@ def test_emitter_light_ignores_subsystem_parent(monkeypatch):
 
 
 def test_unrigged_ship_never_resolves(monkeypatch):
+    """The running-light half is live (host_loop._part_pose_at calls the
+    module names). The subsystem half is resolved in C
+    (articulation_native live_part), which never looks the patched names
+    up: it answers the rest point, and the posed twin below shows the same
+    mount on a posed rig moves. Whether C TRIES to resolve on the unrigged
+    ship is invisible without a native resolve counter (checkpoint A
+    sweep A4, CPA-11 finding)."""
     def boom(*a, **k):
         raise AssertionError("resolver ran on an unrigged ship")
 
@@ -224,6 +231,16 @@ def test_unrigged_ship_never_resolves(monkeypatch):
                             duration=0.5, name="n", physical_parent="left wing")
     (t,) = host_loop._articulated_running_lights(ship, None, [spec])
     assert t[:3] == pytest.approx(LIGHT)
+
+
+def test_the_same_mount_on_a_posed_rig_moves():
+    """The twin of test_unrigged_ship_never_resolves: the same subsystem on
+    the posed Bird of Prey follows its named wing off the rest point."""
+    ship = _Ship()
+    sub = _Sub("Impulse Engines", IMPULSE, "left wing")
+    expected = part_pose.apply(_pose_of(ship, "left wing"), IMPULSE)
+    assert expected != pytest.approx(IMPULSE)
+    assert _xyz(subsystem_world_position(sub, ship)) == pytest.approx(expected)
 
 
 def test_none_prop_takes_the_geometric_rule():
