@@ -174,6 +174,33 @@ def test_every_write_refuses_off_the_main_thread(off_main):
     assert articulated_part.parts_for_leaf(LEAF) == (p,)
 
 
+class _NoShip:
+    """A bad argument: no ObjectClass, no GetScript."""
+
+
+def test_leaf_for_refuses_off_the_main_thread_first(off_main, monkeypatch):
+    """m15 / R-t16-1: leaf_for fills the ship's leaf cache (a record write)
+    after asking the ship script, so THE MAIN-THREAD RULE is checked FIRST:
+    off the main thread a ship or a bad argument raises RuntimeError, the
+    script is never asked and the cache is untouched."""
+    asked = []
+    from engine.appc import override_routing
+    for name in ("hardpoint_leaf_for_script", "hardpoint_leaf_for_ship"):
+        real = getattr(override_routing, name)
+        monkeypatch.setattr(override_routing, name,
+                            lambda a, _r=real, _n=name: asked.append(_n) or _r(a))
+    s = ShipClass_Create("NativeArtUnresolved")
+    bad = _NoShip()
+    assert art_members.leaf(s) is None
+    off_main()
+    for arg in (s, bad, None):
+        with pytest.raises(RuntimeError, match="main thread"):
+            articulation.leaf_for(arg)
+    assert asked == []
+    assert art_members.leaf(s) is None
+    assert "_articulation_leaf" not in vars(bad)
+
+
 # ── the dev override ─────────────────────────────────────────────────────────
 
 def test_the_dev_override_is_the_steps_global():

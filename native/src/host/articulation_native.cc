@@ -1922,7 +1922,13 @@ PyObject* py_set_leaf(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
-PyObject* py_leaf_for(PyObject*, PyObject* ship) { return leaf_for(ship); }
+// THE MAIN-THREAD RULE first (m15): leaf_for asks the ship script and fills
+// the leaf cache (a record write), so it refuses off the main thread before
+// anything is asked or converted, even for a leaf already cached.
+PyObject* py_leaf_for(PyObject*, PyObject* ship) {
+    if (objects::main_only(ship, "art_leaf_for") < 0) return nullptr;
+    return leaf_for(ship);
+}
 
 PyObject* names_tuple(const std::vector<std::string>& names) {
     PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(names.size()));
