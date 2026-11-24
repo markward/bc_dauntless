@@ -51,10 +51,13 @@ def _asked(mp):
     return asked
 
 
-def _observer(seen, body_of, call_through):
+def _observer(seen, bodies, call_through):
+    """Records only: an assertion in here would raise under the C caller's
+    swallow ("hull_breakup.after_wear", "visible damage advance", ...) and
+    be logged, not fail. The test asserts on ``seen`` / ``bodies`` after."""
     def observer(args, body):
         seen.append(args)
-        assert body is body_of
+        bodies.append(body)
         if call_through:
             body(*args)
     return observer
@@ -64,14 +67,14 @@ def _observer(seen, body_of, call_through):
 @pytest.mark.parametrize("site", ["breach", "visible", "blast", "hit"])
 def test_the_after_wear_observer_stands_in_at_each_c_call(
         monkeypatch, site, call_through):
-    seen = []
+    seen, bodies = [], []
     if site == "hit":
         with corpus.world(monkeypatch) as w:
             patched = _module_patches(monkeypatch)
             asked = _asked(monkeypatch)
             part_check.install_after_wear(
                 monkeypatch,
-                _observer(seen, _h.breakup_after_wear, call_through))
+                _observer(seen, bodies, call_through))
             game_clock.set_time(2.0)
             _deliver(w, "E", "hull_big", "torpedo")
             ship = w.ships["E"]
@@ -88,7 +91,7 @@ def test_the_after_wear_observer_stands_in_at_each_c_call(
             asked = _asked(monkeypatch)
             part_check.install_after_wear(
                 monkeypatch,
-                _observer(seen, _h.breakup_after_wear, call_through))
+                _observer(seen, bodies, call_through))
             if site == "breach":
                 warp_core_breach.arm(ship)
                 for dt in (0.0, 0.5, 0.5, 0.5):
@@ -107,6 +110,7 @@ def test_the_after_wear_observer_stands_in_at_each_c_call(
         assert len(seen) == 1, seen
         assert len(seen[0]) == len(want)
         assert all(a is b for a, b in zip(seen[0], want)), seen
+    assert len(bodies) == 1 and bodies[0] is _h.breakup_after_wear
     assert [p for p in patched if p[0] == "after_wear"] == []
     assert asked == ([ship] if call_through else [])
 
@@ -114,11 +118,11 @@ def test_the_after_wear_observer_stands_in_at_each_c_call(
 @pytest.mark.parametrize("call_through", [True, False])
 def test_the_record_hit_observer_stands_in_for_severance(
         monkeypatch, call_through):
-    seen, results = [], []
+    seen, bodies, results = [], [], []
 
     def observer(args, body):
-        seen.append(args)
-        assert body is _h.severance_record_hit
+        seen.append(args)       # records only (_observer's reason)
+        bodies.append(body)
         if call_through:
             results.append(body(*args))
     with corpus.world(monkeypatch) as w:
@@ -129,6 +133,7 @@ def test_the_record_hit_observer_stands_in_for_severance(
         ship = w.ships["E"]
         mine = w.instances[ship]
     [(s, iid, point, absorbed)] = seen
+    assert len(bodies) == 1 and bodies[0] is _h.severance_record_hit
     assert s is ship
     assert type(iid) is _h.InstanceId and iid == mine
     assert type(point) is tuple and len(point) == 3
