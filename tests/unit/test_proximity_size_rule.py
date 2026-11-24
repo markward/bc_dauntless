@@ -22,22 +22,14 @@ from engine.appc import proximity_table
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.projectiles import Torpedo
-from engine.appc.ships import ShipClass
+from tests.helpers.unstored_body import UnstoredBody
 
 
-class _OwnLocation(ShipClass):
-    """A ship that answers GetWorldLocation itself: never read from the
-    store (a physics object, so it participates at any radius)."""
-
-    def __init__(self):
-        super().__init__()
-        self._own = TGPoint3(0.0, 0.0, 0.0)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
-
-    def SetTranslateXYZ(self, x, y, z):
-        self._own = TGPoint3(x, y, z)
+class _OwnLocation(UnstoredBody):
+    """An entry that answers GetWorldLocation itself: NO ObjectClass, so it
+    is never read from the store (Ruling CPA-28: stored-ness is the type's).
+    Registered with the manager (a manager entry reports at any radius), as
+    the engine's own unstored type, a debris chunk, is no physics object."""
 
 
 class _RadiusRaises(ObjectClass):
@@ -68,11 +60,15 @@ class _Scene:
             assert self.pm._cached() is None
 
     def put(self, x, radius=0.0, scale=None):
-        """A ship at (x, 0, 0); on the "unstored" path one that answers its
-        own location."""
-        o = _OwnLocation() if self.path == "unstored" else App.ShipClass_Create()
+        """A ship at (x, 0, 0); on the "unstored" path a manager entry
+        that is no ObjectClass and answers its own location."""
         self.n += 1
-        self.pSet.AddObjectToSet(o, "o%d" % self.n)
+        if self.path == "unstored":
+            o = _OwnLocation()
+            self.pm.AddObject(o)
+        else:
+            o = App.ShipClass_Create()
+            self.pSet.AddObjectToSet(o, "o%d" % self.n)
         o.SetTranslateXYZ(x, 0.0, 0.0)
         o.SetRadius(radius)
         if scale is not None:

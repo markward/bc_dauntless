@@ -14,8 +14,8 @@ So code in native/src/host must not
   (`_PyType_Lookup`, an override test) unless method_table.h's honour list
   names it (R2),
 
-except where an entry below says why (ALLOW), or where the retirement is
-still owed (TRANSITIONAL, each naming the commit that retires it).
+except where an entry below says why (ALLOW). No retirement is still owed:
+the TRANSITIONAL table is empty and accepts no row (below).
 
 THE SOURCE GUARD reads native/src/host (tests/helpers/cpp_lookups.py, no
 build): every lookup primitive (GetAttr / CallMethod / .attr / import...)
@@ -40,12 +40,12 @@ covers, each of which must still match a site -- or a list of such pairs
 when one function's sites need different reasons. An ALLOW reason for an
 App method (R2) says which class it is: `fallback:` (name the gate),
 `python callee:`, `honour:` (on method_table.h's honour list), `SDK caller
-semantics:` (Ruling CPA-17 OD-C8). A TRANSITIONAL reason starts with the
-commit that retires it: `A6-4:` (a gate that must route by type, Rulings
-CPA-25 / CPA-28). A8c-3 (C fetched by name, §1.2 (i)) and A8c-4 (an App
-method by attribute, §1.2 (ii)) retired every row they owned, so their
-prefixes are no longer accepted: a new site of either class is fixed, not
-listed.
+semantics:` (Ruling CPA-17 OD-C8). A TRANSITIONAL reason started with the
+commit that retires it. Every such commit has landed -- A8c-3 (C fetched by
+name, §1.2 (i)), A8c-4 (an App method by attribute, §1.2 (ii)) and A6-4 (a
+gate that must route by type, Rulings CPA-25 / CPA-28; its last row,
+proxpass::location_is_stored, went at A6-4e) -- so no prefix is accepted
+any more: a new site of any of these classes is fixed, not listed.
 """
 import ast
 import functools
@@ -63,9 +63,11 @@ from tests.helpers.cpp_lookups import H
 # R2's reason classes (plan §1.3 R6, Ruling CPA-17 OD-C8: the native SDK-script
 # stand-ins are "SDK caller semantics", a python callee).
 _R2_REASONS = ("fallback:", "python callee:", "honour:", "SDK caller semantics:")
-# A TRANSITIONAL row names the commit that retires it: A6-4 (route by type,
-# Rulings CPA-25 / CPA-28). A8c-3 and A8c-4 are done; their prefixes are refused.
-_TRANSITIONAL_PREFIX = r"A6-4: "
+# A TRANSITIONAL row names the commit that retires it. A8c-3, A8c-4 and A6-4
+# (route by type, Rulings CPA-25 / CPA-28) are done and no retirement is
+# owed: None accepts NO prefix, so any TRANSITIONAL row fails. (The rule
+# engine still takes a prefix, for its self-tests of the row mechanics.)
+_TRANSITIONAL_PREFIX = None
 
 
 def _rows(table):
@@ -130,7 +132,8 @@ def _gated_body(scan, helpers, key):
 
 def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports,
            method_names, c_builtin=lambda m, a: False, thin_wrapper=lambda m, a: False,
-           facades=(), honour=None, honour_outside=None, transitional_unflagged=None):
+           facades=(), honour=None, honour_outside=None, transitional_unflagged=None,
+           transitional_prefix=_TRANSITIONAL_PREFIX):
     """Every failure the tables leave, one string each (file:line, the
     function, the name and the fix)."""
     bad = list(scan.problems)
@@ -220,9 +223,13 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
         for path, fn, names, reason in _rows(table):
             if not reason.strip():
                 bad.append("%s %s has no reason" % (label, (path, fn)))
-            if tag == "T" and not re.match(_TRANSITIONAL_PREFIX, reason):
+            if tag == "T" and (transitional_prefix is None
+                               or not re.match(transitional_prefix, reason)):
                 bad.append("TRANSITIONAL %s: the reason must start with the commit "
-                           "that retires it (\"A6-4: \")" % ((path, fn),))
+                           "that retires it (%s)"
+                           % ((path, fn), "none is accepted: every retirement has "
+                              "landed, fix the site" if transitional_prefix is None
+                              else repr(transitional_prefix)))
             for n in names:
                 k = (path, fn, n)
                 if tag == "T" and k in unflagged_t and (tag,) + k not in used:
@@ -273,6 +280,11 @@ def _check(scan, *, helpers, allow, transitional, unresolved_allow, host_exports
 _P = "native/src/host/probe.cc"
 _EXPORTS = {"rng_gauss", "object_init", "keys"}
 _METHODS = {"GetName", "GetContainingSet", "SetTranslateXYZ"}
+
+
+# A prefix for the self-tests of the TRANSITIONAL row mechanics (the tree
+# accepts none: _TRANSITIONAL_PREFIX).
+_PROBE_PREFIX = r"PROBE: "
 
 
 def _run(text, *, helpers=None, allow=None, transitional=None, unresolved=None, **kw):
@@ -393,9 +405,11 @@ def test_self_unresolved_names_fail_unless_allowed():
 
 def test_self_stale_and_reasonless_rows_fail():
     text = 'void f(PyObject* o) { PyObject_CallMethod(o, "GetName", nullptr); }\n'
-    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A6-4: a probe")})
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "PROBE: a probe")},
+                   transitional_prefix=_PROBE_PREFIX)
     assert bad == []
-    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "later")})
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "later")},
+                   transitional_prefix=_PROBE_PREFIX)
     assert len(bad) == 1 and "must start with the commit" in bad[0]
     # A8c-3 is done: its prefix no longer lists a site.
     _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A8c-3: H1")})
@@ -448,7 +462,8 @@ def test_self_a_transitional_row_may_name_an_unflagged_site():
     bad = _check(found, helpers={("native/src/host/callout.h", "callout::call_mod"): H(mod=0, name=1),
                                  ("native/src/host/callout.h", "callout::mod_attr"): H(mod=0, name=1),
                                  ("native/src/host/callout.h", "callout::module"): H(mod=0)},
-                 allow={}, transitional={(_P, "f"): (("get_store",), "A6-4: a probe")},
+                 allow={}, transitional={(_P, "f"): (("get_store",), "PROBE: a probe")},
+                 transitional_prefix=_PROBE_PREFIX,
                  unresolved_allow={}, host_exports=set(), method_names=set(),
                  transitional_unflagged={(_P, "f"): (("get_store",), "no thin wrapper")})
     assert bad == [], bad
@@ -493,8 +508,27 @@ def test_self_a8c4_is_no_longer_a_transitional_prefix():
     text = 'void f(PyObject* o) { PyObject_CallMethod(o, "GetName", nullptr); }\n'
     _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A8c-4: M2")})
     assert len(bad) == 1 and "must start with the commit" in bad[0], bad
-    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "A6-4: a probe")})
+
+
+def test_self_a6_4_is_no_longer_a_transitional_prefix():
+    """A6-4e retired the last row (proxpass::location_is_stored decides by
+    type, Ruling CPA-28): "A6-4: " lists no site any more, and with it gone
+    NO prefix is accepted -- any TRANSITIONAL row fails, whatever it says."""
+    text = 'void f(PyObject* o) { PyObject_CallMethod(o, "GetName", nullptr); }\n'
+    for reason in ("A6-4: a probe", "A6-4e: one more", "PROBE: a probe", "later"):
+        _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), reason)})
+        assert len(bad) == 1 and "must start with the commit" in bad[0], (reason, bad)
+    # The row mechanics themselves still work under a prefix handed in.
+    _s, bad = _run(text, transitional={(_P, "f"): (("GetName",), "PROBE: a probe")},
+                   transitional_prefix=_PROBE_PREFIX)
     assert bad == [], bad
+
+
+def test_the_tree_owes_no_retirement():
+    """The guard has no transitional set left: both tables are empty, and
+    the tree is checked with no prefix accepted."""
+    assert _TRANSITIONAL_PREFIX is None
+    assert TRANSITIONAL == {} and TRANSITIONAL_UNFLAGGED == {}
 
 
 def test_self_a_module_dict_helper_with_a_literal_module_is_a_helper():
@@ -572,10 +606,12 @@ def test_self_a_transitional_row_goes_stale_when_no_rule_flags_its_site():
             '    return PyObject_CallMethod(o, n, nullptr);\n}\n'
             'void f(PyObject* o) { nc(o, "GetName"); }\n')
     helpers = {(_P, "nc"): H(obj=0, name=1, gated=True)}
-    row = {(_P, "f"): (("GetName",), "A6-4: a probe")}
-    _s, bad = _run(text, helpers=helpers, transitional=row)
+    row = {(_P, "f"): (("GetName",), "PROBE: a probe")}
+    _s, bad = _run(text, helpers=helpers, transitional=row,
+                   transitional_prefix=_PROBE_PREFIX)
     assert len(bad) == 1 and "no rule flags it: stale" in bad[0], bad
     _s, bad = _run(text, helpers=helpers, transitional=row,
+                   transitional_prefix=_PROBE_PREFIX,
                    transitional_unflagged={(_P, "f"): (("GetName",), "a probe")})
     assert bad == [], bad
     _s, bad = _run(text, helpers=helpers,
@@ -1296,19 +1332,10 @@ ALLOW = {
 }
 
 # Owed retirements (plan prepass-slices-plan.md §1.2, Rulings CPA-17 / CPA-25):
-# each names the commit that retires it, and goes stale once no rule flags
-# its site (TRANSITIONAL_UNFLAGGED lists the few that name an unflagged one).
+# none. A8c-3, A8c-4 and A6-4 retired every row (the last, proxpass::
+# location_is_stored, at A6-4e: stored-ness is decided by type, Ruling
+# CPA-28), and no prefix is accepted any more, so a row added here fails.
 TRANSITIONAL = {
-    # A8c-4 retired every row it owned and A6-4d frames_rows::sim_world_location;
-    # the one left is A6-4's (route by type), held for Mark's vector ruling.
-    (_HB + "proximity_pass.cc", "proxpass::location_is_stored"): (
-        ("GetWorldLocation",),
-        "A6-4: Ruling CPA-28 -- not a patch honour but a TYPE question (is this object's "
-        "location in the transform store?) answered by an attribute test (type's "
-        "GetWorldLocation vs ObjectClass's). A6-4 decides it from the C type / store row "
-        "(OD-A1), keeping every engine class's answer; only a test's instance patch stops "
-        "being honoured. If proximity_pass_vectors move under the type rule, STOP and ask "
-        "Mark (CPA-28)"),
 }
 
 # TRANSITIONAL rows whose site no rule flags, and why the row names it anyway

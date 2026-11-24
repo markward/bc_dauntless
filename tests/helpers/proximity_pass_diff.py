@@ -124,6 +124,7 @@ from engine.appc.sets import (SetClass_Create, SetManager,
                               register_current_manager)
 from engine.appc.ships import ShipClass
 from tests.helpers import event_posts
+from tests.helpers.unstored_body import UnstoredBody
 
 _DEFAULT_OPS = 200
 GC_THRESHOLD = (5, 2, 2)
@@ -180,21 +181,17 @@ def _label(o):
     return "?" + type(o).__name__
 
 
-class _Own(ObjectClass):
-    """Answers GetWorldLocation itself (a class override): the store cannot
-    test it, so its rows are _ALWAYS."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = list(xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(*self._own)
+class _Own(UnstoredBody):
+    """A body that is NO ObjectClass (tests/helpers/unstored_body.py): it
+    has no native record and no transform slot, so the store cannot test it
+    and its rows are _ALWAYS (Ruling CPA-28: stored-ness is the TYPE's; an
+    ObjectClass that overrides or patches GetWorldLocation is still stored,
+    pinned in tests/unit/test_proximity_table.py)."""
 
 
 class _Loc:
-    """An instance-level GetWorldLocation (``"GetWorldLocation" in
-    __dict__``): location_is_stored's other branch."""
+    """An instance-level GetWorldLocation on an unstored body (the "inst"
+    kind: the callable sits in the body's ``__dict__``)."""
 
     def __init__(self, xyz):
         self.xyz = list(xyz)
@@ -698,15 +695,16 @@ class _World:
     def new_body_in(self, s, kind, xyz):
         if kind == "own":
             b = _Own(xyz)
+        elif kind == "inst":
+            b = _Own(xyz)
+            b.GetWorldLocation = _Loc(xyz)
         elif kind == "ship":
             b = ShipClass()
             b.SetTranslateXYZ(*xyz)
         else:
             b = ObjectClass()
             b.SetTranslateXYZ(*xyz)
-            if kind == "inst":
-                b.GetWorldLocation = _Loc(xyz)
-            elif kind == "cyclic":
+            if kind == "cyclic":
                 b.__dict__["_pp_cycle"] = b
         self.name(b, "B")
         b.__dict__["_pp_kind"] = kind
@@ -727,10 +725,10 @@ class _World:
         self.new_body_in(s, kind, xyz)
 
     def move(self, b, xyz):
-        if isinstance(b, _Own):
-            b._own = list(xyz)
-        elif "GetWorldLocation" in b.__dict__:
+        if "GetWorldLocation" in b.__dict__:
             b.GetWorldLocation.xyz = list(xyz)
+        elif isinstance(b, _Own):
+            b._own = list(xyz)
         else:
             b.SetTranslateXYZ(*xyz)
 
@@ -777,7 +775,11 @@ class _World:
             return
         flag = self.rng.choice((1, 1, 0))
         self.log(inside, "delete_me", _label(b), flag)
-        b.SetDeleteMe(flag)
+        # The flag is an ObjectClass's record member: a body that is none
+        # has no flag (_h.object_delete_me is False for it), so the op is
+        # drawn and logged but writes nothing there.
+        if isinstance(b, ObjectClass):
+            b.SetDeleteMe(flag)
 
     def _watch(self, c, b, tt):
         if tt is None:
@@ -1556,8 +1558,9 @@ def _case_condition_dies_in_handler(w):
 
 
 def _case_always_rows(w):
-    """P4: an object with its own GetWorldLocation (class and instance) and
-    an explicit-anchor check run Python every pass."""
+    """P4: an object that is no ObjectClass (its GetWorldLocation its
+    class's, and one with an instance-level one) and an explicit-anchor
+    check run Python every pass."""
     _scene(w)
     s = w.sets[0]
     own = w.new_body_in(s, "own", (10.0, 0.0, 0.0))
@@ -1842,3 +1845,13 @@ for _door, _change in DOORS.items():
         must_live=([] if _door == "swap" else
                    [("tick", 2), ("act", "door"), ("finish", "C0", "B1")]),
         ref=_door in ("assign", "swap", "pm_recreated", "pm_raw"))
+
+
+if __name__ == "__main__":
+    # The pass vectors' recorder (tests/unit/test_proximity_pass_vectors.py:
+    # every stream from LIVE, then the whole file replayed). A re-record
+    # moves the contract: Mark's ruling first.
+    import sys
+    from tests.helpers import contract_vectors as _cv
+    sys.exit(_cv.run_recorder("tests/unit/test_proximity_pass_vectors.py",
+                              "proximity_pass_vectors.json.gz"))

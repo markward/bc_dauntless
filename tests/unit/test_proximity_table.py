@@ -22,17 +22,18 @@ from engine.appc.objects import ObjectClass
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.appc.transform_store import get_store
+from tests.helpers.unstored_body import UnstoredBody
 
 
-class _OwnLocation(ObjectClass):
-    """Answers GetWorldLocation itself, so the store cannot test it."""
+class _OwnLocation(UnstoredBody):
+    """NO ObjectClass: it answers GetWorldLocation itself and has no
+    transform slot, so the store cannot test it (Ruling CPA-28: stored-ness
+    is the type's; an ObjectClass that overrides GetWorldLocation is still
+    stored, pinned at the end of this file)."""
 
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = list(xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(*self._own)
+    def SetDeleteMe(self, flag=1):
+        """The flag is an ObjectClass's record member: this body has none,
+        and neither pass reads one for it."""
 
     def nudge(self, d):
         self._own = [c + e for c, e in zip(self._own, d)]
@@ -350,3 +351,70 @@ def test_a_dying_table_releases_every_reference_it_held(world):
     del rows
     gc.collect()
     assert [sys.getrefcount(o) for o in held] == before
+
+
+# ── Stored-ness is a TYPE question (Ruling CPA-28) ──────────────────────────
+
+def _debris_chunk():
+    from engine.appc.debris_chunk import DebrisChunk
+    from engine.appc.math import TGMatrix3
+    return DebrisChunk(0, ShipClass(), 1, 1.0, 0.0, 1.0, None,
+                       TGPoint3(3.0, 0.0, 0.0), TGMatrix3(), TGPoint3(), None,
+                       4243)
+
+
+def test_a_class_level_location_patch_does_not_unstore_an_object_class():
+    """An ObjectClass with a record is in the transform store whatever its
+    class says GetWorldLocation is: native code ignores the override."""
+    from engine.appc import proximity_table
+
+    class _Patched(ObjectClass):
+        def GetWorldLocation(self):
+            return TGPoint3(9.0, 9.0, 9.0)
+
+    assert proximity_table.location_is_stored(_Patched()) is True
+    assert proximity_table.location_is_stored(ObjectClass()) is True
+
+
+def test_an_instance_level_location_patch_does_not_unstore_an_object_class(world):
+    """The same for an instance patch, and the BUILD's row says so: a store
+    row (its want byte the trigger type), never an _ALWAYS one."""
+    from engine.appc import proximity_table
+    import _dauntless_host as _h
+    s = SetClass_Create()
+    App.g_kSetManager._sets["S"] = s
+    a = ObjectClass()
+    s.AddObjectToSet(a, "A")
+    o = ObjectClass()
+    s.AddObjectToSet(o, "O")
+    o.SetTranslateXYZ(500.0, 0.0, 0.0)
+    o.GetWorldLocation = lambda: TGPoint3(1.0, 0.0, 0.0)
+    assert proximity_table.location_is_stored(o) is True
+    c = ProximityCheck_Create(900)
+    c.SetRadius(10.0)
+    c.AttachObject(a)
+    c.AddObjectToCheckList(o, ProximityCheck.TT_INSIDE)
+    s.GetProximityManager().AddObject(c)
+    planet.evaluate_proximity_checks()
+    wants = [r[5] for r in _h.proximity_table_rows() if r[1] is o]
+    assert wants == [proximity_table._WANT_INSIDE]
+    # The store's 500 GU, not the patch's 1 GU, decided: nothing fired.
+    assert world == []
+    proximity_table.reset()
+
+
+def test_a_debris_chunk_is_still_not_stored():
+    """An engine C type that answers its own location keeps its answer."""
+    from engine.appc import proximity_table
+    assert proximity_table.location_is_stored(_debris_chunk()) is False
+
+
+def test_an_object_that_is_no_object_class_is_not_stored():
+    from engine.appc import proximity_table
+
+    class _Plain:
+        def GetWorldLocation(self):
+            return TGPoint3(0.0, 0.0, 0.0)
+
+    assert proximity_table.location_is_stored(_Plain()) is False
+    assert proximity_table.location_is_stored(object()) is False

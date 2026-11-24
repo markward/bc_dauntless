@@ -31,20 +31,12 @@ from engine.appc.planet import ProximityManager
 from engine.appc.projectiles import Torpedo
 from engine.appc.transform_store import StaleHandleError, get_store
 from tests.helpers import proximity_oracle as oracle
+from tests.helpers.unstored_body import UnstoredBody
 
 
-class _OwnLocation(ObjectClass):
-    """Answers GetWorldLocation itself: never read from the store."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
-
-    def SetTranslateXYZ(self, x, y, z):
-        self._own = TGPoint3(x, y, z)
+class _OwnLocation(UnstoredBody):
+    """Answers GetWorldLocation itself and is NO ObjectClass: never read
+    from the store (Ruling CPA-28: stored-ness is the type's)."""
 
 
 class _RadiusRaises(ObjectClass):

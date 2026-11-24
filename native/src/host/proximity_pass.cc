@@ -23,6 +23,7 @@
 #include "proximity_pass_core.h"
 
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
+#include "objects_native.h"  // is_object_class / record_of: stored-ness by TYPE
 #include "store_offmain.h"  // the main-thread test (ruling AB-2)
 
 #include <cstddef>
@@ -48,8 +49,8 @@ PyObject* g_run = nullptr;
 PyObject* g_finish = nullptr;
 PyObject* g_observe = nullptr;      // test seam; nullptr in the engine
 
-// Reported `_ALWAYS` rows run (want byte 2: an object or anchor that answers
-// GetWorldLocation itself, an explicit anchor), for the perf capture.
+// Reported `_ALWAYS` rows run (want byte 2: an object or anchor that is no
+// ObjectClass with a record, an explicit anchor), for the perf capture.
 std::uint64_t g_always_rows = 0;
 
 // The want bytes (TransformStore::proximity_report reads them): the
@@ -68,9 +69,6 @@ PyObject* n_radius = nullptr;           // ProximityCheck._proximity_radius
 PyObject* n_check_objects = nullptr;    // ProximityCheck._check_objects
 PyObject* n_xform = nullptr;            // ObjectClass._xform
 PyObject* n_dict = nullptr;             // __dict__
-PyObject* n_gwl = nullptr;              // GetWorldLocation
-PyObject* n_objects_mod = nullptr;      // engine.appc.objects
-PyObject* n_object_class = nullptr;     // ObjectClass
 PyObject* n_app = nullptr;              // App
 PyObject* n_mgr = nullptr;              // g_kSetManager
 PyObject* n_set_dict = nullptr;         // _set_dict
@@ -91,9 +89,6 @@ int intern_names() {
         {&n_check_objects, "_check_objects"},
         {&n_xform, "_xform"},
         {&n_dict, "__dict__"},
-        {&n_gwl, "GetWorldLocation"},
-        {&n_objects_mod, "engine.appc.objects"},
-        {&n_object_class, "ObjectClass"},
         {&n_app, "App"},
         {&n_mgr, "g_kSetManager"},
         {&n_set_dict, "_set_dict"},
@@ -354,46 +349,16 @@ int unpack2(PyObject* item, PyObject** a, PyObject** b) {
     return 0;
 }
 
-// engine.appc.objects.ObjectClass (a new reference), as the deleted Python's
-// `from engine.appc.objects import ObjectClass` resolved it per call.
-PyObject* object_class() {
-    PyObject* mod = PyImport_GetModule(n_objects_mod);
-    if (mod == nullptr) {
-        if (PyErr_Occurred()) return nullptr;
-        mod = PyImport_Import(n_objects_mod);
-        if (mod == nullptr) return nullptr;
-    }
-    PyObject* cls = PyObject_GetAttr(mod, n_object_class);
-    Py_DECREF(mod);
-    return cls;
-}
-
-// The deleted location_is_stored(obj): is `obj`'s GetWorldLocation exactly
-// its transform-store slot? 1 / 0, or -1 with an error.
-//   d = getattr(obj, "__dict__", None)
-//   d is not None and "_xform" in d and "GetWorldLocation" not in d
-//   and getattr(type(obj), "GetWorldLocation", None)
-//       is ObjectClass.GetWorldLocation
-int location_is_stored(PyObject* obj) {
-    PyObject* d = nullptr;
-    const int found = lookup_attr(obj, n_dict, &d);
-    if (found < 0) return -1;
-    const Owned dict(d);
-    if (found == 0 || d == Py_None) return 0;
-    const int has_xform = PySequence_Contains(d, n_xform);
-    if (has_xform <= 0) return has_xform;
-    const int own_gwl = PySequence_Contains(d, n_gwl);
-    if (own_gwl != 0) return own_gwl < 0 ? -1 : 0;
-    PyObject* tattr = nullptr;
-    const int tfound =
-        lookup_attr(reinterpret_cast<PyObject*>(Py_TYPE(obj)), n_gwl, &tattr);
-    if (tfound < 0) return -1;
-    const Owned type_gwl(tattr);
-    const Owned cls(object_class());
-    if (cls.get() == nullptr) return -1;
-    const Owned ref(PyObject_GetAttr(cls.get(), n_gwl));
-    if (ref.get() == nullptr) return -1;
-    return (tfound == 1 ? tattr : Py_None) == ref.get() ? 1 : 0;
+// Is `obj`'s location the transform store's to answer? (Never an error,
+// no Python run.) A TYPE question (Ruling CPA-28, OD-A1): an
+// ObjectClass (objects::is_object_class, the real type) with a record (its
+// row or its parked one) has its location in the store, whatever its class
+// or its instance dict says GetWorldLocation is (native code ignores a
+// Python override). Anything else answers for itself and is asked: a
+// DebrisChunk (its own C type), a subsystem, a bridge object, an
+// ObjectClass with neither row nor parked record (a stale handle).
+bool location_is_stored(PyObject* obj) {
+    return objects::is_object_class(obj) == 1 && objects::record_of(obj) != nullptr;
 }
 
 // The deleted `_want(trigger_type)`: 0 when `tt == 0`, 1 when `tt == 1`,
@@ -480,8 +445,7 @@ int build_check(Body& b, PyObject* check, std::uint32_t si, std::uint32_t ci) {
             centre.reset(Py_NewRef(check));
         }
     }
-    const int centre_ok = location_is_stored(centre.get());
-    if (centre_ok < 0) return -1;
+    const bool centre_ok = location_is_stored(centre.get());
     // r2 = radius * radius (the number protocol: an int stays an int until
     // the double conversion each row's append made).
     Owned r2obj;
@@ -532,11 +496,7 @@ int build_check(Body& b, PyObject* check, std::uint32_t si, std::uint32_t ci) {
         if (unpack2(item.get(), &o, &t) < 0) return -1;
         const Owned obj(o);
         Py_DECREF(t);
-        int stored = 0;
-        if (centre_ok) {
-            stored = location_is_stored(obj.get());
-            if (stored < 0) return -1;
-        }
+        const bool stored = centre_ok && location_is_stored(obj.get());
         if (stored) {
             const auto f = first.find(obj.get());
             if (f == first.end()) {
@@ -1009,9 +969,7 @@ PyObject* offmain_drain_fn(PyObject*, PyObject*) {
 }
 
 PyObject* location_is_stored_fn(PyObject*, PyObject* obj) {
-    const int r = location_is_stored(obj);
-    if (r < 0) return nullptr;
-    return PyBool_FromLong(r);
+    return PyBool_FromLong(location_is_stored(obj));
 }
 
 PyObject* touch_fn(PyObject*, PyObject*) {
@@ -1079,9 +1037,10 @@ PyMethodDef kDefs[] = {
      "dropped, so the next pass rebuilds it from the check lists. True when "
      "one was pending."},
     {"proximity_location_is_stored", cxx_errors::meth<&location_is_stored_fn>(), METH_O,
-     "proximity_location_is_stored(obj) -> bool: is obj's GetWorldLocation "
-     "exactly its transform-store slot? False for anything that answers "
-     "GetWorldLocation itself."},
+     "proximity_location_is_stored(obj) -> bool: is obj's location the "
+     "transform store's? True for an ObjectClass with a record (by TYPE: a "
+     "GetWorldLocation override or patch is not looked for); False for "
+     "anything else (a DebrisChunk, any object that is no ObjectClass)."},
     {"proximity_pass", cxx_errors::meth<&pass_fn>(), METH_NOARGS,
      "proximity_pass(): one ProximityCheck pass (planet."
      "evaluate_proximity_checks; engine/appc/proximity_table.py)."},

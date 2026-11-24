@@ -38,6 +38,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.transform_store import NativeTransformStore, get_store
 import _dauntless_host as _rock_h
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers.unstored_body import UnstoredBody  # noqa: E402
 
 
 def _engine_size(obj):
@@ -100,15 +101,9 @@ def _today(pm, point, radius):
 
 # ── Doubles ──────────────────────────────────────────────────────────────────
 
-class _OwnLocation(ObjectClass):
-    """Answers GetWorldLocation itself: an unstored entry."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
+class _OwnLocation(UnstoredBody):
+    """Answers GetWorldLocation itself and is NO ObjectClass: an unstored
+    entry (Ruling CPA-28: stored-ness is the type's)."""
 
 
 class _RadiusRaises(ObjectClass):
@@ -214,8 +209,8 @@ class _Scene:
         elif op == 4:                                    # manager-only entry
             o = rng.choice([self._new, lambda: _Bare(),
                             lambda: _debris(rng)])()
-            if not isinstance(o, ObjectClass):
-                self.objs.append(o)
+            if not isinstance(o, (ObjectClass, _OwnLocation)):
+                self.objs.append(o)         # _new appended its own
             pm.AddObject(o)
         elif op == 5 and self.objs:                      # member also AddObject'd
             pm.AddObject(rng.choice(self.objs))

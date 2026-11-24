@@ -68,22 +68,6 @@ class World:
         return self.labels.get(obj)
 
 
-def _own_class():
-    from engine.appc.math import TGPoint3
-    from engine.appc.objects import ObjectClass
-
-    class Own(ObjectClass):
-        """Answers GetWorldLocation itself: the store cannot test it."""
-
-        def __init__(self, xyz):
-            super().__init__()
-            self._own = list(xyz)
-
-        def GetWorldLocation(self):
-            return TGPoint3(*self._own)
-    return Own
-
-
 def make_set(w, name):
     from engine.appc.sets import SetClass_Create
     s = SetClass_Create()
@@ -100,7 +84,10 @@ def body(w, pSet, name, pos):
 
 
 def own(w, pSet, name, pos):
-    o = _own_class()(pos)
+    # NO ObjectClass (Ruling CPA-28: stored-ness is the TYPE's): no record,
+    # no transform slot, so the store cannot test it.
+    from tests.helpers.unstored_body import UnstoredBody
+    o = UnstoredBody(pos)
     pSet.AddObjectToSet(o, name)
     return w.label(o, "B", name)
 

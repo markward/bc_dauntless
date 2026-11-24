@@ -12,18 +12,13 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.planet import ProximityManager
 from engine.appc.transform_store import get_store
+from tests.helpers.unstored_body import UnstoredBody
 
 
-class _OwnLocation(ObjectClass):
-    """An object that answers GetWorldLocation itself (as DebrisChunk,
-    subsystems and bridge objects do) -- never read from the store."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
+class _OwnLocation(UnstoredBody):
+    """An object that answers GetWorldLocation itself, as DebrisChunk,
+    subsystems and bridge objects do: NO ObjectClass, so never read from
+    the store (Ruling CPA-28: stored-ness is the type's)."""
 
 
 def _ship(pSet, name, xyz):

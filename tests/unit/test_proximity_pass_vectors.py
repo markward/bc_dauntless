@@ -28,7 +28,15 @@ proximity_table.py and the C pass do today) and compares with the vectors.
 A difference in an ``op`` / ``act`` row is a drift of the generator
 (tests/helpers/proximity_pass_diff.py), not of the pass.
 
-They cannot be re-recorded (the oracle is gone); never hand-edit them.
+The oracle is gone, so the only recorder left is LIVE itself
+(``python -m tests.helpers.proximity_pass_diff --record``: this file run
+under ``contract_vectors.RECORD_ENV``, every stream written from today's
+run, then the whole file replayed). That moves the contract to whatever
+live does today, so it needs Mark's ruling each time; never hand-edit the
+file. It has been used once: checkpoint A sweep A6-4e (Ruling CPA-28,
+Mark's consent 2026-11-24), when the harness's unstored doubles became
+objects that are no ObjectClass (stored-ness is decided by type) and so
+lost the SetDeleteMe flag only an ObjectClass has; no other row moved.
 
 Non-launch: no mission boots, the sets are built headlessly.
 """
@@ -41,6 +49,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import contract_vectors as cv
 from tests.helpers import proximity_pass_diff as diff
 
 VECTORS = (Path(__file__).resolve().parents[1] / "fixtures"
@@ -202,9 +211,17 @@ def _where(got, want):
     return d
 
 
+#: A recording run's streams (key -> encoded trace), written as the file
+#: by the last test below once every stream is in.
+_RECORDED = {}
+
+
 def _replay(key):
-    want = decode_trace(vectors()[key])
     got = stream(key, "live")
+    if cv.recording(VECTORS):
+        _RECORDED[key] = encode_trace(got)
+        return
+    want = decode_trace(vectors()[key])
     where = _where(got, want)
     assert where is None, "%s: %s" % (key, where)
 
@@ -293,3 +310,23 @@ def test_the_vectors_cover_every_op_and_rule():
     assert kinds >= {"op", "act", "tick", "passed", "raise", "fire",
                      "build", "report", "run", "ran", "finish", "state~",
                      "alive", "teardown", "end"}, kinds
+
+
+# -- the recorder (last: every stream above has run) ---------------------------
+
+def test_a_recording_run_writes_the_file():
+    """Under ``contract_vectors.RECORD_ENV`` (the recorder,
+    ``python -m tests.helpers.proximity_pass_diff --record``) the replays
+    above collected live's streams instead of comparing: write them, whole,
+    in the canonical form. An ordinary run records nothing."""
+    if not cv.recording(VECTORS):
+        assert _RECORDED == {}
+        return
+    assert set(_RECORDED) == _keys() - {"meta"}, sorted(
+        (_keys() - {"meta"}) ^ set(_RECORDED))
+    doc = dict(_RECORDED)
+    doc["meta"] = _meta()
+    tmp = VECTORS.with_name(VECTORS.name + ".tmp")
+    tmp.write_bytes(encode_vectors(json.loads(json.dumps(doc))))
+    tmp.replace(VECTORS)
+    _LOADED.clear()
