@@ -226,13 +226,10 @@ def test_spawn_writes_the_record_never_an_attribute(monkeypatch):
            6.0, True, 0.5, 0.5, 0.5, 0.25, 1.0, 0.0)
     monkeypatch.setattr("engine.appc.weapon_subsystems.TorpedoTube",
                         object, raising=False)
-    try:
-        _h.effect_deliver_now(effect_queue.SPAWN, *ops)
-    except Exception as e:      # noqa: BLE001 -- past the writes
-        failure = e
-    else:
-        failure = None
-    assert made, ("Create never ran", failure)
+    # The launch completes: an error past the writes is a failure, never
+    # swallowed (checkpoint A sweep A4, m3).
+    _h.effect_deliver_now(effect_queue.SPAWN, *ops)
+    assert made, "Create never ran"
     torp = made[0]
     assert hits == [], hits
     assert _member(torp, "_source_ship") is ship

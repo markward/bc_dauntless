@@ -333,8 +333,10 @@ def test_a_handler_deleting_the_torpedo_mid_launch_frees_nothing_used(
     del posted[:]
     world.tick()
     gc.collect()
-    # Freed once the launch and its event let it go (nothing else holds it).
-    assert entered() is None or entered().GetContainingSet() is None
+    # Freed once the launch and its event let it go (nothing else holds it):
+    # never freed is a leak, so a live torpedo here fails (checkpoint A
+    # sweep A4, m1).
+    assert entered() is None
 
 
 def test_the_spawn_order_is_create_join_sound_fired(world, monkeypatch):
