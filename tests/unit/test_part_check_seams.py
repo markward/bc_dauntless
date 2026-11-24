@@ -235,3 +235,16 @@ def test_the_helper_stands_in_for_c_and_python_callers(monkeypatch):
     assert part_severance.record_hit is _h.severance_record_hit
     assert part_check._AFTER_WEAR.fn is None
     assert part_check._RECORD_HIT.fn is None
+
+
+@pytest.mark.parametrize("setter", ["breakup_set_after_wear_observer",
+                                    "severance_set_record_hit_observer"])
+def test_a_seam_refuses_an_observer_that_is_not_callable(setter):
+    """A non-callable would raise only at the C call, inside its swallow
+    (a dev-log line, no failure): the setter refuses it, as
+    shuttle_set_step_observer does."""
+    with pytest.raises(TypeError, match=setter):
+        getattr(_h, setter)(42)
+    with pytest.raises(TypeError, match=setter):
+        getattr(_h, setter)(fn="not callable")
+    assert getattr(_h, setter)(None) is None

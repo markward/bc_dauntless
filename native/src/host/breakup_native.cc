@@ -1086,12 +1086,19 @@ PyObject* py_reset_ship(PyObject*, PyObject* ship) {
     Py_RETURN_NONE;
 }
 
-// A part-check observer's setter: fn=None (None, or no argument: off).
+// A part-check observer's setter: fn=None (None, or no argument: off). A
+// non-callable is refused here: set, it would raise only at the C call,
+// inside that caller's swallow (a dev-log line, no failure).
 PyObject* set_observer(const char* what, PyObject** slot, PyObject* const* args,
                        Py_ssize_t nargs, PyObject* kw) {
     static const char* const kN[] = {"fn"};
     PyObject* a[1] = {Py_None};
     if (bind(what, args, nargs, kw, kN, 1, a) < 0) return nullptr;
+    if (a[0] != Py_None && !PyCallable_Check(a[0])) {
+        PyErr_Format(PyExc_TypeError, "%s: %.200s is not callable", what,
+                     Py_TYPE(a[0])->tp_name);
+        return nullptr;
+    }
     PyObject* old = *slot;
     *slot = a[0] == Py_None ? nullptr : Py_NewRef(a[0]);
     Py_XDECREF(old);
