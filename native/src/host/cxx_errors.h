@@ -41,9 +41,32 @@
 // tp_traverse is `nothrow<&f>` and f is declared noexcept (a GC pass never
 // sees a Python error). A noexcept f is its own trampoline. The trampoline
 // is keyed by f's ADDRESS, so two rows naming one function share one.
-// tests/unit/test_raw_entry_guard.py fails on any registration not spelled
-// this way; each trampoline has the fault point kEntryFault names for its
-// signature ("entry.cfunction", "entry.fastcall", ...).
+// Spellings: a PyMethodDef row `{"name", cxx_errors::meth<&f>(), flags,
+// doc}`; a slot `t.tp_x = cxx_errors::guarded<&f>;` (a PyType_Slot:
+// `reinterpret_cast<void*>(cxx_errors::guarded<&f>)`); a getset
+// `{"name", cxx_errors::guarded<&get>, cxx_errors::guarded<&set>, ...}`
+// (inside the row macro when a table uses one); a method table row names
+// f itself (method_table.cc's METHOD macro guards it; its SLOT /
+// GLOBAL_CALL rows are method_getters.cc's two trampoline pools, guarded
+// where the pools are made). tests/unit/test_raw_entry_guard.py fails on
+// any registration not spelled this way.
+// Each trampoline has the fault point kEntryFault names for its C
+// signature: "entry.cfunction" (METH_NOARGS / METH_O / METH_VARARGS and
+// binaryfunc slots), "entry.fastcall", "entry.fastcall_kw", "entry.ternary"
+// (METH_VARARGS | METH_KEYWORDS, tp_descr_get), "entry.unary" (tp_repr,
+// tp_iter, tp_iternext), "entry.getter", "entry.setter", "entry.int_ternary"
+// (tp_init, mp_ass_subscript), "entry.ssize_ass", "entry.objobj",
+// "entry.inquiry" (tp_clear), "entry.ssize" (tp_hash, mp_length),
+// "entry.new", "entry.richcompare", "entry.vectorcall", "entry.dealloc".
+// Not wrapped, by rule: a CPython function in a slot or getset (`Py...`,
+// C, cannot throw), a noexcept f (its own trampoline: cxx_set_fault, the
+// shuttle tick), a parameter that carries an already-guarded function
+// (method_getters.cc make_def's `fn`, host_bindings.cc make()'s `vc`; the
+// test's ALLOW), and pybind11's m.def / .def bindings (pybind's dispatcher
+// translates). Inner guards a body keeps for its own contract (aitree.cc's
+// lambda for deactivate_tree's -1, pyhelp::boundary, dmg_fast_run, the
+// tick swallow paths) run first; the trampoline converts only what they
+// let out.
 //
 // THE FAULT SEAM (TEST ONLY; Ruling OVR-6 shape): `cxx_set_fault(name)`
 // arms ONE named fault point; the next fault_point(name) reached throws

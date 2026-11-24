@@ -51,9 +51,10 @@
 // Exceptions are swallowed exactly where the Python had its `try` (tick's
 // three blocks, _far_enabled, _candidates' query, each _promote, _push,
 // demote_all's per-key demote); everything else propagates.
-// Every raw entry runs inside one guard (cxx_errors.h; T19b S7a): a C++
-// exception in a body is a Python error (bad_alloc: MemoryError), with one
-// TEST-ONLY fault point, "promotion.entry". The acting tick's body converts
+// Every raw entry is registered through THE GUARD (cxx_errors.h; T19b S7a,
+// checkpoint A sweep A7b): a C++ exception in a body is a Python error
+// (bad_alloc: MemoryError); the trampoline's TEST-ONLY fault point is its
+// signature's ("entry.cfunction", "entry.fastcall"). The acting tick's body converts
 // its own C++ errors first, so one takes the "rock promotion tick" swallow
 // and the `finally: _push(r)` as the Python did (TEST-ONLY fault point
 // "promotion.tick" at the body's start).

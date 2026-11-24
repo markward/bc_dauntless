@@ -12,7 +12,12 @@
 //   METHOD(Class, Name, c_function, flags)
 //       `Class.Name` is bound to `c_function`, a C function of the flags'
 //       calling convention (METH_NOARGS, METH_O, or METH_FASTCALL |
-//       METH_KEYWORDS; any signature, cast here). Two more forms of
+//       METH_KEYWORDS; any signature, cast here). It runs inside its
+//       cxx_errors::guarded trampoline (cxx_errors.h THE GUARD; the macro
+//       in method_table.cc wraps every row, keyed by the function, so
+//       `Entry::impl.fn` is the trampoline everywhere it is read). Name
+//       the function itself: no cast, no lambda
+//       (tests/unit/test_raw_entry_guard.py). Two more forms of
 //       `c_function` keep the Stage 4a bindings:
 //         SLOT(attr)               exactly `return self.<attr>`
 //                                  (method_getters.h, install_slot_getter)

@@ -169,10 +169,12 @@
 // (objects.broadcast_object_deleted), in _discard's order.
 //
 // Exceptions propagate exactly where the Python's did; _lane_axis catches
-// AttributeError only (from _hardpoint_world). Every raw entry runs inside
-// one guard (cxx_errors.h; D7-11): a C++ exception is a Python error
-// (bad_alloc: MemoryError), TEST-ONLY fault point "shuttle.entry" --
-// except tick (Ruling T19b-3), which never raises an Exception: its frame
+// AttributeError only (from _hardpoint_world). Every raw entry is
+// registered through THE GUARD (cxx_errors.h; D7-11, checkpoint A sweep
+// A7b): a C++ exception is a Python error (bad_alloc: MemoryError), the
+// trampoline's TEST-ONLY fault point its signature's ("entry.cfunction",
+// ...) -- except tick (Ruling T19b-3, noexcept: registered as itself),
+// which never raises an Exception: its frame
 // and its per-shuttle steps catch a C++ error into the Python `except
 // Exception` paths ("tick failed" / park), TEST-ONLY fault points
 // "shuttle.tick" at the frame's start and "shuttle.or_park" first in each

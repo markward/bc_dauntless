@@ -20,8 +20,10 @@ Two halves:
   real entry: MemoryError proves the call went through that signature's
   trampoline (without the guard the point does not exist and the call
   returns normally), then the entry works once more and nothing was
-  written. tp_clear is not probed: CPython reaches it only from a GC pass,
-  whose own code reports its error.
+  written. Not probed: tp_clear ("entry.inquiry"; CPython reaches it only
+  from a GC pass, whose own code reports its error) and sq_ass_item
+  ("entry.ssize_ass"; Python's item assignment takes the type's
+  mp_ass_subscript first). The source guard covers both registrations.
 """
 import re
 
@@ -51,11 +53,6 @@ ALLOW = {
         "make()'s `e->vectorcall = vc`: `vc` is a parameter; both callers pass a "
         "guarded<> (the make() check below)",
 }
-
-# THE TRANSITIONAL RATCHET (OD-6): (file, kind) pairs not converted yet,
-# skipped. Each A7b commit removes what it converted; the slice's last
-# commit deletes the set. A pair already clean fails (the set cannot rot).
-PENDING = set()
 
 _GLOBAL_BANS = [
     (re.compile(r"reinterpret_cast\s*<\s*PyCFunction\s*>"), "a hand cast to PyCFunction"),
@@ -134,7 +131,6 @@ def _structural():
 
 def test_every_raw_entry_is_registered_through_the_guard():
     entries, problems = _scan()
-    pending_dirty = set()
     used_allow = set()
     bad = list(problems) + _structural()
     for e in entries:
@@ -142,9 +138,6 @@ def test_every_raw_entry_is_registered_through_the_guard():
             used_allow.add((e.path, e.expr))
             continue
         if _accepted(e):
-            continue
-        if (e.path, e.kind) in PENDING:
-            pending_dirty.add((e.path, e.kind))
             continue
         bad.append('%s:%d %s %s %s: "%s" is a raw entry -- %s, or add (file, key): '
                    "reason to ALLOW" % (e.path, e.line, _what(e), e.key, e.role, e.expr,
@@ -154,9 +147,6 @@ def test_every_raw_entry_is_registered_through_the_guard():
             continue
         for rx, what in _GLOBAL_BANS:
             for m in rx.finditer(src.st):
-                if (src.rel, "methods") in PENDING:
-                    pending_dirty.add((src.rel, "methods"))
-                    continue
                 bad.append("%s:%d %s (%s): register through cxx_errors::meth<&f>()"
                            % (src.rel, src.raw.count("\n", 0, m.start()) + 1, what,
                               m.group(0)))
@@ -165,8 +155,6 @@ def test_every_raw_entry_is_registered_through_the_guard():
             bad.append("ALLOW %s has no reason" % (key,))
         if key not in used_allow:
             bad.append("ALLOW %s matches no entry: stale, delete it" % (key,))
-    for pair in sorted(PENDING - pending_dirty):
-        bad.append("PENDING %s is already clean: remove it from PENDING" % (pair,))
     assert not bad, "\n".join(sorted(bad))
 
 
