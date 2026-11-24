@@ -329,17 +329,9 @@ PyObject* py_effective_sensor_range(PyObject*, PyObject* const* args, Py_ssize_t
     PyObject* a[1];
     if (parse("effective_sensor_range", args, nargs, kwnames, kShip, 1, 1, 1, a) < 0)
         return nullptr;
-    const std::int64_t h = row_of(a[0]);
-    if (h < 0) {
-        count_rowless();
-        return PyFloat_FromDouble(0.0);
-    }
     double answer = 0.0;
-    const int got = ask(
-        "effective_sensor_range", [&] { return cb::effective_sensor_range(cb::mirror(), h); },
-        &answer);
-    if (got < 0) return nullptr;
-    return PyFloat_FromDouble(got == 1 ? answer : 0.0);
+    if (effective_sensor_range_of(a[0], &answer) < 0) return nullptr;
+    return PyFloat_FromDouble(answer);
 }
 
 PyObject* py_concealment_at(PyObject*, PyObject* const* args, Py_ssize_t nargs,
@@ -633,6 +625,36 @@ int is_hidden_by_cloak_row(std::int64_t h) {
         "is_hidden_by_cloak", [&] { return cb::is_hidden_by_cloak(cb::mirror(), h); }, &answer);
     if (got < 0) return -1;
     return got == 1 && answer ? 1 : 0;
+}
+
+// ── The object-level bodies ─────────────────────────────────────────────────
+
+int effective_sensor_range_of(PyObject* ship, double* out) {
+    *out = 0.0;
+    if (main_only("sensor_effective_sensor_range") < 0) return -1;
+    const std::int64_t h = row_of(ship);
+    if (h < 0) {
+        count_rowless();
+        return 0;
+    }
+    double answer = 0.0;
+    const int got = ask(
+        "effective_sensor_range", [&] { return cb::effective_sensor_range(cb::mirror(), h); },
+        &answer);
+    if (got < 0) return -1;
+    if (got == 1) *out = answer;
+    return 0;
+}
+
+int can_detect_objects(PyObject* observer, PyObject* target) {
+    if (main_only("sensor_can_detect") < 0) return -1;
+    const std::int64_t obs = row_of(observer);
+    const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
+    if (tgt < 0) {
+        count_rowless();
+        return 0;
+    }
+    return can_detect_rows(obs, tgt);
 }
 
 int install(PyObject* module) { return PyModule_AddFunctions(module, g_defs); }

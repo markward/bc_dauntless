@@ -502,7 +502,11 @@ class SensorSubsystem(PoweredSubsystem):
     # The probe list (object ids, BC +0xAC..+0xBC; sensor-subsystem.md) and
     # the known set are the record's (C runtime phase 2 Task 19): AddProbe,
     # probes, IsObjectKnown, Add/RemoveKnownObject and the contact manager's
-    # _forget_known_objects are C methods (methods/subsystem.def).
+    # _forget_known_objects are C methods (methods/subsystem.def). So are
+    # the range bands and visibility (BC RE'd: sensor-subsystem.md):
+    # GetIdentificationTime, GetSensorRange, IsObjectNear, IsObjectFar and
+    # IsObjectVisible (subsystems_native.cc; the band helpers have no Python
+    # name). An owner or a target that is no ObjectClass is refused there.
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -513,12 +517,6 @@ class SensorSubsystem(PoweredSubsystem):
         # and count of 0 (BC +0xC8 NumProbes, seeded from MaxProbes).
         _host_mod.subsystem_init(self, _INIT_SENSOR)
 
-
-    def GetIdentificationTime(self) -> float:
-        """BC's identification dwell (RE'd: a hard-coded 4.0 s, no setter);
-        here the live `identification_time_s` dial."""
-        from engine.appc import sensor_dials
-        return sensor_dials.get("identification_time_s")
 
     def ScanAllObjects(self):
         """Active area scan (Science menu "Scan Area").
@@ -576,85 +574,14 @@ class SensorSubsystem(PoweredSubsystem):
             return
         sensor_identification._identify_one(self, pTarget)
 
-    # ── Range bands + visibility (BC RE'd: sensor-subsystem.md) ───────────
+    # The owner (GetParentShip's C body climbs the subsystem chain). Python
+    # only while IdentifyObject, ForceObjectIdentified and
+    # sensor_identification._identify_one call it (T19b part B slice S2).
     def _owner_ship(self):
         ship = self.GetParentShip()
         if ship is None and hasattr(self, "_climb_to_ship"):
             ship = self._climb_to_ship()
         return ship
-
-    def GetSensorRange(self) -> float:
-        """BC's GetSensorRange: base x normal-power% x condition%, 0 when
-        offline. Delegates to the one rule, sensor_detection.effective_sensor_range."""
-        ship = self._owner_ship()
-        if ship is None:
-            return 0.0
-        from engine.appc.sensor_detection import effective_sensor_range
-        return float(effective_sensor_range(ship))
-
-    def _band_distance(self, obj):
-        """Centre distance owner->obj in GU, or None when not in the same set."""
-        ship = self._owner_ship()
-        if ship is None or obj is None:
-            return None
-        pset = ship.GetContainingSet()
-        if pset is None or obj.GetContainingSet() is not pset:
-            return None
-        ox, oy, oz = _get_xyz(ship)
-        tx, ty, tz = _get_xyz(obj)
-        return ((tx - ox) ** 2 + (ty - oy) ** 2 + (tz - oz) ** 2) ** 0.5
-
-    def _own_band(self, obj, fraction) -> bool:
-        """Owner-only band test: centre distance within *fraction* of this
-        subsystem's own effective range, same set."""
-        d = self._band_distance(obj)
-        r = self.GetSensorRange()
-        return d is not None and r > 0.0 and d <= r * fraction
-
-    def _probe_band(self, obj, fraction) -> bool:
-        """Any live probe, in the owner's set, whose own band covers obj
-        (BC: IsObjectNear/IsObjectFar fall back to walking the probe list)."""
-        ship = self._owner_ship()
-        pset = ship.GetContainingSet() if ship is not None else None
-        if pset is None or obj is None or obj.GetContainingSet() is not pset:
-            return False
-        for probe in self.probes():
-            ps = probe.GetSensorSubsystem() if implements(probe, "GetSensorSubsystem") else None
-            if (ps is not None and probe.GetContainingSet() is pset
-                    and ps._own_band(obj, fraction)):
-                return True
-        return False
-
-    def IsObjectNear(self, obj) -> int:
-        """Within near_fraction (BC: half) of sensor range -- the owner's or
-        a live probe's own (sub-project 4). Pure distance."""
-        from engine.appc import sensor_dials
-        nf = sensor_dials.get("near_fraction")
-        return 1 if (self._own_band(obj, nf) or self._probe_band(obj, nf)) else 0
-
-    def IsObjectFar(self, obj) -> int:
-        """Within full sensor range -- the owner's or a live probe's own."""
-        return 1 if (self._own_band(obj, 1.0) or self._probe_band(obj, 1.0)) else 0
-
-    def IsObjectVisible(self, obj) -> int:
-        """BC's IsObjectVisible (@0x005671D0): BC's same-set gate, then the
-        one rule, sensor_detection.can_detect -- which carries BC's power,
-        cloak, nebula-jam, over-boost, range and memory steps (probes:
-        sensor-model sub-project 4) plus our occlusion, nebula-core and
-        cloak-contest extensions. BC's target list and radar call this same
-        function (RE xrefs 0x00538D86, 0x005443D7), so the SDK's direct
-        callers and our list agree by construction
-        (2026-10-06-sensor-overboost-memory-design.md). The set gate stays
-        here because can_detect's range branch has none: cross-set torpedo
-        guidance hands it an offset distance."""
-        ship = self._owner_ship()
-        if ship is None or obj is None:
-            return 0
-        pset = ship.GetContainingSet()
-        if pset is None or obj.GetContainingSet() is not pset:
-            return 0
-        from engine.appc.sensor_detection import can_detect
-        return 1 if can_detect(ship, obj) else 0
 
 
 _c_getters.install(SensorSubsystem)

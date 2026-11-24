@@ -139,7 +139,7 @@ Related functions that are **not** part of `can_detect`'s body but share its pie
 | 9 | Sensor continuity | `engine/appc/sensor_contacts.py:202` (`is_concealed`) | `can_detect(player, obj)` after `in_reach` and `is_hidden_by_cloak` | `_continuity` (1 s sweep) and `_commit_due` (scan commits), from `sensor_contacts.tick` ← host_loop.py:12544 (sim-gated, after combat) | no | **exception → False** (sensor_contacts.py:203-205) |
 | 10 | Passive identification commit | `engine/appc/sensor_contacts.py:398` (`_commit_due`) | `can_detect(player, obj)` | each `sensor_contacts.tick` | no | propagates |
 | 11 | Identification sweep | `engine/appc/sensor_contacts.py:427` (`_sweep`) | `can_detect(player, obj)` | 1 s sweep (`sweep_period_s`) | no | propagates |
-| 12 | SDK `IsObjectVisible` | `subs:1673` (`SensorSubsystem.IsObjectVisible`) | `can_detect(ship, obj)` after its own same-set gate | SDK callers: TacticalInterfaceHandlers.py:797, :867, E1M2.py:6694, E3M2.py:2558/2627/2696/2765 (SDK at `/Users/mward/Documents/Star Trek Bridge Commander/sdk/Build/scripts`) | depends on caller | propagates |
+| 12 | SDK `IsObjectVisible` | `SensorSubsystem.IsObjectVisible` (C since T19b part B: `subsystems_native.cc` `sn_is_object_visible`; it calls the C `can_detect` body directly) | `can_detect(ship, obj)` after its own same-set gate | SDK callers: TacticalInterfaceHandlers.py:797, :867, E1M2.py:6694, E3M2.py:2558/2627/2696/2765 (SDK at `/Users/mward/Documents/Star Trek Bridge Commander/sdk/Build/scripts`) | depends on caller | propagates |
 | 13 | Internal probe walk | `sd:623` (`_probe_reach`) | `can_detect(probe, target, apply_concealment=apply_concealment, concealment=concealment)`. `concealment` is never None when `apply_concealment` is True, so this call is **never memoised**. | recursion, one level | never | propagates (the `finally` resets `_walking_probes`) |
 
 No caller uses the `sensor_detection.can_detect` attribute form. `ai_sensor_gate` binds the name at import (ai_sensor_gate.py:44), so tests patch `ai_sensor_gate.can_detect`. `ai_driver.py:1132` and the others are comments only.
@@ -389,7 +389,7 @@ Here `off = offset_between(src set, target set) = tuple(b - a for a, b in zip(fa
 - `math.floor` (fbm).
 - `math.dist` (profile radius; CPython `vector_norm`).
 
-There is **no** `** 0.5`, `atan2` or trig inside `can_detect`. (`SensorSubsystem._band_distance` uses `(...)**0.5`, i.e. `pow`, but that is the bands, not `can_detect`.)
+There is **no** `** 0.5`, `atan2` or trig inside `can_detect`. (The SensorSubsystem band distance, `sensor_band_distance` in `subsystems_native.cc`, is `(...)**0.5`, i.e. `pow`, but that is the bands, not `can_detect`.)
 
 ---
 

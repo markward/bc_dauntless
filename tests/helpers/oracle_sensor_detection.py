@@ -572,14 +572,22 @@ def stand_in(mp) -> None:
     undone, the engine's public sensor names answer from this oracle, for
     every caller that reads them from their module at the call (all but the
     AI gate, whose own bound `can_detect` is replaced too). The resets and
-    `begin_tick` reach the oracle's state AND the engine's."""
+    `begin_tick` reach the oracle's state AND the engine's.
+
+    SensorSubsystem's band methods are C and call the C queries directly
+    (T19b part B slice S1), so the class gets their frozen Python too
+    (tests/helpers/oracle_sensor_bands.py), which reads the names above."""
     import sys
     from engine.appc import ai_sensor_gate
     from engine.appc import sensor_occlusion as occ
+    from engine.appc.subsystems import SensorSubsystem
+    from tests.helpers import oracle_sensor_bands as _bands
     me = sys.modules[__name__]
     reset()
     for name in _QUERIES:
         mp.setattr(sd, name, getattr(me, name))
+    for method in _bands.METHODS:
+        mp.setattr(SensorSubsystem, method.__name__, method)
     mp.setattr(ai_sensor_gate, "can_detect", can_detect)
     mp.setattr(occ, "blocked", _occ.blocked)
     real_begin, real_occ_reset = occ.begin_tick, occ.reset

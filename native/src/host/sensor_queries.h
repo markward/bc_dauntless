@@ -103,4 +103,19 @@ int concealment_at_row(std::int64_t h, double* out);
 // counted), or -1.
 int is_hidden_by_cloak_row(std::int64_t h);
 
+// THE OBJECT-LEVEL BODIES (T19b part B slice S1): what the Python-facing
+// entries answer for objects, for a native caller that holds the objects
+// and not their rows (SensorSubsystem's GetSensorRange and IsObjectVisible,
+// subsystems_native.cc). The same order and the same counts as the entry:
+// the thread FIRST (RuntimeError, nothing counted), then the rows by real
+// type (a row-less object: counted python_rowless, the refusal value).
+
+// effective_sensor_range(ship): 0 with *out (0.0 for a row-less ship or a
+// kernel refusal, counted), or -1. sensor_effective_sensor_range is this.
+int effective_sensor_range_of(PyObject* ship, double* out);
+
+// can_detect(observer, target) with no optional argument: 1 / 0 (a
+// row-less object or a kernel refusal is 0, counted), or -1.
+int can_detect_objects(PyObject* observer, PyObject* target);
+
 }  // namespace dauntless::host::sensor_queries

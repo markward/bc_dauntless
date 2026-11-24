@@ -242,6 +242,12 @@ PyObject* sn_is_object_known(PyObject* self, PyObject* obj);
 PyObject* sn_add_known_object(PyObject* self, PyObject* obj);
 PyObject* sn_remove_known_object(PyObject* self, PyObject* obj);
 PyObject* sn_forget_known_objects(PyObject* self, PyObject*);
+// SensorSubsystem: the range bands and IsObjectVisible (T19b part B S1)
+PyObject* sn_get_identification_time(PyObject* self, PyObject*);
+PyObject* sn_get_sensor_range(PyObject* self, PyObject*);
+PyObject* sn_is_object_near(PyObject* self, PyObject* obj);
+PyObject* sn_is_object_far(PyObject* self, PyObject* obj);
+PyObject* sn_is_object_visible(PyObject* self, PyObject* obj);
 
 // ShipSubsystem: the radiation outage flag (Task 19)
 PyObject* radiation_outage(PyObject* self, PyObject*);

@@ -21,13 +21,17 @@
 #include "callout.h"
 #include "combat_write_apply.h"
 #include "dev_log.h"
+#include "getters_internal.h"
 #include "is_type_of.h"
 #include "native_base.h"
 #include "object_ids.h"
+#include "objects_native.h"
 #include "properties_native.h"
+#include "sensor_queries.h"
 #include "store_offmain.h"
 
 #include "dauntless/combat/impulse.h"
+#include "dauntless/combat/py_math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -3988,6 +3992,259 @@ PyObject* sn_forget_known_objects(PyObject* self, PyObject*) {
     sn->_known_objects.clear();
     wrote(row);
     Py_RETURN_NONE;
+}
+
+// ── SensorSubsystem: the range bands and IsObjectVisible ───────────────────
+// (C runtime phase 2, T19b part B slice S1; BC RE'd: sensor-subsystem.md.)
+//
+// The owner is GetParentShip's C body; the sets are ObjectClass's C
+// GetContainingSet; the range is the sensor queries' counted
+// effective_sensor_range body and IsObjectVisible their can_detect body
+// (sensor_queries.h): a patch or an override of any of them is never
+// consulted. The dials are engine Python that stays: read by name at every
+// use (callout.h).
+//
+// AN OWNER OR A TARGET THAT IS NO ObjectClass (routed by its REAL type,
+// objects::is_object_class) has no native record and no Python path
+// (rulings T14-1, CPA-49 NB-2): RuntimeError "SensorSubsystem.<method>: no
+// native record (<type>)", raised where the Python first called a method of
+// it (so None, a sensor with no owner and an owner in no set still answer
+// 0 first). No production caller hands one: the SDK passes objects it took
+// from a set or a group, the contact sweep ShipClass / Planet.
+//
+// THREADS: no check of their own. probes() answers off the main thread
+// while it prunes nothing, and the sensor queries' bodies refuse an
+// off-main caller themselves (RuntimeError).
+//
+// ROWS: nothing here holds a record: every step asks the object again, so
+// a dial read, a swallow log or a clock read that moves the rows is safe.
+
+namespace {
+
+namespace mg = dauntless::host::method_getters::detail;
+namespace cm = dauntless::combat;
+
+int sensor_no_record(PyObject* o, const char* method) {
+    PyErr_Format(PyExc_RuntimeError, "SensorSubsystem.%s: no native record (%.200s)", method,
+                 Py_TYPE(o)->tp_name);
+    return -1;
+}
+
+// `o` is an ObjectClass: 0; else -1 with the refusal (or the check's error).
+int sensor_need_object(PyObject* o, const char* method) {
+    const int is = objects::is_object_class(o);
+    if (is < 0) return -1;
+    return is != 0 ? 0 : sensor_no_record(o, method);
+}
+
+// float(p.x), float(p.y), float(p.z): 0, or -1.
+int sensor_point_xyz(PyObject* p, double out[3]) {
+    if (mg::point_doubles(p, out)) return 0;
+    if (PyErr_Occurred()) return -1;
+    static const char* const kAxes[3] = {"x", "y", "z"};
+    for (int k = 0; k < 3; ++k) {
+        PyObject* c = PyObject_GetAttrString(p, kAxes[k]);
+        if (c == nullptr) return -1;
+        out[k] = PyFloat_AsDouble(c);
+        Py_DECREF(c);
+        if (out[k] == -1.0 && PyErr_Occurred()) return -1;
+    }
+    return 0;
+}
+
+// subsystems._get_xyz(o) for an ObjectClass: its GetTranslate, then its
+// GetWorldLocation (the C getters), an Exception from either swallowed
+// under the Python's context; the origin when both raised. 0, or -1 (a
+// BaseException, or the log's own error).
+int sensor_object_xyz(PyObject* o, double out[3]) {
+    static const char* const kWhat[2] = {"ship position via GetTranslate",
+                                         "ship position via GetWorldLocation"};
+    for (int k = 0; k < 2; ++k) {
+        PyObject* p = k == 0 ? mg::get_translate(o, nullptr) : mg::get_world_location(o, nullptr);
+        if (p != nullptr) {
+            const int rc = sensor_point_xyz(p, out);
+            Py_DECREF(p);
+            if (rc == 0) return 0;
+        }
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+        if (log_swallowed(kWhat[k]) < 0) return -1;
+    }
+    out[0] = out[1] = out[2] = 0.0;
+    return 0;
+}
+
+// The set gate both band walks and IsObjectVisible open with: the owner
+// (GetParentShip) and its set, then `obj`'s set. 1 with *ship and *pset
+// (NEW references): the owner and `obj` are in one set. 0: the Python's
+// early answer (no owner, obj None, the owner in no set, another set). -1.
+int sensor_same_set(PyObject* self, PyObject* obj, const char* method, PyObject** ship,
+                    PyObject** pset) {
+    *ship = *pset = nullptr;
+    PyObject* owner = get_parent_ship(self, nullptr);
+    if (owner == nullptr) return -1;
+    int rc = 0;
+    PyObject* own_set = nullptr;
+    PyObject* obj_set = nullptr;
+    do {
+        if (owner == Py_None || obj == Py_None) break;
+        rc = -1;
+        if (sensor_need_object(owner, method) < 0) break;
+        own_set = objects::get_containing_set(owner, nullptr);
+        if (own_set == nullptr) break;
+        rc = 0;
+        if (own_set == Py_None) break;
+        rc = -1;
+        if (sensor_need_object(obj, method) < 0) break;
+        obj_set = objects::get_containing_set(obj, nullptr);
+        if (obj_set == nullptr) break;
+        rc = obj_set == own_set ? 1 : 0;
+    } while (false);
+    Py_XDECREF(obj_set);
+    if (rc == 1) {
+        *ship = owner;
+        *pset = own_set;
+    } else {
+        Py_DECREF(owner);
+        Py_XDECREF(own_set);
+    }
+    return rc;
+}
+
+// SensorSubsystem._band_distance(obj): the centre distance owner -> obj in
+// GU. 1 with *d; 0 for the Python's None (not in the same set); -1.
+// Python's `((tx-ox)**2 + (ty-oy)**2 + (tz-oz)**2) ** 0.5`, to the bit:
+// CPython's float_pow is libm pow of |x| (py_math.h), summed left to right.
+int sensor_band_distance(PyObject* self, PyObject* obj, const char* method, double* d) {
+    PyObject *ship, *pset;
+    const int same = sensor_same_set(self, obj, method, &ship, &pset);
+    if (same != 1) return same;
+    Py_DECREF(pset);
+    double o[3], t[3];
+    const int rc = sensor_object_xyz(ship, o) < 0 || sensor_object_xyz(obj, t) < 0 ? -1 : 1;
+    Py_DECREF(ship);
+    if (rc < 0) return -1;
+    const double sum = cm::py_pow(std::fabs(t[0] - o[0]), 2.0) +
+                       cm::py_pow(std::fabs(t[1] - o[1]), 2.0) +
+                       cm::py_pow(std::fabs(t[2] - o[2]), 2.0);
+    *d = cm::py_pow(sum, 0.5);
+    return 1;
+}
+
+// GetSensorRange: 0.0 with no owner, else the one rule's
+// effective_sensor_range(owner), counted there. 0 with *out, or -1.
+int sensor_range(PyObject* self, double* out) {
+    *out = 0.0;
+    PyObject* ship = get_parent_ship(self, nullptr);
+    if (ship == nullptr) return -1;
+    const int rc = ship == Py_None ? 0 : sensor_queries::effective_sensor_range_of(ship, out);
+    Py_DECREF(ship);
+    return rc;
+}
+
+// SensorSubsystem._own_band(obj, fraction): the distance FIRST, then the
+// range (asked, and counted, also when there is no distance: the Python's
+// order). 1 / 0, or -1.
+int sensor_own_band(PyObject* self, PyObject* obj, double fraction, const char* method) {
+    double d = 0.0;
+    const int has = sensor_band_distance(self, obj, method, &d);
+    if (has < 0) return -1;
+    double r;
+    if (sensor_range(self, &r) < 0) return -1;
+    return has == 1 && r > 0.0 && d <= r * fraction ? 1 : 0;
+}
+
+// `o` is a SensorSubsystem by its real type: the first class on its MRO
+// that declares IsObjectFar is the one this file's rows are installed on.
+bool is_sensor_subsystem(PyObject* o) {
+    return method_table::resolve_fixed(o, "IsObjectFar") != nullptr;
+}
+
+// SensorSubsystem._probe_band(obj, fraction): any live probe, in the
+// owner's set, whose own band covers obj (BC: IsObjectNear / IsObjectFar
+// fall back to walking the probe list). The probes are taken as a list of
+// strong references first (probes() can prune); a probe that is no
+// ShipClass has no GetSensorSubsystem (its real type: the method table's
+// answer) and is skipped. 1 / 0, or -1.
+int sensor_probe_band(PyObject* self, PyObject* obj, double fraction, const char* method) {
+    PyObject *ship, *pset;
+    const int same = sensor_same_set(self, obj, method, &ship, &pset);
+    if (same != 1) return same;
+    Py_DECREF(ship);
+    PyObject* probes = sn_probes(self, nullptr);
+    if (probes == nullptr) {
+        Py_DECREF(pset);
+        return -1;
+    }
+    int rc = 0;
+    for (Py_ssize_t i = 0; rc == 0 && i < PyList_GET_SIZE(probes); ++i) {
+        PyObject* probe = PyList_GET_ITEM(probes, i);  // the list is ours alone
+        const method_table::Entry* e = method_table::resolve_fixed(probe, "GetSensorSubsystem");
+        if (e == nullptr) continue;
+        PyObject* ps = method_table::call_fixed0(*e, probe);
+        if (ps == nullptr) {
+            rc = -1;
+            break;
+        }
+        if (ps != Py_None) {
+            PyObject* probe_set = objects::get_containing_set(probe, nullptr);
+            if (probe_set == nullptr) {
+                rc = -1;
+            } else if (probe_set == pset) {
+                rc = is_sensor_subsystem(ps) ? sensor_own_band(ps, obj, fraction, method)
+                                             : sensor_no_record(ps, method);
+            }
+            Py_XDECREF(probe_set);
+        }
+        Py_DECREF(ps);
+    }
+    Py_DECREF(probes);
+    Py_DECREF(pset);
+    return rc;
+}
+
+// `1 if (_own_band(obj, f) or _probe_band(obj, f)) else 0`.
+PyObject* sensor_in_band(PyObject* self, PyObject* obj, double fraction, const char* method) {
+    int in = sensor_own_band(self, obj, fraction, method);
+    if (in == 0) in = sensor_probe_band(self, obj, fraction, method);
+    return in < 0 ? nullptr : PyLong_FromLong(in);
+}
+
+}  // namespace
+
+PyObject* sn_get_identification_time(PyObject*, PyObject*) {
+    PyObject* dial = callout::name("identification_time_s");
+    return dial == nullptr ? nullptr : call_mod("engine.appc.sensor_dials", "get", {dial});
+}
+
+PyObject* sn_get_sensor_range(PyObject* self, PyObject*) {
+    double r;
+    return sensor_range(self, &r) < 0 ? nullptr : PyFloat_FromDouble(r);
+}
+
+PyObject* sn_is_object_near(PyObject* self, PyObject* obj) {
+    // The dial FIRST (the Python's order), then the bands.
+    PyObject* dial = callout::name("near_fraction");
+    PyObject* nf = dial == nullptr ? nullptr : call_mod("engine.appc.sensor_dials", "get", {dial});
+    if (nf == nullptr) return nullptr;
+    const double fraction = PyFloat_AsDouble(nf);
+    Py_DECREF(nf);
+    if (fraction == -1.0 && PyErr_Occurred()) return nullptr;
+    return sensor_in_band(self, obj, fraction, "IsObjectNear");
+}
+
+PyObject* sn_is_object_far(PyObject* self, PyObject* obj) {
+    return sensor_in_band(self, obj, 1.0, "IsObjectFar");
+}
+
+PyObject* sn_is_object_visible(PyObject* self, PyObject* obj) {
+    PyObject *ship, *pset;
+    const int same = sensor_same_set(self, obj, "IsObjectVisible", &ship, &pset);
+    if (same < 0) return nullptr;
+    if (same == 0) return PyLong_FromLong(0);
+    Py_DECREF(pset);
+    const int seen = sensor_queries::can_detect_objects(ship, obj);
+    Py_DECREF(ship);
+    return seen < 0 ? nullptr : PyLong_FromLong(seen);
 }
 
 // ShipSubsystem._radiation_outage: the outage flag (radiation_step.cc

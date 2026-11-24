@@ -410,8 +410,10 @@ ENGINE = {
 #: Task 11 fix round 1: the EXTENSION readers Torpedo._get_source_ship
 #: (projectile 15) and TorpedoAmmoType._is_unlimited (weapon 169);
 #: checkpoint A sweep A5a: Torpedo.SetVelocity, a stub until then
-#: (projectile 16).
-ADDED = {"property": 233, "object": 104, "subsystem": 191, "weapon": 169,
+#: (projectile 16); T19b part B slice S1: SensorSubsystem's five band
+#: methods (GetIdentificationTime, GetSensorRange, IsObjectNear,
+#: IsObjectFar, IsObjectVisible: BC surface, no EXTENSION) (subsystem 196).
+ADDED = {"property": 233, "object": 104, "subsystem": 196, "weapon": 169,
          "ai": 80, "articulation": 12, "ship": 99, "projectile": 16}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
