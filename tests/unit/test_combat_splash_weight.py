@@ -1,6 +1,8 @@
-"""Tests for combat._splash_weight — linear falloff per spec §3.4."""
+"""Tests for the linear splash falloff per spec §3.4: death_splash_weight,
+damage.h splash_falloff (the engine keeps no Python name for it since
+checkpoint A sweep A3, m13)."""
 
-from engine.appc.combat import _splash_weight
+from _dauntless_host import death_splash_weight as _splash_weight
 
 
 def test_impact_at_subsystem_centre_yields_full_weight():

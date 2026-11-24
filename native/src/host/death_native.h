@@ -52,8 +52,9 @@
 //   THE THROES (the deleted ship_death.begin / deliver_splash / _remove /
 //     retire / _out_of_action / _broadcast_exploding / _broadcast_destroyed,
 //     death_cascade.roll_duration / roll_blast_scale / plan / begin /
-//     _fire_blast, splash_damage.apply / _impact_point, combat._splash_weight
-//     (dauntless/combat/damage.h splash_falloff), visible_damage.queue_* and
+//     _fire_blast, splash_damage.apply / _impact_point, the splash falloff
+//     (death_splash_weight: dauntless/combat/damage.h splash_falloff, no
+//     engine Python name), visible_damage.queue_* and
 //     its hole scale, DamageableObject.AddDamage and AddObjectDamageVolume).
 //     begin: nothing for None or a ship out of action; SetDying(True); the
 //     window (roll_duration on BC's stream: a set lifetime <= 1e6 honoured,

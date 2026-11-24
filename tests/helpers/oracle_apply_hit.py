@@ -17,7 +17,7 @@ combat.py at a413d4e67, statement for statement, with two substitutions:
   (_iter_subsystems, the deleted Python walk; combat._iter_subsystems is
   the C walk that builds the native arm's mount order), the splash weight
   (oracle_death._splash_weight, the deleted Python falloff;
-  combat._splash_weight is damage.h splash_falloff), and the shield face
+  _h.death_splash_weight is damage.h splash_falloff), and the shield face
   (_shield_face_from_hit_point, the deleted Python face rule; the C is
   damage.cc shield_face). The reference arm therefore reads none of the
   native damage code it is held against. weapon_splash_radius,

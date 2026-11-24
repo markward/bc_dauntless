@@ -174,14 +174,6 @@ def _body_frame_delta(ship, hit_point):
     )
 
 
-#: _splash_weight(r_sub, r_hit, d): the linear splash falloff -- 1.0 inside
-#: (or on) the subsystem sphere, linear to 0 at the combined edge, 0 at or
-#: beyond, 0.0 for a zero r_hit (no division). C (dauntless/combat/damage.h
-#: splash_falloff, the damage kernel's own; C runtime phase 2 Task 12
-#: slice 3).
-_splash_weight = _host.death_splash_weight
-
-
 #: THE SUBSYSTEM WALK: every leaf subsystem of a ship, the hull excluded --
 #: each top-level subsystem (GetSubsystems) followed by its children; none
 #: for a TGObject whose class does not implement GetSubsystems (a plain

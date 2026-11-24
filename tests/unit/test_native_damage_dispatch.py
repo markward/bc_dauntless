@@ -112,12 +112,12 @@ def test_a_patched_function_is_not_honoured(monkeypatch):
     ship = _ship()
     nc.configure({})
     seen = []
-    weight = combat._splash_weight
+    walk = combat._iter_subsystems
 
     def spy(*a):
         seen.append(a)
-        return weight(*a)
-    monkeypatch.setattr(combat, "_splash_weight", spy)
+        return walk(*a)
+    monkeypatch.setattr(combat, "_iter_subsystems", spy)
     _hit(ship)
     assert not seen and nc.damage_counts()["hits"] == 1
     assert nc.damage_counts()["fallbacks"] == 0

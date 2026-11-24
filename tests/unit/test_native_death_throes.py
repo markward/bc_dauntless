@@ -76,7 +76,10 @@ def test_the_names_are_the_c_bindings():
     assert ship_death._remove is _h.death_remove
     assert ship_death.retire is _h.death_retire
     assert splash_damage.apply is _h.death_splash_apply
-    assert combat._splash_weight is _h.death_splash_weight
+    # No engine name for the falloff (checkpoint A sweep A3, m13): the C
+    # splash calls damage.h splash_falloff itself; tests reach it through
+    # _h.death_splash_weight.
+    assert not hasattr(combat, "_splash_weight")
     assert visible_damage.queue_world_hole is _h.death_queue_world_hole
     assert not hasattr(visible_damage, "hole_scale")
     assert type(DamageableObject.__dict__["AddDamage"]).__name__ == \
@@ -138,7 +141,7 @@ def test_the_duration_matches_the_python(life):
                                   (0.3, 0.15, 0.45), (0.0, 0.2, 0.1),
                                   (0.5, 0.0, 0.1), (1.7, 3.3, 2.9)])
 def test_the_splash_weight_matches_the_python(args):
-    assert combat._splash_weight(*args).hex() == \
+    assert _h.death_splash_weight(*args).hex() == \
         oracle_death._splash_weight(*args).hex()
 
 

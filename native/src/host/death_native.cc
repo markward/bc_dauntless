@@ -1251,7 +1251,7 @@ PyObject* py_splash_weight(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                            PyObject* kwnames) {
     static const char* const kN[] = {"r_sub", "r_hit", "d"};
     PyObject* a[3] = {nullptr, nullptr, nullptr};
-    if (bind("_splash_weight", args, nargs, kwnames, kN, 3, a) < 0) return nullptr;
+    if (bind("death_splash_weight", args, nargs, kwnames, kN, 3, a) < 0) return nullptr;
     double v[3];
     for (int i = 0; i < 3; ++i) {
         v[i] = PyFloat_AsDouble(a[i]);
@@ -1388,7 +1388,8 @@ PyMethodDef kThroesDefs[] = {
     {"death_impact_point", cxx_errors::meth<&py_impact_point>(), METH_FASTCALL,
      "splash_damage._impact_point(target, centre, ship_instances)."},
     {"death_splash_weight", cxx_errors::meth<&py_splash_weight>(), METH_FASTCALL | METH_KEYWORDS,
-     "combat._splash_weight(r_sub, r_hit, d)."},
+     "death_splash_weight(r_sub, r_hit, d): damage.h splash_falloff (the "
+     "linear splash falloff; no engine Python name)."},
     {"death_out_of_action", cxx_errors::meth<&py_out_of_action>(), METH_O, "ship_death._out_of_action(ship)."},
     {"death_broadcast_exploding", cxx_errors::meth<&py_broadcast_exploding>(), METH_FASTCALL | METH_KEYWORDS,
      "ship_death._broadcast_exploding(ship, killer=None)."},

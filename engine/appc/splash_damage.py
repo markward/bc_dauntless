@@ -12,7 +12,8 @@ primitive, so it BYPASSES SHIELDS (like AddDamage) and applies to EVERY ship in
 range with NO allegiance filter (an exploding hull does not pick sides). The
 source ship is skipped.
 
-The falloff curve (linear, combat._splash_weight) is our best-effort model:
+The falloff curve (linear, death_splash_weight: damage.h splash_falloff) is
+our best-effort model:
 BC's exact application law lives in the DEFERRED DamageableObject::update()
 (DamageableObject.md sec 4.4) and is not reconstructed, but the splash AMOUNT
 and RADIUS are the ship's real authored values.
