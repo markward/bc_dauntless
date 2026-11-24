@@ -2153,6 +2153,9 @@ int install(PyObject* module) {
 }  // namespace reg
 
 PyObject* register_torpedo(PyObject* t, PyObject* kset) {
+    // TEST-ONLY (cxx_errors.h THE FAULT SEAM): a C++ throw inside the body,
+    // through the binding or SPAWN's direct call (OD-9).
+    cxx_errors::fault_point("torpedo.register");
     if (!is_torpedo(t)) return not_torpedo(t, "register"), nullptr;
     if (objects::main_only(t, "register") < 0) return nullptr;
     // torpedo._id = _next_id; _next_id += 1

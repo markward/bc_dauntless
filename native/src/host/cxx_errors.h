@@ -139,6 +139,28 @@ void call_raw(F&& f) {
     Py_DECREF(r);
 }
 
+// The same translation for a C caller with an error RETURN (checkpoint A
+// sweep A8a, OD-9): `f()` returns a NEW reference (discarded) or nullptr,
+// or an int 0 / -1, the error set. 0, or -1 with the Python error set,
+// a C++ exception inside f translated as THE GUARD translates it at the
+// binding's boundary. Call only with no Python error pending.
+template <class F>
+int call_direct(F&& f) noexcept {
+    try {
+        if constexpr (std::is_pointer_v<decltype(f())>) {
+            PyObject* r = f();
+            if (r == nullptr) return -1;
+            Py_DECREF(r);
+            return 0;
+        } else {
+            return f() < 0 ? -1 : 0;
+        }
+    } catch (...) {
+        set_from_current();
+        return -1;
+    }
+}
+
 // The armed fault point's name (a str, owned), or nullptr; and the
 // runtime_error's message it throws (a str, owned), or nullptr: bad_alloc.
 inline PyObject* g_fault = nullptr;

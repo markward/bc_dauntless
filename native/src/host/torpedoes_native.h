@@ -136,7 +136,10 @@ PyObject* target_of(PyObject* t);
 int velocity_of(PyObject* t, double xyz[3]);
 
 // projectiles.register / projectiles.expire (the deleted bodies, in their
-// order): None, or nullptr with the error.
+// order): None, or nullptr with the error. register_torpedo's C caller,
+// the launch (weapons_native.cc SPAWN), calls it directly (checkpoint A
+// sweep A8a; its TEST-ONLY register observer first); fault point
+// "torpedo.register" (cxx_errors.h THE FAULT SEAM) at its top.
 PyObject* register_torpedo(PyObject* t, PyObject* kset);
 PyObject* expire_torpedo(PyObject* t);
 

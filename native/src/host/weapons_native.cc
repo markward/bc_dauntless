@@ -2594,8 +2594,11 @@ PyObject* py_set_register_observer(PyObject*, PyObject* const* args, Py_ssize_t 
 }
 
 // projectiles.register(torp, kset): the C registration and set join
-// (torpedoes_native.h register_torpedo). The register observer stands in
-// first. 0, or -1 with the error.
+// (torpedoes_native.h register_torpedo), called directly (Ruling OVR-1
+// option A; checkpoint A sweep A8a): a patch of projectiles.register is
+// seen by Python callers only. The register observer stands in first. A
+// C++ exception inside the body is the binding's error (OD-9,
+// cxx_errors::call_direct). 0, or -1 with the error.
 int register_launched(PyObject* torp, PyObject* kset) {
     if (g_register_observer != nullptr) {
         Ref fn(Py_NewRef(g_register_observer));  // held across the call
@@ -2605,8 +2608,7 @@ int register_launched(PyObject* torp, PyObject* kset) {
                    : nullptr);
         return r ? 0 : -1;
     }
-    Ref r(mcall("engine.appc.projectiles", "register", {torp, kset}));
-    return r ? 0 : -1;
+    return cxx_errors::call_direct([&] { return torpedoes::register_torpedo(torp, kset); });
 }
 
 int play_launch_sound(PyObject* mod, PyObject* torp) {
