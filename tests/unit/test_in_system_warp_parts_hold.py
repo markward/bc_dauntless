@@ -25,6 +25,7 @@ from tests.helpers.articulation_stage import (  # noqa: F401
     rig_store, step_articulation)
 from tests.helpers.motion_stage import step_motion
 from tests.helpers import art_members
+from tests.helpers import parts_time
 
 _DT = TICK_DELTA
 _WES = WarpEngineSubsystem
@@ -45,8 +46,7 @@ def _npc_and_target(dy=10000.0):
 
 
 def _parts_need(monkeypatch, seconds):
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: seconds if state == "warp" else 0.0)
+    parts_time.knob(monkeypatch, lambda ship, state: seconds if state == "warp" else 0.0)
 
 
 def _run_until_done(ship, max_ticks=200_000):

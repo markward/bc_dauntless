@@ -101,10 +101,9 @@ def test_burst_waits_for_the_parts_to_reach_their_warp_pose(monkeypatch):
     ship, so it never visibly vanishes -- so the parts must be settled before
     the boost STARTS, not merely before the burst (live: jumped ~0.5 s early)."""
     import pytest
-    from engine.appc import articulation
+    from tests.helpers import parts_time
     from engine.core.loop import TICK_DELTA
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: 9.0 if state == "warp" else 0.0)
+    parts_time.knob(monkeypatch, lambda ship, state: 9.0 if state == "warp" else 0.0)
     started = {}
     warp.configure_warp_vfx(
         enabled=lambda: True,
@@ -136,8 +135,8 @@ def test_burst_waits_for_the_parts_to_reach_their_warp_pose(monkeypatch):
 
 
 def test_no_rig_means_no_hold(monkeypatch):
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach", lambda ship, state: 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: 0.0)
     started = {}
     warp.configure_warp_vfx(
         enabled=lambda: True,

@@ -870,9 +870,8 @@ def test_a_course_round_the_sun_sets_off_angled_away_on_a_smooth_curve(world):
 
 def _parts(monkeypatch, seconds):
     """A rig whose parts need ``seconds`` to reach their warp pose."""
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: seconds if state == "warp" else 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: seconds if state == "warp" else 0.0)
 
 
 def _fwd(ship):

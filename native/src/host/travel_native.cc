@@ -558,14 +558,52 @@ void begin_warp_flight(py::handle ship, py::handle flight) {
     post_in_system_warp(ship, true);
 }
 
+// THE PARTS-TIME OBSERVER (TEST-ONLY; checkpoint A sweep A8b, Ruling CPA-3
+// D2): null in production. Both travel callers of time_to_reach (parts_time,
+// parts_warp_time) ask it first, through reach_warp: set, the answer is
+// observer(ship, "warp", body) INSTEAD, body being the binding
+// (_dauntless_host.art_time_to_reach, read from the module when the
+// observer is set), and the caller's own rules apply to it.
+// tests/helpers/parts_time.py.
+PyObject* g_parts_time_observer = nullptr;
+PyObject* g_parts_time_body = nullptr;
+
+// travel_set_parts_time_observer(fn=None): None, or no argument: off. A
+// non-callable is refused here (set, it would only fail open inside a hold).
+void set_parts_time_observer(const py::object& fn) {
+    if (!fn.is_none() && !PyCallable_Check(fn.ptr()))
+        throw py::type_error(std::string("travel_set_parts_time_observer: ") +
+                             Py_TYPE(fn.ptr())->tp_name + " is not callable");
+    PyObject* body = nullptr;
+    if (!fn.is_none())
+        body = py::object(py::module_::import("_dauntless_host").attr("art_time_to_reach"))
+                   .release()
+                   .ptr();
+    PyObject* old_fn = g_parts_time_observer;
+    PyObject* old_body = g_parts_time_body;
+    g_parts_time_observer = fn.is_none() ? nullptr : Py_NewRef(fn.ptr());
+    g_parts_time_body = body;
+    Py_XDECREF(old_fn);
+    Py_XDECREF(old_body);
+}
+
+// articulation.time_to_reach(ship, "warp"), or the observer's answer for it.
+py::object reach_warp(py::handle ship) {
+    if (g_parts_time_observer != nullptr) {
+        // Held across the call: the observer may clear itself.
+        const py::object fn = py::reinterpret_borrow<py::object>(g_parts_time_observer);
+        const py::object body = py::reinterpret_borrow<py::object>(g_parts_time_body);
+        return fn(ship, "warp", body);
+    }
+    return py::module_::import("engine.appc.articulation").attr("time_to_reach")(ship, "warp");
+}
+
 // warp_flight._parts_time: articulation.time_to_reach(ship, "warp") (looked
 // up at call time), fail-open, plus one sim tick.
 double parts_time(py::handle ship) {
     double t;
     try {
-        t = py::float_(py::module_::import("engine.appc.articulation")
-                           .attr("time_to_reach")(ship, "warp"))
-                .cast<double>();
+        t = py::float_(reach_warp(ship)).cast<double>();
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
         return 0.0;
@@ -1831,9 +1869,7 @@ double align_duration(py::handle ship, py::handle heading) {
 double parts_warp_time(py::handle ship) {
     double t;
     try {
-        t = py::float_(py::module_::import("engine.appc.articulation")
-                           .attr("time_to_reach")(ship, "warp"))
-                .cast<double>();
+        t = py::float_(reach_warp(ship)).cast<double>();
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
         return 0.0;
@@ -1952,6 +1988,11 @@ void install_warp_state(py::module_& m) {
     m.def("warp_parts_warp_time", [](py::object ship) { return parts_warp_time(ship); },
           py::arg("ship"),
           "Earliest burst time that lets the ship's articulated parts finish first (warp.py).");
+    m.def("travel_set_parts_time_observer", &set_parts_time_observer, py::arg("fn") = py::none(),
+          "TEST-ONLY: the travel's time_to_reach(ship, 'warp') (a flight's or dash's parts "
+          "hold, warp_parts_warp_time) becomes fn(ship, 'warp', body); body(ship, state) is "
+          "the C time_to_reach (None, or no argument: off; tests/helpers/in_flight.py "
+          "IN_FLIGHT_RESETS clears it).");
 }
 
 }  // namespace

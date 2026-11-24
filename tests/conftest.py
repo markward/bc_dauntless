@@ -1887,6 +1887,12 @@ def _reset_leakable_engine_globals_body():
         if hasattr(_h_phase, "spawn_set_register_observer"):
             from tests.helpers import register_spy as _register_spy
             _register_spy.clear()
+        # The travel's TEST-ONLY parts-time observer (checkpoint A sweep
+        # A8b, travel_native.cc THE PARTS-TIME OBSERVER): set by the knob
+        # tests through tests/helpers/parts_time.py; never handed on.
+        if hasattr(_h_phase, "travel_set_parts_time_observer"):
+            from tests.helpers import parts_time as _parts_time
+            _parts_time.clear()
         # `_dispatch_lost_focus`'s C body's TEST-ONLY seam (OVR-1 fix round
         # 2 F4f, aitree.cc THE LOST-FOCUS OBSERVER): set by the detach
         # differential (test_stage910_edges); never handed on.

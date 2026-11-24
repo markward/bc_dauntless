@@ -140,4 +140,10 @@ IN_FLIGHT_RESETS = (
     # registration. Through the helper, which clears the C seam AND its
     # slot (part_check's reason).
     ("tests.helpers.register_spy", "clear"),
+    # The travel's TEST-ONLY parts-time observer (checkpoint A sweep A8b,
+    # travel_native.cc THE PARTS-TIME OBSERVER; Ruling CPA-3 D4): left set,
+    # a finished arm's knob would stand in for every later parts hold.
+    # Through the helper, which clears the C seam AND its slot (part_check's
+    # reason).
+    ("tests.helpers.parts_time", "clear"),
 )

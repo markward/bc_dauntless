@@ -279,9 +279,8 @@ def test_warp_step_false_runs_the_row_natively_from_arriving(monkeypatch):
     """An "ai" flight holding for its parts (the flight step False): the
     row's impulse orders fly, natively -- the kernel resumes AT the row,
     past its warp check."""
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: 1.0 if state == "warp" else 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: 1.0 if state == "warp" else 0.0)
     counts = _both(lambda: _warp_scene(ahead=5000.0), ticks=6)
     assert counts["motion_warp_rows"] == 6
     assert counts["native_calls"] == 12

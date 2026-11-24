@@ -658,9 +658,8 @@ def test_a_player_swap_ends_the_old_ships_heading_dash_at_rest(world):
 # ── 9. the hold for articulated parts: cruise at impulse, then engage ──────
 
 def _parts(monkeypatch, seconds):
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: seconds if state == "warp" else 0.0)
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: seconds if state == "warp" else 0.0)
 
 
 def _open_space(w):
