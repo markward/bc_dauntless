@@ -209,19 +209,29 @@ def test_asteroid_killed_against_haven_does_not_cascade():
     assert len(strikes) == 1
 
 
-def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
+@pytest.mark.parametrize("ghosted", [True, False],
+                         ids=["ghosted", "unghosted-twin"])
+def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
+                                                           ghosted):
     """Scenario A of the 2026-10-01 cascade probe: E1M2's largest moving
     asteroid, alone in space, destroyed outright. Its pieces are born
     overlapping and drift apart over 1-8 s; with a fixed 1 s ghost every
     still-overlapping sibling pair ground every frame afterwards (3,520
     float-noise hit-VFX spawns in 10 s, live: every render frame). Ghosted
-    until separated, there must be no sibling grind VFX at all and no death
+    until separated, there must be no sibling grind at all and no death
     beyond the parent.
 
     kGrindMinDamageRate is pinned to 0 so this guards the ghosting ALONE:
-    the grind-rate cutoff would otherwise hide those noise grinds too."""
+    the grind-rate cutoff would otherwise hide those noise grinds too.
+
+    The grind is the native collision stop's (collision_stops.cc), which
+    never calls collisions._grind_contact or the Python hit_vfx.spawn, so
+    the live signal is the native step's own GRIND count
+    (native_collisions.counts()["grinds"]; nothing else is within reach of
+    the pieces). The unghosted twin (death._ghost a no-op) must grind
+    (checkpoint A sweep A4, CPA-11)."""
     import _dauntless_host as _h
-    from engine.appc import collisions, hit_vfx
+    from engine.appc import collisions
     from engine.appc.ship_iter import iter_ships
     from engine.rocks import death
     from engine.systems import frames
@@ -245,23 +255,8 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
         player.SetTranslateXYZ(tl.x + 500, tl.y, tl.z)
         player.SetVelocity(App.TGPoint3(0, 0, 0))
 
-    grinding = [False]
-    grind_vfx = []
     deaths = []
-    real_grind, real_spawn, real_begin = (collisions._grind_contact,
-                                          hit_vfx.spawn, death.begin)
-
-    def grind(*a, **k):
-        grinding[0] = True
-        try:
-            return real_grind(*a, **k)
-        finally:
-            grinding[0] = False
-
-    def spawn(*a, **k):
-        if grinding[0]:
-            grind_vfx.append(1)
-        return real_spawn(*a, **k)
+    real_begin = death.begin
 
     def begin(rock, killer=None):
         if not (death.is_dying_rock(rock) or rock.IsDead()):
@@ -275,9 +270,10 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
     real_rate = collisions.kGrindMinDamageRate
     monkeypatch.setattr(collisions, "kGrindMinDamageRate", 0.0)
     native_collisions.push_constants()
-    monkeypatch.setattr(collisions, "_grind_contact", grind)
-    monkeypatch.setattr(hit_vfx, "spawn", spawn)
     monkeypatch.setattr(death, "begin", begin)
+    if not ghosted:
+        monkeypatch.setattr(death, "_ghost", lambda objs: None)
+    grinds0 = native_collisions.counts()["grinds"]
     target.DamageSystem(target.GetHull(), 1e9)
     loop = GameLoop()
     dt = 1.0 / 60.0
@@ -293,8 +289,12 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
     finally:
         collisions.kGrindMinDamageRate = real_rate
         native_collisions.push_constants()
+    grinds = native_collisions.counts()["grinds"] - grinds0
+    if not ghosted:
+        assert grinds > 0          # the twin: the signal is live
+        return
     assert deaths == [target.GetName()]
-    assert grind_vfx == []
+    assert grinds == 0
 
 
 def test_largest_asteroid_breaks_into_one_target_small_rocks_and_debris():
