@@ -143,15 +143,22 @@ double pysum3(double a, double b, double c) {
     return s;
 }
 
-// THE MAIN-THREAD RULE, then THE COMPUTE TRIPWIRE (objects_native.h).
-void may_write(PyObject* self, const char* what) {
-    if (objects::main_only(self, what) < 0) throw py::error_already_set();
+// THE COMPUTE TRIPWIRE (mirror.h) as a Python error: RuntimeError while a
+// released compute runs. Every writer's second check, after its
+// main-thread check (may_write, may_write_registry).
+void refuse_compute(const char* what) {
     try {
         cb::refuse_during_compute(what);
     } catch (const std::logic_error& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         throw py::error_already_set();
     }
+}
+
+// THE MAIN-THREAD RULE, then THE COMPUTE TRIPWIRE (objects_native.h).
+void may_write(PyObject* self, const char* what) {
+    if (objects::main_only(self, what) < 0) throw py::error_already_set();
+    refuse_compute(what);
 }
 
 // ── The system bodies (native_combat._push_row_frame's push) ────────────────
@@ -357,15 +364,10 @@ void set_warp_consumed(py::handle ship, bool v, const char* what) {
     r->members.warp_consumed = v;
 }
 
-// warp_state.set_state(ship, state): the warp engine's row (SetWarpState's
-// body: the state, and WES_NOT_WARPING clears the pending transition); a
-// ship the rows cannot answer (no row; an engine the row cannot name)
-// through the Python facade. No warp engine, or a subsystem of another
-// class in the slot: nothing (the facade's isinstance check).
 // The ship's warp engine's row (its `_warp_engine_subsystem`): nullptr
-// for none (-1) or a subsystem of another class in the slot (the facade's
-// isinstance check: nothing to do). A ship with no native record, or an
-// engine the row cannot name (-2, or a row freed under it), raises
+// for none (-1) or a subsystem of another class in the slot (the deleted
+// Python's isinstance check: nothing to do). A ship with no native record,
+// or an engine the row cannot name (-2, or a row freed under it), raises
 // RuntimeError (ruling T14-1: no row-less Python path).
 const cb::SubsystemRow* warp_engine_row(py::handle ship, const char* what, std::int64_t* ref_out) {
     const std::int64_t h = need_row(ship, what);
@@ -1064,11 +1066,12 @@ void ship_set_warp_state(PyObject* ship, std::int64_t state) { set_warp_state(py
 // _on_cancel_fx, _start_enter_warp, _take_conn, _helm_sync,
 // _enable_helm_menu, _play_engage_queues, _play_after_queue,
 // _heading_standoffs, _log_body_fallback), engine.appc.warp's helpers
-// (_align_duration, _silence_ship_weapons, clear_arrived_course,
-// _SFX_ENTER_FLASH_AT), engine.systems.handoff (hand_off,
-// post_exited_warp, region_at), engine.systems.arrival_points.placement_in,
-// engine.appc.ship_death._out_of_action, the button's put_back_queues and
-// the enter sound's Stop. The ship's state is written natively.
+// (_silence_ship_weapons, clear_arrived_course, _SFX_ENTER_FLASH_AT),
+// engine.systems.handoff (hand_off, post_exited_warp, region_at),
+// engine.systems.arrival_points.placement_in, the button's put_back_queues
+// and the enter sound's Stop. C here, no callout: the align duration
+// (align_duration), the dying-or-dead test (out_of_action) and the parts
+// hold (parts_time). The ship's state is written natively.
 
 namespace {
 
@@ -1232,8 +1235,8 @@ std::optional<V3> local_in(py::handle set_a, py::handle obj) {
 }
 
 // The warp engine's state (warp_state.get_state: WES_NOT_WARPING with no
-// warp engine), from its row; through the facade for a ship the rows
-// cannot answer.
+// warp engine), from its row; a ship the rows cannot answer raises
+// (warp_engine_row, ruling T14-1).
 std::int64_t warp_state_of(py::handle ship) {
     std::int64_t ref;
     const cb::SubsystemRow* s = warp_engine_row(ship, "warp_state.get_state", &ref);
@@ -1797,9 +1800,12 @@ void install_dash(py::module_& m) {
 // (methods/subsystem.def) over the engine's kind record (SubsystemWarp,
 // Task 9); the ship-level facade (engine.appc.warp_state) and the
 // flythrough registry are these module functions; warp._align_duration and
-// _parts_warp_time are C. WarpEngineSubsystem's TransitionToState, the
-// dewarp slide's start and SetPlacement stay Python (subsystems.py: the
-// slide's begin calls the weapons' StopFiring and push_arriving).
+// _parts_warp_time are C. WarpEngineSubsystem's TransitionToState and the
+// dewarp slide's start stay Python (subsystems.py: the slide's begin, which
+// TransitionToState reaches only for WES_DEWARP_INITIATED, calls the
+// weapons' StopFiring and push_arriving). SetPlacement stays Python for
+// another reason: its OwnedRef write keeps the PlacementObject alive in the
+// instance's `_placement_keep` (a liveness copy no native record holds).
 
 namespace {
 
@@ -1908,12 +1914,7 @@ double parts_warp_time(py::handle ship) {
 // written), then the compute tripwire (checkpoint A sweep M3).
 void may_write_registry(const char* door) {
     store_offmain::require_main(door);
-    try {
-        cb::refuse_during_compute(door);
-    } catch (const std::logic_error& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        throw py::error_already_set();
-    }
+    refuse_compute(door);
 }
 
 void end_flythrough(py::object ship) {
@@ -2001,10 +2002,8 @@ void install_warp_state(py::module_& m) {
           },
           "Drop every registration without touching any ship (mission swap).");
     m.def("warp_align_duration",
-          [](py::object ship, py::object heading) {
-              if (!ship.is_none()) may_write(ship.ptr(), "warp._align_duration");
-              return align_duration(ship, heading);
-          },
+          // A pure read: no thread or compute refusal (15f-F2).
+          [](py::object ship, py::object heading) { return align_duration(ship, heading); },
           py::arg("ship"), py::arg("heading"),
           "Seconds to swing onto `heading` at the ship's max angular velocity (warp.py).");
     m.def("warp_parts_warp_time", [](py::object ship) { return parts_warp_time(ship); },

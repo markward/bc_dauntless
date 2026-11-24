@@ -1231,11 +1231,11 @@ PyObject* pb_can_hit(PyObject* self, PyObject* point) {
     if (!prop) return nullptr;
     if (prop.get() != Py_None) {
         PyObject* out = nullptr;
-        const int got = sh::prop_call(prop.get(), NM("GetMaxDamageDistance"), &out);
-        if (got < 0) {
+        const int answered = sh::prop_call(prop.get(), NM("GetMaxDamageDistance"), &out);
+        if (answered < 0) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
             PyErr_Clear();
-        } else if (got == 1) {
+        } else if (answered == 1) {
             Ref v(out);
             if (to_double(v.get(), &max_range) < 0) {
                 if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
