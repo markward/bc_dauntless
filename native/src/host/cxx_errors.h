@@ -10,18 +10,25 @@
 //
 // THE PATTERN: the body runs in `try`; `catch (...)` calls
 // set_from_current(), which sets the Python error for the exception in
-// flight, as pybind's dispatcher would have:
+// flight exactly as pybind's dispatcher does at a binding's boundary: it
+// IS pybind's translation (pybind11::detail::try_translate_exceptions, the
+// registered translators then pybind's default; checkpoint A sweep A7b C1b,
+// Ruling CPA-7 OD-1), so a raw entry and a pybind binding raise alike:
 //   - pybind11::error_already_set: its Python error restored;
 //   - a pybind builtin exception (type_error, cast_error, ...): its own
 //     Python type (cast_error is RuntimeError, type_error TypeError);
-//   - std::bad_alloc: MemoryError;
+//   - std::bad_alloc: MemoryError(what());
+//   - std::invalid_argument, domain_error, length_error, range_error:
+//     ValueError(what()); std::out_of_range: IndexError(what());
+//     std::overflow_error: OverflowError(what());
 //   - any other std::exception: RuntimeError(what());
-//   - anything else: RuntimeError.
+//   - anything else: RuntimeError("Caught an unknown exception!").
 // The caller then returns its error value (-1 / nullptr).
-// A Python error already pending when the C++ exception was thrown is
-// REPLACED, not chained (restore() and PyErr_SetString overwrite it), as
-// pybind's dispatcher does: a body must not throw with an error pending
-// (the guarded paths never do; checkpoint A sweep A7-X10).
+// A Python error already pending when the C++ exception was thrown: an
+// error_already_set or builtin REPLACES it (restore() / set_error()); a
+// std exception CHAINS it (pybind's raise_from: the pending error is the
+// new one's __cause__). A body must not throw with an error pending (the
+// guarded paths never do; checkpoint A sweep A7-X10).
 //
 // THE GUARD (checkpoint A sweep A7b, Ruling CPA-3 D1): every raw entry in
 // native/src/host is registered through ONE trampoline per C signature,
@@ -42,8 +49,10 @@
 // arms ONE named fault point; the next fault_point(name) reached throws
 // std::bad_alloc there, and disarms (one shot). `cxx_set_fault(name, what)`
 // throws std::runtime_error(what) instead (the probe for a guard that
-// catches std::bad_alloc only; checkpoint A sweep A7-X4). Unset, each
-// point is one null check. Never set in engine/; the conftest per-test
+// catches std::bad_alloc only; checkpoint A sweep A7-X4).
+// `cxx_set_fault(name, what, kind)` throws `kind` (kFaultKinds below: each
+// C++ exception THE PATTERN maps, with `what` as its message; A7b C1b).
+// Unset, each point is one null check. Never set in engine/; the conftest per-test
 // reset clears it. tests/unit/test_ovr1_cxx_errors.py drives each point.
 #pragma once
 
@@ -51,6 +60,7 @@
 
 #include <cstddef>
 #include <exception>
+#include <iterator>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -68,20 +78,14 @@
 
 namespace dauntless::host::cxx_errors {
 
-// Call ONLY inside a catch handler (it rethrows the exception in flight).
+// Call ONLY inside a catch handler (pybind's translators rethrow the
+// exception in flight).
 DAUNTLESS_CXX_COLD inline void set_from_current() noexcept {
     try {
-        throw;
-    } catch (pybind11::error_already_set& e) {
-        e.restore();
-    } catch (const pybind11::builtin_exception& e) {
-        e.set_error();
-    } catch (const std::bad_alloc&) {
-        PyErr_NoMemory();
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-    } catch (...) {
-        PyErr_SetString(PyExc_RuntimeError, "unknown C++ exception");
+        pybind11::detail::try_translate_exceptions();
+    } catch (...) {  // a translator's own failure past the last one: an error is still set
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_SystemError, "cxx_errors: the exception translation failed");
     }
 }
 
@@ -89,16 +93,46 @@ DAUNTLESS_CXX_COLD inline void set_from_current() noexcept {
 // runtime_error's message it throws (a str, owned), or nullptr: bad_alloc.
 inline PyObject* g_fault = nullptr;
 inline PyObject* g_fault_what = nullptr;
+inline int g_fault_kind = 0;  // an index into kFaultKinds
+
+// The C++ exceptions the seam throws (`cxx_set_fault`'s third argument).
+// "error_already_set" sets KeyError(what) first; "unknown" throws an int.
+inline constexpr const char* kFaultKinds[] = {
+    "bad_alloc",     "runtime_error",  "invalid_argument", "domain_error",
+    "length_error",  "out_of_range",   "range_error",      "overflow_error",
+    "cast_error",    "type_error",     "error_already_set", "unknown",
+};
+
+[[noreturn]] inline void fault_throw(int kind, const std::string& what) {
+    switch (kind) {
+        case 0: throw std::bad_alloc();
+        case 1: throw std::runtime_error(what);
+        case 2: throw std::invalid_argument(what);
+        case 3: throw std::domain_error(what);
+        case 4: throw std::length_error(what);
+        case 5: throw std::out_of_range(what);
+        case 6: throw std::range_error(what);
+        case 7: throw std::overflow_error(what);
+        case 8: throw pybind11::cast_error(what);
+        case 9: throw pybind11::type_error(what);
+        case 10:
+            PyErr_SetString(PyExc_KeyError, what.c_str());
+            throw pybind11::error_already_set();
+        default: throw 42;
+    }
+}
 
 inline void fault_fire(const char* name) {
     if (PyUnicode_CompareWithASCIIString(g_fault, name) != 0) return;
     Py_CLEAR(g_fault);
-    if (g_fault_what == nullptr) throw std::bad_alloc();
+    const int kind = g_fault_kind;
+    g_fault_kind = 0;
+    if (g_fault_what == nullptr) fault_throw(kind, "");
     const char* w = PyUnicode_AsUTF8(g_fault_what);
     std::string what = w != nullptr ? w : "";
     if (w == nullptr) PyErr_Clear();
     Py_CLEAR(g_fault_what);
-    throw std::runtime_error(what);
+    fault_throw(kind, what);
 }
 
 // A fault point: one null check unless a test armed one.
@@ -106,19 +140,31 @@ inline void fault_point(const char* name) {
     if (g_fault != nullptr) fault_fire(name);
 }
 
-// cxx_set_fault(name_or_None=None, what=None), METH_FASTCALL: TEST ONLY.
+// cxx_set_fault(name_or_None=None, what=None, kind=None), METH_FASTCALL:
+// TEST ONLY. kind None: bad_alloc without `what`, runtime_error with it.
 // noexcept (pure C API): its own trampoline, so no entry fault point fires in
 // the seam's setter (a probe's teardown `cxx_set_fault(None)` never raises).
 inline PyObject* py_set_fault(PyObject*, PyObject* const* args, Py_ssize_t nargs) noexcept {
     PyObject* v = nargs >= 1 ? args[0] : Py_None;
     PyObject* w = nargs >= 2 ? args[1] : Py_None;
-    if (nargs > 2 || (v != Py_None && !PyUnicode_Check(v)) ||
-        (w != Py_None && !PyUnicode_Check(w))) {
-        PyErr_SetString(PyExc_TypeError, "cxx_set_fault(name_or_None=None, what=None)");
+    PyObject* k = nargs >= 3 ? args[2] : Py_None;
+    int kind = w == Py_None ? 0 : 1;
+    if (k != Py_None && PyUnicode_Check(k)) {
+        kind = -1;
+        for (int i = 0; i < static_cast<int>(std::size(kFaultKinds)); ++i)
+            if (PyUnicode_CompareWithASCIIString(k, kFaultKinds[i]) == 0) kind = i;
+    }
+    if (nargs > 3 || (v != Py_None && !PyUnicode_Check(v)) ||
+        (w != Py_None && !PyUnicode_Check(w)) || (k != Py_None && !PyUnicode_Check(k)) ||
+        kind < 0) {
+        PyErr_SetString(PyExc_TypeError,
+                        "cxx_set_fault(name_or_None=None, what=None, kind=None): kind is one "
+                        "of cxx_errors.h kFaultKinds");
         return nullptr;
     }
     Py_XSETREF(g_fault, v == Py_None ? nullptr : Py_NewRef(v));
     Py_XSETREF(g_fault_what, v == Py_None || w == Py_None ? nullptr : Py_NewRef(w));
+    g_fault_kind = v == Py_None ? 0 : kind;
     Py_RETURN_NONE;
 }
 
@@ -257,9 +303,10 @@ inline constexpr auto nothrow = nothrow_slot<F>();
 
 inline PyMethodDef kDefs[] = {
     {"cxx_set_fault", cxx_errors::meth<&py_set_fault>(), METH_FASTCALL,
-     "cxx_set_fault(name_or_None=None, what=None): TEST-ONLY. Arms one C++ fault point "
-     "(native/src/host/cxx_errors.h): the next one reached throws std::bad_alloc "
-     "(std::runtime_error(what) when what is a str), once."},
+     "cxx_set_fault(name_or_None=None, what=None, kind=None): TEST-ONLY. Arms one C++ "
+     "fault point (native/src/host/cxx_errors.h): the next one reached throws "
+     "std::bad_alloc (std::runtime_error(what) when what is a str; the C++ exception "
+     "`kind` names, kFaultKinds, when given), once."},
     {nullptr, nullptr, 0, nullptr},
 };
 

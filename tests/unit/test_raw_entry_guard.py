@@ -322,3 +322,63 @@ def test_a_def_fastcall_keywords_row_runs_in_its_trampoline(fault):
     p = ship.GetTranslate()
     assert (p.x, p.y, p.z) == (4.0, 5.0, 6.0)
 
+
+
+# ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
+
+_KINDS = [
+    ("bad_alloc", MemoryError, "std::bad_alloc"),
+    ("runtime_error", RuntimeError, "a probe"),
+    ("invalid_argument", ValueError, "a probe"),
+    ("domain_error", ValueError, "a probe"),
+    ("length_error", ValueError, "a probe"),
+    ("range_error", ValueError, "a probe"),
+    ("out_of_range", IndexError, "a probe"),
+    ("overflow_error", OverflowError, "a probe"),
+    ("cast_error", RuntimeError, "a probe"),
+    ("type_error", TypeError, "a probe"),
+    ("error_already_set", KeyError, "'a probe'"),
+    ("unknown", RuntimeError, "Caught an unknown exception!"),
+]
+
+
+@pytest.mark.parametrize("kind, exc, text", _KINDS, ids=[k for k, _e, _t in _KINDS])
+def test_a_raw_entry_raises_what_a_pybind_binding_raises(fault, kind, exc, text):
+    """Each C++ exception out of a raw entry is the Python error pybind's
+    dispatcher sets for it (set_from_current is
+    pybind11::detail::try_translate_exceptions): std::invalid_argument is
+    ValueError, out_of_range IndexError, overflow_error OverflowError,
+    where the old table made every std::exception a RuntimeError."""
+    families = _h.method_table_families
+    want = families()
+    _h.cxx_set_fault("entry.fastcall", "a probe", kind)
+    with pytest.raises(exc) as info:
+        families()
+    assert type(info.value) is exc
+    assert str(info.value) == text
+    assert families() == want
+
+
+def test_an_inner_guard_translates_as_pybind_does(fault):
+    """A body-internal guard (call_native's, fault point
+    "method_table.call_native") reaches the same translation: a
+    std::invalid_argument (the mirror's kind mismatch) is ValueError, not
+    RuntimeError."""
+    import App
+    from engine.appc.subsystems import RepairSubsystem
+    bay = RepairSubsystem("Repair")
+    evt = App.TGEvent_Create()
+    evt.SetEventType(App.ET_REPAIR_INCREASE_PRIORITY)
+    evt.SetDestination(bay)
+    _h.cxx_set_fault("method_table.call_native", "kind mismatch", "invalid_argument")
+    with pytest.raises(ValueError, match="^kind mismatch$"):
+        bay.ProcessEvent(evt)
+    bay.ProcessEvent(evt)
+
+
+def test_the_fault_seam_refuses_an_unknown_kind():
+    with pytest.raises(TypeError):
+        _h.cxx_set_fault("entry.fastcall", "a probe", "no_such_kind")
+    with pytest.raises(TypeError):
+        _h.cxx_set_fault("entry.fastcall", "a probe", 1)
+    assert _h.cxx_set_fault(None) is None
