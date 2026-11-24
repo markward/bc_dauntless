@@ -166,37 +166,36 @@ def test_pump_stops_on_offline_mid_burst():
         assert sys_.GetWeapon(i).IsFiring() == 0
 
 
-def test_advance_combat_stops_disabled_system_mid_tick():
+@pytest.mark.parametrize("disabled", [True, False],
+                         ids=["disabled", "enabled-twin"])
+def test_advance_combat_stops_disabled_system_mid_tick(disabled):
     """_advance_combat called against a ship whose PhaserSystem flipped
     disabled mid-frame — must call StopFiring on any active banks and
-    skip the damage loop. No apply_hit invocations."""
-    from engine.host_loop import _advance_combat
-    import engine.appc.combat as combat_mod
-
-    ship, sys_ = _firing_phaser_system()
+    skip the damage loop: no apply_hit and no native K2 pulse. The
+    enabled twin (the same primed scene, not disabled) lands damage, so
+    the damage count is live (checkpoint A sweep A4, CPA-11: K2 lands
+    its pulses natively, with no combat.apply_hit call)."""
     from engine.appc.ships import ShipClass_Create
+    from tests.helpers.beams import prime_lit_banks
+    ship, sys_, _ = _firing_ship_with_sensor(condition=100.0)
     target = ShipClass_Create("Galaxy")
     obj_members.set_containing_set(target, _SHARED_SET)
     target.SetTranslateXYZ(0.0, 100.0, 0.0)  # straight ahead (model-Y forward)
     sys_.StartFiring(target=target)
-    # At least one bank firing.
+    # At least one bank firing, primed to land a pulse this tick.
     assert any(sys_.GetWeapon(i).IsFiring() == 1 for i in range(4))
+    assert prime_lit_banks(sys_) > 0
 
-    # Disable mid-burst.
-    for i in range(4):
-        _sm.put(sys_.GetWeapon(i), _condition=10.0)
-    assert sys_.IsDisabled() == 1
+    if disabled:
+        # Disable mid-burst.
+        for i in range(4):
+            _sm.put(sys_.GetWeapon(i), _condition=10.0)
+        assert sys_.IsDisabled() == 1
 
-    # Spy on apply_hit so we can prove it's not called.
-    calls = []
-    original = combat_mod.apply_hit
-    combat_mod.apply_hit = lambda *a, **kw: calls.append((a, kw))
-    try:
-        _advance_combat([ship, target], dt=1.0/60,
-                        ship_instances=None)
-    finally:
-        combat_mod.apply_hit = original
-
+    calls = _run_advance_combat(ship, target)
+    if not disabled:
+        assert calls != []   # the twin: damage lands
+        return
     assert calls == []
     # All banks stopped.
     for i in range(4):
