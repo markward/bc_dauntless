@@ -231,6 +231,10 @@ class World:
         # id(ship) -> (ship, {method name: spy(body, *args)}): SetDead and
         # the lock pair as native code calls them (the App-call observer).
         self.native_spies = {}
+        # label -> the ship's live flight (the "transit" op, an
+        # ET_IN_SYSTEM_WARP True post): a native end's reason is read off
+        # it at the False post, the ship's own slot being cleared by then.
+        self.flights = {}
 
     # labels
     def label(self, obj):
@@ -418,7 +422,10 @@ def install(w):
     # directly, which does nothing without a live flight and with one posts
     # ET_IN_SYSTEM_WARP False: that row is logged at the post, before the
     # event's (the order the wrap gave: the digests are the RNG streams',
-    # which the end does not touch).
+    # which the end does not touch), with the reason the flight ended for
+    # (its `ended_reason`, written before the post: "aborted" for the death
+    # walk and SetAI / ClearAI, "stopped" for CompleteStop, "arrived"); a
+    # flight the recorder never saw begin reads "aborted".
     import _dauntless_host as _hm
     end_real = _hm.warp_end_in_system_warp
     in_end = [0]
@@ -434,9 +441,16 @@ def install(w):
 
     def add_event_w(evt, _orig=add_event):
         t = evt.GetEventType()
-        if (t == App.ET_IN_SYSTEM_WARP and not in_end[0]
-                and not evt.GetBool()):
-            w.row("end_warp", w.label(evt.GetDestination()), "aborted")
+        if t == App.ET_IN_SYSTEM_WARP:
+            ship = evt.GetDestination()
+            if evt.GetBool():
+                w.flights[w.label(ship)] = \
+                    ship.__dict__.get("_insystem_warp_flight")
+            else:
+                flight = w.flights.pop(w.label(ship), None)
+                if not in_end[0]:
+                    reason = getattr(flight, "ended_reason", None)
+                    w.row("end_warp", w.label(ship), reason or "aborted")
         src = evt.GetSource() if hasattr(evt, "GetSource") else None
         dst = evt.GetDestination() if hasattr(evt, "GetDestination") \
             else None
@@ -593,11 +607,17 @@ def do(w, op):
         ship = w.obj(op[1])
         if op[2] is None:
             ship.__dict__.pop("_insystem_warp_flight", None)
+            w.flights.pop(op[1], None)
         else:
             ship.__dict__["_insystem_warp_flight"] = \
                 _hm.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {})
+            w.flights[op[1]] = ship.__dict__["_insystem_warp_flight"]
         _hm.combat_set_i(_hm.handle_of(ship), _nc._fid("_insystem_warp_transit"),
                          0 if op[2] is None else 1)
+    elif kind == "stop":
+        # CompleteStop: a live flight ends "stopped" (the C end, called
+        # directly, no module attribute).
+        w.obj(op[1]).CompleteStop()
     elif kind == "remove":
         s = w.obj(op[1])
         s.GetContainingSet().RemoveObjectFromSet(s.GetName())

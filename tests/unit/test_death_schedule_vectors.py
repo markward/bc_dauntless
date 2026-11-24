@@ -65,3 +65,22 @@ def test_case_replays(name, monkeypatch):
     where = cv.first_difference(stored, live)
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])
+
+
+def _end_warps(trace):
+    return [r[2:4] for r in trace
+            if isinstance(r[0], int) and r[1] == "end_warp"]
+
+
+def test_the_recorder_names_a_native_flight_ends_own_reason(monkeypatch):
+    """A flight native code ends is logged with the reason the flight
+    ended for (15f-F8): CompleteStop's is "stopped", the death walk's
+    "aborted". No case in the file has a native end that is not an abort,
+    so no vector moves."""
+    stopped = diff.run(monkeypatch, [
+        ("ship", "S0"), ("transit", "S0", "dash"), ("stop", "S0")])
+    assert _end_warps(stopped) == [["S0", "stopped"]]
+    died = diff.run(monkeypatch, [
+        ("ship", "S0"), ("transit", "S0", "dash"), ("lifetime", "S0", 0.3)]
+        + [("tick", diff.DT)] * 4)
+    assert _end_warps(died) == [["S0", "aborted"]]
