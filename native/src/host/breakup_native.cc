@@ -15,6 +15,7 @@
 #include "dev_log.h"
 #include "method_table.h"
 #include "particle_records.h"
+#include "store_offmain.h"
 #include "subsystems_native.h"
 
 #include <cstring>
@@ -25,6 +26,20 @@ namespace dauntless::host::breakup {
 namespace {
 
 namespace mt = dauntless::host::method_table;
+
+// THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A10): 0 on
+// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// `entry`, before any argument is converted, any table read or written, or
+// the fault point reached (death_native.cc main_first's shape).
+int main_first(const char* entry) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 entry);
+    return -1;
+}
 
 // hull_breakup.kBreakupCheckInterval; part_severance.MODEL_TO_SHIP (=
 // BC_MODEL_SCALE: a MODEL-units value x this is SHIP units).
@@ -925,6 +940,7 @@ PyObject* sever(PyObject* ship, PyObject* iid, PyObject* part_name) {
 // ── The bindings ──────────────────────────────────────────────────────────
 
 PyObject* py_after_wear(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    if (main_first("breakup_after_wear") < 0) return nullptr;
     static const char* const kN[] = {"ship", "iid", "ship_instances", "now"};
     PyObject* a[4] = {nullptr, nullptr, Py_None, Py_None};
     if (bind("after_wear", args, nargs, kw, kN, 4, a) < 0) return nullptr;
@@ -932,6 +948,7 @@ PyObject* py_after_wear(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
 }
 
 PyObject* py_drain(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    if (main_first("breakup_drain") < 0) return nullptr;
     static const char* const kN[] = {"now"};
     PyObject* a[1] = {Py_None};
     if (bind("drain", args, nargs, kw, kN, 1, a) < 0) return nullptr;
@@ -961,11 +978,13 @@ PyObject* py_drain(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject*
 }
 
 PyObject* py_reset(PyObject*, PyObject*) {
+    if (main_first("breakup_reset") < 0) return nullptr;
     for (PyObject* d : {g_last_check, g_pending, g_severed, g_labels, g_awaiting}) PyDict_Clear(d);
     Py_RETURN_NONE;
 }
 
 PyObject* py_forget_instance(PyObject*, PyObject* iid) {
+    if (main_first("breakup_forget_instance") < 0) return nullptr;
     Ref r(PyObject_CallMethod(g_labels, "pop", "OO", iid, Py_None));
     if (!r) return nullptr;
     Py_RETURN_NONE;
@@ -983,6 +1002,7 @@ PyObject* py_part_at_rest_point(PyObject*, PyObject* const* args, Py_ssize_t nar
 PyObject* py_severed_mask(PyObject*, PyObject* iid) { return severed_mask(iid); }
 
 PyObject* py_on_severed_part(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    if (main_first("breakup_on_severed_part") < 0) return nullptr;
     static const char* const kN[] = {"ship", "iid", "point", "mask"};
     PyObject* a[4] = {nullptr, nullptr, nullptr, Py_None};
     if (bind("on_severed_part", args, nargs, kw, kN, 4, a) < 0) return nullptr;
@@ -998,6 +1018,7 @@ PyObject* py_state(PyObject*, PyObject*) {
 }
 
 PyObject* py_record_hit(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    if (main_first("severance_record_hit") < 0) return nullptr;
     static const char* const kN[] = {"ship", "iid", "body_point_model", "absorbed_hull"};
     PyObject* a[4] = {nullptr, nullptr, nullptr, nullptr};
     if (bind("record_hit", args, nargs, kw, kN, 4, a) < 0) return nullptr;
@@ -1016,6 +1037,7 @@ PyObject* py_damage_on(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* py_sever(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_first("severance_sever") < 0) return nullptr;
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "sever(ship, iid, part_name)");
         return nullptr;
@@ -1054,6 +1076,7 @@ PyObject* py_is_authored_mount(PyObject* self, PyObject* const* args, Py_ssize_t
 }
 
 PyObject* py_destroy_on_part(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kw) {
+    if (main_first("severance_destroy_subsystems_on_part") < 0) return nullptr;
     static const char* const kN[] = {"ship", "part_name", "iid"};
     PyObject* a[3] = {nullptr, nullptr, Py_None};
     if (bind("_destroy_subsystems_on_part", args, nargs, kw, kN, 3, a) < 0) return nullptr;
@@ -1061,6 +1084,7 @@ PyObject* py_destroy_on_part(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 }
 
 PyObject* py_reset_ship(PyObject*, PyObject* ship) {
+    if (main_first("severance_reset_ship") < 0) return nullptr;
     Ref id(PyLong_FromVoidPtr(ship));
     if (!id) return nullptr;
     {
@@ -1183,6 +1207,9 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 PyObject* after_wear(PyObject* ship, PyObject* iid, PyObject* ship_instances, PyObject* now_in) {
+    // A C caller (the hit presentation, the damage queues) reaches the body
+    // with no binding in front: the thread first here too (AB-2).
+    if (main_first("breakup.after_wear") < 0) return nullptr;
     // TEST-ONLY (cxx_errors.h THE FAULT SEAM): a C++ throw inside the body,
     // through the binding or a C caller's direct call (OD-9).
     cxx_errors::fault_point("breakup.after_wear");
@@ -1213,6 +1240,7 @@ PyObject* after_wear(PyObject* ship, PyObject* iid, PyObject* ship_instances, Py
 }
 
 PyObject* record_hit(PyObject* ship, PyObject* iid, PyObject* point_model, PyObject* absorbed) {
+    if (main_first("severance.record_hit") < 0) return nullptr;  // as after_wear's
     cxx_errors::fault_point("severance.record_hit");  // as after_wear's
     {
         Ref zero(PyFloat_FromDouble(0.0));

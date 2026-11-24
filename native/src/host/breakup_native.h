@@ -65,7 +65,14 @@
 // guard, the labels, the announced quarters) is C-held; `breakup_state()`
 // is its TEST-ONLY readback (copies).
 //
-// Main thread, the GIL held.
+// Main thread, the GIL held. Off the main thread (native_combat._MAIN_IDENT)
+// every writer refuses FIRST (AB-2; checkpoint A sweep A10): the
+// breakup_* / severance_* bindings that write (after_wear, drain, reset,
+// forget_instance, on_severed_part, record_hit, sever, reset_ship,
+// destroy_subsystems_on_part) and the C bodies after_wear / record_hit,
+// before any argument is converted, any table touched or the fault point
+// reached: RuntimeError naming the entry. The readbacks and the observer
+// seams are not checked.
 #pragma once
 
 #include <Python.h>

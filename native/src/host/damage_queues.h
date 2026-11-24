@@ -92,7 +92,11 @@
 // modules' reset(): host_loop.reset_mission_state, tests/conftest.py
 // through tests/helpers/in_flight.py's IN_FLIGHT_RESETS).
 //
-// Main thread, the GIL held.
+// Main thread, the GIL held. Off the main thread every dq_* writer binding
+// refuses FIRST (AB-2; checkpoint A sweep A10: store_offmain::require_main,
+// RuntimeError naming the entry, nothing written); the readbacks and the
+// TEST-ONLY seams are not checked. The C pushes below are reached through
+// doors that check (death_native.cc's, the drains').
 #pragma once
 
 #include <pybind11/pybind11.h>

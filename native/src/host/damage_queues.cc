@@ -15,6 +15,7 @@
 #include "method_table.h"
 #include "objects_native.h"
 #include "ships_native.h"
+#include "store_offmain.h"
 
 #include <Python.h>
 
@@ -1025,27 +1026,38 @@ int vd_clear_for(PyObject* ship) {
 }
 
 void install(py::module_& m) {
+    // Every writer below refuses off the main thread FIRST (AB-2;
+    // checkpoint A sweep A10): store_offmain::require_main names the entry,
+    // and nothing is written. The readbacks and the TEST-ONLY seams are not
+    // checked (reads; seams cleared per test).
     // ── warp_core_breach ──
     m.def("dq_breach_arm", [](const Obj& ship) {
+        store_offmain::require_main("dq_breach_arm");
         if (ship.is_none()) return;
         dq::breach_arm(st().breach, ship, same);
     }, py::arg("ship"));
     m.def("dq_breach_advance", [](double dt, const py::object& ship_instances) {
+        store_offmain::require_main("dq_breach_advance");
         BreachHooks h{ship_instances};
         dq::breach_advance(st().breach, dt, same, h);
     }, py::arg("dt"), py::arg("ship_instances") = py::none());
     m.def("dq_breach_detonate", [](const Obj& ship, const py::object& ship_instances) {
+        store_offmain::require_main("dq_breach_detonate");
         detonate(ship, ship_instances);
     }, py::arg("ship"), py::arg("ship_instances") = py::none());
     st().detonate_body = m.attr("dq_breach_detonate");
     // vfx_bindings.h installs first (host_bindings.cc).
     st().hit_vfx_body = m.attr("hit_vfx_spawn");
-    m.def("dq_breach_reset", [] { dq::breach_reset(st().breach); });
+    m.def("dq_breach_reset", [] {
+        store_offmain::require_main("dq_breach_reset");
+        dq::breach_reset(st().breach);
+    });
     m.def("dq_breach_rows", &breach_rows,
           "(armed ships, breached ships, [{ship, age, next}]): the tables.");
     m.def("dq_breach_configure",
           [](double radius_gu, std::vector<std::pair<double, double>> records,
              double ship_fraction, double min_gu, double max_gu, double wear, long kind) {
+              store_offmain::require_main("dq_breach_configure");
               if (records.size() != 3)
                   throw py::value_error("dq_breach_configure: three core records");
               Params& p = st().p;
@@ -1064,12 +1076,14 @@ void install(py::module_& m) {
     // ── visible_damage ──
     m.def("dq_vd_queue_body", [](const Obj& ship, double x, double y, double z,
                                  double influ, double strength) {
+        store_offmain::require_main("dq_vd_queue_body");
         vd_push(VdKind::kBody, ship, x, y, z);
         st().vis.pending.back()->influ = influ;
         st().vis.pending.back()->strength = strength;
     });
     m.def("dq_vd_queue_world", [](const Obj& ship, double x, double y, double z,
                                   double influ, double strength) {
+        store_offmain::require_main("dq_vd_queue_world");
         vd_push(VdKind::kWorld, ship, x, y, z);
         st().vis.pending.back()->influ = influ;
         st().vis.pending.back()->strength = strength;
@@ -1077,6 +1091,7 @@ void install(py::module_& m) {
     m.def("dq_vd_queue_scuff", [](const Obj& ship, double x, double y, double z,
                                   double radius, double intensity,
                                   std::vector<double> tangent, double dent) {
+        store_offmain::require_main("dq_vd_queue_scuff");
         vd_push(VdKind::kScuff, ship, x, y, z);
         auto& e = *st().vis.pending.back();
         e.radius = radius;
@@ -1085,13 +1100,18 @@ void install(py::module_& m) {
         e.dent = dent;
     });
     m.def("dq_vd_clear_for", [](const Obj& ship) {
+        store_offmain::require_main("dq_vd_clear_for");
         dq::vd_clear_for(st().vis, ship, same);
     }, py::arg("ship"));
-    m.def("dq_vd_reset", [] { dq::vd_reset(st().vis); });
+    m.def("dq_vd_reset", [] {
+        store_offmain::require_main("dq_vd_reset");
+        dq::vd_reset(st().vis);
+    });
     m.def("dq_vd_rows", &vd_rows, "[{ship, kind, pt, ..., age}]: the queue, in order.");
     m.def("dq_vd_advance",
           [](double dt, const py::object& ship_instances, const py::object& budget_ms,
              const py::object& clock) {
+              store_offmain::require_main("dq_vd_advance");
               VdHooks h{ship_instances, clock, dt};
               VdHookAdapter a{h};
               const double budget =
@@ -1104,6 +1124,7 @@ void install(py::module_& m) {
           [](double max_pending_age, double budget_ms, double probe_margin_gu,
              double min_hole_gu, double hole_scale_min, double hole_scale_max,
              double room_fraction, double blow_through) {
+              store_offmain::require_main("dq_vd_configure");
               Params& p = st().p;
               p.vd_max_pending_age = max_pending_age;
               p.vd_budget_ms = budget_ms;
@@ -1115,6 +1136,7 @@ void install(py::module_& m) {
               p.vd_blow_through = blow_through;
           });
     m.def("dq_set_plating", [](double breach_wear, double deck_break_wear) {
+        store_offmain::require_main("dq_set_plating");
         st().p.breach_wear = breach_wear;
         st().p.deck_break_wear = deck_break_wear;
     }, py::arg("breach_wear"), py::arg("deck_break_wear"));
@@ -1124,19 +1146,25 @@ void install(py::module_& m) {
 
     // ── internal_blast ──
     m.def("dq_ib_queue", [](const Obj& ship, const Obj& sub, double radius) {
+        store_offmain::require_main("dq_ib_queue");
         ib_push(ship.ptr(), sub.ptr(), radius);
     }, "The raw append (ib_push; the checks are death_queue_blast's): tests seed with it.");
     m.def("dq_ib_advance", [](double dt, const py::object& ship_instances) {
+        store_offmain::require_main("dq_ib_advance");
         IbHooks h{ship_instances, py::none()};
         dq::ib_advance(st().blast, dt, st().p.ib_max_pending_age, h);
     }, py::arg("dt") = 0.0, py::arg("ship_instances") = py::none());
-    m.def("dq_ib_reset", [] { dq::ib_reset(st().blast); });
+    m.def("dq_ib_reset", [] {
+        store_offmain::require_main("dq_ib_reset");
+        dq::ib_reset(st().blast);
+    });
     m.def("dq_ib_rows", &ib_rows, "[{ship, sub, radius, age}]: the queue, in order.");
     m.def("dq_ib_hole_radius", &hole_radius, py::arg("blast_radius"), py::arg("dist"));
     m.def("dq_ib_configure",
           [](double radius_scale, double strength, long max_exits, double hole_k,
              double hole_min, double add_damage_max_hole_gu, long max_pending,
              double max_pending_age) {
+              store_offmain::require_main("dq_ib_configure");
               Params& p = st().p;
               p.ib_radius_scale = radius_scale;
               p.ib_strength = strength;
