@@ -213,6 +213,30 @@ void clear_body(Body& b) {
         Py_XDECREF(old.anchor_args[i]);
 }
 
+// clear_body for the DEALLOC (checkpoint A sweep A9a item 11): the same
+// references released in the same order, with NO container built (a Body's
+// default construction allocates on some STLs: MSVC's unordered_map; a
+// bad_alloc between Py_TRASHCAN_BEGIN and _END would skip _PyTrash_end).
+// Each reference leaves the body before it is released. Throw-free: it only
+// pops. The dying table is unreachable, so nothing re-enters it.
+void release_body_in_place(Body& b) noexcept {
+    PyObject* d = b.set_dict;
+    b.set_dict = nullptr;
+    Py_XDECREF(d);
+    while (!b.levels.empty()) {
+        const Level l = b.levels.back();
+        b.levels.pop_back();
+        Py_XDECREF(l.checks);
+        Py_XDECREF(l.set);
+    }
+    for (std::vector<PyObject*>* v : {&b.checks, &b.objs, &b.anchor_args})
+        while (!v->empty()) {
+            PyObject* x = v->back();
+            v->pop_back();
+            Py_XDECREF(x);
+        }
+}
+
 int table_traverse(PyObject* o, visitproc visit, void* arg) noexcept {
     const Body& b = body_of(o);
     Py_VISIT(b.set_dict);
@@ -236,7 +260,7 @@ void table_dealloc(PyObject* o) {
     // The slot's guarded trampoline: _PyTrash_cond compares by identity.
     Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&table_dealloc>)
     TableObject* t = reinterpret_cast<TableObject*>(o);
-    clear_body(*t->body);
+    release_body_in_place(*t->body);   // no allocation, no throw
     delete t->body;
     t->body = nullptr;
     Py_TYPE(o)->tp_free(o);

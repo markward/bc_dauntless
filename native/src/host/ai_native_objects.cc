@@ -3608,9 +3608,14 @@ PyObject* py_node_release(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "ai_node_release(node, script, pre)");
         return nullptr;
     }
+    // The node and the thread FIRST: the flags' truth tests run caller code
+    // (checkpoint A sweep A9a item 13). node_release checks both again and
+    // fetches its row after them.
+    if (checked_node(args[0]) == nullptr || main_only(args[0], "release") < 0) return nullptr;
     const int script = PyObject_IsTrue(args[1]);
+    if (script < 0) return nullptr;
     const int pre = PyObject_IsTrue(args[2]);
-    if (script < 0 || pre < 0) return nullptr;
+    if (pre < 0) return nullptr;
     if (node_release(args[0], script != 0, pre != 0) < 0) return nullptr;
     Py_RETURN_NONE;
 }

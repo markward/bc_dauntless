@@ -322,3 +322,31 @@ def test_a_ship_listed_twice_fires_twice_by_its_first_entry(world):
     c.AddObjectToCheckList(ships[1], ProximityCheck.TT_OUTSIDE)
     planet.evaluate_proximity_checks()
     assert [e.GetObject() for e in world] == [ships[1], ships[1]]
+
+
+def test_a_dying_table_releases_every_reference_it_held(world):
+    """The table's dealloc releases its body in place (no container built:
+    checkpoint A sweep A9a item 11). `proximity_build_rows` makes a table
+    held nowhere, so it dies in the call: every set, check list, check,
+    object and explicit anchor it referenced is released."""
+    import gc
+    import sys
+    import _dauntless_host as _h
+    scene = _Scene(11)
+    levels = [(pset, pset.GetProximityManager()._proximity_checks)
+              for pset in scene.sets]
+    held = []
+    for pset, checks in levels:
+        held.append(pset)
+        if checks is not None:
+            held.append(checks)
+            for entry in checks:
+                held.extend(o for o in entry if o is not None)  # (check, anchor)
+    held.extend(scene.objs)
+    gc.collect()
+    before = [sys.getrefcount(o) for o in held]
+    rows = _h.proximity_build_rows(levels)
+    assert rows
+    del rows
+    gc.collect()
+    assert [sys.getrefcount(o) for o in held] == before

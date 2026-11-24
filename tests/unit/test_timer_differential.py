@@ -263,3 +263,33 @@ def test_an_aborted_walk_releases_its_timers_in_the_oracles_order(raise_at):
     live, live_all = _release_order("live", 6, raise_at)
     assert live == list(range(raise_at - 1, -1, -1)), live
     assert live_all == live + list(range(raise_at, 6)), live_all
+
+
+def test_a_dying_table_releases_its_timers_in_insertion_order():
+    """The timer table's dealloc releases its values in place, in the order
+    `_timers.clear()` releases them (no container built: checkpoint A sweep
+    A9a item 11)."""
+    import weakref
+    create, manager_cls, _reset = diff._impl("live")
+    mgr = manager_cls(diff._EventManager("G"))
+    order = []
+    for i in range(6):
+        t = create()
+        t.SetTimerStart(100.0)
+        t.SetDelay(0.0)
+        t.SetEvent(i)
+        mgr.AddTimer(t)
+        weakref.finalize(t, order.append, i)
+        del t
+    table = mgr._timers
+    del mgr
+    gc.collect()
+    assert order == [] and len(table) == 6      # the table alone holds them
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        del table                               # its dealloc, not tp_clear
+        assert order == [0, 1, 2, 3, 4, 5]
+    finally:
+        if was:
+            gc.enable()

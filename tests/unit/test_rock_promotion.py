@@ -547,3 +547,43 @@ def test_a_32_bit_collision_falls_back_to_the_full_key(world):
     got = {k: promotion.promoted()[k].GetName() for k in (a, b, c)}
     assert got == {a: "Field Rock 0005", b: "Field Rock 00000005",
                    c: "Field Rock 0000000200000005"}
+
+
+# ── No half state after a C++ error (checkpoint A sweep A9a item 12) ────────
+
+def test_a_failed_tracking_allocation_leaves_no_orphan_rock(world):
+    """Tracking a new rock can fail to allocate. It fails BEFORE the rock
+    joins the set, so no rock is in the set untracked; the next tick
+    promotes it."""
+    pset, player = world
+    r = FakeR([hit(5, 100.0)])
+    _h.cxx_set_fault("promotion.track")
+    try:
+        promotion.tick(player, pset, 0.0, r)     # the tick swallows and logs
+    finally:
+        _h.cxx_set_fault(None)
+    assert promotion.promoted() == {}
+    assert pset.GetObject("Field Rock 0005") is None
+    promotion.tick(player, pset, 1.0, r)
+    rock = promotion.promoted()[5]
+    assert pset.GetObject("Field Rock 0005") is rock
+
+
+def test_a_failed_reap_allocation_keeps_the_rock_tracked(world):
+    """Reaping a dying rock records its key as destroyed (an allocation)
+    before it lets the rock go: a failure there leaves the rock tracked,
+    and the next tick reaps it."""
+    pset, player = world
+    r = FakeR([hit(5, 100.0)])
+    promotion.tick(player, pset, 0.0, r)
+    rock = promotion.promoted()[5]
+    _h.rock_death_begin(rock, 10.0)
+    _h.cxx_set_fault("promotion.reap")
+    try:
+        promotion.tick(player, pset, 1.0, r)     # the tick swallows and logs
+    finally:
+        _h.cxx_set_fault(None)
+    assert promotion.promoted().get(5) is rock
+    promotion.tick(player, pset, 2.0, r)
+    assert 5 not in promotion.promoted()
+    assert 5 in r.promoted_pushes[-1]

@@ -199,6 +199,36 @@ public:
         return out;
     }
 
+    // take_all for a DEALLOC (checkpoint A sweep A9a item 11): every live
+    // value handed to `release` in order, each already out of the table
+    // when its release runs, the table empty after. THROW-FREE ON EVERY
+    // STL: it builds no container (take_all's vector can throw bad_alloc,
+    // and between Py_TRASHCAN_BEGIN and _END a throw skips _PyTrash_end and
+    // leaves the thread's trash nesting raised for good), allocates
+    // nothing, and only erases. `release` must not throw. A release that
+    // re-enters: an add appends and is released by this loop too; a delete
+    // marks its slot dead (compaction waits, as in a walk); a take_all
+    // ends the loop.
+    template <class F>
+    void release_all_in_place(F&& release) noexcept {
+        ++walking_;
+        for (std::size_t i = 0; i < slots_.size(); ++i) {
+            if (!slots_[i].live) continue;
+            V v = std::move(slots_[i].value);
+            slots_[i].value = V{};
+            slots_[i].live = false;
+            index_.erase(slots_[i].id);
+            --live_;
+            ++tombstones_;
+            release(std::move(v));   // may re-enter: no slot reference is held
+        }
+        --walking_;
+        slots_.clear();
+        index_.clear();
+        live_ = 0;
+        tombstones_ = 0;
+    }
+
     // Held for the length of a walk (nests): compaction waits for the end.
     class WalkGuard {
     public:

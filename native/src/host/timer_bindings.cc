@@ -233,7 +233,10 @@ void table_dealloc(PyObject* o) {
     // (tests/unit/test_raw_entry_guard.py checks every trashcan).
     Py_TRASHCAN_BEGIN(o, cxx_errors::guarded<&table_dealloc>)
     Table* t = as_table(o);
-    clear_table(t);
+    // No allocation and no throw between BEGIN and END (a throw would skip
+    // _PyTrash_end): the values released in place, in clear_table's order
+    // (timer_table.h release_all_in_place; checkpoint A sweep A9a item 11).
+    t->ids.release_all_in_place([](PyObject* v) noexcept { Py_DECREF(v); });
     t->ids.~Ids();
     Py_TYPE(o)->tp_free(o);
     Py_TRASHCAN_END

@@ -143,17 +143,29 @@ PyObject* pop_promoted(Key key) {
     return rock;
 }
 
-// `_promoted[key] = rock` (an existing key keeps its place).
+// Room for one more tracked rock, made BEFORE the rock joins its set: the
+// only allocation tracking needs, so set_promoted after it cannot throw and
+// no rock is left in a set untracked (no half state after a C++ error;
+// checkpoint A sweep A9a item 12). Throws std::bad_alloc; TEST-ONLY fault
+// point "promotion.track".
+void reserve_promoted() {
+    cxx_errors::fault_point("promotion.track");
+    g_promoted.reserve(g_promoted.size() + 1);
+}
+
+// `_promoted[key] = rock` (an existing key keeps its place). The reference
+// is taken only once the entry exists (a throwing append takes nothing).
 void set_promoted(Key key, PyObject* rock) {
-    Py_INCREF(rock);
     const std::ptrdiff_t i = find(key);
     if (i >= 0) {
+        Py_INCREF(rock);
         PyObject* old = g_promoted[i].second;
         g_promoted[i].second = rock;
         Py_DECREF(old);
         return;
     }
     g_promoted.emplace_back(key, rock);
+    Py_INCREF(rock);
 }
 
 // `list(_promoted.items())`: a snapshot holding its own references.
@@ -335,9 +347,20 @@ int reap() {
             gone = cs.get() == Py_None;
         }
         if (gone) {
+            // The key recorded FIRST (the one step that can throw: an
+            // allocation), then the rock let go: a failure leaves it
+            // tracked, to be reaped by the next tick (no half state;
+            // checkpoint A sweep A9a item 12). A key already gone is
+            // pop's KeyError, nothing recorded. TEST-ONLY fault point
+            // "promotion.reap".
+            if (find(key) < 0) {
+                pop_promoted(key);   // its KeyError
+                return -1;
+            }
+            cxx_errors::fault_point("promotion.reap");
+            g_destroyed.insert(key);
             PyObject* old = pop_promoted(key);
             if (old == nullptr) return -1;
-            g_destroyed.insert(key);
             drop_keeping_error(old);
         }
     }
@@ -558,6 +581,7 @@ int promote(PyObject* view_set, const double anchor[3], Key key, PyObject* key_o
     // try: view_set.AddObjectToSet(rock, name) finally: track it if it is
     // in the set -- a raising add (e.g. a set handler) may still have
     // inserted the rock: never orphan it.
+    reserve_promoted();   // before the add: tracking it cannot fail after
     Ref added(call(view_set, n.AddObjectToSet, {rock.get(), name.get()}));
     PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
     if (!added) PyErr_Fetch(&t, &v, &tb);

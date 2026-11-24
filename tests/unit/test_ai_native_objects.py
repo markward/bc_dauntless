@@ -483,3 +483,23 @@ def test_sequence_get_ai_reads_the_moved_row_after_int_of_its_index():
 
     assert seq.GetAI(Index()) is child
     assert state["moved"]
+
+
+def test_node_release_checks_the_node_before_it_asks_its_flags():
+    """ai_node_release(node, script, pre): the node (and the thread) first;
+    the flags' truth tests run caller code, so they are asked only for a
+    real node (checkpoint A sweep A9a item 13)."""
+    asked = []
+
+    class Flag:
+        def __bool__(self):
+            asked.append(1)
+            return True
+
+    with pytest.raises(Exception) as e:
+        _h.ai_node_release(object(), Flag(), Flag())
+    assert not isinstance(e.value, SystemError)
+    assert asked == []
+    n = PlainAI(None, "n")
+    _h.ai_node_release(n, Flag(), Flag())
+    assert asked == [1, 1]
