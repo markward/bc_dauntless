@@ -560,6 +560,77 @@ def test_a_class_level_get_world_location_patch_is_never_called(
     assert asked == []
 
 
+def test_a_record_less_ship_is_read_from_the_store_not_its_class(
+        hl, session, monkeypatch):
+    """What A6-4d changed, 1 of 2: a ship with NO native record (built while
+    the mirror is not live: no row, and nothing was ever parked) is still an
+    ObjectClass, so the reconcile reads its store position. Before, only a
+    ship WITH a record took the store; a record-less one was asked through
+    its GetWorldLocation attribute, class patch and all."""
+    from engine.appc import native_combat as nc
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass
+    asked = []
+
+    def elsewhere(self):
+        asked.append(self)
+        return TGPoint3(2.0 * L, 0.0, 0.0)
+
+    nc._unconfigure()
+    try:
+        s = _make_set("S")
+        App.g_kSetManager.MakeRenderedSet("S")
+        p = _add_ship(s, "Player")
+        near = _add_ship(s, "Near", (100.0, 0.0, 0.0))
+        far = _add_ship(s, "Far", (2.0 * L, 0.0, 0.0))
+        assert [_h.handle_of(x) for x in (p, near, far)] == [None] * 3
+        _set_player(p)
+        realized = []
+        with monkeypatch.context() as mp:
+            mp.setattr(ShipClass, "GetWorldLocation", elsewhere)
+            _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                                lambda pset, ships: realized.extend(ships))
+        # The store's positions decided: Near in, Far out (the patch would
+        # have put both out).
+        assert [x.GetName() for x in realized] == ["Player", "Near"]
+        assert asked == []
+    finally:
+        nc.configure({})
+
+
+class _NotAnObject(App.TGEventHandlerObject):
+    """A native-base class that is no ObjectClass (the layout a ship's
+    `__class__` can be set to)."""
+
+
+def test_a_ship_that_is_no_object_class_is_refused(hl, session):
+    """What A6-4d changed, 2 of 2: an object that is no ObjectClass has no
+    native record and no Python path; the reconcile refuses it by name
+    (RuntimeError, the entry leading the message) and the frame's walk
+    stops. Nothing in the engine puts one in a set's ship records: here a
+    ship's class is swapped under the index."""
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    far = _add_ship(s, "Far", (100.0, 0.0, 0.0))
+    _set_player(p)
+    real = type(far)
+    realized = []
+    far.__class__ = _NotAnObject
+    try:
+        with pytest.raises(RuntimeError) as e:
+            _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                                lambda pset, ships: realized.extend(ships))
+    finally:
+        far.__class__ = real
+    assert str(e.value).startswith("render_reconcile:"), e.value
+    assert realized == []
+    # The control: the same ship, an ObjectClass again, is reconciled.
+    _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                        lambda pset, ships: realized.extend(ships))
+    assert [x.GetName() for x in realized] == ["Player", "Far"]
+
+
 def test_the_draw_distance_boundary_is_inclusive(hl, session):
     """``<=``: an unrealized ship exactly at the limit (dx^2 == L^2) is
     within it, so realized; one ulp further is not."""

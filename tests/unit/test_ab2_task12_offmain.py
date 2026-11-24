@@ -33,12 +33,13 @@ def _off_main(monkeypatch):
 
 
 def _refused(monkeypatch, name, args, readback):
-    """`name(*args)` off the main thread: RuntimeError naming it, and
-    `readback()` unchanged."""
+    """`name(*args)` off the main thread: RuntimeError, the entry leading
+    its message, and `readback()` unchanged."""
     before = readback()
     with _off_main(monkeypatch):
-        with pytest.raises(RuntimeError, match=name + ".*main thread"):
+        with pytest.raises(RuntimeError) as e:
             getattr(_h, name)(*args)
+    assert str(e.value).startswith(name), e.value
     assert readback() == before, name
 
 
@@ -52,13 +53,16 @@ BREAKUP_WRITERS = (
 )
 
 
-def _breakup_args(name, ship):
+def _breakup_args(name, ship, iid):
     from tests.unit.test_native_breakup import WING_HIT_MODEL
     return {
         "breakup_after_wear": (ship, None),
         "breakup_drain": (),
         "breakup_forget_instance": (11,),
-        "breakup_on_severed_part": (object(), 77, (0.0, 0.0, 0.0)),
+        # A REAL render instance (nothing severed): the main-thread run
+        # asks host_io.instance_severed_parts for its mask, and an int that
+        # is no InstanceId would be a swallowed TypeError there.
+        "breakup_on_severed_part": (object(), iid, (0.0, 0.0, 0.0)),
         "severance_record_hit": (ship, None, WING_HIT_MODEL, 30.0),
         "severance_destroy_subsystems_on_part": (ship, "left wing01"),
         "severance_reset_ship": (ship,),
@@ -71,8 +75,10 @@ def _breakup_args(name, ship):
 def test_breakup_and_severance_writers_refuse_off_main(monkeypatch, name):
     from engine.appc import hull_breakup, part_severance as ps
     from tests.unit.test_native_breakup import WING_HIT_MODEL, _Ship
+    from engine import dev_mode
     monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     ship = _Ship()
+    iid = _h.create_instance(0)
     try:
         ps.record_hit(ship, None, WING_HIT_MODEL, 210.0)   # a quarter announced
 
@@ -80,11 +86,15 @@ def test_breakup_and_severance_writers_refuse_off_main(monkeypatch, name):
             return (_h.breakup_state(), ps.damage_on(ship, "left wing01"),
                     getattr(ship, "_parts_detached", None))
         assert readback()[0]["announced"]
-        _refused(monkeypatch, name, _breakup_args(name, ship), readback)
-        getattr(_h, name)(*_breakup_args(name, ship))     # main: it runs
+        _refused(monkeypatch, name, _breakup_args(name, ship, iid), readback)
+        swallowed = dev_mode.swallowed_counts()
+        getattr(_h, name)(*_breakup_args(name, ship, iid))  # main: it runs
+        # ... cleanly: no exception swallowed on the way.
+        assert dev_mode.swallowed_counts() == swallowed
     finally:
         ps.reset_ship(ship)
         hull_breakup.reset()
+        _h.destroy_instance(iid)
 
 
 # ── the damage queues (damage_queues.cc) ───────────────────────────────────
@@ -627,25 +637,43 @@ def test_the_drain_scopes_sessions_and_reset_refuse_off_main(
 def test_the_import_installs_refuse_off_main(monkeypatch, name):
     """Review m2: each replaces the module (or globals) its C body reads;
     off the main thread the junk is refused, and the real one still
-    works (a delivery, a method flag, a builder activation)."""
+    works (a delivery, a method flag, a builder activation).
+
+    Whatever happens, the import's own install is made again at the end: a
+    refusal that stopped refusing must fail THIS test, not leave junk
+    installed for every test after it."""
     from engine.appc import effect_queue as eq
     junk = {} if name != "effect_drain_install" else object()
-    with _off_main(monkeypatch):
-        with pytest.raises(RuntimeError, match=name + ".*main thread"):
-            getattr(_h, name)(junk)
-    ship, _sensor = _real_ship()
-    eq.reset()
-    eq.emit(eq.SPLASH, ship)
-    seen = []
-    with monkeypatch.context() as mp:
-        from tests.helpers.hit_present_spy import stub_every_delivery
-        stub_every_delivery(
-            mp, lambda kind, ops: seen.append(eq.KIND_NAMES[kind]))
-        eq.flush()
-    assert seen == ["SPLASH"]
-    assert _h._test_method_flags(ship, "GetName")[0] is not None
-    _activation_runs(monkeypatch)
-    eq.reset()
+    try:
+        with _off_main(monkeypatch):
+            with pytest.raises(RuntimeError) as e:
+                getattr(_h, name)(junk)
+        assert str(e.value).startswith(name), e.value
+        ship, _sensor = _real_ship()
+        eq.reset()
+        eq.emit(eq.SPLASH, ship)
+        seen = []
+        with monkeypatch.context() as mp:
+            from tests.helpers.hit_present_spy import stub_every_delivery
+            stub_every_delivery(
+                mp, lambda kind, ops: seen.append(eq.KIND_NAMES[kind]))
+            eq.flush()
+        assert seen == ["SPLASH"]
+        assert _h._test_method_flags(ship, "GetName")[0] is not None
+        _activation_runs(monkeypatch)
+    finally:
+        getattr(_h, name)(_real_install(name))
+        eq.reset()
+
+
+def _real_install(name):
+    """What the engine's import hands each install (effect_queue.py,
+    ai.py, ai_driver.py)."""
+    import sys
+    from engine.appc import ai_driver
+    return {"effect_drain_install": sys.modules["engine.appc.effect_queue"],
+            "ai_mutators_install": nc.__dict__,
+            "aitree_builder_install": vars(ai_driver)}[name]
 
 
 def _activation_runs(monkeypatch):

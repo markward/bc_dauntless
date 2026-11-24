@@ -515,6 +515,37 @@ def test_a_class_level_location_patch_is_never_called(audio, scene,
     assert _dauntless_host.audio_attached() == [handle._pid]
 
 
+class _NotAnObject(App.TGEventHandlerObject):
+    """A native-base class that is no ObjectClass (the layout a ship's
+    `__class__` can be set to)."""
+
+
+def test_a_row_owner_that_is_no_object_class_is_refused(audio, scene):
+    """What A6-4d changed for the pump: a row owner that is no ObjectClass
+    has no native record and no Python path, so the pump refuses by name
+    (RuntimeError, the entry leading the message) instead of asking its
+    GetWorldLocation attribute. Nothing in the engine attaches one: here an
+    attached ship's class is swapped under the record."""
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    own = _ship(s, "Own", (1.0, 2.0, 3.0))
+    handle = audio.GetSound("Torp").Play(attach_node=own.GetNode())
+    _dauntless_host.audio.clear_command_log()
+    real = type(own)
+    own.__class__ = _NotAnObject
+    try:
+        with pytest.raises(RuntimeError) as e:
+            _dauntless_host.audio_pump(0.016, s)
+    finally:
+        own.__class__ = real
+    assert str(e.value).startswith("audio_pump:"), e.value
+    assert _set_positions() == []
+    # The control: an ObjectClass again, the same record is pumped.
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(1.0, 2.0, 3.0)]
+    assert _dauntless_host.audio_attached() == [handle._pid]
+
+
 def test_the_pump_refuses_inside_a_released_compute(audio, scene):
     """cb::refuse_during_compute("audio_pump"): called on the (patched) main
     thread while a released compute holds row references, it raises."""

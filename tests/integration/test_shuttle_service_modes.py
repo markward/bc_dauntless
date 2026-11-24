@@ -18,6 +18,15 @@ from tests.integration.test_quickbattle_setup_e2e import (  # noqa: E402,F401
 _NAMES = ["SB12 Shuttle %d" % i for i in range(1, 11)]
 
 
+def _seed_dock_picks():
+    """The service's one random draw is which dry dock a shuttle heads for,
+    from its own stream: a fresh entropy stream per test unless seeded
+    (tests/helpers/in_flight.py TEST_SEAMS). No assertion here reads the
+    pick, but arrival times follow it: seeded, every run is the same run."""
+    import random
+    _ss().set_rng(random.Random(1701))
+
+
 def _ss():
     from engine.systems import shuttle_service
     return shuttle_service
@@ -74,6 +83,7 @@ def test_a_battle_in_tau_ceti_restores_shuttles_docked_and_records_nothing(
     assert _wrapped(QB.StartSimulation2) and _wrapped(QB.EndSimulation)
     home = _into_region("TauCeti", "Starbase12")
     load_region("TauCeti", "DryDock")
+    _seed_dock_picks()
     hm.tick(1.0)
     r = ss.roster()
     assert len(r) == 10 and r[0].ship is not None
@@ -150,6 +160,7 @@ def test_e1m1_runs_with_shuttles_circling_the_dry_docks(monkeypatch, capsys):
     reach the Dry Docks and circle there (first arrival ~105 s, circling
     ~145 s) for the run, with no exception and no GameOver."""
     hm.load("Maelstrom.Episode1.E1M1.E1M1")
+    _seed_dock_picks()
     import MissionLib
     over = []
     real = MissionLib.GameOver
