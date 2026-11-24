@@ -893,6 +893,9 @@ py::dict skips_dict(const Skips& k) {
 }
 
 py::dict feed(const py::dict& ctx) {
+    // A write (the renderer's emitter list, below): AB-2 first (fix round 1
+    // of checkpoint A sweep A10, review I1).
+    store_offmain::require_main("particles_feed");
     const vfx::FeedCtx c = vfx::feed_ctx(ctx);
     Skips skips;
     const std::vector<Desc> ds = build(&c, skips);

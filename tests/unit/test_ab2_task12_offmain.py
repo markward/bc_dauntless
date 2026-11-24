@@ -228,6 +228,51 @@ def test_damage_system_destroy_system_and_conditions_still_queue_off_main(
         nc.reset()
 
 
+@pytest.mark.parametrize("name", ["DestroySystem", "AddDamage", "DamageSystem"])
+def test_the_whole_call_queues_raise_before_configure_off_main(
+        monkeypatch, name):
+    """DamageSystem's order (fix round 1, concern 3): before configure()
+    the off-main call raises configure()'s error, nothing queued."""
+    call, _applied = QUEUED[name]
+    nc.reset()
+    ship, sensor = _real_ship()
+    nc.configure({})
+    try:
+        monkeypatch.setattr(nc, "_enabled", False)
+        pending = len(nc._pending_pushes)
+        off0 = nc.damage_python_calls()["off_main"]
+        with _off_main(monkeypatch):
+            with pytest.raises(RuntimeError, match="configure"):
+                call(ship, sensor)
+        assert len(nc._pending_pushes) == pending
+        assert nc.damage_python_calls()["off_main"] == off0
+    finally:
+        monkeypatch.undo()
+        nc.reset()
+
+
+def test_an_off_main_add_damage_snapshots_its_point(monkeypatch):
+    """The queued AddDamage equals the call made then (review m5): the
+    caller's point moved before the drain moves neither hole nor hit."""
+    from engine.appc import effect_queue, visible_damage
+    nc.reset()
+    ship, _sensor = _real_ship()
+    nc.configure({})
+    try:
+        p = _point(0.0, 1.0, 0.0)
+        with _off_main(monkeypatch):
+            ship.AddDamage(p, 0.5, 40.0)
+        p.x, p.y, p.z = 9.0, 9.0, 9.0
+        nc.drain()
+        effect_queue.boundary()
+        assert [(r["kind"], r["pt"]) for r in _h.dq_vd_rows()] == [
+            ("world", (0.0, 1.0, 0.0))]
+        assert ship.GetHull().GetCondition() == 460.0
+    finally:
+        visible_damage.reset()
+        nc.reset()
+
+
 def _point(x, y, z):
     from engine.appc.math import TGPoint3
     return TGPoint3(x, y, z)
@@ -245,6 +290,7 @@ def doomed():
     from tests.helpers import event_posts
     from tests.unit.test_native_death_throes import _ship
     ship = _ship("Doomed")
+    hole_scale = _h.death_hole_scale()
     sensor = SensorSubsystem("Sensors")
     sensor.SetMaxCondition(10.0)
     sensor.SetRadius(0.5)
@@ -263,6 +309,7 @@ def doomed():
         yield ship, sensor, events
     finally:
         mp.undo()
+        _h.death_hole_scale(hole_scale)
         _h.death_set_final_observer(None)
         ship_death.reset()
         visible_damage.reset()
@@ -298,6 +345,8 @@ DEATH_WRITERS = {
     "death_plan": lambda ship, sub, rand: (12.5, rand),
     "death_begin_plan": lambda ship, sub, rand: (ship, 12.5, rand),
     "death_roll_blast_scale": lambda ship, sub, rand: (rand,),
+    # visible_damage's hole scale (fix round 1, concern 4).
+    "death_hole_scale": lambda ship, sub, rand: (2.0,),
 }
 
 
@@ -305,7 +354,7 @@ def _death_readback(ship, rand, events):
     return (_h.death_entries(), _h.dq_vd_rows(), _h.dq_ib_rows(),
             list(rand.calls), list(events), ship.IsDying(), ship.IsDead(),
             ship.GetContainingSet(), ship.GetHull().GetCondition(),
-            _h.rng_state(), _h.presrng_state())
+            _h.rng_state(), _h.presrng_state(), _h.death_hole_scale())
 
 
 @pytest.mark.parametrize("name", sorted(DEATH_WRITERS))
@@ -386,8 +435,24 @@ def _hit_present_readback():
 
 @pytest.mark.parametrize("name", HIT_PRESENT_WRITERS)
 def test_hit_present_doors_refuse_off_main(monkeypatch, name):
-    _refused(monkeypatch, name, (), _hit_present_readback)
-    getattr(_h, name)()                               # main: it runs
+    """Seeded (review m3): one pending phaser wear and the hit's throttle
+    stamps, so a write before the check moves the readback."""
+    from engine.appc import hit_feedback
+    from tests.helpers import game_clock, part_check
+    from tests.unit.test_hit_present_native import _deliver, _hit, _world
+    with _world(monkeypatch) as w:
+        part_check.after_wear(monkeypatch, lambda ship, iid: None)
+        monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a: None)
+        game_clock.set_time(1.0)
+        _deliver(_hit(w, "F", "hull", "phaser"))      # stamped, sent
+        game_clock.set_time(1.05)
+        _deliver(_hit(w, "F", "hull", "phaser"))      # held: pending
+        pending, throttles = _hit_present_readback()
+        assert len(pending) == 1
+        assert all(throttles[k] for k in ("audio", "decal", "smoke"))
+        args = (5.0,) if name == "hull_wear_drain" else ()
+        _refused(monkeypatch, name, args, _hit_present_readback)
+        getattr(_h, name)(*args)                      # main: it runs
 
 
 def test_hit_present_install_refuses_off_main(monkeypatch):
@@ -429,16 +494,135 @@ def test_the_effect_drain_refuses_off_main(monkeypatch):
                 return (list(delivered), _h.effect_drain_state(),
                         eq.counts(), _hit_present_readback())
             before = readback()
-            for flush in (eq.flush, eq.boundary):
+            for flush, entry in ((eq.flush, "effect_drain"),
+                                 (eq.boundary, "effect_boundary")):
                 with _off_main(monkeypatch):
                     with pytest.raises(RuntimeError,
-                                       match="effect_drain.*main thread"):
+                                       match=entry + ".*main thread"):
                         flush()
                 assert readback() == before, flush
             eq.flush()                                # main: delivered
             assert delivered == ["SPLASH"]
     finally:
         eq.reset()
+
+
+def test_effect_deliver_now_refuses_off_main(monkeypatch):
+    """The drain is not HIT_PRESENT's only way in (review m1): the direct
+    delivery refuses first too, any kind."""
+    from engine.appc import effect_queue as eq
+    from tests.helpers.hit_present_spy import stub_every_delivery
+    ship, _sensor = _real_ship()
+    delivered = []
+    with monkeypatch.context() as mp:
+        stub_every_delivery(
+            mp, lambda kind, ops: delivered.append(eq.KIND_NAMES[kind]))
+        for kind in (eq.SPLASH, eq.HIT_PRESENT):
+            with _off_main(monkeypatch):
+                with pytest.raises(RuntimeError,
+                                   match="effect_deliver_now.*main thread"):
+                    _h.effect_deliver_now(kind, ship)
+        assert delivered == []
+        _h.effect_deliver_now(eq.SPLASH, ship)        # main: delivered
+        assert delivered == ["SPLASH"]
+
+
+def test_the_boundary_refuses_off_main_while_deferring(monkeypatch):
+    """The thread before `deferring()` is read (concern 6)."""
+    from engine.appc import effect_queue as eq
+    eq.reset()
+    epoch = _h.effect_scope_enter()
+    try:
+        assert eq.deferring()
+        with _off_main(monkeypatch):
+            with pytest.raises(RuntimeError,
+                               match="effect_boundary.*main thread"):
+                eq.boundary()
+            with pytest.raises(RuntimeError,
+                               match="effect_session_ended.*main thread"):
+                eq.session_ended()
+    finally:
+        _h.effect_scope_exit(epoch)
+        eq.reset()
+
+
+EFFECT_WRITERS = {
+    "effect_scope_enter": lambda e: (),
+    "effect_scope_exit": lambda e: (e,),
+    "effect_session_enter": lambda e: (),
+    "effect_session_exit": lambda e: (e,),
+    "effect_reset": lambda e: (),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EFFECT_WRITERS))
+def test_the_drain_scopes_sessions_and_reset_refuse_off_main(
+        monkeypatch, name):
+    """Review m2: an off-main scope or session would make the main
+    thread's flush defer; a reset drops what is held."""
+    from engine.appc import effect_queue as eq
+    ship, _sensor = _real_ship()
+    eq.reset()
+    scope = _h.effect_scope_enter()
+    session = _h.effect_session_enter()
+    try:
+        eq.emit(eq.SPLASH, ship)
+        epoch = scope if name == "effect_scope_exit" else session
+        args = EFFECT_WRITERS[name](epoch)
+        _refused(monkeypatch, name, args,
+                 lambda: (_h.effect_drain_state(), eq.counts(),
+                          eq.deferring()))
+        getattr(_h, name)(*args)                      # main: it runs
+    finally:
+        eq.reset()
+
+
+@pytest.mark.parametrize("name", ["effect_drain_install",
+                                  "ai_mutators_install",
+                                  "aitree_builder_install"])
+def test_the_import_installs_refuse_off_main(monkeypatch, name):
+    """Review m2: each replaces the module (or globals) its C body reads;
+    off the main thread the junk is refused, and the real one still
+    works (a delivery, a method flag, a builder activation)."""
+    from engine.appc import effect_queue as eq
+    junk = {} if name != "effect_drain_install" else object()
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError, match=name + ".*main thread"):
+            getattr(_h, name)(junk)
+    ship, _sensor = _real_ship()
+    eq.reset()
+    eq.emit(eq.SPLASH, ship)
+    seen = []
+    with monkeypatch.context() as mp:
+        from tests.helpers.hit_present_spy import stub_every_delivery
+        stub_every_delivery(
+            mp, lambda kind, ops: seen.append(eq.KIND_NAMES[kind]))
+        eq.flush()
+    assert seen == ["SPLASH"]
+    assert _h._test_method_flags(ship, "GetName")[0] is not None
+    _activation_runs(monkeypatch)
+    eq.reset()
+
+
+def _activation_runs(monkeypatch):
+    import sys
+    import types
+    from engine.appc.ai import BuilderAI_Create, PlainAI_Create
+    from engine.appc.ships import ShipClass
+    from tests.helpers import ai_fields
+    calls = []
+
+    def BuilderCreate1(pShip):
+        calls.append(1)
+        return PlainAI_Create(pShip, "A")
+    mod = types.ModuleType("_ab2_builder_ok")
+    mod.BuilderCreate1 = BuilderCreate1
+    monkeypatch.setitem(sys.modules, "_ab2_builder_ok", mod)
+    builder = BuilderAI_Create(ShipClass(), "R", "_ab2_builder_ok")
+    builder.AddAIBlock("A", "BuilderCreate1")
+    _h.aitree_activate_builder(builder)
+    assert calls == [1]
+    assert ai_fields.attr(builder, "_activated") is True
 
 
 # ── the particle records (particle_records.cc) ─────────────────────────────
@@ -548,6 +732,36 @@ def test_particle_registry_refuses_off_main(monkeypatch, name):
         particles.reset()
 
 
+def test_the_particle_feed_refuses_off_main(monkeypatch):
+    """Review I1: the feed replaces the renderer's emitter list (the sink),
+    so it is a write: off the main thread the drawn list stays."""
+    from engine.appc import particles as P
+    from tests.helpers.viewed_set import release_viewed_set, viewed_set
+    P.reset()
+    try:
+        pset = viewed_set()
+
+        def start():
+            c = _controller()
+            c.SetEmitFromObject(_point(-1.0, -2.0, -3.0))
+            c.SetEmitPositionAndDirection(_point(0.5, 0.25, 0.0),
+                                          _point(0.0, 0.0, 1.0))
+            c.AttachEffect(pset.GetEffectRoot())
+            P.EffectAction_Create(c).Start()
+        start()
+        ctx = nc._vfx_ctx({})
+        _h.particles_feed(ctx)
+        assert len(_h.particle_emitters_debug()) == 1
+        start()                                       # a second emitter
+        _refused(monkeypatch, "particles_feed", (ctx,),
+                 lambda: len(_h.particle_emitters_debug()))
+        _h.particles_feed(ctx)                        # main: it runs
+        assert len(_h.particle_emitters_debug()) == 2
+    finally:
+        P.reset()
+        release_viewed_set()
+
+
 # ── debris chunks (debris_chunks.cc; tracks23 I3) ──────────────────────────
 
 def _chunk():
@@ -556,12 +770,16 @@ def _chunk():
     return _spawn(dc)
 
 
+# The writer -> the entry its error names (review m4).
 CHUNK_WRITERS = {
-    "chunks_tick": lambda c: _h.chunks_tick(0.1),
-    "chunk_set": lambda c: _h.chunk_set(c, "loc", (1.0, 2.0, 3.0)),
-    "SetTranslateXYZ": lambda c: c.SetTranslateXYZ(1.0, 2.0, 3.0),
-    "object_set_containing_set": lambda c: _h.object_set_containing_set(
-        c, None),
+    "chunks_tick": (lambda c: _h.chunks_tick(0.1), "chunks_tick"),
+    "chunk_set": (lambda c: _h.chunk_set(c, "loc", (1.0, 2.0, 3.0)),
+                  "chunk_set"),
+    "SetTranslateXYZ": (lambda c: c.SetTranslateXYZ(1.0, 2.0, 3.0),
+                        "DebrisChunk.SetTranslateXYZ"),
+    "object_set_containing_set": (
+        lambda c: _h.object_set_containing_set(c, None),
+        "DebrisChunk containing set"),
 }
 
 
@@ -574,12 +792,14 @@ def test_chunk_writers_refuse_off_main_outside_a_compute(monkeypatch, name):
     try:
         c = _chunk()
         before = (_h.chunk_row(c), _h.chunks_live(), c.__dict__.get("_cset"))
+        call, entry = CHUNK_WRITERS[name]
         with _off_main(monkeypatch):
-            with pytest.raises(RuntimeError, match="main thread"):
-                CHUNK_WRITERS[name](c)
+            with pytest.raises(RuntimeError,
+                               match=entry + ".*main thread"):
+                call(c)
         assert (_h.chunk_row(c), _h.chunks_live(),
                 c.__dict__.get("_cset")) == before
-        CHUNK_WRITERS[name](c)                        # main: it runs
+        call(c)                                       # main: it runs
     finally:
         _h.chunks_clear(True)
         release_viewed_set()

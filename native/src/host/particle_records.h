@@ -59,7 +59,9 @@
 // (store_offmain::require_main), the controller methods that write (before
 // the record is looked up or an argument converted) and the record's
 // setters (inside the setter templates, before the delete check: OD-T6),
-// each with RuntimeError naming it. The reads and the feed are not checked.
+// each with RuntimeError naming it, and particles_feed (it replaces the
+// renderer's emitter list). The reads (particles_snapshot, the TEST-ONLY
+// particles_feed_debug: a local list) are not checked.
 #pragma once
 
 #include <Python.h>

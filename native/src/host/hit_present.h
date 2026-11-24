@@ -87,8 +87,9 @@
 // (DAUNTLESS_HOST_EXACT_FP_SOURCES): the arithmetic is the deleted Python's.
 // Main thread only, the GIL held. Off it the writer bindings (the install,
 // hull_wear_drain / _reset, the three throttle resets) refuse FIRST, and the
-// body is reached only through the effect drain, which refuses off it before
-// taking a batch (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3).
+// body is reached through the effect drain's flush or its direct delivery,
+// both of which refuse off it first (AB-2; checkpoint A sweep A10; Ruling
+// CPA-17 OD-T3; fix round 1 m1).
 #pragma once
 
 #include <array>

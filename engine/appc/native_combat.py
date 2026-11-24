@@ -8405,7 +8405,7 @@ def _dmg_class_of(cls) -> int:
 # (keyed on the object: the hole and the hit together), each counted
 # `off_main` once.
 
-_dmg_counts ={"hits": 0, "conditions": 0, "damage_systems": 0,
+_dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
 _dmg_python = {"unrepresentable": 0, "off_main": 0}
 _dmg_refusals = {"no_row": 0}

@@ -34,8 +34,9 @@
 // The error capture is the old `except Exception as e`:
 // `_activation_failed` and `_status = US_DONE` (US_DONE read by name) by
 // member_write as the root write, `_activation_error = (type(e).__name__,
-// str(e))` through the attribute, run as an except block (the captured error is the handled exception, so an error
-// raised in it chains to it and `sys.exc_info()` names it); a BaseException
+// str(e))` through the attribute, run as an except block (the captured
+// error is the handled exception, so an error raised in it chains to it
+// and `sys.exc_info()` names it); a BaseException
 // that is not an Exception propagates with nothing set. The error messages
 // are the old f-strings'. The other builtins the old body called (list,
 // dict, len, getattr, type, str) are the interpreter's own: a patch of one
@@ -64,7 +65,9 @@ int method_id_of(PyObject* value, std::int64_t* out);
 // aitree_activate_builder refuses off the main thread FIRST, before any
 // block is read or builder called: RuntimeError "aitree_activate_builder:
 // off the main thread (native_combat._MAIN_IDENT); nothing was run". The
-// walk's op calls activate_builder only on the main thread.
+// walk's op calls activate_builder only on the main thread. The two
+// installs (ai_mutators_install, aitree_builder_install) refuse off it
+// first too, before the held globals are replaced (A10 fix round 1 m2).
 //
 // Add the bindings to `module`: aitree_activate_builder,
 // ai_mutators_install(native_combat_globals) (engine.appc.ai at import) and

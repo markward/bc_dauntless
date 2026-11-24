@@ -25,17 +25,19 @@ namespace {
 namespace ed = dauntless::host::effectdrain;
 namespace cb = dauntless::combat;
 
-// THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3): the drain is
-// HIT_PRESENT's door, and every delivery's. 0 on native_combat.
-// _MAIN_IDENT's thread; off it -1 with RuntimeError naming the drain,
-// before any state is read or a batch taken.
-int main_first() {
+// THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3; fix round 1
+// m1, m2): the flush and the direct delivery are HIT_PRESENT's doors, and
+// every delivery's; the scopes, sessions, reset and install write the
+// drain's state. 0 on native_combat._MAIN_IDENT's thread; off it -1 with
+// RuntimeError naming `entry`, before any state is read, an argument parsed
+// or a batch taken.
+int main_first(const char* entry = "effect_drain", const char* what = "delivered") {
     const int main = store_offmain::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
-    PyErr_SetString(PyExc_RuntimeError,
-                    "effect_drain: off the main thread (native_combat._MAIN_IDENT); nothing was "
-                    "delivered");
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was %s", entry,
+                 what);
     return -1;
 }
 
@@ -436,6 +438,7 @@ PyObject* py_flush(PyObject*, PyObject* args, PyObject* kwargs) {
 }
 
 PyObject* py_boundary(PyObject*, PyObject*) {
+    if (main_first("effect_boundary") < 0) return nullptr;  // before deferring()
     if (deferring()) Py_RETURN_NONE;
     if (flush(true) < 0) return nullptr;
     if (tickq::drain_condition_events() < 0) return nullptr;
@@ -455,26 +458,31 @@ int epoch_arg(PyObject* arg, std::uint64_t* out) {
 }
 
 PyObject* py_scope_enter(PyObject*, PyObject*) {
+    if (main_first("effect_scope_enter", "written") < 0) return nullptr;
     return PyLong_FromUnsignedLongLong(ed::scope_enter(state()));
 }
 
 PyObject* py_scope_exit(PyObject*, PyObject* arg) {
+    if (main_first("effect_scope_exit", "written") < 0) return nullptr;
     std::uint64_t epoch = 0;
     if (epoch_arg(arg, &epoch) < 0) return nullptr;
     return PyBool_FromLong(ed::scope_exit(state(), epoch) ? 1 : 0);
 }
 
 PyObject* py_session_enter(PyObject*, PyObject*) {
+    if (main_first("effect_session_enter", "written") < 0) return nullptr;
     return PyLong_FromUnsignedLongLong(session_enter());
 }
 
 PyObject* py_session_exit(PyObject*, PyObject* arg) {
+    if (main_first("effect_session_exit", "written") < 0) return nullptr;
     std::uint64_t epoch = 0;
     if (epoch_arg(arg, &epoch) < 0) return nullptr;
     return PyBool_FromLong(session_exit(epoch) ? 1 : 0);
 }
 
 PyObject* py_reset(PyObject*, PyObject*) {
+    if (main_first("effect_reset", "written") < 0) return nullptr;
     Hooks h;
     ed::reset(state(), h);
     Py_RETURN_NONE;
@@ -616,6 +624,7 @@ PyObject* py_families(PyObject*, PyObject*) {
 }
 
 PyObject* py_install(PyObject*, PyObject* module) {
+    if (main_first("effect_drain_install", "written") < 0) return nullptr;
     if (intern_all() < 0) return nullptr;
     Py_XSETREF(g_module, Py_NewRef(module));
     Py_RETURN_NONE;
@@ -631,6 +640,7 @@ PyObject* py_test_owning_ship(PyObject*, PyObject* sub) {
 // effect_deliver_now(kind, *operands): the kind's delivery body acting NOW
 // on the operands as a delivery receives them (objects; deliver_now).
 PyObject* py_deliver_now(PyObject*, PyObject* args) {
+    if (main_first("effect_deliver_now") < 0) return nullptr;  // before the parse
     if (PyTuple_GET_SIZE(args) < 1) {
         PyErr_SetString(PyExc_TypeError, "effect_deliver_now(kind, *operands)");
         return nullptr;
@@ -719,6 +729,7 @@ bool session_exit(std::uint64_t epoch) { return ed::session_exit(state(), epoch)
 // session_ended(): `if not deferring(): flush(boundary=False)`
 // (effectdrain::session_ended, with flush's early out).
 int session_ended() {
+    if (main_first("effect_session_ended") < 0) return -1;  // before deferring()
     if (ed::deferring(state())) return 0;
     return flush(false);
 }
@@ -733,6 +744,8 @@ int flush(bool boundary) {
 }
 
 int deliver_now(EffectKind k, PyObject* ops) {
+    // Any kind, HIT_PRESENT included: a door like the flush (fix round 1 m1).
+    if (main_first("effect_deliver_now") < 0) return -1;
     if (k == EffectKind::kCount || static_cast<int>(k) < 0) {
         PyErr_SetString(PyExc_ValueError, "effect_deliver_now: no such kind");
         return -1;

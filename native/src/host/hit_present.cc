@@ -21,7 +21,6 @@
 
 #include "app_rows.h"            // dmg_fast_handle
 #include "breakup_native.h"
-#include "store_offmain.h"
 #include "cxx_errors.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"  // rowobj
@@ -32,6 +31,7 @@
 #include "mesh_queries.h"
 #include "presentation_observer.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"
 #include "vfx_bindings.h"
 #include "vfx_tables.h"
 
@@ -1034,10 +1034,11 @@ void hull_impact_visual(const HullVisual& v) {
 
 // THREADS (AB-2; checkpoint A sweep A10): every writer binding below
 // refuses off the main thread FIRST (store_offmain::require_main). The
-// body itself is reached only through the effect drain, which refuses off
-// it before it takes a batch (effect_drain.h THREADS; Ruling CPA-17 OD-T3):
-// that door covers every HIT_PRESENT write (the throttles, the pending
-// table, the wear, the decals).
+// body itself is reached two ways, the effect drain's flush and its direct
+// delivery (effect_deliver_now / deliver_now), and both refuse off it
+// before anything is read (effect_drain.h THREADS; Ruling CPA-17 OD-T3, A10
+// fix round 1 m1): those doors cover every HIT_PRESENT write (the
+// throttles, the pending table, the wear, the decals).
 void install(py::module_& m) {
     effect_drain::set_native_body(EffectKind::HIT_PRESENT, &body);
     m.def("hit_present_install",

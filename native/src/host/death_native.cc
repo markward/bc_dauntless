@@ -96,8 +96,13 @@ PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyO
 // AddDamage the fifth and DestroySystem made whole, Ruling CPA-17 OD-T1):
 // native_combat._dmg_defer(key, <replay>, arg), both read now, for the main
 // thread's drain (keyed on `key`: a call aimed at a collected object is
-// dropped, as the condition write's). 0, or -1 with the error.
+// dropped, as the condition write's). 0, or -1 with the error. Before
+// configure() it raises native_combat._require_live's error and queues
+// nothing: DamageSystem's order (native_combat.damage_system checks it
+// before its thread test; A10 fix round 1).
 int defer_whole(PyObject* key, const char* replay, PyObject* arg) {
+    Ref live(call_mod("engine.appc.native_combat", "_require_live", {}));
+    if (!live) return -1;
     Ref fn(mod_attr("engine.appc.native_combat", replay));
     if (!fn) return -1;
     Ref r(call_mod("engine.appc.native_combat", "_dmg_defer", {key, fn.get(), arg}));
@@ -1400,6 +1405,8 @@ PyObject* py_queue_body_scuff(PyObject*, PyObject* const* args, Py_ssize_t nargs
 // death_hole_scale(m=None): the hole scale (None leaves it), the previous
 // value returned: `visible_damage.hole_scale`'s state, for a test.
 PyObject* py_hole_scale(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // A write of visible_damage's hole scale (A10 fix round 1, concern 4).
+    if (entry_first("death_hole_scale") < 0) return nullptr;
     const double prev = g_hole_scale;
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "death_hole_scale(m=None)");
@@ -1668,7 +1675,25 @@ PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t na
     const int main = store_offmain::on_main_thread();
     if (main < 0) return nullptr;
     if (!main) {
-        Ref arg(PyTuple_Pack(3, a[0], a[1], a[2]));
+        // The point as it is NOW (A10 fix round 1, review m5): a fresh
+        // TGPoint3 of its float x / y / z, so a caller that moves its point
+        // before the drain moves neither the hole nor the hit. A point
+        // without them is queued as given (the replay then does what the
+        // main-thread call does with it).
+        Ref point(Py_NewRef(a[0]));
+        if (a[0] != Py_None) {
+            double x, y, z;
+            if (xyz(a[0], &x, &y, &z) == 0) {
+                point.reset(new_point(x, y, z));
+                if (!point) return nullptr;
+            } else if (PyErr_ExceptionMatches(PyExc_AttributeError) ||
+                       PyErr_ExceptionMatches(PyExc_TypeError)) {
+                PyErr_Clear();
+            } else {
+                return nullptr;
+            }
+        }
+        Ref arg(PyTuple_Pack(3, point.get(), a[1], a[2]));
         if (!arg || defer_whole(self, "_replay_add_damage", arg.get()) < 0) return nullptr;
         Py_RETURN_NONE;
     }
