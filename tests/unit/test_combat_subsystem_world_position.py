@@ -56,17 +56,3 @@ def test_y_rotation_90deg_maps_body_x_to_world_minus_z():
     assert abs(p.x - 0.0) < 1e-6
     assert abs(p.y - 0.0) < 1e-6
     assert abs(p.z - (-1.0)) < 1e-6
-
-
-def test_no_rotation_attribute_treats_R_as_identity():
-    """Legacy fakes without GetWorldRotation: body == world."""
-    class _NoRotShip(ArtShip):
-        def GetWorldLocation(self):
-            return TGPoint3(5.0, 5.0, 5.0)
-
-    sub = _FakeSub(TGPoint3(1.0, 1.0, 1.0))
-    p = subsystem_world_position(sub, _NoRotShip())
-
-    assert p.x == 6.0
-    assert p.y == 6.0
-    assert p.z == 6.0

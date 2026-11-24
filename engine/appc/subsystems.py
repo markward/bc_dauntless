@@ -77,10 +77,11 @@ def _subsystem_world_position(sub, ship):
         ship, (local.x, local.y, local.z),
         prop=physical_parents.property_of(sub))
     offset = TGPoint3(px, py, pz)
-    if hasattr(ship, "GetWorldRotation"):
-        rot = ship.GetWorldRotation()
-        if isinstance(rot, TGMatrix3):
-            offset.MultMatrixLeft(rot)   # R · offset (column-vector)
+    # The ship is an ObjectClass here (part_transform_point refuses anything
+    # else), so it has a GetWorldRotation.
+    rot = ship.GetWorldRotation()
+    if isinstance(rot, TGMatrix3):
+        offset.MultMatrixLeft(rot)   # R · offset (column-vector)
     return TGPoint3(ship_pos.x + offset.x,
                     ship_pos.y + offset.y,
                     ship_pos.z + offset.z)
