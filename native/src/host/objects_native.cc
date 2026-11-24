@@ -201,6 +201,9 @@ cb::ObjectRow* rec(PyObject* self) {
             PyErr_NoMemory();
             return nullptr;
         }
+        // The family default the struct's 0.0 does not carry: object_init
+        // writes LIFETIME_UNSET, and 0.0 would read IsDying() == 1.
+        b->parked->_life_time = 1.0e30;  // objects.LIFETIME_UNSET
     }
     return b->parked;
 }
