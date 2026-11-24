@@ -343,3 +343,15 @@ def test_profiler_wrappers_degrade_when_binding_absent(monkeypatch):
     }
     host_io.set_swap_interval(0)                # must not raise
     assert host_io.swap_interval() == -1
+
+
+def test_the_nearest_part_query_has_no_python_door():
+    """Which part an authored point is on is asked in C alone
+    (articulation_native.cc's attribution calls mesh_queries::nearest_part):
+    no façade wrapper, no manifest entry and no host binding stands in front
+    of it (checkpoint A sweep 16-8a: the wrapper had no caller)."""
+    import _dauntless_host as _h
+    name = "model_nearest_part"
+    assert not hasattr(host_io, name)
+    assert name not in host_io._REQUIRED_BINDINGS | host_io._OPTIONAL_BINDINGS
+    assert not hasattr(_h, name)

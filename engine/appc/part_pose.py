@@ -16,7 +16,7 @@ THE POSE MATH): each name below is bound to its C function, which is the
 deleted Python body operand for operand (no contraction, Python's min /
 max, libm's sin and cos called alone, every sum a left-to-right loop from
 0.0 -- what the native articulation step, articulation_step.cc, does). The
-frozen copy of the bodies is tests/helpers/oracle_articulation.py.
+frozen copy of the bodies is tests/helpers/oracle_part_pose.py.
 """
 
 import _dauntless_host as _h

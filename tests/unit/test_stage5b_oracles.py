@@ -83,9 +83,8 @@ def test_the_base_body_is_already_native():
 
 def test_fire_update_reads_its_own_frozen_module_data():
     """PF3: the oracle `_fire_update` reads a frozen `_BINDINGS` (the 3-tuple
-    with the fire entry), `_bindings` and `_FIRE_METHODS` of its own, equal
-    to the live ones while `_fire_update` is not ported; a later change to
-    the live table cannot change the oracle."""
+    with the fire entry), `_bindings` and `_FIRE_METHODS` of its own; no
+    live table can change the oracle."""
     fn = fire_glue_oracle.build(fire_glue_oracle.FIRE_UPDATE_KEY)
     g = fn.__globals__
     frozen = g["_bindings"]()
@@ -95,9 +94,8 @@ def test_fire_update_reads_its_own_frozen_module_data():
     # TestCourseOverride are C callables too); the oracle keeps its own.
     assert not hasattr(ai_optimized, "_BINDINGS")
     assert g["_FIRE_METHODS"] is fire_glue_oracle._FIRE_METHODS
-    if fire_glue_oracle.FIRE_UPDATE_KEY not in fire_glue_oracle.PORTED:
-        assert g["_FIRE_METHODS"] == ai_optimized._FIRE_METHODS
-        assert frozen == ai_optimized._bindings()
+    # `_fire_update` is ported (PORTED): there is no live table to equal.
+    assert fire_glue_oracle.FIRE_UPDATE_KEY in fire_glue_oracle.PORTED
     # Every other name is the live module's, read at call time.
     assert g["ai_native"] is ai_optimized.ai_native
     assert "ai_native" not in dict.keys(g)
