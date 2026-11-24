@@ -1109,6 +1109,11 @@ def run_scene(scene, ticks, bases=None):
         _dauntless_host.aitree_set_walk_observer(rec._observe)
         try:
             built = scene(mp)
+            # A scene's build may clear every TEST-ONLY seam between arms
+            # (headless_mission.clear_in_flight: k1_fight's _Scene; Ruling
+            # CPA-3 D4), the walk observer among them: armed again for the
+            # ticks, which are all that is recorded.
+            _dauntless_host.aitree_set_walk_observer(rec._observe)
             rec.scene = built
             rec.install_glue()
             for i in range(ticks):

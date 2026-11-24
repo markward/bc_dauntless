@@ -14,8 +14,9 @@ swallow -- Python's and native code's -- sets the observer instead:
 
 The observer is an attribute of a slot object that ``mp.setattr`` sets, so
 ``mp.undo()`` (a test's ``monkeypatch`` teardown, a recorder's ``m.undo()``)
-puts the previous one back, nesting included. tests/conftest.py's per-test
-block calls :func:`clear`.
+puts the previous one back, nesting included. tests/helpers/in_flight.py
+clear_test_seams (HELPER_SEAMS; first in IN_FLIGHT_RESETS, so per test and
+between a test's arms) calls :func:`clear`.
 """
 import _dauntless_host as _h
 
@@ -61,5 +62,5 @@ def observe(mp, fn):
 
 
 def clear():
-    """No observer (tests/conftest.py's per-test block)."""
+    """No observer (tests/helpers/in_flight.py clear_test_seams)."""
     _SLOT.fn = None

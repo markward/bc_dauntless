@@ -20,9 +20,9 @@ part check at those C calls sets the observer:
 
 Each observer is an attribute of a slot object that ``mp.setattr`` sets, so
 ``mp.undo()`` (a test's ``monkeypatch`` teardown, a recorder's ``m.undo()``)
-puts the previous one back, nesting included. tests/conftest.py's per-test
-block calls :func:`clear`, and so does tests/helpers/in_flight.py
-IN_FLIGHT_RESETS between a test's arms: the C seams and the slots together
+puts the previous one back, nesting included. tests/helpers/in_flight.py
+clear_test_seams (HELPER_SEAMS; first in IN_FLIGHT_RESETS, so per test and
+between a test's arms) calls :func:`clear`: the C seams and the slots together
 (a slot left naming a cleared observer would be a later ``mp.setattr``'s
 "old" value, re-armed by its undo).
 """
@@ -87,7 +87,7 @@ def off(mp):
 
 
 def clear():
-    """No observers, in C and in the slots (tests/conftest.py's per-test
-    block; tests/helpers/in_flight.py IN_FLIGHT_RESETS)."""
+    """No observers, in C and in the slots (tests/helpers/in_flight.py
+    clear_test_seams)."""
     _AFTER_WEAR.fn = None
     _RECORD_HIT.fn = None

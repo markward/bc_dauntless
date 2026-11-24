@@ -20,9 +20,10 @@ sets it through this module:
 Spies nest as the module patches they replace did: a new observer calls the
 one it replaced (or the body), and a new module wrapper the attribute it
 replaced. Each observer is an attribute of a slot object that ``mp.setattr``
-sets, so ``mp.undo()`` puts the previous one back. tests/conftest.py's
-per-test block calls :func:`clear`, and so does tests/helpers/in_flight.py
-IN_FLIGHT_RESETS between a test's arms: the C seam and the slot together (a
+sets, so ``mp.undo()`` puts the previous one back. tests/helpers/
+in_flight.py clear_test_seams (HELPER_SEAMS; first in IN_FLIGHT_RESETS, so
+per test and between a test's arms) calls :func:`clear`: the C seam and the
+slot together (a
 slot left naming a cleared observer would be a later ``mp.setattr``'s "old"
 value, re-armed by its undo).
 """
@@ -94,6 +95,6 @@ def after(mp, fn):
 
 
 def clear():
-    """No observer, in C and in the slot (tests/conftest.py's per-test
-    block; tests/helpers/in_flight.py IN_FLIGHT_RESETS)."""
+    """No observer, in C and in the slot (tests/helpers/in_flight.py
+    clear_test_seams)."""
     _REGISTER.fn = None

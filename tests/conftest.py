@@ -1812,110 +1812,11 @@ def _reset_leakable_engine_globals_body():
             _h_kind.aitree_kind_cache_clear()
     except ImportError:
         pass
-    # The AI walk's TEST-ONLY phase-key hook (Stage 5a Task 5,
-    # aitree_set_phase_key_fn): k1_fight._deterministic_loop sets it and its
-    # MonkeyPatch clears it; a test that set it by hand must not hand it on.
-    try:
-        import _dauntless_host as _h_phase
-        if hasattr(_h_phase, "aitree_set_phase_key_fn"):
-            _h_phase.aitree_set_phase_key_fn(None)
-        # The walk's TEST-ONLY observer (Stage 5c plan P6,
-        # aitree_set_walk_observer): the walk differential's native side sets
-        # it and clears it; a test that set it by hand must not hand it on.
-        if hasattr(_h_phase, "aitree_set_walk_observer"):
-            _h_phase.aitree_set_walk_observer(None)
-        # fire_ai_done's TEST-ONLY observer (Ruling OVR-5): the AI walk
-        # recorder sets and clears it; never handed on.
-        if hasattr(_h_phase, "ai_set_fire_ai_done_observer"):
-            _h_phase.ai_set_fire_ai_done_observer(None)
-        # _ensure_select_target_initialized's TEST-ONLY observer (Ruling
-        # OVR-1 slice 3): the AI walk recorder sets and clears it.
-        if hasattr(_h_phase, "ai_set_ensure_select_observer"):
-            _h_phase.ai_set_ensure_select_observer(None)
-        # The SDK GetShip's TEST-ONLY observer (OVR-1 slice 3e): the AI walk
-        # recorder sets and clears it.
-        if hasattr(_h_phase, "ai_set_get_ship_observer"):
-            _h_phase.ai_set_get_ship_observer(None)
-        # The FireScript sync's TEST-ONLY observer (OVR-1 slice 3e): the AI
-        # walk recorder and the fire oracle harness set and clear it.
-        if hasattr(_h_phase, "fire_sync_set_observer"):
-            _h_phase.fire_sync_set_observer(None)
-        # The native App-call TEST-ONLY observer (OVR-1 slice 3e,
-        # method_table::call_native): never handed on.
-        if hasattr(_h_phase, "method_table_set_call_observer"):
-            _h_phase.method_table_set_call_observer(None)
-        # log_swallowed's TEST-ONLY observer (OVR-1 slices 4c/4f, dev_log.h):
-        # the recorders and tests set it (tests/helpers/swallow_observer.py
-        # holds it for a MonkeyPatch's life); never handed on.
-        if hasattr(_h_phase, "dev_set_swallow_observer"):
-            from tests.helpers import swallow_observer as _swallow_observer
-            _swallow_observer.clear()
-        # The C final barrage's TEST-ONLY observer (OVR-1 slice 4d,
-        # death_native.h): set by the death-schedule recorder and the death
-        # tests; never handed on.
-        if hasattr(_h_phase, "death_set_final_observer"):
-            _h_phase.death_set_final_observer(None)
-        # The C release_tree's TEST-ONLY observer (OVR-1 slice 4e-ii,
-        # ai_teardown_native.h): set by the death-schedule recorder and the
-        # teardown tests; never handed on.
-        if hasattr(_h_phase, "ai_set_release_tree_observer"):
-            _h_phase.ai_set_release_tree_observer(None)
-        # The C++ fault seam (OVR-1 fix round 1 F2, cxx_errors.h): armed by
-        # tests/unit/test_ovr1_cxx_errors.py only; never handed on.
-        if hasattr(_h_phase, "cxx_set_fault"):
-            _h_phase.cxx_set_fault(None)
-        # The breach drain's TEST-ONLY detonate seam (OVR-1 fix round 2
-        # F4c, damage_queues.h): set by the warp-core breach tests; never
-        # handed on.
-        if hasattr(_h_phase, "dq_set_detonate_observer"):
-            _h_phase.dq_set_detonate_observer(None)
-        # ... and the internal blast's TEST-ONLY exit-flash seam (F4d): set
-        # by the damage-queue recorder and the blast tests.
-        if hasattr(_h_phase, "dq_set_hit_vfx_observer"):
-            _h_phase.dq_set_hit_vfx_observer(None)
-        # The part check's TEST-ONLY observers (checkpoint A sweep A2,
-        # breakup_native.h THE PART-CHECK OBSERVERS): set by the recorders
-        # and the part-check tests through tests/helpers/part_check.py;
-        # never handed on.
-        if hasattr(_h_phase, "breakup_set_after_wear_observer"):
-            from tests.helpers import part_check as _part_check
-            _part_check.clear()
-        # The launch's TEST-ONLY registration observer (checkpoint A sweep
-        # A8a, weapons_native.cc THE REGISTER OBSERVER): set by the spies
-        # and recorders through tests/helpers/register_spy.py; never handed
-        # on.
-        if hasattr(_h_phase, "spawn_set_register_observer"):
-            from tests.helpers import register_spy as _register_spy
-            _register_spy.clear()
-        # The travel's TEST-ONLY parts-time observer (checkpoint A sweep
-        # A8b, travel_native.cc THE PARTS-TIME OBSERVER): set by the knob
-        # tests through tests/helpers/parts_time.py; never handed on.
-        if hasattr(_h_phase, "travel_set_parts_time_observer"):
-            from tests.helpers import parts_time as _parts_time
-            _parts_time.clear()
-        # `_dispatch_lost_focus`'s C body's TEST-ONLY seam (OVR-1 fix round
-        # 2 F4f, aitree.cc THE LOST-FOCUS OBSERVER): set by the detach
-        # differential (test_stage910_edges); never handed on.
-        if hasattr(_h_phase, "aitree_set_lost_focus_observer"):
-            _h_phase.aitree_set_lost_focus_observer(None)
-        # AddEvent's TEST-ONLY post observer (Ruling OVR-5,
-        # tests/helpers/event_posts.py): its spies go with their
-        # MonkeyPatch; the hook is never handed on.
-        if hasattr(_h_phase, "event_set_post_observer"):
-            _h_phase.event_set_post_observer(None)
-        _posts = sys.modules.get("tests.helpers.event_posts")
-        if _posts is not None:
-            _posts._SPIES = ()
-        # The shuttle service's TEST-ONLY step observer (T19b S7c,
-        # shuttle_native.h; tests/helpers/shuttle_steps.py): its spies go
-        # with their MonkeyPatch; the hook is never handed on.
-        if hasattr(_h_phase, "shuttle_set_step_observer"):
-            _h_phase.shuttle_set_step_observer(None)
-        _steps = sys.modules.get("tests.helpers.shuttle_steps")
-        if _steps is not None:
-            _steps._SPIES = ()
-    except ImportError:
-        pass
+    # Every TEST-ONLY seam (an observer, a stand-in body, the fault seam, a
+    # forced flag, a scripted stream) went off above, with the in-flight
+    # tables: tests/helpers/in_flight.py TEST_SEAMS / HELPER_SEAMS, through
+    # IN_FLIGHT_RESETS' clear_test_seams (checkpoint A sweep A8b END-1a;
+    # Rulings CPA-3 D4, CPA-8 OD8; tests/unit/test_seam_clear_drift.py).
     # Pending timers on the game-time and wall-clock timer managers. A test that
     # loads a mission and plays a TGSequence (e.g. E1M2's ScanComplete dialogue,
     # which schedules deferred EnableScanMenu / clear-flag actions) leaves live
@@ -2029,14 +1930,11 @@ def _reset_leakable_engine_globals_body():
         pass
     # The presentation generator (engine/appc/presentation_rng.py): reseeded
     # at every mission load in play, so per test here, for the same reason.
-    # Its TEST-ONLY hooks too (Stage 9+10 D1 review): a script or a draw log
-    # a test left set would answer, or log, every later test's draws.
     try:
         from engine.appc import presentation_rng
         presentation_rng.reset()
-        import _dauntless_host as _presrng_h
-        _presrng_h.presrng_script(None)
-        _presrng_h.presrng_set_log(None)
+        # Its TEST-ONLY hooks (presrng_script, presrng_set_log) are
+        # in_flight.TEST_SEAMS'.
     except Exception:
         pass
     # Defensive-cloak controller: per-ship DEFENSIVE mode set leaks between tests

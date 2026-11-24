@@ -30,6 +30,11 @@ IN_FLIGHT = (
 # The native tables in flight: (module name, function) each called with no
 # arguments, by the same two users as IN_FLIGHT.
 IN_FLIGHT_RESETS = (
+    # Every TEST-ONLY seam, first: no test's observer runs inside a table's
+    # reset (checkpoint A sweep A8b END-1a; Rulings CPA-3 D4, CPA-8 OD8).
+    # One list (TEST_SEAMS below), so the per-test reset and the reset
+    # between a test's arms clear the same seams by construction.
+    ("tests.helpers.in_flight", "clear_test_seams"),
     ("engine.appc.ship_death", "reset"),
     # The per-ship breakup throttle, its pending and awaiting ships, the
     # split guard and the part labels (C-held since C runtime phase 2 Task
@@ -52,38 +57,6 @@ IN_FLIGHT_RESETS = (
     ("engine.appc.warp_core_breach", "reset"),
     ("engine.appc.visible_damage", "reset"),
     ("engine.appc.internal_blast", "reset"),
-    # Their TEST-ONLY observer (`dq_set_observer()`, no argument: off): a
-    # test that sets it without a finally would leak a Python callback into
-    # every later native record and mesh query (C3 review m-2).
-    ("_dauntless_host", "dq_set_observer"),
-    # The death bodies' TEST-ONLY seams (C runtime phase 2 Task 12 slice 3,
-    # death_native.h; no argument: off): left set, a finished test's spy
-    # would replace every later cascade's DestroySystem / blast AddDamage /
-    # splash / plan, its stream every later death's rolls.
-    ("_dauntless_host", "_test_death_spy"),
-    ("_dauntless_host", "_test_death_stream"),
-    # ... and the final barrage's TEST-ONLY observer (Ruling OVR-1 slice
-    # 4d, `death_set_final_observer()`, no argument: off): left set, a
-    # finished test's observer would replace every later final barrage.
-    ("_dauntless_host", "death_set_final_observer"),
-    # ... and the C release_tree's (Ruling OVR-1 slice 4e-ii,
-    # `ai_set_release_tree_observer()`, no argument: off): left set, a
-    # finished test's observer would replace every later tree release.
-    ("_dauntless_host", "ai_set_release_tree_observer"),
-    # The TEST-ONLY presentation observer (Stage 9+10 Task E1,
-    # `presentation_set_observer()`, no argument: off): the same leak.
-    ("_dauntless_host", "presentation_set_observer"),
-    # The effect drain's TEST-ONLY native body (Stage 9+10 Task D4,
-    # `effect_drain_set_test_body()`, no argument: detached): left attached,
-    # it would deliver its kind in every later test instead of `_DELIVER`.
-    ("_dauntless_host", "effect_drain_set_test_body"),
-    # Its TEST-ONLY delivery log (C runtime phase 2 Task 10,
-    # `effect_drain_set_delivery_log()`, no argument: off): left on, every
-    # later test's deliveries would land in a finished test's list.
-    ("_dauntless_host", "effect_drain_set_delivery_log"),
-    # ... and its TEST-ONLY delivery stub (`effect_drain_stub_deliveries()`:
-    # off): left on, no later test's deliveries would run.
-    ("_dauntless_host", "effect_drain_stub_deliveries"),
     # The transform store's off-main queue (native App layer Stage 11+12
     # Task A2, store_offmain.h): a write or free another thread queued and
     # no drain applied would land on a later test's (recycled) slot.
@@ -102,10 +75,6 @@ IN_FLIGHT_RESETS = (
     # yielded by tests/helpers/collision_diff.iter_collidables() in every later test.
     # (`chunks_clear()`, no argument: nothing drawn, nothing destroyed.)
     ("_dauntless_host", "chunks_clear"),
-    # Its TEST-ONLY render observer (`chunks_set_render_observer()`, no
-    # argument: off): left set, it would leak a callback into every later
-    # chunk tick.
-    ("_dauntless_host", "chunks_set_render_observer"),
     # The rock ghost pair table (Stage 11+12 Task C3, rock_ghosts.h): each
     # pair's two objects. Left held, a later test's advance would unmask an
     # old test's pieces (and keep them alive).
@@ -121,29 +90,143 @@ IN_FLIGHT_RESETS = (
     # reset_mission_state: the table survives a mission swap, as the
     # Python dict did.)
     ("_dauntless_host", "audio_attach_clear"),
-    # The shuttle service's TEST-ONLY step observer (C runtime phase 2
-    # T19b S7c, shuttle_native.h; `shuttle_set_step_observer()`, no
-    # argument: off; Ruling CPA-3 D4): left set, a finished test's spy would
-    # stand in for every later shuttle's phase change.
-    ("_dauntless_host", "shuttle_set_step_observer"),
-    # The part check's TEST-ONLY observers (checkpoint A sweep A2,
-    # breakup_native.h THE PART-CHECK OBSERVERS; Ruling CPA-3 D4): left
-    # set, a finished test's observer would stand in for every later part
-    # check and severance a C caller makes. Through the helper that sets
-    # them (A2 fix round 1), which clears the C seams AND its slots: a
-    # stale slot would be a later install's "old" value, and its undo
-    # would re-arm the cleared observer.
-    ("tests.helpers.part_check", "clear"),
-    # The launch's TEST-ONLY registration observer (checkpoint A sweep A8a,
-    # weapons_native.cc THE REGISTER OBSERVER; Ruling CPA-3 D4): left set, a
-    # finished arm's spy would stand in for every later launch's
-    # registration. Through the helper, which clears the C seam AND its
-    # slot (part_check's reason).
-    ("tests.helpers.register_spy", "clear"),
-    # The travel's TEST-ONLY parts-time observer (checkpoint A sweep A8b,
-    # travel_native.cc THE PARTS-TIME OBSERVER; Ruling CPA-3 D4): left set,
-    # a finished arm's knob would stand in for every later parts hold.
-    # Through the helper, which clears the C seam AND its slot (part_check's
-    # reason).
-    ("tests.helpers.parts_time", "clear"),
 )
+
+
+# ── THE TEST-ONLY SEAMS ─────────────────────────────────────────────────────
+#
+# Every stateful TEST-ONLY setter _dauntless_host has (checkpoint A sweep
+# A8b END-1a; Rulings END-1, CPA-3 D4, CPA-8 OD8): an observer, a stand-in
+# body, a fault, a forced flag, a scripted stream. Left set by a finished
+# test (or arm), it would stand in for, or watch, every later one.
+# clear_test_seams (first in IN_FLIGHT_RESETS) turns each off: per test
+# (tests/conftest.py) and between a test's arms
+# (headless_mission.clear_in_flight) alike. tests/unit/
+# test_seam_clear_drift.py fails on a setter that matches its pattern and
+# is in neither this list, HELPER_SEAMS nor its allowlist.
+#
+# (setter, how it goes off): the arguments to call it with, or a function
+# of no arguments returning them.
+
+
+def _fresh_stream():
+    """A new entropy-seeded stream, what the shuttle service starts with
+    (shuttle_native.cc g_rng) and what no test asked for."""
+    import random
+    return (random.Random(),)
+
+
+def _outage_timing():
+    """The radiation outage timing as the session started (kOutage*)."""
+    return _OUTAGE_TIMING
+
+
+TEST_SEAMS = (
+    # The AI walk (aitree.cc): the phase-key hook (k1_fight.
+    # _deterministic_loop), the walk observer (the walk differential), the
+    # lost-focus body's observer (the detach differential).
+    ("aitree_set_phase_key_fn", (None,)),
+    ("aitree_set_walk_observer", (None,)),
+    ("aitree_set_lost_focus_observer", (None,)),
+    # The AI objects' observers (ai_native_objects.cc; the AI walk recorder).
+    ("ai_set_fire_ai_done_observer", (None,)),
+    ("ai_set_ensure_select_observer", (None,)),
+    ("ai_set_get_ship_observer", (None,)),
+    # The C release_tree's (ai_teardown_native.h; the death-schedule
+    # recorder, the teardown tests).
+    ("ai_set_release_tree_observer", ()),
+    # The FireScript sync's (host_bindings.cc; METH_O).
+    ("fire_sync_set_observer", (None,)),
+    # The native App-call observer (method_table::call_native).
+    ("method_table_set_call_observer", (None,)),
+    # AddEvent's post observer (tests/helpers/event_posts.py: its spies go
+    # with it, below).
+    ("event_set_post_observer", (None,)),
+    # The death bodies (death_native.h): the spy, the stream, the final
+    # barrage's observer.
+    ("_test_death_spy", ()),
+    ("_test_death_stream", ()),
+    ("death_set_final_observer", ()),
+    # The damage queues (damage_queues.h): the record observer, the breach
+    # drain's detonate seam, the internal blast's exit-flash seam.
+    ("dq_set_observer", ()),
+    ("dq_set_detonate_observer", (None,)),
+    ("dq_set_hit_vfx_observer", (None,)),
+    # The presentation feed's (k2_present.cc).
+    ("presentation_set_observer", ()),
+    # The presentation generator's script and draw log (presentation_rng.cc;
+    # METH_O).
+    ("presrng_script", (None,)),
+    ("presrng_set_log", (None,)),
+    # The effect drain's test body, delivery log and delivery stub
+    # (effect_drain.cc).
+    ("effect_drain_set_test_body", ()),
+    ("effect_drain_set_delivery_log", ()),
+    ("effect_drain_stub_deliveries", ()),
+    # The debris chunks' render observer (debris_chunks.cc).
+    ("chunks_set_render_observer", ()),
+    # The shuttle service's step observer (shuttle_native.h; tests/helpers/
+    # shuttle_steps.py: its spies go with it, below) and its stream, which
+    # nothing else resets (reset() keeps it): back to entropy.
+    ("shuttle_set_step_observer", ()),
+    ("shuttle_set_rng", _fresh_stream),
+    # The C++ fault seam (cxx_errors.h THE FAULT SEAM).
+    ("cxx_set_fault", (None,)),
+    # The forced flags: type_tag's probe failure (method_getters.cc), the
+    # AI memos' "ask Python" (host_bindings.cc), the GIL probe (armed,
+    # holds, throw site: off clears all three).
+    ("_type_tag_force_fail", (False,)),
+    ("ai_memo_force_off", (False,)),
+    ("combat_gil_probe_arm", (False,)),
+    # The radiation outage roll's timing (radiation_chunk.cc), back to the
+    # session's.
+    ("radiation_chunk_set_outage_timing", _outage_timing),
+)
+
+# Seams set and cleared through the test helper that holds them in a slot
+# (setter -> the helper module, whose clear() turns the C seam off AND
+# empties its slot: a slot left naming a cleared observer would be a later
+# MonkeyPatch's "old" value, re-armed by its undo).
+HELPER_SEAMS = {
+    "dev_set_swallow_observer": "tests.helpers.swallow_observer",
+    "breakup_set_after_wear_observer": "tests.helpers.part_check",
+    "severance_set_record_hit_observer": "tests.helpers.part_check",
+    "spawn_set_register_observer": "tests.helpers.register_spy",
+    "travel_set_parts_time_observer": "tests.helpers.parts_time",
+}
+
+# The Python spy lists whose C hook is a TEST_SEAMS entry: emptied with it.
+_SPY_LISTS = ("tests.helpers.event_posts", "tests.helpers.shuttle_steps")
+
+import _dauntless_host as _h  # noqa: E402
+
+# Read once, when this module is first imported: at collection, or at the
+# first test's reset (tests/conftest.py), before any test has run.
+_OUTAGE_TIMING = tuple(_h.radiation_chunk_outage_timing())
+
+
+def clear_test_seams():
+    """Every TEST_SEAMS and HELPER_SEAMS seam off. Each is tried; the first
+    failure is raised after the rest have been cleared."""
+    import importlib
+    import sys
+    first = None
+    for name, how in TEST_SEAMS:
+        setter = getattr(_h, name, None)
+        if setter is None:
+            continue
+        try:
+            setter(*(how() if callable(how) else how))
+        except Exception as e:  # noqa: BLE001 -- re-raised below
+            first = first or e
+    for module in dict.fromkeys(HELPER_SEAMS.values()):
+        try:
+            importlib.import_module(module).clear()
+        except Exception as e:  # noqa: BLE001 -- re-raised below
+            first = first or e
+    for module in _SPY_LISTS:
+        m = sys.modules.get(module)
+        if m is not None:
+            m._SPIES = ()
+    if first is not None:
+        raise first

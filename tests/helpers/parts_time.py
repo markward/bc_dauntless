@@ -18,8 +18,8 @@ first. A test that sets how long a ship's parts need sets it here:
 
 The observer is an attribute of a slot object that ``mp.setattr`` sets, so
 ``mp.undo()`` puts the previous one back. tests/helpers/in_flight.py
-IN_FLIGHT_RESETS calls :func:`clear` (tests/conftest.py per test,
-headless_mission.clear_in_flight between a test's arms): the C seam and the
+clear_test_seams (HELPER_SEAMS; first in IN_FLIGHT_RESETS, so per test and
+between a test's arms) calls :func:`clear`: the C seam and the
 slot together (a slot left naming a cleared observer would be a later
 ``mp.setattr``'s "old" value, re-armed by its undo).
 """
@@ -62,5 +62,5 @@ def knob(mp, fn):
 
 def clear():
     """No observer, in C and in the slot (tests/helpers/in_flight.py
-    IN_FLIGHT_RESETS)."""
+    clear_test_seams)."""
     _PARTS_TIME.fn = None
