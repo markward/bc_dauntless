@@ -1831,9 +1831,11 @@ int check_entering(PyObject* shp) {
     if (off) return enter(shp, kApproaching);
     const int done = leg_done(shp);
     if (done <= 0) return done;
-    const int short_of = farther(shp, end.get(), kDockedGu);
-    if (short_of < 0) return -1;
-    return short_of ? enter(shp, kApproaching) : dock(shp);
+    // `_distance(s.ship, end) <= _DOCKED_GU` as written: a NaN approaches.
+    Ref ship_now(got(rec(shp)->ship));
+    double d;
+    if (distance(ship_now.get(), end.get(), &d) < 0) return -1;
+    return d <= kDockedGu ? dock(shp) : enter(shp, kApproaching);
 }
 
 // _check_waiting(s): 0, or -1.

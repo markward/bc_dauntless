@@ -589,6 +589,27 @@ def test_an_entry_finished_short_of_the_bay_approaches_again(world):
     assert s.bay_station is _starbase()
     assert s.ai.GetName() == "SB12ShuttleAvoid"
 
+
+def test_an_entry_finished_at_no_distance_from_the_bay_approaches_again(world):
+    """The dock test is `_distance(s.ship, end) <= _DOCKED_GU`, as the
+    deleted Python's: a distance that is no number (NaN) docks nothing and
+    approaches again, as the Python did."""
+    s = ss.roster()[0]
+    for o in ss.roster()[1:]:
+        o.timer = 1e9
+    _arrive_home(s)
+    assert _sim(300.0, until=lambda: s.phase is ss.Phase.ENTERING) is not None
+    entry = _home().GetObject(ss._ENTRY)
+    end = _home().GetObject(ss._ENTRY_END)
+    assert ss._distance(s.ship, entry) <= ss._PUSHED_GU
+    nan = float("nan")
+    end.SetTranslateXYZ(nan, nan, nan)
+    end.UpdateNodeOnly()
+    assert math.isnan(ss._distance(s.ship, end))
+    s.ship.ClearAI()                            # the leg finished
+    ss.tick(DT)
+    assert s.phase is ss.Phase.APPROACHING and s.leg is ss.Phase.APPROACHING
+
 def test_starbase_destroyed_shuttles_wait(world, capsys):
     s = ss.roster()[0]
     _arrive_home(s)
