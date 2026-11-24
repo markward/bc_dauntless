@@ -21,6 +21,7 @@
 
 #include "app_rows.h"            // dmg_fast_handle
 #include "breakup_native.h"
+#include "store_offmain.h"
 #include "cxx_errors.h"
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"  // rowobj
@@ -1031,12 +1032,19 @@ void hull_impact_visual(const HullVisual& v) {
     vfx::hit_append(h);
 }
 
+// THREADS (AB-2; checkpoint A sweep A10): every writer binding below
+// refuses off the main thread FIRST (store_offmain::require_main). The
+// body itself is reached only through the effect drain, which refuses off
+// it before it takes a batch (effect_drain.h THREADS; Ruling CPA-17 OD-T3):
+// that door covers every HIT_PRESENT write (the throttles, the pending
+// table, the wear, the decals).
 void install(py::module_& m) {
     effect_drain::set_native_body(EffectKind::HIT_PRESENT, &body);
     m.def("hit_present_install",
           [](const py::tuple& callouts, const py::dict& constants, const py::tuple& severities,
              const py::tuple& weapons, const py::object& point_type,
              const py::object& hull_wear, const py::tuple& transitions) {
+              store_offmain::require_main("hit_present_install");
               check_codes(severities, weapons, transitions);
               install_from(callouts, constants, severities, weapons, point_type,
                            hull_wear.cast<py::module_>());
@@ -1056,6 +1064,7 @@ void install(py::module_& m) {
           "changes nothing (D5 review Nit 2).");
     m.def("hull_wear_drain",
           [](const py::object& now) {
+              store_offmain::require_main("hull_wear_drain");
               need_sent();
               drain(now.is_none() ? game_time() : now.cast<double>());
           },
@@ -1063,13 +1072,29 @@ void install(py::module_& m) {
           "hull_wear.drain(now=None): every pending phaser wear whose throttle window "
           "(hit_feedback.DECAL_EMIT_INTERVAL) has elapsed, sent, in insertion order "
           "(hit_present.h THE PENDING TABLE); `now` the game clock by default.");
-    m.def("hull_wear_reset", [] { reset_pending(); },
+    m.def("hull_wear_reset",
+          [] {
+              store_offmain::require_main("hull_wear_reset");
+              reset_pending();
+          },
           "hull_wear.reset(): drop every pending entry (and its ship reference).");
-    m.def("hit_present_reset_audio", [] { st().audio.clear(); },
+    m.def("hit_present_reset_audio",
+          [] {
+              store_offmain::require_main("hit_present_reset_audio");
+              st().audio.clear();
+          },
           "hit_feedback.reset_audio_throttle(): the audio edge's stamps cleared.");
-    m.def("hit_present_reset_decals", [] { st().decal.clear(); },
+    m.def("hit_present_reset_decals",
+          [] {
+              store_offmain::require_main("hit_present_reset_decals");
+              st().decal.clear();
+          },
           "The decal throttle's stamps cleared (the mission swap, tests).");
-    m.def("hit_present_reset_smoke", [] { st().smoke.clear(); },
+    m.def("hit_present_reset_smoke",
+          [] {
+              store_offmain::require_main("hit_present_reset_smoke");
+              st().smoke.clear();
+          },
           "hull_hit_smoke.reset(): the beam smoke throttle's stamps cleared.");
     m.def("hull_wear_pending",
           [] {

@@ -54,7 +54,12 @@
 //                                 _controller_set), or None
 //   particle_emitters_debug()     the list the renderer holds, as pushed
 //                                 (floats widened)
-// Main thread only, the GIL held.
+// Main thread only, the GIL held. Off it every writer refuses FIRST (AB-2;
+// checkpoint A sweep A10): the registry bindings and particle_record
+// (store_offmain::require_main), the controller methods that write (before
+// the record is looked up or an argument converted) and the record's
+// setters (inside the setter templates, before the delete check: OD-T6),
+// each with RuntimeError naming it. The reads and the feed are not checked.
 #pragma once
 
 #include <Python.h>

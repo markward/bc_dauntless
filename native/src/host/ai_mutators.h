@@ -28,12 +28,13 @@
 // as the body's IMPORT_NAME: the builtins' `__import__`), each builder looked
 // up per block at its call (`getattr(mod, func_name, None)`), the SDK call
 // `fn(ai._ship, *dep_args, **kwargs)` with a fresh kwargs dict (the body's
-// DICT_MERGE), the root write (`_contained_ai`, `_activated` as the
-// mutators: C where proven, else the attribute), then
-// `gc_freeze.note_growth()` by name. The error capture is the old `except
-// Exception as e`: `_activation_failed`, `(type(e).__name__, str(e))`,
-// `_status = US_DONE` (by name), each through the attribute, run as an
-// except block (the captured error is the handled exception, so an error
+// DICT_MERGE), the root write (`_contained_ai`, `_activated`: member_write,
+// the node's C member (ai_native_objects.h member_set) where its class
+// holds one, else the attribute), then `gc_freeze.note_growth()` by name.
+// The error capture is the old `except Exception as e`:
+// `_activation_failed` and `_status = US_DONE` (US_DONE read by name) by
+// member_write as the root write, `_activation_error = (type(e).__name__,
+// str(e))` through the attribute, run as an except block (the captured error is the handled exception, so an error
 // raised in it chains to it and `sys.exc_info()` names it); a BaseException
 // that is not an Exception propagates with nothing set. The error messages
 // are the old f-strings'. The other builtins the old body called (list,
@@ -59,6 +60,12 @@ int method_flag_of(PyObject* value, const char* name, std::int64_t* out);
 int damage_event_flag_of(PyObject* value, std::int64_t* out);
 int method_id_of(PyObject* value, std::int64_t* out);
 
+// THREADS (AB-2; checkpoint A sweep A10, tracks56 M-5): the binding
+// aitree_activate_builder refuses off the main thread FIRST, before any
+// block is read or builder called: RuntimeError "aitree_activate_builder:
+// off the main thread (native_combat._MAIN_IDENT); nothing was run". The
+// walk's op calls activate_builder only on the main thread.
+//
 // Add the bindings to `module`: aitree_activate_builder,
 // ai_mutators_install(native_combat_globals) (engine.appc.ai at import) and
 // aitree_builder_install(driver_globals) (engine.appc.ai_driver at import).

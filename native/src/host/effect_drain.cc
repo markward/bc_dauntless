@@ -4,6 +4,7 @@
 #include "effect_drain.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "objects_native.h"
+#include "store_offmain.h"
 #include "subsystems_native.h"
 
 #include <cstdint>
@@ -23,6 +24,20 @@ namespace {
 
 namespace ed = dauntless::host::effectdrain;
 namespace cb = dauntless::combat;
+
+// THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3): the drain is
+// HIT_PRESENT's door, and every delivery's. 0 on native_combat.
+// _MAIN_IDENT's thread; off it -1 with RuntimeError naming the drain,
+// before any state is read or a batch taken.
+int main_first() {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_SetString(PyExc_RuntimeError,
+                    "effect_drain: off the main thread (native_combat._MAIN_IDENT); nothing was "
+                    "delivered");
+    return -1;
+}
 
 // An owned reference (moved, never copied).
 class Owned {
@@ -410,6 +425,7 @@ struct Hooks {
 PyObject* py_deferring(PyObject*, PyObject*) { return PyBool_FromLong(deferring() ? 1 : 0); }
 
 PyObject* py_flush(PyObject*, PyObject* args, PyObject* kwargs) {
+    if (main_first() < 0) return nullptr;  // before the argument's parse
     static const char* kw[] = {"boundary", nullptr};
     int boundary = 1;
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:flush", const_cast<char**>(kw),
@@ -708,6 +724,7 @@ int session_ended() {
 }
 
 int flush(bool boundary) {
+    if (main_first() < 0) return -1;  // THREADS: before any state is read
     State& s = state();
     if (!s.draining && effect_queue().empty() && s.errors.empty()) return 0;
     if (need_module() < 0) return -1;

@@ -15,6 +15,7 @@
 #include "ai_native_objects.h"  // the node members
 #include "instance_dict.h"       // k1_built_dict
 #include "native_base.h"
+#include "store_offmain.h"
 
 namespace dauntless::host::ai_mutators {
 namespace {
@@ -591,6 +592,16 @@ PyObject* compile_unpacker(const char* src, const char* fn) {
 }
 
 PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // AB-2 (checkpoint A sweep A10; tracks56 M-5): the thread FIRST, before
+    // any block, dependency or builder is read or called.
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "aitree_activate_builder: off the main thread "
+                        "(native_combat._MAIN_IDENT); nothing was run");
+        return nullptr;
+    }
     if (nargs != 1) {
         PyErr_SetString(PyExc_TypeError, "aitree_activate_builder(ai)");
         return nullptr;

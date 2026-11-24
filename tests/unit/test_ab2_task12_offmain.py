@@ -1,5 +1,7 @@
 """AB-2 for C runtime phase 2 Task 12's C state (checkpoint A sweep A10;
-lookahead/prepass-slices-plan.md §2; Ruling CPA-17).
+Ruling CPA-17): the breakup and severance, the damage queues, the death
+queues, throes and walk, HIT_PRESENT and its door the effect drain, the
+particle records, the debris chunks and the BuilderAI activation.
 
 A write to that state from off the main thread (native_combat._MAIN_IDENT)
 is refused, the thread check FIRST: RuntimeError naming the entry, before
@@ -367,3 +369,271 @@ def test_the_death_walk_refuses_off_main(monkeypatch, doomed, name):
     _refused(monkeypatch, name, WALK_WRITERS[name](ship),
              lambda: (_h.death_entries(), ship.IsDead(), other.IsDead()))
     getattr(_h, name)(*WALK_WRITERS[name](ship))      # main: it runs
+
+
+# ── HIT_PRESENT and its door, the effect drain (hit_present.cc,
+#    effect_drain.cc; OD-T3) ─────────────────────────────────────────────────
+
+HIT_PRESENT_WRITERS = (
+    "hull_wear_drain", "hull_wear_reset", "hit_present_reset_audio",
+    "hit_present_reset_decals", "hit_present_reset_smoke",
+)
+
+
+def _hit_present_readback():
+    return (_h.hull_wear_pending(), _h.hit_present_throttles())
+
+
+@pytest.mark.parametrize("name", HIT_PRESENT_WRITERS)
+def test_hit_present_doors_refuse_off_main(monkeypatch, name):
+    _refused(monkeypatch, name, (), _hit_present_readback)
+    getattr(_h, name)()                               # main: it runs
+
+
+def test_hit_present_install_refuses_off_main(monkeypatch):
+    """The install (hit_feedback at import) is a write of the callouts and
+    constants: refused before its codes are checked; the module's own
+    install runs on main."""
+    from engine.appc import hit_feedback
+    calls = []
+    real = _h.hit_present_install
+
+    def spy(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError,
+                           match="hit_present_install.*main thread"):
+            _h.hit_present_install((), {}, (), (), None, None, ())
+    monkeypatch.setattr(_h, "hit_present_install", spy)
+    hit_feedback._install_native()                    # main: it runs
+    assert calls == [1]
+
+
+def test_the_effect_drain_refuses_off_main(monkeypatch):
+    """HIT_PRESENT's door (OD-T3): the drain refuses before it takes a batch,
+    so no delivery runs on the thread; the entry is delivered once main is
+    back."""
+    from engine.appc import effect_queue as eq
+    from tests.helpers.hit_present_spy import stub_every_delivery
+    ship, _sensor = _real_ship()
+    delivered = []
+    eq.reset()
+    try:
+        with monkeypatch.context() as mp:
+            stub_every_delivery(
+                mp, lambda kind, ops: delivered.append(eq.KIND_NAMES[kind]))
+            eq.emit(eq.SPLASH, ship)
+
+            def readback():
+                return (list(delivered), _h.effect_drain_state(),
+                        eq.counts(), _hit_present_readback())
+            before = readback()
+            for flush in (eq.flush, eq.boundary):
+                with _off_main(monkeypatch):
+                    with pytest.raises(RuntimeError,
+                                       match="effect_drain.*main thread"):
+                        flush()
+                assert readback() == before, flush
+            eq.flush()                                # main: delivered
+            assert delivered == ["SPLASH"]
+    finally:
+        eq.reset()
+
+
+# ── the particle records (particle_records.cc) ─────────────────────────────
+
+def _controller(spark=False):
+    from engine.appc import particles
+    c = (particles.SparkParticleController() if spark
+         else particles.AnimTSParticleController())
+    c.SetEffectLifeTime(5.0)
+    c.AddColorKey(0.0, 1.0, 1.0, 1.0)
+    return c
+
+
+def _record_readback(c):
+    r = c._prec
+    return (r.color_keys, r.alpha_keys, r.size_keys, r.emit_velocity,
+            r.angle_variance, r.emit_life, r.emit_life_variance,
+            r.emit_frequency, r.effect_life_time, r.inherit,
+            r.draw_old_to_new, r.texture_path, r.emit_pos, r.emit_dir,
+            r.pivot, r.emit_radius, r.damping, r.tail_length, r.rv_cone,
+            r.rv_speed, r.blend_mode, r.atlas_cols, r.atlas_rows,
+            r.stop_age, c.__dict__.get("_emit_from"),
+            c.__dict__.get("_attach_node"), _h.particles_rows())
+
+
+PARTICLE_METHODS = {
+    "AddColorKey": (0.5, 0.2, 0.3, 0.4),
+    "AddAlphaKey": (0.5, 0.2),
+    "AddSizeKey": (0.5, 0.2),
+    "SetEmitVelocity": (3.0,),
+    "SetAngleVariance": (3.0,),
+    "SetEmitLife": (3.0,),
+    "SetEmitLifeVariance": (3.0,),
+    "SetEmitFrequency": (3.0,),
+    "SetEffectLifeTime": (3.0,),
+    "SetEmitRadius": (3.0,),
+    "SetDamping": (3.0,),
+    "SetTailLength": (3.0,),
+    "SetInheritsVelocity": (1,),
+    "SetDrawOldToNew": (1,),
+    "SetTextureCells": (2, 2),
+    "SetEmitFromObject": ((1.0, 2.0, 3.0),),
+    "AttachEffect": (None,),
+    "SetEmitPositionAndDirection": ((1.0, 2.0, 3.0), (0.0, 1.0, 0.0)),
+    "SetUpRandomVelocity": (30.0, 2.0),
+    "SetTargetAlphaBlendModes": (0, 7),
+    "stop_emitting": (),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PARTICLE_METHODS))
+def test_particle_record_methods_refuse_off_main(monkeypatch, name):
+    c = _controller(spark=name in ("SetDamping", "SetTailLength"))
+    args = PARTICLE_METHODS[name]
+    before = _record_readback(c)
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError, match=name + ".*main thread"):
+            getattr(c, name)(*args)
+    assert _record_readback(c) == before
+    getattr(c, name)(*args)                           # main: it runs
+
+
+PARTICLE_FIELDS = {
+    "emit_velocity": 9.0, "inherit": 1.0, "draw_old_to_new": 1,
+    "emit_pos": (1.0, 2.0, 3.0), "color_keys": [(0.1, 0.2, 0.3, 0.4)],
+    "alpha_keys": [(0.1, 0.2)], "size_keys": [(0.1, 0.2)],
+    "texture_path": "x.tga", "pivot": (0.25, 0.75),
+}
+
+
+@pytest.mark.parametrize("field", sorted(PARTICLE_FIELDS))
+def test_particle_record_setters_refuse_off_main(monkeypatch, field):
+    """OD-T6: inside the setter templates, before the delete check and the
+    value's conversion."""
+    c = _controller()
+    before = _record_readback(c)
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError, match=field + ".*main thread"):
+            setattr(c._prec, field, PARTICLE_FIELDS[field])
+        with pytest.raises(RuntimeError, match=field + ".*main thread"):
+            delattr(c._prec, field)                   # the thread first
+    assert _record_readback(c) == before
+    setattr(c._prec, field, PARTICLE_FIELDS[field])   # main: it runs
+
+
+PARTICLE_MODULE = ("particles_register", "particles_deregister",
+                   "particles_advance", "particles_reset", "particle_record")
+
+
+@pytest.mark.parametrize("name", PARTICLE_MODULE)
+def test_particle_registry_refuses_off_main(monkeypatch, name):
+    from engine.appc import particles
+    kept = _controller()
+    other = _controller()
+    particles.register(kept)
+    try:
+        args = {"particles_register": (other,),
+                "particles_deregister": (kept,),
+                "particles_advance": (0.5,),
+                "particles_reset": (),
+                "particle_record": ()}[name]
+        _refused(monkeypatch, name, args,
+                 lambda: (_h.particles_rows(), _record_readback(kept),
+                          _h.presrng_state()))
+        getattr(_h, name)(*args)                      # main: it runs
+    finally:
+        particles.reset()
+
+
+# ── debris chunks (debris_chunks.cc; tracks23 I3) ──────────────────────────
+
+def _chunk():
+    from tests.unit.test_debris_chunk import _spawn
+    from engine.appc import debris_chunk as dc
+    return _spawn(dc)
+
+
+CHUNK_WRITERS = {
+    "chunks_tick": lambda c: _h.chunks_tick(0.1),
+    "chunk_set": lambda c: _h.chunk_set(c, "loc", (1.0, 2.0, 3.0)),
+    "SetTranslateXYZ": lambda c: c.SetTranslateXYZ(1.0, 2.0, 3.0),
+    "object_set_containing_set": lambda c: _h.object_set_containing_set(
+        c, None),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CHUNK_WRITERS))
+def test_chunk_writers_refuse_off_main_outside_a_compute(monkeypatch, name):
+    """No compute held (tracks23 I3: the compute check alone let these
+    through off the main thread)."""
+    from tests.helpers.viewed_set import release_viewed_set
+    _h.chunks_clear(True)
+    try:
+        c = _chunk()
+        before = (_h.chunk_row(c), _h.chunks_live(), c.__dict__.get("_cset"))
+        with _off_main(monkeypatch):
+            with pytest.raises(RuntimeError, match="main thread"):
+                CHUNK_WRITERS[name](c)
+        assert (_h.chunk_row(c), _h.chunks_live(),
+                c.__dict__.get("_cset")) == before
+        CHUNK_WRITERS[name](c)                        # main: it runs
+    finally:
+        _h.chunks_clear(True)
+        release_viewed_set()
+
+
+def test_chunk_spawn_refuses_off_main(monkeypatch):
+    from engine.appc import debris_chunk as dc
+    from tests.helpers.viewed_set import release_viewed_set, viewed_set
+    from tests.unit.test_debris_chunk import _Parent
+    _h.chunks_clear(True)
+    try:
+        viewed_set()                                  # sets are main-only
+        iid, parent = _h.create_instance(0), _Parent()
+        with _off_main(monkeypatch):
+            with pytest.raises(RuntimeError, match="chunk_spawn.*main thread"):
+                dc.spawn(iid, parent, 200, (2.0, 0.0, 0.0), 0.5,
+                         parent_mass=120.0, parent_occupied_cells=1000)
+        assert _h.chunks_live() == []
+        assert dc.live() == []
+        _chunk()                                      # main: it runs
+        assert len(_h.chunks_live()) == 1
+    finally:
+        _h.chunks_clear(True)
+        release_viewed_set()
+
+
+# ── the BuilderAI activation (ai_mutators.cc; tracks56 M-5) ────────────────
+
+def test_activate_builder_refuses_off_main_before_any_builder_runs(
+        monkeypatch):
+    import sys
+    import types
+    from engine.appc.ai import BuilderAI_Create, PlainAI_Create
+    from engine.appc.ships import ShipClass
+    from tests.helpers import ai_fields
+    calls = []
+
+    def BuilderCreate1(pShip):
+        calls.append(1)
+        return PlainAI_Create(pShip, "A")
+    mod = types.ModuleType("_ab2_builder")
+    mod.BuilderCreate1 = BuilderCreate1
+    monkeypatch.setitem(sys.modules, "_ab2_builder", mod)
+    builder = BuilderAI_Create(ShipClass(), "R", "_ab2_builder")
+    builder.AddAIBlock("A", "BuilderCreate1")
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError,
+                           match=r"aitree_activate_builder: off the main "
+                                 r"thread \(native_combat\._MAIN_IDENT\); "
+                                 r"nothing was run"):
+            _h.aitree_activate_builder(builder)
+    assert calls == []
+    assert ai_fields.attr(builder, "_activation_failed") is False
+    assert ai_fields.attr(builder, "_activated") is False
+    _h.aitree_activate_builder(builder)               # main: it runs
+    assert calls == [1]
+    assert ai_fields.attr(builder, "_activated") is True

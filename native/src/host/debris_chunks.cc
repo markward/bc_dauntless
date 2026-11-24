@@ -373,6 +373,7 @@ void push_transform(std::int64_t key, PyObject* obj, std::int64_t view) {
 }
 
 void tick(double dt) {
+    store_offmain::require_main("chunks_tick");  // AB-2: before the compute check
     cb::refuse_during_compute("chunks_tick");
     auto& st = cb::collision_store();
     // 1. while len(_live) > kMaxLiveChunks: evict the oldest.
@@ -436,6 +437,7 @@ std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
                    const std::array<double, 9>& rot9, py::handle vel,
                    py::handle angular, std::int64_t obj_id, py::handle set,
                    double render_scale) {
+    store_offmain::require_main("chunk_spawn");  // AB-2: before the compute check
     cb::refuse_during_compute("chunk_spawn");
     Chunk* c = as_chunk(chunk.ptr());
     if (c == nullptr) throw py::type_error("chunk_spawn: not a DebrisChunk");
@@ -497,6 +499,7 @@ bool is_chunk(PyObject* o) { return as_chunk(o) != nullptr; }
 
 int set_containing_set(PyObject* chunk, PyObject* s) {
     try {
+        store_offmain::require_main("DebrisChunk containing set");  // AB-2
         cb::refuse_during_compute("DebrisChunk containing set");
         cb::ChunkRow& r = row_or_throw(chunk);
         const std::int64_t h = frames_rows::handle_of(py::handle(s));
@@ -540,6 +543,16 @@ PyObject* get_translate(PyObject* self, PyObject*) {
 // SetTranslateXYZ(x, y, z): `_loc = TGPoint3(float(x), float(y), float(z))`.
 PyObject* set_translate_xyz(PyObject* self, PyObject* const* args,
                             Py_ssize_t nargs, PyObject* kwnames) {
+    // AB-2 (checkpoint A sweep A10): the thread FIRST, before the
+    // arguments are bound or converted and before the compute check.
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "DebrisChunk.SetTranslateXYZ: off the main thread "
+                        "(native_combat._MAIN_IDENT); nothing was written");
+        return nullptr;
+    }
     static const char* const names[3] = {"x", "y", "z"};
     PyObject* v[3] = {nullptr, nullptr, nullptr};
     if (nargs > 3) {
@@ -792,6 +805,7 @@ void install(py::module_& m) {
           "set_handle, centroid|None, cells, live).");
     m.def("chunk_set",
           [](py::handle chunk, const std::string& what, py::handle value) {
+              store_offmain::require_main("chunk_set");  // AB-2: before the compute check
               cb::refuse_during_compute("chunk_set");
               cb::ChunkRow& r = row_or_throw(chunk.ptr());
               if (what == "loc") {

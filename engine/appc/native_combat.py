@@ -100,6 +100,13 @@ import weakref
 from types import MappingProxyType as _MappingProxy
 from typing import Mapping
 
+# The main thread's ident (OFF THE MAIN THREAD, below). Bound BEFORE the
+# engine imports: importing effect_queue imports hit_feedback, whose native
+# install is a main-thread door that reads `_MAIN_IDENT` (store_offmain.h
+# on_main_thread; checkpoint A sweep A10), so it must exist by then.
+_get_ident = threading.get_ident
+_MAIN_IDENT = threading.main_thread().ident
+
 from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
 from engine.appc.math import TGPoint3
@@ -3908,8 +3915,8 @@ def forget_rows() -> None:
 # any thread); the free list is native, touched only with the GIL held. The
 # Python a drain runs may record more of either.
 
-_get_ident = threading.get_ident
-_MAIN_IDENT = threading.main_thread().ident
+# _get_ident / _MAIN_IDENT: defined at the top of the module (before its
+# imports), see there.
 # (weakref to the object, re-push function, its argument, label)
 _pending_pushes: collections.deque = collections.deque()
 # More pending frees than this is logged once (a stalled drain).

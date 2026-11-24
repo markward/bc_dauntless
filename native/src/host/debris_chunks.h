@@ -86,6 +86,11 @@
 //   chunks_counts() -> {"frames": n}         unresolved-frame skips since
 //                                            the last chunks_clear
 // Main thread, the GIL held; a write refuses inside a released compute.
+// Off the main thread every writer (chunks_tick, chunk_spawn, chunk_set,
+// the containing-set write, DebrisChunk.SetTranslateXYZ, chunks_clear)
+// refuses FIRST, before that compute check (AB-2; checkpoint A sweep A10,
+// tracks23 I3: the compute check alone let them through with no compute
+// held): RuntimeError naming the writer.
 #pragma once
 
 #include <Python.h>

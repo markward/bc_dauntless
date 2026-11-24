@@ -46,6 +46,14 @@
 // effect_reset, effect_counts, effect_drain_state (tests' readback) and
 // effect_drain_install(module) (effect_queue at import).
 //
+// THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3): a flush
+// (effect_drain, effect_boundary, effect_session_ended, the C flush and
+// session_ended) refuses off the main thread FIRST, before any state is
+// read or a batch taken: RuntimeError "effect_drain: off the main thread
+// ...". The drain is HIT_PRESENT's door (hit_present.h): nothing is
+// delivered on another thread. deliver_now (a weapon event's direct
+// delivery) is its callers' to check.
+//
 // GC (our design): the drain's state holds Python references only inside a
 // flush -- the held entries and the collected errors, both taken at the
 // flush's end on every path (the deleted globals' `finally`) -- and a

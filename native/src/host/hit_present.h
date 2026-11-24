@@ -85,7 +85,10 @@
 // (Developer Options -> Hull damage) are read from hull_wear's module dict
 // at use, as the module read them. Built -ffp-contract=off
 // (DAUNTLESS_HOST_EXACT_FP_SOURCES): the arithmetic is the deleted Python's.
-// Main thread only, the GIL held.
+// Main thread only, the GIL held. Off it the writer bindings (the install,
+// hull_wear_drain / _reset, the three throttle resets) refuse FIRST, and the
+// body is reached only through the effect drain, which refuses off it before
+// taking a batch (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3).
 #pragma once
 
 #include <array>
