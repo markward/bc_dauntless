@@ -53,7 +53,6 @@ double g_hysteresis = 0.0;
 // the player's containing set frames.containing_set answered (a class whose
 // GetContainingSet is not a C getter).
 std::int64_t g_python_offsets = 0;
-std::int64_t g_python_locations = 0;
 std::int64_t g_python_containing = 0;
 
 // RAII for the accessors' new references.
@@ -95,13 +94,13 @@ std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
 }
 
 // `ship.GetWorldLocation()` as three doubles, the SIM pose: the shared read
-// (frames_rows.h sim_world_location; W-6), a class's own counted in
-// python_locations. A raised read propagates; a returned point is read as
+// (frames_rows.h sim_world_location; W-6), a ship routed by TYPE to its C
+// getter's store read (checkpoint A sweep A6-4d). A raised read propagates; a returned point is read as
 // a stock TGPoint3's float slots, else by its x / y / z (an error raises).
 Vec3 world_location(PyObject* ship) {
     Vec3 out{};
     py::object loc;
-    switch (frames_rows::sim_world_location(ship, g_python_locations, out,
+    switch (frames_rows::sim_world_location(ship, "render_reconcile", out,
                                             loc)) {
         case frames_rows::SimLocation::kDoubles: return out;
         case frames_rows::SimLocation::kRaised: throw py::error_already_set();
@@ -292,14 +291,12 @@ void install(py::module_& m) {
     m.def("render_reconcile_counts", [] {
         py::dict d;
         d["python_offsets"] = g_python_offsets;
-        d["python_locations"] = g_python_locations;
         d["python_containing"] = g_python_containing;
         return d;
-    }, "The §12 counts: offsets frames.offset_between answered, locations "
-       "a class's own GetWorldLocation answered, player sets asked by "
-       "attribute (a player that is no ObjectClass).");
+    }, "The §12 counts: offsets frames.offset_between answered, player "
+       "sets asked by attribute (a player that is no ObjectClass).");
     m.def("render_reconcile_reset_counts", [] {
-        g_python_offsets = g_python_locations = g_python_containing = 0;
+        g_python_offsets = g_python_containing = 0;
     }, "Zero the counts (reset_mission_state).");
     m.def("render_reconcile_ships", [](py::handle set) {
         py::list out;

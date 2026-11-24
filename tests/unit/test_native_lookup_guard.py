@@ -1301,11 +1301,8 @@ ALLOW = {
 # each names the commit that retires it, and goes stale once no rule flags
 # its site (TRANSITIONAL_UNFLAGGED lists the few that name an unflagged one).
 TRANSITIONAL = {
-    # A8c-4 retired every row it owned; the two left are A6-4's (route by type).
-    (_HB + "frames_rows.cc", "frames_rows::sim_world_location"): (
-        ("GetWorldLocation",), "A6-4: the record_of-shaped gate (no store row) -- a real "
-                               "ObjectClass before configure() takes the attribute; A6-4 "
-                               "re-gates by type (Ruling CPA-25)"),
+    # A8c-4 retired every row it owned and A6-4d frames_rows::sim_world_location;
+    # the one left is A6-4's (route by type), held for Mark's vector ruling.
     (_HB + "proximity_pass.cc", "proxpass::location_is_stored"): (
         ("GetWorldLocation",),
         "A6-4: Ruling CPA-28 -- not a patch honour but a TYPE question (is this object's "

@@ -143,20 +143,22 @@ std::int64_t view_handle();
 std::optional<dauntless::combat::Vec3> offset_between_sets(
     PyObject* a, PyObject* b, std::int64_t& python_offsets);
 
-// sim_world_location(obj, python_locations, out, point): `obj.
-// GetWorldLocation()`, the SIM pose. Where the call would reach the stock
-// fixed getter (method_getters' verdict, g_loc_verdicts: the type resolves
-// it so, the instance dict lacks the name) its body runs here: `self.
-// _xform` read, the transform store's position, as getters_rosters.cc
-// planet_location reads it -- kDoubles, `out` filled (no point built).
-// Where the getter builds its point its own way, or a class has its own
-// GetWorldLocation (called by attribute, counted in `python_locations`:
-// §12, the 9+10 patch rule), kPoint with the returned object in `point`,
-// for the caller to read. kRaised: the read raised, the Python error set
-// (the reconcile propagates it; the pump drops the record on an
-// Exception). A failed verdict lookup throws pybind11::error_already_set.
+// sim_world_location(obj, entry, out, point): `obj.GetWorldLocation()`, the
+// SIM pose, for an ObjectClass (routed by TYPE, objects::is_object_class:
+// Ruling CPA-17 OD-A1; a patched or overridden GetWorldLocation is never
+// called). Its C getter's body runs here: `self._xform` read, the transform
+// store's position, as getters_rosters.cc planet_location reads it --
+// kDoubles, `out` filled (no point built). Where the getter builds its
+// point its own way, kPoint with the returned object in `point`, for the
+// caller to read. kRaised: the read raised, the Python error set (the
+// reconcile propagates it; the pump drops the record on an Exception).
+// An `obj` that is no ObjectClass has no native record and no Python path:
+// RuntimeError "<entry>: no native record (<type>)", thrown as
+// pybind11::error_already_set (both callers check the thread at their door,
+// before this; neither can hand one today: the set index's ship records
+// and the pump's row owners are ObjectClass by construction).
 enum class SimLocation { kDoubles, kPoint, kRaised };
-SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
+SimLocation sim_world_location(PyObject* obj, const char* entry,
                                dauntless::combat::Vec3& out,
                                pybind11::object& point);
 

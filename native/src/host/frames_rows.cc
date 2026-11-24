@@ -117,14 +117,6 @@ std::optional<cb::Vec3> python_offset(PyObject* a, PyObject* b,
     return out;
 }
 
-PyObject* get_world_location_name() {
-    static PyObject* name = nullptr;
-    if (name == nullptr &&
-        (name = PyUnicode_InternFromString("GetWorldLocation")) == nullptr)
-        throw py::error_already_set();
-    return name;
-}
-
 }  // namespace
 
 std::optional<cb::Vec3> offset_between_sets(PyObject* a, PyObject* b,
@@ -145,12 +137,13 @@ std::optional<cb::Vec3> offset_between_sets(PyObject* a, PyObject* b,
                     fb.anchor[2] - fa.anchor[2]};
 }
 
-SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
+SimLocation sim_world_location(PyObject* obj, const char* entry,
                                cb::Vec3& out, py::object& point) {
-    PyObject* const name = get_world_location_name();
-    // An ObjectClass: its C GetWorldLocation's store read (C runtime phase 2
-    // Task 8: never a patched or overridden method, programme spec §3.2).
-    if (dauntless::host::objects::record_of(obj) != nullptr) {
+    // Routed by TYPE (Ruling CPA-17 OD-A1): an ObjectClass, with a row, a
+    // parked record or neither yet, takes its C GetWorldLocation's store
+    // read (C runtime phase 2 Task 8: never a patched or overridden method,
+    // programme spec §3.2).
+    if (dauntless::host::objects::is_object_class(obj) == 1) {
         PyObject* x = mg::read_xform(obj);
         if (x == nullptr) return SimLocation::kRaised;
         std::uint32_t i, g;
@@ -173,12 +166,12 @@ SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
         point = py::reinterpret_steal<py::object>(p);
         return SimLocation::kPoint;
     }
-    if (PyErr_Occurred()) throw py::error_already_set();
-    ++python_locations;
-    PyObject* p = PyObject_CallMethodNoArgs(obj, name);
-    if (p == nullptr) return SimLocation::kRaised;
-    point = py::reinterpret_steal<py::object>(p);
-    return SimLocation::kPoint;
+    // No ObjectClass: no native record and no Python path (rulings T14-1,
+    // CPA-17 OD-A2). Thrown, not kRaised: the pump's kRaised drops the
+    // record on an Exception, and a refusal is not a failed read.
+    PyErr_Format(PyExc_RuntimeError, "%s: no native record (%.200s)", entry,
+                 Py_TYPE(obj)->tp_name);
+    throw py::error_already_set();
 }
 
 void sync_manager() {

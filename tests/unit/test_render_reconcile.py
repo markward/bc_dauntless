@@ -500,7 +500,8 @@ def test_a_get_world_location_override_is_never_called(hl, session):
     """A class with its own GetWorldLocation, or an instance-assigned one,
     changes Python callers only: the reconcile reads every ObjectClass from
     the transform store (C runtime phase 2 Task 8: frames_rows.cc reads the
-    C function, programme spec §3.2), and counts no python location."""
+    C function, programme spec §3.2). No attribute path is left to count
+    (checkpoint A sweep A6-4d: routed by type)."""
     from engine.appc.math import TGPoint3
     from engine.appc.ships import ShipClass
     sess, r = session
@@ -522,11 +523,41 @@ def test_a_get_world_location_override_is_never_called(hl, session):
 
     assert near in sess.ship_instances
     assert liar in sess.ship_instances               # the store: near
-    assert _h.render_reconcile_counts()["python_locations"] == 0
     near.GetWorldLocation = lambda: TGPoint3(0.0, 2.0 * L, 0.0)
     hl._reconcile_runtime_instances(sess, r)
     assert not _hidden(sess, near)
-    assert _h.render_reconcile_counts()["python_locations"] == 0
+    assert "python_locations" not in _h.render_reconcile_counts()
+
+
+def test_a_class_level_get_world_location_patch_is_never_called(
+        hl, session, monkeypatch):
+    """ShipClass.GetWorldLocation patched on the class itself (checkpoint A
+    sweep A6-4d): the reconcile routes a ship by TYPE to the transform
+    store, so the patch is neither called nor believed."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass
+    asked = []
+
+    def elsewhere(self):
+        asked.append(self)
+        return TGPoint3(2.0 * L, 0.0, 0.0)
+
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    _add_ship(s, "Near", (100.0, 0.0, 0.0))
+    _add_ship(s, "Far", (2.0 * L, 0.0, 0.0))
+    _set_player(p)
+    monkeypatch.setattr(ShipClass, "GetWorldLocation", elsewhere)
+    realized = []
+
+    # The native walk itself, its centre given (host_loop's own centre is a
+    # Python caller's read, which the patch does reach).
+    _h.render_reconcile(s, p, (0.0, 0.0, 0.0),
+                        lambda pset, ships: realized.extend(ships))
+
+    assert [x.GetName() for x in realized] == ["Player", "Near"]
+    assert asked == []
 
 
 def test_the_draw_distance_boundary_is_inclusive(hl, session):
@@ -560,4 +591,4 @@ def test_the_counts_are_zeroed_by_reset_mission_state(hl, session):
     assert _h.render_reconcile_counts()["python_offsets"] > 0
     hl.reset_mission_state(None)
     assert _h.render_reconcile_counts() == {
-        "python_offsets": 0, "python_locations": 0, "python_containing": 0}
+        "python_offsets": 0, "python_containing": 0}

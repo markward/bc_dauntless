@@ -68,7 +68,6 @@ std::vector<RecordPtr>& table() {
 
 // The §12 counts (audio_attach_counts; zeroed by audio_attach_clear).
 std::int64_t g_python_nodes = 0;
-std::int64_t g_python_locations = 0;
 std::int64_t g_python_containing = 0;
 std::int64_t g_python_offsets = 0;
 
@@ -192,13 +191,13 @@ bool in_view(PyObject* view, PyObject* node_set, Vec3& pos) {
 }
 
 // The ROW owner's GetWorldLocation: the shared SIM pose read (frames_rows.h
-// sim_world_location, the scene reconcile's; final review W-6), a class's
-// own counted in python_locations. A raised read is location_failed's; a
-// returned point is vetted by point_of.
+// sim_world_location, the scene reconcile's; final review W-6), the owner
+// routed by TYPE to its C getter's store read (checkpoint A sweep A6-4d).
+// A raised read is location_failed's; a returned point is vetted by
+// point_of.
 bool owner_location(PyObject* owner, Vec3& out) {
     py::object loc;
-    switch (frames_rows::sim_world_location(owner, g_python_locations, out,
-                                            loc)) {
+    switch (frames_rows::sim_world_location(owner, "audio_pump", out, loc)) {
         case frames_rows::SimLocation::kDoubles: return true;
         case frames_rows::SimLocation::kRaised: return location_failed();
         case frames_rows::SimLocation::kPoint: break;
@@ -309,7 +308,7 @@ void clear() {
     std::vector<RecordPtr> gone;
     gone.swap(table());
     for (const RecordPtr& r : gone) r->live = false;
-    g_python_nodes = g_python_locations = g_python_containing = g_python_offsets = 0;
+    g_python_nodes = g_python_containing = g_python_offsets = 0;
     // `gone` released here, the table already empty.
 }
 
@@ -396,7 +395,6 @@ void install(py::module_& m) {
         [] {
             py::dict d;
             d["python_nodes"] = g_python_nodes;
-            d["python_locations"] = g_python_locations;
             d["python_containing"] = g_python_containing;
             d["python_offsets"] = g_python_offsets;
             return d;

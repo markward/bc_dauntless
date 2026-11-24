@@ -465,17 +465,17 @@ def test_a_sound_follows_its_owner_through_reset_mission_state(audio, scene):
 
 # ── The counted fallbacks of a ROW record (Task P, P-24) ─────────────────────
 # audio_attach.h: a ROW record's owner's location is the transform store's
-# (since C runtime phase 2 Task 8 no override is called, so python_locations
-# stays 0); the pump is a host-only door that refuses inside a released
-# compute.
+# (since C runtime phase 2 Task 8 no override is called; since checkpoint A
+# sweep A6-4d the owner is routed by type and no attribute path is counted);
+# the pump is a host-only door that refuses inside a released compute.
 
 def test_an_owners_own_location_override_is_never_called(audio, scene):
     """C runtime phase 2 Task 8: the pump reads every ObjectClass owner's
     location from the transform store (frames_rows.cc calls the C function,
     programme spec §3.2), so an instance-level GetWorldLocation -- a real
     point, or the chainable stub that once dropped the record -- changes
-    Python callers only: the source follows the stored position, counts no
-    python location, and stays attached."""
+    Python callers only: the source follows the stored position and stays
+    attached."""
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
     own = _ship(s, "Own", (1.0, 2.0, 3.0))
@@ -487,9 +487,32 @@ def test_an_owners_own_location_override_is_never_called(audio, scene):
     _dauntless_host.audio.clear_command_log()
     attached_sources.pump(dt=0.016)
     assert sorted(_set_positions()) == [(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]
-    assert _dauntless_host.audio_attach_counts()["python_locations"] == 0
+    assert "python_locations" not in _dauntless_host.audio_attach_counts()
     assert sorted(_dauntless_host.audio_attached()) == sorted(
         h._pid for h in handles)
+
+
+def test_a_class_level_location_patch_is_never_called(audio, scene,
+                                                      monkeypatch):
+    """ShipClass.GetWorldLocation patched on the class itself (checkpoint A
+    sweep A6-4d): the pump routes a row owner by TYPE to the transform
+    store, so the patch is neither called nor believed."""
+    asked = []
+
+    def elsewhere(self):
+        asked.append(self)
+        return _Loc(9.0, 8.0, 7.0)
+
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    own = _ship(s, "Own", (1.0, 2.0, 3.0))
+    handle = audio.GetSound("Torp").Play(attach_node=own.GetNode())
+    monkeypatch.setattr(type(own), "GetWorldLocation", elsewhere)
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(1.0, 2.0, 3.0)]
+    assert asked == []
+    assert _dauntless_host.audio_attached() == [handle._pid]
 
 
 def test_the_pump_refuses_inside_a_released_compute(audio, scene):

@@ -37,11 +37,10 @@
 //   1. the source finished (AudioSystem::is_finished, or no audio system:
 //      `_PlayingSound.is_live`'s rule) -> the record is dropped;
 //   2. the position (node_world_position's outcome), None -> dropped:
-//      ROW record: the owner gone -> None; its GetWorldLocation where the
-//      call reaches the stock fixed getter (method_getters' g_loc_verdicts)
-//      is the transform store's SIM position read here (no point built);
-//      a class or instance with its own GetWorldLocation is called by
-//      attribute, counted (python_locations). The owner's containing set:
+//      ROW record: the owner gone -> None; its location is its C
+//      GetWorldLocation's transform store SIM position, read here (routed
+//      by TYPE, frames_rows.h sim_world_location: a class or instance with
+//      its own GetWorldLocation is never called). The owner's containing set:
 //      an ObjectClass's C GetContainingSet (a patch or an override seen by
 //      Python callers only; checkpoint A sweep A8c-4); only an owner that
 //      is no ObjectClass is asked by attribute, counted python_containing.
@@ -99,8 +98,8 @@
 //                                     record
 //   audio_attached_node(pid) -> node | None
 //                                     the record's node (None: no record)
-//   audio_attach_counts() -> dict     python_nodes, python_locations,
-//                                     python_containing, python_offsets
+//   audio_attach_counts() -> dict     python_nodes, python_containing,
+//                                     python_offsets
 //   audio_attach_clear()              every record and count dropped
 #pragma once
 

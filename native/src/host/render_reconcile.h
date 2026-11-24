@@ -25,10 +25,10 @@
 //       out of the viewed frame: hidden;
 //       no cull centre: no decision;
 //       else render_scope.within_draw_distance(GetWorldLocation() + the
-//       view offset, centre, shown) -- the SIM pose: the transform store
-//       read where the call reaches the stock fixed getter (method_getters'
-//       verdict), else the class's own method called, counted
-//       `python_locations`; never the drawn pose -- `shown` = realized and
+//       view offset, centre, shown) -- the SIM pose: the ship's C
+//       getter's transform store read (routed by TYPE, frames_rows.h
+//       sim_world_location: a patched or overridden GetWorldLocation is
+//       never called); never the drawn pose -- `shown` = realized and
 //       its instance not scope-hidden
 //       when the walk began (the deleted `hidden = session.scope_hidden`
 //       snapshot);
@@ -65,8 +65,7 @@
 //       view: the viewed set (not None); player: the game's player or
 //       None; centre: (x, y, z) in view coordinates or None; realize:
 //       realize(set, ships) for each set with ships to realize
-//   render_reconcile_counts() -> {"python_offsets", "python_locations",
-//       "python_containing": n}
+//   render_reconcile_counts() -> {"python_offsets", "python_containing": n}
 //   render_reconcile_reset_counts()      (reset_mission_state)
 //   render_reconcile_ships(set) -> list  the walk's read of a set's ships
 //                                        (tests)
