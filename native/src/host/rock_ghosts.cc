@@ -97,13 +97,6 @@ struct Peer {
     const cb::ObjectRow* row;      // kRow
 };
 
-int isinstance_of(PyObject* obj, const char* module, const char* cls) {
-    const py::object c = module_attr(module, cls);
-    const int r = PyObject_IsInstance(obj, c.ptr());
-    if (r < 0) throw py::error_already_set();
-    return r;
-}
-
 Peer classify(PyObject* obj) {
     if (obj == Py_None) return {Kind::kNone, obj, nullptr};
     // A chunk by its REAL type (debris_chunks.h is_chunk; F3, checkpoint A
@@ -291,13 +284,19 @@ double contact_radius(const Peer& p) {
 // offset_between_sets; this one keeps frames.py's SetClass isinstance test
 // and the step's statuses, its counts its own.)
 std::optional<V3> offset_between(const py::object& sa, const py::object& sb) {
+    // frames.py's isinstance(s, SetClass) (a Python class: no record is read
+    // by this answer; a set's row is by frames_rows::handle_of).
+    const py::object set_cls = module_attr("engine.appc.sets", "SetClass");
+    const auto is_set = [&set_cls](const py::object& s) {
+        const int r = PyObject_IsInstance(s.ptr(), set_cls.ptr());
+        if (r < 0) throw py::error_already_set();
+        return r != 0;
+    };
     if (sa.is(sb)) {
-        if (isinstance_of(sa.ptr(), "engine.appc.sets", "SetClass"))
-            return V3{0.0, 0.0, 0.0};
+        if (is_set(sa)) return V3{0.0, 0.0, 0.0};
         return std::nullopt;
     }
-    if (isinstance_of(sa.ptr(), "engine.appc.sets", "SetClass") &&
-        isinstance_of(sb.ptr(), "engine.appc.sets", "SetClass")) {
+    if (is_set(sa) && is_set(sb)) {
         const std::int64_t ha = frames_rows::handle_of(sa);
         const std::int64_t hb = frames_rows::handle_of(sb);
         if (ha >= 0 && hb >= 0) {

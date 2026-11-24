@@ -2922,15 +2922,6 @@ int is_real_ship(PyObject* o) {
     return t;
 }
 
-// isinstance(o, <module>.<name>): 1, 0, -1.
-int is_mod_instance(PyObject* o, const char* module, const char* name) {
-    PyObject* cls = mod_attr(module, name);
-    if (cls == nullptr) return -1;
-    const int t = PyObject_IsInstance(o, cls);
-    Py_DECREF(cls);
-    return t;
-}
-
 // _release_own_ids(obj): the object's own id, and a ship's subsystems'.
 int release_own_ids(PyObject* obj) {
     PyObject* ids_mod = PyImport_ImportModule("engine.core.ids");  // the import
@@ -3901,7 +3892,12 @@ int broadcast_deleted(PyObject* obj) {
 
 int release_ids(PyObject* obj) {
     cxx_errors::fault_point("objects.release_ids");  // as broadcast_deleted's
-    const int t = is_mod_instance(obj, "engine.appc.projectiles", "Torpedo");
+    // isinstance(obj, projectiles.Torpedo): a torpedo has nothing attached
+    // (only the scan below is skipped; no record is read by this answer).
+    PyObject* torp = mod_attr("engine.appc.projectiles", "Torpedo");
+    if (torp == nullptr) return -1;
+    const int t = PyObject_IsInstance(obj, torp);
+    Py_DECREF(torp);
     if (t < 0 || release_own_ids(obj) < 0) return -1;
     if (!t) {
         PyObject* one = PyTuple_Pack(1, obj);

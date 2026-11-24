@@ -820,7 +820,6 @@ HELPERS = {
     (_HB + "objects_native.cc", "objects::call_meth_void"): H(obj=0, name=1),
     (_HB + "objects_native.cc", "objects::call_mod_none"): H(mod=0, name=1),
     (_HB + "objects_native.cc", "objects::cast_to"): H(name=0, module='engine.appc.objects'),
-    (_HB + "objects_native.cc", "objects::is_mod_instance"): H(mod=1, name=2),
     (_HB + "objects_native.cc", "objects::ncall"): H(name=1, gated=True),
     (_HB + "objects_native.cc", "objects::new_event"): H(name=(0, 1), module='App'),
     (_HB + "objects_native.cc", "objects::objects_global"): H(name=0, module='engine.appc.objects'),
@@ -846,7 +845,6 @@ HELPERS = {
     (_HB + "radiation_chunk.cc", "radiation_chunk::call_attr"): H(obj=0, name=1),
     (_HB + "radiation_chunk.cc", "radiation_chunk::implements"): H(name=1),
     # rock_ghosts.cc
-    (_HB + "rock_ghosts.cc", "rock_ghosts::isinstance_of"): H(mod=1, name=2),
     (_HB + "rock_ghosts.cc", "rock_ghosts::module_attr"): H(mod=0, name=1),
     # rocks_native.cc
     (_HB + "rocks_native.cc", "rocks::call_mod_void"): H(mod=0, name=1),
