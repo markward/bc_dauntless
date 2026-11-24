@@ -386,10 +386,12 @@ def test_an_offset_whose_components_float_refuses_is_refused():
     ship.set_manual_target_offset(TGPoint3(1.0, 2.0, 3.0))
     bad = TGPoint3(0.0, 0.0, 0.0)
     bad.x = "not a number"
+    row = _dump(ship)
     with pytest.raises(ValueError):
         ship._manual_target_offset = bad
     m = ship._manual_target_offset
     assert (m.x, m.y, m.z) == (1.0, 2.0, 3.0)
+    assert repr(_dump(ship)) == repr(row)    # nothing written (A4, m17)
 
 
 def test_the_engine_writers_never_refuse():

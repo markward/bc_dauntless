@@ -147,13 +147,21 @@ def test_set_event_flag_single_arg_applies_to_names_added_later():
 def test_set_event_flag_re_registers_a_group_dropped_from_live():
     """host_loop.reset_sdk_globals unlists every group on every mission swap
     (THE GROUP REGISTRY, native/src/host/objects_native.h); SetEventFlag
-    lists the group again (the deleted `_live.add`)."""
-    grp = ObjectGroup()
+    lists the group again (the deleted `_live.add`), and the relisted group
+    hears the next AddObjectToSet (checkpoint A sweep A4, m18)."""
+    grp = ObjectGroup(); grp.AddName("Lisa")
     assert _h.object_group_is_listed(grp)
     _h.object_groups_unlist()     # simulate reset_sdk_globals on a mission swap
     assert not _h.object_group_is_listed(grp)
     grp.SetEventFlag(App.ObjectGroup.ENTERED_SET)
     assert _h.object_group_is_listed(grp)
+    rec = _Recorder()
+    w = App.TGPythonInstanceWrapper(); w.SetPyWrapper(rec)
+    App.g_kEventManager.AddBroadcastPythonMethodHandler(
+        App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET, w, "Entered", grp)
+    pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
+    ship = _ship(); pSet.AddObjectToSet(ship, "Lisa")
+    assert rec.events == [("in", ship, grp)]
 
 
 # ── The name index (phase 6 A3; native since C runtime phase 2 Task 8):
