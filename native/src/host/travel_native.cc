@@ -177,6 +177,22 @@ std::unordered_map<std::int64_t, std::vector<wp::Obstacle>>& system_bodies() {
 // its own C getters, which read the record.
 bool is_object(PyObject* o) { return objects::is_object_class(o) != 0; }
 
+// The entry the frame helpers below (containing_set, world_location) are
+// running under, for their refusal's name: a dash entry names itself for
+// its whole body (EntryScope); anything else is the in-system warp's
+// (InSystemWarp, a flight's step, the test seams). The GIL is held, and a
+// scope restores the outer name, so Python run inside an entry that
+// re-enters another leaves this one's name as it was.
+const char* g_entry = "in-system warp";
+
+struct EntryScope {
+    const char* outer;
+    explicit EntryScope(const char* entry) : outer(g_entry) { g_entry = entry; }
+    ~EntryScope() { g_entry = outer; }
+    EntryScope(const EntryScope&) = delete;
+    EntryScope& operator=(const EntryScope&) = delete;
+};
+
 // An object that is no ObjectClass has no native record and no Python path
 // (rulings T14-1, CPA-17 OD-A2 / OD-A5): RuntimeError "<entry>: no native
 // record (<type>)". The entries that write check the thread first
@@ -190,13 +206,13 @@ bool is_object(PyObject* o) { return objects::is_object_class(o) != 0; }
 // frames.containing_set(obj): an ObjectClass's own C getter (None for None).
 py::object containing_set(py::handle obj) {
     if (obj.is_none()) return py::none();
-    if (!is_object(obj.ptr())) no_record(obj, "in-system warp");
+    if (!is_object(obj.ptr())) no_record(obj, g_entry);
     return steal(objects::get_containing_set(obj.ptr(), nullptr));
 }
 
 // `obj.GetWorldLocation()` as (x, y, z): ObjectClass's C getter.
 V3 world_location(py::handle obj) {
-    if (!is_object(obj.ptr())) no_record(obj, "in-system warp");
+    if (!is_object(obj.ptr())) no_record(obj, g_entry);
     return xyz(steal(mg::get_world_location(obj.ptr(), nullptr)));
 }
 
@@ -1513,6 +1529,7 @@ void dash_engage(py::handle player, const py::object& st, py::object flight) {
 
 // dash.drop_out(player, reason).
 void dash_drop_out(py::handle player, const std::string& reason) {
+    const EntryScope entry("dash.drop_out");
     py::object st = dash_state(player);
     if (st.is_none()) return;
     py::object flight = st_get(st, "flight");
@@ -1568,6 +1585,7 @@ namespace {
 
 // dash.tick(player, dt).
 void dash_tick(py::handle player, double dt) {
+    const EntryScope entry("dash.tick");
     py::object st = dash_state(player);
     if (st.is_none()) {
         step_arrival_turn(player, dt);
@@ -1608,6 +1626,7 @@ double align_duration(py::handle ship, py::handle heading);  // below (the warp 
 // dash.start_set_course.
 bool dash_start_set_course(py::handle player, py::handle dest_set, py::object placement_name,
                            py::handle queues, py::handle button, py::handle course) {
+    const EntryScope entry("dash.start_set_course");
     if (dest_set.is_none()) return false;
     // The destination is read through SetClass's own lookup
     // (set_iteration::get_object): a destination that is no SetClass is
@@ -1666,6 +1685,7 @@ bool dash_start_set_course(py::handle player, py::handle dest_set, py::object pl
 
 // dash.start_heading.
 bool dash_start_heading(py::handle player, py::handle queues, py::handle button) {
+    const EntryScope entry("dash.start_heading");
     py::object src = player.is_none() ? py::object(py::none()) : containing_set(player);
     if (src.is_none()) {
         if (!button.is_none())
@@ -1699,6 +1719,7 @@ bool dash_start_heading(py::handle player, py::handle queues, py::handle button)
 
 // dash.abandon.
 void dash_abandon(py::handle ship) {
+    const EntryScope entry("dash.abandon");
     cancel_arrival_turn(ship);
     py::object st = dash_state(ship);
     if (st.is_none()) return;

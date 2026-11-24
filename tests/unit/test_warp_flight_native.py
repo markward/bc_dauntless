@@ -652,3 +652,26 @@ def test_in_system_warp_refuses_a_rowless_target_type():
     # A real target is flown at, as ever.
     assert ship.InSystemWarp(_ship("T", pos=(0.0, 1000.0, 0.0)), 100.0) == 1
 
+
+
+class _DuckWaypoint:
+    """A placement that is no ObjectClass, as a set will hold one."""
+
+
+def test_a_travel_refusal_names_the_entry_that_was_called():
+    """The "no native record" refusal of a target or body that is no
+    ObjectClass names the entry it was raised under: a Set Course dash
+    says dash.start_set_course, not "in-system warp" (fix round 1, M4);
+    a refusal with no dash running keeps the in-system warp's name, also
+    after a dash entry has raised."""
+    dest = _set("Dest")
+    player = _ship("P", dest)
+    dest.AddObjectToSet(_DuckWaypoint(), "wp")
+    with pytest.raises(RuntimeError) as e:
+        _h.dash_start_set_course(player, dest, "wp", {}, None, None)
+    assert str(e.value) == \
+        "dash.start_set_course: no native record (_DuckWaypoint)"
+    assert _h.dash_state(player) is None
+    with pytest.raises(RuntimeError) as e:
+        _h.warp_target_local(player, _DuckWaypoint())
+    assert str(e.value) == "in-system warp: no native record (_DuckWaypoint)"
