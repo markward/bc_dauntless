@@ -86,13 +86,15 @@ PyObject* ncall0(PyObject* obj, const char* name) {
     return got == 1 ? out : nullptr;
 }
 
-// `obj.<name>(arg)` as native code calls it: a METH_O C function the method
-// table installed, else the attribute. NEW.
+// `obj.<name>(arg)` AS NATIVE CODE CALLS IT (method_table::call_native, any
+// calling convention; checkpoint A sweep A8c-4, M19, OD-C10): the C function,
+// the attribute only for an object no App class declares `name` on. NEW.
 PyObject* ncall1(PyObject* obj, const char* name, PyObject* arg) {
-    if (const method_table::Entry* e = method_table::resolve_fixed(obj, name))
-        if (e->impl.kind == method_table::Kind::kFixed && e->flags == METH_O)
-            return e->impl.fn(obj, arg);
-    return PyObject_CallMethod(obj, name, "O", arg);
+    PyObject* pyname = PyUnicode_InternFromString(name);
+    if (pyname == nullptr) return nullptr;
+    PyObject* r = method_table::call_native(obj, name, pyname, &arg, 1);
+    Py_DECREF(pyname);
+    return r;
 }
 
 int has_attr(PyObject* obj, const char* name) {

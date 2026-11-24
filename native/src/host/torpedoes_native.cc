@@ -6,6 +6,7 @@
 #include "event_bus.h"
 #include "object_ids.h"
 #include "callout.h"
+#include "method_table.h"
 
 #include <cmath>
 #include <cstdint>
@@ -129,6 +130,18 @@ PyObject* mod_attr(const char* mod, const char* name) {
 // `<mod>.<fn>(*args)`, the function looked up at call time. NEW.
 PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*> args) {
     return callout::call_mod(mod, fn, args, callout::NoneEntry::kKeep);
+}
+
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
+// checkpoint A sweep A8c-4): the C function of the first App class on
+// obj's MRO that declares `name`, else (none does: a test double) the
+// attribute. A patch or a subclass override is seen by Python callers only.
+// NEW, or nullptr.
+PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    Ref pyname(PyUnicode_InternFromString(name));
+    if (!pyname) return nullptr;
+    return method_table::call_native(obj, name, pyname.get(), args.begin(),
+                                     static_cast<Py_ssize_t>(args.size()));
 }
 
 const char* kProj = "engine.appc.projectiles";
@@ -1939,9 +1952,10 @@ PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         offs.push_back(o);
     }
     if (offs.empty()) return PyList_New(0);
-    Ref loc(PyObject_CallMethod(observer, "GetWorldLocation", nullptr));
+    // The observer's C getters (checkpoint A sweep A8c-4, M3).
+    Ref loc(ncall(observer, "GetWorldLocation", {}));
     if (!loc) return nullptr;
-    Ref vel(PyObject_CallMethod(observer, "GetVelocityTG", nullptr));
+    Ref vel(ncall(observer, "GetVelocityTG", {}));
     if (!vel) return nullptr;
     double o[3], ov[3];
     if (xyz_of(loc.get(), o) < 0 || xyz_of(vel.get(), ov) < 0) return nullptr;
@@ -2168,8 +2182,8 @@ PyObject* register_torpedo(PyObject* t, PyObject* kset) {
             if (!imp) return nullptr;
             const int yes = PyObject_IsTrue(imp.get());
             if (yes < 0) return nullptr;
-            set.reset(yes ? PyObject_CallMethod(src.get(), "GetContainingSet", nullptr)
-                          : Py_NewRef(Py_None));
+            // The source's C GetContainingSet (checkpoint A sweep A8c-4, M1).
+            set.reset(yes ? ncall(src.get(), "GetContainingSet", {}) : Py_NewRef(Py_None));
             if (!set) return nullptr;
         }
     } else {
@@ -2271,7 +2285,7 @@ PyObject* expire_torpedo(PyObject* t) {
     Ref kset(objects::containing_set_of(t));
     if (!kset) return nullptr;
     if (kset.get() != Py_None) {
-        Ref name(PyObject_CallMethod(t, "GetName", nullptr));
+        Ref name(ncall(t, "GetName", {}));  // its C GetName (A8c-4, M2)
         if (!name) return nullptr;
         r.reset(PyObject_CallMethod(kset.get(), "RemoveObjectFromSet", "O", name.get()));
         if (!r) return nullptr;

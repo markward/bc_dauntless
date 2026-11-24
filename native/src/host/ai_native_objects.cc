@@ -2975,7 +2975,15 @@ PyObject* cnd_add_condition(PyObject* self, PyObject* cond) {
     }
     // register = getattr(cond, "RegisterExternalFunctions", None);
     // if callable(register): register(self)
-    {
+    // A ConditionScript's is its C function (checkpoint A sweep A8c-4,
+    // method_table.h THE RULE); only a condition no App class declares it
+    // on (a TGCondition, a double) is asked by attribute.
+    if (method_table::resolve_fixed(cond, "RegisterExternalFunctions") != nullptr) {
+        PyObject* a[1] = {self};
+        Ref rr(method_table::call_native(cond, "RegisterExternalFunctions",
+                                         n->register_external_functions, a, 1));
+        if (!rr) return nullptr;
+    } else {
         Ref reg(getattr_or(cond, n->register_external_functions, Py_None));
         if (!reg) return nullptr;
         if (PyCallable_Check(reg.get())) {

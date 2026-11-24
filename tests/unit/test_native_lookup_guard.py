@@ -778,6 +778,7 @@ HELPERS = {
     (_HB + "objects_native.cc", "objects::call_mod_none"): H(mod=0, name=1),
     (_HB + "objects_native.cc", "objects::cast_to"): H(name=0, module='engine.appc.objects'),
     (_HB + "objects_native.cc", "objects::is_mod_instance"): H(mod=1, name=2),
+    (_HB + "objects_native.cc", "objects::ncall"): H(name=1, gated=True),
     (_HB + "objects_native.cc", "objects::new_event"): H(name=(0, 1), module='App'),
     (_HB + "objects_native.cc", "objects::objects_global"): H(name=0, module='engine.appc.objects'),
     (_HB + "objects_native.cc", "objects::set_get_object"): H(name=2, module='engine.appc.objects'),
@@ -830,7 +831,7 @@ HELPERS = {
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::fire"): H(name=1, module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::has_attr"): H(obj=0, name=1),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall0"): H(obj=0, name=1, gated=True),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall1"): H(obj=0, name=1),
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::ncall1"): H(name=1, gated=True),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::post"): H(name=(0, 1), module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::repair_event"): H(name=1, module='App'),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::threshold_event"): H(name=1, module='App'),
@@ -871,6 +872,7 @@ HELPERS = {
     # torpedoes_native.cc
     (_HB + "torpedoes_native.cc", "torpedoes::mcall"): H(mod=0, name=1),
     (_HB + "torpedoes_native.cc", "torpedoes::mod_attr"): H(mod=0, name=1),
+    (_HB + "torpedoes_native.cc", "torpedoes::ncall"): H(name=1, gated=True),
     (_HB + "torpedoes_native.cc", "torpedoes::post_set_transition"): H(name=1, module='App'),
     # walk_support.h
     (_HB + "walk_support.h", "walk_support::getattr_or_null"): H(obj=0, name=1),
@@ -881,10 +883,8 @@ HELPERS = {
     (_HB + "weapons_native.cc", "weapons::has"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::mattr"): H(mod=0, name=1),
     (_HB + "weapons_native.cc", "weapons::mcall"): H(mod=0, name=1),
-    # Review m5, A8c-4's: gated by resolve_fixed, but a non-kFixed entry, METH_FASTCALL
-    # without KEYWORDS and METH_VARARGS|METH_KEYWORDS still fall to the attribute (no
-    # caller reaches one today: StopFiring, METH_O). Ungate it here if A8c-4 keeps it.
-    (_HB + "weapons_native.cc", "weapons::ncall"): H(obj=0, name=1, gated=True),
+    # Review m5: method_table::call_native since A8c-4 (every calling convention).
+    (_HB + "weapons_native.cc", "weapons::ncall"): H(name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall0"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::opt_attr"): H(obj=0, name=1),
     (_HB + "weapons_native.cc", "weapons::post"): H(name=(0, 1), module='App'),
@@ -941,8 +941,12 @@ ALLOW = {
     (_HB + "ai_native_objects.cc", "ai_objects::methods::ai_get_focus_ais"): (
         ("HasFocus",), "fallback: no AiNode row (r == nullptr): a non-engine node"),
     (_HB + "ai_native_objects.cc", "ai_objects::methods::ai_reset"): (("Reset",), _SCRIPT),
-    (_HB + "ai_native_objects.cc", "ai_objects::methods::cnd_add_condition"): (
-        ("AddHandler",), "fallback: condition_handle(cond) < 0: no Condition row"),
+    (_HB + "ai_native_objects.cc", "ai_objects::methods::cnd_add_condition"): [
+        (("AddHandler",), "fallback: condition_handle(cond) < 0: no Condition row"),
+        (("RegisterExternalFunctions",),
+         "fallback: resolve_fixed(cond, \"RegisterExternalFunctions\") is null (no App "
+         "class declares it: a TGCondition, a double); a ConditionScript's is call_native "
+         "(A8c-4)")],
     (_HB + "ai_native_objects.cc", "ai_objects::methods::cec_add_condition"): (
         ("AddHandler",), "fallback: condition_handle(cond) < 0: no Condition row"),
     (_HB + "ai_native_objects.cc", "ai_objects::methods::cec_remove_condition"): (
@@ -1128,6 +1132,16 @@ ALLOW = {
     (_HB + "object_ids.cc", "object_ids::obj_id"): (
         ("GetObjID",), "fallback: not a native base (native_base::check false)"),
     # objects_native.cc
+    (_HB + "objects_native.cc", "objects::collect_in_set"): (("GetObject",), _PROBE),
+    (_HB + "objects_native.cc", "objects::py_object_get_object"): (("GetObject",), _PROBE),
+    (_HB + "objects_native.cc", "objects::py_physics_get_object"): (("GetObject",), _PROBE),
+    (_HB + "objects_native.cc", "objects::py_broadcast_deleted"): (("GetName",), _PROBE),
+    (_HB + "objects_native.cc", "objects::py_broadcast_membership"): (("GetName",), _PROBE),
+    (_HB + "objects_native.cc", "objects::set_object_named"): (
+        ("GetObject",),
+        "python callee: the null set's own GetObject (engine/appc/sets.py _NullSet, BC's "
+        "NULL pSet: the engine's search of every set; gate: isinstance(pset, _NullSet)); "
+        "every other set's is SetClass's C GetObject (ncall: call_native, A8c-4)"),
     (_HB + "objects_native.cc", "objects::get_random_point_on_model"): (
         ("instance_surface_points",), _FACADE),
     (_HB + "objects_native.cc", "objects::get_containing_set_name"): (("GetName",), _SETNAME),
@@ -1168,6 +1182,8 @@ ALLOW = {
     (_HB + "shuttle_native.cc", "shuttle_native::lose"): (("GetName",), _SETNAME),
     (_HB + "shuttle_native.cc", "shuttle_native::player_presence"): (("GetName",), _SETNAME),
     # subsystem_deliveries.cc
+    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::b_repair_add"): (
+        ("AddToRepairList",), _PROBE),
     (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::stop_weapons"): (
         ("GetPhaserSystem", "GetPulseWeaponSystem", "GetTorpedoSystem", "StopFiring"),
         "fallback: resolve_fixed(ship, getter) is null (a double); StopFiring a hasattr "
@@ -1218,16 +1234,6 @@ ALLOW = {
 # its site (TRANSITIONAL_UNFLAGGED lists the few that name an unflagged one).
 TRANSITIONAL = {
     # (ii) C App methods by attribute: A8c-4.
-    (_HB + "torpedoes_native.cc", "torpedoes::register_torpedo"): (
-        ("GetContainingSet",), "A8c-4: M1"),
-    (_HB + "torpedoes_native.cc", "torpedoes::expire_torpedo"): (("GetName",), "A8c-4: M2"),
-    (_HB + "torpedoes_native.cc", "torpedoes::reg::py_incoming_ids"): (
-        ("GetWorldLocation", "GetVelocityTG"), "A8c-4: M3"),
-    (_HB + "weapons_native.cc", "weapons::play_launch_sound"): (("GetNode",), "A8c-4: M4"),
-    (_HB + "weapons_native.cc", "weapons::b_spawn"): (
-        ("SetTranslateXYZ",), "A8c-4: M5 objects::write_position"),
-    (_HB + "subsystems_native.cc", "subsystems::iter_subsystems"): (
-        ("GetChildSubsystem",), "A8c-4: M6"),
     (_HB + "audio_attach.cc", "audio_attach::owner_set"): (
         ("GetContainingSet",),
         "A8c-4: M7 -- A8c-4 adds the ObjectClass -> objects::get_containing_set arm; the "
@@ -1238,11 +1244,6 @@ TRANSITIONAL = {
         "A8c-4: M8 -- the Python-override arm to frames.containing_set goes; an "
         "ObjectClass reads its C getter; the attribute arm stays for a non-ObjectClass "
         "player and becomes a `fallback:` ALLOW"),
-    (_HB + "objects_native.cc", "objects::place_object_by_name"): (
-        ("GetObject", "GetWorldLocation", "GetWorldRotation"), "A8c-4: M9"),
-    (_HB + "objects_native.cc", "objects::collect_in_set"): (("GetObject",), "A8c-4: M10"),
-    (_HB + "objects_native.cc", "objects::py_broadcast_membership"): (
-        ("GetName",), "A8c-4: M11"),
     (_HB + "aitree.cc", "aitree::detach_by_attributes"): (("HasFocus",), "A8c-4: M12"),
     (_HB + "aitree.cc", "aitree::plain_step_impl"): (
         ("GetScriptInstance",), "A8c-4: M13 (replay the AI vectors)"),
@@ -1271,50 +1272,19 @@ TRANSITIONAL = {
         ("GetWorldLocation",), "A6-4: the record_of-shaped gate (no store row) -- a real "
                                "ObjectClass before configure() takes the attribute; A6-4 "
                                "re-gates by type (Ruling CPA-25)"),
-    (_HB + "subsystem_deliveries.cc", "subsystem_deliveries::b_repair_add"): (
-        ("AddToRepairList",), "A8c-4: M19 ncall1 -> call_native (its fast path needs kFixed "
-                              "AND METH_O)"),
-    (_HB + "host_bindings.cc", "rating::rate"): (
-        ("ObjectGroupWithInfo_Cast",), "A8c-4: M20 the C function directly"),
-    (_HB + "objects_native.cc", "objects::store_position"): (
-        ("get_store",), "A8c-4: M21 the C store directly"),
-    (_HB + "objects_native.cc", "objects::store_rotation"): (
-        ("get_store",), "A8c-4: M21 the C store directly"),
-    (_HB + "ai_native_objects.cc", "ai_objects::methods::cnd_add_condition"): (
-        ("RegisterExternalFunctions",),
-        "A8c-4: finding (not in the plan): ConditionScript.RegisterExternalFunctions is C "
-        "(ai.def) and is asked by attribute with no gate"),
     (_HB + "breakup_native.cc", "breakup::silence"): (
         ("stop_emitting",),
         "A8c-4: finding (not in the plan): AnimTSParticleController.stop_emitting is C "
         "(particle.def), called by attribute"),
-    (_HB + "objects_native.cc", "objects::py_object_get_object"): (
-        ("GetObject",), "A8c-4: finding (not in the plan): SetClass.GetObject is C (set.def); "
-                        "M9/M10's shape"),
-    (_HB + "objects_native.cc", "objects::py_physics_get_object"): (
-        ("GetObject",), "A8c-4: finding (not in the plan): SetClass.GetObject is C (set.def); "
-                        "M9/M10's shape"),
-    (_HB + "objects_native.cc", "objects::py_broadcast_deleted"): (
-        ("GetName",), "A8c-4: finding (not in the plan): M11's twin"),
-    (_HB + "shuttle_native.cc", "shuttle_native::get_object"): (
-        ("GetObject",), "A8c-4: finding (not in the plan): SetClass.GetObject is C (set.def; "
-                        "the comment says Python, stale)"),
     (_HB + "proximity_pass.cc", "proxpass::location_is_stored"): (
         ("GetWorldLocation",),
         "A8c-4: finding (not in the plan): an override test (type's GetWorldLocation vs "
         "ObjectClass's) decides the stored-location path -- an unlisted honour arm"),
-    (_HB + "weapons_native.cc", "weapons::firing_ship_node"): (
-        ("GetNode",), "A8c-4: finding (not in the plan): M4's twin (ObjectClass.GetNode is C)"),
 }
 
 # TRANSITIONAL rows whose site no rule flags, and why the row names it anyway
 # (each must also be a TRANSITIONAL row; it goes stale when a rule flags it).
 TRANSITIONAL_UNFLAGGED = {
-    (_HB + "objects_native.cc", "objects::store_position"): (
-        ("get_store",), "M21: transform_store.get_store is a Python function, no thin wrapper "
-                        "(R4) and no host builtin (R3), yet it hands back the C store"),
-    (_HB + "objects_native.cc", "objects::store_rotation"): (
-        ("get_store",), "M21: as store_position"),
     (_HB + "render_reconcile.cc", "render_reconcile::containing_set"): (
         ("containing_set",), "M8's override arm calls frames.containing_set, a Python "
                              "function (no rule flags a Python callee); A8c-4 deletes it"),

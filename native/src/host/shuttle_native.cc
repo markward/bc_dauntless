@@ -278,9 +278,10 @@ PyObject* get_set(PyObject* name) {
     return call_attr(sm.get(), n.GetSet, {name});
 }
 
-// `pSet.GetObject(name)` (SetClass is Python). NEW, or nullptr.
+// `pSet.GetObject(name)`: SetClass's C GetObject (objects_native.h
+// set_object_named; checkpoint A sweep A8c-4). NEW, or nullptr.
 PyObject* get_object(PyObject* pset, PyObject* name) {
-    return call_attr(pset, n.GetObject, {name});
+    return objects::set_object_named(pset, name);
 }
 
 int as_double(PyObject* x, double* out) {

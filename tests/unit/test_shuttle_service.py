@@ -105,9 +105,14 @@ def test_both_regions_get_a_lane_point(world):
 
 def test_the_lane_axis_holds_its_anchor_across_python_calls(world, monkeypatch):
     """The C `_lane_axis` holds its `_ANCHORS` entry STRONGLY across the
-    Python calls it makes (the station lookup, the hardpoint, home_stations)
-    before `_anchor_pose` reads it again: a caller that replaces the entry
-    mid-call (`ss._ANCHORS` is the C dict) must not free it under the C."""
+    Python calls it makes (the hardpoint callout, home_stations) before
+    `_anchor_pose` reads it again: a caller that replaces the entry mid-call
+    (`ss._ANCHORS` is the C dict) must not free it under the C. The station
+    lookup is SetClass's C GetObject (checkpoint A sweep A8c-4), so an
+    instance patch of the set's GetObject is not called; the hardpoint
+    callout (MissionLib's, by name at each call) is the Python call that
+    replaces the entry."""
+    import MissionLib
     finalized = []
 
     class _Anchor(str):
@@ -118,21 +123,22 @@ def test_the_lane_axis_holds_its_anchor_across_python_calls(world, monkeypatch):
     pSet.DeleteObjectFromSet(ss.LANE_NAME)
     assert pSet.GetObject(ss.LANE_NAME) is None
     monkeypatch.setitem(ss._ANCHORS, "Starbase12", _Anchor("Starbase 12"))
-    orig = pSet.GetObject
+    orig = MissionLib.GetPositionOrientationFromProperty
     seen = []
 
-    def get_object(name):
-        found = orig(name)
-        if isinstance(name, _Anchor) and not seen:
+    def hardpoint(station, prop):
+        if not seen:
             ss._ANCHORS["Starbase12"] = "Starbase 12"
-            del name                        # the frame's own reference
             seen.append(bool(finalized))    # freed now = the C held none
-        return found
+        return orig(station, prop)
 
-    monkeypatch.setattr(pSet, "GetObject", get_object)
+    monkeypatch.setattr(MissionLib, "GetPositionOrientationFromProperty", hardpoint)
+    patched = []
+    monkeypatch.setattr(pSet, "GetObject", lambda name: patched.append(name))
     ss.on_region_built(pSet, "Starbase12")
     assert seen == [False]
-    assert orig(ss.LANE_NAME) is not None
+    assert patched == []                    # the C GetObject, not the patch
+    assert type(pSet).GetObject(pSet, ss.LANE_NAME) is not None
     assert finalized == [True]
 
 

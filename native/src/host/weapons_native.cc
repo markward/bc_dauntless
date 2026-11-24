@@ -20,6 +20,7 @@
 #include "effect_drain.h"
 #include "method_table.h"
 #include "native_base.h"
+#include "objects_native.h"
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
 
@@ -118,31 +119,16 @@ PyObject* ncall0(PyObject* obj, const char* name) {
     return n == nullptr ? nullptr : sh::c_call0(obj, n);
 }
 
-// `obj.<name>(*args)` as native code calls it: a fixed entry of METH_O /
-// fastcall, else the attribute. NEW.
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
+// checkpoint A sweep A8c-4, the review's m5): method_table::call_native, so
+// an installed C function of ANY calling convention is called (call_fixed),
+// and only an object no App class on whose MRO declares `name` (a test
+// double) is asked by attribute. NEW, or nullptr.
 PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    if (const method_table::Entry* e = method_table::resolve_fixed(obj, name)) {
-        if (e->impl.kind == method_table::Kind::kFixed) {
-            if (e->flags == METH_NOARGS && args.size() == 0) return e->impl.fn(obj, nullptr);
-            if (e->flags == METH_O && args.size() == 1) return e->impl.fn(obj, *args.begin());
-            if (e->flags == (METH_FASTCALL | METH_KEYWORDS)) {
-                std::vector<PyObject*> v(args);
-                auto f = reinterpret_cast<_PyCFunctionFastWithKeywords>(
-                    reinterpret_cast<void (*)()>(e->impl.fn));
-                return f(obj, v.data(), static_cast<Py_ssize_t>(v.size()), nullptr);
-            }
-            if (e->flags == METH_VARARGS) {
-                Ref t(PyTuple_New(static_cast<Py_ssize_t>(args.size())));
-                if (!t) return nullptr;
-                Py_ssize_t i = 0;
-                for (PyObject* a : args) PyTuple_SET_ITEM(t.get(), i++, Py_NewRef(a));
-                return e->impl.fn(obj, t.get());
-            }
-        }
-    }
-    Ref f(PyObject_GetAttrString(obj, name));
-    if (!f) return nullptr;
-    return call(f.get(), args);
+    PyObject* n = nm(name);
+    if (n == nullptr) return nullptr;
+    return method_table::call_native(obj, name, n, args.begin(),
+                                     static_cast<Py_ssize_t>(args.size()));
 }
 
 // getattr(obj, name, None): NEW (None when absent).
@@ -2392,10 +2378,13 @@ PyObject* firing_ship_node(PyObject* bank) {
     Ref ship(ncall0(parent.get(), "GetParentShip"));
     if (!ship) return nullptr;
     if (ship.get() == Py_None) Py_RETURN_NONE;
-    Ref getter(getattr_none(ship.get(), "GetNode"));
-    if (!getter) return nullptr;
-    if (getter.get() == Py_None) Py_RETURN_NONE;
-    return PyObject_CallNoArgs(getter.get());
+    // getattr(ship, "GetNode", None): the ship's C GetNode (checkpoint A
+    // sweep A8c-4), the attribute only for an object no App class declares
+    // it on (has / ncall: resolve_fixed first).
+    const int hn = has(ship.get(), "GetNode");
+    if (hn < 0) return nullptr;
+    if (!hn) Py_RETURN_NONE;
+    return ncall(ship.get(), "GetNode", {});
 }
 
 // _is_local_player_ship: the bank's system's ship is the current game's
@@ -2610,7 +2599,7 @@ int play_launch_sound(PyObject* mod, PyObject* torp) {
     Ref snd(mgr ? PyObject_CallMethod(mgr.get(), "GetSound", "O", name.get()) : nullptr);
     if (!snd) return -1;
     if (snd.get() == Py_None) return 0;
-    Ref node(PyObject_CallMethod(torp, "GetNode", nullptr));
+    Ref node(ncall(torp, "GetNode", {}));  // the torpedo's C GetNode (A8c-4, M4)
     if (!node) return -1;
     if (node.get() == Py_None) return 0;
     Ref r(PyObject_CallMethod(snd.get(), "AttachToNode", "O", node.get()));
@@ -2665,7 +2654,9 @@ int b_spawn(PyObject* ops) {
     // runtime phase 2 Task 11c), never an attribute.
     if (torpedoes::write_source(torp.get(), ship) < 0) return -1;
     {
-        Ref r(PyObject_CallMethod(torp.get(), "SetTranslateXYZ", "ddd", px, py, pz));
+        // SetTranslateXYZ's store write, the C writer (objects_native.h;
+        // checkpoint A sweep A8c-4, M5).
+        Ref r(objects::write_position(torp.get(), px, py, pz));
         if (!r) return -1;
     }
     {

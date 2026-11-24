@@ -4840,8 +4840,16 @@ PyObject* iter_subsystems(PyObject* ship) {
     const Py_ssize_t n = PyNumber_AsSsize_t(n_obj, PyExc_OverflowError);
     Py_DECREF(n_obj);
     if (n == -1 && PyErr_Occurred()) return done(fail());
+    // GetChildSubsystem(i) as native code calls it (method_table::call_native;
+    // checkpoint A sweep A8c-4, M6): the C function, the attribute only for
+    // an object no App class declares it on.
+    static PyObject* const child_name = PyUnicode_InternFromString("GetChildSubsystem");
+    if (child_name == nullptr) return done(fail());
     for (Py_ssize_t i = 0; i < n; ++i) {
-        PyObject* s = PyObject_CallMethod(ship, "GetChildSubsystem", "n", i);
+        PyObject* idx = PyLong_FromSsize_t(i);
+        if (idx == nullptr) return done(fail());
+        PyObject* s = method_table::call_native(ship, "GetChildSubsystem", child_name, &idx, 1);
+        Py_DECREF(idx);
         if (s == nullptr) return done(fail());
         const int rc = add(s);
         Py_DECREF(s);

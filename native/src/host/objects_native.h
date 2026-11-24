@@ -142,6 +142,18 @@ int release_ids(PyObject* obj);
 PyObject* group_post_changed(PyObject* group);
 PyObject* object_init(PyObject* self, PyObject* kind);
 
+// `pSet.GetObject(name)` AS NATIVE CODE CALLS IT (checkpoint A sweep A8c-4,
+// method_table.h THE RULE): SetClass's C GetObject (method_table::
+// call_native), a patch or a subclass override seen by Python callers only;
+// only the null set (engine/appc/sets.py _NullSet, BC's NULL pSet: the
+// engine's search of every set) is asked by attribute. NEW, or nullptr.
+PyObject* set_object_named(PyObject* pset, PyObject* name);
+
+// `ObjectGroupWithInfo_Cast(o)`'s body (the target rating's priority read,
+// host_bindings.cc; checkpoint A sweep A8c-4, M20): `o` if it is an
+// ObjectGroupWithInfo, else None. NEW, or nullptr.
+PyObject* with_info_cast(PyObject* o);
+
 // THE MAIN-THREAD RULE for a native writer of `self`'s record (the C
 // setters' own check, objects_native.cc): 0 on the main thread, else -1
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.

@@ -11289,9 +11289,10 @@ PyMethodDef test_read_radius_def = {
 //     GetShip too (ppentry's AI_NODE_GETSHIP); App's functions and
 //     constants read off the App the caller hands in (the gated SDK
 //     function's __globals__["App"], as its body reads them; the binding
-//     holds no App): ShipClass_Cast, CT_WEAPON_SYSTEM,
-//     ObjectGroupWithInfo_Cast; and the SDK objects' own methods by
-//     attribute (the damage ledger, the target group's info);
+//     holds no App): ShipClass_Cast, CT_WEAPON_SYSTEM; ObjectGroupWithInfo_
+//     Cast is its C body (objects_native.h with_info_cast; checkpoint A
+//     sweep A8c-4, M20), never the App attribute; and the SDK objects' own
+//     methods by attribute (the damage ledger, the target group's info);
 //   * the nine weights, fMinimumFullGoodDistance, bSetShipTarget and
 //     sCurrentTarget from the instance, on every call.
 // A number is used only where Python's arithmetic on it is the double
@@ -11316,7 +11317,7 @@ struct Host {
     PyObject *s_GetShieldPercentage, *s_StartGetSubsystemMatch;
     PyObject *s_GetNextSubsystemMatch, *s_EndGetSubsystemMatch, *s_CT_WEAPON_SYSTEM;
     PyObject *s_GetCombinedConditionPercentage, *s_GetHull, *s_dDamageReceived;
-    PyObject *s_contains, *s_ObjectGroupWithInfo_Cast, *s_pTargetGroup, *s_Priority;
+    PyObject *s_contains, *s_pTargetGroup, *s_Priority;
     PyObject *s_bSetShipTarget, *s_sCurrentTarget, *s_fMinimumFullGoodDistance;
     PyObject* s_weights[9];
     PyObject* r_no_mirror;
@@ -11344,7 +11345,6 @@ Host& host() {
         p->s_GetHull = intern("GetHull");
         p->s_dDamageReceived = intern("dDamageReceived");
         p->s_contains = intern("__contains__");
-        p->s_ObjectGroupWithInfo_Cast = intern("ObjectGroupWithInfo_Cast");
         p->s_pTargetGroup = intern("pTargetGroup");
         p->s_Priority = intern("Priority");
         p->s_bSetShipTarget = intern("bSetShipTarget");
@@ -11536,7 +11536,9 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     // fPriority: ObjectGroupWithInfo_Cast(self.pTargetGroup)[sTarget]["Priority"]
     {
         py::object group = attr(inst, h.s_pTargetGroup);
-        py::object with_info = app_call(app, h.s_ObjectGroupWithInfo_Cast, group.ptr());
+        // ObjectGroupWithInfo_Cast's C body (objects_native.h; checkpoint A
+        // sweep A8c-4, M20), never the App attribute.
+        py::object with_info = avoid::own(dauntless::host::objects::with_info_cast(group.ptr()));
         if (avoid::truth(with_info.ptr())) {
             py::object info = getitem(with_info.ptr(), name.ptr());
             if (contains(info.ptr(), h.s_Priority)) {

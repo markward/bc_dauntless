@@ -17,6 +17,7 @@
 #include "event_bus.h"
 #include "game_rng.h"
 #include "is_type_of.h"
+#include "method_table.h"
 #include "presentation_rng.h"
 #include "set_index.h"
 #include "tick_queues.h"
@@ -98,6 +99,20 @@ int call_meth_void(PyObject* obj, const char* meth, std::initializer_list<PyObje
     if (r == nullptr) return -1;
     Py_DECREF(r);
     return 0;
+}
+
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table.h THE RULE;
+// checkpoint A sweep A8c-4): the C function of the first App class on
+// obj's MRO that declares `name`, else (none does: a test double) the
+// attribute. A patch or a subclass override is seen by Python callers only.
+// NEW, or nullptr.
+PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    PyObject* pyname = PyUnicode_InternFromString(name);
+    if (pyname == nullptr) return nullptr;
+    PyObject* r = method_table::call_native(obj, name, pyname, args.begin(),
+                                            static_cast<Py_ssize_t>(args.size()));
+    Py_DECREF(pyname);
+    return r;
 }
 
 // No keyword is accepted (the deleted methods took none by keyword where the
@@ -375,6 +390,149 @@ int xform(PyObject* self, std::uint32_t* i, std::uint32_t* g, PyObject** x) {
 
 int main_thread() { return so::on_main_thread(); }
 
+// ── THE FACADE'S HANDLE (checkpoint A sweep A8c-4, M21; OD-C6) ──────────
+// A `_xform` that is no exact (int, int) handle once went through
+// `transform_store.get_store().set_position(*xf, x, y, z)` (set_rotation
+// alike), looked up by name. It is now read here, against the C store, with
+// NativeTransformStore's unpack and errors reproduced: CALL_FUNCTION_EX's
+// "Value after *" TypeError, the method's arity TypeError, and the
+// binding's argument TypeError (pybind11's uint32_t conversion) or the
+// store's RuntimeError re-raised as StaleHandleError(str(exc)) from exc
+// (app_rows.h set_stale_from_pending; tests/unit/
+// test_checkpoint_a_c_lookups_a8c4.py pins each message against the facade).
+
+struct FacadeMethod {
+    const char* method;      // NativeTransformStore.<method>
+    const char* binding;     // the _dauntless_host function it calls
+    const char* signature;   // pybind11's line for that binding
+    const char* params[3];   // after index, generation
+    Py_ssize_t extra;        // how many
+};
+const FacadeMethod kSetPosition{
+    "set_position", "transform_set_position",
+    "(index: int, generation: int, x: float, y: float, z: float) -> None",
+    {"x", "y", "z"}, 3};
+const FacadeMethod kSetRotation{
+    "set_rotation", "transform_set_rotation",
+    "(index: int, generation: int, rot9: Annotated[list[float], FixedSize(9)]) -> None",
+    {"t9", nullptr, nullptr}, 1};
+
+// pybind11's uint32_t argument conversion (its convert pass included: an
+// int, an __index__ object, else a non-float number through int()): true
+// with *out, false (no error set) for an argument it refuses.
+bool facade_u32(PyObject* v, std::uint32_t* out) {
+    if (PyFloat_Check(v)) return false;
+    PyObject* n = nullptr;
+    if (PyLong_Check(v)) n = Py_NewRef(v);
+    else if (PyIndex_Check(v)) n = PyNumber_Index(v);
+    else if (PyNumber_Check(v)) n = PyNumber_Long(v);
+    if (n == nullptr) {
+        PyErr_Clear();
+        return false;
+    }
+    const unsigned long long u = PyLong_AsUnsignedLongLong(n);
+    Py_DECREF(n);
+    if (PyErr_Occurred()) {
+        PyErr_Clear();
+        return false;
+    }
+    if (u > 0xFFFFFFFFULL) return false;
+    *out = static_cast<std::uint32_t>(u);
+    return true;
+}
+
+// `NativeTransformStore.<m.method>(*xf, *tail)`'s unpack and argument
+// checks: 0 with *i, *g, or -1 with the facade's error set.
+int facade_handle(PyObject* xf, const FacadeMethod& m, PyObject* tail, std::uint32_t* i,
+                  std::uint32_t* g) {
+    PyObject* items = PyTuple_CheckExact(xf) ? Py_NewRef(xf) : PySequence_Tuple(xf);
+    if (items == nullptr) {
+        if (PyErr_ExceptionMatches(PyExc_TypeError) && Py_TYPE(xf)->tp_iter == nullptr &&
+            !PySequence_Check(xf)) {
+            PyErr_Clear();
+            PyErr_Format(PyExc_TypeError, "Value after * must be an iterable, not %.200s",
+                         Py_TYPE(xf)->tp_name);
+        }
+        return -1;
+    }
+    const Py_ssize_t n = PyTuple_GET_SIZE(items);
+    if (n != 2) {
+        const Py_ssize_t given = n + m.extra;  // positional, after self
+        if (n > 2) {
+            PyErr_Format(PyExc_TypeError,
+                         "NativeTransformStore.%s() takes %zd positional arguments but %zd "
+                         "were given",
+                         m.method, 3 + m.extra, given + 1);
+        } else {
+            // The unfilled parameters are the last 2 - n of (index,
+            // generation, *params).
+            const char* all[5] = {"index", "generation", m.params[0], m.params[1],
+                                  m.params[2]};
+            const Py_ssize_t total = 2 + m.extra;
+            const Py_ssize_t missing = total - given;
+            if (missing == 1)
+                PyErr_Format(PyExc_TypeError,
+                             "NativeTransformStore.%s() missing 1 required positional argument: "
+                             "'%s'",
+                             m.method, all[total - 1]);
+            else
+                PyErr_Format(PyExc_TypeError,
+                             "NativeTransformStore.%s() missing 2 required positional "
+                             "arguments: '%s' and '%s'",
+                             m.method, all[total - 2], all[total - 1]);
+        }
+        Py_DECREF(items);
+        return -1;
+    }
+    if (facade_u32(PyTuple_GET_ITEM(items, 0), i) && facade_u32(PyTuple_GET_ITEM(items, 1), g)) {
+        Py_DECREF(items);
+        return 0;
+    }
+    // pybind11's refusal, as the binding raises it, then the facade's wrap.
+    PyObject* all = PySequence_Concat(items, tail);
+    Py_DECREF(items);
+    if (all == nullptr) return -1;
+    PyObject* sep = PyUnicode_FromString(", ");
+    PyObject* reprs = sep ? PyList_New(PyTuple_GET_SIZE(all)) : nullptr;
+    for (Py_ssize_t k2 = 0; reprs != nullptr && k2 < PyTuple_GET_SIZE(all); ++k2) {
+        PyObject* r = PyObject_Repr(PyTuple_GET_ITEM(all, k2));
+        if (r == nullptr) Py_CLEAR(reprs);
+        else PyList_SET_ITEM(reprs, k2, r);
+    }
+    Py_DECREF(all);
+    PyObject* joined = reprs ? PyUnicode_Join(sep, reprs) : nullptr;
+    Py_XDECREF(reprs);
+    Py_XDECREF(sep);
+    if (joined == nullptr) return -1;
+    PyErr_Format(PyExc_TypeError,
+                 "%s(): incompatible function arguments. The following argument types are "
+                 "supported:\n    1. %s\n\nInvoked with: %U",
+                 m.binding, m.signature, joined);
+    Py_DECREF(joined);
+    set_stale_from_pending();
+    return -1;
+}
+
+// The binding's body for a handle the facade unpacked: off the main thread
+// queued, else written; a C++ exception as pybind11 translates it, then the
+// facade's wrap (RuntimeError -> StaleHandleError). None, or nullptr.
+template <class Queue, class Write>
+PyObject* store_write(std::uint32_t, std::uint32_t, Queue&& queue, Write&& write) {
+    const int main = main_thread();
+    if (main < 0) return nullptr;
+    try {
+        if (main == 0) queue();
+        else write();
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        set_stale_from_pending();
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 // get_store().set_position(*self._xform, x, y, z).
 PyObject* store_position(PyObject* self, double x, double y, double z) {
     std::uint32_t i, g;
@@ -382,26 +540,19 @@ PyObject* store_position(PyObject* self, double x, double y, double z) {
     const int k = xform(self, &i, &g, &xf);
     if (k < 0) return nullptr;
     if (k == 0) {
-        // Not a plain handle: the facade's own call (its unpack, its errors).
-        PyObject* store = call_mod("engine.appc.transform_store", "get_store", {});
-        if (store == nullptr) {
-            Py_DECREF(xf);
-            return nullptr;
-        }
-        PyObject* t = PySequence_Tuple(xf);
+        // Not a plain handle: the facade's unpack and errors, against the C
+        // store (no get_store; checkpoint A sweep A8c-4, M21).
+        PyObject* xyz = Py_BuildValue("(ddd)", x, y, z);
+        const int ok = xyz ? facade_handle(xf, kSetPosition, xyz, &i, &g) : -1;
+        Py_XDECREF(xyz);
         Py_DECREF(xf);
-        PyObject* tail = t ? Py_BuildValue("(ddd)", x, y, z) : nullptr;
-        PyObject* all = tail ? PySequence_Concat(t, tail) : nullptr;
-        Py_XDECREF(t);
-        Py_XDECREF(tail);
-        PyObject* fn = all ? PyObject_GetAttrString(store, "set_position") : nullptr;
-        PyObject* r = fn ? PyObject_Call(fn, all, nullptr) : nullptr;
-        Py_XDECREF(fn);
-        Py_XDECREF(all);
-        Py_DECREF(store);
-        if (r == nullptr) return nullptr;
-        Py_DECREF(r);
-        Py_RETURN_NONE;
+        if (ok < 0) return nullptr;
+        return store_write(i, g, [&] { return so::queue_position(i, g, x, y, z); },
+                           [&] {
+                               cb::refuse_during_compute("transform_set_position");
+                               dauntless::transform_store().set_position(i, g, x, y, z);
+                               so::note_main_position(i);
+                           });
     }
     const int main = main_thread();
     if (main < 0) return nullptr;
@@ -429,29 +580,26 @@ PyObject* store_rotation(PyObject* self, const std::array<double, 9>& r9) {
     const int k = xform(self, &i, &g, &xf);
     if (k < 0) return nullptr;
     if (k == 0) {
-        PyObject* store = call_mod("engine.appc.transform_store", "get_store", {});
-        if (store == nullptr) {
-            Py_DECREF(xf);
-            return nullptr;
+        // As store_position (checkpoint A sweep A8c-4, M21): the facade's
+        // `[float(v) for v in t9]`, a list, is the binding's argument.
+        PyObject* rot = PyList_New(9);
+        for (int k9 = 0; rot != nullptr && k9 < 9; ++k9) {
+            PyObject* f = PyFloat_FromDouble(r9[static_cast<std::size_t>(k9)]);
+            if (f == nullptr) Py_CLEAR(rot);
+            else PyList_SET_ITEM(rot, k9, f);
         }
-        PyObject* t = PySequence_Tuple(xf);
-        Py_DECREF(xf);
-        PyObject* rot = t ? Py_BuildValue("(ddddddddd)", r9[0], r9[1], r9[2], r9[3], r9[4],
-                                          r9[5], r9[6], r9[7], r9[8])
-                          : nullptr;
         PyObject* tail = rot ? PyTuple_Pack(1, rot) : nullptr;
         Py_XDECREF(rot);
-        PyObject* all = tail ? PySequence_Concat(t, tail) : nullptr;
-        Py_XDECREF(t);
+        const int ok = tail ? facade_handle(xf, kSetRotation, tail, &i, &g) : -1;
         Py_XDECREF(tail);
-        PyObject* fn = all ? PyObject_GetAttrString(store, "set_rotation") : nullptr;
-        PyObject* r = fn ? PyObject_Call(fn, all, nullptr) : nullptr;
-        Py_XDECREF(fn);
-        Py_XDECREF(all);
-        Py_DECREF(store);
-        if (r == nullptr) return nullptr;
-        Py_DECREF(r);
-        Py_RETURN_NONE;
+        Py_DECREF(xf);
+        if (ok < 0) return nullptr;
+        return store_write(i, g, [&] { return so::queue_rotation(i, g, r9); },
+                           [&] {
+                               cb::refuse_during_compute("transform_set_rotation");
+                               dauntless::transform_store().set_rotation(i, g, r9);
+                               so::note_main_rotation(i);
+                           });
     }
     const int main = main_thread();
     if (main < 0) return nullptr;
@@ -1402,7 +1550,7 @@ PyObject* place_object_by_name(PyObject* self, PyObject* name) {
     PyObject* pset = get_containing_set(self, nullptr);
     bool ok = pset != nullptr;
     if (ok && pset != Py_None) {
-        PyObject* cand = call_meth(pset, "GetObject", {name});
+        PyObject* cand = set_object_named(pset, name);  // A8c-4, M9
         ok = cand != nullptr;
         if (ok) {
             const int is = PyObject_IsInstance(cand, wpcls);
@@ -1421,10 +1569,11 @@ PyObject* place_object_by_name(PyObject* self, PyObject* name) {
     if (!ok) return nullptr;
     PyObject* out = Py_NewRef(Py_None);
     if (wp != Py_None) {
-        PyObject* loc = call_meth(wp, "GetWorldLocation", {});
+        // The waypoint's C getters (checkpoint A sweep A8c-4, M9).
+        PyObject* loc = ncall(wp, "GetWorldLocation", {});
         PyObject* r1 = loc ? set_translate(self, loc) : nullptr;
         Py_XDECREF(loc);
-        PyObject* rot = r1 ? call_meth(wp, "GetWorldRotation", {}) : nullptr;
+        PyObject* rot = r1 ? ncall(wp, "GetWorldRotation", {}) : nullptr;
         PyObject* r2 = rot ? set_matrix_rotation(self, rot) : nullptr;
         Py_XDECREF(rot);
         Py_XDECREF(r1);
@@ -2043,7 +2192,8 @@ int collect_in_set(PyObject* self, PyObject* set, PyObject* out, bool unique) {
     if (it == nullptr) return -1;
     PyObject* name;
     while ((name = PyIter_Next(it)) != nullptr) {
-        PyObject* obj = has ? call_meth(set, "GetObject", {name}) : Py_NewRef(Py_None);
+        // The set's C GetObject (set_object_named; checkpoint A sweep A8c-4, M10).
+        PyObject* obj = has ? set_object_named(set, name) : Py_NewRef(Py_None);
         Py_DECREF(name);
         if (obj == nullptr) {
             Py_DECREF(it);
@@ -2560,10 +2710,12 @@ PyObject* attr_if_any(PyObject* o, const char* name, bool* absent) {
 }
 
 // pSet.GetObject(str(name)), cast to `cls`.
-PyObject* set_get_object(PyObject* get_object, PyObject* name, const char* cls) {
+// `cast(pSet.GetObject(str(name)))`, the set's C GetObject (set_object_named;
+// checkpoint A sweep A8c-4).
+PyObject* set_get_object(PyObject* pset, PyObject* name, const char* cls) {
     PyObject* s = PyObject_Str(name);
     if (s == nullptr) return nullptr;
-    PyObject* obj = PyObject_CallOneArg(get_object, s);
+    PyObject* obj = set_object_named(pset, s);
     Py_DECREF(s);
     if (obj == nullptr) return nullptr;
     PyObject* out = cast_to(cls, obj);
@@ -2583,14 +2735,15 @@ PyObject* py_object_get_object(PyObject*, PyObject* const* args, Py_ssize_t narg
         pset = held;
     }
     bool absent;
-    PyObject* get = attr_if_any(pset, "GetObject", &absent);
-    Py_XDECREF(held);
+    PyObject* get = attr_if_any(pset, "GetObject", &absent);  // the hasattr probe
     if (get == nullptr) {
+        Py_XDECREF(held);
         if (absent) Py_RETURN_NONE;
         return nullptr;
     }
-    PyObject* out = set_get_object(get, args[1], "ObjectClass");
     Py_DECREF(get);
+    PyObject* out = set_get_object(pset, args[1], "ObjectClass");
+    Py_XDECREF(held);
     return out;
 }
 
@@ -2600,13 +2753,13 @@ PyObject* py_physics_get_object(PyObject*, PyObject* const* args, Py_ssize_t nar
     if (!nargs_is("PhysicsObjectClass_GetObject", nargs + 1, 3, 3)) return nullptr;
     if (args[0] == Py_None) Py_RETURN_NONE;
     bool absent;
-    PyObject* get = attr_if_any(args[0], "GetObject", &absent);
+    PyObject* get = attr_if_any(args[0], "GetObject", &absent);  // the hasattr probe
     if (get == nullptr) {
         if (absent) Py_RETURN_NONE;
         return nullptr;
     }
-    PyObject* out = set_get_object(get, args[1], "PhysicsObjectClass");
     Py_DECREF(get);
+    PyObject* out = set_get_object(args[0], args[1], "PhysicsObjectClass");
     return out;
 }
 
@@ -2918,11 +3071,11 @@ PyObject* py_broadcast_deleted(PyObject*, PyObject* obj) {
             // "ET_DELETE_OBJECT_PUBLIC -> %s" % (obj.GetName() if
             // hasattr(obj, "GetName") else obj)
             bool absent;
-            PyObject* get = attr_if_any(obj, "GetName", &absent);
+            PyObject* get = attr_if_any(obj, "GetName", &absent);  // the hasattr probe
             PyObject* label = nullptr;
             if (get != nullptr) {
-                label = PyObject_CallNoArgs(get);
                 Py_DECREF(get);
+                label = ncall(obj, "GetName", {});  // its C GetName (A8c-4)
             } else if (absent) {
                 label = Py_NewRef(obj);
             }
@@ -3315,7 +3468,7 @@ PyObject* py_broadcast_membership(PyObject*, PyObject* const* args, Py_ssize_t n
     }
     if (has < 0) return nullptr;
     if (has) {
-        name = call_meth(obj, "GetName", {});
+        name = ncall(obj, "GetName", {});  // its C GetName (A8c-4, M11)
         if (name == nullptr) return nullptr;
     }
     const int any = name ? PyObject_IsTrue(name) : 0;
@@ -3560,5 +3713,22 @@ int release_ids(PyObject* obj) {
     }
     return 0;
 }
+
+// pSet.GetObject(name) as native code asks it (objects_native.h).
+PyObject* set_object_named(PyObject* pset, PyObject* name) {
+    // The null set (engine/appc/sets.py _NullSet, SetClass_GetNull's
+    // answer: BC's NULL pSet) holds no objects: its GetObject is the
+    // engine's search of every set, engine Python by design, so it is the
+    // one set asked by attribute.
+    PyObject* null_cls = mod_attr("engine.appc.sets", "_NullSet");
+    if (null_cls == nullptr) return nullptr;
+    const int is_null = PyObject_IsInstance(pset, null_cls);
+    Py_DECREF(null_cls);
+    if (is_null < 0) return nullptr;
+    if (is_null) return call_meth(pset, "GetObject", {name});
+    return ncall(pset, "GetObject", {name});
+}
+
+PyObject* with_info_cast(PyObject* o) { return cast_to("ObjectGroupWithInfo", o); }
 
 }  // namespace dauntless::host::objects
