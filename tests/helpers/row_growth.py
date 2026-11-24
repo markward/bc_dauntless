@@ -7,6 +7,10 @@ holds a row pointer across a call that can run Python (an argument's
 ``__float__`` / ``__index__``, a ``__setattr__``) must fetch the row again
 after that call. These helpers build the Python that moves the row mid-call;
 ``_dauntless_host.combat_row_address`` (TEST ONLY, stateless) proves it did.
+
+One long pytest process (the merge gate) uses these many times on one
+table: see ``grow_until_moved`` for why each use first gives the table's
+spare capacity back.
 """
 import _dauntless_host as _h
 
@@ -16,14 +20,28 @@ LIMIT = 200_000
 
 def grow_until_moved(handle, make, keep):
     """Call ``make()`` (each result kept alive in ``keep``) until the row
-    ``handle`` names moves; True once it has. AssertionError past LIMIT."""
+    ``handle`` names moves; True once it has. AssertionError past LIMIT.
+
+    The move is a REAL reallocation by growth, in any process state
+    (checkpoint A sweep A9d): the table's spare capacity is given back
+    first (``combat_row_table_shrink``, TEST ONLY), so the row moves at the
+    first row made past the table's free slots. Without that each use paid
+    twice the rows of the one before (a vector doubles when it grows, and
+    the rows a use made are free slots for the next), and one long pytest
+    process ran past LIMIT. The address compared is read after the shrink:
+    only a row ``make()`` made counts as the move."""
+    assert _h.combat_row_table_shrink(handle), (
+        "no live row for handle %r" % (handle,))
     before = _h.combat_row_address(handle)
-    assert before is not None, "no live row for handle %r" % (handle,)
+    size, capacity, free = _h.combat_row_capacity(handle)
+    assert capacity == size, "the shrink left %d spare rows" % (capacity - size)
     for _ in range(LIMIT):
         keep.append(make())
         if _h.combat_row_address(handle) != before:
             return True
-    raise AssertionError("the row never moved in %d rows" % LIMIT)
+    raise AssertionError(
+        "the row never moved in %d rows (the table had %d rows, %d free)"
+        % (LIMIT, size, free))
 
 
 class Mover:

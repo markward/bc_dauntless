@@ -2003,6 +2003,27 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
 }
 
 const ObjectRow* Mirror::object(int64_t h) const { return find(objects_, h, Kind::Object); }
+bool Mirror::row_table_stats(int64_t h, RowTableStats* out) const {
+    const auto fill = [out](const auto& t) {
+        *out = RowTableStats{t.rows.size(), t.rows.capacity(), t.free.size()};
+        return true;
+    };
+    if (h < 0) return false;
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Object))) return fill(objects_);
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Subsystem))) return fill(subsystems_);
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::AiNode))) return fill(ai_nodes_);
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Condition))) return fill(conditions_);
+    return false;
+}
+bool Mirror::shrink_row_table(int64_t h) {
+    if (h < 0) return false;
+    if (handle_is_kind(h, static_cast<int64_t>(Kind::Object))) objects_.rows.shrink_to_fit();
+    else if (handle_is_kind(h, static_cast<int64_t>(Kind::Subsystem))) subsystems_.rows.shrink_to_fit();
+    else if (handle_is_kind(h, static_cast<int64_t>(Kind::AiNode))) ai_nodes_.rows.shrink_to_fit();
+    else if (handle_is_kind(h, static_cast<int64_t>(Kind::Condition))) conditions_.rows.shrink_to_fit();
+    else return false;
+    return true;
+}
 const char* subsystem_kind_name(SubsystemKind k) {
     switch (k) {
         case SubsystemKind::None: return "no kind";

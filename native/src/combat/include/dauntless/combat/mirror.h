@@ -1512,6 +1512,22 @@ public:
 
     // Typed row access for the kernel: nullptr when the handle is stale,
     // freed or of another kind.
+    // TEST ONLY (tests/helpers/row_growth.py; checkpoint A sweep A9d). The
+    // row vector `h`'s kind names (Object, Subsystem, AiNode, Condition):
+    // its size, its capacity and its count of free slots. False for another
+    // kind. Stateless.
+    struct RowTableStats {
+        size_t size = 0;
+        size_t capacity = 0;
+        size_t free = 0;
+    };
+    bool row_table_stats(int64_t h, RowTableStats* out) const;
+    // TEST ONLY: gives that vector's spare capacity back (every row moves),
+    // so the next row past its free slots reallocates it. A vector doubles
+    // when it grows: without this each test that grows the table to move a
+    // row pays twice the rows of the one before. False for another kind.
+    bool shrink_row_table(int64_t h);
+
     const ObjectRow* object(int64_t h) const;
     const SubsystemRow* subsystem(int64_t h) const;
     const PropertyRecord* property(int64_t h) const;

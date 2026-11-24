@@ -3352,6 +3352,51 @@ PyObject* py_row_address(PyObject*, PyObject* hv) {
     return PyLong_FromVoidPtr(const_cast<void*>(p));
 }
 
+// The live row `hv` names, of a kind combat_row_address answers: 1, 0 for
+// none, -1 with the error.
+int live_row(PyObject* hv, long long* h) {
+    *h = PyLong_AsLongLong(hv);
+    if (*h == -1 && PyErr_Occurred()) return -1;
+    if (*h < 0) return 0;
+    const cb::Mirror& m = mirror();
+    return m.object(*h) != nullptr || m.subsystem(*h) != nullptr || m.condition(*h) != nullptr ||
+           m.ai_node(*h) != nullptr;
+}
+
+// combat_row_capacity(handle): (size, capacity, free slots) of the row
+// vector that holds `handle`'s row; None for no live row of those kinds.
+// TEST ONLY, stateless (tests/helpers/row_growth.py; A9d).
+PyObject* py_row_capacity(PyObject*, PyObject* hv) {
+    long long h = 0;
+    const int live = live_row(hv, &h);
+    if (live < 0) return nullptr;
+    cb::Mirror::RowTableStats s;
+    if (!live || !mirror().row_table_stats(h, &s)) Py_RETURN_NONE;
+    return Py_BuildValue("(nnn)", static_cast<Py_ssize_t>(s.size),
+                         static_cast<Py_ssize_t>(s.capacity), static_cast<Py_ssize_t>(s.free));
+}
+
+// combat_row_table_shrink(handle): gives the spare capacity of the row
+// vector that holds `handle`'s row back, so the next row made past its free
+// slots reallocates it; True, or False for no live row of those kinds.
+// Every row of the table MOVES. Main thread only (the kernels read rows),
+// checked first. TEST ONLY: a one-shot action, no state to clear -- a
+// vector with no spare capacity is a state production reaches by itself.
+PyObject* py_row_table_shrink(PyObject*, PyObject* hv) {
+    const int main = so::on_main_thread();
+    if (main < 0) return nullptr;
+    if (!main) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "combat_row_table_shrink: a row table is written on the main "
+                        "thread only; nothing was written");
+        return nullptr;
+    }
+    long long h = 0;
+    const int live = live_row(hv, &h);
+    if (live < 0) return nullptr;
+    return PyBool_FromLong(live && mirror().shrink_row_table(h));
+}
+
 // object_set_members(obj, **members): raw writes of record members, by the
 // names object_members() answers, with none of the App setters' side
 // effects (no event, no registry, no contact mark): what a test's direct
@@ -3740,6 +3785,10 @@ PyMethodDef kDefs[] = {
      "object_members(obj): the record's family members, a dict (TEST ONLY)."},
     {"combat_row_address", cxx_errors::meth<&py_row_address>(), METH_O,
      "combat_row_address(handle): the row's address, None for none (TEST ONLY)."},
+    {"combat_row_capacity", cxx_errors::meth<&py_row_capacity>(), METH_O,
+     "combat_row_capacity(handle): (size, capacity, free) of the row's table (TEST ONLY)."},
+    {"combat_row_table_shrink", cxx_errors::meth<&py_row_table_shrink>(), METH_O,
+     "combat_row_table_shrink(handle): drop the table's spare capacity (TEST ONLY)."},
     {"object_set_members",
      cxx_errors::meth<&py_set_members>(),
      METH_FASTCALL | METH_KEYWORDS,
