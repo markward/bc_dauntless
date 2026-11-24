@@ -16566,9 +16566,17 @@ void sync(PyObject* inst) {
     Ref sub_id = attr(inst, h.s_idTargetedSubsystem);
     if (sub_id.p != Py_None) {
         Ref obj = object_by_id(sub_id.p);
-        const int sub = PyObject_IsInstance(obj.p, h.ShipSubsystem);
-        if (sub < 0) throw py::error_already_set();
-        if (sub == 1) {
+        // Its REAL type decides (F3's is_object shape): a native object
+        // whose type is ShipSubsystem or a subclass. Never
+        // PyObject_IsInstance, which honours a `__class__` claiming the
+        // class (a Mock(spec=ShipSubsystem)): such an object has no record,
+        // and belongs_to's climb reads one through rrec (a reinterpret_cast
+        // of its memory). Checkpoint A sweep A7-X6 (memory safety). A
+        // lookalike is no chosen subsystem.
+        const bool sub = PyType_Check(h.ShipSubsystem) &&
+                         dauntless::host::native_base::check(obj.p) &&
+                         PyObject_TypeCheck(obj.p, reinterpret_cast<PyTypeObject*>(h.ShipSubsystem));
+        if (sub) {
             Ref target = get_target(h, ship.p, ship_class);
             if (target.p != Py_None && belongs_to(obj.p, target.p)) chosen = std::move(obj);
         }

@@ -602,3 +602,52 @@ def test_the_fire_scene_takes_no_hidden_fallback():
         fallbacks = nc.counts()["fire_fallbacks"]
         hidden = {k: n for k, n in fallbacks.items() if k.startswith("hidden_")}
         assert hidden == dict.fromkeys(hidden, 0), (seed, hidden)
+
+
+# ── The id's object by its REAL type (checkpoint A sweep A7-X6) ─────────────
+
+class _SyncInst:
+    """Only the FireScript markers the sync reads."""
+    lWeapons = []
+
+    def __init__(self, code_ai, sub_id):
+        self.pCodeAI = code_ai
+        self.idTargetedSubsystem = sub_id
+
+
+def _sync_naming(obj, mp):
+    """The sync for a foreign ship with no target whose FireScript's id names
+    `obj`: the ship's log. Its first GetTarget is the gated block's, asked
+    only for an object the gate took as a subsystem; with no target the
+    block reads nothing more, so a lookalike that passes is never read."""
+    log = []
+    ship = _ForeignShip(log, None, None)
+    sub_id = ids.allocate_id()
+    obj_ids.weak_put(sub_id, weakref.ref(obj))
+    mp.setattr(obj_ids.WEAK_UNDO, "pending", (sub_id,))
+    ai_driver._sync_fire_script_target_subsystem(
+        _SyncInst(_ForeignCodeAI(log, ship), sub_id))
+    return log
+
+
+def test_a_subsystem_lookalike_is_not_taken_as_the_chosen_subsystem(monkeypatch):
+    """The gate takes a ShipSubsystem by its REAL type (F3's is_object
+    shape): a Mock(spec=ShipSubsystem) claims the class through
+    `__class__` but has no record, and the gated block's ownership climb
+    reads one (a reinterpret_cast of its memory). It is skipped before the
+    target is asked."""
+    from unittest import mock
+    from engine.appc.subsystems import ShipSubsystem
+    fake = mock.Mock(spec=ShipSubsystem)
+    assert isinstance(fake, ShipSubsystem)
+    assert _sync_naming(fake, monkeypatch) == [
+        "GetShip", "GetTarget", "GetTargetSubsystem"]
+
+
+def test_a_real_subsystem_enters_the_chosen_subsystems_block(monkeypatch):
+    """The control: a real ShipSubsystem's id has the gated block ask the
+    target (its first GetTarget)."""
+    from engine.appc.subsystems import ShipSubsystem
+    real = ShipSubsystem("Real")
+    assert _sync_naming(real, monkeypatch) == [
+        "GetShip", "GetTarget", "GetTarget", "GetTargetSubsystem"]
