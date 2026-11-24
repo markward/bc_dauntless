@@ -172,20 +172,32 @@ std::unordered_map<std::int64_t, std::vector<wp::Obstacle>>& system_bodies() {
 
 // ── The ship's frame (frames.containing_set / frame_of / offset_between) ────
 
-bool is_object(PyObject* o) { return objects::record_of(o) != nullptr; }
+// Routed by TYPE (Ruling CPA-17 OD-A1): an ObjectClass, with a row, a
+// parked record or neither yet (made before configure()), is read through
+// its own C getters, which read the record.
+bool is_object(PyObject* o) { return objects::is_object_class(o) != 0; }
 
-// frames.containing_set(obj): an ObjectClass's own C getter; anything else
-// through the Python (a test double).
-py::object containing_set(py::handle obj) {
-    if (obj.is_none()) return py::none();
-    if (is_object(obj.ptr())) return steal(objects::get_containing_set(obj.ptr(), nullptr));
-    return py::module_::import("engine.systems.frames").attr("containing_set")(obj);
+// An object that is no ObjectClass has no native record and no Python path
+// (rulings T14-1, CPA-17 OD-A2 / OD-A5): RuntimeError "<entry>: no native
+// record (<type>)". The entries that write check the thread first
+// (may_write), before this.
+[[noreturn]] void no_record(py::handle obj, const char* entry) {
+    PyErr_Format(PyExc_RuntimeError, "%s: no native record (%.200s)", entry,
+                 Py_TYPE(obj.ptr())->tp_name);
+    throw py::error_already_set();
 }
 
-// `obj.GetWorldLocation()` as (x, y, z).
+// frames.containing_set(obj): an ObjectClass's own C getter (None for None).
+py::object containing_set(py::handle obj) {
+    if (obj.is_none()) return py::none();
+    if (!is_object(obj.ptr())) no_record(obj, "in-system warp");
+    return steal(objects::get_containing_set(obj.ptr(), nullptr));
+}
+
+// `obj.GetWorldLocation()` as (x, y, z): ObjectClass's C getter.
 V3 world_location(py::handle obj) {
-    if (is_object(obj.ptr())) return xyz(steal(mg::get_world_location(obj.ptr(), nullptr)));
-    return xyz(obj.attr("GetWorldLocation")());
+    if (!is_object(obj.ptr())) no_record(obj, "in-system warp");
+    return xyz(steal(mg::get_world_location(obj.ptr(), nullptr)));
 }
 
 struct Frame {
@@ -717,7 +729,8 @@ bool abort_if_target_gone(py::handle ship, const py::object& fo) {
     if (f.kind != Target::Ship) return false;
     py::object target = flight_target(fo);
     if (target.is_none()) return false;
-    if (py::hasattr(target, "GetWorldLocation") && target_local(ship, target)) return false;
+    // A flight's target is an ObjectClass (InSystemWarp refuses another).
+    if (is_object(target.ptr()) && target_local(ship, target)) return false;
     end_in_system_warp(ship.ptr(), "aborted");
     set_warp_consumed(ship, true, "warp_flight");
     return true;
@@ -973,14 +986,12 @@ PyObject* in_system_warp(PyObject* self, PyObject* const* args, Py_ssize_t nargs
     if (warp_consumed(ship)) return PyLong_FromLong(0);
     may_write(self, "ShipClass.InSystemWarp");
     need_row(ship, "ShipClass.InSystemWarp");
+    if (!is_object(target.ptr())) no_record(target, "InSystemWarp");
     const auto target_loc = target_local(ship, target);
     if (!target_loc) return PyLong_FromLong(0);
     const double distance =
         py::float_(py::reinterpret_borrow<py::object>(args[1])).cast<double>();
-    const double radius =
-        py::float_(is_object(target.ptr()) ? steal(mg::get_radius(target.ptr(), nullptr))
-                                           : target.attr("GetRadius")())
-            .cast<double>();
+    const double radius = py::float_(steal(mg::get_radius(target.ptr(), nullptr))).cast<double>();
     const double stop = distance + cb::py_max(0.0, radius);
     const V3 ship_loc = world_location(ship);
     const V3 diff{(*target_loc)[0] - ship_loc[0], (*target_loc)[1] - ship_loc[1],

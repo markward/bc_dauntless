@@ -609,3 +609,46 @@ def test_the_align_duration_answers_off_the_main_thread(monkeypatch):
     got = warp._align_duration(ship, heading)
     monkeypatch.undo()
     assert got.hex() == want.hex()
+
+
+# ── routed by TYPE (checkpoint A sweep A6-4c, Ruling CPA-17 OD-A1/A2/A5) ─────
+
+class _DuckTarget:
+    """What a test double of a target looked like: every method InSystemWarp
+    used to ask a non-App target for."""
+
+    def __init__(self):
+        self.asked = []
+
+    def GetWorldLocation(self):
+        self.asked.append("GetWorldLocation")
+        from engine.appc.math import TGPoint3
+        return TGPoint3(0.0, 1000.0, 0.0)
+
+    def GetContainingSet(self):
+        self.asked.append("GetContainingSet")
+        return None
+
+    def GetRadius(self):
+        self.asked.append("GetRadius")
+        return 1.0
+
+
+def test_in_system_warp_refuses_a_rowless_target_type():
+    """A target that is no ObjectClass has no native record: RuntimeError
+    "InSystemWarp: no native record (<type>)", nothing asked of it by
+    attribute, nothing written -- and the thread is checked first."""
+    ship = _ship("W")
+    target = _DuckTarget()
+    with pytest.raises(RuntimeError) as e:
+        ship.InSystemWarp(target, 100.0)
+    assert str(e.value) == "InSystemWarp: no native record (_DuckTarget)"
+    assert target.asked == []
+    assert _h.warp_flight_of(ship) is None and not _h.warp_consumed(ship)
+    off = _off_main(lambda: ship.InSystemWarp(target, 100.0))
+    assert isinstance(off, RuntimeError), off
+    assert "main thread" in str(off) and "no native record" not in str(off)
+    assert target.asked == []
+    # A real target is flown at, as ever.
+    assert ship.InSystemWarp(_ship("T", pos=(0.0, 1000.0, 0.0)), 100.0) == 1
+

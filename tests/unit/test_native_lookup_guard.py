@@ -960,8 +960,6 @@ _ROWLESS_ART = ("fallback: no articulation record (a non-App part / property; A6
 _CLASS_PROBE = ("fallback: a class-MRO presence probe (engine.core.ids.implements' C twin, "
                 "_PyType_Lookup): nothing is called by name; the call that follows is gated "
                 "(ncall / call: call_native)")
-_IS_OBJECT = ("fallback: `is_object` (record_of) is false -- a non-ObjectClass target; A6-4 OD-A1 "
-              "re-gates it by type")
 
 ALLOW = {
     # ai_mutators.cc
@@ -1286,11 +1284,6 @@ ALLOW = {
     (_HB + "torpedoes_native.cc", "torpedoes::reg::install_list_type"): (
         ("clear",), "python callee: list.clear read off the list type"),
     # travel_native.cc
-    (_HB + "travel_native.cc", "travel::world_location"): (("GetWorldLocation",), _IS_OBJECT),
-    (_HB + "travel_native.cc", "travel::abort_if_target_gone"): (
-        ("GetWorldLocation",), "fallback: a hasattr probe (a target without a location is "
-                               "gone)"),
-    (_HB + "travel_native.cc", "travel::in_system_warp"): (("GetRadius",), _IS_OBJECT),
     # weapons_native.cc
     (_HB + "weapons_native.cc", "weapons::geom::within_range_gu"): (
         ("GetWorldLocation",), _PROBE),
