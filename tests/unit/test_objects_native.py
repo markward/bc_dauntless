@@ -149,6 +149,39 @@ def test_a_bare_new_object_is_not_dying(kind):
     assert o.GetLifeTime() == objects.LIFETIME_UNSET
 
 
+_SHIP_FIELDS = ("ship_target", "has_target", "_target_subsystem", "ai_root",
+                "has_ai", "_powered_consumers")
+
+
+def test_a_non_ship_parks_and_unparks_without_the_ship_references():
+    """R-t13rr-4: the ship's parked references (ships_native park_refs /
+    unpark_refs) are a ShipClass's: a non-ship Object row neither writes
+    ship keeps into its dict when its row goes, nor reads names that look
+    like them back into ship fields when a row comes."""
+    from engine.appc.ships import ShipClass_Create
+    native_combat._unconfigure()
+    try:
+        ship = ShipClass_Create("ParkTarget")
+        o = DamageableObject()
+        o.__dict__["_target_keep"] = ship
+        o.__dict__["_ai_keep"] = object()
+        native_combat.configure()
+        d = _h.combat_dump(_h.handle_of(o))
+        assert {k: d[k] for k in _SHIP_FIELDS} == {
+            "ship_target": -1, "has_target": 0, "_target_subsystem": -1,
+            "ai_root": -1, "has_ai": 0, "_powered_consumers": []}
+        # Its row's ship reference, then its row released while the
+        # referent's row is live (native_release parks first): no keep.
+        del o.__dict__["_target_keep"]
+        _h.combat_set_ref(_h.handle_of(o), native_combat._fid("ship_target"),
+                          _h.handle_of(ship))
+        _h.native_release(o)
+        assert _h.handle_of(o) is None
+        assert "_target_keep" not in vars(o)
+    finally:
+        native_combat.configure()
+
+
 def test_a_second_init_resets_the_members_and_keeps_the_slot_and_row():
     o = DamageableObject()
     xf, h = _h.native_xform_of(o), _h.handle_of(o)

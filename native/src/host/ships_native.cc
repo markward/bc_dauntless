@@ -820,12 +820,61 @@ PyObject* exact_dict(PyObject* o) {
     return d != nullptr && PyDict_CheckExact(d) ? d : nullptr;
 }
 
+// Is `o` a ShipClass by its REAL type (Py_TYPE; a `__class__` claim does
+// not count)? engine.appc.ships not imported, or its class not made yet,
+// means no ship exists. Runs no Python beyond a module attribute read; an
+// error reads "no" and is cleared.
+bool real_ship(PyObject* o) {
+    Ref ships(PyImport_GetModule(n.ships_module));
+    if (!ships) {
+        PyErr_Clear();
+        return false;
+    }
+    Ref cls(PyObject_GetAttr(ships.get(), n.ship_class));
+    if (!cls) {
+        PyErr_Clear();
+        return false;
+    }
+    return PyType_Check(cls.get()) &&
+           PyType_IsSubtype(Py_TYPE(o), reinterpret_cast<PyTypeObject*>(cls.get()));
+}
+
+void park_refs_body(PyObject* o, const Row& row, Row& parked);
+void unpark_refs_body(PyObject* o, Row& row);
+
 }  // namespace
 
+// Only a ShipClass's row holds these references: any other Object row is
+// left alone (R-t13rr-4). noexcept: an error is cleared and the caller's
+// restored; a C++ exception (an allocation's) loses the references, as
+// park loses the members on one.
 void park_refs(PyObject* o, const Row& row, Row& parked) noexcept {
     if (n.ai_keep == nullptr) return;  // install() never ran
     PyObject *et, *ev, *tb;
     PyErr_Fetch(&et, &ev, &tb);
+    try {
+        if (real_ship(o)) park_refs_body(o, row, parked);
+    } catch (...) {
+    }
+    PyErr_Clear();
+    PyErr_Restore(et, ev, tb);
+}
+
+void unpark_refs(PyObject* o, Row& row) noexcept {
+    if (n.ai_keep == nullptr) return;
+    PyObject *et, *ev, *tb;
+    PyErr_Fetch(&et, &ev, &tb);
+    try {
+        if (real_ship(o)) unpark_refs_body(o, row);
+    } catch (...) {
+    }
+    PyErr_Clear();
+    PyErr_Restore(et, ev, tb);
+}
+
+namespace {
+
+void park_refs_body(PyObject* o, const Row& row, Row& parked) {
     PyObject* d = exact_dict(o);
     for (const RefDef& r : ref_defs()) {
         const std::int64_t h = row.*r.field;
@@ -879,14 +928,9 @@ void park_refs(PyObject* o, const Row& row, Row& parked) noexcept {
         Py_XDECREF(t);
     }
     Py_XDECREF(members);
-    PyErr_Clear();
-    PyErr_Restore(et, ev, tb);
 }
 
-void unpark_refs(PyObject* o, Row& row) noexcept {
-    if (n.ai_keep == nullptr) return;
-    PyObject *et, *ev, *tb;
-    PyErr_Fetch(&et, &ev, &tb);
+void unpark_refs_body(PyObject* o, Row& row) {
     PyObject* d = exact_dict(o);
     for (const RefDef& r : ref_defs()) {
         PyObject* keep = d != nullptr ? PyDict_GetItemWithError(d, *r.keep) : nullptr;
@@ -922,9 +966,9 @@ void unpark_refs(PyObject* o, Row& row) noexcept {
         Py_XDECREF(still);
     }
     Py_XDECREF(all);
-    PyErr_Clear();
-    PyErr_Restore(et, ev, tb);
 }
+
+}  // namespace
 
 // ── The test-only bridge's pass-through (ruling T13-1) ─────────────────────
 

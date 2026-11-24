@@ -122,8 +122,11 @@ int write_slot(PyObject* ship, int i, PyObject* value);
 // THE PARKED RECORD's references (objects_native.cc park / unpark): the
 // row's referents kept in their `<name>_keep` and the parked fields -2 (a
 // keep answers; a handle can go stale while the ship has no row); at a new
-// row, each handle re-derived from its keep. No Python code runs beyond an
-// exact dict's item writes; any error is cleared.
+// row, each handle re-derived from its keep. A ShipClass's only (by its
+// real type): any other Object row is left alone. No Python code runs
+// beyond a module attribute read and an exact dict's item writes; any
+// error is cleared, and a C++ exception (an allocation's) loses the
+// references, never escapes.
 void park_refs(PyObject* o, const dauntless::combat::ObjectRow& row,
                dauntless::combat::ObjectRow& parked) noexcept;
 void unpark_refs(PyObject* o, dauntless::combat::ObjectRow& row) noexcept;
