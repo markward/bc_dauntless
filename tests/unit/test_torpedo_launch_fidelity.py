@@ -15,11 +15,11 @@ import math
 
 import pytest
 
-from engine.appc import projectiles
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 
 from tests.helpers.torpedo_fixtures import system_with_tubes, LiveTarget
+from tests.helpers import register_spy
 
 
 SKEW = 0.033   # audited .rdata constant, fixed sign, local frame
@@ -29,12 +29,7 @@ SKEW = 0.033   # audited .rdata constant, fixed sign, local frame
 def spawned(monkeypatch):
     """Every torpedo the launches register (at their SPAWN delivery)."""
     out = []
-    real = projectiles.register
-
-    def spy(torp, *a, **kw):
-        out.append(torp)
-        return real(torp, *a, **kw)
-    monkeypatch.setattr(projectiles, "register", spy)
+    register_spy.before(monkeypatch, lambda torp, *a: out.append(torp))
     return out
 
 

@@ -340,12 +340,19 @@ def test_a_handler_deleting_the_torpedo_mid_launch_frees_nothing_used(
 def test_the_spawn_order_is_create_join_sound_fired(world, monkeypatch):
     """The SPAWN body's callouts in today's order (pinned in full by
     p2_launch_trace): the module's Create (the torpedo in no set), the set
-    join with its handler, the launch sound, ET_TORPEDO_FIRED."""
+    join with its handler, the launch sound, ET_TORPEDO_FIRED. The launch
+    sound is registered with the sound manager (headless it is not loaded,
+    and the launch would skip it), so the sound's place is checked every
+    run (checkpoint A sweep A8a, CPA-11)."""
     from engine.audio import tg_sound
     order = []
     torps = world.ships["Galaxy"].GetTorpedoSystem()
     script = str(torps.GetCurrentAmmoType().GetTorpedoScript())
     mod = sys.modules.get(script) or __import__(script, fromlist=["x"])
+    launch_sound = mod.GetLaunchSound()
+    assert launch_sound
+    monkeypatch.setitem(tg_sound.TGSoundManager.instance()._sounds,
+                        launch_sound, tg_sound.TGSound(launch_sound, True))
     real_create = mod.Create
 
     def create(torp):
@@ -376,10 +383,8 @@ def test_the_spawn_order_is_create_join_sound_fired(world, monkeypatch):
     kinds = [o[0] for o in order]
     assert kinds[:2] == ["create", "entered"], order
     assert order[0][1] is None
-    assert kinds.index("entered") < kinds.index("fired")
-    if "sound" in kinds:
-        assert kinds.index("entered") < kinds.index("sound") < \
-            kinds.index("fired")
+    assert kinds.index("entered") < kinds.index("sound") < \
+        kinds.index("fired")
 
 
 # ── The pulse cannon's charge watcher (ruling T10-2) ───────────────────────

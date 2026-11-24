@@ -81,6 +81,7 @@ from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_no_refusals,
                                     check_native_attributions,
+                                    check_registered,
                                     check_weapon_state_paths, compare, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng, subsystems,
@@ -542,6 +543,10 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
+    # Every torpedo was numbered at its registration, the tubes' too
+    # (the launch's observer; checkpoint A sweep A8a).
+    check_registered(ref.rec)
+    check_registered(nat.rec)
     # K0 charged and reloaded every weapon, writes were C-applied and
     # scalar pushes made in one call (native weapon state).
     check_weapon_state_paths(nat.counts)

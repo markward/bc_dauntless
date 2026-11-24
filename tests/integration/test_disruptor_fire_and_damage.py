@@ -23,6 +23,8 @@ step-until-impact loop.
 from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
+import pytest
+
 from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
@@ -31,6 +33,7 @@ from engine.appc.subsystems import HullSubsystem, PulseWeapon, PulseWeaponSystem
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.host_loop import _advance_combat, _advance_weapons
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import register_spy  # noqa: E402
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -131,16 +134,16 @@ def test_held_trigger_refires_via_advance_combat_hook():
     ship.SetTarget(target)
 
     spawn_count = {"n": 0}
-    real_register = projectiles.register
 
-    # register's signature is (torpedo, kset=LIVE_SET): the shared spawn
-    # body passes the fire-time set (weapon_subsystems._launch_projectile).
-    def counting_register(torp, *args, **kwargs):
+    # register's signature is (torpedo, kset=LIVE_SET): the launch (SPAWN)
+    # passes the fire-time set, through its registration observer
+    # (tests/helpers/register_spy.py).
+    def counting_register(torp, *args):
         spawn_count["n"] += 1
-        return real_register(torp, *args, **kwargs)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"), \
-         patch.object(projectiles, "register", counting_register):
+         pytest.MonkeyPatch.context() as mp:
+        register_spy.before(mp, counting_register)
         parent.StartFiring(target, "hit")
         bolts_after_start = spawn_count["n"]
         # One trigger fires exactly one bolt.

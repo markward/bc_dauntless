@@ -20,6 +20,7 @@ must still equal the Python at the end (audit_mirror).
 """
 from tests.helpers import sub_members as _sm
 from tests.helpers import hit_present_spy
+from tests.helpers import register_spy
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gzip
 import importlib
@@ -676,17 +677,15 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
     swap_at, ticks = 90, 240
     bolts = {}
     now = [0]
-    from engine.appc import projectiles
-    real_register = projectiles.register
 
-    def register(torp, *a, **kw):
+    def register(torp, *a):
         # Not a launch function (_K1_LAUNCH_FUNCS): the native arm's bolts
-        # still spawn through SPAWN at the session's end, the same tick.
+        # still spawn through SPAWN at the session's end, the same tick
+        # (its registration observer: tests/helpers/register_spy.py).
         v = _sm.get(torp, '_velocity')
         bolts[True].append((                # the one (native) arm
             now[0], _sm.get(torp, '_source_ship').GetName(),
             tuple(float(c).hex() for c in (v.x, v.y, v.z))))
-        return real_register(torp, *a, **kw)
 
     def script(w, t):
         galaxy = w.ships["Galaxy"]
@@ -697,7 +696,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
         now[0] = t
         if t == 0:
             bolts[w.native] = []
-            monkeypatch.setattr(projectiles, "register", register)
+            register_spy.before(monkeypatch, register)
             cannons.StartFiring(galaxy)
         elif t == swap_at:
             mod = importlib.import_module(
@@ -1376,17 +1375,11 @@ class _Launches:
     fields (`spawned`) as they were when it entered its set."""
 
     def __init__(self, w):
-        from engine.appc import projectiles
         self.w = w
         self.torps = []
         self.events = []
         self.spawned = []
-        register = projectiles.register
-
-        def spy(torp, *a, _orig=register, **kw):
-            self.torps.append(torp)
-            _orig(torp, *a, **kw)
-        w.mp.setattr(projectiles, "register", spy)
+        register_spy.before(w.mp, lambda torp, *a: self.torps.append(torp))
         w.hooks.append(self._hook)
 
     def label(self, obj):

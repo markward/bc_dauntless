@@ -67,6 +67,7 @@ from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
 from tests.helpers import effect_split, oracle_k4
+from tests.helpers import register_spy
 from tests.helpers import state_probe
 
 _ZERO = (0.0, 0.0, 0.0)
@@ -651,6 +652,9 @@ class Recorder:
         # Every True can_detect lock-break latch recorded (pair x tick): the
         # "latched" row compares something only while this grows.
         self.latched = 0
+        # Every registration the spy saw (the launch's and a hand launch's):
+        # check_registered.
+        self.registered = 0
         self.queued = effect_split.Queued(mp, self.label, lambda: self.tick)
         self._spy(mp)
 
@@ -718,17 +722,20 @@ class Recorder:
         mp.setattr(projectiles, "update_all", update_spy)
         spy_k3_hits(mp, hit_row)
 
-        register = projectiles.register
-
-        def register_spy(torpedo, *args, _orig=register, **kwargs):
+        def registered(torpedo, *args):
             # Numbered at launch: with native on, its ET_TORPEDO_FIRED (its
             # first sight before) is delivered at the tick boundary, after
             # objects the rest of the step labels. (A launch K1 deferred is
-            # registered there too, with its fire-time set: `args`.)
-            _orig(torpedo, *args, **kwargs)
+            # registered there too, with its fire-time set: `args`.) At the
+            # launch's registration through its observer, and a hand
+            # launch's (`fire`) through the module attribute
+            # (tests/helpers/register_spy.py). Counted: a registration the
+            # spy missed is labelled at first sight in BOTH arms alike, so
+            # the comparison would not show it; check_registered does.
             self.label(torpedo)
+            self.registered += 1
 
-        mp.setattr(projectiles, "register", register_spy)
+        register_spy.after(mp, registered)
         # The presentation calls, in the same log as the apply_hits: their
         # order among the hits is compared (a K2 resting contact's, batched
         # since round trips Task 3, included).
@@ -994,6 +1001,20 @@ def compare(ref, nat):
         assert x == y, "event %d differs:\n python %r\n native %r" % (i, x, y)
     assert len(ref.events) == len(nat.events)
     effect_split.compare(ref.queued, nat.queued)
+
+
+def check_registered(rec):
+    """Every torpedo the arm saw was numbered at its registration (the
+    spy's count is the torpedoes labelled), and tube launches were among
+    them (ET_TORPEDO_FIRED from a torpedo, each one registered). A
+    registration the spy missed would be labelled at first sight in both
+    arms alike, which the comparison cannot see (checkpoint A sweep A8a)."""
+    fired = sum(1 for e in list(rec.events) + list(rec.queued.rows)
+                if e[0] == App.ET_TORPEDO_FIRED and isinstance(e[1], str)
+                and e[1].startswith("Torpedo#"))
+    assert fired > 0, "no tube launch"
+    assert rec.registered == len(rec.torps) >= fired, (
+        rec.registered, len(rec.torps), fired)
 
 
 def check_no_refusals(counts, tally):

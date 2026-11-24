@@ -134,4 +134,10 @@ IN_FLIGHT_RESETS = (
     # stale slot would be a later install's "old" value, and its undo
     # would re-arm the cleared observer.
     ("tests.helpers.part_check", "clear"),
+    # The launch's TEST-ONLY registration observer (checkpoint A sweep A8a,
+    # weapons_native.cc THE REGISTER OBSERVER; Ruling CPA-3 D4): left set, a
+    # finished arm's spy would stand in for every later launch's
+    # registration. Through the helper, which clears the C seam AND its
+    # slot (part_check's reason).
+    ("tests.helpers.register_spy", "clear"),
 )

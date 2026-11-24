@@ -72,6 +72,7 @@ from tests.helpers.k1_fight import (  # noqa: E402
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E402
                                     check_no_refusals,
                                     check_native_attributions,
+                                    check_registered,
                                     check_weapon_state_paths, compare, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng,
@@ -373,6 +374,10 @@ def test_k3_matches_the_oracle_with_real_instances(monkeypatch, host,
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
+    # Every torpedo was numbered at its registration, the tubes' too
+    # (the launch's observer; checkpoint A sweep A8a).
+    check_registered(ref.rec)
+    check_registered(nat.rec)
     # K0 charged and reloaded every weapon, writes were C-applied and
     # scalar pushes made in one call (native weapon state).
     check_weapon_state_paths(nat.counts)

@@ -2541,6 +2541,74 @@ int b_fire_sound(PyObject* ops) {
 
 constexpr long kSpawnPulse = 1;
 
+// THE REGISTER OBSERVER (TEST-ONLY; checkpoint A sweep A8a, Ruling CPA-8):
+// null in production. SPAWN's registration asks it first: set, the
+// registration is observer((torpedo, kset), body) INSTEAD, body being the
+// binding (_dauntless_host.torpedo_register, read from the module when the
+// observer is set), so body(*args) registers. tests/helpers/register_spy.py.
+PyObject* g_module = nullptr;  // the module, held from install
+PyObject* g_register_observer = nullptr;
+PyObject* g_register_body = nullptr;
+
+// spawn_set_register_observer(fn=None): None, or no argument: off. A
+// non-callable is refused here (set, it would raise only inside a launch).
+PyObject* py_set_register_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                   PyObject* kw) {
+    const Py_ssize_t nkw = kw != nullptr ? PyTuple_GET_SIZE(kw) : 0;
+    if (nargs + nkw > 1) {
+        PyErr_SetString(PyExc_TypeError,
+                        "spawn_set_register_observer() takes at most 1 argument (fn)");
+        return nullptr;
+    }
+    if (nkw == 1) {
+        const char* key = PyUnicode_AsUTF8(PyTuple_GET_ITEM(kw, 0));
+        if (key == nullptr) return nullptr;
+        if (std::strcmp(key, "fn") != 0) {
+            PyErr_Format(PyExc_TypeError,
+                         "spawn_set_register_observer() got an unexpected argument '%s'", key);
+            return nullptr;
+        }
+    }
+    PyObject* fn = nargs + nkw == 1 ? args[0] : Py_None;
+    if (fn != Py_None && !PyCallable_Check(fn)) {
+        PyErr_Format(PyExc_TypeError, "spawn_set_register_observer: %.200s is not callable",
+                     Py_TYPE(fn)->tp_name);
+        return nullptr;
+    }
+    PyObject* body = nullptr;
+    if (fn != Py_None) {
+        if (g_module == nullptr) {
+            PyErr_SetString(PyExc_RuntimeError, "spawn_set_register_observer: not installed");
+            return nullptr;
+        }
+        body = PyObject_GetAttrString(g_module, "torpedo_register");
+        if (body == nullptr) return nullptr;
+    }
+    PyObject* old_fn = g_register_observer;
+    PyObject* old_body = g_register_body;
+    g_register_observer = fn == Py_None ? nullptr : Py_NewRef(fn);
+    g_register_body = body;
+    Py_XDECREF(old_fn);
+    Py_XDECREF(old_body);
+    Py_RETURN_NONE;
+}
+
+// projectiles.register(torp, kset): the C registration and set join
+// (torpedoes_native.h register_torpedo). The register observer stands in
+// first. 0, or -1 with the error.
+int register_launched(PyObject* torp, PyObject* kset) {
+    if (g_register_observer != nullptr) {
+        Ref fn(Py_NewRef(g_register_observer));  // held across the call
+        Ref body(Py_NewRef(g_register_body));
+        Ref args(PyTuple_Pack(2, torp, kset));
+        Ref r(args ? PyObject_CallFunctionObjArgs(fn.get(), args.get(), body.get(), nullptr)
+                   : nullptr);
+        return r ? 0 : -1;
+    }
+    Ref r(mcall("engine.appc.projectiles", "register", {torp, kset}));
+    return r ? 0 : -1;
+}
+
 int play_launch_sound(PyObject* mod, PyObject* torp) {
     const int hl = PyObject_HasAttrString(mod, "GetLaunchSound");
     if (!hl) return 0;
@@ -2627,13 +2695,9 @@ int b_spawn(PyObject* ops) {
     } else if (torpedoes::write_target(torp.get(), Py_None) < 0) {
         return -1;
     }
-    {
-        // projectiles.register, looked up at call time (a test's spy on the
-        // module function sees every launch): the C registration and set
-        // join (torpedoes_native.h).
-        Ref r(mcall("engine.appc.projectiles", "register", {torp.get(), kset}));
-        if (!r) return -1;
-    }
+    // projectiles.register (the register observer first): the C
+    // registration and set join (torpedoes_native.h).
+    if (register_launched(torp.get(), kset) < 0) return -1;
     if (play_launch_sound(mod, torp.get()) < 0) return -1;
     if (kind == kSpawnPulse) {
         // The bolt's damage scaled after the set join (its handlers saw the
@@ -2894,6 +2958,12 @@ PyMethodDef kDefs[] = {
      "weapon_init(obj, kind): a weapon constructor's record defaults (weapons_native.h)."},
     {"weapon_tractor_sync", cxx_errors::meth<&py_tractor_sync>(), METH_O,
      "weapon_tractor_sync(system): the tractor system's firing-edge sync (weapons_native.h)."},
+    {"spawn_set_register_observer", cxx_errors::meth<&py_set_register_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every registration a launch (SPAWN) makes becomes fn(args, body) in "
+     "place of the C register, args = (torpedo, kset); body(*args) runs it (None, or no "
+     "argument: off; tests/helpers/register_spy.py; weapons_native.cc THE REGISTER "
+     "OBSERVER)."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -2901,6 +2971,7 @@ PyMethodDef kDefs[] = {
 
 int install(PyObject* module) {
     for (const Body& b : kBodies) effect_drain::set_native_body(b.kind, b.fn);
+    Py_XSETREF(g_module, Py_NewRef(module));
     PyObject* mod_name = PyModule_GetNameObject(module);
     if (mod_name == nullptr) return -1;
     for (PyMethodDef* d = kDefs; d->ml_name != nullptr; ++d) {

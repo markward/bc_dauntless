@@ -1880,6 +1880,13 @@ def _reset_leakable_engine_globals_body():
         if hasattr(_h_phase, "breakup_set_after_wear_observer"):
             from tests.helpers import part_check as _part_check
             _part_check.clear()
+        # The launch's TEST-ONLY registration observer (checkpoint A sweep
+        # A8a, weapons_native.cc THE REGISTER OBSERVER): set by the spies
+        # and recorders through tests/helpers/register_spy.py; never handed
+        # on.
+        if hasattr(_h_phase, "spawn_set_register_observer"):
+            from tests.helpers import register_spy as _register_spy
+            _register_spy.clear()
         # `_dispatch_lost_focus`'s C body's TEST-ONLY seam (OVR-1 fix round
         # 2 F4f, aitree.cc THE LOST-FOCUS OBSERVER): set by the detach
         # differential (test_stage910_edges); never handed on.

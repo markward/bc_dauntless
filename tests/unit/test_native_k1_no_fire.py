@@ -39,10 +39,10 @@ from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
-from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import register_spy  # noqa: E402
 
 _switch = k1._switch     # the dispatch module's per-test reset (autouse)
 
@@ -53,12 +53,7 @@ _TUBES = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
 def _spawned(mp):
     """Every torpedo registered from here on (a launch's SPAWN delivery)."""
     out = []
-    real = projectiles.register
-
-    def spy(torp, *a, **kw):
-        out.append(torp)
-        return real(torp, *a, **kw)
-    mp.setattr(projectiles, "register", spy)
+    register_spy.before(mp, lambda torp, *a: out.append(torp))
     return out
 
 
@@ -115,6 +110,14 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         assert c["k1_logged"]["tube_launch"] == 0
         nc.audit_mirror()
         assert nc.audit_failures() == [], nc.audit_failures()
+        # The control (checkpoint A sweep A8a): the tube back in step, the
+        # same walk launches, and the spy sees the launch's registration,
+        # so `spawned == []` above is a live answer.
+        a._resize_slots()
+        nc.k1_system(torps, 0.0)
+        assert nc.counts()["k1_logged"]["tube_launch"] >= 1
+        assert len(spawned) == nc.counts()["k1_logged"]["tube_launch"]
+        assert _sm.get(spawned[0], '_target_ship') is w.ships["Ahead"]
     finally:
         w.close()
 
