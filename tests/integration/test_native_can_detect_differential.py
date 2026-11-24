@@ -3,9 +3,8 @@
 docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5).
 
 Each sweep loads a real SDK mission headless three times -- the Python
-reference ("off": every object row-less to the sensor dispatchers, so the
-``_py_*`` rules answer, latch included; tests/helpers/py_sensor_rules.py,
-there being no switch since native App layer Stage 3b), native and native
+reference ("off": the frozen oracle answers every public sensor name, latch
+included; tests/helpers/oracle_sensor_detection.py ``stand_in``), native and native
 under the audit (``DAUNTLESS_NATIVE_AUDIT=1``) -- moves ships through it with
 public SDK calls only (``SetTranslateXYZ``, ``StartCloaking``,
 ``SetCondition``, ``RemoveObjectFromSet`` / ``AddObjectToSet``), and at every
@@ -48,7 +47,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, headless_mission
-from tests.helpers.py_sensor_rules import _RowlessToSensors
+from tests.helpers import oracle_sensor_detection as oracle
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_can_detect"),
@@ -88,7 +87,7 @@ def _hex(v) -> str:
 
 def _load(mp, mission, env):
     """A fresh load of `mission`, the mirror configured per `env` after it
-    (and, for PY, every object row-less to the sensor dispatchers)."""
+    (and, for PY, the frozen oracle standing in for the public names)."""
     mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -100,9 +99,7 @@ def _load(mp, mission, env):
     assert nc._enabled
     assert nc.audit_enabled() is (env is AUDIT)
     if env is PY:
-        proxy = _RowlessToSensors(nc)
-        mp.setattr(sd, "_nc", proxy)
-        mp.setattr(occ, "native_combat", proxy)
+        oracle.stand_in(mp)
 
 
 def _move_to_set(obj, dest):

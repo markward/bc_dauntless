@@ -1,11 +1,10 @@
 """Every sensor-detection caller dispatches to the native kernel (Task 6).
 
 Each differential test builds the SAME world twice from real engine objects,
-once on the Python path (``PY``: every object row-less to the sensor
-dispatchers, so the ``_py_*`` rules answer, the lock-break latch included;
-tests/helpers/py_sensor_rules.py -- there is no switch since native App
-layer Stage 3b) and once natively (``ON``: native whenever both objects are
-registered), and compares the answers, the lock-break latch and the floats (by ``float.hex()``, never a
+once on the Python reference (``PY``: the frozen oracle answers every public
+sensor name, the lock-break latch included;
+tests/helpers/oracle_sensor_detection.py ``stand_in``) and once natively
+(``ON``), and compares the answers, the lock-break latch and the floats (by ``float.hex()``, never a
 tolerance) step by step. World state changes only through real setters and
 public APIs, so the mirror sees every change the way it would in the game.
 
@@ -36,13 +35,12 @@ from engine.appc import sensor_occlusion as occ  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem  # noqa: E402
 from engine.core import step_memo  # noqa: E402
-from tests.helpers.py_sensor_rules import _RowlessToSensors  # noqa: E402
+from tests.helpers import oracle_sensor_detection as oracle  # noqa: E402
 from tests.helpers.rocks import make_major_rock  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 #: The arms (configure() environments, told apart by identity). PY: the
-#: Python sensor rules for every object (the dispatchers see no rows);
-#: ON: native.
+#: frozen Python oracle answers every public sensor name; ON: native.
 PY = {}
 ON = {}
 #: The PY arm's patches (undone by the next _fresh and after each test).
@@ -93,9 +91,7 @@ def _fresh(env):
     assert nc._enabled
     _ARM[0] = env
     if env is PY:
-        proxy = _RowlessToSensors(nc)
-        _ARM_PATCH.setattr(sd, "_nc", proxy)
-        _ARM_PATCH.setattr(occ, "native_combat", proxy)
+        oracle.stand_in(_ARM_PATCH)
 
 
 def _both(scenario, envs=(PY, ON)):
@@ -110,12 +106,11 @@ def _both(scenario, envs=(PY, ON)):
 
 
 def _latch(observer, target) -> bool:
-    """The pair's latch from its owner (ruling R7): the Python's in the PY
-    arm (the pair row-less to the dispatchers), else native."""
+    """The pair's latch from its owner: the oracle's in the PY arm, else
+    the native one."""
     if _ARM[0] is not PY:
         return _h.combat_latched(nc.slot(observer), nc.slot(target))
-    targets = sd._broken.get(observer)
-    return targets is not None and target in targets
+    return oracle._latched(observer, target)
 
 
 def _hex(x) -> str:
