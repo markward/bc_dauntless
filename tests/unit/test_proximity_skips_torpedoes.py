@@ -36,6 +36,20 @@ def _near(pSet, radius=1000.0):
         TGPoint3(0.0, 0.0, 0.0), radius))
 
 
+def _walked(pSet):
+    """The near query's answer and what it walked: the cached candidate
+    list it was answered from (ProximityManager._cand: `objs` and the
+    store-backed `packed` (index, generation) pairs the native prox_near
+    steps through), or None when it took the uncached full walk.
+
+    The native query reads radii in C++ and never calls GetRadius, so a
+    GetRadius spy cannot see a walk over the torpedoes; the candidate list
+    can (checkpoint A sweep A4, CPA-11)."""
+    pm = ProximityManager(pSet)
+    got = list(pm.GetNearObjects(TGPoint3(0.0, 0.0, 0.0), 1000.0))
+    return got, pm._cand
+
+
 def test_torpedoes_are_not_walked(monkeypatch):
     pSet = App.SetClass_Create()
     ship = _ship(pSet, "Ship")
@@ -44,7 +58,10 @@ def test_torpedoes_are_not_walked(monkeypatch):
     asked = []
     monkeypatch.setattr(Torpedo, "GetRadius",
                         lambda self: asked.append(self) or 0.0)
-    assert _near(pSet) == [ship]
+    got, cand = _walked(pSet)
+    assert got == [ship]
+    assert cand is not None and cand.objs == [ship]
+    assert len(cand.packed) == 2          # one stored entry: the ship
     assert asked == []
 
 
@@ -70,7 +87,12 @@ def test_a_sized_torpedo_elsewhere_does_not_slow_this_set(monkeypatch):
     asked = []
     monkeypatch.setattr(Torpedo, "GetRadius",
                         lambda self: asked.append(self) or 0.0)
-    assert _near(pSet) == [ship]
+    got, cand = _walked(pSet)
+    assert got == [ship]
+    # The cached path (not the full walk a sized torpedo in THIS set
+    # forces), over the ship alone.
+    assert cand is not None and cand.objs == [ship]
+    assert len(cand.packed) == 2
     assert asked == []
 
 
