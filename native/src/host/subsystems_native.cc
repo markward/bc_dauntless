@@ -2679,20 +2679,23 @@ namespace {
 // M read), called directly (Ruling CPA-4; checkpoint A sweep A8b). An engine
 // the mirror cannot answer for -- no row of its own (parked), a gone row, a
 // pod it cannot name (foreign, None, parked), a parent that is no ShipClass
-// row -- is the walk's ValueError, as for the motion API (Ruling CPA-8 OD7:
-// the reach probe found no test, vector or fixture there). A C++ exception
-// is translated as the binding's boundary translates it (OD-9).
+// row -- raises RuntimeError "<method>: ...", the type and shape the motion
+// API's reader of the same walk raises (ship_motion_native.cc ies_row /
+// raise_cpp; Ruling CPA-8 OD7 as corrected by CPA-22: the reach probe found
+// no test, vector or fixture there). Any other C++ exception is left to
+// the entry's guard (cxx_errors.h), as the binding's boundary translates it.
 template <auto F>
-PyObject* ie_live(PyObject* self) {
+PyObject* ie_live(PyObject* self, const char* what) {
+    const std::int64_t h = native_base::handle_of(self, cb::Kind::Subsystem);
+    if (h < 0) {
+        PyErr_Format(PyExc_RuntimeError, "%s: the impulse engine has no native record", what);
+        return nullptr;
+    }
     double fr;
     try {
-        const std::int64_t h = native_base::handle_of(self, cb::Kind::Subsystem);
-        if (h < 0)
-            throw std::invalid_argument(
-                "combat impulse: the impulse engine has no native record");
         fr = cb::impulse_fractions(cb::mirror(), h).output;
-    } catch (...) {
-        cxx_errors::set_from_current();
+    } catch (const std::exception& e) {
+        PyErr_Format(PyExc_RuntimeError, "%s: %s", what, e.what());
         return nullptr;
     }
     const Row* r = rrec(self);
@@ -2700,13 +2703,17 @@ PyObject* ie_live(PyObject* self) {
 }
 }  // namespace
 
-PyObject* ie_get_max_speed(PyObject* self, PyObject*) { return ie_live<&Impulse::_max_speed>(self); }
-PyObject* ie_get_max_accel(PyObject* self, PyObject*) { return ie_live<&Impulse::_max_accel>(self); }
+PyObject* ie_get_max_speed(PyObject* self, PyObject*) {
+    return ie_live<&Impulse::_max_speed>(self, "GetMaxSpeed");
+}
+PyObject* ie_get_max_accel(PyObject* self, PyObject*) {
+    return ie_live<&Impulse::_max_accel>(self, "GetMaxAccel");
+}
 PyObject* ie_get_max_angular_velocity(PyObject* self, PyObject*) {
-    return ie_live<&Impulse::_max_angular_velocity>(self);
+    return ie_live<&Impulse::_max_angular_velocity>(self, "GetMaxAngularVelocity");
 }
 PyObject* ie_get_max_angular_accel(PyObject* self, PyObject*) {
-    return ie_live<&Impulse::_max_angular_accel>(self);
+    return ie_live<&Impulse::_max_angular_accel>(self, "GetMaxAngularAccel");
 }
 
 // ── ShieldSubsystem ─────────────────────────────────────────────────────────

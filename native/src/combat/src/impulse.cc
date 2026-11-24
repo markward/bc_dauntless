@@ -16,18 +16,15 @@ namespace dauntless::combat {
 
 namespace {
 
-[[noreturn]] void fall_back(const char* why) {
-    throw std::invalid_argument(std::string("combat impulse: ") + why +
-                                " -- answer in Python");
-}
-
-// A ref the mirror cannot name (-2) or whose row is gone: UnnamedRef.
+// A ref the mirror cannot name (-2) or whose row is gone: UnnamedRef. No
+// Python answers in its place: the caller raises it (GetMax*, the motion
+// API: RuntimeError; combat_impulse_fractions: ValueError).
 const SubsystemRow& sub_row(const Mirror& m, int64_t ref, const char* what) {
     const SubsystemRow* r =
         ref == kRefUnrepresentable ? nullptr : m.subsystem(ref);
     if (!r)
         throw UnnamedRef(std::string("combat impulse: ") + what +
-                         " is unnamed -- answer in Python");
+                         " is unnamed (it has no native record the walk can read)");
     return *r;
 }
 

@@ -238,15 +238,18 @@ def _rowless_engine(ship, ies):
 
 
 @pytest.mark.parametrize("unnamed", [_duck_pod, _rowless_pod, _rowless_engine])
-def test_an_engine_the_mirror_cannot_name_raises_valueerror(unnamed):
-    """Ruling CPA-8 OD7: an engine the C walk cannot answer for (a duck pod
-    the deleted Python walk could read, a pod or the engine itself with no
-    row) is the walk's ValueError, as for the motion API; no Python
-    answers for it (the reach probe found no test, vector or fixture
-    there)."""
+def test_an_engine_the_mirror_cannot_name_raises_runtimeerror(unnamed):
+    """Ruling CPA-8 OD7, CPA-22: an engine the C walk cannot answer for (a
+    duck pod the deleted Python walk could read, a pod or the engine itself
+    with no row) raises RuntimeError, the type the motion API's reader of
+    the same walk raises; no Python answers for it (the reach probe found
+    no test, vector or fixture there)."""
     ship, ies = _galaxy(n_pods=1)
     assert ies.GetMaxSpeed() == 6.3
     unnamed(ship, ies)
     for getter, _authored in _LIMITS:
-        with pytest.raises(ValueError):
+        with pytest.raises(RuntimeError):
             getattr(ies, getter)()
+    # The motion API's reader of the same walk: the same type.
+    with pytest.raises(RuntimeError):
+        _h.motion_limits(ship)
