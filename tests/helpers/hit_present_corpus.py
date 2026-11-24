@@ -62,6 +62,8 @@ HIT_PRESENT's calls (tests/helpers/part_check.py); the rows are unchanged.
 """
 from __future__ import annotations
 
+import contextlib
+
 from tests.helpers import contract_vectors as cv
 
 FORMAT = 1
@@ -125,6 +127,34 @@ def set_eligible(w, labels) -> None:
     ships = [w.ships[lb] for lb in labels]
     damage_eligibility.set_current(id(s) for s in ships)
     nc._k4_mark([nc.slot(s) for s in ships])
+
+
+@contextlib.contextmanager
+def world(mp):
+    """The corpus' World (real ships, real hulls), the player P, the
+    eligible ships marked, the clock pinned at 0; nothing spied (no
+    :func:`install`). The pins' world (tests/unit/test_hit_present_native.py,
+    tests/unit/test_part_check_seams.py)."""
+    import App
+    from engine.core.game import Game, _set_current_game
+    from tests.helpers import game_clock
+    from tests.helpers.headless_models import Models
+    _reset()
+    App.g_kSetManager._sets.clear()
+    try:
+        with Models(mp) as models:
+            w = World(mp, models)
+            w.raise_after_wear = False
+            game = Game()
+            game.SetPlayer(w.ships["P"])
+            _set_current_game(game)
+            set_eligible(w, [lb for lb, v in SHIPS.items() if v[2]])
+            game_clock.pin(mp, 0.0)
+            yield w
+    finally:
+        _reset()
+        _set_current_game(None)
+        App.g_kSetManager._sets.clear()
 
 
 def deliver(w, inputs) -> None:

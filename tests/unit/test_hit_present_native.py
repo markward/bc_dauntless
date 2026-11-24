@@ -32,13 +32,10 @@ real headless hulls. This file pins what R9 cannot see:
 Real ships (tests/helpers/sdk_ai_world) and real headless hull instances
 (tests/helpers/headless_models.py), through the R9 corpus' World.
 """
-import contextlib
 from tests.helpers import swallow_observer
 import sys
 
 import pytest
-
-import App
 
 try:
     import _dauntless_host as _h
@@ -62,29 +59,8 @@ from tests.helpers import hit_present_corpus as corpus  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
 
 
-@contextlib.contextmanager
-def _world(mp):
-    """The R9 corpus' World (real ships, real hulls), the player P, the
-    eligible ships marked, the clock pinned at 0; nothing spied."""
-    from engine.core.game import Game, _set_current_game
-    from tests.helpers.headless_models import Models
-    corpus._reset()
-    App.g_kSetManager._sets.clear()
-    try:
-        with Models(mp) as models:
-            w = corpus.World(mp, models)
-            w.raise_after_wear = False
-            game = Game()
-            game.SetPlayer(w.ships["P"])
-            _set_current_game(game)
-            corpus.set_eligible(
-                w, [lb for lb, v in corpus.SHIPS.items() if v[2]])
-            game_clock.pin(mp, 0.0)
-            yield w
-    finally:
-        corpus._reset()
-        _set_current_game(None)
-        App.g_kSetManager._sets.clear()
+#: The R9 corpus' World, nothing spied (hit_present_corpus.world).
+_world = corpus.world
 
 
 def _hit(w, ship, shape, weapon, **kw):
@@ -92,8 +68,7 @@ def _hit(w, ship, shape, weapon, **kw):
 
 
 def _deliver(inputs):
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(**inputs))
-    eq.boundary()
+    corpus.deliver(None, inputs)
 
 
 def _python_calls(fn):

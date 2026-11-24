@@ -12,17 +12,12 @@ call with the exact arguments, the module attribute not consulted, the body
 running the real part check when the observer calls it, and nothing of it
 when the observer does not.
 """
-import contextlib
-
 import pytest
-
-import App
 
 import _dauntless_host as _h
 from engine.appc import (damage_geometry, hit_feedback, hull_breakup,  # noqa: F401
                          internal_blast, part_severance, visible_damage,
                          warp_core_breach)
-from engine.appc import effect_queue as eq
 from engine.appc.math import TGPoint3
 from tests.helpers import game_clock
 from tests.helpers import hit_present_corpus as corpus
@@ -30,35 +25,10 @@ from tests.helpers import part_check
 from tests.helpers.damage_queue_rig import rig as _rig
 
 
-@contextlib.contextmanager
-def _hp_world(mp):
-    """The R9 corpus' World (tests/unit/test_hit_present_native.py's):
-    real ships and hulls, E and P eligible, the clock pinned at 0."""
-    from engine.core.game import Game, _set_current_game
-    from tests.helpers.headless_models import Models
-    corpus._reset()
-    App.g_kSetManager._sets.clear()
-    try:
-        with Models(mp) as models:
-            w = corpus.World(mp, models)
-            w.raise_after_wear = False
-            game = Game()
-            game.SetPlayer(w.ships["P"])
-            _set_current_game(game)
-            corpus.set_eligible(
-                w, [lb for lb, v in corpus.SHIPS.items() if v[2]])
-            game_clock.pin(mp, 0.0)
-            yield w
-    finally:
-        corpus._reset()
-        _set_current_game(None)
-        App.g_kSetManager._sets.clear()
-
-
 def _deliver(w, label, shape, weapon):
-    inputs = corpus.inputs_of(w, corpus._hit(label, shape, weapon))
-    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(**inputs))
-    eq.boundary()
+    """One corpus hit on ``label``, delivered as combat.apply_hit hands it
+    over (hit_present_corpus.deliver)."""
+    corpus.deliver(w, corpus.inputs_of(w, corpus._hit(label, shape, weapon)))
 
 
 def _module_patches(mp):
@@ -96,7 +66,7 @@ def test_the_after_wear_observer_stands_in_at_each_c_call(
         monkeypatch, site, call_through):
     seen = []
     if site == "hit":
-        with _hp_world(monkeypatch) as w:
+        with corpus.world(monkeypatch) as w:
             patched = _module_patches(monkeypatch)
             asked = _asked(monkeypatch)
             part_check.install_after_wear(
@@ -151,7 +121,7 @@ def test_the_record_hit_observer_stands_in_for_severance(
         assert body is _h.severance_record_hit
         if call_through:
             results.append(body(*args))
-    with _hp_world(monkeypatch) as w:
+    with corpus.world(monkeypatch) as w:
         patched = _module_patches(monkeypatch)
         part_check.install_record_hit(monkeypatch, observer)
         game_clock.set_time(2.0)
