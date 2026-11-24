@@ -720,3 +720,27 @@ def test_a_handler_deleting_the_pulse_bolt_mid_launch_frees_nothing_used(
 def _active():
     from engine.appc import projectiles
     return projectiles._active
+
+
+def test_can_hit_asks_the_points_real_type(world):
+    """PhaserBank.CanHit: only a real TGPoint3 is a point (its type, F3;
+    checkpoint A sweep A9a item 8); an object whose `__class__` claims to
+    be one is not, as any other non-point."""
+    from engine.appc.math import TGPoint3
+    bank = world.weapons("Galaxy", PHASER)[0]
+    here = world.ships["Galaxy"].GetWorldLocation()
+    real = None
+    for d in ((5, 0, 0), (-5, 0, 0), (0, 5, 0), (0, -5, 0), (0, 0, 5),
+              (0, 0, -5)):
+        p = TGPoint3(here.x + d[0], here.y + d[1], here.z + d[2])
+        if bank.CanHit(p) == 1:
+            real = p
+            break
+    assert real is not None          # a point in the bank's arc
+
+    class Claims:
+        __class__ = property(lambda self: TGPoint3)
+        x, y, z = real.x, real.y, real.z
+
+    assert isinstance(Claims(), TGPoint3)            # the claim
+    assert bank.CanHit(Claims()) == 0

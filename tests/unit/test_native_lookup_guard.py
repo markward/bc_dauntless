@@ -1192,7 +1192,7 @@ ALLOW = {
     (_HB + "objects_native.cc", "objects::set_object_named"): (
         ("GetObject",),
         "python callee: the null set's own GetObject (engine/appc/sets.py _NullSet, BC's "
-        "NULL pSet: the engine's search of every set; gate: isinstance(pset, _NullSet)); "
+        "NULL pSet: the engine's search of every set; gate: the set's real type, PyObject_TypeCheck); "
         "every other set's is SetClass's C GetObject (ncall: call_native, A8c-4)"),
     (_HB + "objects_native.cc", "objects::get_random_point_on_model"): (
         ("instance_surface_points",), _FACADE),

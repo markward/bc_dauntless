@@ -16,6 +16,7 @@ import types
 import pytest
 
 import App
+from engine.appc import sets as sets_mod
 import _dauntless_host as _h
 from engine.appc import effect_queue as eq
 from engine.appc import native_combat as nc
@@ -388,6 +389,26 @@ def test_the_null_set_still_searches_every_set():
     grp = ObjectGroup()
     grp.AddName("Anywhere")
     assert grp.GetActiveObjectTupleInSet(App.SetClass_GetNull()) == (obj,)
+
+
+class _ClaimsNull(_Blind):
+    """A real set whose `__class__` CLAIMS to be the null set."""
+    __class__ = property(lambda self: sets_mod._NullSet)
+
+
+def test_a_set_claiming_to_be_the_null_set_is_read_through_c():
+    """The null-set gate is the set's REAL type (PyObject_TypeCheck, F3;
+    checkpoint A sweep A9a item 9): a `__class__` claim does not send a
+    real set's GetObject through the attribute."""
+    pset = _ClaimsNull()
+    pset.SetName("A9a Claims")
+    App.g_kSetManager._sets["A9a Claims"] = pset
+    assert isinstance(pset, sets_mod._NullSet)       # the claim
+    obj = ShipClass()
+    pset.AddObjectToSet(obj, "Found")
+    del _Blind.entered[:]
+    assert App.ObjectClass_GetObject(pset, "Found") is obj
+    assert _Blind.entered == []
 
 
 # ── M11 / broadcast_deleted: the objects' C GetName ─────────────────────────

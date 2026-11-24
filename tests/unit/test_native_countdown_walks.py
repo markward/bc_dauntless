@@ -402,3 +402,22 @@ def test_a_due_rock_retires_in_c_unless_setless_or_dead(monkeypatch):
     assert not rock_death.is_dying_rock(live)
     ship_death.retire(setless)               # a Python caller sees the patch
     assert patched == [setless]
+
+
+def test_a_class_claim_does_not_make_an_object_damageable():
+    """The lifetime walk asks the object's REAL type (F3; checkpoint A sweep
+    A9a item 10): a native ObjectClass whose `__class__` claims to be a
+    DamageableObject keeps its own `_life_time` attribute, never the
+    record's."""
+    from engine.appc.objects import DamageableObject, ObjectClass
+
+    class Claims(ObjectClass):
+        __class__ = property(lambda self: DamageableObject)
+
+    o = Claims()
+    assert isinstance(o, DamageableObject)           # the claim
+    o.__dict__["_life_time"] = 5.0
+    object_lifetime.register(o)
+    object_lifetime.advance(1.0)
+    assert o.__dict__["_life_time"] == 4.0
+    object_lifetime.reset()

@@ -1223,11 +1223,13 @@ PyObject* ew_set_charge_level(PyObject* self, PyObject* v) {
 
 // PhaserBank.CanHit(point): in the bank's arc and within its range.
 PyObject* pb_can_hit(PyObject* self, PyObject* point) {
+    // A point by its REAL type (F3: never PyObject_IsInstance, which a
+    // `__class__` claim answers; checkpoint A sweep A9a item 8).
     Ref cls(mattr("engine.appc.math", "TGPoint3"));
     if (!cls) return nullptr;
-    const int isp = PyObject_IsInstance(point, cls.get());
-    if (isp < 0) return nullptr;
-    if (!isp) return PyLong_FromLong(0);
+    if (!PyType_Check(cls.get()) ||
+        !PyObject_TypeCheck(point, reinterpret_cast<PyTypeObject*>(cls.get())))
+        return PyLong_FromLong(0);
     Ref ship(sub::get_parent_ship(self, nullptr));
     if (!ship) return nullptr;
     cb::Vec3 o, t;

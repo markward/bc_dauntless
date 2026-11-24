@@ -1085,11 +1085,12 @@ int guard_generic_write(cb::Field f, const char* binding) {
 cb::ObjectRow* damageable_record(PyObject* o, bool* row) {
     *row = false;
     if (g_damageable_cls == nullptr || !native_base::check(o)) return nullptr;
-    const int is = PyObject_IsInstance(o, g_damageable_cls);
-    if (is <= 0) {
-        if (is < 0) PyErr_Clear();
+    // Its REAL type (F3: a `__class__` claim on a native ObjectClass does
+    // not make it damageable; checkpoint A sweep A9a item 10). Runs no
+    // Python, sets no error.
+    if (!PyType_Check(g_damageable_cls) ||
+        !PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(g_damageable_cls)))
         return nullptr;
-    }
     *row = has_row(o);
     if (*row) {
         cb::ObjectRow* r = mirror().object_mut(base(o)->h);
@@ -3841,12 +3842,22 @@ PyObject* set_object_named(PyObject* pset, PyObject* name) {
     // answer: BC's NULL pSet) holds no objects: its GetObject is the
     // engine's search of every set, engine Python by design, so it is the
     // one set asked by attribute.
-    PyObject* null_cls = mod_attr("engine.appc.sets", "_NullSet");
-    if (null_cls == nullptr) return nullptr;
-    const int is_null = PyObject_IsInstance(pset, null_cls);
-    Py_DECREF(null_cls);
-    if (is_null < 0) return nullptr;
-    if (is_null) return call_meth(pset, "GetObject", {name});
+    // Its REAL type (PyObject_TypeCheck; F3: a `__class__` claim does not
+    // count), against the class read once and kept (as g_point_cls and
+    // g_frw are; checkpoint A sweep A9a item 9).
+    static PyObject* null_cls = nullptr;  // strong, held for good
+    if (null_cls == nullptr) {
+        PyObject* c = mod_attr("engine.appc.sets", "_NullSet");
+        if (c == nullptr) return nullptr;
+        if (!PyType_Check(c)) {
+            Py_DECREF(c);
+            PyErr_SetString(PyExc_TypeError, "engine.appc.sets._NullSet is no class");
+            return nullptr;
+        }
+        null_cls = c;
+    }
+    if (PyObject_TypeCheck(pset, reinterpret_cast<PyTypeObject*>(null_cls)))
+        return call_meth(pset, "GetObject", {name});
     return ncall(pset, "GetObject", {name});
 }
 
