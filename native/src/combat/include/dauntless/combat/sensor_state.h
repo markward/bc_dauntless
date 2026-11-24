@@ -80,6 +80,11 @@ struct SensorState {
     std::unordered_map<int64_t, RockCacheEntry> rock_cache;
     std::unordered_map<int64_t, PairCacheEntry> pair_cache;
     MountMemo mounts;
+    // TEST ONLY (sensor_test_set_local_concealment; C runtime phase 2 Task
+    // 20, slice 20k-a): Object handle -> the value _local_concealment
+    // answers for it instead of sampling the set's MetaNebulae. Empty
+    // outside a test. Dropped with the row and by clear().
+    std::unordered_map<int64_t, double> test_local_concealment;
 
     // Mirror::clear: every piece back to its Python import-time value.
     void clear();

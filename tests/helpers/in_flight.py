@@ -183,6 +183,9 @@ TEST_SEAMS = (
     # The radiation outage roll's timing (radiation_chunk.cc), back to the
     # session's.
     ("radiation_chunk_set_outage_timing", _outage_timing),
+    # The sensor kernel's local-concealment values and its answer counts
+    # (host_bindings.cc; sensor_test_set_local_concealment's off).
+    ("sensor_test_clear", ()),
 )
 
 # Seams set and cleared through the test helper that holds them in a slot

@@ -119,6 +119,23 @@ struct SensorSkips {
 // "sensor_skipped_members").
 SensorSkips& sensor_skips();
 
+// How many times each query ANSWERED (returned; a throw is not counted)
+// since the last reset. A query asked from inside another -- can_detect's
+// own concealment sample, its occlusion test, a probe's can_detect -- is
+// counted too, as the Python's public functions count nested calls. A
+// readback for tests (sensor_query_counts; C runtime phase 2 Task 20, slice
+// 20k-a): nothing in the kernel reads it. Process-wide, as SensorSkips.
+struct SensorQueryCounts {
+    int64_t can_detect = 0;
+    int64_t concealment_at = 0;
+    int64_t in_reach = 0;
+    int64_t jammed = 0;
+    int64_t effective_sensor_range = 0;
+    int64_t is_hidden_by_cloak = 0;
+    int64_t blocked = 0;  // occ_blocked
+};
+SensorQueryCounts& sensor_query_counts();
+
 // sensor_detection.can_detect. `use_memo` is step_memo.active(): the memo is
 // read and written only when it is true AND no optional argument is given
 // (dist_sq and concealment absent, apply_concealment true), as the Python.

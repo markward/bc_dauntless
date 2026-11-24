@@ -46,6 +46,7 @@ ALLOWLIST = {
     "combat_gil_probe_step": "a churning thread's progress mark: one-shot",
     "combat_gil_probe_take": "reads and zeroes the probe's counts",
     "combat_gil_probe_check": "a read of the probe's counts",
+    "sensor_test_set_local_concealment": "cleared by sensor_test_clear",
     # Stateless test entries (pure, or one-shot actions).
     "_test_getter_fast_path": "stateless",
     "_test_method_flags": "stateless",
@@ -153,9 +154,22 @@ def test_clear_in_flight_turns_the_readable_seams_off():
     _h.presrng_set_log(fn)
     _h.radiation_chunk_set_outage_timing(0.08, 0.05, 0.6)
     _h.cxx_set_fault("articulation.time_to_reach")
+    # The sensor kernel's local density at a real ship (read back through
+    # concealment_at) and its answer counts.
+    import App
+    from engine.appc import sensor_detection
+    from engine.appc.ships import ShipClass_Create
+    pSet = App.SetClass_Create()
+    ship = ShipClass_Create("Galaxy")
+    pSet.AddObjectToSet(ship, "Seam")
+    _h.sensor_test_set_local_concealment(ship, 0.5)
     try:
         assert _h.dq_observer() is fn
+        assert sensor_detection.concealment_at(ship) == 0.5
+        assert _h.sensor_query_counts()["concealment_at"] >= 1
         clear_in_flight()
+        assert sensor_detection.concealment_at(ship) == 0.0
+        assert _h.sensor_query_counts()["concealment_at"] == 1
         assert _h.dq_observer() is None
         assert _h.presentation_observer() is None
         assert _h.shuttle_step_observer() is None
@@ -176,3 +190,4 @@ def test_clear_in_flight_turns_the_readable_seams_off():
     finally:
         _h.cxx_set_fault(None)
         _h.radiation_chunk_set_outage_timing(*timing)
+        _h.sensor_test_clear()

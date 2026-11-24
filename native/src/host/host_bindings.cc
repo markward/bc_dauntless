@@ -25522,6 +25522,75 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "row about to be dropped hands to the Python latch.");
         m.def("combat_memo_clear", [] { cb::memo_clear(cb::mirror()); },
               "step_memo.forget() for can_detect's answers and the mount memo.");
+        // ── The sensor kernel's TEST-ONLY seams (C runtime phase 2 Task
+        // 20, slice 20k-a; Ruling T20k-1 K-1). Listed in tests/helpers/
+        // in_flight.py TEST_SEAMS (sensor_test_clear).
+        m.def("sensor_test_set_local_concealment",
+              [](py::object obj, py::object value) {
+                  // The thread FIRST: nothing converted, nothing written.
+                  dauntless::host::store_offmain::require_main(
+                      "sensor_test_set_local_concealment");
+                  const std::int64_t h = dauntless::host::native_base::handle_of(
+                      obj.ptr(), cb::Kind::Object);
+                  if (h < 0 || cb::mirror().object(h) == nullptr)
+                      throw py::value_error(
+                          "sensor_test_set_local_concealment: the object has "
+                          "no Object row");
+                  auto& values = cb::mirror().sensor_state().test_local_concealment;
+                  if (value.is_none()) {
+                      values.erase(h);
+                      return;
+                  }
+                  const double v = PyFloat_AsDouble(value.ptr());
+                  if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
+                  values[h] = v;
+              },
+              py::arg("obj"), py::arg("value"),
+              "TEST ONLY: the local MetaNebula density the sensor kernel "
+              "reads at `obj` (a real object with an Object row) is `value`; "
+              "None removes it. concealment_at still takes max(local, "
+              "min(profile term, cap)) and every rule after the sample runs. "
+              "Keyed by the row HANDLE: set it after any forget_row; it goes "
+              "with the row, with combat_clear and with sensor_test_clear. "
+              "Main thread only.");
+        m.def("sensor_test_clear",
+              [] {
+                  dauntless::host::store_offmain::require_main("sensor_test_clear");
+                  cb::mirror().sensor_state().test_local_concealment.clear();
+                  cb::sensor_query_counts() = cb::SensorQueryCounts{};
+              },
+              "TEST ONLY: every sensor_test_set_local_concealment value "
+              "removed and sensor_query_counts zeroed. Main thread only.");
+        m.def("sensor_query_counts",
+              [] {
+                  const auto& c = cb::sensor_query_counts();
+                  py::dict d;
+                  d["can_detect"] = c.can_detect;
+                  d["concealment_at"] = c.concealment_at;
+                  d["in_reach"] = c.in_reach;
+                  d["jammed"] = c.jammed;
+                  d["effective_sensor_range"] = c.effective_sensor_range;
+                  d["is_hidden_by_cloak"] = c.is_hidden_by_cloak;
+                  d["blocked"] = c.blocked;
+                  return d;
+              },
+              "TEST readback: per sensor query, the kernel's answers since "
+              "sensor_test_clear (a throw is not one; a query asked from "
+              "inside another is counted too).");
+        m.def("sensor_occ_state",
+              [] {
+                  const auto& st = cb::mirror().sensor_state();
+                  py::dict d;
+                  d["pair_sets"] = st.pair_cache.size();
+                  d["rock_sets"] = st.rock_cache.size();
+                  if (st.tick_time_set)
+                      d["tick_time"] = st.tick_time;
+                  else
+                      d["tick_time"] = py::none();
+                  return d;
+              },
+              "TEST readback: how many sets hold an occlusion pair cache / "
+              "a major-rock list, and begin_tick's time (None until it runs).");
 
         // ── The weapon geometry (weapon_geometry.h) ──────────────────────
         // Each answers as the Python function of the same name would;
