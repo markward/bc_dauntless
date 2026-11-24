@@ -645,21 +645,12 @@ int step_memo_active() {
 // calls CanHit there). 0; 1 when the Python function answered None (the
 // deleted body's `if origin is None: return 0`); or -1.
 int mount(PyObject* bank, PyObject* ship, cb::Vec3* out) {
-    const std::int64_t bh = handle(bank);
-    const std::int64_t sh =
-        ship == Py_None ? -1 : native_base::handle_of(ship, cb::Kind::Object);
-    if (bh >= 0 && (ship == Py_None || sh >= 0) && !cb::published_poses().is_open()) {
-        const int memo = step_memo_active();
-        if (memo < 0) return -1;
-        try {
-            *out = cb::subsystem_world_position(cb::mirror(), bh, sh, memo == 1);
-            return 0;
-        } catch (const std::invalid_argument&) {
-            // the twin cannot answer: Python does
-        } catch (const std::exception& e) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
-            return -1;
-        }
+    double v[3];
+    const int twin = mount_twin(bank, ship, v);
+    if (twin < 0) return -1;
+    if (twin == 1) {
+        *out = {v[0], v[1], v[2]};
+        return 0;
     }
     Ref p(mcall("engine.appc.subsystems", "subsystem_world_position", {bank, ship}));
     if (!p) return -1;
@@ -668,6 +659,27 @@ int mount(PyObject* bank, PyObject* ship, cb::Vec3* out) {
 }
 
 }  // namespace geom
+
+int mount_twin(PyObject* sub, PyObject* ship, double out[3]) {
+    const std::int64_t bh = handle(sub);
+    const std::int64_t sh =
+        ship == Py_None ? -1 : native_base::handle_of(ship, cb::Kind::Object);
+    if (bh < 0 || (ship != Py_None && sh < 0) || cb::published_poses().is_open()) return 0;
+    const int memo = geom::step_memo_active();
+    if (memo < 0) return -1;
+    try {
+        const cb::Vec3 p = cb::subsystem_world_position(cb::mirror(), bh, sh, memo == 1);
+        out[0] = p[0];
+        out[1] = p[1];
+        out[2] = p[2];
+        return 1;
+    } catch (const std::invalid_argument&) {
+        return 0;  // the twin cannot answer: Python does
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return -1;
+    }
+}
 
 // CalculateRoughDirection(): the mount direction in WORLD space (geom).
 PyObject* w_rough_direction(PyObject* self, PyObject*) {

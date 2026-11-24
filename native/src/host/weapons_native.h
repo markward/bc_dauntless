@@ -78,6 +78,9 @@
 // read the live store; stock code never calls CanHit inside the window, its
 // one SDK caller being a timer process).
 //
+// ShipSubsystem.GetWorldLocation's mount is the same twin, by the same rule
+// (mount_twin below; checkpoint A sweep A5a, m11).
+//
 // THREADS: every record write refuses off the main thread FIRST, nothing
 // written (subsystems_native.h main_only). Reads are any thread's (the GIL).
 #pragma once
@@ -89,6 +92,15 @@ namespace dauntless::host::weapons {
 // Attaches the delivery bodies and adds the module surface (weapon_init,
 // weapon_kind_init). 0, or -1 with a Python error.
 int install(PyObject* module);
+
+// THE MOUNT TWIN (CanHit's MOUNT above, and ShipSubsystem.GetWorldLocation's):
+// the kernels' subsystem_world_position(sub, ship) for a subsystem with a
+// row and a ship that is None or has one, outside the published-pose read
+// window (ruling T11-R4), memoised while step_memo is active. 1 with
+// out[0..2]; 0 when the Python subsystems.subsystem_world_position must
+// answer (a row-less subsystem or ship, the window open, a twin refusal:
+// any std::invalid_argument, PartStale included); -1 with an error.
+int mount_twin(PyObject* sub, PyObject* ship, double out[3]);
 
 // ── The method table's C functions (methods/weapon.def) ─────────────────────
 // Calling conventions as subsystems_native.h's.

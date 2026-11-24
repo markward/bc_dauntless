@@ -2355,7 +2355,12 @@ PyObject* get_outer_core_color(PyObject* self, PyObject*) {
 PyObject* get_texture_name(PyObject* self, PyObject*) { return slot_read(self, n.texture_name); }
 
 // GetWorldLocation: the owning ship's (or the climbed one's)
-// subsystem_world_position, else the bare mount.
+// subsystem_world_position, else the bare mount. The mount is CanHit's twin
+// (weapons_native.h mount_twin: a rowed subsystem on a rowed ship outside
+// the published-pose read window; checkpoint A sweep A5a, m11), so a patch
+// of the Python name reaches Python callers only; the Python function, by
+// name, answers only where the twin does not (row-less, the window open, a
+// refusal such as a posed ship's stale part slot).
 PyObject* get_world_location(PyObject* self, PyObject*) {
     PyObject* ship = ref_field<&Row::_parent_ship>(self, n.parent_ship_keep);
     if (ship == nullptr) return nullptr;
@@ -2365,6 +2370,12 @@ PyObject* get_world_location(PyObject* self, PyObject*) {
         if (ship == nullptr) return nullptr;
     }
     if (ship != Py_None) {
+        double v[3];
+        const int twin = weapons::mount_twin(self, ship, v);
+        if (twin != 0) {
+            Py_DECREF(ship);
+            return twin < 0 ? nullptr : properties::make_point(v[0], v[1], v[2]);
+        }
         PyObject* r = call_mod("engine.appc.subsystems", "subsystem_world_position", {self, ship});
         Py_DECREF(ship);
         return r;

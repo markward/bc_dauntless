@@ -962,3 +962,110 @@ def test_can_hit_on_a_rowless_bank_asks_python(world, monkeypatch):
         p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
         assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
     assert len(calls) == 20
+
+
+# ShipSubsystem.GetWorldLocation takes its mount from the same twin as CanHit
+# (checkpoint A sweep A5a, m11): a rowed subsystem on a rowed ship, outside
+# the published-pose read window, never asks subsystems.subsystem_world_
+# position; a row-less one, a twin refusal or the open window does, by name.
+
+def _hexes(p):
+    return (p.x.hex(), p.y.hex(), p.z.hex())
+
+
+def _galaxy_subsystems(w):
+    subs = [s for s in w.galaxy.GetSubsystems() if s is not None]
+    return subs + w.phasers + w.tubes + w.tractors
+
+
+def test_get_world_location_takes_its_mount_from_the_c_twin(world,
+                                                              monkeypatch):
+    """A patch of subsystems.subsystem_world_position reaches Python callers
+    of the name only; GetWorldLocation on a rowed subsystem answers the
+    twin, bit for bit the deleted Python's answer."""
+    w, rng = world, random.Random(SEED + 71)
+    real = ss.subsystem_world_position
+    calls = []
+    monkeypatch.setattr(ss, "subsystem_world_position",
+                        lambda *a: calls.append(a) or TGPoint3(1e6, 1e6, 1e6))
+    subs = _galaxy_subsystems(w)
+    assert len(subs) > 10
+    for i in range(200):
+        _place(rng, w.galaxy)
+        sub = rng.choice(subs)
+        assert _hexes(sub.GetWorldLocation()) == _hexes(real(sub, w.galaxy)), i
+    assert calls == []
+    ss.subsystem_world_position(subs[0], w.galaxy)
+    assert len(calls) == 1
+
+
+def test_get_world_location_inside_a_step_uses_the_native_memo(world):
+    w, rng = world, random.Random(SEED + 73)
+    sub = w.phasers[0]
+    _h.combat_memo_clear()
+    with step_memo.combat_step():
+        for i in range(20):
+            _place(rng, w.galaxy)
+            want = ss.subsystem_world_position(sub, w.galaxy)  # Python's memo
+            assert _hexes(sub.GetWorldLocation()) == _hexes(want), i
+            assert _h.combat_test_mount_memo_size() == 1
+            step_memo.forget()
+    assert _h.combat_test_mount_memo_size() == 0
+
+
+def test_get_world_location_on_a_rowless_subsystem_asks_python(world,
+                                                                 monkeypatch):
+    from tests.helpers.rowless import forget_row
+    w = world
+    sub = w.phasers[0]
+    forget_row(sub)
+    assert _h.handle_of(sub) is None
+    sentinel = TGPoint3(7.0, 8.0, 9.0)
+    calls = []
+    monkeypatch.setattr(ss, "subsystem_world_position",
+                        lambda *a: calls.append(a) or sentinel)
+    assert sub.GetWorldLocation() is sentinel
+    assert len(calls) == 1 and calls[0][0] is sub and calls[0][1] is w.galaxy
+
+
+def test_get_world_location_on_a_posed_ship_asks_python(world, monkeypatch):
+    """A posed ship whose part slot is not current: the twin refuses
+    (PartStale) and GetWorldLocation asks the Python helper, by name."""
+    from engine.appc import articulation, part_pose
+    w = world
+    real = ss.subsystem_world_position
+    calls = []
+    monkeypatch.setattr(ss, "subsystem_world_position",
+                        lambda *a: calls.append(a) or real(*a))
+    hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
+    articulation.force_part_pose(w.galaxy, "TestPart", hinge)
+    try:
+        bank = w.phasers[0]
+        with pytest.raises(ValueError):
+            _h.combat_test_subsystem_world_position(
+                _slot(bank), _slot(w.galaxy), False)
+        assert _hexes(bank.GetWorldLocation()) == _hexes(real(bank, w.galaxy))
+        assert len(calls) == 1 and calls[0][0] is bank
+    finally:
+        articulation.force_pose(w.galaxy, None)
+
+
+def test_get_world_location_inside_the_read_window_reads_the_live_pose(
+        world):
+    """Ruling T11-R4, as CanHit: inside the published-pose read window the
+    live store answers (Python), not the published pose."""
+    w = world
+    bank = w.phasers[0]
+    w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
+    w.galaxy.SetMatrixRotation(TGMatrix3())
+    _h.combat_motion_publish([_slot(w.galaxy)], 1)
+    try:
+        assert _h.combat_motion_published_open()
+        w.galaxy.SetTranslateXYZ(0.0, 5000.0, 0.0)   # live != published
+        live = ss.subsystem_world_position(bank, w.galaxy)
+        t = _h.combat_test_subsystem_world_position(
+            _slot(bank), _slot(w.galaxy), False)
+        assert _hexes(TGPoint3(*t)) != _hexes(live)
+        assert _hexes(bank.GetWorldLocation()) == _hexes(live)
+    finally:
+        _h.combat_motion_published_close()
