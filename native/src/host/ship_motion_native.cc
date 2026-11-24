@@ -236,6 +236,13 @@ int ship_of(PyObject* self, const char* method, Ship* s) {
     return 0;
 }
 
+// `s.row` fetched again (ship_of's check and error). The row lives in the
+// object table's std::vector, which moves every row when it grows, so a
+// read of `s.row` after anything that may run Python (a point's attribute,
+// float(), int(), a truth test, an App call) fetches it again first
+// (OD-R7). 0, or -1 with the error.
+int refetch(Ship& s, const char* what) { return ship_of(s.self, what, &s); }
+
 // A row write's throw (a stale handle) as RuntimeError. -1.
 template <class F>
 int row_write(const char* what, F&& f) {
@@ -448,6 +455,7 @@ PyObject* set_speed_core(Ship& s, PyObject* speed, PyObject* direction, PyObject
 // the pose the steer reads. A new float, or nullptr.
 PyObject* begin_turn_goal(Ship& s, const std::vector<double>& goal, const Mat3& R,
                           const Vec3& here, const char* what) {
+    if (refetch(s, what) < 0) return nullptr;  // the callers' conversions ran Python
     if (write_goal(s, goal, what) < 0) return nullptr;
     const std::int64_t ref = ies_ref(s);
     bool err;
@@ -596,6 +604,7 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     bool has_drift = args[7] != Py_None;
     Vec3 drift{0.0, 0.0, 0.0};
     if (has_drift && raw_point(args[7], &drift) < 0) return nullptr;
+    if (refetch(s, kWhat) < 0) return nullptr;  // the conversions may run Python
 
     const std::int64_t ref = ies_ref(s);
     bool err;
@@ -687,6 +696,7 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (body_rotation(s, pitch, yaw, roll, dt, &R, kWhat) < 0) return nullptr;
 
     // Position: BC's impulse law on the velocity VECTOR along the new nose.
+    if (refetch(s, kWhat) < 0) return nullptr;  // the rotation's write ran App code
     const std::vector<double> mv = s.row->_motion_vel;
     ml::VectorStep vs;
     try {
@@ -718,6 +728,7 @@ PyObject* py_helm_target_speed(PyObject*, PyObject* const* args, Py_ssize_t narg
     if (ship_of(args[0], kWhat, &s) < 0) return nullptr;
     const long long level = PyLong_AsLongLong(args[1]);
     if (level == -1 && PyErr_Occurred()) return nullptr;
+    if (refetch(s, kWhat) < 0) return nullptr;  // int() may run Python
     const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kWhat, &err);
@@ -766,6 +777,7 @@ PyObject* py_motion_no_thrust(PyObject*, PyObject* const* args, Py_ssize_t nargs
     if (ship_of(args[0], kWhat, &s) < 0) return nullptr;
     const int drop = PyObject_IsTrue(args[1]);
     if (drop < 0) return nullptr;
+    if (refetch(s, kWhat) < 0) return nullptr;  // bool() may run Python
     if (write_accel(s, kZero, kWhat) < 0) return nullptr;
     if (drop && !s.row->_motion_vel.empty() && write_mv(s, {}, kWhat) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -847,7 +859,8 @@ PyObject* set_impulse(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 PyObject* get_speed_setpoint(PyObject* self, PyObject*) {
     Ship s;
     if (ship_of(self, "GetSpeedSetpoint", &s) < 0) return nullptr;
-    const std::vector<double>& v = s.row->_speed_setpoint;
+    // A copy: point() makes a TGPoint3 (App code) before v[0] is read.
+    const std::vector<double> v = s.row->_speed_setpoint;
     if (v.empty()) Py_RETURN_NONE;
     PyObject* frame = PyLong_FromDouble(v[4]);
     PyObject* p = frame ? point({v[1], v[2], v[3]}) : nullptr;
@@ -929,6 +942,7 @@ PyObject* set_velocity(PyObject* self, PyObject* v) {
     Py_DECREF(r);
     Vec3 xyz;
     if (tg_point(v, &xyz) < 0) return nullptr;
+    if (refetch(s, kQual) < 0) return nullptr;  // the reads of `v` may run Python
     // Every impulse pod out: a standing drift snapshot takes the vector.
     int have;
     Vec3 drift;

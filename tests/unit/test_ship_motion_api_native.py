@@ -262,3 +262,72 @@ class _NoKeys:
 
     def key_pressed(self, key):
         return False
+
+
+# ── The ship's row read again after Python ran (OD-R7, checkpoint A sweep
+# A6-1 R-t8-2): a point's attribute read or a truth test may run Python that
+# grows the object table (moving every row) and writes the ship's row; the
+# reads after it see the moved row, not the freed one.
+
+from engine.appc import native_combat as _nc
+from engine.appc.objects import DamageableObject
+from tests.helpers import row_growth
+
+
+class _MovesThenWrites:
+    """Its first `x` read (or truth test) moves the ship's row, then runs
+    `write()` on the moved row."""
+
+    def __init__(self, ship, write, xyz=(0.0, 0.0, 0.0), truth=True):
+        self.mover = row_growth.Mover(0, _h.handle_of(ship),
+                                      DamageableObject)
+        self.write = write
+        self.xyz = xyz
+        self.truth = truth
+        self.done = False
+
+    def _once(self):
+        if not self.done:
+            self.done = True
+            self.mover._move()
+            self.write()
+
+    @property
+    def x(self):
+        self._once()
+        return self.xyz[0]
+
+    @property
+    def y(self):
+        return self.xyz[1]
+
+    @property
+    def z(self):
+        return self.xyz[2]
+
+    def __bool__(self):
+        self._once()
+        return self.truth
+
+
+def test_set_velocity_reads_the_drift_of_the_moved_row():
+    ship = ShipClass()
+    h = _h.handle_of(ship)
+    v = _MovesThenWrites(ship, lambda: _h.combat_set_fv(
+        _h.handle_of(ship), _nc._fid("_drift_velocity"), [9.0, 9.0, 9.0]),
+        xyz=(1.0, 2.0, 3.0))
+    ship.SetVelocity(v)
+    assert v.mover.moved and _h.handle_of(ship) == h
+    # The drift snapshot stood (written after the move): it takes the vector.
+    assert _h.combat_get_vec(h, _nc._fid("_drift_velocity")) == (1.0, 2.0, 3.0)
+
+
+def test_no_thrust_drops_the_motion_vector_of_the_moved_row():
+    ship = ShipClass()
+    h = _h.handle_of(ship)
+    fid = _nc._fid("_motion_vel")
+    drop = _MovesThenWrites(ship, lambda: _h.combat_set_floats(
+        _h.handle_of(ship), fid, [1.0, 0.0, 0.0, 1.0]))
+    _h.motion_no_thrust(ship, drop)
+    assert drop.mover.moved
+    assert _h.combat_get_floats(h, fid) == ()
