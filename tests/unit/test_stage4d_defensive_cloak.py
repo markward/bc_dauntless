@@ -67,12 +67,31 @@ def _label(obj):
 # ignores a patch, programme spec section 3.2, so a patched spy would see
 # only the oracle's call). Each watched system carries a sentinel; a stop is
 # logged, in order, before the next log entry or at the step's end.
+# Each stop is counted (checkpoint A sweep A4, m5): both arms look the
+# system's StopFiring up (`hasattr(system, "StopFiring")`) before calling
+# it, and the watched class's lookup flushes first, so two stops in one
+# window are two entries, never one.
 _STOP_SENTINEL = 7
 _WATCHED = []       # the phaser systems carrying the sentinel
 
 
+class _FlushOnLookup:
+    """StopFiring on a watched system: the lookup logs any earlier stop,
+    then answers the class's own StopFiring."""
+
+    def __get__(self, obj, cls=None):
+        if obj is None:
+            return self
+        _flush_stops()
+        return super(_WatchedPhasers, obj).StopFiring
+
+
+class _WatchedPhasers(PhaserSystem):
+    StopFiring = _FlushOnLookup()
+
+
 def _phasers(ship):
-    system = PhaserSystem("Phasers")
+    system = _WatchedPhasers("Phasers")
     ship.SetPhaserSystem(system)
     _sm.put(system, _last_group_fired=_STOP_SENTINEL)
     _WATCHED.append(system)
