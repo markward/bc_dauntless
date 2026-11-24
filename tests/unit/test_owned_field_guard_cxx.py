@@ -14,12 +14,19 @@ one fails until it is read and listed: either it reads the row (or the
 descriptor), or it is the name of something else that collides. Headers
 (native/src/host/*.h) are scanned too (review N2).
 
+A ShipClass's row-backed names (ships.ROW_BACKED_FIELDS: the slots, the
+consumers, the target and lock, the AI root, the flags) are no owned names
+since C runtime phase 2 Task 13, but the same trap holds for them: a
+`PyObject_GetAttr(ship, "_hull")` reads the test-only bridge, and nothing
+once Task 20 deletes it. SHIP_ALLOWED lists their literals the same way.
+
 Literals are found by a small C++ lexer: comments are skipped; ordinary,
 raw and character literals are told apart. Blind spots: a name built at run
 time (concatenation, a format), and every other directory."""
 from collections import Counter
 from pathlib import Path
 
+from engine.appc.ships import ROW_BACKED_FIELDS
 from tests.unit.test_owned_field_guard import OWNED_NAMES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -80,6 +87,10 @@ ALLOWED = {
            "point's AttributeError): never an attribute or dict lookup")
        for name, n in (("_current_angular_velocity", 2), ("_drift_velocity", 1),
                        ("_target_angular_velocity_setpoint", 1))},
+    ("ship_motion_native.cc", "_speed_setpoint"): (
+        2, "setter_refusals()'s counter key for an inexact setpoint frame "
+           "(refusals::count; checkpoint A sweep R-t14-4): never an "
+           "attribute or dict lookup"),
     **{("travel_native.cc", name): (
         n, "need_row's method name in its RuntimeError (a ship with no "
            "native record): never an attribute or dict lookup")
@@ -100,6 +111,42 @@ ALLOWED = {
            "owned name is MetaNebula's"),
     # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
     # their C functions since C runtime phase 2 Task 9: no literal left.)
+}
+
+#: (file, literal) -> (count, why it is no attribute read of a ship's field).
+SHIP_ALLOWED = {
+    # The owner: the slot table's attr names, the interned names and the
+    # error / refusal names of the ship's own C methods.
+    **{("ships_native.cc", name): (n, _SHIPS_ROW) for name, n in (
+        ("_sensor_subsystem", 1), ("_impulse_engine_subsystem", 1),
+        ("_warp_engine_subsystem", 1), ("_torpedo_system", 1),
+        ("_phaser_system", 1), ("_pulse_weapon_system", 1),
+        ("_tractor_beam_system", 1), ("_shield_subsystem", 1),
+        ("_power_subsystem", 1), ("_repair_subsystem", 1),
+        ("_cloaking_subsystem", 1), ("_hull", 1), ("_powered_consumers", 2),
+        ("_target", 2), ("_target_subsystem", 1), ("_use_target_offset", 1),
+        ("_manual_target_offset", 1), ("_hurtable", 1), ("_invincible", 1),
+        ("_stationary", 2), ("_alert_level", 2), ("_ai", 1))},
+    ("death_walk.cc", "_ai"): (
+        1, "ai_present / clear_ai_slot: the attribute only on an object no "
+           "App class of whose declares GetAI; a ShipClass goes through "
+           "ships::get_ai / detach_ai"),
+    ("death_walk.cc", "_target"): (
+        1, "locked_on: the attribute only on an object no App class of "
+           "whose declares GetTarget; a ShipClass goes through "
+           "ships::get_target"),
+    ("host_bindings.cc", "_target"): (
+        1, "the weapon mirror's interned name (Host::s__target): a "
+           "weapon's `_target`, never a ship's; no site reads it"),
+    ("subsystems_native.cc", "_invincible"): (
+        1, "a SUBSYSTEM's own `_invincible`: its native record's member "
+           "table key, no instance dict holds it"),
+    ("subsystems_native.cc", "_target"): (
+        1, "a WEAPON's own `_target`: its native record's member table "
+           "key, no instance dict holds it"),
+    ("weapons_native.cc", "_target"): (
+        2, "a WEAPON's own `_target`: member_get / member_set's key for "
+           "the weapon record's reference, no instance dict holds it"),
 }
 
 
@@ -145,28 +192,69 @@ def literals(src: str):
     return out
 
 
-def _found() -> Counter:
-    names = OWNED_NAMES
+def _host_sources() -> dict:
+    return {path.name: path.read_text(encoding="utf-8")
+            for path in sorted([*HOST.glob("*.cc"), *HOST.glob("*.h")])}
+
+
+def found(names, sources) -> Counter:
+    """{(file, literal): count} of the literals in `sources` ({file: text})
+    that are one of `names`."""
     got = Counter()
-    for path in sorted([*HOST.glob("*.cc"), *HOST.glob("*.h")]):
-        for _ln, text in literals(path.read_text(encoding="utf-8")):
+    for name, src in sources.items():
+        for _ln, text in literals(src):
             if text in names:
-                got[(path.name, text)] += 1
+                got[(name, text)] += 1
     return got
 
 
-def test_every_owned_name_literal_is_listed_with_a_reason():
-    got = _found()
-    want = Counter({k: v[0] for k, v in ALLOWED.items()})
+def unlisted(got, allowed):
+    """(new, gone): the found literals `allowed` does not cover, and its
+    entries the source no longer has."""
+    want = Counter({k: v[0] for k, v in allowed.items()})
     new = sorted("%s %r x%d (listed %d)" % (f, s, n, want.get((f, s), 0))
                  for (f, s), n in got.items() if n > want.get((f, s), 0))
     gone = sorted("%s %r x%d (found %d)" % (f, s, n, got.get((f, s), 0))
                   for (f, s), n in want.items() if n > got.get((f, s), 0))
+    return new, gone
+
+
+def test_every_owned_name_literal_is_listed_with_a_reason():
+    new, gone = unlisted(found(OWNED_NAMES, _host_sources()), ALLOWED)
     assert not new, ("C++ literals of owned names not listed (read the row "
                      "or the descriptor, then list it with a reason):\n"
                      + "\n".join(new))
     assert not gone, "listed but gone (drop the entry):\n" + "\n".join(gone)
     assert all(reason for _n, reason in ALLOWED.values())
+
+
+def test_every_ship_field_literal_is_listed_with_a_reason():
+    assert len(ROW_BACKED_FIELDS) == 22
+    assert not set(ROW_BACKED_FIELDS) & OWNED_NAMES
+    new, gone = unlisted(found(set(ROW_BACKED_FIELDS), _host_sources()),
+                         SHIP_ALLOWED)
+    assert not new, ("C++ literals of a ship's row-backed names not listed "
+                     "(call ships_native.h's C function, never the "
+                     "attribute; else list it with a reason):\n"
+                     + "\n".join(new))
+    assert not gone, "listed but gone (drop the entry):\n" + "\n".join(gone)
+    assert all(reason for _n, reason in SHIP_ALLOWED.values())
+
+
+def test_the_ship_scan_sees_a_planted_read():
+    """The scan is not vacuous: an attribute read of a ship field planted in
+    a new file, and one more in a file that lists the name, are each new;
+    the same name in a comment is not."""
+    names = set(ROW_BACKED_FIELDS)
+    planted = ('PyObject* f(PyObject* ship) {\n'
+               '    // "_ai" in a comment\n'
+               '    return PyObject_GetAttrString(ship, "_hull");\n}\n')
+    new, gone = unlisted(found(names, {"planted.cc": planted}), {})
+    assert new == ["planted.cc '_hull' x1 (listed 0)"] and not gone
+    sources = _host_sources()
+    sources["ships_native.cc"] += planted
+    new, _gone = unlisted(found(names, sources), SHIP_ALLOWED)
+    assert new == ["ships_native.cc '_hull' x2 (listed 1)"]
 
 
 def test_the_lexer():
