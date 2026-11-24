@@ -201,6 +201,30 @@ def test_leaf_for_refuses_off_the_main_thread_first(off_main, monkeypatch):
     assert "_articulation_leaf" not in vars(bad)
 
 
+def test_posed_part_names_fills_no_leaf_cache_off_the_main_thread(
+        off_main, monkeypatch):
+    """posed_part_names resolves the leaf through leaf_for, so a read that
+    would FILL the leaf cache is refused off the main thread before the ship
+    script is asked (checkpoint A sweep A9a item 7; A6-4 fix round 1 did it
+    in leaf_for); a ship whose leaf is kept answers anywhere."""
+    asked = []
+    from engine.appc import override_routing
+    for name in ("hardpoint_leaf_for_script", "hardpoint_leaf_for_ship"):
+        real = getattr(override_routing, name)
+        monkeypatch.setattr(override_routing, name,
+                            lambda a, _r=real, _n=name: asked.append(_n) or _r(a))
+    fresh = ShipClass_Create("NativeArtUnresolvedPosed")
+    kept = _ship()
+    names = articulation.posed_part_names(kept)
+    del asked[:]
+    off_main()
+    with pytest.raises(RuntimeError, match="posed_part_names.*main thread"):
+        articulation.posed_part_names(fresh)
+    assert asked == []
+    assert art_members.leaf(fresh) is None
+    assert articulation.posed_part_names(kept) == names
+
+
 # ── the dev override ─────────────────────────────────────────────────────────
 
 def test_the_dev_override_is_the_steps_global():

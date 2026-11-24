@@ -676,6 +676,9 @@ PyObject* w_is_member_of_group(PyObject* self, PyObject* g) { return member_of_g
 // ═══ WeaponSystem ══════════════════════════════════════════════════════════
 
 PyObject* ws_set_single_fire(PyObject* self, PyObject* v) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetSingleFire") < 0) return nullptr;
     std::int64_t x;
     if (to_int64(v, &x) < 0) return nullptr;
     bool row;
@@ -717,6 +720,9 @@ PyObject* ws_get_firing_chains(PyObject* self, PyObject*) {
 }
 
 PyObject* ws_set_firing_chain_mode(PyObject* self, PyObject* n) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetFiringChainMode") < 0) return nullptr;
     Ref chains(ncall0(self, "GetFiringChains"));
     if (!chains) return nullptr;
     const Py_ssize_t len = PyObject_Length(chains.get());
@@ -1055,6 +1061,9 @@ PyObject* ew_take_dwell(PyObject* self, PyObject*) {
 }
 
 PyObject* ew_set_power_setting(PyObject* self, PyObject* v) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetPowerSetting") < 0) return nullptr;
     std::int64_t x;
     if (to_int64(v, &x) < 0) return nullptr;
     bool row;
@@ -1195,6 +1204,9 @@ PyObject* pb_charge_percentage(PyObject* self, PyObject*) {
 }
 
 PyObject* ew_set_charge_level(PyObject* self, PyObject* v) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetChargeLevel") < 0) return nullptr;
     double x;
     if (to_double(v, &x) < 0) return nullptr;
     bool row;
@@ -1252,6 +1264,8 @@ PyObject* pb_can_hit(PyObject* self, PyObject* point) {
 // PulseWeapon.SetProperty: ShipSubsystem's, then the projectile module's
 // launch values for the native mirror (native_combat.push_pulse_params).
 PyObject* pu_set_property(PyObject* self, PyObject* prop) {
+    // sub::set_property checks the main thread first (nothing written or
+    // pushed off it).
     Ref r(sub::set_property(self, prop));
     if (!r) return nullptr;
     Ref p(mcall(NC, "push_pulse_params", {self}));
@@ -1820,6 +1834,9 @@ PyObject* ts_post_cant_fire(PyObject* self, PyObject*) {
 // ═══ PhaserSystem ══════════════════════════════════════════════════════════
 
 PyObject* ps_set_power_level(PyObject* self, PyObject* v) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetPowerLevel") < 0) return nullptr;
     std::int64_t x;
     if (to_int64(v, &x) < 0) return nullptr;
     bool row;
@@ -1887,6 +1904,9 @@ PyObject* tbs_wants_power(PyObject* self, PyObject*) {
 }
 
 PyObject* tbs_set_mode(PyObject* self, PyObject* mode) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetMode") < 0) return nullptr;
     std::int64_t m;
     if (to_int64(mode, &m) < 0) return nullptr;
     bool row;
@@ -2242,6 +2262,9 @@ PyObject* tt_unload_torpedo(PyObject* self, PyObject*) {
 }
 
 PyObject* tt_set_skew_fire(PyObject* self, PyObject* flag) {
+    // THE MAIN-THREAD RULE first, before the value is converted (AB-2;
+    // checkpoint A sweep A9a item 5).
+    if (sh::main_only(self, "SetSkewFire") < 0) return nullptr;
     std::int64_t t;
     if (sub::to_truth(flag, &t) < 0) return nullptr;
     bool row;

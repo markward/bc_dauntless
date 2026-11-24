@@ -203,6 +203,62 @@ def test_update_charge_equals_the_frozen_oracle(monkeypatch, kind):
     assert run(True) == run(False)
 
 
+class _NoTruth:
+    def __bool__(self):
+        raise ValueError("no truth")
+
+
+@pytest.mark.parametrize("call", [
+    lambda w: w.ships["Galaxy"].GetPhaserSystem().SetSingleFire("x"),
+    lambda w: w.ships["Galaxy"].GetPhaserSystem().SetFiringChainMode("x"),
+    lambda w: w.weapons("Galaxy", PHASER)[0].SetPowerSetting("x"),
+    lambda w: w.weapons("Galaxy", PHASER)[0].SetChargeLevel("x"),
+    lambda w: w.ships["Galaxy"].GetPhaserSystem().SetPowerLevel("x"),
+    lambda w: w.ships["Galaxy"].GetTractorBeamSystem().SetMode("x"),
+    lambda w: w.weapons("Galaxy", TORPEDO)[0].SetSkewFire(_NoTruth()),
+], ids=["SetSingleFire", "SetFiringChainMode", "SetPowerSetting",
+        "SetChargeLevel", "SetPowerLevel", "SetMode", "SetSkewFire"])
+def test_an_off_main_weapon_write_of_a_bad_value_is_refused_before_the_conversion(
+        world, call):
+    """THE MAIN-THREAD RULE first (AB-2; checkpoint A sweep A9a item 5): off
+    the main thread a value int() / float() / bool() would refuse raises
+    RuntimeError, not that conversion's error."""
+    with pytest.raises(Exception) as on_main:
+        call(world)
+    assert not isinstance(on_main.value, RuntimeError)   # the value's own error
+    errors = []
+
+    def off():
+        try:
+            call(world)
+        except Exception as e:
+            errors.append(e)
+    t = threading.Thread(target=off)
+    t.start()
+    t.join()
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    assert "main thread" in str(errors[0])
+
+
+def test_an_off_main_pulse_set_property_is_refused_first(world):
+    """PulseWeapon.SetProperty: the subsystem SetProperty's thread check
+    comes before anything is written or pushed."""
+    cannon = world.ships["Vorcha"].GetPulseWeaponSystem().GetWeapon(0)
+    before = _h.subsystem_members(cannon)
+    errors = []
+
+    def off():
+        try:
+            cannon.SetProperty(None)
+        except Exception as e:
+            errors.append(e)
+    t = threading.Thread(target=off)
+    t.start()
+    t.join()
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    assert _h.subsystem_members(cannon) == before
+
+
 def test_update_charge_outside_the_queue_stops_the_loop_now(world):
     bank = world.weapons("Galaxy", PHASER)[0]
     stopped = []

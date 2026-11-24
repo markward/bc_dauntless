@@ -273,6 +273,50 @@ def test_an_off_main_add_damage_snapshots_its_point(monkeypatch):
         nc.reset()
 
 
+def test_an_off_main_add_damage_checks_configure_before_it_reads_the_point(
+        monkeypatch):
+    """Before configure() the off-main AddDamage raises configure()'s error
+    BEFORE its point snapshot (float(p.x) runs caller code; checkpoint A
+    sweep A9a item 6): the point is never read."""
+    nc.reset()
+    ship, _sensor = _real_ship()
+    nc.configure({})
+    reads = []
+
+    class Point:
+        @property
+        def x(self):
+            reads.append("x")
+            return 0.0
+        y = z = 0.0
+
+    try:
+        monkeypatch.setattr(nc, "_enabled", False)
+        with _off_main(monkeypatch):
+            with pytest.raises(RuntimeError, match="configure"):
+                ship.AddDamage(Point(), 0.5, 40.0)
+        assert reads == []
+    finally:
+        monkeypatch.undo()
+        nc.reset()
+
+
+def test_an_off_main_flush_is_refused_before_its_argument_is_read(monkeypatch):
+    """effect_drain's thread check comes before the boundary argument's
+    parse (its truth test runs caller code)."""
+    asked = []
+
+    class Boundary:
+        def __bool__(self):
+            asked.append(1)
+            return True
+
+    with _off_main(monkeypatch):
+        with pytest.raises(RuntimeError, match="effect_drain.*main thread"):
+            _h.effect_drain(Boundary())
+    assert asked == []
+
+
 def _point(x, y, z):
     from engine.appc.math import TGPoint3
     return TGPoint3(x, y, z)

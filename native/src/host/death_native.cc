@@ -1675,6 +1675,13 @@ PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t na
     const int main = store_offmain::on_main_thread();
     if (main < 0) return nullptr;
     if (!main) {
+        // configure()'s error FIRST, before the point is read (float(p.x)
+        // runs caller code; checkpoint A sweep A9a item 6). defer_whole
+        // asks again: its other caller has nothing to read first.
+        {
+            Ref live(call_mod("engine.appc.native_combat", "_require_live", {}));
+            if (!live) return nullptr;
+        }
         // The point as it is NOW (A10 fix round 1, review m5): a fresh
         // TGPoint3 of its float x / y / z, so a caller that moves its point
         // before the drain moves neither the hole nor the hit. A point
