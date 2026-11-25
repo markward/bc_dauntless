@@ -27,6 +27,7 @@
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/published_poses.h"
+#include "dauntless/combat/tractor_force.h"  // kEngage* (engage_kind)
 #include "dauntless/combat/weapon_geometry.h"
 
 #include <algorithm>
@@ -3029,6 +3030,49 @@ int target_members(PyObject* sys, PyObject** out) {
 
 // ── The test-only members ──────────────────────────────────────────────────
 
+// TractorBeamSystem._engage_state's encodings (engage_kind, mirror.h): its
+// dict's one key per kind, in the order a write tries them.
+constexpr struct {
+    std::int64_t kind;
+    const char* key;
+} kEngageKeys[] = {{cb::kEngageHold, "hold_point"}, {cb::kEngageTow, "tow_offset"}};
+
+const char* engage_key(std::int64_t kind) {
+    for (const auto& e : kEngageKeys)
+        if (e.kind == kind) return e.key;
+    return nullptr;
+}
+
+// An engage state's value into (kind, point), the deleted
+// EngageStateField._parse's rules: None is kEngageNone at the origin; else
+// an exact dict of one entry whose `hold_point` / `tow_offset` (tried in
+// that order) is a TGPoint3, each coordinate float()'d (its errors
+// propagate); anything else is TypeError "engage state: <repr>". 0, or -1.
+int engage_parse(PyObject* v, std::int64_t* kind, double pt[3]) {
+    *kind = cb::kEngageNone;
+    pt[0] = pt[1] = pt[2] = 0.0;
+    if (v == Py_None) return 0;
+    if (PyDict_CheckExact(v) && PyDict_GET_SIZE(v) == 1) {
+        for (const auto& e : kEngageKeys) {
+            Ref key(PyUnicode_FromString(e.key));
+            if (!key) return -1;
+            PyObject* p = PyDict_GetItemWithError(v, key.get());   // borrowed
+            if (p == nullptr && PyErr_Occurred()) return -1;
+            if (p == nullptr) continue;
+            Py_INCREF(p);
+            Ref held(p);    // float() of a coordinate can run Python
+            const int set = offset_value(p, pt);
+            if (set < 0) return -1;
+            if (set == 1) {
+                *kind = e.kind;
+                return 0;
+            }
+        }
+    }
+    PyErr_Format(PyExc_TypeError, "engage state: %R", v);
+    return -1;
+}
+
 PyObject* member_get(PyObject* sub, const char* name) {
     const Row* r = rd(sub);
     if (r == nullptr) return nullptr;
@@ -3047,10 +3091,14 @@ PyObject* member_get(PyObject* sub, const char* name) {
     }
     if (n == "_engage_state") {
         const cb::SubsystemTractorSystem& t = r->tractor_system();
-        if (t.engage_kind == 0) Py_RETURN_NONE;
-        Ref keys(mattr(NC, "_ENGAGE_KEYS"));
-        Ref k(PyLong_FromLongLong(t.engage_kind));
-        Ref key(keys && k ? PyObject_GetItem(keys.get(), k.get()) : nullptr);
+        if (t.engage_kind == cb::kEngageNone) Py_RETURN_NONE;
+        const char* name = engage_key(t.engage_kind);
+        if (name == nullptr) {
+            Ref k(PyLong_FromLongLong(t.engage_kind));
+            if (k) PyErr_SetObject(PyExc_KeyError, k.get());
+            return nullptr;
+        }
+        Ref key(PyUnicode_FromString(name));
         Ref p(key ? offset_read(t.engage_point, true) : nullptr);
         if (!p) return nullptr;
         Ref d(PyDict_New());
@@ -3092,17 +3140,7 @@ int member_set(PyObject* sub, const char* name, PyObject* v) {
     if (n == "_engage_state") {
         std::int64_t kind = 0;
         double pt[3] = {0, 0, 0};
-        if (v != Py_None) {
-            Ref parsed(mcall(NC, "EngageStateField", {}));
-            Ref out(parsed ? PyObject_CallMethod(parsed.get(), "_parse", "O", v) : nullptr);
-            if (!out) return -1;
-            Ref k(PySequence_GetItem(out.get(), 0)), p(PySequence_GetItem(out.get(), 1));
-            if (!k || !p || to_int64(k.get(), &kind) < 0) return -1;
-            for (int i = 0; i < 3; ++i) {
-                Ref c(PySequence_GetItem(p.get(), i));
-                if (!c || to_double(c.get(), &pt[i]) < 0) return -1;
-            }
-        }
+        if (engage_parse(v, &kind, pt) < 0) return -1;
         bool row;
         Row* r = wr(sub, "subsystem_set_members", &row);
         if (r == nullptr) return -1;

@@ -386,3 +386,112 @@ def test_tractor_default_roster_includes_rocks(monkeypatch):
     assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 0
     forget_row(rock)        # row-less via forget_rows (3e Task 6)
     assert nc._h.combat_tractor_force_step(None, 1.0 / 60.0)[4] == 1
+
+
+# ── The engage state's test-only write and read (T20 slice 20-B2) ────────────
+# `sub_members.put(sys, _engage_state=...)` / `get` are the record's raw
+# member paths (weapons_native.cc member_set / member_get). Their parser is
+# C: the deleted EngageStateField._parse's rules, the keys table a C
+# constant. Native code reads no native_combat name for it.
+
+class _PointKid(TGPoint3):
+    __slots__ = ()
+
+
+def _engage_system():
+    nc.configure({})
+    return TBS("Engage")
+
+
+def _engage_cases():
+    p = TGPoint3(1.0, 2.0, 3.0)
+    kid = _PointKid(4.0, 5.0, 6.0)
+    loose = TGPoint3()
+    loose.x, loose.y, loose.z = 7, "8.5", True     # float() of each
+    return [
+        (None, None),
+        ({"hold_point": p}, ("hold_point", (1.0, 2.0, 3.0))),
+        ({"tow_offset": p}, ("tow_offset", (1.0, 2.0, 3.0))),
+        ({"tow_offset": kid}, ("tow_offset", (4.0, 5.0, 6.0))),
+        ({"hold_point": loose}, ("hold_point", (7.0, 8.5, 1.0))),
+    ]
+
+
+def _engage_picture(state):
+    if state is None:
+        return None
+    assert type(state) is dict and len(state) == 1
+    (key, p), = state.items()
+    assert type(p) is TGPoint3
+    return key, (p.x, p.y, p.z)
+
+
+def test_engage_state_takes_each_accepted_value():
+    """None, and a one-entry exact dict whose `hold_point` / `tow_offset`
+    is a TGPoint3 (a subclass too), each coordinate float()'d: stored as
+    the row's engage_kind (0 none, 1 hold, 2 tow; what the tractor force
+    reads) and read back as a fresh dict holding a fresh TGPoint3."""
+    sys = _engage_system()
+    h = _h.handle_of(sys)
+    assert h is not None
+    kinds = {None: 0, "hold_point": 1, "tow_offset": 2}
+    for value, want in _engage_cases():
+        _sm.put(sys, _engage_state=value)
+        assert _h.combat_dump(h)["engage_kind"] == \
+            kinds[want and want[0]], value
+        got = _sm.get(sys, "_engage_state")
+        assert _engage_picture(got) == want, value
+        if value is not None:
+            assert got is not value
+            assert next(iter(got.values())) is not next(iter(value.values()))
+
+
+class _DictKid(dict):
+    pass
+
+
+def _refused_values():
+    p = TGPoint3(1.0, 2.0, 3.0)
+    return [5, "hold_point", [("hold_point", p)], {}, _DictKid(hold_point=p),
+            {"hold_point": p, "tow_offset": p}, {"other": p},
+            {"hold_point": (1.0, 2.0, 3.0)}, {"tow_offset": None},
+            {1: p}]
+
+
+def test_engage_state_refuses_anything_else_and_changes_nothing():
+    """Any other value raises TypeError "engage state: <repr>" and leaves
+    the state as it was."""
+    sys = _engage_system()
+    _sm.put(sys, _engage_state={"tow_offset": TGPoint3(1.0, 2.0, 3.0)})
+    for bad in _refused_values():
+        with pytest.raises(TypeError) as e:
+            _sm.put(sys, _engage_state=bad)
+        assert str(e.value) == "engage state: %r" % (bad,)
+        assert _engage_picture(_sm.get(sys, "_engage_state")) == \
+            ("tow_offset", (1.0, 2.0, 3.0))
+
+
+def test_engage_state_coordinate_errors_propagate():
+    """float() of a coordinate raising is that error, not a TypeError
+    refusal, and nothing is written."""
+    sys = _engage_system()
+    _sm.put(sys, _engage_state=None)
+    bad = TGPoint3()
+    bad.y = "not a number"
+    with pytest.raises(ValueError):
+        _sm.put(sys, _engage_state={"hold_point": bad})
+    assert _sm.get(sys, "_engage_state") is None
+
+
+def test_engage_state_reads_no_native_combat_name(monkeypatch):
+    """The parser and the keys table are C: with native_combat's
+    EngageStateField and _ENGAGE_KEYS gone, the write and the read still
+    answer (native code reads no Python name for them)."""
+    sys = _engage_system()
+    monkeypatch.delattr(nc, "EngageStateField")
+    monkeypatch.delattr(nc, "_ENGAGE_KEYS")
+    for value, want in _engage_cases():
+        _sm.put(sys, _engage_state=value)
+        assert _engage_picture(_sm.get(sys, "_engage_state")) == want
+    with pytest.raises(TypeError):
+        _sm.put(sys, _engage_state={"other": TGPoint3()})
