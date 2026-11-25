@@ -11,6 +11,7 @@
 #include "method_table.h"
 #include "objects_native.h"
 #include "sensor_queries.h"
+#include "set_index.h"
 #include "store_offmain.h"
 
 #include <algorithm>
@@ -69,6 +70,11 @@ struct State {
 };
 
 // Made at first use, never freed (one interpreter per process).
+// Sweeps begun on the main thread since the process started (never reset;
+// a reader takes the difference). sensor_contacts_sweeps_run reads it: the
+// witness that the C sweep ran, now that no Python frame is one.
+unsigned long long g_sweeps_run = 0;
+
 State& st() {
     static auto* s = new State();
     return *s;
@@ -394,14 +400,27 @@ int parse(const char* fn, PyObject* const* args, Py_ssize_t nargs, PyObject* kwn
 
 // ── The C bodies ────────────────────────────────────────────────────────────
 
+// Two FIELD reads, no Python function called (Ruling CPA-59; the Appc
+// contract, as collision_stops.h's player: a patched Game_GetCurrentGame
+// or a GetPlayer override is not consulted): the module global
+// engine.core.game._current_game (the module and the attribute read at this
+// call), then that object's own `_player` (its instance dict). What is no
+// game, has no dict or holds no `_player` has no player: None, where the
+// Python's `except Exception` answered None for the AttributeError.
 PyObject* current_player() {
-    Ref game(callout::call_mod("engine.core.game", "Game_GetCurrentGame", {}));
+    Ref game(callout::mod_attr("engine.core.game", "_current_game"));
     if (!game) return swallow_exception() ? Py_NewRef(Py_None) : nullptr;
     if (game.get() == Py_None) Py_RETURN_NONE;
-    PyObject* get = callout::name("GetPlayer");
-    PyObject* player = get != nullptr ? PyObject_CallMethodNoArgs(game.get(), get) : nullptr;
-    if (player == nullptr) return swallow_exception() ? Py_NewRef(Py_None) : nullptr;
-    return player;
+    PyObject* field = callout::name("_player");
+    Ref dict(field != nullptr ? PyObject_GenericGetDict(game.get(), nullptr) : nullptr);
+    if (!dict) return swallow_exception() ? Py_NewRef(Py_None) : nullptr;
+    if (!PyDict_Check(dict.get())) Py_RETURN_NONE;
+    PyObject* player = PyDict_GetItemWithError(dict.get(), field);  // borrowed
+    if (player == nullptr) {
+        if (PyErr_Occurred() && !swallow_exception()) return nullptr;
+        Py_RETURN_NONE;
+    }
+    return Py_NewRef(player);
 }
 
 PyObject* sensors_of(PyObject* ship) {
@@ -917,31 +936,26 @@ struct Held {
 };
 
 // _contacts(player): the ships and planets in the player's set, minus the
-// player, in the set's order. By REAL type: a ship (is_ship), or an object
-// whose type is engine.appc.planet.Planet or a subclass (the class read by
-// name at this call; a Python class with no record of its own). 0, or -1.
+// player, in the set's order. The members come from the C set index
+// (set_index::members: `list(pset._objects.values())`, the body of
+// SetClass.GetObjectList, which is never called: Ruling CPA-59; a set the
+// index does not hold has no members). By REAL type: a ship (is_ship), or
+// an object whose type is engine.appc.planet.Planet or a subclass (the
+// class read by name at this call; a Python class with no record of its
+// own). 0, or -1.
 int contacts_of(PyObject* player, Held* out) {
     Ref planet(callout::mod_attr("engine.appc.planet", "Planet"));
     if (!planet) return -1;
     Ref pset(set_of(player));
     if (!pset) return -1;
     if (pset.get() == Py_None) return 0;
-    PyObject* list_name = callout::name("GetObjectList");
-    if (list_name == nullptr) return -1;
-    PyObject* getter = nullptr;
-#if PY_VERSION_HEX >= 0x030D0000
-    const int has = PyObject_GetOptionalAttr(pset.get(), list_name, &getter);
-#else
-    const int has = _PyObject_LookupAttr(pset.get(), list_name, &getter);
-#endif
-    Ref get(getter);
-    if (has <= 0) return has;  // `not hasattr(pset, "GetObjectList")`: no contacts
-    Ref list(PyObject_CallNoArgs(get.get()));
+    // A list of strong references no one else holds: nothing below can
+    // change it.
+    Ref list(set_index::members(pset.get()));
     if (!list) return -1;
-    Ref it(PyObject_GetIter(list.get()));
-    if (!it) return -1;
-    while (PyObject* item = PyIter_Next(it.get())) {
-        Ref o(item);
+    const Py_ssize_t n = PyList_GET_SIZE(list.get());
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* item = PyList_GET_ITEM(list.get(), i);  // borrowed: the list's
         if (item == Py_None || item == player) continue;
         const int ship = is_ship(item);
         if (ship < 0) return -1;
@@ -955,9 +969,9 @@ int contacts_of(PyObject* player, Held* out) {
             cxx_errors::set_from_current();
             return -1;
         }
-        o.release();
+        Py_INCREF(item);
     }
-    return PyErr_Occurred() ? -1 : 0;
+    return 0;
 }
 
 // player_knows(obj): the current player's sensors have identified obj.
@@ -1091,6 +1105,7 @@ int sync_science_label(PyObject* obj, double now) {
 // label. Then the contact list is marked dirty. The main thread FIRST.
 int sweep(PyObject* player, PyObject* sensors, double now) {
     if (main_only("sensor_contacts_sweep") < 0) return -1;
+    ++g_sweeps_run;
     double range;
     if (sensor_queries::effective_sensor_range_of(player, &range) < 0) return -1;
     const bool alive = range > 0.0;  // BC's sweep bails on dead sensors
@@ -1533,6 +1548,11 @@ PyObject* py_state(PyObject*, PyObject*) {
     return out.release();
 }
 
+// TEST ONLY: how many sweeps have begun since the process started.
+PyObject* py_sweeps_run(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(g_sweeps_run);
+}
+
 // TEST ONLY: scanned_at[obj] = t (sensor_contacts.reset() clears it).
 PyObject* py_test_set_scanned(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (main_only("sensor_contacts_test_set_scanned") < 0) return nullptr;
@@ -1561,7 +1581,8 @@ PyMethodDef g_defs[] = {
     {"sensor_contacts_is_pending", cxx_errors::meth<&py_is_pending>(), METH_O,
      "sensor_contacts.is_pending(obj)."},
     {"sensor_contacts_current_player", cxx_errors::meth<&py_current_player>(), METH_NOARGS,
-     "sensor_contacts.current_player(): the current game's player, None on any Exception."},
+     "sensor_contacts.current_player(): the current game's player (its _player field), "
+     "or None."},
     {"sensor_contacts_sensors_of", cxx_errors::meth<&py_sensors_of>(), METH_O,
      "sensor_contacts._sensors_of(ship): its sensor array, or None."},
     {"sensor_contacts_player_knows", cxx_errors::meth<&py_player_knows>(), METH_O,
@@ -1597,6 +1618,8 @@ PyMethodDef g_defs[] = {
      "sensor_contacts.is_concealed(player, obj): does obj run the lost-track clock?"},
     {"sensor_contacts_state", cxx_errors::meth<&py_state>(), METH_NOARGS,
      "TEST ONLY: the manager's state, live objects only."},
+    {"sensor_contacts_sweeps_run", cxx_errors::meth<&py_sweeps_run>(), METH_NOARGS,
+     "TEST ONLY: sweeps begun since the process started (a count that only grows)."},
     {"sensor_contacts_test_put", cxx_errors::meth<&py_test_put>(), METH_FASTCALL,
      "TEST ONLY: test_put(table, obj, value): one entry of the state written (None drops "
      "it; the table next_sweep writes the sweep time)."},

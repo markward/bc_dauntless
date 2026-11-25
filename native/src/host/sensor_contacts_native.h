@@ -80,8 +80,7 @@
 // CALLS: the App methods by their C functions (method_table's fixed
 // entries: a patch or an override is never consulted); the clock is
 // sensor_queries::occ_now; engine Python that stays is called BY NAME at
-// each call (callout.h): engine.core.game.Game_GetCurrentGame,
-// sensor_media.medium_unknown, sensor_dials.get, contact_refresh.mark_dirty,
+// each call (callout.h): sensor_media.medium_unknown, sensor_dials.get, contact_refresh.mark_dirty,
 // unknown_labels.release / reset, display_names.apply_display_name,
 // science_scan_labels.rename_on_identify, and App's TGEvent_Create /
 // ET_SENSORS_SHIP_IDENTIFIED / g_kEventManager for the commit's post; for
@@ -98,6 +97,16 @@
 // sensor_queries.h (begin_tick, can_detect, in_reach, is_hidden_by_cloak,
 // blocked, effective_sensor_range), counted there.
 //
+// NO PYTHON FUNCTION for the current player or the set's members (Ruling
+// CPA-59; tests/unit/test_stage4_exit_no_python_ship_pass.py): the player
+// is two field reads (engine.core.game._current_game, read by name at each
+// call, then its `_player`), and the sweep's contacts come from the C set
+// index (set_index::members: `list(set._objects.values())`), never
+// Game_GetCurrentGame / GetPlayer / SetClass.GetObjectList. What the sweep
+// still enters in Python: the band posts' event construction (TGBoolEvent
+// is a Python App class), sensor_dials.get (a Python dial store), the
+// by-name callouts above, and the posts' handlers.
+//
 // Every function: the GIL held; no C++ exception leaves it; nullptr / -1
 // has the Python error set.
 #pragma once
@@ -112,8 +121,9 @@ int install(PyObject* module);
 // THE C BODIES (what native callers use: a Python name bound to one of
 // these entries is never looked up from C).
 
-// current_player(): the current game's player (NEW; None for no game, no
-// player, or any Exception on the way). nullptr only for a BaseException
+// current_player(): the current game's player (NEW; None for no game, for
+// what holds no `_player` field, or any Exception on the way). Field reads
+// only: no Python function is called. nullptr only for a BaseException
 // that is no Exception.
 PyObject* current_player();
 

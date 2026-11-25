@@ -31,6 +31,7 @@ from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
+from engine.core import game as game_mod
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
 from tests.helpers import event_posts, oracle_sensor_contacts as oracle, row_growth
@@ -727,6 +728,13 @@ def test_the_c_sweep_calls_c_and_never_a_patched_name(monkeypatch):
             mp.setattr(occ, "begin_tick", _boom)
             mp.setattr(si, "_identify_one", _boom)
             mp.setattr(ShipClass, "GetSensorSubsystem", _boom)
+            # Ruling CPA-59: the set's members come from the C set index
+            # and the current player from the game's fields.
+            for name in ("GetObjectList", "GetFirstObject", "GetNextObject"):
+                mp.setattr(SetClass, name, _boom)
+            mp.setattr(game_mod, "Game_GetCurrentGame", _boom)
+            mp.setattr(game_mod, "Game_GetCurrentPlayer", _boom)
+            mp.setattr(Game, "GetPlayer", _boom)
             for name in _NEVER_ASKED:
                 mp.setattr(sc, name, _boom)
             # (The scene itself calls these two by name.)

@@ -431,10 +431,8 @@ def test_a_writing_entry_refuses_off_the_main_thread_first(which, monkeypatch):
     log = []
     _trace(monkeypatch, sensors, a, log)
     games = []
-    from engine.core import game as game_mod
-    real = game_mod.Game_GetCurrentGame
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame",
-                        lambda: games.append(1) or real())
+    from tests.helpers.sensor_scene import observe_game_reads
+    observe_game_reads(monkeypatch, lambda: games.append(1))
     touchy = _Touchy()
     before = _state()
     with monkeypatch.context() as mp:
@@ -445,6 +443,7 @@ def test_a_writing_entry_refuses_off_the_main_thread_first(which, monkeypatch):
     assert touchy.asked == 0 and log == [] and games == []
     assert _state() == before and sensors.IsObjectKnown(a) == 0
     calls[which](a)                                     # the twin: it writes
+    assert games                 # ... and reads the current game (the positive twin)
     assert _state() != before or sensors.IsObjectKnown(a) == 1
 
 

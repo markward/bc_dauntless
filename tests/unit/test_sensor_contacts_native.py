@@ -25,6 +25,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core import game as game_mod
 from tests.helpers import game_clock, rowless, swallow_observer
+from tests.helpers.sensor_scene import observe_game_reads
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 from tests.unit.test_sensor_contacts import _ship, _world
 
@@ -478,34 +479,55 @@ def _refusing(real):
 
 # ── current_player ──────────────────────────────────────────────────────────
 
-def test_current_player_reads_the_game_by_name_at_each_call(monkeypatch):
+def test_current_player_is_the_current_games_player_field_read_at_each_call(monkeypatch):
+    """Ruling CPA-59: the module global `_current_game`, then its `_player`
+    field; both read at each call, no Python function called."""
     s, player, sensors = _world()
     assert sc.current_player() is player
+    reads = []
+    observe_game_reads(monkeypatch, lambda: reads.append(1))
+    assert sc.current_player() is player and reads == [1]
     other = ShipClass_Create("Galaxy")
-    fake = types.SimpleNamespace(GetPlayer=lambda: other)
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame", lambda: fake)
-    assert sc.current_player() is other
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame", lambda: None)
-    assert sc.current_player() is None
+    game = game_mod.Game_GetCurrentGame()
+    monkeypatch.setitem(game.__dict__, "_player", other)
+    assert sc.current_player() is other and reads == [1, 1]
+    monkeypatch.setattr(game_mod, "_current_game", None)
+    assert sc.current_player() is None and reads == [1, 1, 1]
 
 
-def test_current_player_swallows_an_exception_and_only_an_exception(monkeypatch):
-    def boom():
-        raise ValueError("no game")
+def test_current_player_never_asks_a_python_name(monkeypatch):
+    """Native code ignores Python overrides: a patched Game_GetCurrentGame
+    or GetPlayer is not consulted."""
+    s, player, sensors = _world()
+    asked = []
+
+    def boom(*_a, **_k):
+        asked.append(1)
+        raise AssertionError("native code asked a Python name")
     monkeypatch.setattr(game_mod, "Game_GetCurrentGame", boom)
-    assert sc.current_player() is None
+    monkeypatch.setattr(game_mod, "Game_GetCurrentPlayer", boom)
+    monkeypatch.setattr(game_mod.Game, "GetPlayer", boom)
+    monkeypatch.setattr(game_mod.Game, "GetCurrentPlayer", boom)
+    assert sc.current_player() is player
+    assert asked == []
 
-    def raising_player():
-        raise ValueError("no player")
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame",
-                        lambda: types.SimpleNamespace(GetPlayer=raising_player))
-    assert sc.current_player() is None
 
-    def interrupt():
-        raise KeyboardInterrupt()
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame", interrupt)
-    with pytest.raises(KeyboardInterrupt):
-        sc.current_player()
+def test_current_player_of_what_has_no_player_field_is_none(monkeypatch):
+    """The Python answered None on any Exception (a game with no GetPlayer,
+    say). The field read runs no Python, so nothing can raise: what is no
+    game, or holds no `_player`, has no player."""
+    s, player, sensors = _world()
+    called = []
+    other = ShipClass_Create("Galaxy")
+    for stand_in in (object(), types.SimpleNamespace(),
+                     types.SimpleNamespace(GetPlayer=lambda: called.append(1) or other),
+                     42, "game"):
+        monkeypatch.setattr(game_mod, "_current_game", stand_in)
+        assert sc.current_player() is None
+    assert called == []
+    monkeypatch.setattr(game_mod, "_current_game",
+                        types.SimpleNamespace(_player=other))
+    assert sc.current_player() is other
 
 
 # ── _sensors_of / player_knows ──────────────────────────────────────────────
@@ -697,12 +719,8 @@ def test_a_contact_leaving_is_forgotten_in_order(monkeypatch):
         ("mark_dirty", why, _held(a) == _VALUES, sensors.IsObjectKnown(a))))
     monkeypatch.setattr(unknown_labels, "release", lambda obj: steps.append(
         ("release", obj, _held(a) == dict.fromkeys(_TABLES), sensors.IsObjectKnown(a))))
-    real_game = game_mod.Game_GetCurrentGame
-
-    def game():
-        steps.append(("game", sensors.IsObjectKnown(a)))
-        return real_game()
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame", game)
+    observe_game_reads(
+        monkeypatch, lambda: steps.append(("game", sensors.IsObjectKnown(a))))
     sc.on_exited_set(s, a)
     assert steps == [("mark_dirty", "exited_set", True, 1), ("release", a, True, 1),
                      ("game", 1)]
@@ -760,7 +778,7 @@ def test_a_leaving_contact_with_no_player_only_drops_its_entries(monkeypatch):
     a = _ship(s, "a", 1500.0)
     sensors.AddKnownObject(a)
     _fill(a)
-    monkeypatch.setattr(game_mod, "Game_GetCurrentGame", lambda: None)
+    monkeypatch.setattr(game_mod, "_current_game", None)
     sc.on_exited_set(s, a)
     assert _held(a) == dict.fromkeys(_TABLES)
     assert sensors.IsObjectKnown(a) == 1

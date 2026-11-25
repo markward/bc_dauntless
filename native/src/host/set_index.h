@@ -12,13 +12,20 @@
 //   class_objects(set, cls)         set_index_class_objects: GetClass-
 //                                   ObjectList, a new list in `_objects`
 //                                   order (the travel's obstacles, H9)
+//   members(set)                   every entry of `set` in `_objects` order,
+//                                   a new list: `list(set._objects.
+//                                   values())`, with multiplicity, LEAVING
+//                                   entries included; empty for a set the
+//                                   index does not hold (the player's 1 Hz
+//                                   sensor sweep, Ruling CPA-59: no Python
+//                                   SetClass.GetObjectList on the sim path)
 //   set_target(ship, target_id)     set_index_set_target: ShipClass.
 //                                   SetTarget changed the ship's target to
 //                                   the object with that GetObjID(), or -1
 //                                   (ships_native.cc; the deleted
 //                                   set_index.on_target_changed)
 //
-// 0 (a new reference for class_objects), or -1 (nullptr) with the Python
+// 0 (a new reference for class_objects and members), or -1 (nullptr) with the Python
 // error the binding raised (a C++ exception translated as pybind's
 // dispatcher translates it at the binding).
 #pragma once
@@ -29,6 +36,7 @@ namespace dauntless::host::set_index {
 
 int set_delete_me(PyObject* obj, bool flag);
 PyObject* class_objects(PyObject* set, PyObject* cls);
+PyObject* members(PyObject* set);
 int set_target(PyObject* ship, long long target_id);
 
 }  // namespace dauntless::host::set_index

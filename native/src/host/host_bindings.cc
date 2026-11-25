@@ -8891,6 +8891,18 @@ PyObject* class_objects(PyObject* set, PyObject* cls) {
         return nullptr;
     }
 }
+PyObject* members(PyObject* set) {
+    try {
+        auto& h = ::si::host();
+        const ::si::Key s = ::si::key_of(py::handle(set));
+        // The list exists before the keys are read; nothing between the
+        // read and the INCREFs can collect (si::objects).
+        return ::si::objects([&] { return h.ix.members(s); }).release().ptr();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
 int set_target(PyObject* ship, long long target_id) {
     try {
         ::si::host().ix.set_target(::si::key_of(py::handle(ship)),

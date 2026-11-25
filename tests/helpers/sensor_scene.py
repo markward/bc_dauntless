@@ -20,10 +20,21 @@ A nebula does two separate things to sensors (engine/appc/sensor_detection.py):
 Both are keyed by the object's row handle: call them after any
 ``forget_row``. The conftest's per-test reset clears them (in_flight
 TEST_SEAMS, ``sensor_test_clear``).
+
+Also here, ``observe_game_reads``: seeing native code read the current game
+(Ruling CPA-59). The C contact manager reads the current player as two
+FIELDS: the module global ``engine.core.game._current_game`` (the module
+found in sys.modules and the attribute read at each call:
+native/src/host/callout.h), then that game's ``_player``. No Python function
+is called, so a patch of ``Game_GetCurrentGame`` or of ``Game.GetPlayer``
+sees nothing. What a test can still see is the module attribute read.
 """
+import sys
+
 import _dauntless_host as _h
 
 import App
+from engine.core import game as _game
 
 #: Radius of each jam sphere: far smaller than the gaps between the ships of
 #: the scenes that use it.
@@ -49,3 +60,26 @@ def jam_nebula(pSet, *inside, name="JamNebula", radius=JAM_RADIUS_GU):
     for obj in inside:
         set_local_density(obj, 0.0)
     return neb
+
+
+class _GameModuleSpy:
+    """Stands in for engine.core.game in sys.modules: reports each read of
+    ``_current_game`` and answers (and writes) everything on the real
+    module."""
+
+    def __init__(self, on_read):
+        self.__dict__["_on_read"] = on_read
+
+    def __getattr__(self, name):
+        if name == "_current_game":
+            self.__dict__["_on_read"]()
+        return getattr(_game, name)
+
+    def __setattr__(self, name, value):
+        setattr(_game, name, value)
+
+
+def observe_game_reads(monkeypatch, on_read) -> None:
+    """Until the patch is undone, ``on_read()`` runs at each read of the
+    current game through the module's name."""
+    monkeypatch.setitem(sys.modules, "engine.core.game", _GameModuleSpy(on_read))
