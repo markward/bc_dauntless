@@ -9122,7 +9122,7 @@ PyMethodDef g_row_object_def = {
 //   * the entry: RuntimeError unless `_enabled` is exactly True (configured,
 //     Stage 7a: nothing makes the mirror live lazily any more);
 //     drain() only with a recorded row free (native_base.h) or a
-//     non-empty `_pending_pushes`;
+//     non-empty off-main queue (offmain_queue.h);
 //     _refresh_stale_launches() only when `_pulse_stale` is not exactly
 //     False or a `ws._pulse_modules[script]` is not `sys.modules`'s;
 //     resolve_stale_part_slots(ships) only when `_part_swept != _part_gen`
@@ -9894,7 +9894,7 @@ PyMethodDef entry_def = {
 //     or target is None` bail, in that order (IsOn as `_is_on`);
 //   * THE PRESCAN (B2), before any gate (can_detect writes its latch and
 //     memo): native_combat._enabled exactly True; no push queued
-//     (_pending_pushes empty; a pending row free is no reason: B2 as
+//     (the off-main queue empty; a pending row free is no reason: B2 as
 //     amended, 5b spec §7); the
 //     system's live Subsystem row of a weapon-
 //     system kind, its class reading attributes generically; its climbed
@@ -15806,8 +15806,13 @@ std::optional<bool> subsystems_hidden(PyObject* obj, bool probe) {
 
 // ── Bindings ────────────────────────────────────────────────────────────────
 
+// THE MAIN-THREAD RULE (T20 slice 20-F1 fix round 1, Ruling CPA-85): the
+// three writers below write what the native subsystems_hidden reads, and
+// have no real off-main caller (far_tier's writers are the main thread's):
+// off the main thread each refuses FIRST, RuntimeError, nothing written.
 PyObject* push_tiles_fn(PyObject*, PyObject* tiles) {
     return boundary([&]() -> PyObject* {
+        dauntless::host::store_offmain::require_main("combat_field_push_tiles");
         State& st = state();
         if (tiles == Py_None) {
             st.tiles_unset = true;
@@ -15821,11 +15826,13 @@ PyObject* push_tiles_fn(PyObject*, PyObject* tiles) {
 }
 
 PyObject* push_belt_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 3) {
-        PyErr_Format(PyExc_TypeError, "combat_field_push_belt() takes 3 arguments (%zd given)", nargs);
-        return nullptr;
-    }
     return boundary([&]() -> PyObject* {
+        dauntless::host::store_offmain::require_main("combat_field_push_belt");
+        if (nargs != 3) {
+            PyErr_Format(PyExc_TypeError,
+                         "combat_field_push_belt() takes 3 arguments (%zd given)", nargs);
+            return nullptr;
+        }
         if (!PyUnicode_CheckExact(args[0])) {
             PyErr_SetString(PyExc_TypeError, "combat_field_push_belt: system must be a str");
             return nullptr;
@@ -15841,8 +15848,11 @@ PyObject* push_belt_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* clear_fn(PyObject*, PyObject*) {
-    state().clear();
-    Py_RETURN_NONE;
+    return boundary([&]() -> PyObject* {
+        dauntless::host::store_offmain::require_main("combat_field_clear");
+        state().clear();
+        Py_RETURN_NONE;
+    });
 }
 
 PyObject* counts_fn(PyObject*, PyObject*) {

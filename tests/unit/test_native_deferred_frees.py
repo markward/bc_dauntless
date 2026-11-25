@@ -319,9 +319,18 @@ def test_an_off_main_condition_watch_write_is_refused():
     nc.drain()
     assert _h.combat_dump(h)["cond_watch_checks"] == 0
 
-def test_a_queued_push_for_a_collected_object_is_skipped():
+def test_a_queued_push_for_a_collected_object_is_skipped(monkeypatch):
+    from engine.appc import collision_state
     nc.configure({})
     obj = _object()
+    # The replay the record holds (looked up when queued), spied: the drain
+    # must not RUN it for a collected owner -- "wrote nothing" alone would
+    # also hold for a replay run with None (a keyless refusal).
+    ran = []
+    real_run = nc._run_queued
+    monkeypatch.setattr(nc, "_run_queued",
+                        lambda o, arg: (ran.append(o), real_run(o, arg))[1])
+    keyless = collision_state.refusals()
     _queue_collisions_off(obj)                      # a real queued record
     assert nc.pending_pushes() == [(obj, "SetCollisionsOn")]
     _forget(obj)
@@ -335,7 +344,9 @@ def test_a_queued_push_for_a_collected_object_is_skipped():
         nc.drain()                                  # must not raise
     finally:
         nc._h = real
-    assert [e for e in log if e[0] == "push"] == []     # skipped, not run
+    assert ran == []                                # skipped: never run
+    assert collision_state.refusals() == keyless
+    assert [e for e in log if e[0] == "push"] == []
     assert nc.pending_pushes() == []
 
 

@@ -1261,7 +1261,7 @@ def forget_rows() -> None:
 #   exception that freed at once.)
 # - WRITES made on a thread other than the main one (T20 slice 20-F1,
 #   Ruling T20-3 F-5; ruling AB-2: queued when a real off-main caller
-#   exists, refused otherwise). The four with a real caller are recorded in
+#   exists, refused otherwise; CPA-82). The six with a real caller are recorded in
 #   THE OFF-MAIN QUEUE (native/src/host/offmain_queue.h) and applied here:
 #   the Set row's contact ids an off-main door or hide left unwritten
 #   (set_index._defer), an id leaving the id registry in a finalizer

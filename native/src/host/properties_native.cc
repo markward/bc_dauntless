@@ -957,8 +957,8 @@ PyObject* property_torpedo_script(PyObject*, PyObject* const* args, Py_ssize_t n
 // never through the mirror's generic setters (combat_set_i / _f), which
 // are the mirror's push channel and must stay silent while the mirror is
 // off (test_native_k0_mirror.test_mirror_off_never_pushes). The main-thread
-// rule first (the caller is @_main_or_queue, so off the main thread it never
-// gets here).
+// rule first (the caller, push_slot0_launch, refuses off the main thread, so
+// off it nothing gets here).
 PyObject* property_set_slot0(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "property_set_slot0(prop, state, speed)");

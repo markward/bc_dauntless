@@ -282,7 +282,9 @@ def test_a_refused_register_frees_the_transform_slot(monkeypatch):
     before = store.live_count()
     _off_main_register(monkeypatch)
     for _ in range(3):
-        with pytest.raises(RuntimeError, match="off the main thread"):
+        # The refusal is register's own (the C init ran: the slot exists).
+        with pytest.raises(RuntimeError,
+                           match=r"native_combat\.register\(.*off the main thread"):
             MetaNebula()
     monkeypatch.undo()
     gc.collect()

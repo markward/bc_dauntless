@@ -200,6 +200,12 @@ void set_apply(Kind kind, Apply apply) {
 }
 
 int push(Kind kind, PyObject* owner) {
+    // The typed kinds only: a Call has its own label and callable
+    // (defer_call), and no entry in kLabels.
+    if (kind != Kind::SetContacts && kind != Kind::Findable) {
+        PyErr_SetString(PyExc_SystemError, "offmain_queue::push: not a typed kind");
+        return -1;
+    }
     PyObject* label = PyUnicode_FromString(kLabels[static_cast<int>(kind)]);
     if (label == nullptr) return -1;
     const int rc = append(kind, owner, nullptr, nullptr, label);

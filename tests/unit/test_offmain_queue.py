@@ -1,6 +1,8 @@
 """THE OFF-MAIN QUEUE (native/src/host/offmain_queue.h; T20 slice 20-F1,
-commit 2; Ruling T20-3 F-5): the four writes a thread other than the main
-thread may really make are recorded natively and applied by the main
+commit 2; Rulings T20-3 F-5, CPA-82): the six writes a thread other than
+the main thread may really make (the Set row's contact ids, the id
+registry's findable write, SetCollisionsOn, EnableCollisionsWith, the set's
+frame, the damage entries) are recorded natively and applied by the main
 thread's drain in recorded order; every other mirror push refuses off the
 main thread and writes nothing."""
 import gc
@@ -226,9 +228,138 @@ def test_bump_part_gen_is_refused_off_main_and_counts_nothing():
     assert nc._part_gen == gen + 1
 
 
-def test_push_player_is_refused_off_main():
-    _refused(nc.push_player)
-    nc.push_player()
+class _Recorder:
+    """Stands in for nc._h: records every binding call's name and forwards
+    it. (The main-thread test is bound once, native_combat._is_main_thread,
+    so it is not one of them.)"""
+
+    def __init__(self, real):
+        self._real = real
+        self.calls = []
+
+    def __getattr__(self, name):
+        fn = getattr(self._real, name)
+        if not callable(fn):
+            return fn
+
+        def call(*a, **kw):
+            self.calls.append(name)
+            return fn(*a, **kw)
+        return call
+
+
+def _refused_before_any_binding(monkeypatch, fn):
+    """`fn` off the main thread: refused, with not one binding called (the
+    check is the first statement, before a handle or a leaf is read)."""
+    with monkeypatch.context() as mp:
+        rec = _Recorder(_h)
+        mp.setattr(nc, "_h", rec)
+        out = _on_thread(fn)
+        calls = list(rec.calls)
+    assert type(out.get("error")) is RuntimeError, out
+    assert "off the main thread" in str(out["error"]), out
+    assert calls == [], calls
+    assert _h.offmain_pending() == []
+
+
+def test_push_player_is_refused_off_main_before_any_binding(monkeypatch):
+    _refused_before_any_binding(monkeypatch, nc.push_player)
+    with monkeypatch.context() as mp:           # the main thread: it writes
+        rec = _Recorder(_h)
+        mp.setattr(nc, "_h", rec)
+        nc.push_player()
+        assert "combat_set_player" in rec.calls
+
+
+def _game_with_player(name):
+    from engine.core import game
+    g = game.Game()
+    ship = App.ShipClass_Create(name)
+    g.SetPlayer(ship)
+    return g, ship
+
+
+def test_set_player_off_main_is_refused_before_anything_changes(monkeypatch):
+    """Ruling CPA-84: Game.SetPlayer has no real off-main caller, so it
+    refuses there FIRST -- the player field, the contact mark and the
+    cameras are untouched."""
+    from engine.appc import contact_refresh
+    from engine.core import game
+    g, ship = _game_with_player("Player A")
+    other = App.ShipClass_Create("Player B")
+    monkeypatch.setattr(game, "_current_game", g)
+    marks = []
+    monkeypatch.setattr(contact_refresh, "mark_dirty", marks.append)
+    for value in (other, None):
+        out = _on_thread(lambda: g.SetPlayer(value))
+        assert type(out.get("error")) is RuntimeError, out
+        assert "SetPlayer" in str(out["error"]), out
+        assert "off the main thread" in str(out["error"]), out
+        assert g.GetPlayer() is ship
+    assert marks == []
+    assert _h.offmain_pending() == []
+    g.SetPlayer(other)                          # the main thread still can
+    assert g.GetPlayer() is other and marks == ["set_player"]
+
+
+def test_the_current_game_switch_off_main_is_refused_first(monkeypatch):
+    from engine.core import game
+    g, _ship = _game_with_player("Current A")
+    h, _other = _game_with_player("Current B")
+    monkeypatch.setattr(game, "_current_game", g)
+    for value in (h, None):
+        out = _on_thread(lambda: game._set_current_game(value))
+        assert type(out.get("error")) is RuntimeError, out
+        assert "off the main thread" in str(out["error"]), out
+        assert game.Game_GetCurrentGame() is g
+    game._set_current_game(h)
+    assert game.Game_GetCurrentGame() is h
+    game._set_current_game(g)
+
+
+# ── far_tier's field pushes (Ruling CPA-85): C refuses, the check first ─────
+
+def _field_dump():
+    d = _h.combat_field_dump()
+    return {k: (id(v) if k in ("tiles", "belt") and v is not None else repr(v))
+            for k, v in d.items()}
+
+
+@pytest.mark.parametrize("which", ["tiles", "tiles_none", "belt", "clear"])
+def test_a_field_push_off_main_is_refused_and_writes_nothing(which):
+    tiles, belt = [], []
+    _h.combat_field_clear()
+    _h.combat_field_push_tiles(tiles)
+    _h.combat_field_push_belt("OffMainSystem", -1, belt)
+    before = _field_dump()
+    assert _h.combat_field_dump()["tiles"] is tiles
+    assert _h.combat_field_dump()["belt"] is belt
+    calls = {
+        "tiles": lambda: _h.combat_field_push_tiles([]),
+        "tiles_none": lambda: _h.combat_field_push_tiles(None),
+        "belt": lambda: _h.combat_field_push_belt("Another", -1, []),
+        "clear": _h.combat_field_clear,
+    }
+    try:
+        out = _on_thread(calls[which])
+        assert type(out.get("error")) is RuntimeError, out
+        assert "off the main thread" in str(out["error"]), out
+        assert _field_dump() == before
+        # native_combat's forwarders refuse the same way (far_tier swallows
+        # and logs it: native then finds its copy stale and asks the Python).
+        py = {
+            "tiles": lambda: nc.push_field_tiles([]),
+            "tiles_none": lambda: nc.push_field_tiles(None),
+            "belt": lambda: nc.push_field_belt("Another", []),
+            "clear": nc.clear_field,
+        }
+        out = _on_thread(py[which])
+        assert type(out.get("error")) is RuntimeError, out
+        assert _field_dump() == before
+        calls[which]()                          # the main thread still can
+        assert _field_dump() != before
+    finally:
+        _h.combat_field_clear()
 
 
 def test_push_art_detached_is_refused_off_main():
@@ -240,11 +371,32 @@ def test_push_art_detached_is_refused_off_main():
     ship.__dict__["_parts_detached"] = None
 
 
-def test_a_leaf_learned_off_main_is_refused():
+@pytest.mark.parametrize("name", ["_leaf_learned", "_art_leaf_written"])
+def test_a_leaf_learned_off_main_is_refused_before_anything(monkeypatch, name):
+    """A KNOWN leaf (a no-such-leaf would write nothing either way): off
+    the main thread the part-slot bookkeeping (the pending set, the leafed
+    table, the epoch) and the row are untouched, and no binding is called."""
     from tests.helpers import art_members
     ship = App.ShipClass_Create("Leaf")
-    art_members.set_leaf(ship, "offmain_queue_no_such_leaf")
-    before = repr(_h.combat_dump(handle_of(ship)))
-    _refused(lambda: nc._leaf_learned(ship))
-    _refused(lambda: nc._art_leaf_written(ship))
-    assert repr(_h.combat_dump(handle_of(ship))) == before
+    art_members.set_leaf(ship, "birdofprey")
+    h = handle_of(ship)
+    assert nc._leaf_known(ship) == "birdofprey"
+    # As a ship whose slots were resolved since: no longer pending.
+    nc._part_pending.pop(h, None)
+    nc._part_leafed.pop(h, None)
+    state = (dict(nc._part_pending), dict(nc._part_leafed), nc._part_epoch)
+    row = repr(_h.combat_dump(h))
+    fn = getattr(nc, name)
+    _refused_before_any_binding(monkeypatch, lambda: fn(ship))
+    assert (dict(nc._part_pending), dict(nc._part_leafed),
+            nc._part_epoch) == state
+    assert repr(_h.combat_dump(h)) == row
+    # The main thread: the bookkeeping (written) or the table push runs.
+    with monkeypatch.context() as mp:
+        rec = _Recorder(_h)
+        mp.setattr(nc, "_h", rec)
+        fn(ship)
+        assert rec.calls != []
+    if name == "_art_leaf_written":
+        assert h in nc._part_pending and nc._part_leafed[h] is ship
+        assert nc._part_epoch == state[2] + 1
