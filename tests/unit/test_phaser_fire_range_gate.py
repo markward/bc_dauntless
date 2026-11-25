@@ -7,8 +7,11 @@ MaxDamageDistance controls damage falloff shape, not firing range.
 from tests.helpers import sub_members as _sm
 import pytest
 
+from engine.appc import sensor_detection
 from engine.appc.math import TGPoint3
+from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import PhaserSystem, PHASER_MAX_RANGE_GU
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
 import App
 
@@ -138,33 +141,85 @@ def test_legacy_no_world_location_falls_through():
 
 
 # ── StartFiring gate ──────────────────────────────────────────────────────
+#
+# Real ships with mirror rows (fix slice D1, Ruling CPA-62): StartFiring's
+# detect gate is the C rule's answer, and an object with no row is refused
+# there, so over a fake target "did not latch" would hold for the wrong
+# reason and "latched" could not hold at all. Each ship has no sensor
+# subsystem, so its sensor range is the `sensorless_range_gu` dial: both
+# targets below are detectable, and only the phaser range separates them.
 
+def _real_ship(pSet, name, x):
+    """A real ship at (x, 0, 0) in `pSet`."""
+    ship = ShipClass_Create("Galaxy")
+    ship.SetTranslateXYZ(float(x), 0.0, 0.0)
+    pSet.AddObjectToSet(ship, name)
+    return ship
+
+
+def _real_phasers(ship):
+    """A real, powered phaser system on `ship` (no banks: the gates and the
+    held-trigger latch are the subject; the shot is the native walk's)."""
+    system = PhaserSystem("test_phasers")
+    _sm.put(system, _max_condition=100.0)
+    _sm.put(system, _condition=100.0)
+    ship.SetPhaserSystem(system)
+    system.TurnOn()
+    return system
+
+
+def _detectable(ship, target) -> bool:
+    return bool(sensor_detection.can_detect(ship, target))
+
+
+@pytest.mark.usefixtures("no_sensor_refusals")
 def test_start_firing_no_op_when_target_out_of_range():
-    ship = _Ship(0, 0, 0)
-    target = _Target(PHASER_MAX_RANGE_GU + 100.0, 0, 0)
-    bank = _FakeBank(max_damage_distance=60.0)
-    sys = _build_system([bank], ship)
+    pSet = App.SetClass_Create()
+    ship = _real_ship(pSet, "ship", 0.0)
+    target = _real_ship(pSet, "target", PHASER_MAX_RANGE_GU + 100.0)
+    system = _real_phasers(ship)
+    # Detectable, so the range gate is what stops the shot.
+    assert _detectable(ship, target)
 
-    sys.StartFiring(target=target)
+    system.StartFiring(target=target)
 
-    assert bank.fire_calls == []
     # _fire_held must NOT latch — otherwise a single out-of-range trigger
     # would leave the held-fire flag set indefinitely.
-    assert _sm.get(sys, '_fire_held') is False
+    assert _sm.get(system, '_fire_held') is False
+    assert system.IsFiring() == 0
+
+    # The twin: the same target moved inside the range IS engaged, so the
+    # distance is what stopped it.
+    target.SetTranslateXYZ(PHASER_MAX_RANGE_GU - 100.0, 0.0, 0.0)
+    system.StartFiring(target=target)
+    assert _sm.get(system, '_fire_held') is True
 
 
+@pytest.mark.usefixtures("no_sensor_refusals")
 def test_start_firing_dispatches_when_target_in_range():
-    ship = _Ship(0, 0, 0)
-    target = _Target(500, 0, 0)
-    bank = _FakeBank(max_damage_distance=60.0)
-    sys = _build_system([bank], ship)
+    pSet = App.SetClass_Create()
+    ship = _real_ship(pSet, "ship", 0.0)
+    target = _real_ship(pSet, "target", 500.0)
+    system = _real_phasers(ship)
+    assert _detectable(ship, target)
 
-    sys.StartFiring(target=target)
+    system.StartFiring(target=target)
 
-    # Engaged: the held trigger latches (the shot itself is the native walk's,
-    # fire control native only, M3: these fake banks have no mirror row).
-    assert _sm.get(sys, '_fire_held') is True
+    # Engaged: the held trigger latches (the shot itself is the native
+    # walk's, fire control native only, M3).
+    assert _sm.get(system, '_fire_held') is True
 
 
-# ── held-trigger pump gate (host_loop._pump_held_weapons) ─────────────────
+def test_start_firing_latches_at_the_range_boundary_and_not_past_it():
+    """The gate is `<= PHASER_MAX_RANGE_GU`, as `_can_engage` answers it."""
+    pSet = App.SetClass_Create()
+    ship = _real_ship(pSet, "ship", 0.0)
+    target = _real_ship(pSet, "target", PHASER_MAX_RANGE_GU + 1.0)
+    system = _real_phasers(ship)
 
+    system.StartFiring(target=target)
+    assert _sm.get(system, '_fire_held') is False
+
+    target.SetTranslateXYZ(PHASER_MAX_RANGE_GU, 0.0, 0.0)
+    system.StartFiring(target=target)
+    assert _sm.get(system, '_fire_held') is True
