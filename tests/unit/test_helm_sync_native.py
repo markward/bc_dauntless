@@ -100,6 +100,29 @@ def test_the_seed_lands_on_its_row_after_an_argument_moved_it():
     assert _cav(ship) == (0.5, -0.75, -0.25)
 
 
+def test_the_seed_reads_the_rate_from_the_row_as_it_is_after_the_arguments():
+    """The row is fetched again after the conversions (each may run Python):
+    a roll whose __float__ moves the row AND unsets the live body rate
+    leaves the rate unset (`getattr(player, "_current_angular_velocity",
+    None) is not None` read it after the arguments were evaluated). A read
+    through the row pointer held from before would still see the old, set
+    rate and write (pitch, -roll, -yaw) over the unset one."""
+    ship = _ship()
+
+    class UnsettingMover(row_growth.Mover):
+        def __float__(self):
+            value = super().__float__()
+            _unset_cav(ship)
+            return value
+
+    roll = UnsettingMover(0.75, _h.handle_of(ship), DamageableObject)
+    assert _dump(ship)["_current_angular_velocity_state"] == 1
+    _h.helm_seed_ship(ship, 2.0, 0.5, 0.25, roll)
+    assert roll.moved
+    assert ship_members.get(ship, "_current_speed") == 2.0
+    assert _dump(ship)["_current_angular_velocity_state"] == 0
+
+
 # ── helm_sync_from_ship: the AI -> manual resume ─────────────────────────────
 
 def _python_sync(ship):

@@ -58,7 +58,10 @@ def is_ship_member(obj, name) -> bool:
 
 def put(obj, **members) -> None:
     """Raw writes of `obj`'s record members (``_hull=h``, ``_ai=None``,
-    ...), in order, no side effect; another object's attributes."""
+    ...), in order: no attach, no event. A motion member's write keeps its
+    deleted descriptor's side effect (a setpoint or goal write clears
+    ``_turn_goal_owns_setpoint``) and its refusals (TypeError, nothing
+    written). Another object's attributes."""
     for k, v in members.items():
         if is_ship_member(obj, k):
             # (Imported at use: a pytest plugin module imports this one

@@ -16,9 +16,13 @@ with the same seeds:
   with __del__ methods and weakref finalizers and collects it (cyclic GC on
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
-  cyclic "pushers" whose __del__ writes a live ship's `_turn_goal_owns_setpoint` / `_shield_hull_box`
-  back to itself: an idempotent write (owned by the Object row since
-  Stage 7b) from whichever thread collects it. The switch interval is shortened so the thread takes the GIL
+  cyclic "pushers" whose __del__ writes the player's warp engine's
+  `_warp_state` / `_transition_remaining` back to itself: an idempotent
+  write of an owned field (WarpEngineSubsystem's, the row's since Stage 4d;
+  no ship field is an owned descriptor since T20 slices 20-M1 / 20-M2) from
+  whichever thread collects it. A pusher whose write or read raises is
+  recorded (`failed`) and fails the test: a __del__ swallows its error.
+  The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
   holds the tick's first compute call until the thread has stepped: it
   provably runs Python while a kernel computes with the GIL released.
@@ -99,6 +103,8 @@ WAIT_S = 60.0           # the main loop's wait for a batch, at most
 SWITCH_S = 1e-4         # the stressed arm's switch interval
 SPARES = 2              # spare Object rows dropped as garbage each tick
 RATE_EVERY = 25         # a rate write every this many ticks (I1)
+# The pushers' fields: WarpEngineSubsystem's owned scalar and aggregate.
+PUSHER_FIELDS = ("_warp_state", "_transition_remaining")
 
 _MAIN = threading.main_thread().ident
 
@@ -135,12 +141,14 @@ class _Node:
 
 
 class _Pusher:
-    """Cyclic garbage whose __del__ writes a live ship's field back to
-    itself: an idempotent write, from the collecting thread. The fields are
-    ShipClass owned fields (`_turn_goal_owns_setpoint`, `_shield_hull_box`):
-    the value is read
-    through the descriptor (off the main thread, read-your-writes), and the
-    write is an owned one, queued off the main thread."""
+    """Cyclic garbage whose __del__ writes a field of the player's warp
+    engine back to itself: an idempotent write, from the collecting thread.
+    The fields are WarpEngineSubsystem owned fields (`_warp_state`,
+    `_transition_remaining`): the value is read through the descriptor (off
+    the main thread, read-your-writes), and the write is an owned one,
+    queued off the main thread. An error is recorded, never lost in the
+    __del__ (a pusher of a deleted field died silently once: T20 slice
+    20-M1's review)."""
 
     def __init__(self, churn, field):
         self.churn = churn
@@ -148,8 +156,12 @@ class _Pusher:
         self.me = self
 
     def __del__(self):
-        c, ship = self.churn, self.churn.ship
-        setattr(ship, self.field, getattr(ship, self.field))
+        c, owner = self.churn, self.churn.owner
+        try:
+            setattr(owner, self.field, getattr(owner, self.field))
+        except BaseException as e:
+            c.failed.append((c.tick, self.field, repr(e)))
+            return
         c.issued.append((c.tick, self.field,
                          threading.get_ident() != _MAIN))
 
@@ -184,6 +196,9 @@ class _Churn(threading.Thread):
     def __init__(self, ship):
         super().__init__(name="off-lock-churn", daemon=True)
         self.ship = ship
+        # The pushers' object: the ship's warp engine (its owned fields).
+        self.owner = ship.GetWarpEngineSubsystem()
+        assert self.owner is not None and handle_of(self.owner) is not None
         self.go = threading.Event()
         self.halt = threading.Event()
         self.done = threading.Event()
@@ -192,6 +207,7 @@ class _Churn(threading.Thread):
         self.tick = 0
         self.made = self.deleted = self.finalized = 0
         self.issued = []        # (tick, field, off_main) per pusher __del__
+        self.failed = []        # (tick, field, error) per pusher that raised
         # (tick, method, off_main, refusal or None) per family pusher __del__
         self.refused = []
         # The tick's rate write (I1): set by the main thread as K0's first
@@ -231,11 +247,15 @@ class _Churn(threading.Thread):
 
     def batch(self):
         step = _h.combat_gil_probe_step
-        # Two ShipClass owned fields nothing else writes in the player's
-        # fight (the ObjectClass family's `_radius` / `_scale`, used before C
-        # runtime phase 2 Task 8, and `_stationary` / `_hurtable`, used before
-        # Task 13 fix round 1, are native record members, refused off main).
-        fields = ("_turn_goal_owns_setpoint", "_shield_hull_box")
+        # Two owned fields of the player's warp engine nothing else writes
+        # in the player's fight (nobody warps): a scalar and an aggregate,
+        # the two queue paths. (Every ship field these pushers once wrote --
+        # `_radius` / `_scale`, `_stationary` / `_hurtable`, then
+        # `_turn_goal_owns_setpoint` / `_shield_hull_box` -- is a native
+        # record member now, refused off the main thread: the family
+        # pushers' contract.) 20-WE deletes these two descriptors: it moves
+        # the pushers again, or retires them with the queue (20-F).
+        fields = PUSHER_FIELDS
         if self.rate_tick:
             # K0 is held in compute, GIL released, until this thread steps.
             assert self.k0_entered.wait(WAIT_S), "K0 never started"
@@ -295,9 +315,10 @@ def _arm(monkeypatch, churn):
         mp.setattr(combat, "apply_hit", apply_hit)
         for s in scene.ships:
             s.SetRadius(RADIUS)
-        target = scene.player
+        target = scene.player.GetWarpEngineSubsystem()
         # The drains' applications of a queued owned write on the pushers'
-        # ship, in order. The two fields are owned, so
+        # object (the player's warp engine), in order. The two fields are
+        # owned, so
         # an off-main write is queued as native_combat._push_owned_queued
         # (looked up when queued: the spy is what the entry holds) and
         # applied by the drain on the main thread. The read-your-writes
@@ -377,7 +398,7 @@ def _arm(monkeypatch, churn):
         switch = sys.getswitchinterval()
         gc_was_enabled = gc.isenabled()
         if churn:
-            worker = _Churn(target)
+            worker = _Churn(scene.player)
             worker.start()
             sys.setswitchinterval(SWITCH_S)
             _h.combat_gil_probe_arm(True)
@@ -527,8 +548,11 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     assert st.off_main_frees > 0
     assert st.applied_frees[False] > 0
     assert st.applied_frees[True] == 0, st.applied_frees
+    assert c.failed == [], c.failed[:5]
     queued = [(t, f) for t, f, off in c.issued if off]
     assert queued, c.issued[:10]
+    # Both fields' pushers ran off the main thread (each queue path).
+    assert {f for _t, f in queued} == set(PUSHER_FIELDS), queued[:10]
     # The family's record writes (Task 8 fix round 1): every one made OFF
     # the main thread -- while a kernel computed, released, or not -- was
     # refused, naming the method and the rule; every one the main thread's

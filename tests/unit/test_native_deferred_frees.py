@@ -63,6 +63,16 @@ def _object():
     return ObjectClass()
 
 
+def _warp_engine(name):
+    """A warp engine with a row: the owner of the owned scalar the queue
+    tests write (`_warp_state`; no ShipClass field is an owned descriptor
+    since T20 slice 20-M2)."""
+    from engine.appc.subsystems import WarpEngineSubsystem
+    sub = WarpEngineSubsystem(name)
+    assert handle_of(sub) is not None
+    return sub
+
+
 def _forget(obj):
     """Drop the id registry's strong reference: once the caller drops its
     own, gc.collect() frees the object and its row token (on this, the
@@ -201,26 +211,28 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     `_stationary` is the ship's native record now) to ShipClass owned
     scalars (the ObjectClass family's `_radius` / `_scale` are native
     record members now, written at once on any thread: objects_native.h),
-    and at T20 slice 20-M1 to the one ShipClass owned scalar left, the AI
-    due stamp, written twice (`_current_speed` and the turn flag are the
-    native record's, refused off the main thread: test_ship_members). The
-    order is the values': the later write is the one the row holds."""
-    from engine.appc.ships import ShipClass_Create
+    at T20 slice 20-M1 to the AI due stamp, and at 20-M2 (no ShipClass
+    field is an owned descriptor any more: each is the native record's,
+    refused off the main thread, test_ship_members) to an owned scalar of
+    another class, the warp engine's `_warp_state`, written twice. The
+    order is the values': the later write is the one the row holds. (20-WE
+    deletes that descriptor: these four queue tests move again, or retire
+    with the queue in 20-F.)"""
     nc.configure({})
-    obj = ShipClass_Create("Queued")
+    obj = _warp_engine("Queued")
     h = handle_of(obj)
 
     def write():
-        obj._ai_next_walk_due = 3.5
-        obj._ai_next_walk_due = 7.0
+        obj._warp_state = 3     # owned-guard: the queue's own test
+        obj._warp_state = 7     # owned-guard: the queue's own test
     _in_thread(write)
-    # Owned since Stage 7b Task 3: the write is queued with its value, and
-    # the main thread reads the row until the drain (spec §5.4).
-    assert math.isnan(obj._ai_next_walk_due)       # unstamped: NaN
-    assert "_ai_next_walk_due" not in obj.__dict__  # owned-guard: the row owns it
-    assert math.isnan(_h.combat_dump(h)["ai_next_walk_due"])  # not yet
+    # Owned: the write is queued with its value, and the main thread reads
+    # the row until the drain (spec §5.4).
+    assert obj._warp_state == 0                     # WES_NOT_WARPING still
+    assert "_warp_state" not in obj.__dict__  # owned-guard: the row owns it
+    assert _h.combat_dump(h)["_warp_state"] == 0    # not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_ai_next_walk_due"), (True, "_ai_next_walk_due")]
+        (True, "_warp_state"), (True, "_warp_state")]
     log = []
     real = nc._h
     nc._h = _Spy(log)
@@ -228,8 +240,8 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
         nc.drain()
     finally:
         nc._h = real
-    assert [e[2] for e in log] == [nc._fid("ai_next_walk_due")] * 2
-    assert _h.combat_dump(h)["ai_next_walk_due"] == 7.0
+    assert [e[2] for e in log] == [nc._fid("_warp_state")] * 2
+    assert _h.combat_dump(h)["_warp_state"] == 7
     assert nc.pending_pushes() == []
 
 
@@ -281,20 +293,20 @@ def test_an_off_main_owned_write_beats_a_later_main_write():
     threading stage (stage T, 7b §11.5: "An off-main owned write beats a
     later main-thread write") owns changing it. Retargeted at C runtime
     phase 2 Task 8 to a ShipClass owned scalar (`_containing_set` is a
-    native record member now, written at once on any thread), and at T20
-    slice 20-M1 to the AI due stamp (`_current_speed` is the native
-    record's, refused off the main thread)."""
-    from engine.appc.ships import ShipClass_Create
+    native record member now, written at once on any thread), at T20
+    slice 20-M1 to the AI due stamp and at 20-M2 to the warp engine's
+    `_warp_state` (every ship field is the native record's, refused off
+    the main thread)."""
     nc.configure({})
-    obj = ShipClass_Create("Owned")
+    obj = _warp_engine("Owned")
     h = handle_of(obj)
-    _in_thread(lambda: setattr(obj, "_ai_next_walk_due", 1.25))
+    _in_thread(lambda: setattr(obj, "_warp_state", 1))
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_ai_next_walk_due")]
-    obj._ai_next_walk_due = 2.5                     # direct: the row now
-    assert _h.combat_dump(h)["ai_next_walk_due"] == 2.5
-    nc.drain()                                      # the queued 1.25 lands
-    assert _h.combat_dump(h)["ai_next_walk_due"] == 1.25
+        (True, "_warp_state")]
+    obj._warp_state = 2     # owned-guard: direct, the row now
+    assert _h.combat_dump(h)["_warp_state"] == 2
+    nc.drain()                                      # the queued 1 lands
+    assert _h.combat_dump(h)["_warp_state"] == 1
     assert nc.pending_pushes() == []
 
 
@@ -372,12 +384,11 @@ def test_a_main_thread_del_push_is_direct():
 
 
 def test_frees_drain_before_pushes():
-    from engine.appc.ships import ShipClass_Create
     nc.configure({})
-    live = ShipClass_Create("Live")
+    live = _warp_engine("Live")
     gone = _object()
     lh, gh = handle_of(live), handle_of(gone)
-    _in_thread(lambda: setattr(live, "_ai_next_walk_due", 1.5))  # recorded first
+    _in_thread(lambda: setattr(live, "_warp_state", 1))  # recorded first
     _forget(gone)
     del gone
     gc.collect()
@@ -549,18 +560,17 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     """M2: before the queue, an off-main push that raised did so inside a
     __del__, where Python reports it and carries on. A drain does the same:
     the push is logged (once per site), the rest is applied."""
-    from engine.appc.ships import ShipClass_Create
     nc.configure({})
-    obj = ShipClass_Create("Boom")
+    obj = _warp_engine("Boom")
     h = handle_of(obj)
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
     nc._queue_push(obj, boom, 1, "boom")
-    _in_thread(lambda: setattr(obj, "_ai_next_walk_due", 3.5))
+    _in_thread(lambda: setattr(obj, "_warp_state", 3))
     nc._queue_push(obj, boom, 2, "boom")
     nc.drain()
-    assert _h.combat_dump(h)["ai_next_walk_due"] == 3.5
+    assert _h.combat_dump(h)["_warp_state"] == 3
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err

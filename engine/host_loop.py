@@ -2476,8 +2476,8 @@ class _PlayerControl:
         return False
 
     def _sync_ship_integrator_from_control(self, player) -> None:
-        """Manual → AI handoff: seed the ship-side integrator state
-        (ship._current_speed / ._current_angular_velocity) from the
+        """Manual → AI handoff: seed the ship-side integrator state (the
+        ship's native record's speed and body rate) from the
         player-control state so the AI ramp starts from the ship's actual
         motion instead of a stale value from a previous AI period."""
         # The ship's speed record, then its body rate when one is set, as

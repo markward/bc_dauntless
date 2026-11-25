@@ -87,9 +87,11 @@ CASES = [
     # tests/unit/test_articulation_native.py's.
     # The 37 former OwnedFields, one of each kind left on a descriptor (C
     # runtime phase 2 Task 11c: the ammo type's, the last of them, are its
-    # native record's; the bool and int kinds are read on the ship's turn
-    # flag and the warp engine's state, owned scalars still).
-    ("owned-scalar-bool", _ship, "_turn_goal_owns_setpoint", True,
+    # native record's). The ship's turn flag is its record's member since
+    # T20 slice 20-M1 (the C member write's refusal, through ship_members;
+    # OwnedScalar's bool kind has no production user left: 20-G1 deletes
+    # it); the int kind is read on the warp engine's state, owned still.
+    ("ship-record-flag", _ship, "_turn_goal_owns_setpoint", True,
      _NoTruth()),
     ("owned-scalar-int", lambda: WarpEngineSubsystem("V"), "_warp_state", 3,
      2.5),

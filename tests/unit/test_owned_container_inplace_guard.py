@@ -51,11 +51,8 @@ CONTAINER_NAMES: frozenset = frozenset({
     # lists of their own: ai.py's one site carries an escape, actions.py
     # is out of scope.
     "_ais", "_conditions",
-    # Stage 7c Task 2: ShipClass `_turn_goal` (OwnedTurnGoal) reads a fresh
-    # `[spec, None]` list, so an in-place edit would change a copy
-    # (`_steer_turn_goal` rebinds the whole goal). `_speed_setpoint` reads a
-    # tuple: an edit raises.
-    "_turn_goal",
+    # (Stage 7c Task 2's ShipClass `_turn_goal` left with T20 slice 20-M1:
+    # the ship's native record's member, no attribute to edit in place.)
 })
 
 #: Methods that change a list, set or dict in place.

@@ -256,22 +256,29 @@ def test_plain_watchers_and_none_are_accepted():
 # ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
 # Retargeted at C runtime phase 2 Task 8 to ShipClass's own owned fields:
 # the ObjectClass family's (`_radius`, `_containing_set`) are native record
-# members, no descriptor a class could hide. (`_current_speed` too since T20
-# slice 20-M1: the scalar is the AI due stamp, still an owned scalar.)
+# members, no descriptor a class could hide; and at T20 slice 20-M2, with
+# ShipClass's last owned descriptors gone, to MetaNebula's `_fbm` (an
+# ObjectClass with a transform slot whose fields are owned until 20-NC; the
+# refusal itself is the descriptor machinery's, 20-G1's to delete).
+
+def _hides_fbm():
+    from engine.appc.nebula import MetaNebula
+
+    class HidesFbm(MetaNebula):
+        @property
+        def _fbm(self):
+            return (1.0, 1.0, 1.0)
+
+        @_fbm.setter
+        def _fbm(self, value):
+            pass
+    return HidesFbm
+
 
 def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
-    from engine.appc.ships import ShipClass
-
-    class HidesRadius(ShipClass):
-        @property
-        def _ai_next_walk_due(self):
-            return 1.0
-
-        @_ai_next_walk_due.setter
-        def _ai_next_walk_due(self, value):
-            pass
-    with pytest.raises(TypeError):
-        HidesRadius()
+    cls = _hides_fbm()
+    with pytest.raises(TypeError, match="_fbm"):
+        cls()
 
 
 def test_a_refused_register_frees_the_transform_slot():
@@ -281,16 +288,7 @@ def test_a_refused_register_frees_the_transform_slot():
     free), instead of leaking it with no finalizer to release it."""
     import gc
     from engine.appc.objects import get_store
-    from engine.appc.ships import ShipClass
-
-    class HidesRadius(ShipClass):
-        @property
-        def _ai_next_walk_due(self):
-            return 1.0
-
-        @_ai_next_walk_due.setter
-        def _ai_next_walk_due(self, value):
-            pass
+    HidesRadius = _hides_fbm()
     store = get_store()
     gc.collect()
     nc.drain()

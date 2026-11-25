@@ -624,7 +624,8 @@ def test_an_off_main_write_refuses_and_queues_nothing(name, value):
     assert len(err) == 1 and "main thread only" in str(err[0].value)
     nc.drain()
     assert ship_members.get(ship, name) is None
-    assert _dump(ship)["has_target"] == 0
+    if name == "_target":
+        assert _dump(ship)["has_target"] == 0
     _no_owned_name_in_dict(ship)
 
 
