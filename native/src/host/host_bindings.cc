@@ -9023,141 +9023,23 @@ PyMethodDef reset_def = {
 
 }  // namespace firefb
 
-// ── WeaponSystem's owned fields, written as their descriptors write them ────
+// ── WeaponSystem's StartFiring writes ───────────────────────────────────────
 // (Stage 5b, spec B5.) StartFiring's writes -- `_target_list` (through
 // _add_target), `_held_target`, `_held_offset`, `_fire_held`,
-// `_force_update` -- are owned by the system's row (native_combat's
-// OwnedRefList, OwnedRef, OwnedOffset and OwnedScalar(bool), Stage 3b). Each
-// write here is a C replica of that descriptor's main-thread store
-// (OwnedField._store -> _push_scalar / _write): the row first, then the
-// `__dict__` side entries the descriptor keeps (`<name>_keep`, liveness
-// only; `_target_list_unnamed`, the members the mirror cannot name). It is
-// made only when every condition the descriptor tests holds, read in place:
-//   * the holder carries a row handle (native_base.h; an object has one
-//     only while its row is pushed, Stage 7a D1, so no mirror flag is
-//     read), and this is the main thread (`_MAIN_IDENT`);
-//   * the holder's class resolves the name to the stock descriptor itself
-//     (WeaponSystem's own, checked once to be the stock kind and settings)
-//     and sets attributes generically (no __setattr__ of its own);
-//   * the value has an exact shape: True; None or an object whose handle
-//     names an Object row (else the REF_UNREPRESENTABLE the descriptor
-//     pushes); None or an exact TGPoint3 of floats, or a value that is
-//     plainly not a TGPoint3 (unset).
-// Otherwise -- and when the mirror refuses the store (a stale handle; it
-// writes nothing) -- the write is `setattr`, so the descriptor itself runs
-// and does (or raises) exactly what it does. No App method is checked for
-// an override (the Appc contract). Our design.
-//
-// read_list replicates OwnedRefList.__get__ for `_target_list` (its _tidy
-// and _members) under the same conditions, -2 entries drawn from the side
-// list in order; a side list that does not match is left to the Python read
-// (which counts and logs it).
+// `_force_update` -- are the weapon system's record members since C runtime
+// phase 2 Task 11, written by the weapon family's C functions
+// (weapons_native.h shared). An object that is no ShipSubsystem has no
+// record and is REFUSED, TypeError, before anything is written (T20 slice
+// 20-B2: the attribute-write fallback for a test double is gone, Ruling T15
+// "no fallbacks"; no caller reached it). read_list reads the target list as
+// WeaponSystem's C function does.
 namespace owned {
 
-namespace cb = dauntless::combat;
 using pyhelp::borrow;
-using pyhelp::global;
-using pyhelp::intern;
-using pyhelp::lookup_attr;
 using pyhelp::own;
 using pyhelp::Ref;
 
-enum F : int { kTargetList, kHeldTarget, kHeldOffset, kFireHeld, kForceUpdate, kCount };
-
-constexpr const char* kName[kCount] = {"_target_list", "_held_target", "_held_offset",
-                                        "_fire_held", "_force_update"};
-constexpr const char* kDescr[kCount] = {"OwnedRefList", "OwnedRef", "OwnedOffset",
-                                         "OwnedScalar", "OwnedScalar"};
-constexpr cb::Field kField[kCount] = {cb::Field::_target_list, cb::Field::_held_target,
-                                      cb::Field::_held_offset, cb::Field::_fire_held,
-                                      cb::Field::_force_update};
-
-struct Host {
-    PyObject* nc_d;   // native_combat's globals (the module is held)
-    PyObject* ws_d;   // weapon_subsystems' (held)
-    PyObject* names[kCount];
-    PyObject *s_main_ident;
-    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s_dict;
-    PyObject *s_WeaponSystem, *s__name, *s__key, *s__type, *s__target, *s__side, *s__keep;
-    PyObject *side, *keep, *held_keep, *object, *s_getattribute;
-    PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
-    // The stock descriptors, WeaponSystem's own (`ws_cls`'s), captured at
-    // first use and again when weapon_subsystems.WeaponSystem is another
-    // class or its version tag moved (`ws_tag`; 0, no tag: every call).
-    PyObject* ws_cls = nullptr;
-    unsigned int ws_tag = 0;
-    PyObject* descr[kCount] = {};
-    bool stock = false;
-};
-
-Host& host() {
-    static Host* h = [] {
-        auto* p = new Host();
-        auto globals_of = [](const char* name) {
-            PyObject* m = PyImport_ImportModule(name);  // held
-            if (m == nullptr) throw py::error_already_set();
-            return PyModule_GetDict(m);
-        };
-        p->nc_d = globals_of("engine.appc.native_combat");
-        p->ws_d = globals_of("engine.appc.weapon_subsystems");
-        for (int i = 0; i < kCount; ++i) p->names[i] = intern(kName[i]);
-        p->s_main_ident = intern("_MAIN_IDENT");
-        p->s_TGPoint3 = intern("TGPoint3");
-        p->s_x = intern("x");
-        p->s_y = intern("y");
-        p->s_z = intern("z");
-        p->s_dict = intern("__dict__");
-        p->s_WeaponSystem = intern("WeaponSystem");
-        p->s__name = intern("_name");
-        p->s__key = intern("_key");
-        p->s__type = intern("_type");
-        p->s__target = intern("_target");
-        p->s__side = intern("_side");
-        p->s__keep = intern("_keep");
-        p->side = intern("_target_list_unnamed");
-        p->keep = intern("_target_list_keep");
-        p->held_keep = intern("_held_target_keep");
-        p->object = intern("Object");
-        p->s_getattribute = intern("__getattribute__");
-        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
-        if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
-        return p;
-    }();
-    return *h;
-}
-
-// `o.<name>` for an object of a plain type (object's __getattribute__, no
-// __getattr__ hook): true with `out`; false (no error) when the type is not
-// plain or the attribute is missing. Runs no Python code.
-bool plain_attr(PyObject* o, PyObject* name, Ref& out) {
-    if (Py_TYPE(o)->tp_getattro != PyObject_GenericGetAttr) return false;
-    PyObject* v = PyObject_GenericGetAttr(o, name);
-    if (v == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
-        PyErr_Clear();
-        return false;
-    }
-    out = Ref(v);
-    return true;
-}
-
-// `d.pop(key, None)` / `d[key] = value` on an exact dict.
-void dict_pop(PyObject* d, PyObject* key) {
-    PyObject* v = PyDict_GetItemWithError(d, key);
-    if (v == nullptr) {
-        if (PyErr_Occurred()) throw py::error_already_set();
-        return;
-    }
-    if (PyDict_DelItem(d, key) < 0) throw py::error_already_set();
-}
-
-void dict_set(PyObject* d, PyObject* key, PyObject* value) {
-    if (PyDict_SetItem(d, key, value) < 0) throw py::error_already_set();
-}
-
-void setattr(PyObject* o, PyObject* name, PyObject* value) {
-    if (PyObject_SetAttr(o, name, value) < 0) throw py::error_already_set();
-}
+enum F : int { kFireHeld, kForceUpdate };
 
 // `obj.__dict__` for a type whose `__dict__` is CPython's own: the
 // instance dict (built if it was not yet). Null when the type's is not.
@@ -9169,61 +9051,37 @@ Ref instance_dict(PyObject* o) {
     return d;
 }
 
-bool main_thread(Host& h) {
-    Ref ident = global(h.nc_d, h.s_main_ident);
-    if (!PyLong_CheckExact(ident.p)) return false;
-    const unsigned long v = PyLong_AsUnsignedLong(ident.p);
-    if (v == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
-        PyErr_Clear();
-        return false;
-    }
-    return v == PyThread_get_thread_ident();
-}
-
-// native_combat._handle_of(value, <kind>) into `out` (NativeRefField._ref
-// for a non-None value: the same rule): the value's handle (native_base.h)
-// when it names a row of `kind`, else -2 (REF_UNREPRESENTABLE). Always
-// answered here (true).
-bool handle_of_kind(Host&, PyObject* value, cb::Kind kind, std::int64_t* out) {
-    const std::int64_t v = dauntless::host::native_base::handle_of(value, kind);
-    *out = v >= 0 ? v : cb::kRefUnrepresentable;
-    return true;
-}
-
-// StartFiring's writes (C runtime phase 2 Task 11): a weapon system's
-// members are its record's, written by the weapon family's C functions
-// (weapons_native.h shared); an object that is no ShipSubsystem (a test
-// double) is written by attribute.
-
 void check(int rc) {
     if (rc < 0) throw py::error_already_set();
 }
 
+// The writes' one type rule: `sys` is a ShipSubsystem (it has a weapon
+// record), else TypeError.
+void require_subsystem(PyObject* sys) {
+    if (dauntless::host::subsystems::is_subsystem(sys)) return;
+    PyErr_Format(PyExc_TypeError,
+                 "%.200s is not a ShipSubsystem: StartFiring's writes are a weapon "
+                 "system's record members",
+                 Py_TYPE(sys)->tp_name);
+    throw py::error_already_set();
+}
+
 // `sys.<f> = True` (the held trigger, the force update).
 void set_true(PyObject* sys, int f) {
-    if (dauntless::host::subsystems::is_subsystem(sys)) {
-        check(dauntless::host::weapons::shared::set_flag(sys, f == kFireHeld ? 0 : 1));
-        return;
-    }
-    setattr(sys, host().names[f], Py_True);
+    require_subsystem(sys);
+    check(dauntless::host::weapons::shared::set_flag(sys, f == kFireHeld ? 0 : 1));
 }
 
 // `sys._held_target = value`.
 void set_held_target(PyObject* sys, PyObject* value) {
-    if (dauntless::host::subsystems::is_subsystem(sys)) {
-        check(dauntless::host::weapons::shared::set_held_target(sys, value));
-        return;
-    }
-    setattr(sys, host().names[kHeldTarget], value);
+    require_subsystem(sys);
+    check(dauntless::host::weapons::shared::set_held_target(sys, value));
 }
 
 // `sys._held_offset = value`.
 void set_held_offset(PyObject* sys, PyObject* value) {
-    if (dauntless::host::subsystems::is_subsystem(sys)) {
-        check(dauntless::host::weapons::shared::set_held_offset(sys, value));
-        return;
-    }
-    setattr(sys, host().names[kHeldOffset], value);
+    require_subsystem(sys);
+    check(dauntless::host::weapons::shared::set_held_offset(sys, value));
 }
 
 // The target list's members (a list), read as WeaponSystem's C function
@@ -9245,76 +9103,13 @@ ListRead read_list(PyObject* sys) {
 
 // WeaponSystem._add_target(target), its C function.
 void add_target(PyObject* sys, PyObject* target) {
+    require_subsystem(sys);
     if (target == Py_None) return;
-    if (dauntless::host::subsystems::is_subsystem(sys)) {
-        check(dauntless::host::weapons::shared::add_target(sys, target));
-        return;
-    }
-    Host& h = host();
-    Ref tl = own(PyObject_GetAttr(sys, h.names[kTargetList]));
-    const int in = PySequence_Contains(tl.p, target);
-    if (in < 0) throw py::error_already_set();
-    if (in == 1) return;
-    Ref grown = own(PySequence_List(tl.p));
-    if (PyList_Append(grown.p, target) < 0) throw py::error_already_set();
-    setattr(sys, h.names[kTargetList], grown.p);
+    check(dauntless::host::weapons::shared::add_target(sys, target));
 }
 
 }  // namespace owned
 }  // namespace
-
-// host_bindings.h: OwnedRef._write's main-thread store (Stage 7c §7). Throws
-// py::error_already_set for an error Python raised in a read it makes (the
-// holder's dict, the value's `__dict__`).
-namespace dauntless::host::owned {
-
-bool ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
-               dauntless::combat::Kind k, PyObject* value) {
-    namespace cb = dauntless::combat;
-    using pyhelp::Ref;
-    ::owned::Host& oh = ::owned::host();
-    PyTypeObject* t = Py_TYPE(obj);
-    if (t->tp_setattro != PyObject_GenericSetAttr) return false;
-    Ref name, keep;
-    if (!::owned::plain_attr(descr, oh.s__name, name) ||
-        !::owned::plain_attr(descr, oh.s__keep, keep) || !PyUnicode_CheckExact(name.p) ||
-        !PyUnicode_CheckExact(keep.p))
-        return false;
-    if (_PyType_Lookup(t, name.p) != descr) return false;
-    Ref d = ::owned::instance_dict(obj);
-    if (d.p == nullptr || !PyDict_CheckExact(d.p)) return false;
-    // The row the holder carries (native_base.h); none: the descriptor
-    // writes the dict.
-    const std::int64_t row = dauntless::host::native_base::handle_of(obj);
-    if (row < 0) return false;
-    if (!::owned::main_thread(oh)) return false;
-    std::int64_t ref = -1;  // REF_NONE, what `_handle(None)` pushes
-    if (value != Py_None) {
-        if (!::owned::handle_of_kind(oh, value, k, &ref)) return false;
-        if (ref == cb::kRefUnrepresentable) return false;  // -2: the descriptor keeps it
-    }
-    try {
-        cb::mirror().set_ref(row, f, ref);
-    } catch (const std::exception&) {
-        return false;   // refused (a stale handle): the descriptor raises it
-    }
-    ::owned::dict_pop(d.p, name.p);
-    if (value == Py_None) ::owned::dict_pop(d.p, keep.p);
-    else ::owned::dict_set(d.p, keep.p, value);   // liveness
-    return true;
-}
-
-int try_ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
-                  dauntless::combat::Kind k, PyObject* value) {
-    try {
-        return ref_store(obj, descr, f, k, value) ? 1 : 0;
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return -1;
-    }
-}
-
-}  // namespace dauntless::host::owned
 
 // ── The pending-free list and the native base type: native_base.{h,cc}
 // (C runtime phase 2 Task 5; it replaced the RowToken of Stage 7e Task 2).
@@ -9718,11 +9513,11 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
 // every session, and its `system._target_list` read (OwnedRefList.__get__)
 // has a side effect: a list a kernel cleared is tidied (_tidy pops
 // `<name>_unnamed` when the row holds no -2 entry and `<name>_keep` when it
-// is empty). The read is made here, at that point: owned::read_list, the
-// getter replicated for the stock descriptor (its -2 entries drawn from the
-// side list), else the Python read itself, counted (firefb
-// session_target_list, B13): its tidy, mismatch count, log and errors are
-// exact. Returns the members (owned), the read's side effects made.
+// is empty). The read is made here, at that point: owned::read_list,
+// WeaponSystem's C read of the record (its tidy made), else (an object that
+// is no ShipSubsystem) the Python read itself, counted (firefb
+// session_target_list, B13). Returns the members (owned), the read's side
+// effects made.
 Ref target_members(Host& h, PyObject* sys) {
     owned::ListRead r = owned::read_list(sys);
     if (r.ok) return std::move(r.members);
@@ -9988,7 +9783,7 @@ void system(PyObject* sys, double dt) {
 void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
-    // The engage intent, written as the descriptors write it (owned, B5):
+    // The engage intent, the weapon record's writes (owned, B5):
     // _add_target, `_fire_held = True`, `_held_target`, `_held_offset`.
     owned::add_target(sys, target);
     owned::set_true(sys, owned::kFireHeld);

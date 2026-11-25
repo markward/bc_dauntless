@@ -493,6 +493,25 @@ def test_tractor_start_writes_intent_before_the_session():
     assert intent == (("bool", True), ("bool", True), ("int", 1)), intent
 
 
+class _DuckTractors:
+    """A tractor system that is no ShipSubsystem: it has no weapon record."""
+
+
+@pytest.mark.parametrize("target", [None, "object"])
+def test_a_non_subsystem_tractor_is_refused_before_any_write(target):
+    """The engage intent's writes are the weapon record's (C runtime phase
+    2 Task 11): an object that is no ShipSubsystem has none, so it is
+    REFUSED, TypeError, before anything is written (T20 slice 20-B2; the
+    attribute-write fallback for a test double is gone, Ruling T15 "no
+    fallbacks"; no production or test caller reached it)."""
+    nc.configure({})
+    duck = _DuckTractors()
+    aim = object() if target == "object" else None
+    with pytest.raises(TypeError, match="not a ShipSubsystem"):
+        nc.k1_tractor_start(duck, aim, TGPoint3(1.0, 2.0, 3.0))
+    assert vars(duck) == {}
+
+
 def test_a_failing_clock_falls_back_to_the_python_clock():
     """Each clock read that raises is answered by the Python clock (which
     logs a swallow and answers 0.0), on both sides alike."""

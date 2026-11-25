@@ -135,9 +135,6 @@ SHIP_ALLOWED = {
         1, "locked_on: the attribute only on an object no App class of "
            "whose declares GetTarget; a ShipClass goes through "
            "ships::get_target"),
-    ("host_bindings.cc", "_target"): (
-        1, "the weapon mirror's interned name (Host::s__target): a "
-           "weapon's `_target`, never a ship's; no site reads it"),
     ("subsystems_native.cc", "_invincible"): (
         1, "a SUBSYSTEM's own `_invincible`: its native record's member "
            "table key, no instance dict holds it"),

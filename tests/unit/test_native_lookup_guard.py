@@ -820,8 +820,6 @@ HELPERS = {
     (_HB + "host_bindings.cc", "k1session::call_global"): H(name=1),
     (_HB + "host_bindings.cc", "k1session::deque_nonempty"): H(name=1),
     (_HB + "host_bindings.cc", "k1session::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "owned::host::h::globals_of"): H(mod=0),
-    (_HB + "host_bindings.cc", "owned::plain_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
     (_HB + "host_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),

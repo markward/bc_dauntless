@@ -184,8 +184,7 @@
 // walk core reads them from the rows; the host reads a kept field as its
 // descriptor does, with no Python run (kept_value: the row's presence, then
 // the keep). The walk's one write, RandomAI's `_current_child`, is the
-// OwnedRef's main-thread store made in C by owned::ref_store behind the
-// whole stock-descriptor check (current_child_set), else setattr.
+// node record's, made by the draw itself (ai_native_objects.h random_draw).
 //
 // THE CHILD-LIST VERSION AND THE REBIND STASH (Stage 7c Task 3, spec §5;
 // our design). A container's `_ais` has no list object: the row's

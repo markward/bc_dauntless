@@ -18,7 +18,7 @@
 #include "cxx_errors.h"         // set_from_current, the fault seam
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
-#include "host_bindings.h"  // owned::try_ref_store (the `_current_child` store)
+#include "host_bindings.h"  // fire_sync::sync_target_subsystem
 #include "native_roster.h"
 
 #include "instance_dict.h"
@@ -4867,8 +4867,9 @@ PyObject* set_children(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 
 // aitree_list_counts() -> {"stashed", "child_store_c", "child_store_attr"}:
 // rebinds that stashed a pinned version's content (Stage 7c §5.4), and the
-// RandomAI draw's `_current_child` stores made in C (ref_store) and left
-// to the descriptor. Process lifetime; test-only reads.
+// RandomAI draws whose `_current_child` store was made in C (the node
+// record's, ai_native_objects.h random_draw) and by attribute (none since
+// the record holds it). Process lifetime; test-only reads.
 PyObject* list_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_list_counts()");
