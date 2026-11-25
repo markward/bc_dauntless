@@ -179,6 +179,18 @@ std::int64_t class_method_flag_c(PyTypeObject* cls, PyObject* name, const Names*
 // reads, the iteration, `in` and the item read are the interpreter's own, so
 // a metaclass's hooks run and an error propagates). 1 with `*out` a new
 // reference, 0 absent (the oracle's _NO_CLASS_ATTR), -1 an error.
+//
+// A class attribute read by name, but through `__dict__`, `in` and the item
+// read, none of which the native-lookup guard counts as a lookup primitive
+// (tests/helpers/cpp_lookups.py PRIMS), so neither this function nor the
+// statement path that calls it (class_has, class_method_flag_py,
+// method_flag_py) is a HELPERS row. A computed `name` reaches it only from
+// method_flag -> method_flag_py -> class_method_flag_py; method_flag's
+// H(obj, name) row in tests/unit/test_native_lookup_guard.py carries the
+// trace. Every other name is a Names literal (`__mro__`, `__getattribute__`,
+// `__getattr__`, `__get__`, `__bool__`, `__len__`, damage_event_flag's
+// `DamageEvent`). A new caller passing a computed name is invisible to the
+// guard: trace it through a function the guard sees, or extend the guard.
 int class_attr(PyObject* cls, PyObject* name, const Names* n, PyObject** out) {
     *out = nullptr;
     Ref mro(PyObject_GetAttr(cls, n->mro));
@@ -304,10 +316,8 @@ int damage_event_flag(PyObject* value, const Names* n, std::int64_t* out) {
 int method_id(PyObject* value, bool insert, std::int64_t* out) {
     *out = -1;
     if (!PyUnicode_CheckExact(value)) return 0;
-    if (g_method_ids == nullptr) {
-        g_method_ids = PyDict_New();
-        if (g_method_ids == nullptr) return -1;
-    }
+    // g_method_ids is made by install(), at the extension's import: a lookup
+    // writes nothing.
     PyObject* i = PyDict_GetItemWithError(g_method_ids, value);  // exact str key: no Python
     if (i != nullptr) {
         const long long v = PyLong_AsLongLong(i);
@@ -843,6 +853,10 @@ int install(PyObject* module) {
             return -1;
         }
         g_object_getattribute = Py_NewRef(ga);
+    }
+    if (g_method_ids == nullptr) {  // the method-name table (method_id)
+        g_method_ids = PyDict_New();
+        if (g_method_ids == nullptr) return -1;
     }
     if (g_unpack[0] == nullptr) {
         g_unpack[0] = compile_unpacker("def u2(v):\n    a, b = v\n    return a, b\n", "u2");
