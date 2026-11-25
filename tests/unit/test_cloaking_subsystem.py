@@ -255,8 +255,11 @@ def test_cloak_wants_power_only_while_trying_to_cloak():
     cloak = CloakingSubsystem("Cloak")
     cloak.SetNormalPowerPerSecond(1000.0)   # warbird authors 1000 power/sec
 
-    # Locked off the main grid — draws from backup only.
+    # Locked off the main grid — draws from backup only: the class's
+    # constant and the record's member, written at init (T20 slice 20-NC).
     assert cloak.POWER_MODE == PSM_BACKUP_ONLY
+    from tests.helpers import sub_members
+    assert sub_members.get(cloak, "POWER_MODE") == PSM_BACKUP_ONLY
 
     # Decloaked: cloak wants no power.
     assert cloak._wants_power() is False

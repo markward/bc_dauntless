@@ -63,15 +63,26 @@ def _object():
     return ObjectClass()
 
 
+_QUEUED = None
+
+
 def _warp_engine(name):
     """A warp engine with a row: the owner of the owned scalar the queue
-    tests write, its class default POWER_MODE (no ShipClass field is an
-    owned descriptor since T20 slice 20-M2; the warp engine's `_warp_state`,
-    which these tests wrote until then, is its kind record's since 20-WE).
-    The value written is any int: the queue, not the power mode, is the
-    subject."""
-    from engine.appc.subsystems import WarpEngineSubsystem
-    sub = WarpEngineSubsystem(name)
+    tests write, a TEST-LOCAL owned descriptor `_queued` over its record's
+    POWER_MODE. No production class declares an owned descriptor since T20
+    slice 20-NC: these tests wrote the ship's owned fields until 20-M2, the
+    warp engine's `_warp_state` until 20-WE, then its class default
+    POWER_MODE, a record member now. The value written is any int: the
+    queue, not the power mode, is the subject. (20-F / 20-G1 retire these
+    tests with the queue.)"""
+    global _QUEUED
+    if _QUEUED is None:
+        from engine.appc.subsystems import WarpEngineSubsystem
+
+        class QueuedEngine(WarpEngineSubsystem):
+            _queued = nc.OwnedScalar(int, key="POWER_MODE")
+        _QUEUED = QueuedEngine
+    sub = _QUEUED(name)
     assert handle_of(sub) is not None
     return sub
 
@@ -217,27 +228,27 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     at T20 slice 20-M1 to the AI due stamp, and at 20-M2 (no ShipClass
     field is an owned descriptor any more: each is the native record's,
     refused off the main thread, test_ship_members) to an owned scalar of
-    another class, the warp engine's `_warp_state`, and at 20-WE (its kind
-    record's member now) to that engine's class default POWER_MODE, written
-    twice. The order is the values': the later write is the one the row
-    holds. (20-NC deletes that descriptor: these four queue tests move
-    again, or retire with the queue in 20-F.)"""
+    another class, the warp engine's `_warp_state`, at 20-WE (its kind
+    record's member now) to that engine's class default POWER_MODE, and at
+    20-NC (a record member too) to a test-local owned descriptor over it,
+    written twice. The order is the values': the later write is the one the
+    row holds."""
     nc.configure({})
     obj = _warp_engine("Queued")
     h = handle_of(obj)
 
     def write():
-        obj.POWER_MODE = 3      # owned-guard: the queue's own test
-        obj.POWER_MODE = 7      # owned-guard: the queue's own test
+        obj._queued = 3
+        obj._queued = 7
     _in_thread(write)
     # Owned: the write is queued with its value, and the main thread reads
     # the row until the drain (spec §5.4).
     default = type(obj).POWER_MODE
-    assert obj.POWER_MODE == default                # the class default still
-    assert "POWER_MODE" not in obj.__dict__   # owned-guard: the row owns it
+    assert obj._queued == default                   # the class default still
+    assert "_queued" not in obj.__dict__
     assert _h.combat_dump(h)["POWER_MODE"] == default    # not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "POWER_MODE"), (True, "POWER_MODE")]
+        (True, "_queued"), (True, "_queued")]
     log = []
     real = nc._h
     nc._h = _Spy(log)
@@ -301,15 +312,16 @@ def test_an_off_main_owned_write_beats_a_later_main_write():
     native record member now, written at once on any thread), at T20
     slice 20-M1 to the AI due stamp and at 20-M2 to the warp engine's
     `_warp_state` (every ship field is the native record's, refused off
-    the main thread), and at 20-WE to that engine's class default
-    POWER_MODE (its `_warp_state` is its kind record's)."""
+    the main thread), at 20-WE to that engine's class default POWER_MODE
+    (its `_warp_state` is its kind record's), and at 20-NC to a test-local
+    owned descriptor over that record member."""
     nc.configure({})
     obj = _warp_engine("Owned")
     h = handle_of(obj)
-    _in_thread(lambda: setattr(obj, "POWER_MODE", 1))
+    _in_thread(lambda: setattr(obj, "_queued", 1))
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "POWER_MODE")]
-    obj.POWER_MODE = 2      # owned-guard: direct, the row now
+        (True, "_queued")]
+    obj._queued = 2         # direct, the row now
     assert _h.combat_dump(h)["POWER_MODE"] == 2
     nc.drain()                                      # the queued 1 lands
     assert _h.combat_dump(h)["POWER_MODE"] == 1
@@ -394,7 +406,7 @@ def test_frees_drain_before_pushes():
     live = _warp_engine("Live")
     gone = _object()
     lh, gh = handle_of(live), handle_of(gone)
-    _in_thread(lambda: setattr(live, "POWER_MODE", 1))  # recorded first
+    _in_thread(lambda: setattr(live, "_queued", 1))  # recorded first
     _forget(gone)
     del gone
     gc.collect()
@@ -573,7 +585,7 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
     nc._queue_push(obj, boom, 1, "boom")
-    _in_thread(lambda: setattr(obj, "POWER_MODE", 3))
+    _in_thread(lambda: setattr(obj, "_queued", 3))
     nc._queue_push(obj, boom, 2, "boom")
     nc.drain()
     assert _h.combat_dump(h)["POWER_MODE"] == 3

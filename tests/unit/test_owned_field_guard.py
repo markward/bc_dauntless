@@ -83,8 +83,10 @@ OWNED_NAMES = frozenset({
     # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak
     # config (B5; subsystems.py) and the weapon config (B6;
     # weapon_subsystems.py). (`_max_angular_accel`'s last owned copy, the
-    # torpedo's, left with Task 11c.)
-    "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
+    # torpedo's, left with Task 11c; the class defaults POWER_MODE,
+    # DRAWS_DIRECT_FROM_MAIN and CLOAK_RESERVE_DRAIN_PER_SECOND with T20
+    # slice 20-NC: plain class constants, each instance's value the
+    # subsystem record's member, written at init.)
     # (Task 11: the weapon config's `_power_setting`, `_firing_chain_mode`,
     # `_single_fire`, `_selected_slot`, `_ammo_by_slot`, `_power_level`,
     # `_mode` and `_skew_fire` are native weapon record members, and the

@@ -19,7 +19,6 @@ import _dauntless_host as _host_mod
 
 from engine.core import ids
 from engine.appc import c_getters as _c_getters, native_combat
-from engine.appc.native_combat import OwnedClassDefault
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -706,7 +705,9 @@ class TractorBeamSystem(_HeldFireWeaponSystem):
     of K1's tractor_sync."""
     # q10 ground truth (tools/probes/results/q10_battery_drain.txt): the
     # tractor is a DIRECT main-battery siphon, unscaled by the power slider.
-    DRAWS_DIRECT_FROM_MAIN = OwnedClassDefault(bool, True)
+    # (The record's member, written at init from this constant: T20 slice
+    # 20-NC.)
+    DRAWS_DIRECT_FROM_MAIN = True
 
     # Tractor-beam mode constants from sdk/.../App.py:6774-6779.
     TBS_HOLD          = 0

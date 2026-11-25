@@ -2689,10 +2689,13 @@ class OwnedIds(_OwnedAggregate):
 
 
 class OwnedClassDefault(OwnedScalar):
-    """A class constant an instance may override, the row OWNS
-    (PoweredSubsystem.POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's
-    CLOAK_RESERVE_DRAIN_PER_SECOND: the native power piece reads them per
-    consumer). Read on the CLASS it is the constant `default`. On an
+    """A class constant an instance may override, the row OWNS. No
+    production class declares one since T20 slice 20-NC (PoweredSubsystem's
+    POWER_MODE / DRAWS_DIRECT_FROM_MAIN and the cloak's
+    CLOAK_RESERVE_DRAIN_PER_SECOND are plain constants, their instance
+    values the subsystem record's members, written at init: subsystems_
+    native.cc init_kind); 20-G1 deletes it with its tests' stand-ins and
+    _push_all's arm. Read on the CLASS it is the constant `default`. On an
     instance it is the row's value: registration pushes `default` when the
     instance has no override (_push_all), an instance write writes the row
     (validated as OwnedScalar), and `del` pushes `default` again. With no

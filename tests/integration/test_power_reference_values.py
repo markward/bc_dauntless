@@ -85,7 +85,9 @@ def _galaxy_with_authored_power():
         c = PoweredSubsystem(name)
         c.SetNormalPowerPerSecond(draw)
         if mode is not None:
-            c.POWER_MODE = mode
+            # The record's member (T20 slice 20-NC: no instance override
+            # is read; the test-only raw write).
+            _sm.put(c, POWER_MODE=mode)
         if is_on:
             c.TurnOn()
         ship.AddPoweredConsumer(c)

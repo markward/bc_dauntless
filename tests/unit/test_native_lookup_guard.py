@@ -918,6 +918,9 @@ HELPERS = {
     (_HB + "subsystems_native.cc", "subsystems::c_truth0"): H(obj=0, name=1, gated=True),
     (_HB + "subsystems_native.cc", "subsystems::call_attr"): H(obj=0, name=1),
     (_HB + "subsystems_native.cc", "subsystems::call_attr_void"): H(obj=0, name=1),
+    # T20 slice 20-NC: a power class default's read off `type(self)` (a
+    # class constant, no App method), the deleted OwnedClassDefault's.
+    (_HB + "subsystems_native.cc", "subsystems::class_default"): H(name=1),
     (_HB + "subsystems_native.cc", "subsystems::cloak_const"): H(obj=0, name=1),
     (_HB + "subsystems_native.cc", "subsystems::cloak_eq"): H(obj=0, name=1),
     (_HB + "subsystems_native.cc", "subsystems::cloak_in"): H(obj=0, name=(1, 2)),

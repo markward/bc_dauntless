@@ -441,16 +441,18 @@ PSM_DIRECT_MAIN = 3
 class PoweredSubsystem(ShipSubsystem):
     """Powered subsystem — consumes power, has a target power level."""
 
-    # Class constants an instance may override, owned by the row for the
-    # native power piece (subsystem_step.h THE POWER PIECE; Stage 7b:
-    # OwnedClassDefault, the class read is the constant; a subclass with its
-    # own value declares its own, never a plain attribute).
-    POWER_MODE = native_combat.OwnedClassDefault(int, PSM_MAIN_FIRST)
+    # Class constants the native power piece reads per consumer
+    # (subsystem_step.h THE POWER PIECE) from the subsystem's record
+    # (SubsystemPowered), written at init from `type(self)`'s constant, so a
+    # subclass's own wins (T20 slice 20-NC, Ruling T20-1 D8; subsystems_
+    # native.cc init_kind). Read ONCE: an instance attribute written later
+    # is not read.
+    POWER_MODE = PSM_MAIN_FIRST
     # q10 (tools/probes/results/q10_battery_drain.txt): a subsystem whose draw
     # is a DIRECT main-battery steal — bypasses the conduit budget and is NOT
     # scaled by _power_percentage_wanted. Only TractorBeamSystem sets this True;
     # every conduit-routed consumer leaves it False and draws by POWER_MODE.
-    DRAWS_DIRECT_FROM_MAIN = native_combat.OwnedClassDefault(bool, False)
+    DRAWS_DIRECT_FROM_MAIN = False
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -950,7 +952,7 @@ class CloakingSubsystem(PoweredSubsystem):
     # Cloak runs off the backup grid only — it is locked off the main conduit
     # so cloaking never starves the ship's other systems of main-battery power
     # (docs/reference/gameplay/ship-subsystems.md:185).
-    POWER_MODE = native_combat.OwnedClassDefault(int, PSM_BACKUP_ONLY)
+    POWER_MODE = PSM_BACKUP_ONLY
 
     # Power starvation: the cloak runs off the BACKUP battery; when that reserve
     # is exhausted the device can no longer hold the cloak (ship-subsystems.md:
@@ -968,8 +970,9 @@ class CloakingSubsystem(PoweredSubsystem):
     # edit). Biased to the crossover: a healthy reactor out-refills this and
     # sustains cloak; a damaged one falls behind and the reserve empties, tripping
     # the MIN_RESERVE_TO_HOLD_CLOAK guard. Mark tunes by eye.
-    CLOAK_RESERVE_DRAIN_PER_SECOND = native_combat.OwnedClassDefault(
-        float, 1000.0)
+    # The record's member (SubsystemCloak), written at init from the class's
+    # constant (T20 slice 20-NC).
+    CLOAK_RESERVE_DRAIN_PER_SECOND = 1000.0
     def __init__(self, name: str = ""):
         super().__init__(name)
         # DECLOAKED, the clock 0, the transition length the module's

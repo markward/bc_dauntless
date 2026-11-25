@@ -71,6 +71,9 @@ CASES = [
     # `_firing`, `_target`, `_target_offset` -- are its native record's since
     # C runtime phase 2 Task 11: no descriptor, and their App setters convert
     # as the deleted Python bodies did, `int(level)`; test_weapons_native.)
+    # The power class default: the subsystem record's member since T20
+    # slice 20-NC (the deleted OwnedClassDefault's int refusal at the
+    # record's test-only raw write, through sub_members).
     ("class-default-index", lambda: PoweredSubsystem("V"), "POWER_MODE", 1,
      "x"),
     # A MetaNebula's spheres: its Object record's since T20 slice 20-NC (the

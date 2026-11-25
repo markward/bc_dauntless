@@ -1090,6 +1090,99 @@ int cloak_const(PyObject* self, PyObject* name, std::int64_t* out) {
     return rc;
 }
 
+// ── The power class defaults (T20 slice 20-NC) ──────────────────────────────
+// PoweredSubsystem.POWER_MODE / DRAWS_DIRECT_FROM_MAIN and the cloak's
+// CLOAK_RESERVE_DRAIN_PER_SECOND are plain class constants (Ruling T20-1
+// D8); each instance's value is its record's member (SubsystemPowered /
+// SubsystemCloak), written at init from `type(self)`'s constant (the MRO: a
+// subclass's own wins) and read by the native power pump. No instance
+// attribute is read (NC-5). The deleted OwnedClassDefault (an OwnedScalar)
+// validated what it stored; so do the init and the test-only raw write.
+
+// The deleted OwnedScalar._validate of `v` for `name`, kind 'i'
+// (native_combat._integral: an int, a bool or an integral float within
+// int64), 'b' (bool()) or 'f' (a number, never a str: float()). The value in
+// *i (i, b) or *d (f); a refusal is counted in setter_refusals() under
+// `name` with the deleted text ("<name> cannot hold '<type>': <why>"). An
+// error the deleted validator did not catch propagates. 0, or -1.
+int class_default_value(const char* name, char kind, PyObject* v, std::int64_t* i,
+                        double* d) {
+    // The caught error's text, as the deleted `except ... as e` passed it on.
+    auto refuse_caught = [&]() -> int {
+        if (!PyErr_ExceptionMatches(PyExc_TypeError) &&
+            !PyErr_ExceptionMatches(PyExc_ValueError) &&
+            !PyErr_ExceptionMatches(PyExc_OverflowError))
+            return -1;
+        PyObject *t, *e, *tb;
+        PyErr_Fetch(&t, &e, &tb);
+        PyObject* why = e != nullptr ? PyObject_Str(e) : nullptr;
+        Py_XDECREF(t);
+        Py_XDECREF(e);
+        Py_XDECREF(tb);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    };
+    auto refuse_fmt = [&](PyObject* why) -> int {
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    };
+    if (kind == 'b') {
+        const int t = PyObject_IsTrue(v);
+        if (t < 0) return refuse_caught();
+        *i = t;
+        return 0;
+    }
+    if (kind == 'i') {
+        if (PyFloat_Check(v)) {
+            const double x = PyFloat_AS_DOUBLE(v);
+            if (!std::isfinite(x) || x != std::trunc(x))
+                return refuse_fmt(PyUnicode_FromFormat("not integral: %R", v));
+        } else if (!PyLong_Check(v)) {
+            PyObject* tn = PyType_GetName(Py_TYPE(v));
+            if (tn == nullptr) return -1;
+            PyObject* why = PyUnicode_FromFormat("not an int: %R", tn);
+            Py_DECREF(tn);
+            return refuse_fmt(why);
+        }
+        PyObject* n = PyNumber_Long(v);
+        if (n == nullptr) return -1;
+        int overflow = 0;
+        const long long x = PyLong_AsLongLongAndOverflow(n, &overflow);
+        Py_DECREF(n);
+        if (x == -1 && PyErr_Occurred()) return -1;
+        if (overflow != 0)
+            return refuse_fmt(PyUnicode_FromString("does not fit the int64 row"));
+        *i = x;
+        return 0;
+    }
+    if (PyUnicode_Check(v) || PyBytes_Check(v)) {
+        PyObject* tn = PyType_GetName(Py_TYPE(v));
+        if (tn == nullptr) return -1;
+        PyObject* why = PyUnicode_FromFormat("not a number: %R", tn);
+        Py_DECREF(tn);
+        return refuse_fmt(why);
+    }
+    PyObject* f = PyNumber_Float(v);
+    if (f == nullptr) return refuse_caught();
+    *d = PyFloat_AS_DOUBLE(f);
+    Py_DECREF(f);
+    return 0;
+}
+
+// `type(self).<name>` (the class's constant, through the MRO), validated
+// as class_default_value. 0, or -1.
+int class_default(PyObject* self, const char* name, char kind, std::int64_t* i, double* d) {
+    PyObject* v = PyObject_GetAttrString(reinterpret_cast<PyObject*>(Py_TYPE(self)), name);
+    if (v == nullptr) return -1;
+    const int rc = class_default_value(name, kind, v, i, d);
+    Py_DECREF(v);
+    return rc;
+}
+
 // ── Defaults (each class's __init__, its own level) ─────────────────────────
 
 enum InitKind : long {
@@ -1201,6 +1294,12 @@ int init_kind(PyObject* self, long kind) {
         const int rc = d == nullptr ? -1 : to_double(d, &dur);
         Py_XDECREF(d);
         if (rc < 0) return -1;
+        // The class's reserve drain (T20 slice 20-NC: the deleted
+        // OwnedClassDefault's registration push).
+        std::int64_t unused = 0;
+        double drain = 0.0;
+        if (class_default(self, "CLOAK_RESERVE_DRAIN_PER_SECOND", 'f', &unused, &drain) < 0)
+            return -1;
         bool row;
         Row* r = wrec(self, "__init__", &row);
         if (r == nullptr) return -1;
@@ -1210,8 +1309,18 @@ int init_kind(PyObject* self, long kind) {
         c->_transition_elapsed = 0.0;
         c->_transition_duration = dur;
         c->_backup_reserve = std::numeric_limits<double>::infinity();
+        c->CLOAK_RESERVE_DRAIN_PER_SECOND = drain;
         wrote(row);
         return 0;
+    }
+    // The power class defaults (T20 slice 20-NC), read from the class before
+    // the record is fetched (a class attribute read may run Python).
+    std::int64_t power_mode = 0, draws_direct = 0;
+    if (kind == kInitPowered) {
+        double unused = 0.0;
+        if (class_default(self, "POWER_MODE", 'i', &power_mode, &unused) < 0 ||
+            class_default(self, "DRAWS_DIRECT_FROM_MAIN", 'b', &draws_direct, &unused) < 0)
+            return -1;
     }
     bool row;
     Row* r = wrec(self, "__init__", &row);
@@ -1254,6 +1363,8 @@ int init_kind(PyObject* self, long kind) {
             p._power_received = 0.0;
             p._efficiency = 1.0;
             p._power_factor = 1.0;
+            p.POWER_MODE = power_mode;
+            p.DRAWS_DIRECT_FROM_MAIN = draws_direct;
             break;
         }
         case kInitSensor: {
@@ -4668,6 +4779,43 @@ int we_member_set(PyObject* sub, const char* name, PyObject* v) {
     return 0;
 }
 
+// ── The power class defaults' members (T20 slice 20-NC; TEST ONLY) ─────────
+
+// POWER_MODE an int, DRAWS_DIRECT_FROM_MAIN a bool, the cloak's drain a
+// float (the deleted OwnedClassDefault's instance read).
+PyObject* cd_member_get(const Row& r, const char* name) {
+    if (std::strcmp(name, "POWER_MODE") == 0) return PyLong_FromLongLong(r.powered().POWER_MODE);
+    if (std::strcmp(name, "DRAWS_DIRECT_FROM_MAIN") == 0)
+        return PyBool_FromLong(r.powered().DRAWS_DIRECT_FROM_MAIN != 0);
+    return PyFloat_FromDouble(r.cloak().CLOAK_RESERVE_DRAIN_PER_SECOND);
+}
+
+// One raw write (sub_members.put): THE MAIN-THREAD RULE first, the deleted
+// descriptor's validation (a refusal counted, nothing written), no side
+// effect. 0, or -1.
+int cd_member_set(PyObject* sub, const char* name, PyObject* v) {
+    static const char* const kWhat = "subsystem_set_members";
+    if (main_only(sub, kWhat) < 0) return -1;
+    const bool mode = std::strcmp(name, "POWER_MODE") == 0;
+    const bool draws = std::strcmp(name, "DRAWS_DIRECT_FROM_MAIN") == 0;
+    std::int64_t i = 0;
+    double d = 0.0;
+    if (class_default_value(name, mode ? 'i' : draws ? 'b' : 'f', v, &i, &d) < 0) return -1;
+    bool row;
+    Row* r = wrec(sub, kWhat, &row);
+    if (r == nullptr) return -1;
+    if (mode || draws) {
+        Powered& p = r->powered_mut();
+        (mode ? p.POWER_MODE : p.DRAWS_DIRECT_FROM_MAIN) = i;
+    } else {
+        Cloak* c = part_mut<Cloak>(*r, kWhat);
+        if (c == nullptr) return -1;
+        c->CLOAK_RESERVE_DRAIN_PER_SECOND = d;
+    }
+    wrote(row);
+    return 0;
+}
+
 // ── TEST ONLY: the record's members by their deleted attribute names ───────
 
 // A member's part, for a raw write (TEST ONLY): the kind record made when
@@ -4693,7 +4841,7 @@ auto& mwrite(Row& r) {
     return part_raw<class_of<M>>(r).*M;
 }
 
-enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE, WX, WE };
+enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE, WX, WE, CD };
 struct Member {
     const char* name;
     T type;
@@ -4719,6 +4867,7 @@ struct Member {
 };
 
 bool hold_weapon(const Row& r) { return r.is_weapon(); }
+bool hold_powered(const Row& r) { return r.is_powered(); }
 bool hold_wsys(const Row& r) { return r.is_weapon_system_part(); }
 bool hold_energy(const Row& r) {
     return r.kind() == cb::SubsystemKind::EnergyWeapon || r.kind() == cb::SubsystemKind::PulseWeapon;
@@ -4914,6 +5063,11 @@ std::vector<Member>& members_table() {
         held(Member{"_transition_remaining", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
         held(Member{"_dewarp_drive", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
         held(Member{"_placement", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
+        // The power class defaults' record members (T20 slice 20-NC): by
+        // name, cd_member_get / cd_member_set.
+        held(Member{"POWER_MODE", T::CD}, hold_powered),
+        held(Member{"DRAWS_DIRECT_FROM_MAIN", T::CD}, hold_powered),
+        held(Member{"CLOAK_RESERVE_DRAIN_PER_SECOND", T::CD}, hold_kind<cb::SubsystemKind::Cloak>),
     };
     Member osc{"_outer_shell_color", T::V4};
     osc.v4 = &Row::_outer_shell_color;
@@ -5008,6 +5162,7 @@ PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
                                  r.members.base.position_2d[1]);
         case T::WX: return weapons::member_get(obj, m.name);
         case T::WE: return we_member_get(obj, r, m.name);
+        case T::CD: return cd_member_get(r, m.name);
     }
     Py_RETURN_NONE;
 }
@@ -5092,6 +5247,7 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
     std::vector<double> fl;
     if (m.type == T::WX) return weapons::member_set(sub, m.name, v);
     if (m.type == T::WE) return we_member_set(sub, m.name, v);
+    if (m.type == T::CD) return cd_member_set(sub, m.name, v);
     if (m.type == T::QUEUE) {
         // The deleted `bay._queue = members` (its marks included).
         PyObject* seq = PySequence_Tuple(v);

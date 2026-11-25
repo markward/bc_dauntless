@@ -11,6 +11,7 @@ from engine.appc.subsystems import (
     PowerSubsystem, PoweredSubsystem, PSM_BACKUP_ONLY, CloakingSubsystem,
 )
 from engine.appc.properties import PowerProperty
+from tests.helpers import sub_members
 from tests.helpers.subsystem_stage import tick_subsystem
 
 
@@ -74,7 +75,8 @@ def test_zero_normal_power_consumer_is_free_and_full():
 
 def test_backup_only_mode_never_touches_main():
     ship, power, consumer = _powered_ship()
-    consumer.POWER_MODE = PSM_BACKUP_ONLY     # instance override fine for test
+    # The record's member (T20 slice 20-NC), the test-only raw write.
+    sub_members.put(consumer, POWER_MODE=PSM_BACKUP_ONLY)
     _tick(power, 1.05)                        # budgets seeded
     main_before = power.GetMainBatteryPower()
     _tick(power, 1.0)
@@ -94,7 +96,9 @@ def test_cloak_wants_power_only_while_trying_to_cloak():
     """CloakingSubsystem draws only while trying to cloak, via _wants_power
     (replaces the deleted PowerSubsystem._compute_idle_drain cloak branch)."""
     cloak = CloakingSubsystem("Cloak")
-    assert cloak.POWER_MODE == PSM_BACKUP_ONLY
+    assert cloak.POWER_MODE == PSM_BACKUP_ONLY          # the class's
+    # ... and the record's, written at init (T20 slice 20-NC).
+    assert sub_members.get(cloak, "POWER_MODE") == PSM_BACKUP_ONLY
     assert cloak._wants_power() is False       # DECLOAKED
     cloak.StartCloaking()
     assert cloak._wants_power() is True         # CLOAKING

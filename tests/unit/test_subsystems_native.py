@@ -69,11 +69,21 @@ def test_every_method_is_c(cls):
                 cls.__name__, name)
 
 
+#: The power class defaults (T20 slice 20-NC, Ruling T20-1 D8): a plain
+#: class constant named as the record member init writes from it.
+CLASS_CONSTANTS = {"POWER_MODE", "DRAWS_DIRECT_FROM_MAIN",
+                   "CLOAK_RESERVE_DRAIN_PER_SECOND"}
+
+
 @pytest.mark.parametrize("cls", FAMILY, ids=lambda c: c.__name__)
 def test_no_moved_member_is_a_python_attribute(cls):
     members = _members()
     for klass in cls.__mro__:
         for name in members:
+            if name in CLASS_CONSTANTS and name in vars(klass):
+                assert type(vars(klass)[name]) in (int, bool, float), \
+                    "%s.%s" % (klass.__name__, name)
+                continue
             assert name not in vars(klass), "%s.%s" % (klass.__name__, name)
     sub = cls("Probe")
     for name in members:

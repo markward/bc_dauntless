@@ -4,17 +4,19 @@ Stage 7b, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 §2, §4, §5, §8, traps §6.3, §6.4, §6.10; our design).
 
-Pinned here: the 5 fields (38 before C runtime phase 2 Task 9, 27
-before Task 19 moved the sensors' `_probe_ids` and `_known_objects`, 15
-before Task 11c moved SetupProperties' weapon writes into the weapon
-record and the ammo's counts into its record) are owned kinds on their declaring classes; no
-owned name sits in the instance dict while the row lives; every §5.4
+Pinned here: no owned field is left on a declaring class (38 before C
+runtime phase 2 Task 9, 27 before Task 19 moved the sensors' `_probe_ids`
+and `_known_objects`, 15 before Task 11c moved SetupProperties' weapon
+writes into the weapon record and the ammo's counts into its record, 5
+before T20 slice 20-NC made the power class defaults plain constants over
+record members); no owned name sits in the instance dict while the row
+lives; every §5.4
 in-place site is a whole write the row shows (SetMaxShields,
 SetShieldChargePerSecond, the repair queue's add / priority toggle /
 completion / clear, AddAmmoType, RemoveAmmoType; the sensors' AddProbe,
 Add/RemoveKnownObject, the exited-set clear and probes() are pinned in
-tests/unit/test_sensor_known_native.py since Task 19); the class defaults (class
-read, instance override, `del`); the ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
+tests/unit/test_sensor_known_native.py since Task 19); the class defaults (the
+class read and the record's member, 20-NC); the ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
 stores 2; the repair queue keeps `_in_repair_queue` on every write; the
 selected slot reads None from the row and refuses -1 (the row's None);
 and the subsystem resync finds the bay's queue through the descriptor.
@@ -50,11 +52,10 @@ KINDS = {
     # the impulse limits, _max_shields, _charge_per_second,
     # _transition_duration -- are subsystem native record members, no
     # owned kind; tests/unit/test_subsystems_native.py pins them.)
-    ("POWER_MODE", PoweredSubsystem): (nc.OwnedClassDefault, int),
-    ("DRAWS_DIRECT_FROM_MAIN", PoweredSubsystem): (nc.OwnedClassDefault, bool),
-    ("POWER_MODE", CloakingSubsystem): (nc.OwnedClassDefault, int),
-    ("CLOAK_RESERVE_DRAIN_PER_SECOND", CloakingSubsystem):
-        (nc.OwnedClassDefault, float),
+    # (B5's class defaults -- POWER_MODE, DRAWS_DIRECT_FROM_MAIN and the
+    # cloak's CLOAK_RESERVE_DRAIN_PER_SECOND -- are plain class constants
+    # since T20 slice 20-NC, their instance values the record's members:
+    # tests/unit/test_power_class_defaults_native.py.)
     # B6 (C runtime phase 2 Task 11: a weapon's own -- `_power_setting`,
     # `_firing_chain_mode`, `_single_fire`, `_selected_slot`,
     # `_ammo_by_slot`, `_power_level`, `_mode`, `_skew_fire` -- are its
@@ -66,7 +67,7 @@ KINDS = {
     # are written into the record from C, test_weapons_native pins them;
     # and the ammo's `_unlimited` / `_max_torpedoes` are its native record's,
     # test_ammo_native pins them.)
-    ("DRAWS_DIRECT_FROM_MAIN", TractorBeamSystem): (nc.OwnedClassDefault, bool),
+    # (The tractor's DRAWS_DIRECT_FROM_MAIN likewise, 20-NC.)
 }
 
 
@@ -124,13 +125,10 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_5_fields_are_owned_kinds():
-    assert len(KINDS) == 5
-    for (name, owner), (kind, t) in KINDS.items():
-        d = vars(owner)[name]
-        assert type(d) is kind or (kind is nc.OwnedRefList
-                                   and isinstance(d, kind)), (name, type(d))
-        assert d._type is t, (name, d._type)
+# (test_the_5_fields_are_owned_kinds retired, T20 slice 20-NC: KINDS is
+# empty -- the last five, the power class defaults, are plain constants;
+# tests/unit/test_power_class_defaults_native.py::
+# test_each_class_default_is_a_plain_constant.)
 
 
 @pytest.mark.parametrize("make", [
@@ -249,19 +247,20 @@ def test_add_and_remove_ammo_type_are_whole_writes():
     (SensorSubsystem, "DRAWS_DIRECT_FROM_MAIN", False),
     (TractorBeamSystem, "DRAWS_DIRECT_FROM_MAIN", True),
     (CloakingSubsystem, "CLOAK_RESERVE_DRAIN_PER_SECOND", 1000.0)])
-def test_class_defaults_class_read_override_and_del(cls, name, default):
+def test_class_defaults_class_read_and_record(cls, name, default):
+    """T20 slice 20-NC: the class read is the constant, an instance's value
+    the record's member, written at init from it (no instance override, no
+    `del`: the deleted OwnedClassDefault's)."""
     assert getattr(cls, name) == default
     o = cls()
-    assert getattr(o, name) == default
+    assert _sm.get(o, name) == default
     assert name not in o.__dict__
     other = 1 if type(default) is int else (
         not default if type(default) is bool else 0.25)
-    setattr(o, name, other)
-    assert getattr(o, name) == other
+    _sm.put(o, **{name: other})
+    assert _sm.get(o, name) == other
     assert getattr(cls, name) == default        # the class keeps its constant
-    assert getattr(cls(), name) == default
-    delattr(o, name)
-    assert getattr(o, name) == default
+    assert _sm.get(cls(), name) == default
 
 
 # ── `_max_ready` and the slot lists (trap §6.3) ─────────────────────────────

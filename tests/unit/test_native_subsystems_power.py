@@ -207,9 +207,10 @@ def test_a_breach_runs_trigger_breach_once():
 
 
 def test_an_instance_power_mode_reaches_the_native_step():
-    """POWER_MODE (and the other class constants the pump reads) may be
-    overridden per instance: the write pushes (OwnedClassDefault), so the
-    native draw takes the instance's mode -- a backup-only consumer never
+    """POWER_MODE (and the other class constants the pump reads) is the
+    subsystem record's member, written at init from the class's constant
+    (T20 slice 20-NC); a test writes an instance's through the record's
+    test-only raw write, and the native draw takes the instance's mode -- a backup-only consumer never
     touches the main battery or its conduit. Alone on its ship (the other
     consumers off or free), its draw shows as the backup's whole movement
     and none of the main's."""
@@ -235,7 +236,7 @@ def test_an_instance_power_mode_reaches_the_native_step():
     sensors.SetNormalPowerPerSecond(60.0)
     sensors.TurnOn()
     ship.SetSensorSubsystem(sensors)
-    sensors.POWER_MODE = PSM_BACKUP_ONLY
+    _sm.put(sensors, POWER_MODE=PSM_BACKUP_ONLY)
     row = nc._h.combat_dump(handle_of(sensors))
     assert row["POWER_MODE"] == PSM_BACKUP_ONLY
     tick_subsystems([ship], game_loop.TICK_DELTA, ticks=60)   # budgets seeded

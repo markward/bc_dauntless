@@ -6,6 +6,7 @@ docs/superpowers/specs/2026-07-07-cloak-survival-resource-design.md."""
 import App
 from engine.appc.subsystems import CloakingSubsystem, PowerSubsystem
 from engine.appc.properties import PowerProperty
+from tests.helpers import sub_members
 from tests.helpers.subsystem_stage import tick_subsystem
 
 
@@ -25,7 +26,8 @@ def _powered_ship(output=1500.0):
 
 def _cloak_on(ship, drain=1000.0):
     cloak = CloakingSubsystem("Cloaking Device")
-    cloak.CLOAK_RESERVE_DRAIN_PER_SECOND = drain
+    # The record's member (T20 slice 20-NC), the test-only raw write.
+    sub_members.put(cloak, CLOAK_RESERVE_DRAIN_PER_SECOND=drain)
     ship.SetCloakingSubsystem(cloak)   # the ship's cloak (also a consumer)
     return cloak
 
