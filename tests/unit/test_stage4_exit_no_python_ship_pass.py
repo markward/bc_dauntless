@@ -53,7 +53,7 @@ Each such line is attributed to the nearest DRIVER on its Python stack (the
 first match walking f_back):
 - an SDK frame (BC's scripts: the SDK drives it, not the engine's sim loop);
 - one of the DRIVERS below, each allowed with its reason (the named
-  exception (c) and its delivery family, per SDK process, a 1 Hz cadence);
+  exception (c) and its delivery family, per SDK process);
 - with neither on the stack, a frame entered while a native body that
   stands in for an SDK body is running (``_dauntless_host.native_context()``
   reads "stand-in": the C FireScript Update, the target rating, the avoid
@@ -92,6 +92,7 @@ the runs, held flat only by the growth floor.
 import collections
 import dis
 import gc
+import importlib
 import os
 import sys
 import types
@@ -152,11 +153,21 @@ DEATH_PLAN = (0.0, 0.15, 0.3, 0.45, 0.6)
 # The allowed drivers: (module file relative to the project, co_qualname) ->
 # (own body may grow, reason). "own body may grow" is False for an entry that
 # hands the walk to C++: its own lines must stay flat.
-DRIVERS = {
-    ("engine/appc/sensor_contacts.py", "_sweep"): (
-        True, "the player's 1 Hz sensor sweep over its own set "
-              "(perf-cadences-and-latency.md): not per tick or frame"),
-}
+#
+# The player's 1 Hz sensor sweep was a driver here while it was Python
+# (("engine/appc/sensor_contacts.py", "_sweep")). It is C since C runtime
+# phase 2 T19b part B slice S4 (native/src/host/sensor_contacts_native.h),
+# so there is no Python frame to be a driver, and it pushes no native
+# context (Ruling CPA-59): the engine Python it still enters is judged
+# "plain", each body ruled into REMAINING below with its reason (_SWEEP),
+# and a new per-ship Python pass under the sweep fails naming itself. That
+# the sweep RAN in the window is witnessed by its C counter
+# (_dauntless_host.sensor_contacts_sweeps_run; test_the_scene_reaches_
+# every_stage), and that it is the C entry by SWEEP_ENTRY.
+DRIVERS = {}
+
+# The sweep: the name engine Python binds, and the C entry it must be.
+SWEEP_ENTRY = ("engine.appc.sensor_contacts", "_sweep", "sensor_contacts_sweep")
 
 # Per-ship Python passes still on the sim path, each ruled with a reason. Key:
 # (module file, co_qualname) -> (runs every tick in the scene, what it is).
@@ -272,7 +283,29 @@ _RELEASE_TREE = ("the C tree release (ai_teardown_native.h) calls these "
 _PROX_BUILD = ("Stage 11+12 B3: the proximity table build is C (proximity_"
                "pass.cc), rebuilt on an epoch move; it reads each check's "
                "_anchor, a Python property (engine Python, per check)")
+# Ruling CPA-59: what the C sensor sweep (1 Hz, the player's own set; see
+# DRIVERS) still enters in Python, per contact or per band crossing, never
+# per tick. The set walk (SetClass.GetObjectList) and the current player
+# (Game_GetCurrentGame / Game.GetPlayer) are C and are NOT here: the walk
+# primitive is held by test_no_python_walk_primitive_on_the_sim_path.
+_SWEEP_EVENT = ("the C sensor sweep's band posts (far / near entered / left: "
+                "one per contact per band crossing, at 1 Hz): TGEvent and "
+                "TGBoolEvent are Python App classes, so the event the SDK's "
+                "handlers receive is built by calling them (event "
+                "production, exception (c)'s family; Ruling CPA-59)")
+_SWEEP_DIAL = ("the C sensor sweep reads sensor_dials.get, a Python dial "
+               "store, by name at each use (continuity_window_s per known "
+               "or shown contact), at the sweep's 1 Hz, not per tick "
+               "(Ruling CPA-59)")
 REMAINING: dict = {
+    ("engine/appc/events.py", "TGBoolEvent_Create"): (False, _SWEEP_EVENT),
+    ("engine/appc/events.py", "TGBoolEvent.__init__"): (False, _SWEEP_EVENT),
+    ("engine/appc/events.py", "TGBoolEvent.SetBool"): (False, _SWEEP_EVENT),
+    ("engine/appc/events.py", "TGEvent.__init__"): (False, _SWEEP_EVENT),
+    ("engine/appc/events.py", "TGEvent.SetEventType"): (False, _SWEEP_EVENT),
+    ("engine/appc/events.py", "TGEvent.SetSource"): (False, _SWEEP_EVENT),
+    ("engine/appc/events.py", "TGEvent.SetDestination"): (False, _SWEEP_EVENT),
+    ("engine/appc/sensor_dials.py", "get"): (False, _SWEEP_DIAL),
     # (silence and its owned / teardown closures are C since Ruling OVR-1
     # slice 4e-i, release_tree since 4e-ii, ai_teardown_native.h: the two
     # Python methods the C silence still calls stay.)
@@ -467,11 +500,14 @@ def _run(mp, ships):
     probe.ships = len(host_loop._all_ships_for_tick())
     assert not ship_death.entries(), "a death before the window"
     kill["armed"] = True
+    sweeps_before = _h.sensor_contacts_sweeps_run()
     sys.settrace(probe.trace)
     try:
         hff.drive(ctx, hff.FRAME_TICKS, TRACED_FRAMES)
     finally:
         sys.settrace(None)
+    # The C sensor sweeps begun inside the traced window (its C counter).
+    probe.sweeps = _h.sensor_contacts_sweeps_run() - sweeps_before
     # The death window's outcome (read untraced): every death sequence in
     # the table, by ship name and phase, and the doomed ships' IsDead.
     probe.deaths = sorted((e["ship"].GetName(), e["phase"])
@@ -619,16 +655,28 @@ def test_the_scene_reaches_every_stage(runs):
     """Non-vacuity: the large run has twice the AI ships (and the player),
     the nebula's events are delivered -- by the C effect drain, under the
     "delivery" native context (Stage 9+10 Task D4) -- the 1 Hz sweep
-    runs, and the death window ran whole in both runs (Stage 9+10 Task D6):
+    runs (it is the C entry, with no Python body to trace, and its C counter
+    moved inside the window: once or twice in 1.2 s of game time; Ruling
+    CPA-59), and the death window ran whole in both runs (Stage 9+10 Task D6):
     exactly DEATH_SHIPS died, each is dead and a hulk at the window's end,
     and the death's Python bodies (the blast's fireball and the C final
     barrage's _tune callouts, 2 or 4 a death) ran in it."""
     small, large = runs
     assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
+    # The sweep engine Python calls is the C entry itself.
+    module, name, binding = SWEEP_ENTRY
+    sweep = getattr(importlib.import_module(module), name)
+    assert isinstance(sweep, types.BuiltinFunctionType), sweep
+    assert sweep is getattr(_h, binding)
     for probe in runs:
         seen = {k for _o, k in probe.calls}
+        assert probe.sweeps in (1, 2), probe.sweeps
+        # No Python body of the sweep ran (a Python sweep is a pass over
+        # ships: it would be a driver again, to be ruled).
+        assert not [k for k in seen
+                    if k[0] == "engine/appc/sensor_contacts.py"
+                    and k[1] not in ("_helm_exited_set", "_scan_menu")], seen
         for key in (("engine/appc/nebula_runtime.py", "deliver_env"),
-                    ("engine/appc/sensor_contacts.py", "_sweep"),
                     # The begin and the blast are C since C runtime phase
                     # 2 Task 12 slice 3 (death_native.h): the blast's
                     # presentation callout is the Python it reaches.
