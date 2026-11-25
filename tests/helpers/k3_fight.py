@@ -1115,12 +1115,13 @@ def round_trips(counts):
 
 def weapon_state_paths(counts):
     """The native weapon-state counters (spec 2026-11-02-native-weapon-
-    state-design.md §5): weapons K0 stepped natively and scalar mirror
-    pushes made in one call. (No write is applied in C any more: the rows
-    own every field the kernels write, Stage 3b, and every value the damage
-    chain writes, Stage 3d.)"""
-    return {"k0_steps": counts["k0_steps"],
-            "fast_pushes": counts["fast_pushes"]}
+    state-design.md §5): weapons K0 stepped natively. (No write is applied
+    in C any more: the rows own every field the kernels write, Stage 3b,
+    and every value the damage chain writes, Stage 3d. The one-call scalar
+    push, `fast_pushes`, is no path of a fight since T20 slice 20-WE: no
+    production scalar descriptor is left -- Ruling CPA-79; its binding keeps
+    its own pin, tests/unit/test_native_fast_push.py, until 20-G1 / 20-G5.)"""
+    return {"k0_steps": counts["k0_steps"]}
 
 
 def check_weapon_state_paths(counts):

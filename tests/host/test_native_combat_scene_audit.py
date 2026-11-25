@@ -98,9 +98,8 @@ def test_combat_stress_walks_beams_natively(monkeypatch):
     assert not any(counts["k3_refusals"].values()), counts
     assert not any(counts["scan_excluded"].values()), counts
     # Native weapon state: K0 charged and reloaded every weapon every tick
-    # (never handed a whole step back), its records' writes and K1 / K2's
-    # were applied in C, and scalar mirror pushes went through the one-call
-    # push.
+    # (never handed a whole step back), and its records' writes and K1 /
+    # K2's were applied in C.
     check_weapon_state_paths(counts)
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_records"]["DONE"] >= 120, counts

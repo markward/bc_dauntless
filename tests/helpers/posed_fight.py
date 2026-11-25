@@ -962,8 +962,7 @@ def check_posed(ref, nat):
                 "k1_logged/idle_bank_stop", "k2_batched_contacts"):
         assert trips[key] > 0, (key, trips)
     check_native_attributions(c, nat.rec.tally)
-    # K0 charged and reloaded every weapon, writes were C-applied and scalar
-    # pushes made in one call (native weapon state).
+    # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(c)
     # ... and their presentation was compared (per tick, compare_calls).
     assert presented(ref.rec.calls) > 0

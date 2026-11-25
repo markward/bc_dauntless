@@ -543,8 +543,7 @@ def test_k3_k4_match_python_in_a_torpedo_fight(monkeypatch, odd_hull_box,
     # (the launch's observer; checkpoint A sweep A8a).
     check_registered(ref.rec)
     check_registered(nat.rec)
-    # K0 charged and reloaded every weapon, writes were C-applied and
-    # scalar pushes made in one call (native weapon state).
+    # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(nat.counts)
     assert nat.counts["k1_logged"]["walk_start"] > 0, round_trips(
         nat.counts)

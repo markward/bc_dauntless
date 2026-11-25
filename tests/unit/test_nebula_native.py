@@ -9,8 +9,12 @@ parked on its native base while it has none. MetaNebula.__init__'s four
 writes are `object_init(self, "nebula")`. No descriptor or attribute holds
 them; tests read and write them through tests/helpers/obj_members.py.
 Every write checks the main thread first (RuntimeError, nothing written or
-queued). Option A: IsObjectInNebula asks an App object's C GetWorldLocation
-(a Python override is ignored), any other object's attribute."""
+queued). IsObjectInNebula calls the argument's C GetWorldLocation, resolved
+by its type (Ruling CPA-77): a Python override is ignored, the App-call
+observer sees no call, and what is no ObjectClass raises RuntimeError. A
+read copies the record before it allocates (CPA-66)."""
+import gc
+import sys
 import threading
 
 import pytest
@@ -263,11 +267,11 @@ def test_is_object_in_nebula_sums_left_to_right(x, y, z, rad, want):
     assert (z * z + y * y + x * x <= rad * rad) != bool(want)
     neb = _neb()
     neb.AddNebulaSphere(0.0, 0.0, 0.0, rad)
-
-    class At:
-        def GetWorldLocation(self):
-            return TGPoint3(x, y, z)
-    assert neb.IsObjectInNebula(At()) == want
+    ship = App.ShipClass_Create("At")
+    ship.SetTranslateXYZ(x, y, z)
+    p = ship.GetWorldLocation()
+    assert (p.x, p.y, p.z) == (x, y, z)            # the store is exact
+    assert neb.IsObjectInNebula(ship) == want
 
 
 def test_is_object_in_nebula_ignores_a_python_override_of_an_app_object():
@@ -282,20 +286,47 @@ def test_is_object_in_nebula_ignores_a_python_override_of_an_app_object():
     assert neb.IsObjectInNebula(ship) == 1
 
 
-def test_is_object_in_nebula_asks_a_double_by_attribute():
+def test_is_object_in_nebula_refuses_what_is_no_object_class():
+    """Ruling CPA-77: GetWorldLocation is resolved by the argument's type
+    (the deleted Python's plain attribute call, CPA-66(1)); what is no
+    ObjectClass has no C entry and raises RuntimeError, its attribute never
+    asked."""
     neb = _neb()
+    neb.AddNebulaSphere(0, 0, 0, 5)
     calls = []
 
     class Double:
         def GetWorldLocation(self):
             calls.append(1)
             return TGPoint3(3.0, 4.0, 0.0)
-    assert neb.IsObjectInNebula(Double()) == 0     # no sphere: still asked
+    for bad in (Double(), None, object(), TGPoint3(0.0, 0.0, 0.0)):
+        with pytest.raises(RuntimeError, match="no ObjectClass"):
+            neb.IsObjectInNebula(bad)
+    assert calls == []
+    ship = App.ShipClass_Create("Edge")
+    ship.SetTranslateXYZ(3.0, 4.0, 0.0)
+    assert neb.IsObjectInNebula(ship) == 1        # 3-4-5: on the boundary
+
+
+def test_is_object_in_nebula_makes_no_observed_app_call():
+    """CPA-77 / CPA-66(1): the C GetWorldLocation is called directly, so the
+    TEST-ONLY App-call observer (which sees call_native only) records
+    nothing: an observed AI walk through ConditionInNebula records what the
+    deleted Python's walk recorded."""
+    neb = _neb()
     neb.AddNebulaSphere(0, 0, 0, 5)
-    assert neb.IsObjectInNebula(Double()) == 1     # 3-4-5: on the boundary
-    assert calls == [1, 1]
-    with pytest.raises(AttributeError):
-        neb.IsObjectInNebula(None)
+    ship = App.ShipClass_Create("Watched")
+    seen = []
+
+    def observer(obj, name, args, body):
+        seen.append(name)
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observer)
+    try:
+        got = neb.IsObjectInNebula(ship)
+    finally:
+        _h.method_table_set_call_observer(None)
+    assert got == 1 and seen == []
 
 
 # ── The fbm dials and the seed ──────────────────────────────────────────────
@@ -434,7 +465,8 @@ def test_an_off_main_raw_write_is_refused_first():
 
 # ── The generic writes of the four fields: the family's guard ──────────────
 
-@pytest.mark.parametrize("write", ["spheres", "_fbm", "_seed", "_damage"])
+@pytest.mark.parametrize("write", ["spheres", "_fbm", "_seed", "_damage",
+                                   "_damage_at"])
 def test_an_off_main_generic_write_of_a_nebula_field_is_refused(write):
     neb = _neb()
     h = _h.handle_of(neb)
@@ -445,9 +477,77 @@ def test_an_off_main_generic_write_of_a_nebula_field_is_refused(write):
             _h.combat_set_spheres(h, [(1.0, 2.0, 3.0, 4.0)])
         elif write == "_damage":
             _h.combat_set_floats(h, f["_damage"], [1.0, 2.0])
+        elif write == "_damage_at":         # Ruling CPA-78
+            _h.combat_push_float_at(h, f["_damage"], 0, 9.0)
         else:
             _h.combat_set_fv(h, f[write], [1.0, 2.0, 3.0])
     errs = _off_main(go)
     assert [type(e) for e in errs] == [RuntimeError], errs
     assert "main thread" in str(errs[0])
     assert _row(neb)["spheres"] == []
+    assert _row(neb)["_damage"] == [0.0, 0.0]
+
+
+# ── CPA-66: a read copies the record before it allocates ───────────────────
+# (T20 slice 20-NC fix round 1, X-I1.) On 3.11 an allocation that no free
+# list serves runs a collection, whose callbacks and finalizers are Python;
+# one that writes the member meanwhile (or makes objects, growing the row
+# table) must not reach the answer, which is the record as the read began.
+
+GC_CASES = [
+    ("GetNebulaSpheres", "_spheres", ((1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 7.0, 8.0)),
+     ((9.0, 9.0, 9.0, 9.0), (8.0, 8.0, 8.0, 8.0)),
+     lambda n: n.GetNebulaSpheres(), 4),
+    ("GetFbmDials", "_fbm", (1.0, 2.0, 3.0), (9.0, 8.0, 7.0),
+     lambda n: n.GetFbmDials(), 3),
+    ("GetSeed", "_seed", (1.0, 2.0, 3.0), (9.0, 8.0, 7.0),
+     lambda n: n.GetSeed(), 3),
+    ("GetDamage", "_damage", (1.0, 2.0), (9.0, 8.0),
+     lambda n: n.GetDamage(), 2),
+    ("object_members", "_spheres", ((1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 7.0, 8.0)),
+     ((9.0, 9.0, 9.0, 9.0), (8.0, 8.0, 8.0, 8.0)),
+     lambda n: _h.object_members(n)["_spheres"], 4),
+    ("object_members_damage", "_damage", (1.0, 2.0), (9.0, 8.0),
+     lambda n: _h.object_members(n)["_damage"], 2),
+]
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+@pytest.mark.parametrize("_id, name, was, now, read, size", GC_CASES,
+                         ids=[c[0] for c in GC_CASES])
+def test_a_read_is_the_record_before_any_python_runs(_id, name, was, now,
+                                                     read, size):
+    neb = _neb()
+    obj_members.put(neb, **{name: was})
+    ran = []
+
+    def write_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            obj_members.put(neb, **{name: now})
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        # Every free-list tuple of this size (and every free list) taken:
+        # the read's first allocation is a fresh GC allocation, which
+        # collects (threshold 1, enabled).
+        hold = [tuple([float(i)] * size) for i in range(5000)]
+        hold_lists = [[i] for i in range(5000)]
+        gc.callbacks.append(write_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = read(neb)
+    finally:
+        gc.disable()
+        if write_meanwhile in gc.callbacks:
+            gc.callbacks.remove(write_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+    del hold, hold_lists
+    assert ran == ["start"]
+    assert tuple(got) == was
+    assert tuple(obj_members.get(neb, name)) == now

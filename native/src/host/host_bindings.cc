@@ -23412,6 +23412,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                              def, nullptr, m.attr("__name__").ptr())));
         m.def("combat_push_float_at",
               [fld](std::int64_t h, int f, std::int64_t i, double v) {
+                  // A MetaNebula's `_damage` is an object's record member
+                  // (Ruling CPA-78): the family's guard, as set_floats.
+                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_push_float_at") < 0)
+                      throw py::error_already_set();
                   if (i < 0) throw std::out_of_range("negative index");
                   cb::mirror().set_float_at(h, fld(f),
                                             static_cast<size_t>(i), v);

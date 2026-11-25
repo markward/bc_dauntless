@@ -2190,12 +2190,17 @@ PyObject* float_tuple(const double* v, std::size_t count) {
     return t;
 }
 
-PyObject* spheres_of(const cb::ObjectRow& r, bool as_list) {
-    const Py_ssize_t count = static_cast<Py_ssize_t>(r.spheres.size());
+// The builders below take their values BY VALUE (CPA-66; T20 slice 20-NC fix
+// round 1, X-I1): each allocates (PyList_New / PyTuple_New), which on 3.11
+// may run a collection whose callbacks and finalizers are Python -- able to
+// write the record or grow the row table and free the buffer a reference
+// into the row points at. A caller copies the record's values first.
+PyObject* spheres_of(const std::vector<cb::Sphere> spheres, bool as_list) {
+    const Py_ssize_t count = static_cast<Py_ssize_t>(spheres.size());
     PyObject* out = as_list ? PyList_New(count) : PyTuple_New(count);
     if (out == nullptr) return nullptr;
     for (Py_ssize_t i = 0; i < count; ++i) {
-        const cb::Sphere& sp = r.spheres[static_cast<std::size_t>(i)];
+        const cb::Sphere& sp = spheres[static_cast<std::size_t>(i)];
         const double v[4] = {sp.x, sp.y, sp.z, sp.r};
         PyObject* t = float_tuple(v, 4);
         if (t == nullptr) {
@@ -2210,12 +2215,12 @@ PyObject* spheres_of(const cb::ObjectRow& r, bool as_list) {
     return out;
 }
 
-PyObject* vec3_or_none(const cb::Vec3& v, bool set) {
+PyObject* vec3_or_none(const cb::Vec3 v, bool set) {
     if (!set) Py_RETURN_NONE;
     return float_tuple(v.data(), 3);
 }
 
-PyObject* floats_or_none(const std::vector<double>& v) {
+PyObject* floats_or_none(const std::vector<double> v) {
     if (v.empty()) Py_RETURN_NONE;
     return float_tuple(v.data(), v.size());
 }
@@ -2269,7 +2274,9 @@ PyObject* add_nebula_sphere(PyObject* self, PyObject* const* args, Py_ssize_t na
 // GetNebulaSpheres(): a fresh list of fresh (x, y, z, r) float tuples.
 PyObject* get_nebula_spheres(PyObject* self, PyObject*) {
     const cb::ObjectRow* r = rec(self);
-    return r != nullptr ? spheres_of(*r, true) : nullptr;
+    if (r == nullptr) return nullptr;
+    std::vector<cb::Sphere> spheres = r->spheres;  // copied before any allocation
+    return spheres_of(std::move(spheres), true);
 }
 
 // SetupDamage(hull, shields=None): THE MAIN-THREAD RULE first; with no (or
@@ -2295,7 +2302,9 @@ PyObject* setup_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 // raw `_damage = None`; the native tracker refuses that nebula).
 PyObject* get_damage(PyObject* self, PyObject*) {
     const cb::ObjectRow* r = rec(self);
-    return r != nullptr ? floats_or_none(r->_damage) : nullptr;
+    if (r == nullptr) return nullptr;
+    std::vector<double> damage = r->_damage;  // copied before any allocation
+    return floats_or_none(std::move(damage));
 }
 
 // IsObjectInNebula(obj): obj.GetWorldLocation() as native code calls it (an
@@ -2304,7 +2313,22 @@ PyObject* get_damage(PyObject* self, PyObject*) {
 // dx*dx + dy*dy + dz*dz <= rad*rad, unfused: nebula_density.h
 // point_in_spheres, its exact twin): 1, else 0.
 PyObject* is_object_in_nebula(PyObject* self, PyObject* obj) {
-    PyObject* loc = ncall(obj, "GetWorldLocation", {});
+    // Routed by the argument's REAL type (Ruling CPA-77; CPA-66(1): the
+    // deleted Python's plain attribute call is the C entry, called
+    // directly, so the App-call observer sees none): what is no ObjectClass
+    // has no C GetWorldLocation and raises; no attribute is asked.
+    const int is = is_object(obj);
+    if (is < 0) return nullptr;
+    const method_table::Entry* e =
+        is ? method_table::resolve_fixed(obj, "GetWorldLocation") : nullptr;
+    if (e == nullptr) {
+        PyErr_Format(PyExc_RuntimeError,
+                     "MetaNebula.IsObjectInNebula: %.200s is no ObjectClass (no C "
+                     "GetWorldLocation to call)",
+                     Py_TYPE(obj)->tp_name);
+        return nullptr;
+    }
+    PyObject* loc = method_table::call_fixed0(*e, obj);
     if (loc == nullptr) return nullptr;
     double p[3];
     const int rc = attr_float(loc, n.x, &p[0]) < 0 || attr_float(loc, n.y, &p[1]) < 0 ||
@@ -2348,7 +2372,8 @@ PyObject* get_fbm_dials(PyObject* self, PyObject*) {
         PyErr_SetString(PyExc_AttributeError, "_fbm");
         return nullptr;
     }
-    return float_tuple(r->_fbm.data(), 3);
+    const cb::Vec3 fbm = r->_fbm;  // copied before any allocation
+    return float_tuple(fbm.data(), 3);
 }
 
 // GetSeed(): the cached seed; else nebula_density.seed_for of the first
@@ -2360,7 +2385,10 @@ PyObject* get_fbm_dials(PyObject* self, PyObject*) {
 PyObject* get_seed(PyObject* self, PyObject*) {
     const cb::ObjectRow* r = rec(self);
     if (r == nullptr) return nullptr;
-    if (r->seed_set) return float_tuple(r->_seed.data(), 3);
+    if (r->seed_set) {
+        const cb::Vec3 cached = r->_seed;  // copied before any allocation
+        return float_tuple(cached.data(), 3);
+    }
     if (refuse_off_main(self, "MetaNebula.GetSeed") < 0) return nullptr;
     Write w;
     if (!wrec(self, &w, "MetaNebula.GetSeed")) return nullptr;
@@ -3675,8 +3703,12 @@ PyObject* py_members(PyObject*, PyObject* o) {
         if (obj == 0) PyErr_SetString(PyExc_TypeError, "object_members: no ObjectClass");
         return nullptr;
     }
-    const cb::ObjectRow* r = rec(o);
-    if (r == nullptr) return nullptr;
+    const cb::ObjectRow* live = rec(o);
+    if (live == nullptr) return nullptr;
+    // The whole record copied before the first allocation (CPA-66; T20
+    // slice 20-NC fix round 1, X-I1): every value below is read from it.
+    const cb::ObjectRow snap = *live;
+    const cb::ObjectRow* r = &snap;
     auto vec = [](const cb::Vec3& v, std::int64_t state) -> PyObject* {
         if (state != 1) return Py_NewRef(Py_None);
         return Py_BuildValue("(ddd)", v[0], v[1], v[2]);
@@ -3707,24 +3739,17 @@ PyObject* py_members(PyObject*, PyObject* o) {
     if (out == nullptr) return nullptr;
     // A MetaNebula's members (T20 slice 20-NC), typed as the deleted
     // descriptors read: the spheres a tuple of 4-tuples, `_fbm` / `_seed` a
-    // 3-tuple or None while unset, `_damage` a tuple or None while empty.
-    // Fetched again: the dict's making ran no Python, but the read is cheap.
-    r = rec(o);
-    if (r == nullptr) {
-        Py_DECREF(out);
-        return nullptr;
-    }
-    struct {
-        const char* key;
-        PyObject* v;
-    } const neb[] = {{"_spheres", spheres_of(*r, false)},
-                     {"_fbm", vec3_or_none(r->_fbm, r->fbm_set)},
-                     {"_seed", vec3_or_none(r->_seed, r->seed_set)},
-                     {"_damage", floats_or_none(r->_damage)}};
+    // 3-tuple or None while unset, `_damage` a tuple or None while empty;
+    // from the copy, each built only once the one before it succeeded.
     int rc = 0;
-    for (const auto& e : neb) {
-        if (rc == 0 && (e.v == nullptr || PyDict_SetItemString(out, e.key, e.v) < 0)) rc = -1;
-        Py_XDECREF(e.v);
+    for (int k = 0; k < 4 && rc == 0; ++k) {
+        static const char* const keys[] = {"_spheres", "_fbm", "_seed", "_damage"};
+        PyObject* v = k == 0   ? spheres_of(snap.spheres, false)
+                      : k == 1 ? vec3_or_none(snap._fbm, snap.fbm_set)
+                      : k == 2 ? vec3_or_none(snap._seed, snap.seed_set)
+                               : floats_or_none(snap._damage);
+        if (v == nullptr || PyDict_SetItemString(out, keys[k], v) < 0) rc = -1;
+        Py_XDECREF(v);
     }
     if (rc < 0) {
         Py_DECREF(out);
