@@ -556,7 +556,6 @@ def test_a_visual_written_after_create_is_not_honoured(on):
     assert before is not None
     a._glow_size_a = 9.0                  # after Create: not honoured
     assert _row(a)["visual"] == before
-    a._glow_size_a = 3.0
     assert b.__dict__.get("_vis_native") == nc.DEFAULT_TORPEDO_VISUAL
 
 

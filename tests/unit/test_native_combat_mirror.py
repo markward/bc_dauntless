@@ -16,6 +16,7 @@ import sys
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -392,13 +393,14 @@ def test_unregistered_referent_is_unrepresentable_not_none():
     (None): a ship whose sensors are a fake must not read as sensorless."""
     nc.configure({})
     ship = App.ShipClass_Create("Faked")
-    ship._sensor_subsystem = _FakeSensors()
+    ship_members.put(ship, _sensor_subsystem=_FakeSensors())
     assert _dump(ship)["_sensor_subsystem"] == -2
-    ship._sensor_subsystem = object()           # no __dict__ at all
+    ship_members.put(ship, _sensor_subsystem=object())           # no __dict__ at all
     assert _dump(ship)["_sensor_subsystem"] == -2
-    ship._sensor_subsystem = None
+    ship_members.put(ship, _sensor_subsystem=None)
     assert _dump(ship)["_sensor_subsystem"] == -1
-    ship._cloaking_subsystem = _FakeSensors()
+    ship_members.put(ship, _cloaking_subsystem=_FakeSensors())
+    assert _dump(ship)["_cloaking_subsystem"] == -2
 
 
 def test_containing_set_is_the_set_or_unrepresentable():

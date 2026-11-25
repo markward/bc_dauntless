@@ -178,6 +178,7 @@ def test_an_unencodable_rig_is_a_counted_refusal(bop):
         _stage(3)
         assert native_subsystems.articulation_refusals()["rig"] == 3
         assert _hex_native(bop)[0] == held
+        assert _native(bop)[2] is False         # the state's mark stays unset
     finally:
         articulated_part.restore(snap)
     assert not _h.combat_rig_unrepresentable(LEAF)

@@ -219,7 +219,7 @@ def test_profile_band_sweep(monkeypatch, scene):
         player = App.Game_GetCurrentPlayer()
         _move_to_set(player, pSet)
         trace = []
-        for step, y in enumerate(_band_steps(anchor_y, band)):
+        for y in _band_steps(anchor_y, band):
             # Off-axis x and z, so the profile radius is a real 3-term
             # math.dist, not |y|.
             player.SetTranslateXYZ(37.3, y, -12.9)
@@ -265,7 +265,7 @@ def test_metanebula_sweep(monkeypatch):
                 + [(900.0 - 1300.0 * k / (half - 1), 125.0, 125.0)
                    for k in range(half)])
         trace = []
-        for step, (x, y, z) in enumerate(path):
+        for x, y, z in path:
             player.SetTranslateXYZ(x, y, z)
             _tick_clock(player)
             trace.append(_row(player, _others(player)))
@@ -296,7 +296,6 @@ def test_rock_field_sweep(monkeypatch):
         fx, fy, fz = _xyz(facility)
         per = STEPS // len(rocks)
         trace = []
-        step = 0
         for rock in rocks:
             rx, ry, rz = _xyz(rock)
             dx, dy, dz = rx - fx, ry - fy, rz - fz
@@ -310,7 +309,6 @@ def test_rock_field_sweep(monkeypatch):
                                        fz + t * dz + w * pz)
                 _tick_clock(player)
                 trace.append(_row(player, _others(player)))
-                step += 1
         return trace
 
     trace, _ = _run_arms(monkeypatch, scenario)
@@ -348,7 +346,6 @@ def test_cloak_bubble_sweep(monkeypatch):
         cx, cy, cz = _xyz(chairo)
         ux, uy, uz = _unit((0.6, -0.7, 0.3))
         trace = []
-        step = [0]
 
         def at(d):
             tawsun.SetTranslateXYZ(cx + d * ux, cy + d * uy, cz + d * uz)
@@ -358,7 +355,6 @@ def test_cloak_bubble_sweep(monkeypatch):
             game_loop._update_ship_subsystems()
             trace.append(_row(tawsun, [chairo]) + (cloak.IsCloaked(),
                                                    cloak.IsCloaking()))
-            step[0] += 1
 
         at(10.0)
         cloak.StartCloaking()

@@ -258,10 +258,22 @@ def test_native_pumps_and_a_battery_check_land_in_the_record():
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
         plant = ships[1].GetPowerSubsystem()
-        before = _sm.get(plant, "_main_battery_power")
+        sensors = ships[1].GetSensorSubsystem()
+        battery0, conduit0, dispensed0, received0 = (
+            _sm.get(plant, "_main_battery_power"),
+            _sm.get(plant, "_main_conduit_current"),
+            _sm.get(plant, "_power_dispensed"),
+            _sm.get(sensors, "_power_received"))
         _tick(70)
-        assert _sm.get(plant, "_main_battery_power") \
-            == plant.GetMainBatteryPower()
+        # the pump drew on the main battery through its conduit and handed
+        # the draw to the consumers: each write is the record's, read
+        # against its value before the ticks
+        battery = _sm.get(plant, "_main_battery_power")
+        dispensed = _sm.get(plant, "_power_dispensed")
+        assert battery < battery0
+        assert dispensed > dispensed0
+        assert _sm.get(plant, "_main_conduit_current") > conduit0
+        assert _sm.get(sensors, "_power_received") > received0
         watcher = plant.GetMainBatteryWatcher()
         watcher.AddRangeCheck(
             0.25, App.FloatRangeWatcher.FRW_BELOW, App.TGFloatEvent_Create())
@@ -269,7 +281,6 @@ def test_native_pumps_and_a_battery_check_land_in_the_record():
         _tick(5)
         assert watcher.GetWatchedVariable() == (
             plant.GetMainBatteryPower() / plant.GetMainBatteryLimit())
-        del before
 
 
 def test_the_power_setters_write_the_record_themselves():

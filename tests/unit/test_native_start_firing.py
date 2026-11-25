@@ -513,6 +513,13 @@ def test_an_instance_patch_of_can_engage_is_not_seen(rows):
     want = fire_diff.run("oracle", _scene("nothing", *setup), act)
     got = fire_diff.run("engine", _scene("nothing", *setup, patched(seen_c)),
                         act)
+    # The engine arm took the path its parameter names: natively with the
+    # rows, the fallback (the row-less system's) without them.
+    fallbacks = dict(nc.counts()["fire_fallbacks"])
+    if rows:
+        assert fallbacks == dict.fromkeys(fallbacks, 0), fallbacks
+    else:
+        assert fallbacks["prescan_system_row"] >= 1, fallbacks
     assert seen_c == []
     assert got == want, fire_diff.first_difference(got, want)
 

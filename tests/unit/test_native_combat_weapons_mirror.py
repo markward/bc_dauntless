@@ -688,9 +688,17 @@ def test_tube_launch_records_equal_a_fresh_resolve_and_keep_the_p6_window(
     real = float(mod.GetLaunchSpeed())
     monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
     # THE P6 WINDOW: the cache reset between sessions leaves every row with
-    # the launch it had, the module's new speed unread.
+    # the launch it had, the module's new speed unread, through every
+    # step that is not a K1 entry (each read follows one: the subsystem
+    # stage, then K0's charging).
+    from engine import host_loop
+    from engine.core import loop as game_loop
+    from engine.core.loop import TICK_DELTA
     ws._reset_projectile_module_cache()
-    for _ in range(2):
+    for step in (game_loop._update_ship_subsystems,
+                 lambda: host_loop._advance_weapons(list(arena), TICK_DELTA)):
+        App.g_kTimerManager._time += TICK_DELTA
+        step()
         assert _tube_records(galaxy)[2:] == old
     # The next K1 entry re-reads it: each record equals a fresh resolve.
     _k1_entry([galaxy])

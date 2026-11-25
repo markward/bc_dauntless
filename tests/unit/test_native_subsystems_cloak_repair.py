@@ -295,7 +295,6 @@ def test_native_repairs_cloaks_and_a_reorder_land_in_the_records():
         assert want != tuple(queue)
         bay.HandleIncreasePriority(moved)
         assert tuple(_sm.get(bay, "_queue")) == want
-        _tick(5)
 
 
 def test_every_queue_reordering_pushes_the_mirrored_order():
