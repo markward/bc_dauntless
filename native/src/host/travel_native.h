@@ -70,6 +70,11 @@ PyObject* we_end_dewarp_drive(PyObject* self, PyObject*);
 // warp_arriving_flag / warp_push_arriving (native_combat.push_arriving).
 int arriving_flag(PyObject* ship);
 int push_arriving(PyObject* ship);
+// warp._silence_ship_weapons(ship) (T20 slice 20-WE, the T15 carry): every
+// weapon bank of a ShipClass (by its real type) stopped, each stop in its
+// own swallow; anything else left alone. 0, or -1 with the error. Bound as
+// warp_silence_ship_weapons (warp._silence_ship_weapons is its alias).
+int silence_ship_weapons(PyObject* ship);
 
 // ShipClass._end_in_system_warp(reason): the flight's end, announced
 // (ET_IN_SYSTEM_WARP False: a callout), at most once; nothing without a

@@ -1098,7 +1098,7 @@ void ship_set_warp_state(PyObject* ship, std::int64_t state) { set_warp_state(py
 // _on_cancel_fx, _start_enter_warp, _take_conn, _helm_sync,
 // _enable_helm_menu, _play_engage_queues, _play_after_queue,
 // _heading_standoffs, _log_body_fallback), engine.appc.warp's helpers
-// (_silence_ship_weapons, clear_arrived_course, _SFX_ENTER_FLASH_AT),
+// (clear_arrived_course, _SFX_ENTER_FLASH_AT; _silence_ship_weapons is C),
 // engine.systems.handoff (hand_off, post_exited_warp, region_at),
 // engine.systems.arrival_points.placement_in, the button's put_back_queues
 // and the enter sound's Stop. C here, no callout: the align duration
@@ -1522,7 +1522,8 @@ void dash_engage(py::handle player, const py::object& st, py::object flight) {
         // path already planned rather than planning it a second time.
         flight = make_set_course_flight(d.end, d.path);
     }
-    warp_mod().attr("_silence_ship_weapons")(player);
+    // The C body (option A; T20 slice 20-WE): never the module attribute.
+    if (silence_ship_weapons(player.ptr()) < 0) throw py::error_already_set();
     set_warp_state(player, kWesWarping);
     st_set(st, "flight", flight);
     begin_warp_flight(player, flight);
@@ -2532,6 +2533,89 @@ PyObject* we_end_dewarp_drive(PyObject* self, PyObject*) {
     Py_RETURN_NONE;
 }
 
+// warp._silence_ship_weapons(ship) (T20 slice 20-WE, the T15 carry): stop
+// any looping weapon-fire sound on a ship's banks (a mid-fire bank would
+// loop forever in the new system). The deleted Python body, statement for
+// statement: a ShipClass only (by its REAL type: the set walks hand every
+// member -- waypoints, light placements, planets -- and no getter is
+// probed on them); per weapon-system getter, in order, `get =
+// getattr(ship, getter, None)` (the ship's C getter; never a patch),
+// skipped unless callable; `wsys = get()` (a raise: skipped);
+// `hasattr(wsys, "GetNumChildSubsystems")`; `n = wsys.GetNumChildSubsystems()`
+// (a raise: skipped); each child `bank = wsys.GetChildSubsystem(i)` (a raise
+// propagates, as it did), and `bank.StopFiring()` when the bank has a
+// callable one (the C function when its class declares one, option A),
+// each stop in its own swallow (`except Exception: pass`, no log). 0, or -1
+// with the error.
+int silence_ship_weapons(PyObject* ship) {
+    if (ship == nullptr || !is_ship(py::handle(ship))) return 0;
+    for (const char* getter :
+         {"GetPhaserSystem", "GetPulseWeaponSystem", "GetTorpedoSystem", "GetTractorBeamSystem"}) {
+        PyRef wsys;
+        if (method_table::resolve_fixed(ship, getter) != nullptr) {
+            wsys.reset(ncall(ship, getter, {}));
+        } else {
+            PyRef get(PyObject_GetAttrString(ship, getter));
+            if (!get) {
+                if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+                PyErr_Clear();
+                continue;
+            }
+            if (!PyCallable_Check(get.get())) continue;
+            wsys.reset(PyObject_CallNoArgs(get.get()));
+        }
+        if (!wsys) {
+            if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+            PyErr_Clear();
+            continue;
+        }
+        if (wsys.get() == Py_None) continue;
+        // `hasattr(wsys, "GetNumChildSubsystems")`: only AttributeError
+        // means no.
+        PyRef probe(PyObject_GetAttrString(wsys.get(), "GetNumChildSubsystems"));
+        if (!probe) {
+            if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+            PyErr_Clear();
+            continue;
+        }
+        PyRef n(ncall(wsys.get(), "GetNumChildSubsystems", {}));
+        if (!n) {
+            if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+            PyErr_Clear();
+            continue;
+        }
+        // `for i in range(n)`: range()'s own error for what is no integer.
+        PyRef rng(PyObject_CallOneArg(reinterpret_cast<PyObject*>(&PyRange_Type), n.get()));
+        if (!rng) return -1;
+        PyRef it(PyObject_GetIter(rng.get()));
+        if (!it) return -1;
+        while (PyObject* raw = PyIter_Next(it.get())) {
+            PyRef i(raw);
+            PyRef bank(ncall(wsys.get(), "GetChildSubsystem", {i.get()}));
+            if (!bank) return -1;
+            PyRef r;
+            if (method_table::resolve_fixed(bank.get(), "StopFiring") != nullptr) {
+                r.reset(ncall(bank.get(), "StopFiring", {}));
+            } else {
+                PyRef stop(PyObject_GetAttrString(bank.get(), "StopFiring"));
+                if (!stop) {
+                    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+                    PyErr_Clear();
+                    continue;
+                }
+                if (!PyCallable_Check(stop.get())) continue;
+                r.reset(PyObject_CallNoArgs(stop.get()));
+            }
+            if (!r) {
+                if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+                PyErr_Clear();
+            }
+        }
+        if (PyErr_Occurred()) return -1;
+    }
+    return 0;
+}
+
 void install(py::module_& m) {
     m.attr("WARP_DASH_TRIP_S") = wp::kDashTripS;
     m.attr("WARP_DASH_MIN_GUPS") = wp::kDashMinGups;
@@ -2790,6 +2874,13 @@ void install(py::module_& m) {
           py::arg("ship"),
           "native_combat.push_arriving: the ship row's `arriving` flag re-read (its warp "
           "engine's slide began or ended); None: nothing. Main thread only.");
+    m.def("warp_silence_ship_weapons",
+          [](py::object ship) {
+              if (silence_ship_weapons(ship.ptr()) < 0) throw py::error_already_set();
+          },
+          py::arg("ship"),
+          "warp._silence_ship_weapons: every weapon bank of a ShipClass stopped (its looping "
+          "fire sound); anything else is left alone.");
     m.def("warp_arriving_flag",
           [](py::object ship) {
               const int f = arriving_flag(ship.ptr());

@@ -34,8 +34,6 @@ from tests.unit.test_owned_field_guard import OWNED_NAMES
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 HOST = PROJECT_ROOT / "native" / "src" / "host"
 
-_KEY = "FieldRef: the C getters' replica (getters_owned.cc) of the descriptor"
-
 #: C runtime phase 2 Task 13 (ships_native.h): the ship's row-backed state.
 _SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
               "itself; the literal is the test-only ship_members name it "

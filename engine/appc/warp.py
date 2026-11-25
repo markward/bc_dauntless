@@ -837,48 +837,13 @@ class _PlacePlayerAction(TGAction):
             _dauntless_host.warp_arrive_at_rest(ship)
 
 
-def _silence_ship_weapons(ship):
-    """Stop any looping weapon-fire SFX on a ship's weapon banks.
-
-    Energy banks (phaser/pulse) start a looped _PlayingSound on Fire() and stop
-    it in StopFiring(). Warping out doesn't go through the normal cease-fire, so
-    a mid-fire bank would loop forever in the new system. Walk each weapon
-    system's child banks and StopFiring() any that expose it.
-
-    Ship-only. Both callers hand us every member of the source set — waypoints,
-    light placements and planets included — and only a ShipClass carries weapon
-    systems. isinstance, NOT hasattr: before Stage 4d TGObject's catch-all
-    __getattr__ returned a truthy _Stub for any missing engine method, so the
-    four getters (and the
-    GetNumChildSubsystems probe on each result) were called on every inert set
-    member on every warp. That is the whole of heatmap ranks 25-28 / 40-43 /
-    53-56 / 78-81 / 99-102 / 115-118."""
-    from engine.appc.ships import ShipClass
-    if not isinstance(ship, ShipClass):
-        return
-    for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
-                   "GetTorpedoSystem", "GetTractorBeamSystem"):
-        get = getattr(ship, getter, None)
-        if not callable(get):
-            continue
-        try:
-            wsys = get()
-        except Exception:
-            continue
-        if wsys is None or not hasattr(wsys, "GetNumChildSubsystems"):
-            continue
-        try:
-            n = wsys.GetNumChildSubsystems()
-        except Exception:
-            continue
-        for i in range(n):
-            bank = wsys.GetChildSubsystem(i)
-            stop = getattr(bank, "StopFiring", None)
-            if callable(stop):
-                try:
-                    stop()
-                except Exception:
-                    pass
+# Stop any looping weapon-fire SFX on a ship's weapon banks (a mid-fire bank
+# would loop forever in the new system; warping out goes through no
+# cease-fire). Ship-only: both set walks hand it every member of the source
+# set. C since T20 slice 20-WE (native/src/host/travel_native.h
+# silence_ship_weapons); this module name is the alias Python callers call
+# (and tests patch), the dash's C engage calls the C body directly.
+_silence_ship_weapons = _h.warp_silence_ship_weapons
 
 
 class _WarpDepartAction(TGAction):
