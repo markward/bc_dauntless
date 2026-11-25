@@ -590,3 +590,48 @@ def test_a_tuple_member_read_is_the_record_before_any_python_runs(
     assert ran == ["start"]
     assert got == was
     assert ship_members.get(ship, name) == now
+
+
+# ── the motion scalars refuse what the record cannot hold (moved from the
+# retired tests/unit/test_native_owned_points.py, T20 slice 20-G1) ─────────
+
+class _BadBool:
+    def __bool__(self):
+        raise ValueError("no truth value")
+
+
+class _BadFloat:
+    def __float__(self):
+        raise ValueError("no float value")
+
+
+@pytest.mark.parametrize("name, good, bads", [
+    ("_current_speed", 2.5, ("fast", b"1", "1.5", object(), _BadFloat(),
+                             10 ** 400)),
+    ("_ai_next_walk_due", 3.0, ("soon", "1.5", None, object(), _BadFloat())),
+    ("_turn_goal_owns_setpoint", True, (_BadBool(),)),
+])
+def test_a_motion_scalar_bad_write_raises_and_keeps_the_row(
+        name, good, bads):
+    """A motion scalar raises TypeError at the record's raw write for a
+    value it cannot hold, with a row or parked: the row and the value are
+    kept (a dropped row would stop the ship)."""
+    native_combat.reset()
+    native_combat.configure({})
+    try:
+        ship = ShipClass()
+        assert _h.handle_of(ship) is not None
+        ship_members.put(ship, **{name: good})
+        for bad in bads:
+            with pytest.raises(TypeError):
+                ship_members.put(ship, **{name: bad})
+            assert _h.handle_of(ship) is not None, bad   # the row is kept
+            assert ship_members.get(ship, name) == good, bad
+        native_combat.forget_rows()                 # row-less: raises too
+        assert _h.handle_of(ship) is None
+        for bad in bads:
+            with pytest.raises(TypeError):
+                ship_members.put(ship, **{name: bad})
+            assert ship_members.get(ship, name) == good, bad
+    finally:
+        native_combat.reset()

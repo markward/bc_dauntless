@@ -63,23 +63,13 @@ def _sensors(name="S"):
     return SensorSubsystem(name)
 
 
-class _Lists(ShipSubsystem):
-    # A row is one kind (C runtime phase 2 Task 9): the float list is the
-    # shields' `_charge_per_second` beside the shields' ramp (a tube's
-    # `_reload_timers` is the tube's since Task 11).
-    faces = nc.OwnedFloatList(key="_charge_per_second")
-    ramp = nc.OwnedRampField(key="_ramp_fraction")
-    tgt = nc.OwnedRef("Object", key="_target")
-
-    def __init__(self) -> None:     # no self-registration: the tests do it
-        pass
-
-
-def _lists():
-    o = _Lists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.0, 2.0]
-    o.ramp = [0.5, None]
+def _shields():
+    """A real shield subsystem holding a float list and a ramp (the stale
+    writes below are the record's raw writes, tests/helpers/sub_members)."""
+    from engine.appc.subsystems import ShieldSubsystem
+    o = ShieldSubsystem("Stale shields")
+    _sm.put(o, _charge_per_second=[1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+            _ramp_fraction=[0.5, None, None, None, None, None])
     return o
 
 
@@ -130,25 +120,25 @@ def test_stale_referent_of_a_native_ref_raises_and_keeps_both():
 
 
 def test_stale_owned_lists_raise_and_keep_the_handle():
-    o = _lists()
+    o = _shields()
     h = _stale(o)
     with pytest.raises(ValueError):
-        o.faces = [3.0, 4.0]
+        _sm.put(o, _charge_per_second=[3.0, 4.0, 0.0, 0.0, 0.0, 0.0])
     with pytest.raises(ValueError):
-        type(o).faces.set_at(o, 0, 5.0)
-    with pytest.raises(ValueError):
-        type(o).ramp.set_at(o, 1, 0.25)
+        _sm.put(o, _ramp_fraction=[None, 0.25, None, None, None, None])
     _assert_kept(o, h)
-    assert "faces" not in o.__dict__ and "ramp" not in o.__dict__
+    assert "_charge_per_second" not in o.__dict__
+    assert "_ramp_fraction" not in o.__dict__
 
 
 def test_stale_referent_of_an_owned_ref_raises_and_keeps_both():
-    o = _lists()
+    from engine.appc.weapon_subsystems import PhaserSystem
+    o = PhaserSystem("Stale holder")
     ho = _slot(o)
     ship = App.ShipClass_Create("Stale target")
     hs = _stale(ship)
     with pytest.raises(ValueError):
-        o.tgt = ship
+        _sm.put(o, _target=ship)
     _assert_kept(o, ho)
     _assert_kept(ship, hs)
 
