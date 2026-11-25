@@ -116,9 +116,13 @@ def test_perceived_by_samples_concealment_once_per_contact(monkeypatch):
     """Review round 1: `concealment_at` is a density-field sample, not a
     cheap read, and before this fix `perceived_by` took it twice per
     identified contact every frame -- once inside can_detect's nebula gate,
-    once again via subsystems_hidden -> medium_unknown. Count real calls
-    with a wrapper (not a replacement, so can_detect's own answer is
-    unaffected) and assert exactly one per contact."""
+    once again via subsystems_hidden -> medium_unknown. perceived_by is C and
+    asks the C query directly (a wrapper on ``sd.concealment_at`` would see
+    nothing), so count the kernel's own answers
+    (``_h.sensor_query_counts``): exactly one sample for the one contact.
+    The twin: asked WITHOUT the hand-off, the medium rule samples for
+    itself, so the count can tell one from two."""
+    import _dauntless_host as _h
     from engine.appc import contact_index
     from engine.appc.perception import perceived_by
     from engine.appc.sets import SetClass
@@ -143,19 +147,21 @@ def test_perceived_by_samples_concealment_once_per_contact(monkeypatch):
     pSet.AddObjectToSet(enemy, "Enemy")
     sensors.AddKnownObject(enemy)   # identified -> subsystems_hidden IS reached
 
-    calls = []
-    real_concealment_at = sd.concealment_at
+    def _samples(fn):
+        before = _h.sensor_query_counts()["concealment_at"]
+        out = fn()
+        return out, _h.sensor_query_counts()["concealment_at"] - before
 
-    def _counting(obj):
-        calls.append(obj)
-        return real_concealment_at(obj)
-
-    monkeypatch.setattr(sd, "concealment_at", _counting)
-
-    got = perceived_by(player)
+    got, samples = _samples(lambda: perceived_by(player))
 
     assert len(got) == 1
-    assert calls == [enemy]   # exactly one sample for the one contact
+    assert got[0].identified is True   # known: the medium rule IS reached
+    assert samples == 1   # exactly one sample for the one contact
+
+    # The twin: the medium rule with no sample handed in takes its own.
+    assert _samples(lambda: sensor_media.subsystems_hidden(enemy))[1] == 1
+    assert _samples(lambda: sensor_media.subsystems_hidden(
+        enemy, concealment=0.0))[1] == 0
 
 
 # ── AI driver: subsystem aim falls back to hull-centre in a field ───────────

@@ -93,6 +93,12 @@ namespace dauntless::host::death_walk {
 // Add the bindings to `m`. Throws (pybind) on failure.
 void install(pybind11::module_& m);
 
+// ship_death.is_targetable_wreck(obj) / death_is_targetable_wreck: any
+// entry of `obj` not a hulk. An identity match against the table: no
+// Python runs, nothing throws. What native callers use (perception's
+// walk, perception_native.cc; T19b part B slice S5).
+bool is_targetable_wreck(PyObject* obj);
+
 // For native callers (death_native.h's ship_death.begin, retire, _remove):
 // death_begin's entry (`rand` None: S1), _mark_dead's sequence and the lock
 // scan. Each 0, or -1 with a Python error. The GIL held.

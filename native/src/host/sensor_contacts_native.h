@@ -154,4 +154,26 @@ int schedule_scan(PyObject* obj, PyObject* delay_s, PyObject* now_gt);
 // borrowed: the caller holds them across the call (it runs Python).
 int identify_one(PyObject* sensors, PyObject* obj);
 
+// SHARED WITH THE PERCEPTION VERDICTS (perception_native.cc, slice S5): this
+// file's own helpers, one copy.
+//
+// The thread FIRST: 0, or -1 (RuntimeError "<door>: off the main thread").
+int require_main(const char* door);
+// `o` is a ShipClass by its real type (REAL TYPES above): 1 / 0, or -1.
+int is_ship_object(PyObject* o);
+// `sensors.IsObjectKnown(obj)` as a truth, by its C function: 1 / 0, or -1.
+// A `sensors` that is no SensorSubsystem knows nothing, COUNTED (CPA-54).
+int sensors_know(PyObject* sensors, PyObject* obj);
+// `obj.<name>(*args)` by the C function of obj's real class (CALLS above).
+// *found is false (nullptr, NO error) when no App class on obj's MRO
+// declares `name`. Else NEW, or nullptr with the error.
+PyObject* call_fixed_method(PyObject* obj, const char* name, PyObject* const* args,
+                            Py_ssize_t nargs, bool* found);
+// A Python signature: `n` parameters, the first `max_pos` positional-or-
+// keyword, the first `required` without a default. out[i] is borrowed;
+// Py_None where absent. 0, or -1 (TypeError).
+int parse_signature(const char* fn, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames,
+                    const char* const* params, int n, int max_pos, int required,
+                    PyObject** out);
+
 }  // namespace dauntless::host::sensor_contacts

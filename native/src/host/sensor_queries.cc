@@ -231,6 +231,28 @@ const char* const kTarget[] = {"target"};
 const char* const kCanDetect[] = {"observer", "target", "dist_sq_gu", "apply_concealment",
                                   "concealment"};
 
+// can_detect for a pair of rows with its optional arguments already
+// converted: memo_active, drift_now, occ_now (in that order: each can run
+// Python), then the kernel. 1 / 0 (a refusal is 0, counted), or -1.
+int detect_rows(std::int64_t obs, std::int64_t tgt, const std::optional<double>& dist,
+                bool apply, const std::optional<double>& conceal) {
+    const int memo = memo_active();
+    if (memo < 0) return -1;
+    const bool use_memo = memo == 1 && !dist && apply && !conceal;
+    double now, occ;
+    if (drift_now(&now) < 0 || occ_now(&occ) < 0) return -1;
+    bool answer = false;
+    const int got = ask(
+        "can_detect",
+        [&] {
+            return cb::can_detect(cb::mirror(), obs, tgt, now, use_memo, dist, apply, conceal,
+                                  occ);
+        },
+        &answer);
+    if (got < 0) return -1;
+    return got == 1 && answer ? 1 : 0;
+}
+
 PyObject* py_can_detect(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
     if (main_only("sensor_can_detect") < 0) return nullptr;
     PyObject* a[5];
@@ -260,21 +282,9 @@ PyObject* py_can_detect(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
         if (c == -1.0 && PyErr_Occurred()) return nullptr;
         conceal = c;
     }
-    const int memo = memo_active();
-    if (memo < 0) return nullptr;
-    const bool use_memo = memo == 1 && !dist && apply && !conceal;
-    double now, occ;
-    if (drift_now(&now) < 0 || occ_now(&occ) < 0) return nullptr;
-    bool answer = false;
-    const int got = ask(
-        "can_detect",
-        [&] {
-            return cb::can_detect(cb::mirror(), obs, tgt, now, use_memo, dist, apply, conceal,
-                                  occ);
-        },
-        &answer);
+    const int got = detect_rows(obs, tgt, dist, apply, conceal);
     if (got < 0) return nullptr;
-    return PyBool_FromLong(got == 1 && answer);
+    return PyBool_FromLong(got);
 }
 
 // ── The pair and single-object queries ──────────────────────────────────────
@@ -339,13 +349,8 @@ PyObject* py_concealment_at(PyObject*, PyObject* const* args, Py_ssize_t nargs,
     if (main_only("sensor_concealment_at") < 0) return nullptr;
     PyObject* a[1];
     if (parse("concealment_at", args, nargs, kwnames, kShip, 1, 1, 1, a) < 0) return nullptr;
-    const std::int64_t h = row_of(a[0]);
-    if (h < 0) {
-        count_rowless();
-        return PyFloat_FromDouble(0.0);
-    }
     double answer = 0.0;
-    if (concealment_at_row(h, &answer) < 0) return nullptr;
+    if (concealment_at_object(a[0], &answer) < 0) return nullptr;
     return PyFloat_FromDouble(answer);
 }
 
@@ -693,6 +698,29 @@ int can_detect_objects(PyObject* observer, PyObject* target, bool* refused) {
         return 0;
     }
     return can_detect_rows(obs, tgt, refused);
+}
+
+int can_detect_objects_with(PyObject* observer, PyObject* target, double dist_sq_gu,
+                            bool apply_concealment, const std::optional<double>& concealment) {
+    if (main_only("sensor_can_detect") < 0) return -1;
+    const std::int64_t obs = row_of(observer);
+    const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
+    if (tgt < 0) {
+        count_rowless();
+        return 0;
+    }
+    return detect_rows(obs, tgt, dist_sq_gu, apply_concealment, concealment);
+}
+
+int concealment_at_object(PyObject* ship, double* out) {
+    *out = 0.0;
+    if (main_only("sensor_concealment_at") < 0) return -1;
+    const std::int64_t h = row_of(ship);
+    if (h < 0) {
+        count_rowless();
+        return 0;
+    }
+    return concealment_at_row(h, out);
 }
 
 int in_reach_objects(PyObject* observer, PyObject* target) {

@@ -59,11 +59,13 @@
 // `PyObject_CallMethod*` on the name, or by calling the name outright;
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
-//   contacts_refresh.cc  the contact refresh's GetTranslate (:94)  T19b S5
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
 //   ships_native.cc  the target menu fallback's GetName (a UI walk)  T20
+// (T19b part B slice S5 removed the contact refresh's GetTranslate honour:
+// an ObjectClass observer's position is the transform store's, GetTranslate's
+// C body; contacts_refresh.cc observer_position.)
 // (Ruling OVR-1 slice 4g removed the root-done op's `ship.ClearAI()`
 // attribute call, under Mark's consent #8 (it moved the AI vectors whose
 // scenes give ships ClearAI overrides): ShipClass's C ClearAI through

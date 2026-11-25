@@ -37,11 +37,12 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # bands, float_pow distance and turn angle, T19b S7a; sensor_queries.cc: the
 # sensor entries' int -> double bound for dist_sq_gu, T20 slice 20k-c;
 # sensor_contacts_native.cc: the contact manager's due time and glimpse
-# age, T19b part B slice S3).
+# age, T19b part B slice S3; perception_native.cc: perception's squared
+# distances, T19b part B slice S5).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
-    r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native)\.cc$")
+    r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native)\.cc$")
 
 
 def _code(text):

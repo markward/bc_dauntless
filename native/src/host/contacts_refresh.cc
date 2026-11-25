@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "cxx_errors.h"
 #include "dauntless/transform_store.h"
 #include "getters_internal.h"
 #include "method_getters.h"
@@ -35,10 +36,9 @@ namespace {
 using Vec3 = std::array<double, 3>;
 
 // The §12 count (contacts_refresh_counts; contacts_refresh_reset_counts):
-// observers whose position perception._get_xyz answered.
+// observers whose position subsystems._get_xyz answered (the fallback: an
+// observer that is no ObjectClass).
 std::int64_t g_python_positions = 0;
-
-mg::TypeVerdicts g_translate_verdicts{};
 
 PyObject* name_of(PyObject*& slot, const char* text) {
     if (slot == nullptr && (slot = PyUnicode_InternFromString(text)) == nullptr)
@@ -84,19 +84,18 @@ Vec3 stored_position(PyObject* ship) {
     return out;
 }
 
-// perception._get_xyz(observer): the first accessor a ship implements is
-// GetTranslate. Where that call reaches the stock fixed getter (the type
-// resolves it so, the instance dict lacks the name) its body runs here on
-// the store; anything else is perception._get_xyz itself, counted.
+// subsystems._get_xyz(observer). An ObjectClass: the transform store's
+// position, GetTranslate's C body (a patch, a subclass override or an
+// instance GetTranslate changes Python callers only: option A; C runtime
+// phase 2 T19b part B slice S5 took this reader off method_table.h's honour
+// list). Anything else (fallback: not an ObjectClass, which has no record):
+// subsystems._get_xyz itself, by name, counted.
 Vec3 observer_position(PyObject* observer) {
-    static PyObject* name = nullptr;
-    name_of(name, "GetTranslate");
-    if (mg::reaches_fixed(g_translate_verdicts, observer, name,
-                          "ObjectClass.GetTranslate"))
-        return stored_position(observer);
-    if (PyErr_Occurred()) throw py::error_already_set();
+    const int object = dauntless::host::objects::is_object_class(observer);
+    if (object < 0) throw py::error_already_set();
+    if (object) return stored_position(observer);
     ++g_python_positions;
-    py::object r = sys_module("engine.appc.perception").attr("_get_xyz")(
+    py::object r = sys_module("engine.appc.subsystems").attr("_get_xyz")(
         py::handle(observer));
     Vec3 out{};
     for (Py_ssize_t k = 0; k < 3; ++k) {
@@ -326,6 +325,31 @@ py::object refresh(py::object contacts, py::object observer) {
 
 }  // namespace
 
+// ── For perception's verdicts (contacts_refresh.h) ──────────────────────────
+
+int position_of(PyObject* ship, double out[3]) {
+    try {
+        const Vec3 p = stored_position(ship);
+        out[0] = p[0];
+        out[1] = p[1];
+        out[2] = p[2];
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+int surface_gu_of(double dist_sq, PyObject* ship, double* out) {
+    try {
+        *out = surface_gu(dist_sq, ship);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
 void install(py::module_& m) {
     m.def("contacts_refresh", &refresh, py::arg("contacts"), py::arg("observer"),
           "perception.refresh_distances in C (contacts_refresh.h): every "
@@ -335,7 +359,7 @@ void install(py::module_& m) {
         py::dict d;
         d["python_positions"] = g_python_positions;
         return d;
-    }, "The §12 count: observers perception._get_xyz answered.");
+    }, "The §12 count: observers subsystems._get_xyz answered (no ObjectClass).");
     m.def("contacts_refresh_reset_counts", [] {
         g_python_positions = 0;
     }, "Zero the count (reset_mission_state).");

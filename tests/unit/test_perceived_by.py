@@ -262,6 +262,10 @@ def test_perception_does_not_reach_the_ui_layer():
     depended on perception, so the arrow points one way. A lazy `import App`
     inside a function body is exactly how the cycle hid last time, so this
     reads the SOURCE rather than the module namespace.
+
+    The verdicts are C now (T19b part B slice S5): the module is the record
+    class and bindings, so the whole import list is pinned -- the standard
+    library and the native module, nothing of the engine at all.
     """
     import ast
     import pathlib
@@ -278,3 +282,4 @@ def test_perception_does_not_reach_the_ui_layer():
 
     assert "App" not in imported
     assert not any(m.startswith("engine.ui") or m == "engine.ui" for m in imported)
+    assert imported == {"__future__", "dataclasses", "_dauntless_host"}

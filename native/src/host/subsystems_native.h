@@ -97,6 +97,15 @@ int is_cloaking_subsystem(PyObject* o);
 PyObject* parent_ship_of(PyObject* sub);
 PyObject* parent_subsystem_of(PyObject* sub);
 
+// subsystems._get_xyz(o) for an ObjectClass (the caller has checked the
+// type): its GetTranslate, then its GetWorldLocation (the C getters), an
+// Exception from either swallowed and logged under the Python's context
+// ("ship position via GetTranslate" / "... via GetWorldLocation"); the
+// origin when both raised. 0, or -1 (a BaseException, or the log's own
+// error). What the band methods measure from, and perception's verdicts
+// (perception_native.cc).
+int object_xyz(PyObject* o, double out[3]);
+
 // ── The method table's C functions (methods/subsystem.def) ─────────────────
 // Calling conventions: METH_NOARGS (self, nullptr), METH_O (self, value),
 // METH_FASTCALL | METH_KEYWORDS (self, args, nargs, kwnames). The member

@@ -250,6 +250,12 @@ py::dict cascade_dict(const dw::Cascade<Obj>& c) {
 
 }  // namespace
 
+bool is_targetable_wreck(PyObject* obj) {
+    for (const auto& e : table().live)
+        if (e->ship.ptr() == obj && e->phase != dw::Phase::Hulk) return true;
+    return false;
+}
+
 int begin_entry(PyObject* ship, double duration, std::vector<double> blasts, PyObject* rand) {
     dw::begin(table(), py::reinterpret_borrow<Obj>(ship), duration, std::move(blasts),
               py::reinterpret_borrow<Obj>(rand));
@@ -347,11 +353,7 @@ void install(py::module_& m) {
         "The death table, read back: a list of fresh dicts (death_walk.h).");
     m.def(
         "death_is_targetable_wreck",
-        [](py::handle obj) {
-            for (const auto& e : table().live)
-                if (e->ship.is(obj) && e->phase != dw::Phase::Hulk) return true;
-            return false;
-        },
+        [](py::handle obj) { return is_targetable_wreck(obj.ptr()); },
         py::arg("obj"), "True while `obj` is dying (an entry not yet a hulk).");
     m.def(
         "death_mark_dead",

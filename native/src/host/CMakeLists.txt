@@ -34,6 +34,7 @@ set(HOST_BINDINGS_SOURCES
     radiation_chunk.cc
     sensor_queries.cc
     sensor_contacts_native.cc
+    perception_native.cc
     promotion_native.cc
     shuttle_native.cc
     weapons_native.cc
@@ -279,6 +280,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     radiation_chunk.cc
     sensor_queries.cc
     sensor_contacts_native.cc
+    perception_native.cc
     weapons_native.cc
     ships_native.cc
     death_native.cc

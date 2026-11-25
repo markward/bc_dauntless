@@ -4212,6 +4212,8 @@ PyObject* sensor_in_band(PyObject* self, PyObject* obj, double fraction, const c
 
 }  // namespace
 
+int object_xyz(PyObject* o, double out[3]) { return sensor_object_xyz(o, out); }
+
 PyObject* sn_get_identification_time(PyObject*, PyObject*) {
     PyObject* dial = callout::name("identification_time_s");
     return dial == nullptr ? nullptr : call_mod("engine.appc.sensor_dials", "get", {dial});

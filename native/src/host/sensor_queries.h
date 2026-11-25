@@ -125,6 +125,19 @@ int effective_sensor_range_of(PyObject* ship, double* out);
 // can_detect_rows', a row-less object included.
 int can_detect_objects(PyObject* observer, PyObject* target, bool* refused = nullptr);
 
+// can_detect(observer, target, dist_sq_gu=, apply_concealment=,
+// concealment=) and concealment_at(ship), for perception's walk (T19b part
+// B slice S5, perception_native.cc): the squared distance it already holds,
+// the contest switch it read once, and the density sample it took once for
+// this contact (nullopt: not sampled). can_detect: 1 / 0 (a row-less object
+// or a kernel refusal is 0, counted), or -1. concealment_at: 0 with *out
+// (0.0 for a row-less object or a refusal, counted), or -1.
+// sensor_concealment_at is the second; sensor_can_detect answers through
+// the same row body.
+int can_detect_objects_with(PyObject* observer, PyObject* target, double dist_sq_gu,
+                            bool apply_concealment, const std::optional<double>& concealment);
+int concealment_at_object(PyObject* ship, double* out);
+
 // in_reach(observer, target), is_hidden_by_cloak(target) and the occlusion
 // blocked(observer, target) (occ_now read here), for the contact manager's
 // sweep (T19b part B slice S4, sensor_contacts_native.cc): 1 / 0 (a

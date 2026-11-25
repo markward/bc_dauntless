@@ -12,10 +12,11 @@
 //   body, never an instance or patched GetContainingSet; anything else:
 //   observer.GetContainingSet() by attribute) not a SetClass: the tuple
 //   passed;
-//   else, the observer's position (`_get_xyz`: its GetTranslate; the
-//   transform store's position where the call reaches the stock fixed
-//   getter (method_getters' verdict), else perception's `_get_xyz` called,
-//   counted `python_positions`: the §12 rule), then per record IN ORDER:
+//   else, the observer's position (`_get_xyz`: an ObjectClass's is the
+//   transform store's, GetTranslate's C body, never an instance, overriding
+//   or patched GetTranslate; anything else (fallback: not an ObjectClass)
+//   subsystems._get_xyz called by name, counted `python_positions`), then
+//   per record IN ORDER:
 //     its ship a member of the set's contact view (the DISTINCT live ships,
 //     first-entry order: native_roster.h contact_ships), positions read from
 //     the transform store by `_xform` as contact_index.ship_positions_in
@@ -53,5 +54,19 @@
 namespace dauntless::host::contacts_refresh {
 
 void install(pybind11::module_& m);
+
+// THE ONE BODY EACH, for perception's verdicts (perception_native.cc; C
+// runtime phase 2 T19b part B slice S5). The GIL held; no C++ exception
+// leaves either; -1 has the Python error set.
+
+// `ship`'s transform-store position, as contact_index.ship_positions_in
+// read it (`_xform`, then the store; a stale handle is StaleHandleError).
+int position_of(PyObject* ship, double out[3]);
+
+// perception._surface_gu(dist_sq, ship): `d - r if d > r else 0.0`, d =
+// dist_sq ** 0.5 (pow), r the radius as described above (an ObjectClass's
+// record; anything else its GetRadius by attribute when its class
+// implements it, else 0.0).
+int surface_gu_of(double dist_sq, PyObject* ship, double* out);
 
 }  // namespace dauntless::host::contacts_refresh

@@ -1229,6 +1229,12 @@ def _get_xyz(ship) -> tuple:
     kept as the historical record of why `implements()` and not `hasattr()`
     was the fix; do not read them as describing Torpedo's current class.
     """
+    # WHO STILL CALLS THIS (C runtime phase 2 T19b part B slice S5): the three
+    # call sites of the census above are C now and read an ObjectClass through
+    # this function's C body (subsystems_native.h `object_xyz`; the sensor
+    # kernel has its own). What is left is the contact refresh's fallback for
+    # an observer that is no ObjectClass (contacts_refresh.cc, by name) and
+    # the frozen reference Python under tests/helpers.
     # GetTranslate() returns a TGPoint3 with .x, .y, .z attributes.
     for name in ("GetTranslate", "GetWorldLocation", "GetTranslation", "GetPosition",
                  "GetTranslateXYZ"):

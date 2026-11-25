@@ -6,11 +6,13 @@ app-stage11-12-design.md §8 E2, §12; checkpoint A sweep R1).
 the transform store, each radius from the ship's record and the observer's
 set from its record. ``sys.setprofile`` sees every Python frame entered
 while it runs: none, even for a record type it has never seen (the field
-names come from the type's ``__dataclass_fields__``, read in C). The
-control: an observer with its own ``GetTranslate`` is read through it (on
-method_table.h's honour list), which the profile sees, and counted
-(``contacts_refresh_counts``). An instance ``GetRadius`` or
-``GetContainingSet`` changes Python callers only: native reads the record.
+names come from the type's ``__dataclass_fields__``, read in C). An
+instance ``GetTranslate``, ``GetRadius`` or ``GetContainingSet`` changes
+Python callers only: native reads the store and the record (the
+``GetTranslate`` honour left method_table.h's list at T19b part B slice S5).
+The control: an observer that is no ObjectClass has no record, so its
+position is ``subsystems._get_xyz``'s, which the profile sees, and counted
+(``contacts_refresh_counts``).
 """
 from __future__ import annotations
 
@@ -48,6 +50,19 @@ def _entered(contacts, observer):
     return entered, out
 
 
+class _Observer:
+    """An observer that is no ObjectClass: a set and a position, in Python."""
+
+    def __init__(self, pset):
+        self._set = pset
+
+    def GetContainingSet(self):
+        return self._set
+
+    def GetTranslate(self):
+        return TGPoint3(1.0, 0.0, 0.0)
+
+
 def _fleet(w):
     a = scenes.make_set("A")
     obs = scenes.ship(w, a, "Player", (0.0, 0.0, 0.0), radius=2.0)
@@ -67,11 +82,23 @@ def test_stock_ships_enter_no_python_frame_and_an_override_is_counted():
         assert all(o is not c for o, c in zip(out, contacts))
         assert _h.contacts_refresh_counts() == {"python_positions": 0}
 
-        # The control: an observer with its own GetTranslate.
-        obs.GetTranslate = lambda: TGPoint3(0.0, 0.0, 0.0)
+        # An observer with its own GetTranslate: native reads the store's
+        # position (the origin, not the patch's); a Python caller sees the
+        # patch.
+        obs.GetTranslate = lambda: TGPoint3(500.0, 0.0, 0.0)
         entered, out = _entered(contacts, obs)
-        assert "<lambda>" in entered
-        assert _h.contacts_refresh_counts()["python_positions"] == 1
+        assert entered == []
+        assert out[0].surface_gu.hex() == (math.sqrt(109.0) - 1.0).hex()
+        assert obs.GetTranslate().x == 500.0
+        assert _h.contacts_refresh_counts() == {"python_positions": 0}
+
+        # The control: an observer that is no ObjectClass (no record) is
+        # read through subsystems._get_xyz, in Python, counted.
+        double = _Observer(obs.GetContainingSet())
+        entered, out = _entered(contacts, double)
+        assert "_get_xyz" in entered and "GetTranslate" in entered
+        assert _h.contacts_refresh_counts() == {"python_positions": 1}
+        assert out[0].surface_gu.hex() == (math.sqrt(9.0 * 9.0 + 9.0) - 1.0).hex()
 
         # A ship with its own GetRadius: native reads the record's radius
         # (1.0, not the patch's 99.0); a Python caller sees the patch.

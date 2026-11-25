@@ -1348,9 +1348,6 @@ TRANSITIONAL_UNFLAGGED = {
 # method_table.h honour-list files whose honour is not a native lookup of the
 # name (so no honour: ALLOW row can name it).
 HONOUR_OUTSIDE = {
-    "contacts_refresh.cc": "observer_position's GetTranslate honour runs in Python: a reach "
-                           "that is not the stock getter calls perception._get_xyz, which "
-                           "calls GetTranslate (owner T19b S5)",
 }
 
 UNRESOLVED_ALLOW = {

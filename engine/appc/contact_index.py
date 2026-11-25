@@ -86,8 +86,12 @@ def ship_positions_in(pSet) -> tuple:
     handle. This still reads positions through to the object at query time,
     per the module docstring above — the only change is one bulk
     transform-store call for the whole set instead of one per ship, for
-    callers (engine.appc.perception.perceived_by) that walk every ship in a
-    set once per call."""
+    callers that walk every ship in a set once per call.
+
+    `perception.perceived_by` was that caller; it is C since T19b part B
+    slice S5 and reads the same ships and store positions itself
+    (native/src/host/perception_native.h), so no production code calls this
+    any more: it serves tests and the frozen reference Python."""
     from engine.appc.transform_store import NativeTransformStore, get_store
     store = get_store()
     if type(store) is NativeTransformStore:
