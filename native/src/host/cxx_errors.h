@@ -81,6 +81,9 @@
 // catches std::bad_alloc only; checkpoint A sweep A7-X4).
 // `cxx_set_fault(name, what, kind)` throws `kind` (kFaultKinds below: each
 // C++ exception THE PATTERN maps, with `what` as its message; A7b C1b).
+// `cxx_set_fault(name, what, kind, after)` lets the armed point be reached
+// `after` times first (an int >= 0): the fault is its hit number after + 1
+// (a raise on the Nth of several registrations; T20 slice 20-E).
 // Unset, each point is one null check. Never set in engine/; the conftest per-test
 // reset clears it. tests/unit/test_ovr1_cxx_errors.py drives each point.
 #pragma once
@@ -166,6 +169,7 @@ int call_direct(F&& f) noexcept {
 inline PyObject* g_fault = nullptr;
 inline PyObject* g_fault_what = nullptr;
 inline int g_fault_kind = 0;  // an index into kFaultKinds
+inline long g_fault_skip = 0;  // hits of the armed point still to let pass
 
 // The C++ exceptions the seam throws (`cxx_set_fault`'s third argument).
 // "error_already_set" sets KeyError(what) first; "unknown" throws an int.
@@ -196,6 +200,10 @@ inline constexpr const char* kFaultKinds[] = {
 
 inline void fault_fire(const char* name) {
     if (PyUnicode_CompareWithASCIIString(g_fault, name) != 0) return;
+    if (g_fault_skip > 0) {
+        --g_fault_skip;
+        return;
+    }
     Py_CLEAR(g_fault);
     const int kind = g_fault_kind;
     g_fault_kind = 0;
@@ -212,31 +220,47 @@ inline void fault_point(const char* name) {
     if (g_fault != nullptr) fault_fire(name);
 }
 
-// cxx_set_fault(name_or_None=None, what=None, kind=None), METH_FASTCALL:
-// TEST ONLY. kind None: bad_alloc without `what`, runtime_error with it.
+// cxx_set_fault(name_or_None=None, what=None, kind=None, after=0),
+// METH_FASTCALL: TEST ONLY. kind None: bad_alloc without `what`,
+// runtime_error with it. after: an exact int >= 0.
 // noexcept (pure C API): its own trampoline, so no entry fault point fires in
 // the seam's setter (a probe's teardown `cxx_set_fault(None)` never raises).
 inline PyObject* py_set_fault(PyObject*, PyObject* const* args, Py_ssize_t nargs) noexcept {
     PyObject* v = nargs >= 1 ? args[0] : Py_None;
     PyObject* w = nargs >= 2 ? args[1] : Py_None;
     PyObject* k = nargs >= 3 ? args[2] : Py_None;
+    PyObject* a = nargs >= 4 ? args[3] : nullptr;
+    long skip = 0;
+    bool bad_after = false;
+    if (a != nullptr) {
+        if (!PyLong_CheckExact(a)) {
+            bad_after = true;
+        } else {
+            skip = PyLong_AsLong(a);
+            if (skip < 0) {
+                PyErr_Clear();  // a negative, or too large for a long
+                bad_after = true;
+            }
+        }
+    }
     int kind = w == Py_None ? 0 : 1;
     if (k != Py_None && PyUnicode_Check(k)) {
         kind = -1;
         for (int i = 0; i < static_cast<int>(std::size(kFaultKinds)); ++i)
             if (PyUnicode_CompareWithASCIIString(k, kFaultKinds[i]) == 0) kind = i;
     }
-    if (nargs > 3 || (v != Py_None && !PyUnicode_Check(v)) ||
+    if (nargs > 4 || bad_after || (v != Py_None && !PyUnicode_Check(v)) ||
         (w != Py_None && !PyUnicode_Check(w)) || (k != Py_None && !PyUnicode_Check(k)) ||
         kind < 0) {
         PyErr_SetString(PyExc_TypeError,
-                        "cxx_set_fault(name_or_None=None, what=None, kind=None): kind is one "
-                        "of cxx_errors.h kFaultKinds");
+                        "cxx_set_fault(name_or_None=None, what=None, kind=None, after=0): "
+                        "kind is one of cxx_errors.h kFaultKinds, after an int >= 0");
         return nullptr;
     }
     Py_XSETREF(g_fault, v == Py_None ? nullptr : Py_NewRef(v));
     Py_XSETREF(g_fault_what, v == Py_None || w == Py_None ? nullptr : Py_NewRef(w));
     g_fault_kind = v == Py_None ? 0 : kind;
+    g_fault_skip = v == Py_None ? 0 : skip;
     Py_RETURN_NONE;
 }
 

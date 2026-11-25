@@ -338,6 +338,27 @@ def test_the_fault_seam_can_throw_a_non_memory_exception(fault):
         _h.cxx_set_fault("ai_teardown.silence", 1)
 
 
+def test_the_fault_seam_can_skip_hits_before_it_fires(fault):
+    """`cxx_set_fault(name, what, kind, after)` lets the armed point be
+    reached `after` times first: it fires on the next one, once."""
+    _h.cxx_set_fault("ai_teardown.silence", "third", None, 2)
+    assert _h.ai_teardown_silence([_Owner()]) is None
+    assert _h.ai_teardown_silence([_Owner()]) is None
+    with pytest.raises(RuntimeError, match="^third$"):
+        _h.ai_teardown_silence([_Owner()])
+    assert _h.ai_teardown_silence([_Owner()]) is None   # one shot
+    # Arming again starts the count again; clearing forgets it.
+    _h.cxx_set_fault("ai_teardown.silence", "second", None, 1)
+    _h.cxx_set_fault("ai_teardown.silence", "now")
+    with pytest.raises(RuntimeError, match="^now$"):
+        _h.ai_teardown_silence([_Owner()])
+    for bad in (-1, "1", 1.0, True):
+        with pytest.raises(TypeError):
+            _h.cxx_set_fault("ai_teardown.silence", "x", None, bad)
+    _h.cxx_set_fault(None)
+    assert _h.ai_teardown_silence([_Owner()]) is None
+
+
 def test_a_cxx_exception_in_the_lost_focus_body_is_a_python_error(fault):
     """Checkpoint A sweep A7-X4: `_dispatch_lost_focus`'s C body (the
     lost-focus observer's second argument, a PyCFunction) translates EVERY
