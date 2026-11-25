@@ -15,6 +15,7 @@ With rows the gates are answered from the mirror (no Python gate is
 called); when the rows cannot answer, the prescan falls back to the old
 gate-calling body, counted by name (B13): ``nc.counts()["fire_fallbacks"]``.
 """
+from tests.helpers import main_thread
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -592,18 +593,17 @@ def test_owned_writes_equal_python_descriptor_writes(kind, order):
 
 
 def test_owned_writes_off_the_main_thread_are_refused_first():
-    """`_MAIN_IDENT` not this thread: a weapon record is written on the main
+    """The main thread named another thread: a weapon record is written on the main
     thread only (C runtime phase 2 Task 11; before it the descriptors
     queued the push), so StartFiring's first write (`_add_target`) is
     refused, the thread check first and nothing written, as the oracle's
     record writes are."""
     def off_main(w, mp):
-        main = nc._MAIN_IDENT
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
         # The world's teardown deletes its set, which writes the objects'
         # records: refused off the main thread (C runtime phase 2 Task 8 fix
         # round 1), so it runs back on the main thread (on_close runs first).
-        w.on_close.append(lambda: setattr(nc, "_MAIN_IDENT", main))
+        w.on_close.append(main_thread.restore)
     before = {}
 
     def act_of(seen):

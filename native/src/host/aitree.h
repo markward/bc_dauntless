@@ -159,7 +159,7 @@
 // native_base.h, then the row; aitree.cc owned_get / owned_set), where that
 // is provably the descriptor's answer with no Python run (a str-keyed built
 // dict, the owner class's own descriptor on the type, a row handle; for a write the descriptor's own main-thread test,
-// `get_ident() == native_combat._MAIN_IDENT`, and a value the row holds as
+// store_offmain::on_main_thread(), and a value the row holds as
 // given); anything else (a row-less test double, a stale handle, a value
 // the row cannot hold exactly) is the descriptor
 // through PyObject_GetAttr / SetAttr, which validates, coerces or raises

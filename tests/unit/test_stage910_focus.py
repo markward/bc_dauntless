@@ -21,6 +21,7 @@ decided: B1's rule, a method patched on afterwards is CALLED).
 * `_dispatch_lost_focus` forwards to the same body (and off the main
   thread writes through the descriptors' queue).
 """
+from tests.helpers import main_thread
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -427,7 +428,7 @@ def test_dispatch_lost_focus_off_the_main_thread_is_refused(monkeypatch):
     del log[:]
     fid = nc._fid("ain_has_focus")
     code = nc._push_code("PUSH_INT")
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         ai_driver._dispatch_lost_focus(leaf)
     assert log == []

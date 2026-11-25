@@ -4,11 +4,12 @@ a compute is released (checkpoint A sweep M3, T15-2 F1).
 warp_state.end_flythrough() (every ship), sync_flythrough and reset mutate
 the C registry (native/src/host/travel_native.cc flythrough()) and, for the
 first two, every registered ship's warp state, with no object of their own
-to name: they refuse off native_combat._MAIN_IDENT FIRST, RuntimeError,
+to name: they refuse off the main thread FIRST, RuntimeError,
 nothing written (the AB-2 pattern), and refuse while a released compute
 runs (the compute tripwire, mirror.h). end_flythrough(ship) already
 refused through the ship.
 """
+from tests.helpers import main_thread
 import threading
 import time
 
@@ -61,7 +62,7 @@ def test_off_the_main_thread_nothing_is_written(door, monkeypatch):
     ships = [_flying("A"), _flying("B")]
     before = _snapshot(ships)
     assert before == (ships, [WARPING, WARPING])
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         _DOORS[door]()
     monkeypatch.undo()
@@ -90,7 +91,7 @@ def _motion_ship():
 
 @pytest.mark.parametrize("door", sorted(_DOORS))
 def test_a_released_compute_refuses_the_door(door):
-    """Another thread named the main thread (its `_MAIN_IDENT`) calls the
+    """Another thread named the main thread (tests/helpers/main_thread.py) calls the
     door while the main thread's kernel M step is released: the compute
     tripwire refuses it, nothing written."""
     ships = [_flying("A"), _flying("B")]
@@ -104,14 +105,13 @@ def test_a_released_compute_refuses_the_door(door):
                and time.monotonic() < until):
             time.sleep(0.0005)
         out["depth"] = _h.combat_compute_depth()
-        main_ident = nc._MAIN_IDENT
-        nc._MAIN_IDENT = threading.get_ident()
+        main_thread.set_ident(threading.get_ident())
         try:
             _DOORS[door]()
         except RuntimeError as e:
             out["error"] = str(e)
         finally:
-            nc._MAIN_IDENT = main_ident
+            main_thread.set_ident(None)
         _h.combat_gil_probe_step()
 
     _h.combat_gil_probe_arm(False)

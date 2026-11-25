@@ -1,3 +1,4 @@
+from tests.helpers import main_thread
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import os
 import struct
@@ -555,16 +556,14 @@ def test_the_pump_refuses_inside_a_released_compute(audio, scene):
     from tests.helpers.sdk_ai_world import world
     from tests.unit import test_stage1112_offmain_writers as ow
     ships, _target = world(n_ships=2)
-    real = nc._MAIN_IDENT
-
     def during():
-        nc._MAIN_IDENT = threading.get_ident()
+        main_thread.set_ident(threading.get_ident())
         try:
             _dauntless_host.audio_pump(0.016, None)
         except BaseException as e:      # noqa: BLE001 - asserted below
             return e
         finally:
-            nc._MAIN_IDENT = real
+            main_thread.set_ident(None)
         return None
 
     got = ow._held(lambda: _dauntless_host.combat_motion_step_rows(

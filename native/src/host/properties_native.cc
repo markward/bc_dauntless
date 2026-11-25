@@ -184,7 +184,7 @@ int main_only(PyObject* self, const char* method) {
     if (cls == nullptr) return -1;
     PyErr_Format(PyExc_RuntimeError,
                  "%U.%s: a property template's record is written on the main "
-                 "thread only (native_combat._MAIN_IDENT); nothing was written",
+                 "thread only (the main thread); nothing was written",
                  cls, method);
     Py_DECREF(cls);
     return -1;

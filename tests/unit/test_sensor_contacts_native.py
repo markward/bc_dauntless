@@ -9,6 +9,7 @@ player record keeps its three states; every writer checks the thread first;
 the by-name callouts are read at each call; the App methods are called by
 their C functions.
 """
+from tests.helpers import main_thread
 import gc
 import sys
 import threading
@@ -78,7 +79,7 @@ def _sweep_due_put(value):
 
 
 def _off_main(monkeypatch):
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
 
 
 # ── The names ───────────────────────────────────────────────────────────────
@@ -425,7 +426,7 @@ def test_a_writer_refuses_off_the_main_thread_first(which, monkeypatch):
     _off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="off the main thread"):
         call()
-    nc._MAIN_IDENT = threading.get_ident()
+    main_thread.set_ident(None)
     assert _state() == before
     assert counting.asked == 0 and marks == []
     assert sensors.IsObjectKnown(b) == 1
@@ -468,12 +469,11 @@ def _refusing(real):
     """`real`, called as if off the main thread (the set's own removal is
     main-only, so the thread is moved only around the manager's entry)."""
     def call(pSet, obj):
-        main = nc._MAIN_IDENT
-        nc._MAIN_IDENT = main + 1
+        main_thread.set_ident(threading.get_ident() + 1)
         try:
             return real(pSet, obj)
         finally:
-            nc._MAIN_IDENT = main
+            main_thread.set_ident(None)
     return call
 
 

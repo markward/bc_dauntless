@@ -2,7 +2,7 @@
 A2, spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
 §4.2 A2, ruling 6; our design).
 
-A thread other than ``native_combat._MAIN_IDENT`` never touches the store:
+A thread other than the main thread never touches the store:
 its ``transform_set_position`` / ``_set_rotation`` queue a native record,
 its ``transform_free`` is deferred, both applied in order on the main
 thread by ``native_combat.drain()``; its ``transform_alloc`` raises. No
@@ -154,7 +154,7 @@ def test_offmain_alloc_raises():
     err = out.get("error")
     assert isinstance(err, RuntimeError), out
     assert str(err) == ("transform_alloc: off the main thread "
-                        "(native_combat._MAIN_IDENT)")
+                        "(the main thread)")
     assert _h.transform_live_count() == live
     assert _h.transform_offmain_pending() == 0
 

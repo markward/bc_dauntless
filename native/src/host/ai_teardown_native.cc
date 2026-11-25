@@ -601,7 +601,7 @@ int release_tree_body(PyObject* root, PyObject* spare, ReleaseFrame& f) {
 PyObject* g_release_observer = nullptr;
 
 // THE THREAD CHECK FIRST (Stage 11+12 AB-2, Task 7's pattern; Ruling OVR-1
-// slice 4f): 0 on native_combat._MAIN_IDENT's thread; off it -1 with
+// slice 4f): 0 on the main thread; off it -1 with
 // RuntimeError naming `method`, before anything is read or written (a
 // foreign node's own slot attribute is written by the release itself, not
 // by a node_release that would refuse).
@@ -611,7 +611,7 @@ int main_first(const char* method) {
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "ai_teardown.%s: an AI tree is released on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  method);
     return -1;
 }

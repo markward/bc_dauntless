@@ -19,6 +19,7 @@ inside the END post) or DELETES it (from its set, its last reference
 dropped) must not touch freed memory, and the rest of the walk sees what
 it did.
 """
+from tests.helpers import main_thread
 import gc
 import sys
 import threading
@@ -593,7 +594,7 @@ def test_the_align_duration_is_the_deleted_pythons(max_av):
 
 def test_the_align_duration_answers_off_the_main_thread(monkeypatch):
     """A pure read (15f-F2): it writes nothing, so a thread that is not
-    native_combat._MAIN_IDENT gets the main thread's answer, no refusal."""
+    the main thread gets the main thread's answer, no refusal."""
     from engine.appc import warp
     from engine.appc.subsystems import ImpulseEngineSubsystem
     ship = _ship("W", _set("S"))
@@ -603,7 +604,7 @@ def test_the_align_duration_answers_off_the_main_thread(monkeypatch):
     heading = (0.3, 0.9, 0.1)
     want = warp._align_duration(ship, heading)
     assert 0.5 < want < 8.0
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     got = warp._align_duration(ship, heading)
     monkeypatch.undo()
     assert got.hex() == want.hex()

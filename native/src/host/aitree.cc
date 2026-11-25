@@ -31,6 +31,7 @@
 #include "game_rng.h"          // RandomAI's pick (C runtime phase 2 Task 4)
 #include "method_table.h"      // THE RULE: phase_key's GetShip (Ruling OVR-2)
 #include "object_ids.h"        // phase_key's GetObjID, the ONE C read (Ruling OVR-2)
+#include "store_offmain.h"  // THE main-thread test
 #include "walk_support.h"  // while_handling
 #include "dev_log.h"       // log_swallowed (Ruling OVR-1 slice 4f)
 
@@ -436,7 +437,7 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // nullptr with the import's error (tried again next time). Test-only
 // staleness (our design): a test that deletes engine.appc.native_combat from
 // sys.modules and imports it again leaves this the OLD module, whose
-// `_MAIN_IDENT` and `_enabled` the walk then reads; the engine never
+// `_enabled` the walk then reads; the engine never
 // re-imports it.
 PyObject* combat_module() {
     static PyObject* mod = nullptr;
@@ -444,41 +445,16 @@ PyObject* combat_module() {
     return mod;
 }
 
-// The descriptor's own main-thread test (native_combat.OwnedField's write:
-// `_get_ident() != _MAIN_IDENT` queues): `threading.get_ident` is
-// `PyThread_get_thread_ident()`, compared with the module's `_MAIN_IDENT`
-// read at each call, as the descriptor reads it (Stage 5c Task 2 review h4;
-// our design: the same test, not an equivalent one). 1 on it, 0 off it, -1
-// with an error. No Python runs once the module is imported.
-int on_descriptor_main_thread() {
-    static PyObject* name = nullptr;
-    if (name == nullptr) {
-        name = PyUnicode_InternFromString("_MAIN_IDENT");
-        if (name == nullptr) return -1;
-    }
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
-    if (v == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_SystemError,
-                            "aitree: engine.appc.native_combat has no _MAIN_IDENT");
-        return -1;
-    }
-    if (!PyLong_CheckExact(v)) return 0;    // the descriptor's != then queues
-    const unsigned long ident = PyLong_AsUnsignedLong(v);
-    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
-        PyErr_Clear();                      // out of range: never this thread
-        return 0;
-    }
-    return PyThread_get_thread_ident() == ident ? 1 : 0;
-}
+// THE main-thread test (store_offmain.h on_main_thread: the C ident captured
+// at the module's init; T20 slice 20-F1). 1 on it, 0 off it, -1 with an
+// error. No Python runs.
+int on_descriptor_main_thread() { return store_offmain::on_main_thread(); }
 
 // THE MAIN-THREAD WALK (Stage 9+10 A+B review M-1; our design): every
 // walk entry (run_core: aitree_tick, aitree_run's kinds, the condition
 // refresh and the main-thread halves of the forwarders; and the roster,
-// aitree_tick_all) refuses a thread other than native_combat's
-// `_MAIN_IDENT` (on_descriptor_main_thread, the descriptors' own test)
+// aitree_tick_all) refuses a thread other than
+// the main thread (on_descriptor_main_thread)
 // with RuntimeError, before anything is walked, read or written. Since
 // Track B the walk writes owned fields straight into the rows
 // (`cond_active`, the focus latches, `ain_done_fired`, the verdicts), so
@@ -495,7 +471,7 @@ int require_main_walk() {
     if (main == 0) {
         PyErr_SetString(PyExc_RuntimeError,
                         "aitree: the AI tree walk runs on the main thread only "
-                        "(native_combat._MAIN_IDENT)");
+                        "(the main thread)");
         return -1;
     }
     return 0;
@@ -2089,14 +2065,14 @@ int lost_focus_call(const Ctx& c, PyObject* node) {
     return 0;
 }
 
-// The refusal of an AI write off native_combat._MAIN_IDENT's thread (AB-2;
+// The refusal of an AI write off the main thread (AB-2;
 // C runtime phase 2 Task 17: a node is a native object whose record is
 // written on the main thread only -- the descriptors used to queue it):
 // RuntimeError naming `what`, made FIRST, so nothing runs or is written.
 PyObject* refuse_off_main(PyObject* o, const char* what) {
     PyErr_Format(PyExc_RuntimeError,
                  "%.200s.%s: an AI node or condition is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  o != nullptr ? Py_TYPE(o)->tp_name : "AI", what);
     return nullptr;
 }
@@ -4294,7 +4270,7 @@ int off_main_set_active(PyObject* cond, bool on, int) {
     // refused, nothing written).
     PyErr_Format(PyExc_RuntimeError,
                  "%.200s.%s: an AI node or condition is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  Py_TYPE(cond)->tp_name, on ? "SetActive" : "SetInactive");
     return -1;
 }

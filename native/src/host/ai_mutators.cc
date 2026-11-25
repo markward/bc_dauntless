@@ -693,7 +693,7 @@ PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs
     if (main == 0) {
         PyErr_SetString(PyExc_RuntimeError,
                         "aitree_activate_builder: off the main thread "
-                        "(native_combat._MAIN_IDENT); nothing was run");
+                        "(the main thread); nothing was run");
         return nullptr;
     }
     if (nargs != 1) {
@@ -711,14 +711,14 @@ PyObject* py_activate_builder(PyObject*, PyObject* const* args, Py_ssize_t nargs
 }
 
 // THE MAIN-THREAD RULE for the installs (AB-2; A10 fix round 1 m2): 0 on
-// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// the main thread; off it -1 with RuntimeError naming
 // `entry`, before the arguments are read and the held globals replaced.
 int install_first(const char* entry) {
     const int main = store_offmain::on_main_thread();
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 "%s: off the main thread (the main thread); nothing was written",
                  entry);
     return -1;
 }

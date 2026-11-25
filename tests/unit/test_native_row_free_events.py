@@ -385,7 +385,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     with _spied() as log:
         # native_combat.register sees another thread; the C init runs on
         # this one, so the object gets as far as its transform slot.
-        monkeypatch.setattr(nc, "_get_ident", lambda: -1)
+        monkeypatch.setattr(nc, "_is_main_thread", lambda: False)
         with pytest.raises(RuntimeError, match="off the main thread"):
             MetaNebula()
         monkeypatch.undo()

@@ -1279,7 +1279,7 @@ int main_first(const char* entry) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 "%s: off the main thread (the main thread); nothing was written",
                  entry);
     return -1;
 }

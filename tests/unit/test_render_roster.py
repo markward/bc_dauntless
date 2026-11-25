@@ -16,6 +16,7 @@ is counted (``render_roster_unrowed``); the feed items refuse it
 ``render_roster_entries()`` is ``[(handle, value)]`` in order, the handle
 the entry's LIVE Object row (-1 for none or a freed one). Boots nothing.
 """
+from tests.helpers import main_thread
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 
@@ -238,7 +239,7 @@ def test_the_doors_refuse_off_the_main_thread(monkeypatch):
     thread, before the map changes."""
     s = _ship("s")
     m = fake_instances.make()
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     with pytest.raises(RuntimeError, match="main thread"):
         m[s] = _iid()
     assert s not in m
@@ -260,7 +261,7 @@ def test_every_roster_and_mask_door_refuses_off_the_main_thread(
     """P-2 / P-14: the writers that mutate roster state or the hide mask
     (counts and paths, the force set, the cloak feed's mask writes) check
     the thread like the map's doors."""
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     with pytest.raises(RuntimeError, match="main thread"):
         call()
 

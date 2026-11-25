@@ -1,7 +1,7 @@
 """The shuttle service's C module entry points refuse off the main thread
 FIRST (Ruling T19b-2, D7-4; native/src/host/shuttle_native.h THREADS):
 `tick`, `reset`, `set_enabled` and `on_region_built` raise RuntimeError
-off `native_combat._MAIN_IDENT` before any read or write, so the roster,
+off the main thread before any read or write, so the roster,
 its records and the service's flags are as they were.
 
 `tick` never raises an Exception on the main thread (Ruling T19b-3), but
@@ -9,6 +9,7 @@ the refusal is not one of its `except Exception` paths: the deleted
 Python tick had no thread check, and its swallow covered only its `try`
 body, after the `enabled` early-out. The check sits before both, so the
 refusal propagates (nothing printed, nothing recorded)."""
+from tests.helpers import main_thread
 import threading
 
 import pytest
@@ -31,7 +32,7 @@ def _snapshot():
 
 
 def _off_main(monkeypatch):
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
 
 
 def _flying(world):

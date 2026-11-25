@@ -6679,31 +6679,13 @@ constexpr int kNtChanged = 1;  // set_index.NT_CHANGED: proximity_cache.bump()
 constexpr int kContact = 2;    // set_index.CONTACT: the contact view changed
 constexpr int kDeferred = 4;   // set_index.DEFERRED: the Set row left to Python
 
-// native_combat's own main-thread test (`_get_ident() != _MAIN_IDENT`
-// queues): PyThread_get_thread_ident() against the module's `_MAIN_IDENT`,
-// read at each call (aitree's on_descriptor_main_thread; our design: the
-// same test, not an equivalent one). The module is imported once and held;
-// the import may run Python, so only where a door may. Throws with the
+// THE main-thread test (store_offmain.h on_main_thread: the C ident captured
+// at the module's init; T20 slice 20-F1). No Python runs. Throws with the
 // Python error on failure.
 bool on_main_thread() {
-    static PyObject* mod = nullptr;
-    static PyObject* name = PyUnicode_InternFromString("_MAIN_IDENT");
-    if (mod == nullptr) {
-        mod = PyImport_ImportModule("engine.appc.native_combat");
-        if (mod == nullptr) throw py::error_already_set();
-    }
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
-    if (v == nullptr) {
-        if (PyErr_Occurred()) throw py::error_already_set();
-        throw std::logic_error("set index: engine.appc.native_combat has no _MAIN_IDENT");
-    }
-    if (!PyLong_CheckExact(v)) return false;  // the module's != then queues
-    const unsigned long ident = PyLong_AsUnsignedLong(v);
-    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
-        PyErr_Clear();  // out of range: never this thread
-        return false;
-    }
-    return PyThread_get_thread_ident() == ident;
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) throw py::error_already_set();
+    return main == 1;
 }
 
 void ensure_contact_buckets(Host& h, Key s);  // below
@@ -22173,7 +22155,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // while a compute is released, as register_row does: a released kernel
     // (kernel M) reads and writes the store.
     // THE OFF-MAIN RULE (store_offmain.h; Stage 11+12 Task A2, ruling 6):
-    // off native_combat._MAIN_IDENT's thread the set doors queue a record
+    // off the main thread the set doors queue a record
     // and the free is deferred, all applied in order by native_combat.drain()
     // -- the store is never touched there, so a released compute never sees
     // another thread's write -- and the alloc raises. The tripwire guards
@@ -22190,7 +22172,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (!main_thread())
                   throw std::runtime_error(
                       "transform_alloc: off the main thread "
-                      "(native_combat._MAIN_IDENT)");
+                      "(the main thread)");
               return dauntless::transform_store().alloc();
           },
           "Allocate a transform slot. Returns (index, generation). Main thread "

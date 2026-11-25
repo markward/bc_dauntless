@@ -56,7 +56,7 @@
 // reference to the table for its length, so a touch made by a handler (or
 // another thread) cannot free the arrays under it. The one write to the
 // table's arrays, `proximity_retrigger`'s want-byte patch, is made only on
-// native_combat._MAIN_IDENT's thread: off it (a mod thread's
+// the main thread: off it (a mod thread's
 // SetTriggerType) nothing is patched and the table is dropped at the main
 // thread's next native_combat.drain() (`proximity_offmain_drain`; Track
 // A+B fix round 1, ruling AB-2), so a released report never reads a want

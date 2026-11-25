@@ -1153,7 +1153,7 @@ int list_main_only(const char* method) {
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "_ActiveList.%s: the torpedo registry is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  method);
     return -1;
 }
@@ -1167,7 +1167,7 @@ int entry_main_only(const char* fn) {
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "%s: the torpedo registry is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  fn);
     return -1;
 }

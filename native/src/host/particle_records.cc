@@ -50,7 +50,7 @@ namespace dauntless::host::particles {
 namespace {
 
 // THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A10): 0 on
-// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// the main thread; off it -1 with RuntimeError naming
 // `entry`, before the record is looked up, an argument converted or the
 // delete check made (OD-T6). Every writer below calls it first.
 int main_first(const char* entry) {
@@ -58,7 +58,7 @@ int main_first(const char* entry) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 "%s: off the main thread (the main thread); nothing was written",
                  entry);
     return -1;
 }
@@ -70,7 +70,7 @@ int setter_first(const char* field) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "ParticleRecord.%s: off the main thread (native_combat._MAIN_IDENT); nothing "
+                 "ParticleRecord.%s: off the main thread (the main thread); nothing "
                  "was written",
                  field);
     return -1;

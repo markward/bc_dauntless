@@ -291,7 +291,7 @@ def test_a_pickle_and_a_copy_carry_members_and_slots():
 
 
 def test_an_off_main_write_is_refused_first():
-    """AB-2: every write off native_combat._MAIN_IDENT's thread raises
+    """AB-2: every write off the main thread raises
     RuntimeError before anything is written (the descriptors queued it)."""
     n = SequenceAI(None, "S")
     c = TGCondition()

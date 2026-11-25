@@ -16,6 +16,7 @@ Two kinds of test:
   * PINS on the C alone: what the move could have lost (the thread check, the
     by-name callouts read at each call, the C functions called directly).
 """
+from tests.helpers import main_thread
 import threading
 import types
 
@@ -749,7 +750,7 @@ def test_the_c_sweep_calls_c_and_never_a_patched_name(monkeypatch):
 
 
 def _off_main(monkeypatch):
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
 
 
 class _Counting:
@@ -785,7 +786,7 @@ def test_an_entry_refuses_off_the_main_thread_first(which, monkeypatch):
     _off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="off the main thread"):
         call()
-    nc._MAIN_IDENT = threading.get_ident()
+    main_thread.set_ident(None)
     assert w.trace == [] and counting.asked == 0
     assert _h.sensor_contacts_state() == before
     assert _h.sensor_query_counts() == queries

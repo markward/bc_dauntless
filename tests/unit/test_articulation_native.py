@@ -16,6 +16,7 @@ The behaviour contract is tests/fixtures/p2_articulation_queries_vectors
 * the attribution table answers the box rule, the model's cached answers
   and the SPV preview natively.
 """
+from tests.helpers import main_thread
 import threading
 
 import pytest
@@ -50,8 +51,7 @@ def _ship(leaf=LEAF, parts=None):
 @pytest.fixture
 def off_main(monkeypatch):
     def go():
-        monkeypatch.setattr(native_combat, "_MAIN_IDENT",
-                            threading.get_ident() + 1)
+        main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     return go
 
 

@@ -65,7 +65,7 @@
 // guard, the labels, the announced quarters) is C-held; `breakup_state()`
 // is its TEST-ONLY readback (copies).
 //
-// Main thread, the GIL held. Off the main thread (native_combat._MAIN_IDENT)
+// Main thread, the GIL held. Off the main thread (the main thread)
 // every writer refuses FIRST (AB-2; checkpoint A sweep A10): the
 // breakup_* / severance_* bindings that write (after_wear, drain, reset,
 // forget_instance, on_severed_part, record_hit, sever, reset_ship,

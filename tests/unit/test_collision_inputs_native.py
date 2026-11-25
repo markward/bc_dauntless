@@ -23,6 +23,7 @@
 The contract replay is tests/unit/test_collision_vectors.py (R2). Nothing
 here boots a mission.
 """
+from tests.helpers import main_thread
 import threading
 import time
 
@@ -189,7 +190,7 @@ def test_the_constants_push_refuses_off_the_main_thread(monkeypatch):
     table is unchanged."""
     before = _h.coll_constants()
     k = dict(before, COLLISION_RESTITUTION=0.9)
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     with pytest.raises(RuntimeError, match="off the main thread"):
         _h.coll_push_constants(k)
     monkeypatch.undo()
@@ -393,12 +394,11 @@ def test_a_store_write_refuses_during_the_released_walk(door):
 
 def _offmain(monkeypatch, fn):
     """`fn()` as if on another thread (its doors queue for the drain)."""
-    real = nc._MAIN_IDENT
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     try:
         fn()
     finally:
-        monkeypatch.setattr(nc, "_MAIN_IDENT", real)
+        main_thread.restore()
 
 
 def test_an_offmain_set_on_superseded_by_a_main_write_never_lands(

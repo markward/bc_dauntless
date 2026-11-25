@@ -125,7 +125,7 @@ PyObject* fixed_call1(PyObject* obj, const char* name, PyObject* arg) {
 int not_main(const char* what) {
     PyErr_Format(PyExc_RuntimeError,
                  "FloatRangeWatcher.%s: a watcher is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  what);
     return -1;
 }

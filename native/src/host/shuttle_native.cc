@@ -358,7 +358,7 @@ int main_thread(const char* who, const char* nothing = "nothing was drawn") {
     const int on = store_offmain::on_main_thread();
     if (on < 0) return -1;
     if (on == 0) {
-        PyErr_Format(PyExc_RuntimeError, "%s: the main thread only (native_combat._MAIN_IDENT); %s",
+        PyErr_Format(PyExc_RuntimeError, "%s: the main thread only (the main thread); %s",
                      who, nothing);
         return -1;
     }

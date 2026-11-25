@@ -16,6 +16,7 @@ engine/appc/sensor_detection.py and sensor_occlusion.py is a C entry point
 No Python rule answers anything: the static test at the end fails if a
 ``_py_*`` sensor name comes back in engine/ or native/src.
 """
+from tests.helpers import main_thread
 import contextlib
 import pathlib
 import re
@@ -409,7 +410,7 @@ def _off_main(monkeypatch):
     """Inside: every thread is off the main one, this one included
     (tests/unit/test_ab2_task12_offmain.py)."""
     with monkeypatch.context() as mp:
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
         yield
 
 

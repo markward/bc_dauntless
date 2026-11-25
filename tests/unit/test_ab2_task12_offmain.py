@@ -3,7 +3,7 @@ Ruling CPA-17): the breakup and severance, the damage queues, the death
 queues, throes and walk, HIT_PRESENT and its door the effect drain, the
 particle records, the debris chunks and the BuilderAI activation.
 
-A write to that state from off the main thread (native_combat._MAIN_IDENT)
+A write to that state from off the main thread
 is refused, the thread check FIRST: RuntimeError naming the entry, before
 any argument is converted or any record read, so nothing is written. The
 entry works again once the main thread is back.
@@ -13,8 +13,9 @@ SetCondition and SetMaxCondition are deferred to the main thread's drain as
 before; DestroySystem and AddDamage are now deferred WHOLE (the condition
 write, the destroyed flag, the hole and the hit together), in order.
 
-Off the main thread is faked by moving `_MAIN_IDENT` (test_shuttle_offmain.py
+Off the main thread is faked through tests/helpers/main_thread.py (test_shuttle_offmain.py
 `_off_main`): the C test reads it at each call."""
+from tests.helpers import main_thread
 import contextlib
 import threading
 
@@ -28,7 +29,7 @@ from engine.appc import native_combat as nc
 def _off_main(monkeypatch):
     """Inside: every thread is off the main one, this one included."""
     with monkeypatch.context() as mp:
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
         yield
 
 
@@ -922,7 +923,7 @@ def test_activate_builder_refuses_off_main_before_any_builder_runs(
     with _off_main(monkeypatch):
         with pytest.raises(RuntimeError,
                            match=r"aitree_activate_builder: off the main "
-                                 r"thread \(native_combat\._MAIN_IDENT\); "
+                                 r"thread \(the main thread\); "
                                  r"nothing was run"):
             _h.aitree_activate_builder(builder)
     assert calls == []

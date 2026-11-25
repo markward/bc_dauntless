@@ -57,7 +57,6 @@ desynced (P-3); no production path reaches it. An owner that dies
 without a clear leaves the roster as it leaves the rows' iids: the next
 owner's takeover (or a reset) empties it.
 """
-import threading
 import weakref
 
 _MISSING = object()
@@ -149,10 +148,10 @@ def _require_main(door: str) -> None:
     """THREADS (module docstring): the owner's doors on the main thread
     only, checked before the map changes."""
     nc = _nc()
-    if threading.get_ident() != nc._MAIN_IDENT:
+    if not nc._h.is_main_thread():
         raise RuntimeError(
             "TrackedInstances.%s: off the main thread "
-            "(native_combat._MAIN_IDENT): the render roster is the native "
+            "(the main thread): the render roster is the native "
             "render feeds' input" % door)
 
 

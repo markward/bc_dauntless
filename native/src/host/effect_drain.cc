@@ -28,7 +28,7 @@ namespace cb = dauntless::combat;
 // THREADS (AB-2; checkpoint A sweep A10; Ruling CPA-17 OD-T3; fix round 1
 // m1, m2): the flush and the direct delivery are HIT_PRESENT's doors, and
 // every delivery's; the scopes, sessions, reset and install write the
-// drain's state. 0 on native_combat._MAIN_IDENT's thread; off it -1 with
+// drain's state. 0 on the main thread; off it -1 with
 // RuntimeError naming `entry`, before any state is read, an argument parsed
 // or a batch taken.
 int main_first(const char* entry = "effect_drain", const char* what = "delivered") {
@@ -36,7 +36,7 @@ int main_first(const char* entry = "effect_drain", const char* what = "delivered
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was %s", entry,
+                 "%s: off the main thread (the main thread); nothing was %s", entry,
                  what);
     return -1;
 }

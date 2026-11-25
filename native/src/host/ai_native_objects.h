@@ -51,7 +51,7 @@
 // a root list's (`<name>_keep`, the root left out), a memo's object.
 //
 // THREADS (Stage 11+12 AB-2, Task 7's pattern): every write is made on
-// native_combat._MAIN_IDENT's thread, the check made FIRST: off it a C
+// the main thread, the check made FIRST: off it a C
 // method raises RuntimeError naming the method and writes nothing (the
 // descriptors used to queue it; nothing in the engine writes an AI node off
 // the main thread). That covers the record writes AND the Python-object

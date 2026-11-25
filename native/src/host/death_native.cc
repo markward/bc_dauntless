@@ -63,7 +63,7 @@ PyObject* g_spy = nullptr;
 PyObject* g_stream = nullptr;
 
 // THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A10): 0 on
-// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// the main thread; off it -1 with RuntimeError naming
 // `entry`, before any argument is converted, any draw made or anything read
 // or written (main_first below is retire's, with its own text).
 int entry_first(const char* entry) {
@@ -71,7 +71,7 @@ int entry_first(const char* entry) {
     if (main < 0) return -1;
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
-                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 "%s: off the main thread (the main thread); nothing was written",
                  entry);
     return -1;
 }
@@ -1592,7 +1592,7 @@ int remove_ship(PyObject* ship) { return remove(ship); }
 namespace {
 
 // THE MAIN-THREAD RULE, FIRST (AB-2; checkpoint A sweep A7-X9): 0 on
-// native_combat._MAIN_IDENT's thread; off it -1 with RuntimeError naming
+// the main thread; off it -1 with RuntimeError naming
 // `method`, before anything is read or written (and before the fault
 // point, so an off-main call never throws the seam's fault).
 int main_first(const char* method) {
@@ -1601,7 +1601,7 @@ int main_first(const char* method) {
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "death.%s: an object is retired on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  method);
     return -1;
 }

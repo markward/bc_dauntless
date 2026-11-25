@@ -232,7 +232,7 @@ PyObject* py_apply_chunk(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (on < 0) return nullptr;
     if (on == 0) {
         PyErr_SetString(PyExc_RuntimeError,
-                        "radiation_apply_chunk: the main thread only (native_combat._MAIN_IDENT); "
+                        "radiation_apply_chunk: the main thread only (the main thread); "
                         "nothing was drained");
         return nullptr;
     }

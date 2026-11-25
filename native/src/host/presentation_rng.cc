@@ -158,8 +158,8 @@ int raise_range(Range r, std::int64_t start, std::int64_t stop) {
 }
 
 // THE MAIN THREAD ONLY (native App layer Stage 11+12 Task A2, spec ruling
-// 7): each draw binding refuses a thread other than native_combat's
-// `_MAIN_IDENT` (store_offmain::on_main_thread, the descriptors' own test)
+// 7): each draw binding refuses a thread other than
+// the main thread (store_offmain::on_main_thread)
 // with RuntimeError, before it logs or draws. 0, or -1 with an error.
 int require_main() {
     const int main = dauntless::host::store_offmain::on_main_thread();

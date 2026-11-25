@@ -20,6 +20,7 @@ state: once through the SDK's own Update (``ai_native._force_python``), once
 through the native one, and compares the effects of every step (rows,
 owned fields, latch rows, events in order, counters, both RNG streams).
 """
+from tests.helpers import main_thread
 import sys
 
 import pytest
@@ -347,7 +348,7 @@ def test_the_gate_off_the_main_thread_is_refused_and_counts_nothing(
     sd.reset_counts()
     before = state()
     with monkeypatch.context() as mp:
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
         with pytest.raises(RuntimeError) as e:
             scene.update(1)
     assert str(e.value).startswith("sensor_can_detect:"), e.value
@@ -439,7 +440,7 @@ def test_the_gate_without_a_ship_off_the_main_thread_counts_nothing(
         assert before[1] == 0
         if off_main:
             with monkeypatch.context() as mp:
-                mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+                main_thread.name_main(mp, threading.get_ident() + 1)
                 with pytest.raises(RuntimeError) as e:
                     scene.update(1)
             assert str(e.value).startswith("fire_target_visible_gate:"), e.value

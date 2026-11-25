@@ -1,6 +1,7 @@
 """Pass 4 copies typed charge/reload fields from per-emitter property
 to runtime emitter, in addition to the MaxCondition copy that already works.
 """
+from tests.helpers import main_thread
 import pytest
 
 from engine.appc.ships import ShipClass_Create
@@ -165,7 +166,7 @@ def test_a_child_weapon_lookalike_is_not_written_as_a_record(monkeypatch, parent
         """The module's weapon class, as a test's or a mod's stand-in."""
 
         def __new__(cls, child_name):
-            monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+            main_thread.name_main(monkeypatch, -1)
             return mock.Mock(spec=cls)
 
         def SetProperty(self, p):

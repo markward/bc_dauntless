@@ -21,6 +21,7 @@
 #include "native_base.h"
 #include "objects_native.h"
 #include "properties_native_fns.h"
+#include "store_offmain.h"  // THE main-thread test
 #include "instance_id_type.h"
 
 #include "dauntless/combat/articulation_step.h"
@@ -247,18 +248,12 @@ int bump_part_gen() { return bridge("bump_part_gen", nullptr, 0); }
 // THE MAIN-THREAD RULE for a write that is no object's (the store, the dev
 // override, the attribution table): RuntimeError "<door>: ..." off it.
 int main_only_door(const char* door) {
-    PyObject* m = PyImport_ImportModule("engine.appc.native_combat");
-    if (m == nullptr) return -1;
-    PyObject* ident = PyObject_GetAttrString(m, "_MAIN_IDENT");
-    Py_DECREF(m);
-    if (ident == nullptr) return -1;
-    const unsigned long main_id = PyLong_AsUnsignedLong(ident);
-    Py_DECREF(ident);
-    if (main_id == static_cast<unsigned long>(-1) && PyErr_Occurred()) return -1;
-    if (PyThread_get_thread_ident() == main_id) return 0;
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main == 1) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "%s: articulation's state is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  door);
     return -1;
 }

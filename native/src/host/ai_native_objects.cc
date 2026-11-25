@@ -283,7 +283,7 @@ int main_only(PyObject* self, const char* method) {
     if (main) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "%.200s.%s: an AI node or condition is written on the main thread "
-                 "only (native_combat._MAIN_IDENT); nothing was written",
+                 "only (the main thread); nothing was written",
                  Py_TYPE(self)->tp_name, method);
     return -1;
 }

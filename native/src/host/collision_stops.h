@@ -93,7 +93,7 @@
 //      log);
 //   2. step_memo.forget() in C (every `_tables` dict cleared, every
 //      `_forget_hooks` callable called: the native memo's clear);
-//   3. the native hit: off native_combat._MAIN_IDENT's thread, or a ship /
+//   3. the native hit: off the main thread, or a ship /
 //      player / source handle the fast read cannot decide (no plain dict, a
 //      no row), the whole entry is native_combat.apply_hit's Python
 //      (counted "python_entry"); r_hit = float(combat.

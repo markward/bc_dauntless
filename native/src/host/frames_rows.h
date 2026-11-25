@@ -99,7 +99,7 @@ void refresh_member(pybind11::handle set,
                     const std::vector<pybind11::object>& order);
 
 // THE MEMBERSHIP'S OFF-MAIN RULE (Track A+B fix round 1, ruling AB-2; our
-// design). A set order pushed OFF native_combat._MAIN_IDENT's thread (a mod
+// design). A set order pushed OFF the main thread (a mod
 // thread's AddSet / RemoveSet: a real off-main caller) swaps the order at
 // once -- no compute reads it, as before Task A3 -- but writes no Set row:
 // a released compute (kernel M) writes the mirror and bumps its epoch, and

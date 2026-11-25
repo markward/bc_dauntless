@@ -200,7 +200,7 @@ def test_state_moves_with_a_draw_and_never_with_a_gameplay_draw():
 def test_draw_off_main_raises():
     """Native App layer Stage 11+12 Task A2 (spec ruling 7): P is main
     thread only. Each draw binding called on a thread other than
-    native_combat._MAIN_IDENT raises before it draws or logs; P does not
+    the main thread raises before it draws or logs; P does not
     move."""
     import threading
     seen = []

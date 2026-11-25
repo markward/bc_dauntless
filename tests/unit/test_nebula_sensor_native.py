@@ -13,6 +13,7 @@ spec §3.2). The behaviour contract is p2_nebula_sensor (overlapping
 nebulae restore the full range on leaving one: ruling T3-1, like for
 like).
 """
+from tests.helpers import main_thread
 import threading
 
 import pytest
@@ -90,8 +91,7 @@ def test_a_patched_sensor_method_is_not_what_the_c_path_calls(monkeypatch):
 def test_off_the_main_thread_nothing_is_written(monkeypatch):
     s, sensor = _ship()
     from engine.appc import native_combat
-    monkeypatch.setattr(native_combat, "_MAIN_IDENT",
-                        threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.nebula_sensor_scale(s, 0.5)
     with pytest.raises(RuntimeError, match="main thread"):

@@ -733,7 +733,7 @@ PyObject* set_translate_xyz(PyObject* self, PyObject* const* args,
     if (main == 0) {
         PyErr_SetString(PyExc_RuntimeError,
                         "DebrisChunk.SetTranslateXYZ: off the main thread "
-                        "(native_combat._MAIN_IDENT); nothing was written");
+                        "(the main thread); nothing was written");
         return nullptr;
     }
     static const char* const names[3] = {"x", "y", "z"};

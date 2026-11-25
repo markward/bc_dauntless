@@ -230,7 +230,7 @@ int refuse_off_main(PyObject* self, const char* method) {
     if (cls == nullptr) return -1;
     PyErr_Format(PyExc_RuntimeError,
                  "%U.%s: an object's record is written on the main thread only "
-                 "(native_combat._MAIN_IDENT); nothing was written",
+                 "(the main thread); nothing was written",
                  cls, method);
     Py_DECREF(cls);
     return -1;
@@ -1123,7 +1123,7 @@ int guard_generic_write(cb::Field f, const char* binding) {
     if (!main) {
         PyErr_Format(PyExc_RuntimeError,
                      "%s: %s is an object's record member, written on the main thread "
-                     "only (native_combat._MAIN_IDENT); nothing was written",
+                     "only (the main thread); nothing was written",
                      binding, name);
         return -1;
     }

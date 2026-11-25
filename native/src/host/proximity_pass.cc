@@ -959,7 +959,7 @@ PyObject* offmain_drain_fn(PyObject*, PyObject*) {
     if (main == 0) {
         PyErr_SetString(PyExc_RuntimeError,
                         "proximity_offmain_drain: off the main thread "
-                        "(native_combat._MAIN_IDENT)");
+                        "(the main thread)");
         return nullptr;
     }
     if (!g_offmain_retrigger) Py_RETURN_FALSE;

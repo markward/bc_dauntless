@@ -17,6 +17,7 @@ that shadows an owned field raises at construction (PF2). The walk
 differential's snapshot reads the fields through their descriptors, so a
 row change is seen there (risk 1).
 """
+from tests.helpers import main_thread
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pickle
 
@@ -252,14 +253,13 @@ def test_the_walk_off_the_main_thread_raises_and_writes_nothing(
     handing an off-main write to the descriptor's queue). Superseded by the
     Stage 9+10 A+B review M-1 ruling (our design): since Track B the walk
     writes owned fields straight into the rows, so every walk entry refuses
-    a thread other than `native_combat._MAIN_IDENT` with RuntimeError
+    a thread other than the main thread with RuntimeError
     before anything is walked or written (aitree.cc require_main_walk)."""
     import threading
     from engine.appc import ai_driver
     root, pre, seq, leaf = _stock_tree()
     ai_driver.tick_ai(root, 0.0)
-    monkeypatch.setattr(native_combat, "_MAIN_IDENT",
-                        threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     before = _owned_counts()
     with pytest.raises(RuntimeError, match="main thread"):
         ai_driver.tick_ai(root, 1.0)

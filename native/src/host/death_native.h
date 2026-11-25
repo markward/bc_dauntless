@@ -115,7 +115,7 @@
 // on the production path.
 //
 // Main thread, the GIL held. THREADS (AB-2; checkpoint A sweep A10):
-// off the main thread (native_combat._MAIN_IDENT) every module binding
+// off the main thread (the main thread) every module binding
 // here that writes refuses FIRST, before its arguments are bound or a draw
 // is made (death_queue_*, the throes' begin / blast / final barrage and its
 // observer body fire_final_body / splash / broadcasts / remove, and the

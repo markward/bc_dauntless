@@ -265,7 +265,7 @@ def test_plain_watchers_and_none_are_accepted():
 def _off_main_register(monkeypatch):
     """native_combat.register sees another thread (the C init still runs
     on this one, so the object gets as far as its transform slot)."""
-    monkeypatch.setattr(nc, "_get_ident", lambda: -1)
+    monkeypatch.setattr(nc, "_is_main_thread", lambda: False)
 
 
 def test_a_refused_register_frees_the_transform_slot(monkeypatch):

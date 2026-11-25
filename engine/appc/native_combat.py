@@ -75,18 +75,14 @@ import math
 import os
 import random
 import sys
-import threading
 import traceback
 import weakref
 from types import MappingProxyType as _MappingProxy
 from typing import Mapping
 
-# The main thread's ident (OFF THE MAIN THREAD, below). Bound BEFORE the
-# engine imports: importing effect_queue imports hit_feedback, whose native
-# install is a main-thread door that reads `_MAIN_IDENT` (store_offmain.h
-# on_main_thread; checkpoint A sweep A10), so it must exist by then.
-_get_ident = threading.get_ident
-_MAIN_IDENT = threading.main_thread().ident
+# The main thread's ident is C state (native/src/host/store_offmain.h THE
+# MAIN THREAD'S IDENT, captured at _dauntless_host's init): the test is
+# `_h.is_main_thread()` (T20 slice 20-F1).
 
 from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
@@ -100,6 +96,9 @@ from engine.core import ids as _ids
 # run (Stage 4a). The `_h is None` checks below stay: tests set it to None
 # to reach configure()'s "did not import" message.
 import _dauntless_host as _h
+
+# THE main-thread test (see the note above): the C function, bound once.
+_is_main_thread = _h.is_main_thread
 
 # The mirror is live: configure() found every binding and the self-check
 # passed. Every kernel is native exactly then (_require_live).
@@ -1055,7 +1054,7 @@ def register(obj, kind: str) -> None:
     TRIPWIRE (mirror.h compute_depth) throws for natively."""
     if not available():
         return
-    if _get_ident() != _MAIN_IDENT:
+    if not _is_main_thread():
         raise RuntimeError(
             "native_combat.register(%s, %r) off the main thread: mirror "
             "objects are built on the main thread"
@@ -1284,8 +1283,6 @@ def forget_rows() -> None:
 # any thread); the free list is native, touched only with the GIL held. The
 # Python a drain runs may record more of either.
 
-# _get_ident / _MAIN_IDENT: defined at the top of the module (before its
-# imports), see there.
 # (weakref to the object, re-push function, its argument, label)
 _pending_pushes: collections.deque = collections.deque()
 # More pending frees than this is logged once (a stalled drain).
@@ -1347,10 +1344,6 @@ def _k1_log_kernel_no_fires(names) -> None:
     for name in names:
         _log_once(("k1_no_fire", name), "fire control: %s -- does not fire "
                   "(no_fire %s)" % (_K1_NO_FIRE_TEXT.get(name, name), name))
-
-
-def _off_main() -> bool:
-    return _get_ident() != _MAIN_IDENT
 
 
 def defer_free(h=None, xform=None) -> None:
@@ -1417,7 +1410,7 @@ def _main_or_queue(label, replay=None):
 
         @functools.wraps(fn)
         def push(*args):
-            if _get_ident() != _MAIN_IDENT:
+            if not _is_main_thread():
                 if not args:
                     _queue_push(_NO_OBJECT, _run_queued, (run, None), label)
                     return None
@@ -1514,7 +1507,7 @@ def drain(boundary: bool = False) -> None:
     ProximityCheck.SetTriggerType's re-arm, which drops the pass's table
     for the next pass to rebuild (proximity_pass.h). Neither is a kernel
     session's state, so neither waits for one to close either."""
-    if _off_main():
+    if not _is_main_thread():
         return
     _h.transform_offmain_drain()
     _h.set_index_offmain_drain()
@@ -1604,7 +1597,7 @@ def _obj_id_findable(obj, _findable) -> None:
     h = _h.handle_of(obj)
     if h is None or not available() or (h >> _KIND_SHIFT) != _kind("Object"):
         return
-    if _off_main():
+    if not _is_main_thread():
         _queue_push(obj, _push_obj_id_findable, None, "obj_id_findable")
         return
     _push_obj_id_findable(obj, None)
@@ -1906,7 +1899,7 @@ def bump_part_gen() -> None:
     _part_gen += 1
     _part_epoch += 1
     if _enabled is True:
-        if _off_main():         # the generation as it stands at the drain
+        if not _is_main_thread():         # the generation as it stands at the drain
             _queue_push(_PART_GEN, _push_part_gen, None, "part_gen")
             return
         _h.combat_set_part_gen(_part_gen)
@@ -1996,7 +1989,7 @@ def _leaf_learned(obj) -> None:
     from engine.appc.ships import ShipClass
     if not isinstance(obj, ShipClass):  # _push_extras' is_ship_class rule
         return
-    if _off_main():
+    if not _is_main_thread():
         _queue_push(obj, _repush_leaf_table, None, "part_leaf")
         return
     _repush_leaf_table(obj, None)
@@ -3050,7 +3043,7 @@ def push_player() -> None:
     of the current game) or its row registered: push its handle."""
     if _enabled is not True:
         return
-    if _off_main():
+    if not _is_main_thread():
         _queue_push(_ART, _push_player_queued, None, "player")
         return
     _h.combat_set_player(_player_handle())
@@ -3067,7 +3060,7 @@ def push_art_detached(ship) -> None:
     h = _h.handle_of(ship)
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
         return
-    if _off_main():
+    if not _is_main_thread():
         _queue_push(ship, _push_art_detached_queued, None, "art_detached")
         return
     names = ship.__dict__.get("_parts_detached") or ()
@@ -5480,7 +5473,7 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     before the first load, Stage 7a); off the main thread the call is
     deferred (OFF THE MAIN THREAD)."""
     _require_live()
-    if _off_main():
+    if not _is_main_thread():
         return _dmg_defer(ship, _replay_apply_hit, (
             (ship, damage, hit_point, source),
             dict(normal=normal, ship_instances=ship_instances,
@@ -5571,7 +5564,7 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     context is installed takes a fresh one. Raises before configure()
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
-    if _off_main():
+    if not _is_main_thread():
         return _dmg_defer(sub, _replay_set_condition, (value, killer, ship))
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
                                        _dmg_context())
@@ -5590,7 +5583,7 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     path, else (None: the reused context in use) a fresh context. Raises before configure()
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
-    if _off_main():
+    if not _is_main_thread():
         return _dmg_defer(sub, _replay_damage_system, (ship, amount, source))
     cls = _ship_subsystem_class()
     done = _h.combat_dmg_damage_system(ship, sub, amount, source,
@@ -5621,7 +5614,7 @@ def set_max_condition(sub, value) -> bool:
     counted in damage_counts(). Raises before configure() (apply_hit);
     deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
-    if _off_main():
+    if not _is_main_thread():
         return _dmg_defer(sub, _replay_set_max_condition, value)
     done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
     if done is None:

@@ -256,7 +256,7 @@ int main_only(const char* door) {
     if (on < 0) return -1;
     if (on == 0) {
         PyErr_Format(PyExc_RuntimeError,
-                     "%s: off the main thread (native_combat._MAIN_IDENT)", door);
+                     "%s: off the main thread (the main thread)", door);
         return -1;
     }
     return 0;

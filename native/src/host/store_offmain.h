@@ -3,7 +3,7 @@
 // THE TRANSFORM STORE'S OFF-MAIN RULE (native App layer Stage 11+12 Task
 // A2; spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
 // §4.2 A2, ruling 6; our design). The Stage 3e / 7b off-main rule (a write
-// made on a thread other than native_combat._MAIN_IDENT is queued for the
+// made on a thread other than the main thread is queued for the
 // main thread's drain, never applied there) extended to the transform
 // store's doors (host_bindings.cc):
 //
@@ -11,7 +11,7 @@
 //       queue a record (index, generation, values);
 //   transform_free off the main thread is deferred to the same queue;
 //   transform_alloc off the main thread raises RuntimeError
-//       "transform_alloc: off the main thread (native_combat._MAIN_IDENT)"
+//       "transform_alloc: off the main thread (the main thread)"
 //       (a handle cannot be queued: the caller needs it now; as
 //       native_combat.register does, Stage 3e spec §2.5).
 //
@@ -36,11 +36,19 @@
 // deferral, test_store_offmain.py's held-compute test). Frees and the
 // alloc are unchanged.
 //
-// The main-thread test is the descriptors' own (aitree.cc
-// on_descriptor_main_thread, host_bindings.cc on_main_thread):
-// PyThread_get_thread_ident() against native_combat's `_MAIN_IDENT`, read at
-// each call, so a test that fakes off-main by patching `_MAIN_IDENT` gets
-// this rule too. Presentation P's draws refuse off the main thread by the
+// THE MAIN THREAD'S IDENT (T20 slice 20-F1; Ruling T20-3 F-7; our design)
+// is this file's: `threading.main_thread().ident`, read ONCE at
+// _dauntless_host's init (install) and held in C. on_main_thread() compares
+// PyThread_get_thread_ident() with it and runs no Python; it is THE
+// main-thread test, the one every C writer makes first (aitree.cc
+// on_descriptor_main_thread, host_bindings.cc si::on_main_thread and
+// articulation_native.cc main_only_door are calls of it) and the one engine
+// Python makes (`_dauntless_host.is_main_thread()`). The deleted
+// native_combat `_MAIN_IDENT` global was read by name at each call. A test
+// fakes off-main through the TEST-ONLY `test_set_main_ident(ident | None)`
+// (an int names that thread main, a negative one no thread; None restores
+// the captured ident; cleared with the other seams, tests/helpers/
+// in_flight.py TEST_SEAMS), which every reader follows at once. Presentation P's draws refuse off the main thread by the
 // same test (presentation_rng.cc, ruling 7).
 //
 // The queue is locked (a std::mutex), so it stays sound with no GIL; the
@@ -69,14 +77,14 @@
 
 namespace dauntless::host::store_offmain {
 
-// 1 on native_combat._MAIN_IDENT's thread, 0 off it, -1 with a Python error
-// (the module's import failed, or it has no `_MAIN_IDENT`). The GIL held.
+// 1 on the main thread, 0 off it, -1 with a Python error (the ident was
+// never captured: install did not run). The GIL held; no Python runs.
 int on_main_thread();
 
 // A host-only door the engine calls on the main thread only (Track A+B fix
 // round 1, ruling AB-2: a write to data a released compute reads, with no
 // real off-main caller): off the main thread, RuntimeError "<door>: off
-// the main thread (native_combat._MAIN_IDENT)"; pybind11::error_already_set
+// the main thread (the main thread)"; pybind11::error_already_set
 // on a Python error. The GIL held.
 void require_main(const char* door);
 

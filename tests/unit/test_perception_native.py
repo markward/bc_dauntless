@@ -14,6 +14,7 @@ Two kinds of test:
     called directly, the by-name callouts read at each call, the thread
     check, the refusal of what has no record, no row held across Python).
 """
+from tests.helpers import main_thread
 import threading
 
 import pytest
@@ -412,7 +413,7 @@ def test_concealment_is_sampled_once_per_contact():
 
 
 def _off_main(monkeypatch):
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
 
 
 def _thread_calls(w, near):
@@ -442,7 +443,7 @@ def test_an_entry_refuses_off_the_main_thread_first(which, monkeypatch):
     _off_main(monkeypatch)
     with pytest.raises(RuntimeError, match="off the main thread"):
         call()
-    nc._MAIN_IDENT = threading.get_ident()
+    main_thread.set_ident(None)
     assert asked == []
     assert _h.sensor_counts() == counts and _h.sensor_query_counts() == queries
     call()                                   # the twin: on the main thread it works

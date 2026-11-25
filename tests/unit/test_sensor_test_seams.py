@@ -17,6 +17,7 @@
 
 Both writers are main thread only, the thread checked first.
 """
+from tests.helpers import main_thread
 import contextlib
 import threading
 
@@ -70,7 +71,7 @@ def _latched(a, b):
 @contextlib.contextmanager
 def _off_main(monkeypatch):
     with monkeypatch.context() as mp:
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
         yield
 
 

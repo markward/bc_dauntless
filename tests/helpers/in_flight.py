@@ -127,6 +127,9 @@ def _outage_timing():
 
 
 TEST_SEAMS = (
+    # The main thread's ident (store_offmain.h; tests/helpers/main_thread.py):
+    # None restores the one captured at the module's init.
+    ("test_set_main_ident", (None,)),
     # The AI walk (aitree.cc): the phase-key hook (k1_fight.
     # _deterministic_loop), the walk observer (the walk differential), the
     # lost-focus body's observer (the detach differential).

@@ -3,6 +3,7 @@ Ruling T19b-1; native/src/host/shuttle_native.h): a private game_rng Stream.
 `set_rng(r)` COPIES `r.getstate()` into it, and the dock pick
 (`random.Random.choice`) is `list[_h.shuttle_rng_choice_index(len(list))]`,
 so a seeded run draws exactly as the deleted module-global Random did."""
+from tests.helpers import main_thread
 import copy
 import random
 import threading
@@ -117,13 +118,13 @@ def test_an_empty_choice_raises():
 
 
 def test_off_main_set_rng_refuses_and_keeps_the_stream(monkeypatch):
-    """D7-4: the thread FIRST. Off `native_combat._MAIN_IDENT` set_rng
+    """D7-4: the thread FIRST. Off the main thread set_rng
     raises before it reads the new Random, and the stream is as it was."""
     r = random.Random(11)
     ss.set_rng(r)
     ref = copy.deepcopy(r)
     other = random.Random(12)
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         ss.set_rng(other)
     monkeypatch.undo()
@@ -138,7 +139,7 @@ def test_off_main_choice_index_refuses_and_draws_nothing(monkeypatch, n):
     r = random.Random(13)
     ss.set_rng(r)
     ref = copy.deepcopy(r)
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.shuttle_rng_choice_index(n)
     monkeypatch.undo()

@@ -22,6 +22,7 @@ rule out).
   ``dev_mode.log_swallowed``; a BaseException propagates;
 * an edge on nodes and conditions with no hook makes no Python call.
 """
+from tests.helpers import main_thread
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 from tests.helpers import swallow_observer
 import pytest
@@ -477,7 +478,7 @@ def test_off_the_main_thread_the_active_write_is_refused(monkeypatch):
     cond = _script_cond(log)
     fid = nc._fid("cond_active")
     code = nc._push_code("PUSH_INT")
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         cond.SetActive()
     assert log == []
@@ -962,7 +963,7 @@ def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
     del log[:]
     fid = nc._fid("ain_has_focus")
     code = nc._push_code("PUSH_INT")
-    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.aitree_deactivate_tree(leaf)
     assert log == []
@@ -1358,7 +1359,7 @@ def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_through_c(
 # walk off the main thread would race an older queued push of the same
 # field (the lost update B1 review M-3 closed for the forwarders). Ruled
 # (our design): every walk entry raises RuntimeError off the main thread
-# (`native_combat._MAIN_IDENT`, the descriptors' own test) before anything
+# (store_offmain.h's test) before anything
 # is walked, read or written. The Python-callable forwarders that branch
 # off main (condition_set_active, `_dispatch_lost_focus`, the detach, the
 # mutators) are the off-main paths, above.
@@ -1366,7 +1367,7 @@ def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_through_c(
 def _off_main(mp):
     import threading
     from engine.appc import native_combat as nc
-    mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    main_thread.name_main(mp, threading.get_ident() + 1)
 
 
 def _walked_tree(log):

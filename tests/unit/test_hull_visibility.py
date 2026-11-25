@@ -9,6 +9,7 @@ pushed once, so a later writer (the cloak push, formerly) can no longer
 re-show a hull an earlier one hid. The flush pushes natively: what it pushed
 is read back through `_h.hide_last_flush()` (the renderer's own flag through
 `_h.instance_visible`)."""
+from tests.helpers import main_thread
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -486,10 +487,10 @@ def test_the_mask_doors_refuse_off_the_main_thread(monkeypatch):
     """AB-2: the hide mask is the flush's, the cloak item's and the running
     lights' input; no real off-main writer exists (the host frame, the
     bridge and SPV hides, the scene reconcile), so every writer door
-    refuses off the main thread (native_combat._MAIN_IDENT)."""
+    refuses off the main thread."""
     from engine.appc import native_combat as nc
     m = _roster(5)
-    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    main_thread.name_main(monkeypatch, -1)
     doors = (lambda: hull_visibility.begin_frame(),
              lambda: hull_visibility.begin_frame(frozen=True),
              lambda: hull_visibility.hide(5, "bridge"),

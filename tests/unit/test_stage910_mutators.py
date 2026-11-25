@@ -21,6 +21,7 @@ capture"). Our design unless labelled.
   ``fn(ship, *dep_args, **kwargs)``, the error capture (messages included),
   ``gc_freeze.note_growth()`` by name, a BaseException propagating.
 """
+from tests.helpers import main_thread
 from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import builtins
@@ -918,7 +919,7 @@ def test_the_root_writes_are_native(host_calls):
 
 
 def test_the_activation_off_the_main_thread_is_refused(monkeypatch):
-    """Off native_combat._MAIN_IDENT's thread the root writes are refused
+    """Off the main thread the root writes are refused
     (RuntimeError, nothing written: AB-2; C runtime phase 2 Task 17 -- the
     descriptors used to queue them)."""
     built = PlainAI(None, "x")          # a construction off main raises
@@ -926,7 +927,7 @@ def test_the_activation_off_the_main_thread_is_refused(monkeypatch):
     b = BuilderAI(_ship(), "R", mod)
     b.AddAIBlock("A", "BuilderCreate1")
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        main_thread.name_main(mp, threading.get_ident() + 1)
         with pytest.raises(RuntimeError, match="main thread"):
             ai_driver._activate_builder(b)
     assert ai_fields.get(b, "_activated") is False

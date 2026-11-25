@@ -24,6 +24,7 @@ These call the binding directly; the driver is
 tests/unit/test_native_motion_driver.py. What the kernel commits, field by
 field, is pinned in C++ (native/tests/combat/motion_step_test.cc, traced).
 """
+from tests.helpers import main_thread
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -885,10 +886,10 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
     Debug guard fires on it.
 
     Since Task A2 (store_offmain.h) a store door called off
-    native_combat._MAIN_IDENT never reaches the store (the writes and the
+    the main thread never reaches the store (the writes and the
     free queue for the drain; test_store_offmain.py), so the tripwire guards
     the doors' MAIN-thread halves: the thread here is named the main thread
-    (`_MAIN_IDENT` is its ident) for its calls, so they take those halves.
+    (tests/helpers/main_thread.py) for its calls, so they take those halves.
 
     The effect queue's object append is NOT refused (Track A+B fix round 1,
     ruling AB-1, overruling A1's tripwire there): no released compute reads
@@ -917,12 +918,11 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
                and time.monotonic() < until):
             time.sleep(0.0005)
         out["depth"] = _h.combat_compute_depth()
-        main_ident = nc._MAIN_IDENT
-        nc._MAIN_IDENT = threading.get_ident()
+        main_thread.set_ident(threading.get_ident())
         try:
             _calls()
         finally:
-            nc._MAIN_IDENT = main_ident
+            main_thread.set_ident(None)
         _h.combat_gil_probe_step()
 
     def _calls():
