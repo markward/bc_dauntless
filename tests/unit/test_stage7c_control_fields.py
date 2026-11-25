@@ -301,13 +301,23 @@ def test_set_target_tells_the_set_index_once_per_change():
 
 
 def test_a_target_with_no_truth_value_is_refused():
+    """SetTarget takes the referent's truth first: none is TypeError,
+    counted under `_target`, nothing written. (The test-only raw write
+    raises the truth's own error, nothing written.)"""
     class Bad:
         def __bool__(self):
             raise ValueError("no truth")
     ship, target = _ship(), _ship("Target")
-    ship_members.put(ship, _target=target)
+    ship.SetTarget(target)
+    before = nc.setter_refusals().get("_target", 0)
+    with pytest.raises(TypeError, match="no truth value"):
+        ship.SetTarget(Bad())
+    assert nc.setter_refusals().get("_target", 0) == before + 1
+    assert ship_members.get(ship, "_target") is target
+    assert _dump(ship)["ship_target"] == _row(target)
+    assert _dump(ship)["has_target"] == 1
     with pytest.raises(ValueError, match="no truth"):
-        ship_members.put(ship, _target=Bad())        # the truth is taken first: nothing written
+        ship_members.put(ship, _target=Bad())
     assert ship_members.get(ship, "_target") is target
     assert _dump(ship)["ship_target"] == _row(target)
     assert _dump(ship)["has_target"] == 1
@@ -370,25 +380,42 @@ def test_a_turn_goal_the_row_cannot_hold_is_refused(i):
     assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True     # a refusal clears nothing
 
 
-@pytest.mark.parametrize("name, bad, err", [
-    ("_stationary", "x", ValueError), ("_stationary", 2 ** 63, OverflowError),
-    ("_alert_level", "x", ValueError), ("_alert_level", None, TypeError),
+@pytest.mark.parametrize("setter, name, bad, err, counted, raw_err", [
+    ("SetStationary", "_stationary", "x", ValueError, 0, ValueError),
+    ("SetStationary", "_stationary", 2 ** 63, TypeError, 1, OverflowError),
+    ("SetAlertLevel", "_alert_level", "x", ValueError, 0, ValueError),
+    ("SetAlertLevel", "_alert_level", None, TypeError, 0, TypeError),
 ])
-def test_an_int_field_refuses_what_int_refuses(name, bad, err):
-    """The record's int64 through the test-only raw write (ship_members):
-    int()'s error, or OverflowError past it; nothing written. (The App
-    setters refuse an int past int64 with the deleted descriptor's counted
-    TypeError: test_stage3e_setter_validation's SDK_CASES.)"""
+def test_an_int_field_refuses_what_int_refuses(setter, name, bad, err,
+                                               counted, raw_err):
+    """The App setter takes int(v): int()'s own error, uncounted; an int
+    past the record's int64 is the deleted descriptor's TypeError, counted
+    under the field; nothing written either way. (The test-only raw write:
+    int()'s error, or OverflowError past int64; nothing written.)"""
     ship = _ship()
     was, row = ship_members.get(ship, name), _dump(ship)
+    before = nc.setter_refusals().get(name, 0)
     with pytest.raises(err):
+        getattr(ship, setter)(bad)
+    assert nc.setter_refusals().get(name, 0) == before + counted
+    assert ship_members.get(ship, name) == was
+    assert repr(_dump(ship)) == repr(row)
+    with pytest.raises(raw_err):
         ship_members.put(ship, **{name: bad})
     assert ship_members.get(ship, name) == was
     assert repr(_dump(ship)) == repr(row)
 
 
 def test_the_use_flag_holds_any_truth_as_a_bool():
+    """UseTargetOffsetTG holds int(v)'s truth, read back as a bool (the
+    test-only raw write holds any truth)."""
     ship = _ship()
+    ship.UseTargetOffsetTG(2)
+    assert ship_members.get(ship, "_use_target_offset") is True
+    assert _dump(ship)["_use_target_offset"] == 1
+    ship.UseTargetOffsetTG(0)
+    assert ship_members.get(ship, "_use_target_offset") is False
+    assert _dump(ship)["_use_target_offset"] == 0
     ship_members.put(ship, _use_target_offset=[0])
     assert ship_members.get(ship, "_use_target_offset") is True
     ship_members.put(ship, _use_target_offset="")
@@ -396,16 +423,25 @@ def test_the_use_flag_holds_any_truth_as_a_bool():
 
 
 def test_an_offset_whose_components_float_refuses_is_refused():
+    """set_manual_target_offset (Manual Aim's write) floats every component
+    before it writes: float()'s error, nothing written. (The test-only raw
+    write likewise.)"""
     ship = _ship()
     ship.set_manual_target_offset(TGPoint3(1.0, 2.0, 3.0))
     bad = TGPoint3(0.0, 0.0, 0.0)
     bad.x = "not a number"
     row = _dump(ship)
     with pytest.raises(ValueError):
+        ship.set_manual_target_offset(bad)
+    m = ship_members.get(ship, "_manual_target_offset")
+    assert (m.x, m.y, m.z) == (1.0, 2.0, 3.0)
+    assert ship_members.get(ship, "_use_target_offset") is True
+    assert repr(_dump(ship)) == repr(row)    # nothing written (A4, m17)
+    with pytest.raises(ValueError):
         ship_members.put(ship, _manual_target_offset=bad)
     m = ship_members.get(ship, "_manual_target_offset")
     assert (m.x, m.y, m.z) == (1.0, 2.0, 3.0)
-    assert repr(_dump(ship)) == repr(row)    # nothing written (A4, m17)
+    assert repr(_dump(ship)) == repr(row)
 
 
 def test_the_engine_writers_never_refuse():

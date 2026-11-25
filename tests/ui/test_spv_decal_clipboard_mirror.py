@@ -76,11 +76,8 @@ class _Ship(ArtShip):
         art_members.set_leaf(self, UNRIGGED_LEAF)
         art_members.put(self, poses={})
 
-    def GetHull(self):
-        return self._hull
-
     def GetSensorSubsystem(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetWorldLocation(self):
         return TGPoint3(0.0, 0.0, 0.0)

@@ -52,7 +52,6 @@ class _Ship(ArtShip):
         art_members.set_leaf(self, LEAF)      # pre-cached: no SDK import in tests
         art_members.put(self, poses={})
 
-    def GetHull(self): return self._hull
     def _iter_subsystems(self): return list(self._subs)
 
 

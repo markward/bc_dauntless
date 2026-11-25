@@ -18,7 +18,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import decal_editor
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
-from tests.helpers import art_members
+from tests.helpers import art_members, ship_members
 from tests.helpers.art_ship import ArtShip
 
 UNRIGGED_LEAF = "spvcharacterisationtest"
@@ -122,15 +122,12 @@ class _Ship(ArtShip):
 
     def __init__(self):
         super().__init__()
-        self._hull = _FakeSubsystem()
+        ship_members.put(self, _hull=_FakeSubsystem())
         art_members.set_leaf(self, UNRIGGED_LEAF)
         art_members.put(self, poses={})
 
-    def GetHull(self):
-        return self._hull
-
     def GetSensorSubsystem(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetWorldLocation(self):
         return TGPoint3(0.0, 0.0, 0.0)

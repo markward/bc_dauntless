@@ -681,14 +681,31 @@ class _ShipNameScan(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def _ship_class_names():
-    """The engine's ShipClass and its subclasses, by name."""
+def _ship_class_names(source_dir=ENGINE_DIR):
+    """The engine's ShipClass and its subclasses, by name: the live ones,
+    and every class under `source_dir` whose base names one (read from the
+    source, so a subclass in a module nothing has imported is seen)."""
     from engine.appc.ships import ShipClass
     names, todo = set(), [ShipClass]
     while todo:
         c = todo.pop()
         names.add(c.__name__)
         todo.extend(c.__subclasses__())
+    classes = []
+    for path in sorted(Path(source_dir).rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ClassDef):
+                classes.append((node.name, {
+                    b.id if isinstance(b, ast.Name) else b.attr
+                    for b in node.bases
+                    if isinstance(b, (ast.Name, ast.Attribute))}))
+    grew = True
+    while grew:
+        grew = False
+        for name, bases in classes:
+            if name not in names and bases & names:
+                names.add(name)
+                grew = True
     return names
 
 
@@ -710,6 +727,26 @@ def test_no_engine_module_names_a_retired_ship_attribute():
             if (rel, src) not in ENGINE_SHIP_NAME_ALLOWED:
                 bad.append("%s:%d %s" % (rel, node.lineno, src))
     assert not bad, bad
+
+
+def test_the_ship_classes_include_a_subclass_no_module_imported(tmp_path):
+    """A ShipClass subclass (and its subclass) in a module never imported
+    is a ship class: its own `self.<retired name>` is a hit."""
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "never_imported_rock.py").write_text(
+        "from engine.appc import ships\n"
+        "class NeverImportedRock(ships.ShipClass):\n"
+        "    def f(self):\n        return self._hull\n"
+        "class NeverImportedPebble(NeverImportedRock):\n"
+        "    def g(self):\n        self._ai = None\n",
+        encoding="utf-8")
+    ship_classes = _ship_class_names(tmp_path)
+    assert {"NeverImportedRock", "NeverImportedPebble"} <= ship_classes
+    scan = _ShipNameScan(set(_retired_ship_names()), ship_classes)
+    scan.visit(ast.parse((pkg / "never_imported_rock.py").read_text(
+        encoding="utf-8")))
+    assert [ast.unparse(n) for n in scan.hits] == ["self._hull", "self._ai"]
 
 
 def test_the_engine_ship_name_scan_sees_a_planted_read():

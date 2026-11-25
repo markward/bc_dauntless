@@ -80,11 +80,8 @@ class _FakeShip(ArtShip):
         super().__init__()
         ship_members.put(self, _hull=_FakeSubsystem())
 
-    def GetHull(self):
-        return self._hull
-
     def GetSensorSubsystem(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
 
 class _RiggedShip(_FakeShip):

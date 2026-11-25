@@ -60,9 +60,6 @@ class _FakeShip(ArtShip):
         ship_members.put(self, _hull=_FakeSubsystem())
         self._sensors = _FakeSubsystem()
 
-    def GetHull(self):
-        return self._hull
-
     def GetSensorSubsystem(self):
         return self._sensors
 

@@ -134,14 +134,15 @@ def _old_start(self, match_type=None):
     """The frozen Python body StartGetSubsystemMatch had before E3."""
     if match_type is None:
         return iter(())
-    candidates = [
-        self.GetSensorSubsystem(), self.GetImpulseEngineSubsystem(),
-        self.GetWarpEngineSubsystem(), self.GetTorpedoSystem(),
-        self.GetPhaserSystem(), self.GetPulseWeaponSystem(),
-        self.GetTractorBeamSystem(), self.GetShieldSubsystem(),
-        self.GetPowerSubsystem(), self.GetRepairSubsystem(),
-        self.GetCloakingSubsystem(), self.GetHull(),
-    ]
+    # The raw slots, as the body read them (ship_members: the record, never
+    # a getter a subclass could override).
+    candidates = [ship_members.get(self, name) for name in (
+        "_sensor_subsystem", "_impulse_engine_subsystem",
+        "_warp_engine_subsystem", "_torpedo_system",
+        "_phaser_system", "_pulse_weapon_system",
+        "_tractor_beam_system", "_shield_subsystem",
+        "_power_subsystem", "_repair_subsystem",
+        "_cloaking_subsystem", "_hull")]
     target_class = subsystem_types.subsystem_class_for_ct(match_type)
     if target_class is None:
         return iter(())

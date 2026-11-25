@@ -135,7 +135,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     assert handle_of(ship) is not None
     hit = set(KINDS) & set(ship.__dict__)
     assert not hit, sorted(hit)
-    assert ship.GetHull() is ship.GetHull()
+    assert ship.GetHull() is ship_members.get(ship, "_hull")
     assert ship._shield_hull_box == ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
 
 
@@ -151,7 +151,8 @@ def test_a_mount_slot_reads_exactly_as_an_owned_ref():
         assert getattr(m, name) is getattr(r, name), name
     assert _h._descr_get_is_c(m)
     ship = App.ShipClass_Create()
-    assert ship.GetCloakingSubsystem() is ship.GetCloakingSubsystem() is None
+    assert (ship.GetCloakingSubsystem()
+            is ship_members.get(ship, "_cloaking_subsystem") is None)
     assert ship.IsCloaked() == 0
 
 def test_a_slot_identity_change_pushes_the_mount_order_once(side_effects):
