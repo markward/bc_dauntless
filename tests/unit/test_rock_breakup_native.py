@@ -240,24 +240,39 @@ def test_the_names_are_the_c_entries():
 
 
 def test_the_python_callees_are_read_at_the_call(monkeypatch):
-    """RockClass_Create, register_free_cloud, FreeCloudSpec and the clock
-    stay Python callees named at the call: a patch of each is the one
-    called."""
-    from engine.rocks import minors, rock as rock_mod
+    """RockClass_Create, register_free_cloud, FreeCloudSpec, DeathVfxSpec
+    and the clock stay Python callees named at the call: a patch of each is
+    the one called."""
+    from engine.rocks import death, minors, rock as rock_mod
     import App as app
-    made, clouds = [], []
+    made, clouds, cloud_specs, vfx_specs = [], [], [], []
     real_create = rock_mod.RockClass_Create
+    real_cloud_spec = minors.FreeCloudSpec
+    real_vfx_spec = death.DeathVfxSpec
 
     def create(*a, **k):
         made.append(k["name"])
         return real_create(*a, **k)
+
+    def cloud_spec(*a):
+        cloud_specs.append(real_cloud_spec(*a))
+        return cloud_specs[-1]
+
+    def vfx_spec(*a):
+        vfx_specs.append(real_vfx_spec(*a))
+        return vfx_specs[-1]
     monkeypatch.setattr(rock_mod, "RockClass_Create", create)
     monkeypatch.setattr(minors, "register_free_cloud", clouds.append)
+    monkeypatch.setattr(minors, "FreeCloudSpec", cloud_spec)
+    monkeypatch.setattr(death, "DeathVfxSpec", vfx_spec)
     monkeypatch.setattr(app.g_kUtopiaModule, "GetGameTime", lambda: 123.5)
     rock, pSet = _rock(radius=4.0, name="Callee Rock")
     _h.rock_death_break_up(rock, pSet, "Callee Rock", None)
     assert made and made[0] == "Callee Rock - Remnant"
     assert len(clouds) == 1 and clouds[0].t0 == 123.5
+    assert len(cloud_specs) == 1 and clouds[0] is cloud_specs[0]
+    drained = death.drain_death_vfx()
+    assert len(vfx_specs) == 1 and len(drained) == 1 and drained[0] is vfx_specs[0]
 
 
 def test_an_override_on_the_rock_is_not_asked():

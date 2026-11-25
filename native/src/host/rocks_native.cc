@@ -13,6 +13,7 @@
 #include "presentation_rng.h"
 #include "frames_rows.h"
 #include "rock_ghosts.h"
+#include "dauntless/combat/py_math.h"
 
 #include <algorithm>
 #include <cstring>
@@ -867,7 +868,8 @@ int killer_centre(PyObject* killer, PyObject* pset, double out[3]) {
 }
 
 // effective_radius (engine.rocks.rock): base x GetScale(); base is
-// GetBaseRadius() when set, else the hull's radius (0 with no hull).
+// GetBaseRadius() when set, else the hull's radius (0 with no hull). A twin
+// of the live Python (change both: tests/unit/test_rock_breakup_twins.py).
 int effective_radius(PyObject* rock, double* out) {
     double base;
     Ref b(rock_call(rock, "GetBaseRadius", {}));
@@ -1038,7 +1040,10 @@ int break_up_body(PyObject* rock, PyObject* pset, PyObject* name, PyObject* kill
         Ref m(any_call(hull.get(), "GetMaxCondition", {}));
         if (!m || to_double(m.get(), &parent_max) < 0) return -1;
     } else {
-        parent_max = 2500.0 * std::pow(radius / 0.8, 2.0);  // stats.size_hull
+        // stats.size_hull (a twin: tests/unit/test_rock_breakup_twins.py). `**` is
+        // py_pow: clang folds std::pow(x, 2.0) into x * x, and libm's pow (what
+        // CPython calls) differs from it by an ulp on some radii (2.4).
+        parent_max = 2500.0 * cb::py_pow(radius / 0.8, 2.0);
     }
     double parent_mass;
     Ref mass_o(rock_call(rock, "GetMass", {}));
@@ -1146,7 +1151,7 @@ int break_up_body(PyObject* rock, PyObject* pset, PyObject* name, PyObject* kill
         {
             Ref create(mod_attr("engine.rocks.rock", "RockClass_Create"));
             Ref fragment(create ? PyUnicode_FromString("fragment") : nullptr);
-            Ref hull_v(fragment ? PyFloat_FromDouble(parent_max * std::pow(v_ratio, 2.0 / 3.0))
+            Ref hull_v(fragment ? PyFloat_FromDouble(parent_max * cb::py_pow(v_ratio, 2.0 / 3.0))
                                 : nullptr);
             Ref mass_v(hull_v ? PyFloat_FromDouble(parent_mass * v_ratio) : nullptr);
             Ref kw(mass_v ? Py_BuildValue("{s:O,s:O,s:O,s:O,s:O,s:O}", "family", family.get(),

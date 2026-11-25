@@ -90,6 +90,18 @@ def test_the_helpers_intercept_and_ghost_stand_in(monkeypatch):
     assert [a[:3] for a in seen] == [(rock, pSet, "Seam Rock")]
 
 
+def test_the_ghost_helper_stands_in_at_the_break_up(monkeypatch):
+    death, rock, pSet = _big_rock_in_set()
+    seen = []
+    rock_breakup_seam.ghost(monkeypatch, lambda objs: seen.append(list(objs)))
+    death.begin(rock)
+    # The break-up ran (its pieces joined) and its ghosting was the helper's.
+    remnant = pSet.GetObject("Seam Rock - Remnant")
+    assert remnant is not None
+    assert len(seen) == 1 and seen[0][0] is rock and remnant in seen[0]
+    assert death.ghost_entries() == []
+
+
 def _rig_split(monkeypatch):
     from engine.appc import debris_chunk, hull_breakup
     from tests.unit.test_hull_breakup_parts import _Ship, _part
@@ -153,7 +165,7 @@ def test_the_helpers_intercept_the_chunk_spawn(monkeypatch):
 
 @pytest.mark.parametrize("setter", [
     "rock_death_set_breakup_observer", "rock_death_set_ghost_observer",
-    "breakup_set_chunk_spawn_observer"])
+    "rock_death_set_plan_observer", "breakup_set_chunk_spawn_observer"])
 def test_a_non_callable_observer_is_refused(setter):
     with pytest.raises(TypeError):
         getattr(_h, setter)(3)
@@ -161,14 +173,35 @@ def test_a_non_callable_observer_is_refused(setter):
     getattr(_h, setter)(None)
 
 
-def test_the_clear_turns_the_observers_off():
+def test_the_clear_turns_the_observers_off(monkeypatch):
+    """The slots AND the C observers: after clear() a rock death breaks up,
+    plans and ghosts for real, and the split spawns a real chunk, none of
+    them asking the observer that was set."""
+    asked = []
+
     def fn(*a):
+        asked.append(a)
         return None
     rock_breakup_seam._BREAKUP.fn = fn
     rock_breakup_seam._GHOST.fn = fn
+    rock_breakup_seam._PLAN.fn = fn
     chunk_spawn._SPAWN.fn = fn
     rock_breakup_seam.clear()
     chunk_spawn.clear()
     assert rock_breakup_seam._BREAKUP.fn is None
     assert rock_breakup_seam._GHOST.fn is None
+    assert rock_breakup_seam._PLAN.fn is None
     assert chunk_spawn._SPAWN.fn is None
+    death, rock, pSet = _big_rock_in_set()
+    death.begin(rock)
+    assert pSet.GetObject("Seam Rock - Remnant") is not None
+    assert death.ghost_entries() != []
+    hull_breakup, ship = _rig_split(monkeypatch)
+    try:
+        (chunk,) = hull_breakup.after_wear(ship, 11, now=10.0)
+        assert _h.chunks_live() == [chunk]
+    finally:
+        from engine.appc import debris_chunk
+        debris_chunk.clear(True)
+        hull_breakup.reset()
+    assert asked == []

@@ -29,7 +29,9 @@ WHAT IS STUBBED (presentation, not schedule): a blast's
 ``death_cascade._debris_explosion`` / ``_light`` / ``_death_sound``, the
 final barrage (the C barrage's TEST-ONLY observer,
 ``death_set_final_observer``, since Ruling OVR-1 slice 4d),
-``rocks.death._break_up``; a ``("plan", times)`` op scripts
+the rock death's break-up (its TEST-ONLY observer,
+``rock_death_set_breakup_observer``, since T20 slice 20-R0; the break-up is
+C since 20-R3a); a ``("plan", times)`` op scripts
 ``death_cascade.plan``'s next answer; each ship's the blast's
 ``AddDamage``, the hull cascade's ``DestroySystem``, the SPLASH body's
 splash, the lifetime expiry's splash and begin's plan (the C death bodies'

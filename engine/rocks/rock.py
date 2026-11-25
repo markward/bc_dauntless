@@ -29,7 +29,9 @@ def effective_radius(rock) -> float:
     base radius is 0 (HullProperty.SetRadius sets only the hull), and live the
     host sets it from the mesh extent without SetScale. E1M2 scales its rocks
     3.7-8.5x, so a hull radius alone plans them at ~0.8 GU. (GetRadius() is
-    base x scale itself; reading it here would scale twice.)"""
+    base x scale itself; reading it here would scale twice.) C twin (change
+    both): rocks_native.cc effective_radius; tests/unit/
+    test_rock_breakup_twins.py fails when they differ."""
     base = float(rock.GetBaseRadius())
     if base <= 0.0:
         hull = rock.GetHull()

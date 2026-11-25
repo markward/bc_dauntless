@@ -2,11 +2,12 @@
 //
 // ROCK GHOST PAIRS, NATIVE (native App layer Stage 11+12 Task C3; spec
 // docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §6.2
-// C3, ruling 20). When a rock breaks up (engine/rocks/death.py _break_up),
-// every pair of the rock, its major pieces and its killer is masked from
-// colliding (death._set_pairs, Python, per event) and becomes a GHOST PAIR
-// here: {a, b, time_left = breakup.kGhostMaxTime}, appended by `_ghost` in
-// its order (every pair i < j of the list). The table replaces the deleted
+// C3, ruling 20). When a rock breaks up (rocks_native.h THE BREAK-UP, C
+// since T20 slice 20-R3a), every pair of the rock, its major pieces and its
+// killer is masked from colliding (THE GHOSTING below: the C twin of the
+// deleted death._set_pairs, per event) and becomes a GHOST PAIR here: {a, b,
+// time_left = breakup.kGhostMaxTime}, appended by the ghosting in its order
+// (every pair i < j of the list). The table replaces the deleted
 // `death._ghosts` list, `_advance_ghosts`, `_remove_entries` and
 // collisions.ghost_peer_gone / spheres_clear (their only caller).
 //

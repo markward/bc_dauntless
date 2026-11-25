@@ -636,7 +636,11 @@ py::object spawn_from_parent_body(PyObject* iid, PyObject* origin, PyObject* cel
     const long long parent_id = PyLong_AsLongLong(id_raw);
     Py_DECREF(id_raw);
     if (parent_id == -1 && PyErr_Occurred()) throw py::error_already_set();
-    cb::refuse_during_compute("combat_coll_set_disabled");
+    // (No second compute refusal here: the entry's, after its thread check,
+    // covers the whole body -- on the main thread no released compute can
+    // begin while this runs, since only the main thread releases one and it
+    // runs no Python inside it -- and one placed after spawn_record would
+    // have left the chunk's record live on a refusal.)
     cb::collision_store().state(cb::kCollChunk, key).disabled = {parent_id};
     // _h.chunk_set(chunk, "set", GetContainingSet()).
     const py::object pset = parent_call(origin, "GetContainingSet");

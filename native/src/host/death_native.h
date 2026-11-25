@@ -26,8 +26,9 @@
 //     the subsystem cascade (countdown_walks.h cascade_schedule) -- and,
 //     unless the ship is dying or dead, a critical subsystem, or the ship's
 //     targetable power plant destroyed, begins the death through the one
-//     death entry: `rocks.death.begin(ship, killer=)` for a rock
-//     (rocks_native.h's flag), else `ship_death.begin(ship, killer=)`.
+//     death entry: THE ROCK DEATH (rocks_native.h rocks::begin, called
+//     directly since T20 slice 20-R2) for a rock (rocks_native.h's flag),
+//     else `ship_death.begin(ship, killer=)`.
 //   DamageableObject.DamageSystem(subsystem, amount, source=None) and
 //     DestroySystem(subsystem): the methods (methods/object.def).
 //     DamageSystem: None and `float(amount) <= 0` return; the native entry
