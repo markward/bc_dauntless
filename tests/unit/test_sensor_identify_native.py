@@ -23,6 +23,7 @@ from engine.appc import (contact_refresh, display_names, native_combat as nc,
                          science_scan_labels, sensor_contacts as sc, sensor_dials,
                          sensor_identification as si, unknown_labels)
 from engine.appc.planet import Planet_Create
+from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core.game import _set_current_game
@@ -323,9 +324,11 @@ def test_a_callout_that_moves_the_rows_does_not_lose_the_commit(monkeypatch):
     s, player, sensors = _world()
     a = _ship(s, "a", 500.0)
     sub_h, ship_h = _h.handle_of(sensors), _h.handle_of(a)
-    row_growth.prepare(sub_h)
-    row_growth.prepare(ship_h)
     keep, moved = [], []
+    # Each table's free slots are filled by its cheapest row, before the
+    # native call: the ship made in the callout then costs one object row.
+    row_growth.prepare(sub_h, lambda: SensorSubsystem("pad"), keep)
+    row_growth.prepare(ship_h, DamageableObject, keep)
 
     def display(obj):
         moved.append(row_growth.grow_until_moved(

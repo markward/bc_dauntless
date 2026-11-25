@@ -29,6 +29,7 @@ from engine.appc import (contact_refresh, native_combat as nc, sensor_contacts a
                          unknown_labels)
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
+from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core import game as game_mod
@@ -933,15 +934,14 @@ def test_a_post_that_moves_every_row_mid_sweep_is_safe(monkeypatch):
     a = w.ship("a", 500.0)
     b = w.ship("b", 600.0)
     handle = _h.handle_of(w.player)
-    row_growth.prepare(handle)
     moved = []
+    w.kept = []
+    row_growth.prepare(handle, DamageableObject, w.kept)
 
     def on_post(evt):
         if evt.GetEventType() == NEAR and evt.GetSource() is a and not moved:
-            keep = []
             moved.append(row_growth.grow_until_moved(
-                handle, lambda: ShipClass_Create("BirdOfPrey"), keep))
-            w.kept = keep
+                handle, lambda: ShipClass_Create("BirdOfPrey"), w.kept))
     w.on_post = on_post
     sc.tick(w.player, 0.0)
     assert moved == [True]

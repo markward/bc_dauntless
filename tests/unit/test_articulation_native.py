@@ -345,9 +345,10 @@ def test_pose_for_part_views_the_state_again_after_the_parts_getname():
     record pointer held across it (A64-7)."""
     s = _ship()
     articulation.force_part_pose(s, "native wing", POSE)
-    row_growth.prepare(_h.handle_of(s))
     kept = []
     moved = []
+    from engine.appc.objects import DamageableObject
+    row_growth.prepare(_h.handle_of(s), DamageableObject, kept)
 
     class _Part:
         def GetName(self):

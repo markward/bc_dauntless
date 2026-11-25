@@ -2357,6 +2357,25 @@ def _guard_engine_classes(request):
         _fail_on_mutations(_ENGINE_CLASS_GUARD.check())
 
 
+# ── Fail the test whose native call swallowed a row-growth failure ───────────
+#
+# tests/helpers/row_growth.py moves a mirror row from inside a callout, and
+# the native code under test often swallows what the callout raises (a
+# GetObjID, a __del__, a display hook): the helper's own AssertionError then
+# shows up only as "moved False", or not at all. The helper keeps each
+# failure; one no test took fails that test here, with its reason (fix slice
+# D1, Ruling CPA-62). Only when a test has imported the helper.
+@pytest.fixture(autouse=True)
+def _no_swallowed_row_growth_failure():
+    helper = sys.modules.get("tests.helpers.row_growth")
+    if helper is not None:
+        helper.take_failures()      # a failed test's own are not the next's
+    yield
+    helper = sys.modules.get("tests.helpers.row_growth")
+    if helper is not None:
+        helper.check_no_swallowed_failure()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _silence_undefined_event_summary_atexit():
     """The undefined-event-type summary prints from an atexit hook, which fires

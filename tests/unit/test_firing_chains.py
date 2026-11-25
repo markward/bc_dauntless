@@ -131,17 +131,18 @@ def test_active_chain_groups_reads_the_mode_after_the_chains_length():
     from tests.helpers import row_growth
 
     sys_ = WeaponSystem("Torpedoes")
-    row_growth.prepare(_h.handle_of(sys_))
-    state = {"armed": False, "lens": 0}
+    state = {"armed": False, "lens": 0, "keep": []}
+    row_growth.prepare(_h.handle_of(sys_), lambda: WeaponSystem("Filler"),
+                       state["keep"])
 
     class _Chains(list):
         def __len__(self):
             state["lens"] += 1
             if state["armed"] and state["lens"] == 2:     # 1: the truth test
                 state["armed"] = False
-                keep = state.setdefault("keep", [])
                 state["moved"] = row_growth.grow_until_moved(
-                    _h.handle_of(sys_), lambda: WeaponSystem("Filler"), keep)
+                    _h.handle_of(sys_), lambda: WeaponSystem("Filler"),
+                    state["keep"])
                 sys_.SetFiringChainMode(1)
             return list.__len__(self)
 

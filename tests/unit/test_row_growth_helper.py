@@ -97,11 +97,13 @@ def test_every_use_moves_the_row_and_no_use_pays_for_the_last(monkeypatch):
         keep = []
         # Prepared (as a Mover is at its making): the shrink inside the use
         # is then no reallocation, and the cost is exact.
-        row_growth.prepare(h)
+        row_growth.prepare(h, DamageableObject, keep)
         _size, _capacity, free = _h.combat_row_capacity(h)
+        assert free == 0
+        filled = len(keep)
         monkeypatch.setattr(row_growth, "LIMIT", free + 1)
         assert row_growth.grow_until_moved(h, DamageableObject, keep) is True
-        assert len(keep) <= free + 1
+        assert len(keep) - filled <= free + 1
 
 
 def test_the_row_moved_by_growth_not_by_the_shrink():
@@ -109,7 +111,16 @@ def test_the_row_moved_by_growth_not_by_the_shrink():
     row made the helper reports no move."""
     o = DamageableObject()
     h = _h.handle_of(o)
-    keep = [DamageableObject() for _ in range(70)]
+    # UNPREPARED on purpose (the shrink inside the use is a reallocation),
+    # so by hand: no free slot (an unprepared use refuses to pay many in
+    # the call), and spare capacity for the shrink to give back.
+    keep = []
+    for _ in range(row_growth.LIMIT):
+        size, capacity, free = _h.combat_row_capacity(h)
+        if free == 0 and capacity > size:
+            break
+        keep.append(DamageableObject())
+    assert free == 0 and capacity > size
     made = []
 
     def make():
@@ -126,6 +137,8 @@ def test_a_table_that_never_moves_says_what_it_would_have_cost(monkeypatch):
     monkeypatch.setattr(row_growth, "LIMIT", 0)
     with pytest.raises(AssertionError):
         row_growth.grow_until_moved(h, DamageableObject, [])
+    # Kept for a test whose native call swallowed it; raised here, so taken.
+    assert len(row_growth.take_failures()) == 1
 
 
 class _ReusingTable:
@@ -187,3 +200,92 @@ def test_a_mover_gives_the_spare_capacity_back_when_it_is_made():
     assert float(mover) == 1.0 and mover.moved
     assert _h.combat_row_address(h) != held
     del keep
+
+
+# ── Fix slice D1 (Ruling CPA-62): the free slots are filled BEFORE the native
+# call, by a cheap row of the same table. A use whose in-call maker is a whole
+# ship (twenty-odd subsystem rows each) once paid the object table's free
+# slots in ships, left the subsystem table 200,000 rows long, and every later
+# use on that table ran past LIMIT inside a callout that swallows.
+
+def _free_slots(n):
+    """At least `n` free slots in the object table; a live row's handle."""
+    o = DamageableObject()
+    h = _h.handle_of(o)
+    # A row is freed here as the per-test reset frees every row (an
+    # object's own death only queues its row's free).
+    for gone in [DamageableObject() for _ in range(n)]:
+        _h.combat_unregister(_h.handle_of(gone))
+    assert _h.combat_row_capacity(h)[2] >= n
+    return o, h
+
+
+def test_prepare_fills_the_free_slots_so_the_move_costs_no_more_than_two_rows():
+    o, h = _free_slots(300)
+    keep, made = [], []
+    row_growth.prepare(h, DamageableObject, keep)
+    size, capacity, free = _h.combat_row_capacity(h)
+    assert free == 0 and capacity == size
+    assert len(keep) >= 300
+
+    def make():
+        made.append(1)
+        return DamageableObject()
+
+    held = _h.combat_row_address(h)
+    assert row_growth.grow_until_moved(h, make, keep) is True
+    assert _h.combat_row_address(h) != held
+    assert 1 <= len(made) <= 2
+
+
+def test_a_mover_fills_the_free_slots_when_it_is_made():
+    o, h = _free_slots(300)
+    made = []
+
+    def make():
+        made.append(1)
+        return DamageableObject()
+
+    mover = row_growth.Mover(1.0, h, make)
+    assert _h.combat_row_capacity(h)[2] == 0
+    before = len(made)
+    assert before >= 300
+    assert float(mover) == 1.0 and mover.moved
+    assert 1 <= len(made) - before <= 2
+
+
+def test_a_use_that_was_never_filled_refuses_to_pay_the_free_slots_in_the_call():
+    """Unprepared, with more free slots than IN_CALL_LIMIT: the growth is
+    refused before a row is made (the in-call maker may be a whole ship)."""
+    o, h = _free_slots(row_growth.IN_CALL_LIMIT + 50)
+    made = []
+
+    def make():
+        made.append(1)
+        return DamageableObject()
+
+    with pytest.raises(AssertionError, match="prepare"):
+        row_growth.grow_until_moved(h, make, [])
+    assert made == []
+    assert row_growth.take_failures() != []
+
+
+def test_a_failed_move_is_kept_for_the_test_that_swallowed_it(monkeypatch):
+    """A callout the native code swallows (a GetObjID, a __del__) hides the
+    helper's AssertionError: the failure is kept, a Mover's `moved` raises
+    it, and the suite's per-test check (tests/conftest.py) reads the rest."""
+    o = DamageableObject()
+    h = _h.handle_of(o)
+    assert row_growth.take_failures() == []
+    mover = row_growth.Mover(0, h, DamageableObject)
+    monkeypatch.setattr(row_growth, "LIMIT", 0)
+    try:
+        mover._move()                 # as a swallowing callout would
+    except AssertionError:
+        pass
+    with pytest.raises(AssertionError, match="never moved"):
+        mover.moved
+    with pytest.raises(AssertionError, match="never moved"):
+        row_growth.check_no_swallowed_failure()
+    assert row_growth.take_failures() == []       # the check took them
+    row_growth.check_no_swallowed_failure()

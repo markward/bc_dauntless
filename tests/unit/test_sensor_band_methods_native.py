@@ -25,6 +25,7 @@ import pytest
 import _dauntless_host as _h
 from engine.appc import sensor_dials
 from engine.appc.sets import SetClass
+from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from tests.helpers import row_growth, swallow_observer
@@ -381,9 +382,11 @@ def test_the_dial_read_may_move_every_row(monkeypatch):
     tgt = _ship_at(s, "tgt", 4400.0)             # the probe's near band only
     assert sensors.IsObjectNear(tgt) == 1
     sub_h, ship_h = _h.handle_of(sensors), _h.handle_of(player)
-    row_growth.prepare(sub_h)
-    row_growth.prepare(ship_h)
     keep, moved = [], []
+    # Each table's free slots are filled by its cheapest row, before the
+    # native call: the ship made in the callout then costs one object row.
+    row_growth.prepare(sub_h, lambda: SensorSubsystem("pad"), keep)
+    row_growth.prepare(ship_h, DamageableObject, keep)
 
     def get(name):
         if not moved:

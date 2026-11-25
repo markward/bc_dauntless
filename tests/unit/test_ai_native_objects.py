@@ -468,8 +468,9 @@ def test_sequence_get_ai_reads_the_moved_row_after_int_of_its_index():
     from tests.helpers import row_growth
     seq = SequenceAI(None, "S")
     child = PlainAI(None, "c")
-    row_growth.prepare(_h.handle_of(seq))
     state = {"keep": []}
+    row_growth.prepare(_h.handle_of(seq), lambda: PlainAI(None, "x"),
+                       state["keep"])
 
     class Index:
         def __index__(self):

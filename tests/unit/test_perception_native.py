@@ -25,6 +25,7 @@ from engine.appc import (contact_index, native_combat as nc, perception,
                          set_index, ship_death, subsystems)
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
+from engine.appc.objects import DamageableObject
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import CloakingSubsystem, SensorSubsystem
 from engine.core import ids
@@ -534,7 +535,9 @@ def test_a_callout_that_moves_every_row_mid_walk_is_safe(monkeypatch):
         hidden = sensor_media.subsystems_hidden
         handle = _h.handle_of(w.player)
         if grow:
-            row_growth.prepare(handle)
+            # The object table's free slots are filled by a plain object,
+            # never by the callout's ships (each brings its subsystem rows).
+            row_growth.prepare(handle, DamageableObject, keep)
 
         def growing(obj, *, concealment=None):
             if grow and not moved:
