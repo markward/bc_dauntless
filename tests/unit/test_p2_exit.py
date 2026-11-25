@@ -285,23 +285,34 @@ _FIELD_KINDS = ("f", "v", "i", "fv", "ref", "mount", "ids", "id_lists",
 _TABLE_ACCESSOR = re.compile(
     r"^combat_[a-z0-9]+_(?:get|set)_(?:%s)$" % "|".join(_FIELD_KINDS))
 
+#: Field-id accessors whose names carry neither shape (Ruling CPA-61), each
+#: taking a row handle and a field id: a scalar push, one element of a float
+#: list, a membership test of an id list. Named one by one: `combat_push_`
+#: as a prefix would also take combat_push_codes / combat_push_counts /
+#: combat_push_reset_counts, which name no field.
+_NAMED_FIELD_ACCESSORS = frozenset({
+    "combat_push_scalar", "combat_push_float_at", "combat_ids_contains"})
+
 
 def _generic_mirror_bindings(names):
     """Every generic mirror binding among `names`: the main mirror's
     combat_get_* / combat_set_* (all of them: Ruling T20-1), and any other
     table's accessor of the field-id shape (Ruling CPA-58: the torpedo
     table's eight, combat_torp_get_f ... combat_torp_set_mount, and its
-    combat_torp_set_unrepresentable, are slice 20-G5's too)."""
+    combat_torp_set_unrepresentable, are slice 20-G5's too; Ruling CPA-61:
+    so are the three of _NAMED_FIELD_ACCESSORS)."""
     return sorted(n for n in names
                   if n.startswith(("combat_get_", "combat_set_"))
-                  or _TABLE_ACCESSOR.match(n))
+                  or _TABLE_ACCESSOR.match(n)
+                  or n in _NAMED_FIELD_ACCESSORS)
 
 
 @_slice("20-G5")
 def test_no_generic_mirror_bindings():
     """Clause 2: the host module has no generic field-id accessor: no
-    combat_get_* / combat_set_* entry and none on another table (the
-    torpedo table's combat_torp_get_* / combat_torp_set_*)."""
+    combat_get_* / combat_set_* entry, none on another table (the torpedo
+    table's combat_torp_get_* / combat_torp_set_*), and none of
+    combat_push_scalar / combat_push_float_at / combat_ids_contains."""
     found = _generic_mirror_bindings(dir(_h))
     assert found == [], "%d generic mirror bindings left: %s" % (
         len(found), found)
@@ -316,12 +327,26 @@ def test_the_binding_filter_takes_the_generic_shapes_only():
          "combat_torp_get_mount", "combat_torp_set_mount",
          "combat_torp_set_unrepresentable",
          "combat_torp_set_visual", "combat_torp_add", "combat_coll_set_on",
-         "combat_dmg_set_condition", "combat_k1_walk_offset"]) == [
-        "combat_get_i", "combat_set_f",
+         "combat_dmg_set_condition", "combat_k1_walk_offset",
+         "combat_push_scalar", "combat_push_float_at", "combat_ids_contains",
+         "combat_push_codes", "combat_push_counts",
+         "combat_push_reset_counts", "combat_test_contains"]) == [
+        "combat_get_i", "combat_ids_contains", "combat_push_float_at",
+        "combat_push_scalar", "combat_set_f",
         "combat_torp_get_f", "combat_torp_get_mount", "combat_torp_get_ref",
         "combat_torp_get_v", "combat_torp_set_f", "combat_torp_set_mount",
         "combat_torp_set_ref", "combat_torp_set_unrepresentable",
         "combat_torp_set_v"]
+
+
+def test_the_named_field_accessors_are_live_bindings():
+    """Each of the three named accessors exists today (a misspelt name in
+    the set would match nothing and let the binding outlive 20-G5). Slice
+    20-G5 deletes this test with the bindings and the clause's marker."""
+    assert _NAMED_FIELD_ACCESSORS <= set(dir(_h))
+    assert set(_generic_mirror_bindings(
+        n for n in dir(_h) if n.startswith(("combat_push_", "combat_ids_"))
+    )) == _NAMED_FIELD_ACCESSORS
 
 
 def test_the_binding_filter_sees_the_live_torpedo_accessors():
