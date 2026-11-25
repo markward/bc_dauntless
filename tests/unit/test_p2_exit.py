@@ -37,7 +37,10 @@ ENGINE_DIR = ROOT / "engine"
 
 
 def _slice(name):
-    return pytest.mark.xfail(strict=True, reason="T20 slice %s" % name)
+    """A clause slice `name` finishes: it must FAIL ON ITS ASSERTION until
+    then (an import or setup error is an error, never an expected failure)."""
+    return pytest.mark.xfail(strict=True, raises=AssertionError,
+                             reason="T20 slice %s" % name)
 
 
 # ── Clause 1: no descriptor class in engine/ ────────────────────────────────
@@ -122,13 +125,25 @@ _PLAIN_DESCRIPTORS = (property, types.GetSetDescriptorType,
                       type(collections.namedtuple("_T", "a").a))
 
 
+def _is_plain(value):
+    """A property itself is plain; a property SUBCLASS that brings its own
+    `__get__` / `__set__` / `__delete__` is a bridge wearing its name."""
+    if not isinstance(value, _PLAIN_DESCRIPTORS):
+        return False
+    if isinstance(value, property) and type(value) is not property:
+        return not any(k in vars(c) for c in type(value).__mro__
+                       if c not in (property, object)
+                       for k in ("__get__", "__set__", "__delete__"))
+    return True
+
+
 def _class_descriptor_offenders(cls):
     """The runtime half for one class: every value of its own `vars()` that
     is a data descriptor other than a plain one, or an instance of a
     non-allowed class that defines `__get__` and `__set__`."""
     out = []
     for name, value in vars(cls).items():
-        if isinstance(value, _PLAIN_DESCRIPTORS):
+        if _is_plain(value):
             continue
         t = type(value)
         if (t.__module__, t.__name__) in DESCRIPTOR_TYPES_ALLOWED:
@@ -217,9 +232,18 @@ def test_the_runtime_half_sees_a_planted_data_descriptor():
         def __get__(self, o, t=None):
             return 1
 
+    class PropertyBridge(property):
+        def __set__(self, o, v):
+            pass
+
+    class NamedProperty(property):
+        """A property subclass that changes no descriptor slot."""
+
     class Holder:
         __slots__ = ("slot",)
         bridged = Bridge()
+        prop_bridge = PropertyBridge(lambda self: 1)
+        named_prop = NamedProperty(lambda self: 1)
         deleter = OnlyDelete()
         non_data = NonData()
         prop = property(lambda self: 1)
@@ -231,7 +255,8 @@ def test_the_runtime_half_sees_a_planted_data_descriptor():
     assert _class_descriptor_offenders(Holder.row) == []
     got = _class_descriptor_offenders(Holder)
     assert [g.rsplit(".", 1)[1] for g in got] == [
-        "bridged is a Bridge", "deleter is a OnlyDelete"]
+        "bridged is a Bridge", "prop_bridge is a PropertyBridge",
+        "deleter is a OnlyDelete"]
     # A method-table entry is a C METHOD descriptor (non-data): never found.
     from engine.appc.objects import ObjectClass
     assert not _is_data_descriptor(vars(ObjectClass)["GetName"])
@@ -248,23 +273,68 @@ def test_the_runtime_half_walks_the_classes_that_hold_state():
 
 # ── Clause 2: no generic mirror binding ─────────────────────────────────────
 
+#: A generic accessor is typed by a value KIND and takes a field id (a
+#: `_fid`), whatever table it is spelt for: `combat_set_f(h, fid, v)` on the
+#: main mirror, `combat_torp_get_v(h, fid)` on the torpedo table. The kinds
+#: are the suffixes such bindings carry. A binding named for ONE field or
+#: fact (`combat_torp_set_visual`, `combat_coll_set_on`,
+#: `combat_dmg_set_condition`) is not generic and is no clause of this test.
+_FIELD_KINDS = ("f", "v", "i", "fv", "ref", "mount", "ids", "id_lists",
+                "floats", "scalar", "point", "offset", "vec", "spheres",
+                "unrepresentable")
+_TABLE_ACCESSOR = re.compile(
+    r"^combat_[a-z0-9]+_(?:get|set)_(?:%s)$" % "|".join(_FIELD_KINDS))
+
+
 def _generic_mirror_bindings(names):
+    """Every generic mirror binding among `names`: the main mirror's
+    combat_get_* / combat_set_* (all of them: Ruling T20-1), and any other
+    table's accessor of the field-id shape (Ruling CPA-58: the torpedo
+    table's eight, combat_torp_get_f ... combat_torp_set_mount, and its
+    combat_torp_set_unrepresentable, are slice 20-G5's too)."""
     return sorted(n for n in names
-                  if n.startswith(("combat_get_", "combat_set_")))
+                  if n.startswith(("combat_get_", "combat_set_"))
+                  or _TABLE_ACCESSOR.match(n))
 
 
 @_slice("20-G5")
 def test_no_generic_mirror_bindings():
-    """Clause 2: the host module has no combat_get_* / combat_set_* entry."""
+    """Clause 2: the host module has no generic field-id accessor: no
+    combat_get_* / combat_set_* entry and none on another table (the
+    torpedo table's combat_torp_get_* / combat_torp_set_*)."""
     found = _generic_mirror_bindings(dir(_h))
     assert found == [], "%d generic mirror bindings left: %s" % (
         len(found), found)
 
 
-def test_the_binding_filter_takes_only_the_two_prefixes():
+def test_the_binding_filter_takes_the_generic_shapes_only():
     assert _generic_mirror_bindings(
         ["combat_set_f", "combat_get_i", "combat_kinds", "combat_k1_next",
-         "xcombat_get_i", "sensor_counts"]) == ["combat_get_i", "combat_set_f"]
+         "xcombat_get_i", "sensor_counts",
+         "combat_torp_get_f", "combat_torp_set_f", "combat_torp_get_v",
+         "combat_torp_set_v", "combat_torp_get_ref", "combat_torp_set_ref",
+         "combat_torp_get_mount", "combat_torp_set_mount",
+         "combat_torp_set_unrepresentable",
+         "combat_torp_set_visual", "combat_torp_add", "combat_coll_set_on",
+         "combat_dmg_set_condition", "combat_k1_walk_offset"]) == [
+        "combat_get_i", "combat_set_f",
+        "combat_torp_get_f", "combat_torp_get_mount", "combat_torp_get_ref",
+        "combat_torp_get_v", "combat_torp_set_f", "combat_torp_set_mount",
+        "combat_torp_set_ref", "combat_torp_set_unrepresentable",
+        "combat_torp_set_v"]
+
+
+def test_the_binding_filter_sees_the_live_torpedo_accessors():
+    """The torpedo table's field-id accessors exist today and the filter
+    finds exactly them among the table's bindings (a filter that matched
+    none would let them outlive 20-G5). Slice 20-G5 deletes this test with
+    the bindings and the clause's marker."""
+    live = [n for n in dir(_h) if n.startswith("combat_torp_")]
+    assert set(_generic_mirror_bindings(live)) == {
+        "combat_torp_get_f", "combat_torp_set_f", "combat_torp_get_v",
+        "combat_torp_set_v", "combat_torp_get_ref", "combat_torp_set_ref",
+        "combat_torp_get_mount", "combat_torp_set_mount",
+        "combat_torp_set_unrepresentable"}
 
 
 # ── Clause 3: no row-less sensor query in a stock fight ─────────────────────
@@ -295,6 +365,8 @@ def test_python_rowless_zero_across_a_stock_fight(monkeypatch, tmp_path):
             _h.combat_k2_abandon()
         nc.reset()
     assert counts["python_rowless"] == 0, counts
+    # Nor refused by the kernel (a stale row lands there, not in row-less).
+    assert counts["refused"] == 0, counts
     # The fight asked: a scene with no sensor query would read 0 too.
     assert counts["native"] > 100, counts
 
@@ -362,7 +434,9 @@ def test_the_def_scan_sees_a_row_and_not_a_comment():
 #: What may remain in engine/appc/native_combat.py (Ruling T20-1 D5: the
 #: module name stays, gutted). The PROPOSED list of the 20-Z brief; slice
 #: 20-Z confirms each name against its production callers, deletes the ones
-#: with none and removes the marker.
+#: with none, ADDS what the gutted module must still hold that is not listed
+#: here (its own import bindings, such as `_h`, are in `vars()` too and are
+#: no entry below), and removes the marker.
 NATIVE_COMBAT_SURVIVORS = frozenset({
     # lifecycle
     "configure", "reset", "forget_rows", "counts", "now", "available",
@@ -423,6 +497,11 @@ def test_the_survivor_filter_keeps_dunders_and_families_only():
 
 
 # ── Clause 6: the death entry and the chunk spawn call nothing by name ──────
+#
+# Each test reads ITS function's own body, keyed (file, function). A by-name
+# call moved into a helper the function calls is not seen here: the
+# native-lookup guard (tests/unit/test_native_lookup_guard.py, R3 / R4: no
+# native by-name read of a name bound to a C builtin) is what catches that.
 
 @pytest.fixture(scope="module")
 def lookup_sites():
@@ -443,8 +522,8 @@ def _defines(path, signature):
 
 @_slice("20-R1")
 def test_spawn_components_holds_no_by_name_call(lookup_sites):
-    """Clause 6, the chunk spawn: breakup's spawn_components reaches no
-    Python body by name (the debris chunk spawn is C)."""
+    """Clause 6, the chunk spawn: breakup's spawn_components holds no
+    by-name call of its own (the debris chunk spawn is C)."""
     path = "native/src/host/breakup_native.cc"
     assert _defines(path, "int spawn_components(PyObject* ship")
     found = _by_name_sites(lookup_sites, path, "breakup::spawn_components")
@@ -453,8 +532,8 @@ def test_spawn_components_holds_no_by_name_call(lookup_sites):
 
 @_slice("20-R2")
 def test_begin_death_holds_no_by_name_call(lookup_sites):
-    """Clause 6, the death entry: begin_death reaches no Python body by
-    name (a rock's death is C)."""
+    """Clause 6, the death entry: begin_death holds no by-name call of its
+    own (a rock's death is C)."""
     path = "native/src/host/death_native.cc"
     assert _defines(path, "int begin_death(PyObject* ship")
     found = _by_name_sites(lookup_sites, path, "death::begin_death")
