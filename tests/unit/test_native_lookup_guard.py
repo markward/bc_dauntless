@@ -811,6 +811,8 @@ HELPERS = {
     (_HB + "host_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
+    (_HB + "kernel_drivers.cc", "kernel_drivers::call_mod"): H(mod=0, name=1),
+    (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
     (_HB + "pyhelp.h", "pyhelp::lookup_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::call1"): H(obj=0, name=1),

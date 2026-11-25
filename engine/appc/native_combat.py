@@ -120,9 +120,6 @@ _k1_no_fire_py = dict.fromkeys(_K1_PY_NO_FIRE, 0)
 # "k2_present_unpresentable"): "k2_present_python", the rests a Python batch
 # presented, is pinned at 0 (no Python batch is left).
 _k2_steps = {"k2_present_python": 0}
-# The drain's presentation constants as last sent
-# (combat_k2_present_constants: _k2_present_constants()), None unsent.
-_k2_present_sent = [None]
 # THE ROW OBJECT TABLE (Stage 7e Task 3, spec 2026-11-18-native-app-stage7e-
 # row-tokens-design.md §2.2; C runtime phase 2 Task 5; our design): handle ->
 # object for every row kind is ONE native table (native/src/host/
@@ -635,18 +632,17 @@ def reset() -> None:
     _h.sensor_reset_counts()
     for k in _k2_steps:
         _k2_steps[k] = 0
-    _k2_iids_cache[:] = [None, -1, None]
-    _k2_iids_sent[:] = [_K2_UNSENT, -1]
-    _k2_present_sent[0] = None
+    # THE IIDS CACHE and the drain's presentation constants as last sent
+    # are C (native/src/host/kernel_drivers.h; T20 slice 20-I1a).
+    _h.combat_iids_forget()
+    _h.combat_k2_present_forget()
     torpedo_table_clear()
     global _step, _tick_ships
     _step = None
     _tick_ships = None
     for k in _K4_PY_REFUSALS:
         _k4_refusals_py[k] = 0
-    _k3_iids_sent[:] = [_K2_UNSENT, -1]
     _k3_view_skips[0] = 0
-    _beam_iids_sent[:] = [_K2_UNSENT, -1]
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
     reset_vfx_feed_counts()
@@ -1091,13 +1087,10 @@ def forget_rows() -> None:
     _part_leafed.clear()
     bump_part_gen()     # the cleared mirror's generation is back at 1
     _k4_marked.clear()      # no row it marked is left (Stage 9+10 A1)
-    # Every handle changes (the K2 iids cache is keyed on the map and its
+    # Every handle changes (THE IIDS CACHE is keyed on the map and its
     # version only): the kernels' iids tables, which combat_clear empties,
-    # are built afresh and sent again.
-    _k2_iids_cache[:] = [None, -1, None]
-    _k2_iids_sent[:] = [_K2_UNSENT, -1]
-    _k3_iids_sent[:] = [_K2_UNSENT, -1]
-    _beam_iids_sent[:] = [_K2_UNSENT, -1]
+    # are built afresh and sent again (kernel_drivers.h).
+    _h.combat_iids_forget()
 
 
 # ── Deferred frees and off-main pushes (spec 2026-11-03-kernels-off-the-lock
@@ -3201,8 +3194,8 @@ class _K1Walk:
     every weapon field the kernels write (spec 2026-11-13 §3), so the walk
     offset object, its materialisation and the system pinning that served
     the write-back are gone; since Stage 3d no damage write reaches Python
-    either. K2 and K3 use it too (_K2Walk); `result` is a K1 session's
-    (combat_k1_result)."""
+    either. K3 uses it too (the K2 driver's pin set is C since T20 slice
+    20-I1a); `result` is a K1 session's (combat_k1_result)."""
 
     __slots__ = ("pins", "result")
 
@@ -3630,7 +3623,7 @@ def _run_k0() -> None:
 # only, which own them; the binding applies every damage pulse's writes in one
 # batch after the walk (spec 2026-11-13 §3.2, until Stage 3d) and appends the
 # queue entries (a firing bank's LOOP_STOP, each pulse's HIT_PRESENT /
-# WEAPON_HIT ...). After DONE run_k2 drains the resting contacts the kernel
+# WEAPON_HIT ...). After DONE the driver drains the resting contacts the kernel
 # queued: the drain presents every one natively (native/src/host/
 # k2_present.h, with the constants _k2_send_present_constants sent; Stage
 # 9+10 Task E1): presentation, after the kernel.
@@ -3652,7 +3645,7 @@ def _run_k0() -> None:
 # one. The engine's own classes override one another freely
 # (DamageableObject adds IsDead): the kernel ports those
 # (tests/unit/test_native_k2_override_guard.py, statically, reads
-# _K2_ROLES). Presentation internals are not a mod surface either (ruling
+# k2_beams.h's THE STOOD-IN NAMES). Presentation internals are not a mod surface either (ruling
 # Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2): the drain
 # presents every rest natively (Stage 9+10 Task E1; the deleted
 # hit_feedback.beam_contact / host_loop._phaser_contact), reading the bank's
@@ -3662,135 +3655,19 @@ def _run_k0() -> None:
 # differentials and the golden spies see the drain's presentation through
 # the TEST-ONLY presentation observer (presentation_observer.h).
 
-_k2_done_id = None
-_k2_hl = None
-_k2_cheats = None
+# The K2 driver (k2_phasers) is ONE native call since T20 slice 20-I1a:
+# native/src/host/kernel_drivers.h, THE K2 STEP (its order, its by-name
+# calls and its refusal lines), on the session pieces of kernel_session.h.
+# Its frozen Python is tests/helpers/oracle_k2.py's (the loop body); the
+# driver Python it replaced (run_k2, _run_k2, _K2PhaserContext, _K2Walk,
+# _k2_player_handle, the refusal texts, the presentation constants' send,
+# k2_snapshot_stock and the _K2_ROLES table) is gone. The static override
+# guard reads THE STOOD-IN NAMES from k2_beams.h itself
+# (tests/unit/test_native_k2_override_guard.py).
 
-_K2_SUBSYSTEM_NAMES = ("GetWorldLocation", "GetPosition", "_climb_to_ship")
-_K2_OBJECT_NAMES = ("IsDead", "IsHidden", "GetWorldLocation",
-                    "GetWorldRotation", "GetContainingSet", "GetScale",
-                    "GetRadius", "GetBaseRadius", "GetShields")
-#: role -> (module, stock class name, the names it stands in for), in
-#: isinstance order (a bank is a WeaponSystem, not a PhaserSystem): THE
-#: STOOD-IN NAMES of k2_beams.h, which the static override guard
-#: (tests/unit/test_native_k2_override_guard.py) checks the engine's own
-#: classes against.
-_K2_ROLES = (
-    ("bank", "engine.appc.weapon_subsystems", "PhaserBank",
-     _K2_SUBSYSTEM_NAMES + (
-         "IsFiring", "IsBeamOn", "take_dwell", "accumulate_dwell",
-         "_strip_emit_position", "_emitter_world_position", "GetLength",
-         "GetDirection", "GetUp", "GetArcWidthAngles", "GetArcHeightAngles",
-         "IsDisabled", "IsDestroyed",
-         # THE DAMAGE PULSE (native damage Task 4) reads their values.
-         "GetMaxDamage", "GetMaxDamageDistance", "GetDamageRadiusFactor")),
-    ("system", "engine.appc.weapon_subsystems", "PhaserSystem",
-     _K2_SUBSYSTEM_NAMES + (
-         "GetNumWeapons", "GetWeapon", "GetNumChildSubsystems",
-         "GetChildSubsystem", "IsOn", "IsDisabled", "IsDestroyed",
-         "GetPowerLevel", "PP_LOW")),
-    ("shield", "engine.appc.subsystems", "ShieldSubsystem",
-     _K2_SUBSYSTEM_NAMES + ("HasShields", "IsOn", "IsDisabled",
-                            "IsDestroyed")),
-    ("cloak", "engine.appc.subsystems", "CloakingSubsystem",
-     _K2_SUBSYSTEM_NAMES + ("IsCloaking", "IsDecloaking")),
-    ("subsystem", "engine.appc.subsystems", "ShipSubsystem",
-     _K2_SUBSYSTEM_NAMES),
-    ("ship", "engine.appc.ships", "ShipClass",
-     _K2_OBJECT_NAMES + ("GetPhaserSystem", "GetTargetSubsystem",
-                         "is_using_target_offset", "GetTargetOffsetTG",
-                         "GetCloakingSubsystem")),
-    ("object", "engine.appc.objects", "ObjectClass", _K2_OBJECT_NAMES),
-)
-
-# The host_io module the K2 driver reads (k2_snapshot_stock).
-_k2_host_io = None
-# [weakref.ref(ship_instances), its version, the iids table built on them].
-# WEAK (our design, Stage 4c fixes §2): the map is keyed by ships, and held
-# here it kept a dropped scene's ships alive until reset() or forget_rows.
-# Nothing needs the map itself: the table holds handles, and the kernels
-# keep their own copies. A dead ref is never `is` a live map's ref, so a
-# new map at a dead one's address is still a different key.
-_k2_iids_cache = [None, -1, None]
-# The key of the iids table the kernel holds (it keeps it across sessions):
-# [the cache's weakref.ref to ship_instances, or None, version]; _K2_UNSENT
-# before any, and again after forget_rows (every handle changes, and
-# combat_clear empties the table). Weak through the cache's ref, as it.
-_K2_UNSENT = object()
-_k2_iids_sent = [_K2_UNSENT, -1]
-
-
-def k2_snapshot_stock(host_loop_module) -> None:
-    """Called by host_loop once it has defined the `cb.phasers` loop body:
-    the modules the K2 driver reads."""
-    global _k2_host_io, _k2_hl, _k2_cheats
-    from engine import host_io
-    import engine.dev_combat_cheats as cheats
-    _k2_host_io = host_io
-    _k2_hl, _k2_cheats = host_loop_module, cheats
-
-
-def _k2_done() -> int:
-    global _k2_done_id
-    if _k2_done_id is None:
-        _k2_done_id = _h.combat_k2_kinds()["DONE"]
-    return _k2_done_id
-
-
-#: What each K2 refusal means, and its outcome, for its one log line
-#: (k2_beams.h REFUSALS).
-_K2_REFUSAL_TEXT = {
-    "unslotted_ship": "a ship with no mirror row -- its beam step skipped",
-    "not_ship_class": "a ship that is not a ShipClass -- its beam step "
-                      "skipped",
-    "part_stale": "a posed part slot the walk reads is stale -- that ship's "
-                  "or bank's beam step skipped",
-    "stale_row": "a row the walk reads is gone or unnamed -- that ship's or "
-                 "bank's beam step skipped",
-    "stub_or_unplaced": "a ship or target with no placed transform -- that "
-                        "ship's or bank's beam step skipped",
-    "gate": "a phaser system whose offline gate the mirror cannot read -- "
-            "its ship's beam step skipped",
-    "other": "a phaser system or bank the walk cannot read -- that ship's "
-             "or bank's beam step skipped",
-    "system_stop": "an offline phaser system with a child the walk cannot "
-                   "stop -- its ship's beam step skipped",
-    "bank_stop": "a firing bank whose stop the walk cannot log -- the bank "
-                 "skipped",
-    "can_detect": "a sensor question the mirror cannot answer -- not "
-                  "detected, the bank stops",
-    "aim_point": "an aim point the mirror cannot read -- the bank does not "
-                 "fire",
-    "shields_block": "a target's shields the mirror cannot read -- the bank "
-                     "does not fire",
-    "bubble": "a shield bubble the mirror cannot compute -- the pulse "
-              "misses",
-    "resolve_hit": "a hit point the mirror cannot trace -- the pulse misses",
-    "blocker": "a beam blocker the mirror cannot decide -- the beam is "
-               "unblocked",
-    "pulse_context": "a damage context the mirror cannot hold -- the pulse "
-                     "is not applied",
-    "pulse_unrepresentable": "a target the mirror cannot name whole -- the "
-                             "pulse is not applied",
-    "pulse_level": "a phaser power level with no intensity -- the pulse is "
-                   "not applied",
-    "pulse_fallback": "a hit the native damage chain cannot apply -- the "
-                      "pulse is not applied",
-    # The drain's (k2_present.h; E1 review M2), named by combat_k2_drain.
-    "k2_present_unpresentable": "a resting contact the drain cannot present "
-                                "(its shields unknown, a power level with "
-                                "no intensity, an instance with no view "
-                                "offset) -- nothing is drawn for it",
-}
-
-
-def _k2_log_refusals(names) -> None:
-    """The K2 refusals counted for the first time (DONE's refused_new): one
-    line each (spec 2026-11-13 §4.1)."""
-    for name in names:
-        _log_once(("k2_refusal", name), "phasers: %s this tick "
-                  "(k2_refusal %s)" % (_K2_REFUSAL_TEXT.get(name, name),
-                                        name))
+#: THE IIDS CACHE's holders (kernel_drivers.h): each kernel keeps its own
+#: table, so each has its own sent key, in C (Ruling T20-6 I1-5).
+_IIDS_K2, _IIDS_K3, _IIDS_BEAM = 0, 1, 2
 
 
 def _k2_ship_handles(ships) -> list:
@@ -3801,54 +3678,17 @@ def _k2_ship_handles(ships) -> list:
     return _h.combat_k2_scan_rows(ships, _kind("Object"), _KIND_SHIFT)
 
 
-class _K2Walk(_K1Walk):
-    """run_k2's pin set (k2_beams.h, PINNING): what a damage pulse's
-    entries name (the binding's resolver pins them) and what a drained rest
-    names."""
-
-    __slots__ = ()
-
-
-def _k2_player_handle() -> int:
-    """combat.shields_block's player, as a handle (-1: None, or an object
-    with no Object row, which never equals a walked target's)."""
-    import App
-    try:
-        game = (App.Game_GetCurrentGame()
-                if hasattr(App, "Game_GetCurrentGame") else None)
-        player = (game.GetPlayer()
-                  if game is not None and hasattr(game, "GetPlayer")
-                  else None)
-    except Exception:
-        player = None
-    h = slot(player) if player is not None else None
-    return REF_NONE if h is None else h
-
-
 def _k2_iids(ship_instances) -> dict:
     """{Object handle: iid} for a TrackedInstances, cached on (the map, its
-    version): a live object's handle never changes (Stage 3e deleted _drop;
-    only a test's forget_rows changes every handle, and it empties this
-    cache)."""
-    c = _k2_iids_cache
-    if c[0] is not None and c[0]() is ship_instances \
-            and c[1] == ship_instances.version:
-        return c[2]
-    table = _iids_table(ship_instances)
-    c[:] = [weakref.ref(ship_instances), ship_instances.version, table]
-    return table
+    version), weakly: THE IIDS CACHE (kernel_drivers.h)."""
+    return _h.combat_iids_table(ship_instances)
 
 
 def _iids_table(ship_instances) -> dict:
     """{Object handle: iid} for any mapping of ship -> iid, built now (a
-    ship with no row is left out). _k2_iids caches it per TrackedInstances
-    version; the beam feed builds it every call for a plain mapping."""
-    table = {}
-    for ship, iid in ship_instances.items():
-        h = slot(ship)
-        if h is not None:
-            table[h] = iid
-    return table
+    ship with no row is left out): the beam feed's and K3's for a plain
+    mapping."""
+    return _h.combat_iids_build(ship_instances)
 
 
 _UNSET = object()
@@ -3857,44 +3697,43 @@ _UNSET = object()
 class _K2Context:
     """The per-step context the kernel cannot read from the mirror
     (k2_beams.h, K2Context), sent once at begin (no Python runs mid-walk):
-    the iids table only when its key differs from the one the kernel holds,
-    the cheat flag (and the player only while it is on), and the viewing
-    set's view offset only while some ship has an instance."""
+    the iids table only when its key differs from the one the kernel holds
+    (THE IIDS CACHE, kernel_drivers.h), the cheat flag (and the player only
+    while it is on), and the viewing set's view offset only while some ship
+    has an instance. The beam feed's and (as _K3Context) K3's; K2's own is
+    C since T20 slice 20-I1a."""
 
     __slots__ = ("instances", "version", "iids", "cheat", "player", "view",
-                 "staged", "sent")
+                 "sent")
 
     def __init__(self, ship_instances, sent=None) -> None:
-        # The key of the iids table the kernel holds: K2's (_k2_iids_sent),
-        # or K3's own (_k3_iids_sent): each kernel keeps its own table.
-        self.sent = _k2_iids_sent if sent is None else sent
+        # The holder whose sent key the table is staged against (_IIDS_K2,
+        # _IIDS_K3 or _IIDS_BEAM): each kernel keeps its own table.
+        self.sent = _IIDS_K2 if sent is None else sent
         self.instances = ship_instances
         self.version = -1
         self.iids = None
         self.cheat = None
         self.player = None
         self.view = _UNSET
-        self.staged = None
 
     def delta(self) -> dict:
         """The context keys to send. "iids" only when the table's key
-        differs from the one the kernel holds (`sent`): the caller commits
-        the staged key once the kernel took it (commit)."""
+        differs from the one the kernel holds: the caller commits the
+        staged key once the kernel took it (commit)."""
         d = {}
         si = self.instances
         if si is not None:
             if si.version != self.version:
                 self.version = si.version
-                self.iids = _k2_iids(si)
-                c, sent = _k2_iids_cache, self.sent
-                if sent[0] is not c[0] or sent[1] != c[1]:
+                self.iids, send = _h.combat_iids_stage(self.sent, si)
+                if send:
                     d["iids"] = self.iids
-                    self.staged = c[:2]
-        elif self.sent[0] is not None:
+        elif _h.combat_iids_stage(self.sent, None)[1]:
             d["iids"] = {}
-            self.staged = [None, -1]
-        cheat = bool(_k2_cheats.disable_npc_shields_active())
-        player = _k2_player_handle() if cheat else REF_NONE
+        import engine.dev_combat_cheats as cheats
+        cheat = bool(cheats.disable_npc_shields_active())
+        player = _h.combat_player_handle() if cheat else REF_NONE
         if cheat != self.cheat or player != self.player:
             self.cheat, self.player = cheat, player
             d["npc_shields_off"] = cheat
@@ -3917,44 +3756,7 @@ class _K2Context:
 
     def commit(self) -> None:
         """The kernel took the last delta: its table's key is the staged one."""
-        if self.staged is not None:
-            self.sent[:] = self.staged
-            self.staged = None
-
-
-class _K2PhaserContext(_K2Context):
-    """K2's per-step context with THE BLOCKER's (k2_beams.h): the planets of
-    the sets the step's ships are in (combat_k2_planets) and a view offset
-    for every one of those sets and for -1 (no set) -- not only the viewing
-    set's, so a blocker candidate with an instance in any of them is traced
-    natively. Read once, at begin: no Python runs mid-walk."""
-
-    __slots__ = ("ships", "planet_instances", "sets", "stale")
-
-    def __init__(self, ship_instances, ships, planet_instances) -> None:
-        super().__init__(ship_instances)
-        self.ships = ships
-        self.planet_instances = planet_instances
-        self.sets = ()
-        self.stale = True
-
-    def _view_delta(self, d) -> None:
-        frames = _frames()
-        view = frames.viewing_set()
-        if not self.stale and view is self.view:
-            return
-        self.view = view
-        if self.stale:
-            self.stale = False
-            # The step's sets and their planet rows, read natively (Stage 4c
-            # Task 4; the walk's recorded vectors are tests/fixtures/
-            # k2_planets_vectors.json).
-            self.sets, d["planets"] = _h.combat_k2_planets(
-                self.ships, self.planet_instances)
-        offsets = {REF_NONE: None}
-        for h, pSet in self.sets:
-            offsets[h] = frames.view_offset(pSet)
-        d["view_offsets"] = offsets
+        _h.combat_iids_commit(self.sent)
 
 
 # THE BLOCKER's planets (k2_beams.h; beam_block.h BeamPlanet) are read by
@@ -3971,68 +3773,6 @@ class _K2PhaserContext(_K2Context):
 # (Stage 7d Task 5): tests/fixtures/k2_planets_vectors.json.
 
 
-def run_k2(ships, dt, ship_instances) -> None:
-    """Drive the open K2 session: ONE combat_k2_next() call, which returns
-    DONE (the walk writes the rows only -- they own every weapon field it
-    writes, Stage 3b -- and the binding applies the damage pulses' writes
-    in one batch and appends the queue entries before it returns);
-    then the resting contacts the kernel queued are drained: the drain
-    presents every one natively (native/src/host/k2_present.h: the shield
-    splash, or the hull flash and sparks; Stage 9+10 Task E1). The refusals
-    counted for the first time are logged (_k2_log_refusals). On any
-    exception the session is abandoned (the kernel undoes what it wrote; an
-    abandoned walk's queue of resting contacts is dropped unpresented, its
-    effect-queue entries kept: ruling F5) and the exception re-raised.
-
-    THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
-    stepping `cb.phasers` outside the tick's scope), the session opens its
-    own deferral and delivers what it produced at its end, in emission
-    order."""
-    try:
-        with _effect_queue.session():
-            _run_k2(ships, dt, ship_instances)
-    finally:
-        _compute_taken(2)
-
-
-def _run_k2(ships, dt, ship_instances) -> None:
-    """run_k2's one call and its drain, inside the session's deferral."""
-    walk = _K2Walk()
-    prev = _UNSET
-    try:
-        prev = _h.combat_set_applier(_applier_context(walk))
-        rec = _h.combat_k2_next()
-        if _h.combat_k2_take_hits():
-            _kernel_hits_landed(ship_instances)
-        if rec[0] != _k2_done():
-            raise RuntimeError("combat K2: unknown record %r" % (rec,))
-        if rec[1]:
-            _k2_log_refusals(rec[1])
-        fresh = _h.combat_k2_drain()
-        if fresh:
-            _k2_log_refusals(fresh)
-        _h.combat_k2_end()
-    except BaseException:
-        if _h.combat_k2_open():
-            _h.combat_k2_abandon()
-        # A raise in the walk's delivery lost the record, whose refused_new
-        # bits the kernel has already marked reported: log every reason
-        # counted so far instead (_log_once keeps it to one line each).
-        # Never masks the exception being raised.
-        try:
-            counts = _h.combat_k2_counts()
-            _k2_log_refusals([k for k, n in counts["k2_refusals"].items()
-                              if n] + (["k2_present_unpresentable"]
-                                       if counts["k2_present_unpresentable"]
-                                       else []))
-        except Exception:
-            pass
-        raise
-    finally:
-        if prev is not _UNSET:
-            _h.combat_set_applier(prev)
-
-
 _tracked_cls = None
 
 
@@ -4044,69 +3784,12 @@ def _tracked_instances():
     return _tracked_cls
 
 
-def _k2_present_constants() -> tuple:
-    """What the drain's native presentation reads from Python (k2_present.h),
-    each from its one home: the shield splash's intensity and default
-    radius, host_loop.PHASER_INTENSITY_SCALE and Severity.HULL. The hull
-    visual's spark policy is the body it shares with HIT_PRESENT
-    (hit_present.h), pushed at hit_feedback's import."""
-    from engine.appc import combat, hit_feedback as hf
-    return (float(hf.shield_impact_intensity("phaser")),
-            float(combat.PHASER_DEFAULT_DAMAGE_RADIUS),
-            tuple(float(x) for x in _k2_hl.PHASER_INTENSITY_SCALE),
-            int(hf.Severity.HULL))
-
-
-def _k2_send_present_constants() -> None:
-    """The drain's presentation constants (_k2_present_constants), never
-    C++ literals: sent when they differ from what was last sent (spec
-    2026-11-02 §4.4; Stage 9+10 Task E1)."""
-    if _k2_hl is None:          # host_loop's import takes the snapshot
-        import engine.host_loop  # noqa: F401
-    consts = _k2_present_constants()
-    if consts != _k2_present_sent[0]:
-        _h.combat_k2_present_constants(*consts)
-        _k2_present_sent[0] = consts
-
-
-def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
-    """host_loop's `cb.phasers` step through K2: always True (every ship
-    stepped, or refused: counts()["k2_refusals"]); host_loop ignores the
-    value. There is no switch to check and no whole-step stand-down
-    (spec 2026-11-13 §4.6, our design): a
-    `ship_instances` that is a plain mapping has its table sent every
-    step, and the audit runs the kernel. `planet_instances` is host_loop's
-    (Planet -> InstanceId): THE BLOCKER's planets read their instance from
-    it (k2_beams.h)."""
-    _require_live()
-    drain()                     # a session start (ruling R2)
-    if _k2_hl is None:          # host_loop's import takes the snapshot
-        import engine.host_loop  # noqa: F401
-    handles = _k2_ship_handles(ships)
-    if _pulse_stale:            # a mission swap's reset, before GameLoop.tick
-        refresh_stale_pulse_params()
-    # A step boundary: the K1 pump's effects may have bumped the generation.
-    resolve_stale_part_slots(ships)
-    _k2_send_present_constants()
-    plain = (ship_instances is not None
-             and type(ship_instances) is not _tracked_instances())
-    cx = _K2PhaserContext(None if plain else ship_instances, ships,
-                          planet_instances)
-    ctx = cx.delta()
-    if plain:
-        # A plain mapping: its table is built and sent every step, and the
-        # key reads unsent, so a TrackedInstances after it is sent again.
-        ctx["iids"] = _iids_table(ship_instances)
-    ctx["trace"] = _k2_host_io._h is not None
-    ctx["pulse"] = _k2_pulse_ctx(ship_instances)
-    t, use_memo, drift = _k1_clocks()
-    _h.combat_k2_begin(handles, dt, t, use_memo, drift, ctx)
-    if plain:
-        _k2_iids_sent[:] = [_K2_UNSENT, -1]
-    else:
-        cx.commit()
-    run_k2(ships, dt, ship_instances)
-    return True
+#: host_loop's `cb.phasers` step through K2 (always True: every ship stepped,
+#: or refused, counts()["k2_refusals"]): ONE native call since T20 slice
+#: 20-I1a (native/src/host/kernel_drivers.h, THE K2 STEP). The name stays
+#: bound here (CC-1) -- host_loop calls it by this attribute, and the K2
+#: differential's oracle (tests/helpers/oracle_k2.py) installs over it.
+k2_phasers = _h.combat_k2_phasers
 
 
 # ── The beam render feed (phase 6 follow-up 1) ──────────────────────────────
@@ -4135,8 +3818,7 @@ _BEAM_SKIPS = ("ship_row", "not_ship_class", "target_row", "containing_set",
                "shields", "geometry", "error", "blocker", "view_row")
 _beam_skips = dict.fromkeys(_BEAM_SKIPS, 0)
 # The key of the iids table combat_beam_feed holds (it keeps its own, apart
-# from K2's and K3's): as _k2_iids_sent.
-_beam_iids_sent = [_K2_UNSENT, -1]
+# from K2's and K3's) is THE IIDS CACHE's holder _IIDS_BEAM, in C.
 _beam_step_memo = None
 
 
@@ -4153,12 +3835,8 @@ def _feed_ready():
     if it is not yet (its import takes the K2 snapshot, which _K2Context's
     cheat read needs). Raises before configure() (_require_live)."""
     _require_live()
-    hl = _k2_hl
-    if hl is None:
-        from engine import host_loop as hl
-    hio = _k2_host_io
-    if hio is None:
-        from engine import host_io as hio
+    from engine import host_loop as hl
+    from engine import host_io as hio
     if hio._h is None:
         return None
     return hl
@@ -4228,12 +3906,12 @@ def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
     view, vh = _view_handle(fr, _beam_skips, "beam feed")
     if ship_instances is None or \
             type(ship_instances) is _tracked_instances():
-        cx = _K2Context(ship_instances, sent=_beam_iids_sent)
+        cx = _K2Context(ship_instances, sent=_IIDS_BEAM)
         plain = False
     else:
         # A plain mapping: its table is built and sent every call, and the
         # key reads unsent, so a TrackedInstances after it is sent again.
-        cx = _K2Context(None, sent=_beam_iids_sent)
+        cx = _K2Context(None, sent=_IIDS_BEAM)
         plain = True
     # The view as already sent: delta() then skips K2's view_offsets,
     # which the feed does not read (it reads the Set rows' frames).
@@ -4253,10 +3931,10 @@ def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
     try:
         _n_p, _n_t, skipped = _h.combat_beam_feed(ships, ctx)
     except BaseException:
-        _beam_iids_sent[:] = [_K2_UNSENT, -1]   # resend next frame
+        _h.combat_iids_unsend(_IIDS_BEAM)       # resend next frame
         raise
     if plain:
-        _beam_iids_sent[:] = [_K2_UNSENT, -1]
+        _h.combat_iids_unsend(_IIDS_BEAM)
     else:
         cx.commit()
     if skipped:
@@ -4802,8 +4480,7 @@ def k4_update(player, ships) -> None:
 # overrides a stood-in method is tests/unit/test_native_k3_override_guard.py.
 
 # The key of the iids table the K3 kernel holds (it keeps its own, apart from
-# K2's): as _k2_iids_sent.
-_k3_iids_sent = [_K2_UNSENT, -1]
+# K2's) is THE IIDS CACHE's holder _IIDS_K3, in C.
 _k3_proj = None
 # Sets whose view offset raised in _K3Context (omitted from the context),
 # counts()["k3_view_offset_skips"].
@@ -4841,8 +4518,8 @@ _K3_REFUSAL_TEXT = {
 
 
 def k3_snapshot_stock() -> None:
-    """Called by host_loop right after k2_snapshot_stock (projectiles is
-    imported by then): the module run_k3 drives."""
+    """Called by host_loop once it has defined the combat step (projectiles
+    is imported by then): the module run_k3 drives."""
     global _k3_proj
     _k3_proj = importlib.import_module("engine.appc.projectiles")
 
@@ -4863,7 +4540,7 @@ class _K3Context(_K2Context):
     __slots__ = ("scan",)
 
     def __init__(self, ship_instances, scan) -> None:
-        super().__init__(ship_instances, _k3_iids_sent)
+        super().__init__(ship_instances, _IIDS_K3)
         self.scan = scan
 
     def _view_delta(self, d) -> None:
@@ -4915,7 +4592,8 @@ def run_k3(dt, all_ships, ship_instances) -> list:
         ctx["iids"] = _iids_table(ship_instances)
         cx.iids = ctx["iids"]
         cx._view_delta(ctx)
-    ctx["trace"] = _k2_host_io._h is not None
+    from engine import host_io
+    ctx["trace"] = host_io._h is not None
     ctx["n_active"] = len(_k3_proj._active)
     ctx["scan_serial"] = st.serial
     now_, use_memo, drift = _k1_clocks()
@@ -4925,7 +4603,7 @@ def run_k3(dt, all_ships, ship_instances) -> list:
     walk = _K1Walk()
     _h.combat_k3_begin(dt, (now_, drift), use_memo, ctx)
     if plain:
-        _k3_iids_sent[:] = [_K2_UNSENT, -1]
+        _h.combat_iids_unsend(_IIDS_K3)
     else:
         cx.commit()             # begin took the context
     return _k3_walk(ship_instances, walk)
@@ -5424,7 +5102,7 @@ def set_max_condition(sub, value) -> bool:
 # K2 applies each damage pulse in its walk (k2_beams.h, THE DAMAGE PULSE; its
 # writes reach Python in one batch after the walk, Stage 3b §3.2) and K3 its
 # hits after the step's expiries (k3_projectiles.h, THE HITS). What they read
-# that the mirror does not hold rides a context (_kdmg_ctx): the player and
+# that the mirror does not hold rides a context (combat_kdmg_ctx): the player and
 # the cheats, the module constants of the arithmetic and the weapon's codes.
 #
 # NOT OK. The context is "not ok" when the player is an object the mirror
@@ -5444,56 +5122,11 @@ def set_max_condition(sub, value) -> bool:
 # or the torpedo -- so a patched method is NOT obeyed.
 
 
-def _kdmg_ctx(weapon: str, ship_instances) -> dict:
-    """The kernels' damage context (the binding's k2_pulse_ctx keys) for a
-    `weapon` ("phaser" / "torpedo") step: computed exactly as combat.
-    apply_hit and the K2 damage pulse read them."""
-    import App
-    from engine.appc import combat
-    from engine.appc.weapon_subsystems import PhaserSystem
-    import engine.dev_combat_cheats as cheats
-    ok = True
-    try:
-        game = (App.Game_GetCurrentGame()
-                if hasattr(App, "Game_GetCurrentGame") else None)
-        player = (game.GetPlayer()
-                  if game is not None and hasattr(game, "GetPlayer")
-                  else None)
-    except Exception:
-        player = None
-    player_h = _dmg_handle(player, "Object")
-    if player_h is None:
-        ok, player_h = False, REF_NONE
-    scale = _k2_hl.PHASER_INTENSITY_SCALE
-    try:
-        intensity = tuple(float(x) for x in scale)
-        if len(intensity) != 3 or any(
-                type(x) not in (int, float) for x in scale):
-            raise TypeError
-    except (TypeError, ValueError, OverflowError):
-        ok, intensity = False, (0.0, 0.0, 0.0)
-    radius = combat.PHASER_DEFAULT_DAMAGE_RADIUS
-    pp_low = PhaserSystem.PP_LOW
-    if (type(radius) not in (int, float) or type(pp_low) is not int):
-        ok, radius, pp_low = False, 0.0, 0
-    return {
-        "ok": ok, "player": player_h,
-        "god_mode": bool(cheats.god_mode_active()),
-        "double_damage": bool(cheats.double_player_weapons_active()),
-        "npc_shields_off": bool(cheats.disable_npc_shields_active()),
-        "intensity": intensity, "default_radius": float(radius),
-        "pp_low": pp_low,
-        "hit_weapon": _effect_queue._HIT_WEAPON_CODES[weapon],
-        "weapon_hit_type": int(combat._WEAPON_TYPE_IDS[weapon]),
-        "has_instances": ship_instances is not None,
-    }
-
-
-def _k2_pulse_ctx(ship_instances) -> dict:
-    """THE DAMAGE PULSE's context for this step. No target list and no
-    hand-back list: the kernel asks the mirror about each target
-    (REPRESENTABLE), and an instance attribute on a bank is not obeyed."""
-    return _kdmg_ctx("phaser", ship_instances)
+# The kernels' damage context (the binding's k2_pulse_ctx keys) for a
+# `weapon` ("phaser" / "torpedo") step is C since T20 slice 20-I1a:
+# _dauntless_host.combat_kdmg_ctx(weapon, ship_instances)
+# (native/src/host/kernel_drivers.h), computed exactly as combat.apply_hit
+# and the K2 damage pulse read it.
 
 
 def _kernel_hits_landed(ship_instances) -> None:
@@ -5512,7 +5145,7 @@ def _k3_apply_hits(ship_instances, walk) -> None:
     binding call: every hit computed (the rows own what it writes, Stage
     3d), then their entries appended; a hit the damage chain refuses is not
     applied (its torpedo is already spent), counted and logged once."""
-    pulse = _kdmg_ctx("torpedo", ship_instances)
+    pulse = _h.combat_kdmg_ctx("torpedo", ship_instances)
     prev = _h.combat_set_applier(_applier_context(walk))
     try:
         applied, fresh = _h.combat_k3_apply_hits(pulse)

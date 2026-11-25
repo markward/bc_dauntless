@@ -518,7 +518,9 @@ def test_the_engine_has_no_python_planet_walk(monkeypatch):
         raise AssertionError("the Python planet walk ran")
 
     monkeypatch.setattr(frames, "containing_set", _no)
-    d = nc._K2PhaserContext(None, [ship], {}).delta()
+    # The context the C driver builds (kernel_drivers.h, THE K2 STEP step
+    # 9), read through its TEST-ONLY getter: no key staged or committed.
+    d = _h.test_k2_context([ship], None, {})
     got = _labelled([], d["planets"], (), {})["rows"]
     assert json.loads(json.dumps(got)) == want
     assert set(d["view_offsets"]) == {nc.REF_NONE, nc._slot_of(s)}

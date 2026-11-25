@@ -155,13 +155,40 @@ def source():
 def _bindings(source):
     """{name: (code, raw)} for every m.def("combat_...") binding and the
     sensor kernel's ("sensor_kernel_...", renamed off the prefix in T20
-    slice 20k-c): its whole m.def(...) call, stripped and raw."""
+    slice 20k-c): its whole m.def(...) call, stripped and raw. A binding
+    that IS a kernel binding's body (`&dauntless::host::kbind::<fn>`, T20
+    slice 20-I1a: the native drivers call the body, kernel_drivers.h) reads
+    as that body, so the binding's code is still the code it runs."""
     text, code = source
     out = {}
     for m in re.finditer(r'm\.def\("((?:combat|sensor_kernel)_\w+)"', text):
         s, e = _call_span(code, m.start())
-        out[m.group(1)] = (code[s:e], text[s:e])
+        k = re.search(r"&dauntless::host::kbind::(\w+)\b", code[s:e])
+        out[m.group(1)] = (_kbind_body(source, k.group(1)) if k
+                           else (code[s:e], text[s:e]))
     return out
+
+
+def _kbind_body(source, name):
+    """(code, raw) of the kernel binding body `name`'s definition in
+    namespace kbind (host_bindings.cc), stripped and raw."""
+    text, code = source
+    ns = code.index("namespace dauntless::host::kbind {")
+    # (The closing comment is blanked in `code`; the offsets are equal.)
+    end = text.index("}  // namespace dauntless::host::kbind", ns)
+    found = [m for m in re.finditer(r"\b%s\([^;{]*\) \{" % re.escape(name),
+                                    code[ns:end])]
+    assert len(found) == 1, (name, len(found))
+    start = ns + found[0].end() - 1
+    depth = 0
+    for j in range(start, len(code)):
+        if code[j] == "{":
+            depth += 1
+        elif code[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[start:j + 1], text[start:j + 1]
+    raise AssertionError("unbalanced body: %s" % name)
 
 
 def _function(source, name):

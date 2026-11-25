@@ -34,6 +34,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k2_next"),
@@ -82,7 +83,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
         tally[kinds[rec[0]]] = tally.get(kinds[rec[0]], 0) + 1
         return rec
 
-    monkeypatch.setattr(_h, "combat_k2_next", next_spy)
+    _driver_hook(monkeypatch, "k2.next", next_spy)
     handed = {"k3_hits": 0}
     update_all = projectiles.update_all
 

@@ -47,6 +47,7 @@ from engine.appc.subsystems import (  # noqa: E402
 from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 DT = 1.0 / 60.0
 HULL = 1000.0
@@ -169,7 +170,7 @@ def nexts(monkeypatch):
         rec = real()
         log.append(rec[0])
         return rec
-    monkeypatch.setattr(nc._h, "combat_k2_next", spy)
+    _driver_hook(monkeypatch, "k2.next", spy)
     return log
 
 
@@ -254,6 +255,33 @@ def test_row_less_blocker_is_unblocked_and_counted(scene, nexts):
     r = _refusals()
     assert r.get("blocker") == 1, r
     assert set(r) <= {"blocker", "unslotted_ship"}, r
+
+
+def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
+                                                         monkeypatch):
+    """CC-5 (T20 slice 20-I1a; native/src/host/kernel_drivers.h, THE K2
+    STEP): the driver reads the ships' Object handles (step 4) BEFORE the
+    step boundary's part resolve (step 6), as the Python driver did. A
+    row-less ship (row-less via forget_rows (3e Task 6)) that is given its
+    row between the two -- at the TEST-ONLY point "k2.after_part_resolve"
+    -- was scanned without one, so the walk refuses it (`unslotted_ship`);
+    a scan after the resolve would have found the row and stepped it."""
+    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
+    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
+    late = scene.ship("Late", (400.0, 0.0, 0.0))
+    forget_row(late)
+    scene.fire(shooter, target)
+    given = []
+
+    def give_row():
+        if not given:
+            _h.native_register(late, "Object")
+            given.append(nc.slot(late))
+    _driver_hook(monkeypatch, "k2.after_part_resolve", give_row)
+    scene.tick()
+    assert given and given[0] is not None, given
+    assert nexts == [_done()], nexts
+    assert _refusals().get("unslotted_ship") == 1, _refusals()
 
 
 def test_refusal_is_logged_once_per_reason(scene, capsys):
@@ -376,7 +404,7 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
         if rec[0] == done:
             sys.setprofile(None)
         return rec
-    monkeypatch.setattr(nc._h, "combat_k2_next", wrapped)
+    _driver_hook(monkeypatch, "k2.next", wrapped)
     before = _hull(target)
     try:
         scene.tick()
@@ -405,7 +433,7 @@ def test_pulse_damage_lands_after_the_walk(scene, monkeypatch):
         log.append((rec[0], hull, _hull(target), _h.combat_effect_size() - size,
                     list(_h.combat_k2_last_hits())))
         return rec
-    monkeypatch.setattr(nc._h, "combat_k2_next", spy)
+    _driver_hook(monkeypatch, "k2.next", spy)
     scene.tick()
     assert len(log) == 1, log
     kind, before, after, queued, hits = log[0]

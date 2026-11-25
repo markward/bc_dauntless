@@ -222,7 +222,7 @@ def tick(dt: float, ship_instances=None) -> list:
     for o in refused:
         _refuse(o)
     npc_off = bool(disable_npc_shields_active())
-    player = nc._k2_player_handle() if npc_off else nc.REF_NONE
+    player = h.combat_player_handle() if npc_off else nc.REF_NONE
     try:
         # The frames are the Set rows', the constants the pushed table's
         # (push_constants); begin and each segment of the walk run with

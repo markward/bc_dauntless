@@ -56,14 +56,15 @@ def test_forget_rows_resends_the_kernels_iids_tables():
     """The iids tables are keyed on (the map, its version): a handle used
     to change only through _drop (its epoch). forget_rows changes every
     handle and combat_clear empties the kernels' tables, so it marks each
-    one unsent."""
-    nc._k2_iids_cache[:] = [object(), 3, {1: 2}]
-    for sent in (nc._k2_iids_sent, nc._k3_iids_sent, nc._beam_iids_sent):
-        sent[:] = [None, 7]
+    one unsent. THE IIDS CACHE and the three keys are C since T20 slice
+    20-I1a (native/src/host/kernel_drivers.h): armed and read through its
+    TEST-ONLY state seam."""
+    import _dauntless_host as _h
+    armed = {"cache_version": 3, "k2_sent": 7, "k3_sent": 7, "beam_sent": 7}
+    assert _h.test_iids_state(set=armed) == armed
     nc.forget_rows()
-    assert nc._k2_iids_cache == [None, -1, None]
-    for sent in (nc._k2_iids_sent, nc._k3_iids_sent, nc._beam_iids_sent):
-        assert sent == [nc._K2_UNSENT, -1]
+    assert _h.test_iids_state() == {"cache_version": -1, "k2_sent": None,
+                                    "k3_sent": None, "beam_sent": None}
 
 
 def test_obj_id_findable_on_a_stale_handle_raises():

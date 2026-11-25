@@ -430,9 +430,10 @@ def test_torpedo_and_phaser_shield_flash_unchanged(monkeypatch):
     the phaser default radius. A beam's resting splash is the K2 drain's,
     native since Stage 9+10 Task E1 (native/src/host/k2_present.h; R11's
     "shielded" vectors hold its rows): it takes its intensity and default
-    radius from the constants native_combat sends it."""
+    radius from the constants the K2 driver sends it (C since T20 slice
+    20-I1a: kernel_drivers.h)."""
+    import _dauntless_host as _h
     from engine.appc import combat, hit_feedback
-    from engine.appc import native_combat as nc
     ship = _ship()
     calls = _capture_shield_hits(monkeypatch, ship)
     src = _ship("Src")
@@ -447,6 +448,6 @@ def test_torpedo_and_phaser_shield_flash_unchanged(monkeypatch):
     effect_queue.boundary()             # the tick boundary
     assert [(c["intensity"], c["radius"]) for c in calls] == [
         (pytest.approx(1.3), pytest.approx(0.13))]
-    intensity, radius = nc._k2_present_constants()[:2]
+    intensity, radius = _h.test_k2_present_constants()[:2]
     assert (intensity, radius) == (pytest.approx(0.325), pytest.approx(0.15))
     assert hit_feedback.SHIELD_IMPACT_INTENSITY == intensity

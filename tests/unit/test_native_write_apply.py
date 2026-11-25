@@ -31,6 +31,7 @@ import App  # noqa: E402
 
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 
 @pytest.fixture(autouse=True)
@@ -178,11 +179,18 @@ def test_kernel_records_carry_no_writes(monkeypatch):
             rec = real()
             shapes.setdefault(name, set()).add(len(rec))
             return rec
-        monkeypatch.setattr(_h, name, call)
+        if name == "combat_k2_next":
+            # The K2 driver is C (T20 slice 20-I1a): its records are seen
+            # through its TEST-ONLY "k2.next" hook point.
+            _driver_hook(monkeypatch, "k2.next", call)
+        else:
+            monkeypatch.setattr(_h, name, call)
 
+    scene = k1_fight._Scene(monkeypatch, k1_fight.ON, ships="2")
+    # Armed once the scene is built (its setup clears the in-flight seams,
+    # the driver hooks included).
     for name in ("combat_k0_next", "combat_k1_next", "combat_k2_next"):
         spy(name)
-    scene = k1_fight._Scene(monkeypatch, k1_fight.ON, ships="2")
     records = nc.counts()["k1_records"]
     scene.run(1, ("fire",) * 4, ticks=30)
     assert shapes == {"combat_k0_next": {2}, "combat_k2_next": {2}}, shapes
@@ -200,7 +208,7 @@ def _world(mp, tag):
 def test_reset_clears_a_leaked_applier_context():
     """native_combat.reset() removes an applier context a driver left
     installed (its walk's pins and registry must not outlive the reset)."""
-    _h.combat_set_applier(nc._applier_context(nc._K2Walk()))
+    _h.combat_set_applier(nc._applier_context(nc._K1Walk()))
     nc.reset()
     assert _h.combat_set_applier(None) is None
 
@@ -233,8 +241,8 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
                     leaked.append("swallowed")
                     return None
                 return real_abandon()
-            mp.setattr(_h, "combat_k2_next", next_)
-            mp.setattr(_h, "combat_k2_abandon", abandon)
+            _driver_hook(mp, "k2.next", next_)
+            _driver_hook(mp, "k2.abandon", abandon)
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)

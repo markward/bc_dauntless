@@ -6,8 +6,8 @@ Stage 3c found ships kept alive until `nc.reset()` and worked around it in
 the motion differential. The holders, found by a refcount-gap bisect
 (task report):
 
-- the iids pins: `_k2_iids_cache` and the kernels' sent keys
-  (`_k2_iids_sent`, `_k3_iids_sent`, `_beam_iids_sent`) held the ship ->
+- the iids pins: THE IIDS CACHE and the kernels' sent keys (C since T20
+  slice 20-I1a, native/src/host/kernel_drivers.h) held the ship ->
   instance map (a TrackedInstances keyed by ships) strongly, so a scene's
   ships lived until a reset, forget_rows or a later step with another map.
   They now hold it by weakref.ref (our design): the kernels keep their own
@@ -109,7 +109,8 @@ def _k2_scene(monkeypatch, keep=None, ticks=40):
         w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
         for _ in range(ticks):
             w.tick()
-        assert nc._k2_iids_cache[1] != -1, "K2 never pinned an iids table"
+        assert _h.test_iids_state()["cache_version"] != -1, \
+            "K2 never pinned an iids table"
         refs = [weakref.ref(s) for s in w.ships.values()]
         if keep is not None:
             held = w.ships[keep]

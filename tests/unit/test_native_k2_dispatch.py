@@ -77,6 +77,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
     contact_row, spy_hits, spy_rest_contacts)
 from tests.helpers import art_members
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 DT = 1.0 / 60.0
 
@@ -734,7 +735,7 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
 
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k2_iids", instances=_tracked)
-        mp.setattr(_h, "combat_k2_begin", begin_spy)
+        _driver_hook(mp, "k2.begin", begin_spy)
         try:
             vorcha = w.ships["Vorcha"]
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(vorcha)
@@ -994,7 +995,7 @@ STOOD_IN = [
 ]
 
 # The k2_beams.h header's FULL role list ("a STOCK CLASS resolves one of its
-# role's names"), written out here independently of native_combat._K2_ROLES:
+# role's names"), written out here independently of the header:
 # every SUBSYSTEM role (the first five) also watches the subsystem names.
 _SUBSYSTEM_NAMES = ("GetWorldLocation", "GetPosition", "_climb_to_ship")
 STOOD_IN_METHODS = [
@@ -1589,15 +1590,10 @@ def test_stale_slot_is_refused_part_stale(monkeypatch, case):
     does not fire at all since fire control went native only, M8.4; K2 then
     sees the slots stale -- the generation bumped after the pump -- and
     resolves none.)"""
-    real_k2 = nc.k2_phasers
-
-    def k2_stale(*a, **kw):
-        nc.bump_part_gen()
-        with monkeypatch.context() as mp:
-            mp.setattr(nc, "resolve_stale_part_slots",
-                       lambda ships, drop=True: None)
-            return real_k2(*a, **kw)
-    monkeypatch.setattr(nc, "k2_phasers", k2_stale)
+    # The C driver's step boundary resolves the slots (by name), then its
+    # TEST-ONLY hook point "k2.after_part_resolve" bumps the generation:
+    # every slot K2 reads is stale again (kernel_drivers.h, THE K2 STEP 6).
+    _driver_hook(monkeypatch, "k2.after_part_resolve", nc.bump_part_gen)
 
     def script(w, t):
         g, v, bop = w.ships["Galaxy"], w.ships["Vorcha"], w.ships["BoP"]
@@ -1631,6 +1627,9 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
         return real(ships)
 
     monkeypatch.setattr(nc, "resolve_stale_part_slots", spy)
+    # The K2 driver is C (T20 slice 20-I1a): no Python frame names it, so
+    # its resolves are its own TEST-ONLY counter's.
+    k2_before = _h.test_part_resolve_sites()["k2"]
     update_all = projectiles.update_all
     pump = host_loop._pump_held_weapons
 
@@ -1662,9 +1661,9 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
 
     ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 120)
     # K1's entries (the pump, StartFiring's sessions) resolve through
-    # native_combat._k1_entry.
-    assert {"step_scan", "_k1_entry", "k2_phasers"} <= set(
-        callers), callers
+    # native_combat._k1_entry; the phaser step through the C driver.
+    assert {"step_scan", "_k1_entry"} <= set(callers), callers
+    assert _h.test_part_resolve_sites()["k2"] > k2_before
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))
     _native_ran(counts)
     assert counts["k2_refusals"]["part_stale"] == 0, counts
@@ -1824,8 +1823,8 @@ def _spy_k2_records(mp, log):
         log.append(("DRAIN", [(e[13], e[14], e[12]) for e in queued],
                     _h.combat_k2_counts()["k2_present_native"] - before))
         return out
-    mp.setattr(_h, "combat_k2_next", spy)
-    mp.setattr(_h, "combat_k2_drain", drain_spy)
+    _driver_hook(mp, "k2.next", spy)
+    _driver_hook(mp, "k2.drain", drain_spy)
 
 
 def _mark_contacts(w, mp, log):
@@ -2311,15 +2310,13 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
                     o = nc.row_object(key)
                     return default if o is None else o
 
-            real_context = nc._applier_context
-            mp.setattr(nc, "_applier_context",
-                       lambda walk: (real_context(walk)[0], Hooked()))
-            try:
+            # The C driver's applier context takes its resolver from the
+            # TEST-ONLY hook point "k2.applier_resolver" (T20 slice 20-I1a).
+            with monkeypatch.context() as hooked:
+                _driver_hook(hooked, "k2.applier_resolver", Hooked)
                 with pytest.raises(RuntimeError, match="deliver"):
                     for _ in range(600):
                         w.tick()
-            finally:
-                mp.setattr(nc, "_applier_context", real_context)
             assert Hooked.asked > 0
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()

@@ -96,10 +96,10 @@ def test_a_class_defined_with_a_foreign_override_is_not_honoured():
 
 def test_the_kernels_context_ignores_patched_arithmetic(monkeypatch):
     _sensor()
-    assert nc._kdmg_ctx("phaser", None)["ok"]
+    assert _h.test_kdmg_ctx("phaser", None)["ok"]
     monkeypatch.setattr(Torpedo, "GetDamageRadiusFactor",
                         lambda self: 1.0)
-    assert nc._kdmg_ctx("torpedo", None)["ok"]
+    assert _h.test_kdmg_ctx("torpedo", None)["ok"]
 
 
 def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
@@ -110,8 +110,8 @@ def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
     real = combat.apply_hit
     monkeypatch.setattr(combat, "apply_hit",
                         lambda *a, **k: real(*a, **k))
-    assert nc._kdmg_ctx("torpedo", None)["ok"]
-    assert nc._kdmg_ctx("phaser", None)["ok"]
+    assert _h.test_kdmg_ctx("torpedo", None)["ok"]
+    assert _h.test_kdmg_ctx("phaser", None)["ok"]
     assert not hasattr(nc, "_kdmg_apply_hit_stock")
 
 

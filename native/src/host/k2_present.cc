@@ -250,17 +250,18 @@ void present_all(const std::vector<cb::K2Rest>& rests) {
     for (const cb::K2Rest& e : rests) present(e);
 }
 
+void set_constants(double intensity, double default_radius, std::array<double, 3> scale,
+                   std::int64_t severity_hull) {
+    Consts& c = st().c;
+    c.intensity = intensity;
+    c.default_radius = default_radius;
+    c.scale = scale;
+    c.severity_hull = severity_hull;
+    c.sent = true;
+}
+
 void install(py::module_& m) {
-    m.def("combat_k2_present_constants",
-          [](double intensity, double default_radius,
-             std::array<double, 3> scale, std::int64_t severity_hull) {
-              Consts& c = st().c;
-              c.intensity = intensity;
-              c.default_radius = default_radius;
-              c.scale = scale;
-              c.severity_hull = severity_hull;
-              c.sent = true;
-          },
+    m.def("combat_k2_present_constants", &set_constants,
           py::arg("intensity"), py::arg("default_radius"), py::arg("scale"),
           py::arg("severity_hull"),
           "The drain's presentation constants (k2_present.h), each Python's "

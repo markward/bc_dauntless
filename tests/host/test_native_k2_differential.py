@@ -118,6 +118,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
     spy_hits, spy_presentation, spy_rest_contacts)
 from tests.helpers import event_posts  # noqa: E402
 from tests.helpers import ship_members
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
@@ -410,8 +411,8 @@ class _Scene:
             self.tally = _Tally(self)
             self.tally.orig = _h.combat_k2_next
             self.tally.orig_drain = _h.combat_k2_drain
-            mp.setattr(_h, "combat_k2_next", self.tally)
-            mp.setattr(_h, "combat_k2_drain", self.tally.drain)
+            _driver_hook(mp, "k2.next", self.tally)
+            _driver_hook(mp, "k2.drain", self.tally.drain)
             capture_native_shield_hits(mp, self.tally.native)
 
     def close(self):

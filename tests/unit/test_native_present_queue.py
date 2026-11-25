@@ -47,6 +47,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
     ShieldedContact, capture_native_shield_hits)
 from tests.unit.test_native_k2_dispatch import (  # noqa: E402
     GALAXY_VORCHA, World, _banks_in_arc, _light)
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 # The Vor'cha's render instance, far from the origin (a float32 would round
 # it: the relative point must be formed in double).
@@ -170,8 +171,8 @@ class Arm:
             for name, iid in iids.items():
                 self.translation[name] = _h.instance_translation(iid)
             return real_drain()
-        mp.setattr(_h, "combat_k2_begin", begin)
-        mp.setattr(_h, "combat_k2_drain", drain)
+        _driver_hook(mp, "k2.begin", begin)
+        _driver_hook(mp, "k2.drain", drain)
 
     def contacts(self):
         return [c for c in self.w.calls if c[0] == "beam_contact"]

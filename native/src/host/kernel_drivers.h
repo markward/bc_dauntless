@@ -1,0 +1,128 @@
+// native/src/host/kernel_drivers.h
+//
+// THE KERNEL DRIVERS, natively (C runtime phase 2, T20 slice 20-I1a; Ruling
+// T20-6 I1-2; t20-deep-I-F.md "20-I1"): native_combat's K2 driver
+// (`k2_phasers`, the `cb.phasers` step) as ONE native call, statement for
+// statement with the Python it replaced (CC-5), on the shared session
+// pieces of kernel_session.h. native_combat keeps the public name bound to
+// the binding (CC-1: `k2_phasers = _h.combat_k2_phasers`), so the engine
+// calls it as `_native_combat.k2_phasers(...)` and an oracle installs over
+// it.
+//
+// THE K2 STEP, combat_k2_phasers(ships, dt, ship_instances,
+// planet_instances=None) -> True, in this order:
+//   0. off the main thread: RuntimeError (store_offmain.h; CPA-53);
+//   1. require_configured (native_combat._require_live's RuntimeError);
+//   2. native_combat.drain(), by name, EVERY step (the session-start drain
+//      point, ruling R2: its off-main drains run before its early-out);
+//   3. engine.host_loop imported when it is not;
+//   4. the ships' Object handles (combat_k2_scan_rows: -1 no row);
+//   5. native_combat.refresh_stale_pulse_params(), by name, while
+//      native_combat._pulse_stale is truthy;
+//   6. native_combat.resolve_stale_part_slots(ships), by name (a step
+//      boundary), then the TEST-ONLY hook "k2.after_part_resolve";
+//   7. the drain's presentation constants (hit_feedback.shield_impact_
+//      intensity("phaser"), combat.PHASER_DEFAULT_DAMAGE_RADIUS, host_loop.
+//      PHASER_INTENSITY_SCALE, int(hit_feedback.Severity.HULL), each read by
+//      name now) sent when they differ from the last sent;
+//   8. `plain`: ship_instances is not None and its type is not
+//      engine.core.tracked_instances.TrackedInstances;
+//   9. the context (k2_beams.h K2Context) -- "iids" only when the cached
+//      table's key differs from the one K2 holds (a TrackedInstances' table
+//      cached per (map, version), weakly; None: {} once) -> "npc_shields_off"
+//      (engine.dev_combat_cheats.disable_npc_shields_active(), EVERY step)
+//      and "player" (App.Game_GetCurrentGame().GetPlayer()'s Object handle,
+//      read only while that flag is on, else -1) -> frames.viewing_set() ->
+//      "planets" (combat_k2_planets) -> "view_offsets" ({-1: None} and
+//      frames.view_offset(set) for every step set, in that order);
+//  10. plain: "iids" = the map's table, built now;
+//  11. "trace" = engine.host_io._h is not None;
+//  12. "pulse" = the damage context (combat_kdmg_ctx("phaser", ...));
+//  13. the clocks (kernel_session.h: the weapons' game time, step_memo.
+//      active(), the drift clock);
+//  14. combat_k2_begin(handles, dt, now, use_memo, drift, ctx);
+//  15. plain: K2's sent key UNSENT; else the staged key committed;
+//  16. the run, inside the session's own deferral (kernel_session.h
+//      session), its compute taken after it, raised or not
+//      (native_combat._compute_taken(2)'s body): the applier context
+//      (pins, None) installed, the previous kept; combat_k2_next(); when
+//      combat_k2_take_hits(), engine.core.step_memo.forget_tables() by name;
+//      a record that is not DONE: RuntimeError; its refused_new logged;
+//      combat_k2_drain() (the rests presented; their refusals logged);
+//      combat_k2_end(). On any exception: abandoned if open, every counted
+//      reason logged (k2_present_unpresentable included; the log's own
+//      Exception swallowed), re-raised; the previous applier restored.
+// Each refusal is ONE line through native_combat._log_once(("k2_refusal",
+// name), text), by name until 20-Z moves the once-table (Ruling T20-6 I1-3).
+// Every other by-name call is listed above (CC-4; callout.h): a test's patch
+// of one is obeyed. No App method is called on a native object.
+//
+// THE IIDS CACHE (Stage 4c fixes §2, moved from native_combat): {Object
+// handle: iid} for a TrackedInstances, cached on (a weak reference to the
+// map, its version), and the key of the table each holder last took -- K2,
+// K3 and the beam feed each keep their own (Ruling T20-6 I1-5). A sent key
+// is UNSENT, the None key (no map) or (the cache's weak reference, version).
+// combat_iids_forget() empties the cache and marks every key UNSENT
+// (native_combat.reset, forget_rows).
+//
+// THE DRIVER HOOKS (TEST ONLY; t20-deep-I-F.md CC-3, Ruling CPA-3 D4):
+// test_set_driver_hook(point, fn) arms `point` with `fn` (None disarms;
+// test_set_driver_hook(None) disarms every point). An unarmed point is one
+// null check. Two kinds:
+//   * notify / supply: "k2.after_part_resolve" calls fn() after step 6;
+//     "k2.applier_resolver" calls fn() and installs its result as the
+//     applier context's second slot (the resolver) in place of None;
+//   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon" -- the
+//     driver calls fn with the binding's own arguments INSTEAD of the
+//     binding's C body (combat_k2_begin(handles, dt, now, use_memo, drift,
+//     ctx); combat_k2_next(); combat_k2_drain(); combat_k2_abandon()) and
+//     reads fn's return as it reads the binding's: a test's spy calls the
+//     real binding itself. (These replace the tests' patches of the
+//     bindings on _dauntless_host, which the native driver never reads.)
+// fn's exception propagates as the binding's would. Cleared per test
+// (tests/helpers/in_flight.py TEST_SEAMS).
+//
+// Bindings (install): combat_k2_phasers, combat_kdmg_ctx(weapon,
+// ship_instances) (the damage context dict, as K2 and K3 send it),
+// combat_player_handle(), combat_k2_present_forget(), combat_iids_table(m),
+// combat_iids_build(m), combat_iids_stage(which, m), combat_iids_commit(
+// which), combat_iids_unsend(which), combat_iids_forget(); TEST ONLY:
+// test_set_driver_hook, test_kdmg_ctx, test_k2_context(ships,
+// ship_instances, planet_instances), test_k2_present_constants(),
+// test_k2_session_pin(obj), test_iids_state(set=None),
+// test_part_resolve_sites(). Main thread, GIL held, every one (each writer
+// checks first).
+#pragma once
+
+#include <Python.h>
+
+#include <cstdint>
+#include <vector>
+
+#include <pybind11/pybind11.h>
+
+// The kernel bindings' C bodies (host_bindings.cc, namespace kbind: each
+// binding IS its function). The drivers call these, never the binding by
+// its Python name.
+namespace dauntless::host::kbind {
+
+// combat_k2_scan_rows(ships, _kind("Object"), _KIND_SHIFT): a new list.
+PyObject* k2_ship_handles(PyObject* ships);
+pybind11::tuple k2_planets(pybind11::handle ships, pybind11::handle planet_instances);
+void k2_begin(std::vector<std::int64_t> ships, double dt, double now, bool use_memo,
+              double drift_now, const pybind11::dict& ctx);
+pybind11::tuple k2_next();
+pybind11::list k2_drain();
+void k2_end();
+void k2_abandon();
+bool k2_open();
+pybind11::dict k2_counts();
+std::int64_t k2_take_hits();
+
+}  // namespace dauntless::host::kbind
+
+namespace dauntless::host::kernel_drivers {
+
+void install(pybind11::module_& m);
+
+}  // namespace dauntless::host::kernel_drivers

@@ -196,6 +196,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         spied = _spy_calls(mp, tuple(SITE_BINDING[n] for n in LIVE)
                            + ("combat_coll_begin",))
         k1_before = nc.counts()["k1_records"]
+        k2_before = nc.counts()["k2_records"]
         from engine.appc import native_collisions
         stops_before = native_collisions.counts()
         from engine.appc import proximity_table
@@ -211,6 +212,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
             proximity_table.install_pass()
         got = _h.combat_gil_probe_take()
         k1_sessions = nc.counts()["k1_records"] - k1_before
+        k2_sessions = nc.counts()["k2_records"] - k2_before
         stops_after = native_collisions.counts()
         stops = sum(stops_after[k] - stops_before[k]
                     for k in ("impacts", "grinds", "asks"))
@@ -224,8 +226,13 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # (k1_records) is K1's call count (test_native_write_apply's
     # test_kernel_records_carry_no_writes observes K1 the same way).
     assert spied["combat_k1_next"] == 0, spied
+    # K2 likewise since T20 slice 20-I1a: its driver is C
+    # (kernel_drivers.cc) and calls the binding's body, k2_next(), never
+    # the binding by name; one session, one compute, one DONE record.
+    assert spied["combat_k2_next"] == 0, spied
     want = [spied[SITE_BINDING[n]] if n in LIVE else 0 for n in SITES]
     want[K1] = k1_sessions
+    want[K2] = k2_sessions
     # The proximity pass: one released report per report its observer saw
     # (each pass at least one).
     want[PROX_REPORT] = len(reports)

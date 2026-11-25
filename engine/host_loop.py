@@ -1116,10 +1116,9 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # natively (the oracle keeps its own damage branch).
 
 
-# K2 stands in for this loop body's helpers: snapshot them now, before any
-# test, tool or mod can replace one (native_combat.k2_snapshot_stock).
-_native_combat.k2_snapshot_stock(sys.modules[__name__])
-# ... and the functions and classes K3 (cb.projectiles) stands in for.
+# The functions and classes K3 (cb.projectiles) stands in for. (K2's driver
+# is native since T20 slice 20-I1a and reads its modules by name at use:
+# native/src/host/kernel_drivers.h.)
 _native_combat.k3_snapshot_stock()
 # ... and those the native hit and condition chain stand in for (damage).
 _native_combat.damage_snapshot_stock()

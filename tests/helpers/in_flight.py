@@ -187,6 +187,9 @@ TEST_SEAMS = (
     ("shuttle_set_rng", _fresh_stream),
     # The C++ fault seam (cxx_errors.h THE FAULT SEAM).
     ("cxx_set_fault", (None,)),
+    # The native kernel drivers' hook points (kernel_drivers.h THE DRIVER
+    # HOOKS; T20 slice 20-I1a): no point named disarms every one.
+    ("test_set_driver_hook", (None,)),
     # The forced flags: type_tag's probe failure (method_getters.cc), the
     # AI memos' "ask Python" (host_bindings.cc), the GIL probe (armed,
     # holds, throw site: off clears all three).

@@ -69,6 +69,7 @@ set(HOST_BINDINGS_SOURCES
     offmain_queue.cc
     row_register.cc
     kernel_session.cc
+    kernel_drivers.cc
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc
@@ -296,6 +297,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     shuttle_native.cc
     row_register.cc
     kernel_session.cc
+    kernel_drivers.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

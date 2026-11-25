@@ -30,6 +30,7 @@
 #include "native_context.h"
 #include "pyhelp.h"
 #include "kernel_session.h"
+#include "kernel_drivers.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
 #include "objects_native.h"
@@ -16032,6 +16033,373 @@ void set_cloak_ships(
 
 }  // namespace dauntless::host::instance_ops
 
+// ── THE KERNEL BINDINGS' BODIES (kernel_drivers.h) ─────────────────────
+// Each was its binding's lambda; moved out unchanged (T20 slice 20-I1a)
+// so the native drivers (kernel_drivers.cc) call the C body directly,
+// never the binding by its Python name. The binding is this function.
+namespace dauntless::host::kbind {
+
+namespace cb = dauntless::combat;
+
+// _k2_ship_handles(ships): combat_k2_scan_rows(ships, _kind("Object"),
+// _KIND_SHIFT), a new reference (nullptr with the Python error set).
+PyObject* k2_ship_handles(PyObject* ships) {
+    PyObject* kind = PyLong_FromLong(static_cast<long>(cb::Kind::Object));
+    if (kind == nullptr) return nullptr;
+    PyObject* shift = PyLong_FromLong(cb::kHandleKindShift);
+    if (shift == nullptr) {
+        Py_DECREF(kind);
+        return nullptr;
+    }
+    PyObject* r = k2_scan_rows(ships, kind, shift);
+    Py_DECREF(shift);
+    Py_DECREF(kind);
+    return r;
+}
+
+// K2's per-step context dict, parsed into the kernel's K2Context
+// (combat_k2_begin, combat_beam_feed and combat_k3_begin share it).
+void k2_apply_ctx(cb::K2Context& c, const py::dict& d) {
+    if (d.contains("npc_shields_off"))
+        c.npc_shields_off = d["npc_shields_off"].cast<bool>();
+    if (d.contains("player"))
+        c.player = d["player"].cast<std::int64_t>();
+    if (d.contains("view_offsets")) {
+        c.view_offsets.clear();
+        for (auto kv : d["view_offsets"].cast<py::dict>()) {
+            std::optional<cb::Vec3> off;
+            if (!kv.second.is_none())
+                off = kv.second.cast<std::array<double, 3>>();
+            c.view_offsets[kv.first.cast<std::int64_t>()] = off;
+        }
+    }
+    if (d.contains("iids")) {
+        c.iids.clear();
+        for (auto kv : d["iids"].cast<py::dict>()) {
+            if (kv.second.is_none()) continue;  // dict.get -> None
+            cb::K2Context::Iid e;
+            if (py::isinstance<scenegraph::InstanceId>(kv.second)) {
+                const auto id = kv.second.cast<scenegraph::InstanceId>();
+                e.id = cb::InstanceId{id.index, id.generation};
+            } else {
+                e.bad = true;
+            }
+            c.iids[kv.first.cast<std::int64_t>()] = e;
+        }
+    }
+    if (d.contains("trace"))
+        c.hooks = d["trace"].cast<bool>() ? cb::installed_trace_hooks()
+                                          : cb::TraceHooks{};
+    // THE DAMAGE PULSE (k2_beams.h; k2_pulse_ctx's keys).
+    if (d.contains("pulse"))
+        c.pulse = k2_pulse_ctx(d["pulse"].cast<py::dict>());
+    // THE BLOCKER (k2_beams.h; combat_k2_planets' rows).
+    if (d.contains("planets")) {
+        std::vector<cb::BeamPlanet> planets;
+        for (auto row : d["planets"]) {
+            const auto t = row.cast<py::tuple>();
+            if (t.size() != 8)
+                throw py::value_error(
+                    "combat K2: a planet row is (set, handle, cx, "
+                    "cy, cz, radius, iid, hidden)");
+            cb::BeamPlanet p;
+            p.set = t[0].cast<std::int64_t>();
+            p.handle = t[1].cast<std::int64_t>();
+            p.centre = {t[2].cast<double>(), t[3].cast<double>(),
+                        t[4].cast<double>()};
+            p.radius = t[5].cast<double>();
+            const py::handle iid = t[6];
+            if (!iid.is_none()) {
+                if (py::isinstance<scenegraph::InstanceId>(iid)) {
+                    const auto id = iid.cast<scenegraph::InstanceId>();
+                    p.iid = cb::InstanceId{id.index, id.generation};
+                } else {
+                    p.iid_bad = true;
+                }
+            }
+            p.hidden = t[7].cast<bool>();
+            planets.push_back(p);
+        }
+        c.planets = std::move(planets);
+    }
+}
+
+// THE BLOCKER's planets: (sets, rows) (the binding combat_k2_planets).
+py::tuple k2_planets(py::handle ships, py::handle planet_instances) {
+    namespace mg = dauntless::host::method_getters;
+    const long long set_kind = static_cast<long long>(cb::Kind::Set);
+    const long long obj_kind = static_cast<long long>(cb::Kind::Object);
+    // `_slot_of(o)` kept when it names a row of `kind`: the
+    // handle `o` carries (native_base.h) as an int, or None
+    // (a null object: no such row).
+    auto kind_handle = [](PyObject* o, long long kind) -> py::object {
+        const std::int64_t v = dauntless::host::native_base::handle_of(
+            o, static_cast<cb::Kind>(kind));
+        if (v < 0) return py::object();
+        return py::int_(v);
+    };
+    // The step's sets.
+    py::list sets;
+    std::vector<std::pair<py::object, py::object>> step;
+    std::vector<py::object> seen;  // owned: identities stay unique
+    py::object seq = py::reinterpret_steal<py::object>(
+        PySequence_Fast(ships.ptr(), "ships must be iterable"));
+    if (!seq) throw py::error_already_set();
+    static PyObject* s_cset = PyUnicode_InternFromString("_containing_set");
+    if (s_cset == nullptr) throw py::error_already_set();
+    // The size is read per step: the descriptor read below may
+    // run Python, and a list is walked live, as the walk did.
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq.ptr()); ++i) {
+        py::object ship = py::reinterpret_borrow<py::object>(
+            PySequence_Fast_GET_ITEM(seq.ptr(), i));
+        PyObject* ps = nullptr;
+        std::int64_t prow = -1;
+        py::object read;  // the descriptor read's value, owned
+        if (cset::read(ship.ptr(), &ps, &prow) != 1) {
+            // Not answered from the row (a row-less object, a
+            // dict cset::read cannot read in place, an owned
+            // write pending off the main thread, a row whose
+            // object entry is gone): the attribute itself, so
+            // the OwnedRef descriptor (or a plain attribute)
+            // answers. AttributeError reads None, as the
+            // walk's dict .get did.
+            PyObject* v = dauntless::host::objects::containing_set_of(ship.ptr());
+            if (v == nullptr) {
+                if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+                    throw py::error_already_set();
+                PyErr_Clear();
+                continue;
+            }
+            read = py::reinterpret_steal<py::object>(v);
+            ps = v;
+        }
+        if (ps == Py_None) continue;
+        bool dup = false;
+        for (const py::object& o : seen)
+            if (o.ptr() == ps) dup = true;
+        if (dup) continue;
+        seen.push_back(py::reinterpret_borrow<py::object>(ps));
+        py::object h = kind_handle(ps, set_kind);
+        if (!h) continue;
+        step.emplace_back(std::move(h),
+                          py::reinterpret_borrow<py::object>(ps));
+    }
+    for (auto& [h, ps] : step) sets.append(py::make_tuple(h, ps));
+    // `pi = planet_instances or {}`.
+    int pi_truth = 0;
+    if (!planet_instances.is_none()) {
+        pi_truth = PyObject_IsTrue(planet_instances.ptr());
+        if (pi_truth < 0) throw py::error_already_set();
+    }
+    py::list rows;
+    py::object none_handle = py::int_(-1);
+    for (auto& [h, ps] : step) {
+        // The set's members, owned as read (no Python runs
+        // between the index read and these INCREFs).
+        std::vector<py::object> planets;
+        {
+            auto& sh = si::host();
+            const std::vector<si::Key> keys = sh.ix.members(si::key_of(ps));
+            planets.reserve(keys.size());
+            for (si::Key k : keys) {
+                const auto r = sh.ix.record(k);
+                if (r && r->is_planet)
+                    planets.push_back(py::reinterpret_borrow<py::object>(
+                        si::member(k)));
+            }
+        }
+        for (const py::object& obj : planets) {
+            const int in = mg::k2_planet_contained(obj.ptr(), ps.ptr());
+            if (in < 0) throw py::error_already_set();
+            if (in == 0) continue;
+            py::object ph = kind_handle(obj.ptr(), obj_kind);
+            py::object handle = ph ? ph : none_handle;
+            PyObject* xyz[3];
+            if (mg::k2_planet_location(obj.ptr(), xyz) < 0)
+                throw py::error_already_set();
+            py::object cx = py::reinterpret_steal<py::object>(xyz[0]);
+            py::object cy = py::reinterpret_steal<py::object>(xyz[1]);
+            py::object cz = py::reinterpret_steal<py::object>(xyz[2]);
+            py::object radius = py::reinterpret_steal<py::object>(
+                mg::k2_planet_world_radius(obj.ptr()));
+            if (!radius) throw py::error_already_set();
+            py::object iid = py::none();
+            if (pi_truth) {
+                PyObject* v;
+                if (PyDict_CheckExact(planet_instances.ptr())) {
+                    v = PyDict_GetItemWithError(planet_instances.ptr(),
+                                                obj.ptr());
+                    if (v == nullptr && PyErr_Occurred())
+                        throw py::error_already_set();
+                    v = v ? Py_NewRef(v) : Py_NewRef(Py_None);
+                } else {
+                    static PyObject* s_get = PyUnicode_InternFromString("get");
+                    if (s_get == nullptr) throw py::error_already_set();
+                    v = PyObject_CallMethodOneArg(planet_instances.ptr(),
+                                                  s_get, obj.ptr());
+                    if (v == nullptr) throw py::error_already_set();
+                }
+                iid = py::reinterpret_steal<py::object>(v);
+            }
+            const int hidden = mg::k2_planet_hidden(obj.ptr());
+            if (hidden < 0) throw py::error_already_set();
+            rows.append(py::make_tuple(h, handle, cx, cy, cz, radius, iid,
+                                       py::bool_(hidden != 0)));
+        }
+    }
+    return py::make_tuple(sets, rows);
+}
+
+// Begin the cb.phasers walk over Object handles (the binding combat_k2_begin).
+void k2_begin(std::vector<std::int64_t> ships, double dt, double now, bool use_memo, double drift_now, const py::dict& ctx) {
+    cb::K2Context c;
+    c.hooks = cb::installed_trace_hooks();
+    k2_apply_ctx(c, ctx);
+    // No "iids": the last session's table stands (the driver
+    // sends it only when its key changed).
+    cb::k2_kernel().begin(std::move(ships), dt, now, use_memo,
+                          drift_now, std::move(c),
+                          !ctx.contains("iids"));
+    dauntless::host::k2_present::begin(dt);
+}
+
+// The session's walk: (DONE, refused_new) (the binding combat_k2_next).
+py::tuple k2_next() {
+    // Compute with the GIL released (THE GIL RELEASE), as
+    // combat_k1_next: the kernel and the trace hooks touch no Python
+    // object.
+    k2_not_delivering("next()");
+    cb::K2Record r = released_compute(ComputeSite::K2, [] {
+        return cb::k2_kernel().next();
+    });
+    // No write goes to Python (native App layer Stage 3b: the rows
+    // own every field K2 writes, k2_beams.h THE TRACE; Stage 3d:
+    // and every value a damage pulse writes, spec 2026-11-14 §4.1).
+    // The queue entries resolve their operands through the
+    // session's applier context.
+    if (!r.hits.empty() &&
+        !dauntless::host::write_applier().has_context())
+        throw std::logic_error(
+            "combat K2: a damage pulse needs the applier context");
+    k2_last_hits().clear();
+    for (const cb::K2Hit& h : r.hits) {
+        // HIT_PRESENT's has_shield_point (op 20): a bubble entry.
+        bool bubble = false;
+        for (const cb::DamageEntry& e : h.out.entries)
+            if (e.kind == cb::DamageKind::HIT_PRESENT)
+                bubble = e.ops[20].boolean;
+        k2_last_hits().push_back(
+            {h.bank, h.target, bubble, static_cast<int>(h.tier)});
+    }
+    // The queue entries in walk order (a firing bank's LOOP_STOP:
+    // k2_beams.h, THE EFFECT QUEUE), each damage pulse's after the
+    // entries made before it. Their resolution may run Python (a
+    // test's registry): THE DELIVERY guard is up meanwhile.
+    {
+        const K2Delivering delivering;
+        const std::span<const cb::K1Entry> all(r.entries);
+        size_t done = 0;
+        for (const cb::K2Hit& h : r.hits) {
+            k1_append_entries(all.subspan(done, h.at_entry - done));
+            damage_append_held(h.out.entries, h.source);
+            done = h.at_entry;
+        }
+        k1_append_entries(all.subspan(done));
+    }
+    py::list fresh;
+    for (size_t i = 0; i < static_cast<size_t>(cb::K2Refusal::kCount);
+         ++i)
+        if (r.refused_new & (std::uint32_t{1} << i))
+            fresh.append(
+                cb::k2_refusal_name(static_cast<cb::K2Refusal>(i)));
+    return py::make_tuple(static_cast<int>(r.kind), fresh);
+}
+
+// Present the queued resting contacts; the presentation refusals new (the
+// binding combat_k2_drain).
+py::list k2_drain() {
+    k2_not_delivering("drain()");
+    // Every queued rest is presented here, in queue order
+    // (k2_present.h: the shield splash, or the hull flash and
+    // sparks; a rest naming a freed object skipped and
+    // counted gone). What comes back: the presentation
+    // refusals counted for the first time (E1 review M2).
+    const std::vector<cb::K2Rest> rests =
+        cb::k2_kernel().take_rests();
+    dauntless::host::k2_present::present_all(rests);
+    py::list fresh;
+    for (const char* name :
+         dauntless::host::k2_present::take_fresh())
+        fresh.append(name);
+    return fresh;
+}
+
+// End the session (it returned DONE) (the binding combat_k2_end).
+void k2_end() {
+    k2_not_delivering("end()");
+    cb::k2_kernel().end();
+}
+
+// End the session whatever its state (the binding combat_k2_abandon).
+void k2_abandon() {
+    k2_not_delivering("abandon()");
+    cb::k2_kernel().abandon();
+}
+
+// Whether a K2 session is open (the binding combat_k2_open).
+bool k2_open() { return cb::k2_kernel().open(); }
+
+// The K2 counts (the binding combat_k2_counts).
+py::dict k2_counts() {
+    const auto& c = cb::k2_kernel().counts();
+    py::dict d;
+    d["k2_records"] = c.records;
+    // REFUSALS (k2_beams.h), every reason, zeros included.
+    py::dict refusals;
+    for (size_t i = 0; i < c.refusals.size(); ++i)
+        refusals[cb::k2_refusal_name(static_cast<cb::K2Refusal>(i))] =
+            c.refusals[i];
+    d["k2_refusals"] = refusals;
+    py::dict posed;
+    posed["banks"] = c.posed_banks;
+    posed["lock_aims"] = c.posed_lock_aims;
+    d["k2_posed"] = posed;
+    // What used to be records of their own (round trips): resting
+    // contacts queued for the drain, offline stops logged as writes.
+    d["k2_batched_contacts"] = c.batched_contacts;
+    d["k2_logged_system_stop"] = c.logged_system_stop;
+    // ... and (combat fire events §4.3) the logged system stops that
+    // stopped a firing bank, firing banks' stops logged, and the
+    // queue entries they produced.
+    d["k2_logged_firing_system_stop"] = c.logged_firing_system_stop;
+    d["k2_logged_bank_stop"] = c.logged_bank_stop;
+    py::dict entries;
+    for (size_t i = 0; i < c.entries.size(); ++i)
+        entries[cb::k1_effect_name(static_cast<cb::K1Effect>(i))] =
+            c.entries[i];
+    d["k2_entries"] = entries;
+    // Drained rests the drain presented, skipped as gone, and could
+    // not present (k2_present.h).
+    const auto& pc = dauntless::host::k2_present::counts();
+    d["k2_present_native"] = pc.presented;
+    d["k2_present_gone"] = pc.gone;
+    d["k2_present_unpresentable"] = pc.unpresentable;
+    // THE DAMAGE PULSE: pulses applied in the walk.
+    d["k2_native_pulses"] = c.native_pulses;
+    // THE BLOCKER: contacts a ship in the way took, banks a planet
+    // stopped.
+    py::dict blocked;
+    blocked["ship"] = c.blocked_ship;
+    blocked["planet"] = c.blocked_planet;
+    d["k2_blocked"] = blocked;
+    return d;
+}
+
+// The damage pulses returned since the last take (the binding combat_k2_take_hits).
+std::int64_t k2_take_hits() { return cb::k2_kernel().take_hits(); }
+
+}  // namespace dauntless::host::kbind
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -21755,6 +22123,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::offmain_queue::install(m);
     // ROW REGISTRATION and THE PENDING LIST (row_register.h).
     dauntless::host::row_register::install(m);
+    // THE KERNEL DRIVERS (kernel_drivers.h; T20 slice 20-I1a).
+    dauntless::host::kernel_drivers::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -24095,130 +24465,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // changed the set mid-walk), and a member's Planet flag is read
         // then (an override reclassifying a member mid-walk).
         m.def("combat_k2_planets",
-              [](py::handle ships, py::handle planet_instances) {
-                  namespace mg = dauntless::host::method_getters;
-                  const long long set_kind = static_cast<long long>(cb::Kind::Set);
-                  const long long obj_kind = static_cast<long long>(cb::Kind::Object);
-                  // `_slot_of(o)` kept when it names a row of `kind`: the
-                  // handle `o` carries (native_base.h) as an int, or None
-                  // (a null object: no such row).
-                  auto kind_handle = [](PyObject* o, long long kind) -> py::object {
-                      const std::int64_t v = dauntless::host::native_base::handle_of(
-                          o, static_cast<cb::Kind>(kind));
-                      if (v < 0) return py::object();
-                      return py::int_(v);
-                  };
-                  // The step's sets.
-                  py::list sets;
-                  std::vector<std::pair<py::object, py::object>> step;
-                  std::vector<py::object> seen;  // owned: identities stay unique
-                  py::object seq = py::reinterpret_steal<py::object>(
-                      PySequence_Fast(ships.ptr(), "ships must be iterable"));
-                  if (!seq) throw py::error_already_set();
-                  static PyObject* s_cset = PyUnicode_InternFromString("_containing_set");
-                  if (s_cset == nullptr) throw py::error_already_set();
-                  // The size is read per step: the descriptor read below may
-                  // run Python, and a list is walked live, as the walk did.
-                  for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq.ptr()); ++i) {
-                      py::object ship = py::reinterpret_borrow<py::object>(
-                          PySequence_Fast_GET_ITEM(seq.ptr(), i));
-                      PyObject* ps = nullptr;
-                      std::int64_t prow = -1;
-                      py::object read;  // the descriptor read's value, owned
-                      if (cset::read(ship.ptr(), &ps, &prow) != 1) {
-                          // Not answered from the row (a row-less object, a
-                          // dict cset::read cannot read in place, an owned
-                          // write pending off the main thread, a row whose
-                          // object entry is gone): the attribute itself, so
-                          // the OwnedRef descriptor (or a plain attribute)
-                          // answers. AttributeError reads None, as the
-                          // walk's dict .get did.
-                          PyObject* v = dauntless::host::objects::containing_set_of(ship.ptr());
-                          if (v == nullptr) {
-                              if (!PyErr_ExceptionMatches(PyExc_AttributeError))
-                                  throw py::error_already_set();
-                              PyErr_Clear();
-                              continue;
-                          }
-                          read = py::reinterpret_steal<py::object>(v);
-                          ps = v;
-                      }
-                      if (ps == Py_None) continue;
-                      bool dup = false;
-                      for (const py::object& o : seen)
-                          if (o.ptr() == ps) dup = true;
-                      if (dup) continue;
-                      seen.push_back(py::reinterpret_borrow<py::object>(ps));
-                      py::object h = kind_handle(ps, set_kind);
-                      if (!h) continue;
-                      step.emplace_back(std::move(h),
-                                        py::reinterpret_borrow<py::object>(ps));
-                  }
-                  for (auto& [h, ps] : step) sets.append(py::make_tuple(h, ps));
-                  // `pi = planet_instances or {}`.
-                  int pi_truth = 0;
-                  if (!planet_instances.is_none()) {
-                      pi_truth = PyObject_IsTrue(planet_instances.ptr());
-                      if (pi_truth < 0) throw py::error_already_set();
-                  }
-                  py::list rows;
-                  py::object none_handle = py::int_(-1);
-                  for (auto& [h, ps] : step) {
-                      // The set's members, owned as read (no Python runs
-                      // between the index read and these INCREFs).
-                      std::vector<py::object> planets;
-                      {
-                          auto& sh = si::host();
-                          const std::vector<si::Key> keys = sh.ix.members(si::key_of(ps));
-                          planets.reserve(keys.size());
-                          for (si::Key k : keys) {
-                              const auto r = sh.ix.record(k);
-                              if (r && r->is_planet)
-                                  planets.push_back(py::reinterpret_borrow<py::object>(
-                                      si::member(k)));
-                          }
-                      }
-                      for (const py::object& obj : planets) {
-                          const int in = mg::k2_planet_contained(obj.ptr(), ps.ptr());
-                          if (in < 0) throw py::error_already_set();
-                          if (in == 0) continue;
-                          py::object ph = kind_handle(obj.ptr(), obj_kind);
-                          py::object handle = ph ? ph : none_handle;
-                          PyObject* xyz[3];
-                          if (mg::k2_planet_location(obj.ptr(), xyz) < 0)
-                              throw py::error_already_set();
-                          py::object cx = py::reinterpret_steal<py::object>(xyz[0]);
-                          py::object cy = py::reinterpret_steal<py::object>(xyz[1]);
-                          py::object cz = py::reinterpret_steal<py::object>(xyz[2]);
-                          py::object radius = py::reinterpret_steal<py::object>(
-                              mg::k2_planet_world_radius(obj.ptr()));
-                          if (!radius) throw py::error_already_set();
-                          py::object iid = py::none();
-                          if (pi_truth) {
-                              PyObject* v;
-                              if (PyDict_CheckExact(planet_instances.ptr())) {
-                                  v = PyDict_GetItemWithError(planet_instances.ptr(),
-                                                              obj.ptr());
-                                  if (v == nullptr && PyErr_Occurred())
-                                      throw py::error_already_set();
-                                  v = v ? Py_NewRef(v) : Py_NewRef(Py_None);
-                              } else {
-                                  static PyObject* s_get = PyUnicode_InternFromString("get");
-                                  if (s_get == nullptr) throw py::error_already_set();
-                                  v = PyObject_CallMethodOneArg(planet_instances.ptr(),
-                                                                s_get, obj.ptr());
-                                  if (v == nullptr) throw py::error_already_set();
-                              }
-                              iid = py::reinterpret_steal<py::object>(v);
-                          }
-                          const int hidden = mg::k2_planet_hidden(obj.ptr());
-                          if (hidden < 0) throw py::error_already_set();
-                          rows.append(py::make_tuple(h, handle, cx, cy, cz, radius, iid,
-                                                     py::bool_(hidden != 0)));
-                      }
-                  }
-                  return py::make_tuple(sets, rows);
-              },
+              &dauntless::host::kbind::k2_planets,
               py::arg("ships"), py::arg("planet_instances"),
               "THE BLOCKER's planets: (sets, rows) -- the step's [(Set "
               "handle, set)] and [(set handle, Object handle or -1, cx, cy, "
@@ -26250,70 +26497,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         //       a bool ([])
         static constexpr const char* kK2Tiers[] = {"mesh", "sphere",
                                                    "fallback", "origin"};
-        auto k2_apply_ctx = [](cb::K2Context& c, const py::dict& d) {
-            if (d.contains("npc_shields_off"))
-                c.npc_shields_off = d["npc_shields_off"].cast<bool>();
-            if (d.contains("player"))
-                c.player = d["player"].cast<std::int64_t>();
-            if (d.contains("view_offsets")) {
-                c.view_offsets.clear();
-                for (auto kv : d["view_offsets"].cast<py::dict>()) {
-                    std::optional<cb::Vec3> off;
-                    if (!kv.second.is_none())
-                        off = kv.second.cast<std::array<double, 3>>();
-                    c.view_offsets[kv.first.cast<std::int64_t>()] = off;
-                }
-            }
-            if (d.contains("iids")) {
-                c.iids.clear();
-                for (auto kv : d["iids"].cast<py::dict>()) {
-                    if (kv.second.is_none()) continue;  // dict.get -> None
-                    cb::K2Context::Iid e;
-                    if (py::isinstance<scenegraph::InstanceId>(kv.second)) {
-                        const auto id = kv.second.cast<scenegraph::InstanceId>();
-                        e.id = cb::InstanceId{id.index, id.generation};
-                    } else {
-                        e.bad = true;
-                    }
-                    c.iids[kv.first.cast<std::int64_t>()] = e;
-                }
-            }
-            if (d.contains("trace"))
-                c.hooks = d["trace"].cast<bool>() ? cb::installed_trace_hooks()
-                                                  : cb::TraceHooks{};
-            // THE DAMAGE PULSE (k2_beams.h; k2_pulse_ctx's keys).
-            if (d.contains("pulse"))
-                c.pulse = k2_pulse_ctx(d["pulse"].cast<py::dict>());
-            // THE BLOCKER (k2_beams.h; combat_k2_planets' rows).
-            if (d.contains("planets")) {
-                std::vector<cb::BeamPlanet> planets;
-                for (auto row : d["planets"]) {
-                    const auto t = row.cast<py::tuple>();
-                    if (t.size() != 8)
-                        throw py::value_error(
-                            "combat K2: a planet row is (set, handle, cx, "
-                            "cy, cz, radius, iid, hidden)");
-                    cb::BeamPlanet p;
-                    p.set = t[0].cast<std::int64_t>();
-                    p.handle = t[1].cast<std::int64_t>();
-                    p.centre = {t[2].cast<double>(), t[3].cast<double>(),
-                                t[4].cast<double>()};
-                    p.radius = t[5].cast<double>();
-                    const py::handle iid = t[6];
-                    if (!iid.is_none()) {
-                        if (py::isinstance<scenegraph::InstanceId>(iid)) {
-                            const auto id = iid.cast<scenegraph::InstanceId>();
-                            p.iid = cb::InstanceId{id.index, id.generation};
-                        } else {
-                            p.iid_bad = true;
-                        }
-                    }
-                    p.hidden = t[7].cast<bool>();
-                    planets.push_back(p);
-                }
-                c.planets = std::move(planets);
-            }
-        };
+        auto k2_apply_ctx = &dauntless::host::kbind::k2_apply_ctx;
         m.def("combat_k2_kinds", [] {
             py::dict d;
             for (int i = 0; i < static_cast<int>(cb::K2Kind::kCount); ++i)
@@ -26321,19 +26505,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return d;
         });
         m.def("combat_k2_begin",
-              [k2_apply_ctx](std::vector<std::int64_t> ships, double dt,
-                             double now, bool use_memo, double drift_now,
-                             const py::dict& ctx) {
-                  cb::K2Context c;
-                  c.hooks = cb::installed_trace_hooks();
-                  k2_apply_ctx(c, ctx);
-                  // No "iids": the last session's table stands (the driver
-                  // sends it only when its key changed).
-                  cb::k2_kernel().begin(std::move(ships), dt, now, use_memo,
-                                        drift_now, std::move(c),
-                                        !ctx.contains("iids"));
-                  dauntless::host::k2_present::begin(dt);
-              },
+              &dauntless::host::kbind::k2_begin,
               py::arg("ship_handles"), py::arg("dt"), py::arg("now"),
               py::arg("use_memo"), py::arg("drift_now"), py::arg("ctx"),
               "The cb.phasers loop over Object handles (-1: no row). `now` "
@@ -27664,73 +27836,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(`resolved` its _resolved_gen, `gen` _part_gen, `pending` "
               "_part_pending or None while the generation moved; see "
               "part_stale_ships).");
-        m.def("combat_k2_next", [] {
-            // Compute with the GIL released (THE GIL RELEASE), as
-            // combat_k1_next: the kernel and the trace hooks touch no Python
-            // object.
-            k2_not_delivering("next()");
-            cb::K2Record r = released_compute(ComputeSite::K2, [] {
-                return cb::k2_kernel().next();
-            });
-            // No write goes to Python (native App layer Stage 3b: the rows
-            // own every field K2 writes, k2_beams.h THE TRACE; Stage 3d:
-            // and every value a damage pulse writes, spec 2026-11-14 §4.1).
-            // The queue entries resolve their operands through the
-            // session's applier context.
-            if (!r.hits.empty() &&
-                !dauntless::host::write_applier().has_context())
-                throw std::logic_error(
-                    "combat K2: a damage pulse needs the applier context");
-            k2_last_hits().clear();
-            for (const cb::K2Hit& h : r.hits) {
-                // HIT_PRESENT's has_shield_point (op 20): a bubble entry.
-                bool bubble = false;
-                for (const cb::DamageEntry& e : h.out.entries)
-                    if (e.kind == cb::DamageKind::HIT_PRESENT)
-                        bubble = e.ops[20].boolean;
-                k2_last_hits().push_back(
-                    {h.bank, h.target, bubble, static_cast<int>(h.tier)});
-            }
-            // The queue entries in walk order (a firing bank's LOOP_STOP:
-            // k2_beams.h, THE EFFECT QUEUE), each damage pulse's after the
-            // entries made before it. Their resolution may run Python (a
-            // test's registry): THE DELIVERY guard is up meanwhile.
-            {
-                const K2Delivering delivering;
-                const std::span<const cb::K1Entry> all(r.entries);
-                size_t done = 0;
-                for (const cb::K2Hit& h : r.hits) {
-                    k1_append_entries(all.subspan(done, h.at_entry - done));
-                    damage_append_held(h.out.entries, h.source);
-                    done = h.at_entry;
-                }
-                k1_append_entries(all.subspan(done));
-            }
-            py::list fresh;
-            for (size_t i = 0; i < static_cast<size_t>(cb::K2Refusal::kCount);
-                 ++i)
-                if (r.refused_new & (std::uint32_t{1} << i))
-                    fresh.append(
-                        cb::k2_refusal_name(static_cast<cb::K2Refusal>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), fresh);
-        }, "The session's walk: (DONE, refused_new) (see above).");
+        m.def("combat_k2_next", &dauntless::host::kbind::k2_next,
+              "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",
-              [] {
-                  k2_not_delivering("drain()");
-                  // Every queued rest is presented here, in queue order
-                  // (k2_present.h: the shield splash, or the hull flash and
-                  // sparks; a rest naming a freed object skipped and
-                  // counted gone). What comes back: the presentation
-                  // refusals counted for the first time (E1 review M2).
-                  const std::vector<cb::K2Rest> rests =
-                      cb::k2_kernel().take_rests();
-                  dauntless::host::k2_present::present_all(rests);
-                  py::list fresh;
-                  for (const char* name :
-                       dauntless::host::k2_present::take_fresh())
-                      fresh.append(name);
-                  return fresh;
-              },
+              &dauntless::host::kbind::k2_drain,
               "Present the resting contacts queued for the drain, taken "
               "(the queue is left empty): after DONE, before combat_k2_end "
               "(k2_beams.h, RESTING CONTACTS; k2_present.h). Needs the "
@@ -27760,62 +27869,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "`flush_dwell`, then what the kernel took at contact time "
               "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None.");
         m.def("combat_k2_end",
-              [] {
-                  k2_not_delivering("end()");
-                  cb::k2_kernel().end();
-              },
+              &dauntless::host::kbind::k2_end,
               "End the session (it must have returned DONE).");
         m.def("combat_k2_abandon",
-              [] {
-                  k2_not_delivering("abandon()");
-                  cb::k2_kernel().abandon();
-              },
+              &dauntless::host::kbind::k2_abandon,
               "End the session whatever its state (exception path).");
-        m.def("combat_k2_open", [] { return cb::k2_kernel().open(); });
-        m.def("combat_k2_counts", [] {
-            const auto& c = cb::k2_kernel().counts();
-            py::dict d;
-            d["k2_records"] = c.records;
-            // REFUSALS (k2_beams.h), every reason, zeros included.
-            py::dict refusals;
-            for (size_t i = 0; i < c.refusals.size(); ++i)
-                refusals[cb::k2_refusal_name(static_cast<cb::K2Refusal>(i))] =
-                    c.refusals[i];
-            d["k2_refusals"] = refusals;
-            py::dict posed;
-            posed["banks"] = c.posed_banks;
-            posed["lock_aims"] = c.posed_lock_aims;
-            d["k2_posed"] = posed;
-            // What used to be records of their own (round trips): resting
-            // contacts queued for the drain, offline stops logged as writes.
-            d["k2_batched_contacts"] = c.batched_contacts;
-            d["k2_logged_system_stop"] = c.logged_system_stop;
-            // ... and (combat fire events §4.3) the logged system stops that
-            // stopped a firing bank, firing banks' stops logged, and the
-            // queue entries they produced.
-            d["k2_logged_firing_system_stop"] = c.logged_firing_system_stop;
-            d["k2_logged_bank_stop"] = c.logged_bank_stop;
-            py::dict entries;
-            for (size_t i = 0; i < c.entries.size(); ++i)
-                entries[cb::k1_effect_name(static_cast<cb::K1Effect>(i))] =
-                    c.entries[i];
-            d["k2_entries"] = entries;
-            // Drained rests the drain presented, skipped as gone, and could
-            // not present (k2_present.h).
-            const auto& pc = dauntless::host::k2_present::counts();
-            d["k2_present_native"] = pc.presented;
-            d["k2_present_gone"] = pc.gone;
-            d["k2_present_unpresentable"] = pc.unpresentable;
-            // THE DAMAGE PULSE: pulses applied in the walk.
-            d["k2_native_pulses"] = c.native_pulses;
-            // THE BLOCKER: contacts a ship in the way took, banks a planet
-            // stopped.
-            py::dict blocked;
-            blocked["ship"] = c.blocked_ship;
-            blocked["planet"] = c.blocked_planet;
-            d["k2_blocked"] = blocked;
-            return d;
-        });
+        m.def("combat_k2_open", &dauntless::host::kbind::k2_open);
+        m.def("combat_k2_counts", &dauntless::host::kbind::k2_counts);
         m.def("combat_k2_last_hits",
               [] {
                   py::list out;
@@ -27826,7 +27886,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "[(bank, target, bubble, tier), ...]: the damage pulses the "
               "last DONE record carried (THE DAMAGE PULSE; for the "
               "differentials' tallies).");
-        m.def("combat_k2_take_hits", [] { return cb::k2_kernel().take_hits(); },
+        m.def("combat_k2_take_hits", &dauntless::host::kbind::k2_take_hits,
               "The damage pulses the records returned since the last call "
               "carried (THE DAMAGE PULSE).");
         m.add_object("combat_dmg_set_condition",

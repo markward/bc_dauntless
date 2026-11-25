@@ -174,6 +174,9 @@ struct ComputeTaken {
 };
 ComputeTaken compute_take(int kernel);
 
+// frame_profiler._enabled is exactly False.
+bool profiler_off(Host& h);
+
 // _k1_compute_enter / _k1_compute_exit (spec B12).
 void compute_enter(Host& h);
 void compute_exit(Host& h);
