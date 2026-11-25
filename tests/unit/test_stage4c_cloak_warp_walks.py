@@ -18,6 +18,7 @@ against the same oracle is tests/unit/test_stage4d_defensive_cloak.py.
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import App
 import pytest
+from tests.helpers import sub_members as _sm
 
 import _dauntless_host as _h
 from engine.appc import warp_state
@@ -105,7 +106,7 @@ def test_warp_rows_follow_every_writer():
     assert _sub_row(sub)["_transition_remaining"] == [0.05]
     for _ in range(4):
         sub.tick_transition(DT)
-    assert sub._transition_remaining is None
+    assert _sm.get(sub, "_transition_remaining") is None
     assert _sub_row(sub)["_transition_remaining"] == []
     _start_transition(s, 1.0)
     sub.SetWarpState(W.WES_NOT_WARPING)
@@ -115,12 +116,10 @@ def test_warp_rows_follow_every_writer():
     assert _sub_row(sub)["_transition_remaining"] == [1.0]  # its effect time
     sub._end_dewarp_drive()
     assert _sub_row(sub)["_dewarp_drive"] == []
-    from engine.appc.math import TGMatrix3, TGPoint3
-    from engine.appc.subsystems import _DewarpDrive
-    sub._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
-                                     TGMatrix3())   # a direct write
+    _sm.put(sub, _dewarp_drive=(0.0,) * 6 + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+            + (0.0,))                               # a direct write
     assert len(_sub_row(sub)["_dewarp_drive"]) == 16
-    sub._transition_remaining = None
+    _sm.put(sub, _transition_remaining=None)
     assert _sub_row(sub)["_transition_remaining"] == []
 
 

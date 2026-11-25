@@ -268,9 +268,11 @@ def _decloaking(w, mp):
 
 
 def _dewarping(w, mp):
-    from engine.appc.subsystems import _DewarpDrive
-    w.firer.GetWarpEngineSubsystem()._dewarp_drive = _DewarpDrive(
-        TGPoint3(), TGPoint3(), TGMatrix3())
+    # A slide (start, end at the origin, the identity rotation, elapsed 0):
+    # the warp engine's record member (T20 slice 20-WE), its raw write.
+    _sm.put(w.firer.GetWarpEngineSubsystem(),
+            _dewarp_drive=(0.0,) * 6 + tuple(TGMatrix3().as_tuple())
+            + (0.0,))
     # The ship row's `arriving` flag, as the slide's real writer
     # (WarpEngineSubsystem._begin_dewarp_drive) pushes it.
     nc.push_arriving(w.firer)
@@ -436,6 +438,8 @@ _NATIVE_REF_KEYS = {
     # 11): the deleted OwnedRef / OwnedRefList / OwnedSlotMap named them.
     "_target": "Object", "_held_target": "Object", "_target_list": "Object",
     "_ammo_by_slot": "Ammo",
+    # A warp engine's placement is its kind record's (T20 slice 20-WE).
+    "_placement": "Object",
 }
 #: Row fields holding object ids.
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})

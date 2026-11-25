@@ -44,6 +44,9 @@ _SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
               "Python-object slot")
 
 #: T20 slice 20-M1 (ship_motion_native.h member_get / member_set).
+_WARP_ROW = ("a WARP ENGINE's own member: its kind record's member table key "
+             "and test-only member dispatch (T20 slice 20-WE), no instance "
+             "dict holds it")
 _MOTION_ROW = ("the test-only ship_members name of a motion record member "
                "(ship_motion::member_get / member_set read and write the "
                "Object row's field itself): never an attribute or dict "
@@ -60,6 +63,13 @@ ALLOWED = {
         1, _KEY + " (kRef test entry, WarpEngineSubsystem's OwnedRef: the "
            "one engine OwnedRef left after C runtime phase 2 Tasks 11 and "
            "13)"),
+    # T20 slice 20-WE: a WARP ENGINE's own members, its kind record's
+    # (SubsystemWarp): the member table keys and we_member_get /
+    # we_member_set's by-name dispatch (its refusal counter keys), no
+    # instance dict holds them.
+    **{("subsystems_native.cc", name): (n, _WARP_ROW) for name, n in (
+        ("_warp_state", 4), ("_transition_remaining", 4),
+        ("_dewarp_drive", 2), ("_placement", 3))},
     # (host_bindings.cc's `_target_list`, `_held_target`, `_held_offset`,
     # `_fire_held` and `_force_update` literals left the list with C runtime
     # phase 2 Task 11: weapon record members, no longer owned names.)

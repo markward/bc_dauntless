@@ -2,6 +2,7 @@
 is the engine-driven one that must run a dewarp to completion (the SDK's
 EffectScriptActions.WarpEnterSet fires it and never clears the state itself)."""
 import pytest
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import WarpEngineSubsystem
 
 
@@ -70,7 +71,7 @@ def test_set_warp_state_not_warping_cancels_a_pending_transition():
     w.SetWarpState(WarpEngineSubsystem.WES_NOT_WARPING)
     w.tick_transition(0.0)
     assert w.GetWarpState() == WarpEngineSubsystem.WES_NOT_WARPING
-    assert w._transition_remaining is None
+    assert _sm.get(w, "_transition_remaining") is None
 
 
 # --- warp-in placement + exit point -------------------------------------

@@ -409,8 +409,54 @@ REGISTRY["_warp_consumed"] = _consumed
 _register(("_doing_in_system_warp",), _dict)
 # The flight itself (_dauntless_host.WarpFlight's read-only fields).
 _register(("target", "speed_policy", "_parts_hold", "_held"))
-# A warp engine's dewarp drive and transition.
-_register(("_dewarp_drive", "_transition_remaining"))
+# A warp engine's dewarp drive and transition: its kind record's members
+# (T20 slice 20-WE), read through the test-only member read. The slide
+# reads as a fresh read-only Drive of its 16 floats (the deleted
+# ``_DewarpDrive.view``: fresh TGPoint3 / TGMatrix3 inside), None for none.
+class _Drive:
+    __slots__ = ("start", "end", "rotation", "elapsed")
+
+    def __init__(self, start, end, rotation, elapsed):
+        object.__setattr__(self, "start", start)
+        object.__setattr__(self, "end", end)
+        object.__setattr__(self, "rotation", rotation)
+        object.__setattr__(self, "elapsed", elapsed)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("a slide read is read-only: write the "
+                             "subsystem's _dewarp_drive whole")
+
+
+def _warp_member(obj, name):
+    """A warp engine's record member; AttributeError for anything else
+    (the deleted descriptor was the class's alone)."""
+    from _dauntless_host import subsystem_member
+    from engine.appc.subsystems import ShipSubsystem
+    if not isinstance(obj, ShipSubsystem):
+        raise AttributeError(name)
+    try:
+        return subsystem_member(obj, name)
+    except KeyError:
+        raise AttributeError(name) from None
+
+
+def _drive(obj):
+    from engine.appc.math import TGMatrix3, TGPoint3
+    t = _warp_member(obj, "_dewarp_drive")
+    if t is None:
+        return None
+    rot = TGMatrix3()
+    rot.set_from_tuple(t[6:15])
+    return _Drive(TGPoint3(t[0], t[1], t[2]), TGPoint3(t[3], t[4], t[5]),
+                  rot, t[15])
+
+
+def _remaining(obj):
+    return _warp_member(obj, "_transition_remaining")
+
+
+REGISTRY["_dewarp_drive"] = _drive
+REGISTRY["_transition_remaining"] = _remaining
 # Articulation (Task 16): a ship's poses and transitions -- its native
 # record's members since Task 16 (native/src/host/articulation_native.h), a
 # fresh read-only mapping as the deleted OwnedPoseMap read gave, absent

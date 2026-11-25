@@ -19,19 +19,20 @@ import math
 import threading
 
 import pytest
+from tests.helpers import sub_members as _sm
 
 import _dauntless_host as _h
 
 import App  # noqa: F401  (the engine's App surface, as the engine imports it)
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
-from engine.appc.math import TGMatrix3, TGPoint3
+from engine.appc.math import TGPoint3
 from engine.appc.objects import (DamageableObject, ObjectClass,
                                  PhysicsObjectClass)
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
-                                    WarpEngineSubsystem, _DewarpDrive)
+                                    WarpEngineSubsystem)
 from tests.helpers.rowless import forget_row
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
@@ -200,9 +201,8 @@ def test_the_warp_slot_pushes_arriving(side_effects):
 
 def _dewarping(ship):
     warp = ship.GetWarpEngineSubsystem()
-    warp._dewarp_drive = _DewarpDrive(TGPoint3(0.0, 0.0, 0.0),
-                                      TGPoint3(1.0, 0.0, 0.0),
-                                      TGMatrix3().MakeIdentity())
+    _sm.put(warp, _dewarp_drive=(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
     nc.push_arriving(ship)
     return warp
 

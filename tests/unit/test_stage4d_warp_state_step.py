@@ -33,6 +33,8 @@ from engine.appc.subsystems import WarpEngineSubsystem
 from tests.helpers import cloak_warp_oracle as oracle
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
+from tests.helpers import state_probe
+from tests.helpers import sub_members as _sm
 
 W = WarpEngineSubsystem
 DT = 1.0 / 60.0
@@ -207,9 +209,9 @@ def _record(scene):
                _h.combat_dump(handle_of(s))["arriving"]]
         sub = s.GetWarpEngineSubsystem()
         if sub is not None:
-            drive = sub._dewarp_drive
-            rem = sub._transition_remaining
-            row += [sub._warp_state, None if rem is None else _d(rem),
+            drive = state_probe.read(sub, "_dewarp_drive")
+            rem = state_probe.read(sub, "_transition_remaining")
+            row += [_sm.get(sub, "_warp_state"), None if rem is None else _d(rem),
                     None if drive is None else
                     (_p(drive.start), _p(drive.end),
                      b"".join(_d(v) for v in drive.rotation.as_tuple()),
@@ -338,13 +340,13 @@ def test_no_python_body_runs_per_ship(monkeypatch):
                             lambda self, *a, _n=name: calls.append(_n))
     warp_state.tick_warp_states(DT)
     assert calls == []
-    assert sub._dewarp_drive.elapsed == DT
-    assert sub._transition_remaining == 2.0 - DT
+    assert state_probe.read(sub, "_dewarp_drive").elapsed == DT
+    assert state_probe.read(sub, "_transition_remaining") == 2.0 - DT
     monkeypatch.undo()
     sub.step_dewarp_drive(DT)
     sub.tick_transition(DT)
-    assert sub._dewarp_drive.elapsed == DT + DT
-    assert sub._transition_remaining == 2.0 - DT - DT
+    assert state_probe.read(sub, "_dewarp_drive").elapsed == DT + DT
+    assert state_probe.read(sub, "_transition_remaining") == 2.0 - DT - DT
     assert hasattr(_h, "combat_warp_states_step")
 
 
@@ -374,26 +376,26 @@ def test_the_warp_fields_are_owned_by_the_row():
 
 def test_the_slide_reads_as_a_fresh_read_only_view():
     s, sub, p = _slide()
-    a, b = sub._dewarp_drive, sub._dewarp_drive
+    a, b = state_probe.read(sub, "_dewarp_drive"), state_probe.read(sub, "_dewarp_drive")
     assert a is not b
     assert (a.end.x, a.end.y, a.end.z) == (100.0, 0.0, 0.0)
     assert a.rotation.as_tuple() == p.GetWorldRotation().as_tuple()
     with pytest.raises(AttributeError):
         a.elapsed = 1.0
     with pytest.raises(TypeError):
-        sub._dewarp_drive = object()
+        _sm.put(sub, _dewarp_drive=object())
     a.end.x = 7.0                           # a fresh point: nothing changes
-    assert sub._dewarp_drive.end.x == 100.0
+    assert state_probe.read(sub, "_dewarp_drive").end.x == 100.0
 
 
 def test_a_native_tick_is_what_python_reads():
     s, sub, p = _slide()
     warp_state.tick_warp_states(DT)
     row = _dump(sub)
-    drive = sub._dewarp_drive
+    drive = state_probe.read(sub, "_dewarp_drive")
     assert row["_dewarp_drive"][15] == drive.elapsed == DT
-    assert row["_transition_remaining"] == [sub._transition_remaining]
-    assert sub._transition_remaining == 2.0 - DT
+    assert row["_transition_remaining"] == [state_probe.read(sub, "_transition_remaining")]
+    assert state_probe.read(sub, "_transition_remaining") == 2.0 - DT
 
 
 def test_a_slide_lands_on_its_120th_tick_at_60hz():
@@ -465,7 +467,7 @@ def test_a_ship_listed_twice_is_stepped_twice():
     sub.SetWarpEffectTime(1.0)
     sub.TransitionToState(W.WES_DEWARP_ENDING)
     warp_state.tick_warp_states(0.25)
-    assert sub._transition_remaining == 0.5
+    assert state_probe.read(sub, "_transition_remaining") == 0.5
 
 
 @pytest.mark.parametrize("how", ("dead", "dying", "lifetime", "removed",
@@ -487,14 +489,14 @@ def test_a_ship_lost_mid_slide_is_released_unmoved(how):
      "orphan": lambda: sub.SetParentShip(None)}[how]()
     assert (s.GetContainingSet() is None) == (how == "removed")
     before = s.GetWorldLocation()
-    rem = sub._transition_remaining
+    rem = state_probe.read(sub, "_transition_remaining")
     warp_state.tick_warp_states(DT)
     after = s.GetWorldLocation()
     assert (after.x, after.y, after.z) == (before.x, before.y, before.z)
     assert sub.is_dewarp_driving() is False and sub.GetPlacement() is None
     if how != "orphan":
         assert _dump(s)["arriving"] == 0
-    assert sub._transition_remaining == rem - DT
+    assert state_probe.read(sub, "_transition_remaining") == rem - DT
 
 
 def test_a_shuttle_ends_a_slide_midway_as_today():
@@ -505,7 +507,7 @@ def test_a_shuttle_ends_a_slide_midway_as_today():
         warp_state.tick_warp_states(DT)
     assert _dump(s)["arriving"] == 1
     sub._end_dewarp_drive()
-    assert sub._dewarp_drive is None and sub.GetPlacement() is None
+    assert state_probe.read(sub, "_dewarp_drive") is None and sub.GetPlacement() is None
     assert _dump(sub)["_placement"] == -1
     assert _dump(s)["arriving"] == 0
     loc = s.GetWorldLocation()
@@ -518,7 +520,7 @@ def test_set_warp_state_zero_mid_transition_cancels_it():
     s, sub, p = _slide()
     warp_state.tick_warp_states(DT)
     sub.SetWarpState(W.WES_NOT_WARPING)
-    assert sub._transition_remaining is None
+    assert state_probe.read(sub, "_transition_remaining") is None
     warp_state.tick_warp_states(DT)
     assert sub.GetWarpState() == W.WES_NOT_WARPING
     assert sub.is_dewarp_driving() is True      # the slide runs on
@@ -565,8 +567,8 @@ def _dewarp_state(cls, ship_cls=ShipClass, name="odd"):
     warp_state.tick_warp_states(DT)
     warp_state.tick_warp_states(DT)
     loc = s.GetWorldLocation()
-    drive = sub._dewarp_drive
-    return ((sub._warp_state, sub._transition_remaining,
+    drive = state_probe.read(sub, "_dewarp_drive")
+    return ((_sm.get(sub, "_warp_state"), state_probe.read(sub, "_transition_remaining"),
              None if drive is None else drive.elapsed,
              (loc.x, loc.y, loc.z)), _refusals()["not_stock"] - n)
 
@@ -651,7 +653,7 @@ def test_a_rock_keeps_its_own_stock_set_angular_velocity():
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
     assert _refusals()["not_stock"] == n
-    assert sub._dewarp_drive.elapsed == DT
+    assert state_probe.read(sub, "_dewarp_drive").elapsed == DT
 
 
 def test_a_ship_class_overriding_the_warp_engine_lookup_is_stepped():
@@ -669,7 +671,7 @@ def test_a_ship_class_overriding_the_warp_engine_lookup_is_stepped():
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
     assert _refusals()["not_stock"] == n
-    assert w._transition_remaining == 2.0 - DT
+    assert state_probe.read(w, "_transition_remaining") == 2.0 - DT
     assert s.GetWarpEngineSubsystem() is None
 
 
@@ -684,7 +686,7 @@ def test_a_patch_of_a_replaced_method_is_not_consulted(monkeypatch):
     n = _refusals()["not_stock"]
     warp_state.tick_warp_states(DT)
     assert _refusals()["not_stock"] == n
-    assert sub._dewarp_drive.elapsed == DT
+    assert state_probe.read(sub, "_dewarp_drive").elapsed == DT
     assert called == []
     sub.tick_transition(DT)
     assert called == [DT]
@@ -700,7 +702,7 @@ def test_a_row_less_ship_is_refused_and_counted():
     n = _refusals()["no_row"]
     warp_state.tick_warp_states(DT)
     assert _refusals()["no_row"] == n + 1
-    assert osub._dewarp_drive.elapsed == DT
+    assert state_probe.read(osub, "_dewarp_drive").elapsed == DT
 
 
 def test_before_configure_the_stage_holds_the_ship():
@@ -717,8 +719,8 @@ def test_before_configure_the_stage_holds_the_ship():
     warp_state.tick_warp_states(DT)
     sub.tick_transition(DT)
     sub.step_dewarp_drive(DT)
-    assert sub._dewarp_drive.elapsed == 0.0
-    assert sub._transition_remaining == 2.0
+    assert state_probe.read(sub, "_dewarp_drive").elapsed == 0.0
+    assert state_probe.read(sub, "_transition_remaining") == 2.0
     assert sub.is_dewarp_driving()
     now = s.GetWorldLocation()
     assert (now.x, now.y, now.z) == (where.x, where.y, where.z)

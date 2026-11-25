@@ -204,7 +204,7 @@ def test_no_drain_while_warping(monkeypatch):
     ship = _real(s, shields_on=False)
     warp = WarpEngineSubsystem("Warp")
     ship.SetWarpEngineSubsystem(warp)
-    warp._warp_state = WarpEngineSubsystem.WES_WARPING
+    _sm.put(warp, _warp_state=WarpEngineSubsystem.WES_WARPING)
     _run_no_outage(s, 1.0)
     assert ship.GetHull().GetCondition() == 1000.0
 

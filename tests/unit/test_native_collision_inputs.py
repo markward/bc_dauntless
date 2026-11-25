@@ -4,6 +4,7 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import itertools
 
 import pytest
+from tests.helpers import sub_members as _sm
 
 import App
 from engine.appc import warp_state
@@ -37,7 +38,7 @@ def test_is_warping_matches_python():
     ship.SetWarpEngineSubsystem(sub)
     h = _handle(ship)
     for state in range(8):
-        sub._warp_state = state
+        _sm.put(sub, _warp_state=state)
         assert _h.combat_test_coll_is_warping(h) is warp_state.is_ship_warping(ship)
         assert _h.combat_test_coll_is_warping(h) is (state != 0)
 

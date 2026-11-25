@@ -22,6 +22,7 @@ library's warp-state loop is native/tests/combat/warp_in_step_test.cc
 (WarpInStepAll).
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import state_probe
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -141,8 +142,8 @@ def _warp_scene(_mp):
         return _h.combat_warp_states_step(DT)
 
     def state():
-        return (float(sub._dewarp_drive.elapsed).hex(),
-                float(sub._transition_remaining).hex(),
+        return (float(state_probe.read(sub, "_dewarp_drive").elapsed).hex(),
+                float(state_probe.read(sub, "_transition_remaining")).hex(),
                 _hexes(s.GetWorldLocation()))
 
     def drive():
@@ -419,7 +420,7 @@ def test_the_warp_refusals_keep_their_shape_and_handle_order():
     forget_row(s[0], s[2])
     refused = _h.combat_warp_states_step(DT)
     assert refused == [(-1, "no_row", -1), (-1, "no_row", -1)], refused
-    assert float(sub[1]._dewarp_drive.elapsed) == DT
+    assert float(state_probe.read(sub[1], "_dewarp_drive").elapsed) == DT
 
 
 @pytest.mark.parametrize("scene", [_params(s) for s in sorted(SCENES)],

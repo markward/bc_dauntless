@@ -692,9 +692,8 @@ def test_arriving_skips():
     ship, _ = _ship("Arriver")
     wes = WarpEngineSubsystem("Warp")
     ship.SetWarpEngineSubsystem(wes)
-    from engine.appc.subsystems import _DewarpDrive
-    wes._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
-                                     TGMatrix3())   # the slide is under way
+    _sm.put(wes, _dewarp_drive=(0.0,) * 6 + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+            + (0.0,))                               # the slide is under way
     nc.push_arriving(ship)
     assert _h.combat_dump(_slot(ship))["arriving"] == 1
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)

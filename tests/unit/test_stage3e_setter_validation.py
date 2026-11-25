@@ -92,10 +92,12 @@ CASES = [
     # native record's). The ship's turn flag is its record's member since
     # T20 slice 20-M1 (the C member write's refusal, through ship_members;
     # OwnedScalar's bool kind has no production user left: 20-G1 deletes
-    # it); the int kind is read on the warp engine's state, owned still.
+    # it). The warp engine's state is its kind record's member since T20
+    # slice 20-WE (the deleted OwnedScalar(int)'s refusal at the record's
+    # test-only raw write, through sub_members).
     ("ship-record-flag", _ship, "_turn_goal_owns_setpoint", True,
      _NoTruth()),
-    ("owned-scalar-int", lambda: WarpEngineSubsystem("V"), "_warp_state", 3,
+    ("warp-record-int", lambda: WarpEngineSubsystem("V"), "_warp_state", 3,
      2.5),
 ]
 IDS = [c[0] for c in CASES]
@@ -130,12 +132,10 @@ def _snap(v):
 
 
 def _write(obj, name, value):
-    """A ship's record member through its test-only raw write; another
-    object's descriptor through its setattr."""
-    if isinstance(obj, ships.ShipClass):
-        ship_members.put(obj, **{name: value})
-    else:
-        setattr(obj, name, value)
+    """A ship's or a subsystem's record member through its test-only raw
+    write (sub_members.put hands a ship's to ship_members); another
+    object's descriptor through its setattr (sub_members.put's fallback)."""
+    _sm.put(obj, **{name: value})
 
 
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
@@ -147,12 +147,12 @@ def test_bad_write_raises_and_changes_nothing(case, row):
     _maybe_forget(row)
     h = handle_of(obj)
     assert (h is not None) == row
-    before = _snap(ship_members.get(obj, name))
+    before = _snap(_sm.get(obj, name))
     dump = repr(_h.combat_dump(h)) if row else None
     with pytest.raises(TypeError):
         _write(obj, name, bad)
     assert handle_of(obj) == h
-    assert _snap(ship_members.get(obj, name)) == before
+    assert _snap(_sm.get(obj, name)) == before
     if row:
         assert repr(_h.combat_dump(h)) == dump
 

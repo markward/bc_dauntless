@@ -27,6 +27,7 @@
 #include "object_ids.h"
 #include "objects_native.h"
 #include "properties_native.h"
+#include "refusals.h"
 #include "sensor_contacts_native.h"
 #include "sensor_queries.h"
 #include "store_offmain.h"
@@ -65,7 +66,7 @@ struct Names {
         *backup_battery_watcher, *queue_keep, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
         *update, *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
         *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
-        *IsDisabled, *IsDestroyed;
+        *IsDisabled, *IsDestroyed, *placement_keep;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -4474,6 +4475,181 @@ PyObject* py_children(PyObject*, PyObject* sub) {
     return c != nullptr ? c : PyTuple_New(0);
 }
 
+// ── The warp engine's placement (T20 slice 20-WE) ──────────────────────────
+// The record's `_placement` (SubsystemWarp): an Object handle, -1 for None,
+// -2 for a referent the mirror cannot name (kept in `_placement_keep`, as
+// every subsystem reference). The keep also holds a named referent alive
+// (the deleted OwnedRef's liveness copy): the native step's end clears the
+// handle (-1) and leaves the keep, as before.
+
+// The placement as a read gives it (ref_read: a handle's live shadow, None
+// for a collected one; -1 None; -2 the keep), NEW.
+PyObject* placement_read(PyObject* self) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const std::int64_t h = r->kind() == cb::SubsystemKind::Warp ? r->warp()._placement : -1;
+    return ref_read(self, h, n.placement_keep);
+}
+
+// `self._placement = value`: THE MAIN-THREAD RULE first; a stale referent
+// raises (nothing written); the handle, then the keep. 0, or -1.
+int placement_write(PyObject* self, const char* method, PyObject* value) {
+    if (main_only(self, method) < 0) return -1;
+    const std::int64_t h = ref_handle(value, cb::Kind::Object);
+    if (h >= 0 && !ref_live(h, cb::Kind::Object)) {
+        PyErr_Format(PyExc_ValueError, "%.200s.%s: the referent's row %lld is gone",
+                     Py_TYPE(self)->tp_name, method, static_cast<long long>(h));
+        return -1;
+    }
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return -1;
+    Warp* w = part_mut<Warp>(*r, method);
+    if (w == nullptr) return -1;
+    w->_placement = h;
+    wrote(row);
+    return slot_set(self, n.placement_keep, value == Py_None ? nullptr : value);
+}
+
+// A warp engine member by its deleted attribute name (TEST ONLY reads):
+// `_warp_state` an int; `_transition_remaining` None or a float;
+// `_dewarp_drive` None or its 16 floats, a tuple; `_placement` the referent.
+PyObject* we_member_get(PyObject* self, const Row& r, const char* name) {
+    const Warp& w = r.warp();
+    if (std::strcmp(name, "_warp_state") == 0) return PyLong_FromLongLong(w._warp_state);
+    if (std::strcmp(name, "_placement") == 0) return placement_read(self);
+    const std::vector<double> v =
+        std::strcmp(name, "_dewarp_drive") == 0 ? w._dewarp_drive : w._transition_remaining;
+    if (v.empty()) Py_RETURN_NONE;
+    if (std::strcmp(name, "_transition_remaining") == 0) return PyFloat_FromDouble(v[0]);
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(v.size()));
+    if (t == nullptr) return nullptr;
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        PyObject* x = PyFloat_FromDouble(v[i]);
+        if (x == nullptr) {
+            Py_DECREF(t);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+    }
+    return t;
+}
+
+// float(x) of an int or float that is no str (the deleted validators'
+// number rule), or the refusal under `name` (counted). 0, or -1.
+int we_number(const char* name, PyObject* whole, PyObject* x, double* out) {
+    if (PyUnicode_Check(x) || PyBytes_Check(x) || !(PyLong_Check(x) || PyFloat_Check(x))) {
+        PyObject* tn = PyType_GetName(Py_TYPE(x));
+        if (tn == nullptr) return -1;
+        PyObject* why = PyUnicode_FromFormat("not a number: %R", tn);
+        Py_DECREF(tn);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(name, whole, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    const double d = PyFloat_AsDouble(x);
+    if (d == -1.0 && PyErr_Occurred()) {
+        // float()'s OverflowError, as the deleted `except OverflowError`.
+        PyObject *t, *v, *tb;
+        PyErr_Fetch(&t, &v, &tb);
+        PyObject* why = v != nullptr ? PyObject_Str(v) : nullptr;
+        Py_XDECREF(t);
+        Py_XDECREF(v);
+        Py_XDECREF(tb);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(name, whole, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    *out = d;
+    return 0;
+}
+
+// One raw member write of a warp engine (TEST ONLY: sub_members.put), the
+// deleted descriptors' validation (OwnedScalar(int), OwnedOptFloat,
+// OwnedOptView(16), OwnedRef("Object")): THE MAIN-THREAD RULE first, a
+// refused value counted in setter_refusals() and nothing written; no side
+// effect (no arriving push). 0, or -1.
+int we_member_set(PyObject* sub, const char* name, PyObject* v) {
+    static const char* const kWhat = "subsystem_set_members";
+    if (main_only(sub, kWhat) < 0) return -1;
+    if (std::strcmp(name, "_placement") == 0) return placement_write(sub, kWhat, v);
+    std::int64_t state = 0;
+    std::vector<double> fl;
+    if (std::strcmp(name, "_warp_state") == 0) {
+        // native_combat._integral: an int, a bool or an integral float
+        // within int64.
+        PyObject* tn = nullptr;
+        if (PyFloat_Check(v)) {
+            const double d = PyFloat_AS_DOUBLE(v);
+            if (!std::isfinite(d) || d != std::trunc(d)) {
+                PyObject* why = PyUnicode_FromFormat("not integral: %R", v);
+                if (why == nullptr) return -1;
+                const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+                Py_DECREF(why);
+                return rc;
+            }
+        } else if (!PyLong_Check(v)) {
+            tn = PyType_GetName(Py_TYPE(v));
+            if (tn == nullptr) return -1;
+            PyObject* why = PyUnicode_FromFormat("not an int: %R", tn);
+            Py_DECREF(tn);
+            if (why == nullptr) return -1;
+            const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+            Py_DECREF(why);
+            return rc;
+        }
+        PyObject* i = PyNumber_Long(v);
+        if (i == nullptr) return -1;
+        int overflow = 0;
+        state = PyLong_AsLongLongAndOverflow(i, &overflow);
+        Py_DECREF(i);
+        if (state == -1 && PyErr_Occurred()) return -1;
+        if (overflow != 0) return refusals::cannot_hold(name, v, "does not fit the int64 row");
+    } else if (std::strcmp(name, "_transition_remaining") == 0) {
+        if (v != Py_None) {
+            if (PyUnicode_Check(v) || PyBytes_Check(v) || !(PyLong_Check(v) || PyFloat_Check(v)))
+                return refusals::cannot_hold(name, v, "needs None or a number");
+            double d;
+            if (we_number(name, v, v, &d) < 0) return -1;
+            fl.push_back(d);
+        }
+    } else {  // _dewarp_drive
+        if (v != Py_None) {
+            const bool seq = PyList_CheckExact(v) || PyTuple_CheckExact(v);
+            if (!seq || PySequence_Size(v) != 16)
+                return refusals::cannot_hold(name, v, "_dewarp_drive needs None or 16 numbers");
+            PyObject* f = PySequence_Fast(v, "a sequence");
+            if (f == nullptr) return -1;
+            for (Py_ssize_t k = 0; k < 16; ++k) {
+                double d;
+                if (we_number(name, v, PySequence_Fast_GET_ITEM(f, k), &d) < 0) {
+                    Py_DECREF(f);
+                    return -1;
+                }
+                fl.push_back(d);
+            }
+            Py_DECREF(f);
+        }
+    }
+    bool row;
+    Row* r = wrec(sub, kWhat, &row);
+    if (r == nullptr) return -1;
+    Warp* w = part_mut<Warp>(*r, kWhat);
+    if (w == nullptr) return -1;
+    if (std::strcmp(name, "_warp_state") == 0) {
+        w->_warp_state = state;
+    } else if (std::strcmp(name, "_transition_remaining") == 0) {
+        w->_transition_remaining = std::move(fl);
+        w->_transition_remaining_set = 1;  // any write makes it present
+    } else {
+        w->_dewarp_drive = std::move(fl);
+    }
+    wrote(row);
+    return 0;
+}
+
 // ── TEST ONLY: the record's members by their deleted attribute names ───────
 
 // A member's part, for a raw write (TEST ONLY): the kind record made when
@@ -4499,7 +4675,7 @@ auto& mwrite(Row& r) {
     return part_raw<class_of<M>>(r).*M;
 }
 
-enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE, WX };
+enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE, WX, WE };
 struct Member {
     const char* name;
     T type;
@@ -4714,6 +4890,12 @@ std::vector<Member>& members_table() {
         held(mI<&TractorSys::_next_emitter_index>("_next_emitter_index"),
              hold_kind<cb::SubsystemKind::TractorSystem>),
         held(Member{"_engage_state", T::WX}, hold_kind<cb::SubsystemKind::TractorSystem>),
+        // The warp engine's kind record (T20 slice 20-WE): by name,
+        // we_member_get / we_member_set.
+        held(Member{"_warp_state", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
+        held(Member{"_transition_remaining", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
+        held(Member{"_dewarp_drive", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
+        held(Member{"_placement", T::WE}, hold_kind<cb::SubsystemKind::Warp>),
     };
     Member osc{"_outer_shell_color", T::V4};
     osc.v4 = &Row::_outer_shell_color;
@@ -4807,6 +4989,7 @@ PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
             return Py_BuildValue("(dd)", r.members.base.position_2d[0],
                                  r.members.base.position_2d[1]);
         case T::WX: return weapons::member_get(obj, m.name);
+        case T::WE: return we_member_get(obj, r, m.name);
     }
     Py_RETURN_NONE;
 }
@@ -4890,6 +5073,7 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
     std::int64_t x = 0;
     std::vector<double> fl;
     if (m.type == T::WX) return weapons::member_set(sub, m.name, v);
+    if (m.type == T::WE) return we_member_set(sub, m.name, v);
     if (m.type == T::QUEUE) {
         // The deleted `bay._queue = members` (its marks included).
         PyObject* seq = PySequence_Tuple(v);
@@ -5186,6 +5370,7 @@ int install(PyObject* module) {
         {&n.IsDamaged, "IsDamaged"},
         {&n.IsDisabled, "IsDisabled"},
         {&n.IsDestroyed, "IsDestroyed"},
+        {&n.placement_keep, "_placement_keep"},
     };
     for (const auto& e : names)
         if ((*e.slot = intern(e.text)) == nullptr) return -1;

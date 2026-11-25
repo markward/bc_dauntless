@@ -57,7 +57,10 @@ NATIVE_READS = frozenset(("handle", "_physical_parent",
                           # A ship's in-system warp flight and its latch
                           # (Task 15): the native travel's
                           # (travel_native.h).
-                          "_insystem_warp_transit", "_warp_consumed"))
+                          "_insystem_warp_transit", "_warp_consumed",
+                          # A warp engine's slide and transition (T20 slice
+                          # 20-WE): its kind record's members.
+                          "_dewarp_drive", "_transition_remaining"))
 
 #: A ship's articulation state's record read (Task 16), by name.
 _ART_READS = {"_articulation_poses": "art_poses",
@@ -289,7 +292,24 @@ def _torp_old_read(obj, name):
     return _h.torpedo_member(obj, name)
 
 
+#: A warp engine's kind record members the probe reads (T20 slice 20-WE).
+_WARP_READS = frozenset(("_dewarp_drive", "_transition_remaining"))
+
+
+def _warp_old_read(obj, name):
+    """The deleted descriptor's read, on its class only: the record's
+    member, the slide as its 16 floats (the probe's Drive is compared by
+    its fields, `_same`)."""
+    import _dauntless_host as _h
+    from engine.appc.subsystems import WarpEngineSubsystem
+    if not isinstance(obj, WarpEngineSubsystem):
+        raise AttributeError(name)
+    return _h.subsystem_member(obj, name)
+
+
 def _old_read(obj, name):
+    if name in _WARP_READS:
+        return _warp_old_read(obj, name)
     try:
         return _sub_old_read(obj, name)
     except AttributeError:
@@ -376,6 +396,11 @@ def _outcome(fn):
 def _same(a, b):
     if a is b:
         return True
+    if type(b).__name__ == "_Drive" and isinstance(a, tuple):
+        # The slide: the record's 16 floats against the probe's Drive.
+        return a == ((b.start.x, b.start.y, b.start.z, b.end.x, b.end.y,
+                      b.end.z) + tuple(b.rotation.as_tuple())
+                     + (b.elapsed,))
     if isinstance(a, float) and isinstance(b, float):
         return a == b or (math.isnan(a) and math.isnan(b))
     if isinstance(a, TGPoint3) and isinstance(b, TGPoint3):

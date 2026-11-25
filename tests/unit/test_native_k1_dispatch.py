@@ -2020,11 +2020,9 @@ def test_warp_engine_slot_write_pushes_arriving(monkeypatch):
     ship = App.ShipClass_Create("Arriver")
     h = handle_of(ship)
     assert _h.combat_dump(h)["arriving"] == 0
-    from engine.appc.math import TGMatrix3, TGPoint3
-    from engine.appc.subsystems import _DewarpDrive
     warp = WarpEngineSubsystem("Warp")
-    warp._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
-                                      TGMatrix3())  # a slide under way
+    _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+            + (0.0,))                               # a slide under way
     ship.SetWarpEngineSubsystem(warp)
     assert _h.combat_dump(h)["arriving"] == 1
     warp._end_dewarp_drive()

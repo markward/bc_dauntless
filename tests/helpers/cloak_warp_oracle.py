@@ -33,8 +33,10 @@ the subsystem. The slide's state is the oracle's OWN mutable copy
 (``_Drive``), seeded from the subsystem's ``_dewarp_drive`` (the row) at each
 visit and written back whole after the step, so ``drive.elapsed += dt``
 reads as it did on the old mutable ``_DewarpDrive``; every other write is
-the body's own attribute write. Nothing here imports an engine body it
-replaces (R6).
+the body's own write, through the record's test-only raw write
+(``sub_members.put``: T20 slice 20-WE moved the four members into the warp
+engine's kind record; representation only, the logic is untouched).
+Nothing here imports an engine body it replaces (R6).
 
 FROZEN: nothing here is maintained alongside the engine. It is the reference
 tests/unit/test_stage4d_defensive_cloak.py and tests/unit/
@@ -339,9 +341,17 @@ def _hold_ship(drive, ship, pos) -> None:
 
 
 def _end_dewarp_drive(sub) -> None:
-    sub._dewarp_drive = None
-    sub._placement = None
+    _sm.put(sub, _dewarp_drive=None, _placement=None)
     native_combat.push_arriving(sub.GetParentShip())
+
+
+def _encode(drive) -> tuple:
+    """The slide's 16 numbers, the record's layout (start, end, the
+    rotation's nine entries row-major, elapsed; the deleted
+    ``_DewarpDrive.encode``)."""
+    a, b = drive.start, drive.end
+    return ((a.x, a.y, a.z, b.x, b.y, b.z)
+            + tuple(drive.rotation.as_tuple()) + (drive.elapsed,))
 
 
 def step_dewarp_drive(sub, dt: float) -> None:
@@ -367,7 +377,8 @@ def step_dewarp_drive(sub, dt: float) -> None:
     _hold_ship(drive, ship, TGPoint3(a.x + (b.x - a.x) * k,
                                      a.y + (b.y - a.y) * k,
                                      a.z + (b.z - a.z) * k))
-    sub._dewarp_drive = drive      # the oracle's copy, written back whole
+    # The oracle's copy, written back whole.
+    _sm.put(sub, _dewarp_drive=_encode(drive))
 
 
 def tick_transition(sub, dt: float) -> None:
@@ -378,7 +389,7 @@ def tick_transition(sub, dt: float) -> None:
         return
     remaining -= float(dt)
     if remaining <= _LAND_EPSILON:
-        sub._warp_state = WES_NOT_WARPING
-        sub._transition_remaining = None
+        _sm.put(sub, _warp_state=WES_NOT_WARPING,
+                        _transition_remaining=None)
     else:
-        sub._transition_remaining = remaining
+        _sm.put(sub, _transition_remaining=remaining)

@@ -4,6 +4,7 @@ _Stub whose GetWarpState() != WES_NOT_WARPING is True — a duck-typed predicate
 would silently mark every planet in the game as 'warping'."""
 import App
 import pytest
+from tests.helpers import sub_members as _sm
 from engine.appc import warp_state
 from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass
@@ -83,11 +84,9 @@ def test_is_arriving_is_false_for_non_ships_and_idle_ships():
     # isinstance(ShipClass) guard can catch that one).
     assert warp_state.is_arriving(Planet_Create(170.0, "")) is False
     assert warp_state.is_arriving(_ship_with_warp()) is False
-    from engine.appc.math import TGMatrix3, TGPoint3
-    from engine.appc.subsystems import _DewarpDrive
     sub = WarpEngineSubsystem("Warp Engines")
-    sub._dewarp_drive = _DewarpDrive(TGPoint3(), TGPoint3(),
-                                     TGMatrix3())  # "driving"
+    _sm.put(sub, _dewarp_drive=(0.0,) * 6 + (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+            + (0.0,))                              # "driving"
     assert sub.is_dewarp_driving() is True
 
     class _NotAShip:

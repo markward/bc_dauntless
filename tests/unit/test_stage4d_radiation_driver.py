@@ -314,7 +314,7 @@ class _World:
             elif op[0] == "warp":
                 sub = ship.GetWarpEngineSubsystem()
                 if sub is not None:
-                    sub._warp_state = op[2]
+                    _sm.put(sub, _warp_state=op[2])
             elif op[0] == "dying":
                 ship.SetDying(op[2])
             elif op[0] == "shields":
@@ -520,8 +520,8 @@ def test_r1_a_handler_changing_a_later_ship_reaches_it_next_call(
     results = {}
     for cls in (oracle.RadiationDriver, RadiationDriver):
         pset, (a, b), driver = _two_ship_world(monkeypatch, cls)
-        _on_env_of_a(lambda b=b: setattr(b.GetWarpEngineSubsystem(),
-                                         "_warp_state", 4))
+        _on_env_of_a(lambda b=b: _sm.put(b.GetWarpEngineSubsystem(),
+                                         _warp_state=4))
         a.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
                                           "_rad4d_act.h")
         del _LOG[:]
