@@ -35,7 +35,7 @@ namespace dauntless::host::method_getters::detail {
 // member (ObjectRow::_acceleration; T20 slice 20-M2 deleted ShipClass's
 // owned descriptor and PhysicsObjectClass's class default None): kernel M
 // and the helm write a ship's, any other object's stays empty.
-FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
+FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__"};
 
 // The callees (held for good), or nullptr with the import's error (tried
 // again next time).

@@ -23,7 +23,6 @@
 #include "getters_internal.h"
 #include "instance_dict.h"
 #include "native_base.h"
-#include "owned_descr.h"
 #include "walk_support.h"
 
 namespace py = pybind11;

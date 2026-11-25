@@ -245,7 +245,6 @@ def test_an_attributed_key_whose_target_lost_its_row_hands_back_its_target():
     _sm.put(t, _target_ship=target)
     _sm.put(t, _mount_key=(target, 1.0, 2.0, 3.0, sub))
     assert _row(t)["mount_attributed"] == 1
-    nc.hand_back_owned(target)
     _popped = handle_of(target)
     native_set_handle(target, -1)
     _h.combat_unregister(_popped)

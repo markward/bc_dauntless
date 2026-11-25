@@ -9,10 +9,10 @@
   getter returns a fresh TGPoint3 (programme section 5.4), so the edit is a
   silent no-op. Write a whole value instead.
 
-Parses with `ast`, like test_owned_field_guard.py (the Stage 3a/3b guard,
-which Task 14 extends to these names). A line carrying `# owned-guard:
-<reason>` is exempt. Only engine/appc/native_combat.py (the descriptors) may
-touch the names freely.
+Parses with `ast`, like test_no_dict_read_of_a_record_member.py (the
+`__dict__` guard over every record member's name). A line carrying `# owned-guard:
+<reason>` is exempt. engine/appc/native_combat.py is not scanned (it held
+the descriptors; none is left since T20 slice 20-G1).
 
 A local bound in the same function to an owned point's read (`cav =
 ship._current_angular_velocity`, or `getattr(ship, "<name>", ...)`) and then
@@ -150,24 +150,21 @@ def _alias_edits(fn):
 
 
 def test_the_motion_names_are_no_owned_field_any_more():
-    """T20 slice 20-M2 deleted the last owned motion descriptors: no class
-    holds an OwnedPoint, and every name scanned here is a retired ship
-    attribute (the ship's native record's member, tests/helpers/
+    """No descriptor holds a motion name (T20 slice 20-M2 deleted the last,
+    20-G1 the descriptor classes): every name scanned here is a retired
+    ship attribute (the ship's native record's member, tests/helpers/
     ship_members.py NAMES) or the ObjectClass family's `_velocity` /
     `_angular_velocity` (native record members since C runtime phase 2 Task
     8; a torpedo's `_velocity` is its table's). The names stay scanned: an
     engine `__dict__` read or in-place edit of one is a dead read or write
     now, never a stale one."""
-    from engine.appc import native_combat
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     from tests.helpers import ship_members
-    owned = dict(native_combat._owned_fields_of(ShipClass))
-    points = {n for cls in (ShipClass, ShipSubsystem)
-              for n, f in native_combat._owned_fields_of(cls)
-              if isinstance(f, native_combat.OwnedPoint)}
-    assert points == set()
-    assert not OWNED_MOTION_NAMES & set(owned)
+    for cls in (ShipClass, ShipSubsystem):
+        for klass in cls.__mro__:
+            held = OWNED_MOTION_NAMES & set(vars(klass))
+            assert not held, (klass.__name__, sorted(held))
     assert OWNED_MOTION_NAMES - {"_velocity", "_angular_velocity"} \
         <= set(ship_members.NAMES)
 

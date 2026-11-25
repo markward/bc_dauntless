@@ -770,21 +770,8 @@ HELPERS = {
     (_HB + "getters_internal.h", "method_getters::detail::dict_shortcut"): H(obj=0, name=1),
     (_HB + "getters_internal.h", "method_getters::detail::reaches_fixed"): H(obj=0, name=2, gated=True),
     # getters_owned.cc
-    (_HB + "getters_owned.cc", "method_getters::detail::ask_python"): H(obj=1, name=0),
     (_HB + "getters_owned.cc", "method_getters::detail::attr_of"): H(obj=0, name=1),
-    (_HB + "getters_owned.cc", "method_getters::detail::dict_field"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::fast_dict"): H(obj=0, name=0),
     (_HB + "getters_owned.cc", "method_getters::detail::field_type_fast"): H(obj=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_fast"): H(obj=0, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_opt_tuple"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_opt_tuple_object"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_point"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_point_object"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_presence"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_ref_list_row"): H(obj=0, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_ref_object"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_scalar"): H(obj=1, mod=0, name=0),
-    (_HB + "getters_owned.cc", "method_getters::detail::owned_scalar_object"): H(obj=1, mod=0, name=0),
     (_HB + "getters_owned.cc", "method_getters::detail::resolve_field"): H(mod=0, name=0),
     # getters_relpos.cc
     (_HB + "getters_relpos.cc", "method_getters::detail::relpos_attr_op"): H(obj=0, name=2),
@@ -858,8 +845,6 @@ HELPERS = {
     (_HB + "objects_native.cc", "objects::new_event"): H(name=(0, 1), module='App'),
     (_HB + "objects_native.cc", "objects::objects_global"): H(name=0, module='engine.appc.objects'),
     (_HB + "objects_native.cc", "objects::set_get_object"): H(name=2, module='engine.appc.objects'),
-    # owned_descr.cc
-    (_HB + "owned_descr.cc", "owned_descr::bench_getattr"): H(obj=0, name=1),
     # particle_records.cc
     (_HB + "particle_records.cc", "particles::class_from"): H(mod=0, name=1),
     (_HB + "particle_records.cc", "particles::has_attr"): H(obj=0, name=1),
@@ -1439,8 +1424,6 @@ UNRESOLVED_ALLOW = {
         ("op_name(op)",), "TGPoint3's Add / Subtract / Scale by op (engine Python math)"),
     (_HB + "host_bindings.cc", "fire::rate_subsystem"): (
         ("h.s_ct_rows[i]",), "the CT_ class constants FireScript rates (module attributes)"),
-    (_HB + "host_bindings.cc", "PYBIND11_MODULE"): (
-        ("name.ptr()",), "TEST-ONLY bench binding: the attribute a benchmark names"),
     (_HB + "method_getters.cc", "method_getters::trampoline"): (
         ("g_slots[N]",), "a SLOT row's attribute (the getter pool, method_getters.cc)"),
     (_HB + "method_getters.cc", "method_getters::call_trampoline"): (

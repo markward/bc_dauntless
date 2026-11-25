@@ -97,13 +97,8 @@ ALLOWED = {
     # `native_combat._fid` (getters_owned.cc resolve_field; our design). A
     # test that runs first in its process sees those three calls on tick 0.
     ("engine.appc.native_combat", "_fid"): "once per process per row field",
-    # Stage 7c Task 3: the AI node fields the walk's C reads go through
-    # (`_ship`'s OwnedRef behind GetShip, `_interruptable`'s OwnedScalar
-    # behind IsInterruptable, ...) are owned descriptors whose C read
-    # (owned_descr.cc) arms itself at its first instance read, ONCE per
-    # descriptor per process (OwnedField._arm, Stage 7b Task 1).
-    ("engine.appc.native_combat", "OwnedField._arm"):
-        "once per process per owned descriptor",
+    # (The owned descriptors' once-per-process `OwnedField._arm` left this
+    # list with the descriptors: T20 slice 20-G1.)
     # The C FireScript Update (5b Task 5, host_bindings.cc fireupd): the
     # stock rule and the module surface are memoised on type version tags
     # (3.11, the stockmemo / surfacememo), so each is asked once per process
@@ -116,7 +111,6 @@ ALLOWED = {
 _SELECT = ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper")
 _GROWTH = ("engine.core.gc_freeze", "note_growth")
 _FID = ("engine.appc.native_combat", "_fid")
-_ARM = ("engine.appc.native_combat", "OwnedField._arm")
 _MEMO_FILLS = frozenset({
     ("engine.appc.ai_native", "preprocessor_is_stock"),
     ("engine.appc.ai_native", "is_stock_sdk_function"),
@@ -131,7 +125,7 @@ _MEMOS_LIVE = bool(_dauntless_host.ai_memo_status()["enabled"])
 #: Asked at most once per process (the memo fills; see ALLOWED), so not in
 #: the exact per-ship counts: a test that runs first in its process sees
 #: them on its first FireScript step.
-_ONCE = frozenset({_FID, _ARM}) | _MEMO_FILLS
+_ONCE = frozenset({_FID}) | _MEMO_FILLS
 #: The SDK's FireScript steps in this scene, per ship: the one in range
 #: steps every 0.2 s (12 ticks), over the whole run and from SETTLED.
 FIRE_STEPS = 20

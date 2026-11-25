@@ -11,7 +11,7 @@ clause that passes early fails the file (so a clause that checks nothing is
 caught). Every scanner a clause uses has a plain passing test beside it that
 plants what the clause must find, so no clause is vacuous while it waits.
 
-    1  no descriptor class in engine/                       20-G1 (after 20-W)
+    1  no descriptor class in engine/                       green (20-G1)
     2  no generic combat_get_* / combat_set_* binding        20-G5
     3  no row-less sensor query in a stock fight             green (20k-c)
     4  no ENGINE method-table entry                          20-L
@@ -54,8 +54,8 @@ _MACHINERY_CLASS = re.compile(
     r"^Owned|^NativeField|^NativeRefField$|^EngageStateField$")
 _MACHINERY_EXPORT = re.compile(r"^Owned[A-Z]|^Native\w*Field$")
 
-#: The modules that declare descriptors today (tests/unit/
-#: test_owned_field_guard.py's list, plus the watcher): the runtime half
+#: The modules that declared descriptors until T20 slice 20-G1 (the retired
+#: owned-field guard's list, plus the watcher): the runtime half
 #: imports these and then walks every engine module the process holds. It
 #: imports nothing else (the AST half reads the rest of engine/ unimported).
 DESCRIPTOR_MODULES = (
@@ -168,7 +168,6 @@ def _engine_classes():
                 yield value
 
 
-@_slice("20-G1")
 def test_no_descriptor_class_in_engine():
     """Clause 1. (a) no engine source defines a descriptor class or keeps a
     machinery name; (b) no engine class carries a data descriptor, and the

@@ -76,17 +76,7 @@ PyObject* py_clear(PyObject*, PyObject*) {
     Py_RETURN_NONE;
 }
 
-// _setter_refusals_count(name): one more refusal under `name` -- the Python
-// descriptors' `_cannot_hold` (native_combat.py), which goes with them in
-// this slice's next commit, and this binding with it.
-PyObject* py_count(PyObject*, PyObject* name) {
-    count(name);
-    Py_RETURN_NONE;
-}
-
 PyMethodDef kDefs[] = {
-    {"_setter_refusals_count", cxx_errors::meth<&py_count>(), METH_O,
-     "_setter_refusals_count(name): count one refusal (the Python descriptors')."},
     {"setter_refusals", cxx_errors::meth<&py_read>(), METH_NOARGS,
      "setter_refusals(): {member name: refusals since the last clear}, a fresh "
      "dict in first-refusal order. Each is a value a native setter raised "

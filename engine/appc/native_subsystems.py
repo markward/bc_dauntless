@@ -38,8 +38,8 @@ tests/helpers/subsystem_stage.py. Per set:
    11 and frozen in tests/helpers/oracle_articulation.py; spec
    docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
    §6): it steps every rigged ship's parts and derives its has_posed_parts
-   and pose table. The pose state is the row's own (Task 13:
-   ``native_combat.OwnedPoseMap``); nothing is copied back.
+   and pose table. The pose state is the ship's native record's
+   (articulation_native.h THE SHIP'S RECORD); nothing is copied back.
 2. After the walk, in roster order (Python, as tick_ship's side effects ran
    after it before; spec §6.4): a ship with no row is a REFUSAL (native App
    layer Stage 3e Task 6, our design; before, the live Python
@@ -69,9 +69,9 @@ patches (Part A)": BC's per-tick update was internal C++ that ignored such
 patches); neither is a class overriding the repair chain -- that item is a
 REPAIR_ITEM skip (the Appc contract).
 
-The fields the native pieces write are OWNED by the C++ rows (native App
-layer Stage 3a; ``native_combat.OwnedField`` and its kin): there is no copy
-back into the Python objects, and a Python read is a read of the row.
+The fields the native pieces write are the objects' native records' (no
+Python descriptor is left, C runtime phase 2 Task 20): there is no copy back
+into the Python objects, and a Python read is a read of the record.
 """
 from engine.appc import effect_queue, native_combat, pose_sink
 from engine.core import frame_profiler as _prof
@@ -363,8 +363,8 @@ def _resync(handles) -> None:
     plant's consumers (the cloak and the bay among them), the bay's queued
     items -- pushed again from its Python object, so no row keeps a write
     Python never got. Each ship is found through the registry (a row-less
-    or collected one has nothing to push). The owned fields are left alone:
-    the row is their only copy (Stage 3a)."""
+    or collected one has nothing to push). No record member is pushed: the
+    record is its only copy."""
     nc = native_combat
     for h in handles:
         ship = _ship_of(h)
@@ -392,7 +392,7 @@ def _resync(handles) -> None:
             if h is None or nc.row_object(h) is not sub:
                 continue
             try:
-                nc._push_all(sub, h, owned=False)
+                nc._push_all(sub, h)
             except Exception as e:  # noqa: BLE001 -- the raise in flight wins
                 nc._log_once(("subsystems-resync", type(e)),
                              "native subsystems: a resync after a raise "

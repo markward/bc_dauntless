@@ -385,14 +385,6 @@ def _patch(patch, seen):
         elif patch == "range_fn":
             mp.setattr(ws, "_target_within_range_gu",
                        lambda s, t, r: rec(("range", r)) or False)
-        elif patch == "descriptor_set":
-            # The fields StartFiring writes are owned (Stage 3b): their own
-            # __set__ is what a patch would have to reach.
-            for cls in (nc.OwnedField, nc._OwnedAggregate):
-                real = cls.__set__
-                mp.setattr(cls, "__set__",
-                           lambda d, o, v, _r=real: rec(d._name)
-                           or _r(d, o, v))
     return setup
 
 
@@ -404,9 +396,9 @@ def _rowless(what):
 
 
 #: The row-less object each patch's fallback scene uses: the target for a
-#: gate's patch; the system for the descriptor's (a holder with a row has
-#: its writes made natively, fallback or not: B5).
-_FALLBACK_OF = {"descriptor_set": "system"}
+#: gate's patch. (The one "system" entry, the descriptor __set__ patch's,
+#: left with the descriptors: T20 slice 20-G1.)
+_FALLBACK_OF = {}
 
 
 # (child_is_disabled_instance left with C runtime phase 2 Task 9: the

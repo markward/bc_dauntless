@@ -144,15 +144,10 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
 
 # ── B3: the mount slots ───────────────────────────────────────────────────
 
-def test_a_mount_slot_reads_exactly_as_an_owned_ref():
-    """The C getters' kRef replica (getters_owned.cc resolve_field) takes
-    an OwnedMountRef as an OwnedRef (g_cloaking_subsystem): that holds only
-    while the subclass changes nothing a read runs."""
-    m, r = nc.OwnedMountRef, nc.OwnedRef
-    for name in ("_get_slow", "_id", "_c_shape", "_row_referent",
-                 "_off_row", "__get__"):
-        assert getattr(m, name) is getattr(r, name), name
-    assert _h._descr_get_is_c(m)
+def test_a_mount_slot_reads_the_record():
+    """A ship's mount slot is its native record's: the C getter and the
+    record's test read agree. (The descriptor pair this compared, an
+    OwnedMountRef read as an OwnedRef, is deleted: T20 slice 20-G1.)"""
     ship = App.ShipClass_Create()
     assert (ship.GetCloakingSubsystem()
             is ship_members.get(ship, "_cloaking_subsystem") is None)

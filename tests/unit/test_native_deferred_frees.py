@@ -64,28 +64,22 @@ def _object():
     return ObjectClass()
 
 
-_QUEUED = None
+def _queued_ship(name):
+    """A ship with a row: the object the queue tests push for. The push is
+    a production one that is QUEUED off the main thread and re-run at the
+    drain, `native_combat.push_mount_order` (a `_main_or_queue` push). (The
+    carrier was an owned descriptor's write until T20 slice 20-G1 deleted
+    the descriptors: no member write queues any more -- each C setter
+    refuses off the main thread -- so the queue's own behaviour is pinned
+    on a push that still queues, until T20 slice 20-F ports the queue.)"""
+    import App
+    ship = App.ShipClass_Create(name)
+    assert handle_of(ship) is not None
+    return ship
 
 
-def _warp_engine(name):
-    """A warp engine with a row: the owner of the owned scalar the queue
-    tests write, a TEST-LOCAL owned descriptor `_queued` over its record's
-    POWER_MODE. No production class declares an owned descriptor since T20
-    slice 20-NC: these tests wrote the ship's owned fields until 20-M2, the
-    warp engine's `_warp_state` until 20-WE, then its class default
-    POWER_MODE, a record member now. The value written is any int: the
-    queue, not the power mode, is the subject. (20-F / 20-G1 retire these
-    tests with the queue.)"""
-    global _QUEUED
-    if _QUEUED is None:
-        from engine.appc.subsystems import WarpEngineSubsystem
-
-        class QueuedEngine(WarpEngineSubsystem):
-            _queued = nc.OwnedScalar(int, key="POWER_MODE")
-        _QUEUED = QueuedEngine
-    sub = _QUEUED(name)
-    assert handle_of(sub) is not None
-    return sub
+def _queue_mount_order(ship):
+    _in_thread(lambda: nc.push_mount_order(ship))
 
 
 def _forget(obj):
@@ -110,10 +104,10 @@ class _Spy:
                 self._log.append(("free", h))
                 return fn(h)
             return unregister
-        if name == "combat_push_scalar":
-            def push(h, fid, code, value):
-                self._log.append(("push", h, fid))
-                return fn(h, fid, code, value)
+        if name == "combat_set_mount_order":
+            def push(h, order):
+                self._log.append(("push", h))
+                return fn(h, order)
             return push
         return fn
 
@@ -222,43 +216,28 @@ def test_the_transform_slot_is_freed_with_its_row():
 # ── Off-main pushes are queued; main-thread pushes are direct (Focus 2) ─────
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
-    """Retargeted at C runtime phase 2 Task 8 (and Task 13 fix round 1:
-    `_stationary` is the ship's native record now) to ShipClass owned
-    scalars (the ObjectClass family's `_radius` / `_scale` are native
-    record members now, written at once on any thread: objects_native.h),
-    at T20 slice 20-M1 to the AI due stamp, and at 20-M2 (no ShipClass
-    field is an owned descriptor any more: each is the native record's,
-    refused off the main thread, test_ship_members) to an owned scalar of
-    another class, the warp engine's `_warp_state`, at 20-WE (its kind
-    record's member now) to that engine's class default POWER_MODE, and at
-    20-NC (a record member too) to a test-local owned descriptor over it,
-    written twice. The order is the values': the later write is the one the
-    row holds."""
+    """A push made off the main thread writes nothing there: it is queued,
+    and the next drain re-runs it on the main thread, in recorded order."""
     nc.configure({})
-    obj = _warp_engine("Queued")
-    h = handle_of(obj)
-
-    def write():
-        obj._queued = 3
-        obj._queued = 7
-    _in_thread(write)
-    # Owned: the write is queued with its value, and the main thread reads
-    # the row until the drain (spec §5.4).
-    default = type(obj).POWER_MODE
-    assert obj._queued == default                   # the class default still
-    assert "_queued" not in obj.__dict__
-    assert _h.combat_dump(h)["POWER_MODE"] == default    # not yet
-    assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_queued"), (True, "_queued")]
+    a, b = _queued_ship("Queued A"), _queued_ship("Queued B")
+    ha, hb = handle_of(a), handle_of(b)
     log = []
     real = nc._h
     nc._h = _Spy(log)
     try:
+        _queue_mount_order(b)
+        _queue_mount_order(a)
+        assert log == []                            # not yet
+        assert [(o is b or o is a, n) for o, n in nc.pending_pushes()] == [
+            (True, "push_mount_order"), (True, "push_mount_order")]
+        assert [o for o, _n in nc.pending_pushes()] == [b, a]
+        nc.push_mount_order(a)                      # main thread: direct
+        assert log == [("push", ha)]
+        del log[:]
         nc.drain()
     finally:
         nc._h = real
-    assert [e[2] for e in log] == [nc._fid("POWER_MODE")] * 2
-    assert _h.combat_dump(h)["POWER_MODE"] == 7
+    assert log == [("push", hb), ("push", ha)]
     assert nc.pending_pushes() == []
 
 
@@ -301,32 +280,13 @@ def test_a_queued_push_applies_the_current_value():
     assert _h.combat_dump(h)["MaxCondition_set"] == 0
 
 
-def test_an_off_main_owned_write_beats_a_later_main_write():
-    """The OWNED rule, as spec 2026-11-18 stage 7b §8 item 7 states it: an
-    owned write made off the main thread is queued with its value, so a
-    later main-thread write of the same field is overwritten by it at the
-    drain (the older value wins: a lost update). Our design, not
-    SDK-forced; no engine Python thread writes owned fields today, and the
-    threading stage (stage T, 7b §11.5: "An off-main owned write beats a
-    later main-thread write") owns changing it. Retargeted at C runtime
-    phase 2 Task 8 to a ShipClass owned scalar (`_containing_set` is a
-    native record member now, written at once on any thread), at T20
-    slice 20-M1 to the AI due stamp and at 20-M2 to the warp engine's
-    `_warp_state` (every ship field is the native record's, refused off
-    the main thread), at 20-WE to that engine's class default POWER_MODE
-    (its `_warp_state` is its kind record's), and at 20-NC to a test-local
-    owned descriptor over that record member."""
-    nc.configure({})
-    obj = _warp_engine("Owned")
-    h = handle_of(obj)
-    _in_thread(lambda: setattr(obj, "_queued", 1))
-    assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_queued")]
-    obj._queued = 2         # direct, the row now
-    assert _h.combat_dump(h)["POWER_MODE"] == 2
-    nc.drain()                                      # the queued 1 lands
-    assert _h.combat_dump(h)["POWER_MODE"] == 1
-    assert nc.pending_pushes() == []
+# (test_an_off_main_owned_write_beats_a_later_main_write left with T20
+# slice 20-G1: it pinned the OWNED rule -- an owned descriptor's off-main
+# write was queued WITH ITS VALUE, so it overwrote a later main-thread write
+# at the drain. No descriptor is left and no member write queues: every C
+# member writer checks the main thread first and refuses off it, the next
+# test's case and tests/unit/test_ship_members.py's, test_warp_engine_
+# members.py's, test_nebula_native.py's and test_watcher_native.py's.)
 
 
 def test_an_off_main_condition_watch_write_is_refused():
@@ -404,10 +364,10 @@ def test_a_main_thread_del_push_is_direct():
 
 def test_frees_drain_before_pushes():
     nc.configure({})
-    live = _warp_engine("Live")
+    live = _queued_ship("Live")
     gone = _object()
     lh, gh = handle_of(live), handle_of(gone)
-    _in_thread(lambda: setattr(live, "_queued", 1))  # recorded first
+    _queue_mount_order(live)                         # recorded first
     _forget(gone)
     del gone
     gc.collect()
@@ -418,7 +378,7 @@ def test_frees_drain_before_pushes():
         nc.drain()
     finally:
         nc._h = real
-    assert [e[:2] for e in log] == [("free", gh), ("push", lh)]
+    assert log == [("free", gh), ("push", lh)]
 
 
 # ── The drain points ────────────────────────────────────────────────────────
@@ -580,16 +540,16 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     __del__, where Python reports it and carries on. A drain does the same:
     the push is logged (once per site), the rest is applied."""
     nc.configure({})
-    obj = _warp_engine("Boom")
-    h = handle_of(obj)
+    obj = _queued_ship("Boom")
+    applied = []
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
     nc._queue_push(obj, boom, 1, "boom")
-    _in_thread(lambda: setattr(obj, "_queued", 3))
+    nc._queue_push(obj, lambda o, arg: applied.append((o, arg)), 3, "ok")
     nc._queue_push(obj, boom, 2, "boom")
     nc.drain()
-    assert _h.combat_dump(h)["POWER_MODE"] == 3
+    assert applied == [(obj, 3)]            # the push between them landed
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err

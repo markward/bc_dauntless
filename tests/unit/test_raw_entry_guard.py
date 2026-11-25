@@ -753,29 +753,6 @@ def test_a_list_subtypes_slots_run_in_their_trampolines(fault):
     assert list(al) == []
 
 
-def test_an_owned_descr_read_runs_in_its_trampoline(fault):
-    """entry.ternary through OwnedDescr's tp_descr_get (owned_descr.cc), the
-    C get that _descr_get_is_c recognises (is_c_get compares against the
-    trampoline)."""
-    from engine.appc import native_combat as nc
-    from engine.appc.subsystems import ShipSubsystem
-
-    class Holder(ShipSubsystem):
-        y = nc.OwnedScalar(float, key="_length")
-
-        def __init__(self) -> None:
-            pass
-    assert _h._descr_get_is_c(type(vars(Holder)["y"]))
-    h = Holder()
-    nc.register(h, "Subsystem")
-    h.y = 3.0
-    get = type(vars(Holder)["y"]).__get__
-    d = vars(Holder)["y"]
-    fault("entry.ternary")
-    with pytest.raises(MemoryError):
-        get(d, h, Holder)
-    assert get(d, h, Holder) == 3.0
-
 # ── THE PATTERN's translation: pybind's own (C1b, Ruling CPA-7 OD-1) ───────
 
 # std::bad_alloc's what(): "std::bad_alloc" (libc++, libstdc++), "bad

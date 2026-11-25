@@ -413,11 +413,9 @@ class EventLog:
 # ── The effect snapshot ─────────────────────────────────────────────────────
 
 #: Row fields holding mirror handles (or lists of them), with the kind they
-#: refer to, for those no Python descriptor names (the rest, and their
-#: kinds, are found from the descriptors' ``_target``). `_containing_set`
-#: is named by a descriptor too since Stage 7d Task 5 (an OwnedRef("Set"):
-#: the same kind), as `_hull` is (NativeMountRefField); both are kept until
-#: NativeRefField goes (7c).
+#: refer to. Every one is listed here: no Python descriptor names a
+#: reference any more (the descriptor classes this also read are deleted,
+#: T20 slice 20-G1).
 _NATIVE_REF_KEYS = {
     "mount_order": "Subsystem", "_powered_consumers": "Subsystem",
     "_containing_set": "Set", "_hull": "Subsystem",
@@ -445,20 +443,11 @@ _NATIVE_REF_KEYS = {
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
 #: Row fields that are an address: the process's, the transform store's.
 _DROPPED_KEYS = frozenset({"py_id", "xform_index", "xform_gen"})
-_REF_DESCRIPTORS = (nc.NativeRefField, nc._OwnedRefKind)
 
 
 def _ref_keys(obj) -> dict:
     """{row field: the mirror kind id its handles have}."""
-    names = dict(_NATIVE_REF_KEYS)
-    for klass in reversed(type(obj).__mro__):
-        for k, v in vars(klass).items():
-            if isinstance(v, _REF_DESCRIPTORS):
-                names[k] = _sm.get(v, '_target')
-                # The row field, where the descriptor's key differs from
-                # its name (ShipClass._target is `ship_target`, Stage 7c).
-                names[getattr(v, "_dump_key", k)] = _sm.get(v, '_target')
-    return {k: nc._kind(t) for k, t in names.items()}
+    return {k: nc._kind(t) for k, t in _NATIVE_REF_KEYS.items()}
 
 
 def _by_id(world, obj_id):
@@ -548,15 +537,13 @@ def _owned(world, obj):
     return None
 
 
-#: nc.counts() keys left out of the effects. "fast_pushes" counts the
-#: scalar pushes a Python descriptor makes through combat_push_scalar: B5's
-#: C write replica (Task 3) writes the row without it, so the count moves
-#: while every effect stays equal. "fire_fallbacks" counts which path a
-#: native fire body took (B13): the oracle's Python bodies never count, so
-#: it says how, not what (tests read it from nc.counts() directly). Every
-#: other counter is kept (the _run_k1 and _fire_update mutations bite
-#: through k1_logged / ai_native).
-_COUNTS_LEFT_OUT = ("fast_pushes", "fire_fallbacks")
+#: nc.counts() keys left out of the effects. "fire_fallbacks" counts which
+#: path a native fire body took (B13): the oracle's Python bodies never
+#: count, so it says how, not what (tests read it from nc.counts()
+#: directly). Every other counter is kept (the _run_k1 and _fire_update
+#: mutations bite through k1_logged / ai_native). (The "fast_pushes" counter
+#: this also left out went with the descriptors, T20 slice 20-G1.)
+_COUNTS_LEFT_OUT = ("fire_fallbacks",)
 
 
 def _nc_counts():

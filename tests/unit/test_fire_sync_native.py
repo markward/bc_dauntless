@@ -661,8 +661,8 @@ def test_a_real_subsystem_enters_the_chosen_subsystems_block(monkeypatch):
 
 def test_the_sync_needs_no_descriptor_class(tmp_path):
     """R-t13rr-2: the C sync's host reads no descriptor-era class. In a
-    fresh process with native_combat.OwnedRef gone (T20 deletes it), the
-    host initialises at the first sync and the sync runs."""
+    fresh process -- native_combat.OwnedRef is gone since T20 slice 20-G1 --
+    the host initialises at the first sync and the sync runs."""
     import os
     import subprocess
     import textwrap
@@ -673,8 +673,7 @@ def test_the_sync_needs_no_descriptor_class(tmp_path):
         import App
         import _dauntless_host as h
         from engine.appc import native_combat as nc
-        if hasattr(nc, "OwnedRef"):
-            del nc.OwnedRef
+        assert not hasattr(nc, "OwnedRef")
         h.fire_sync_target_subsystem(object())
         print("SYNCED")
     """)

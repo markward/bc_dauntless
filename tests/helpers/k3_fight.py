@@ -1118,9 +1118,8 @@ def weapon_state_paths(counts):
     state-design.md §5): weapons K0 stepped natively. (No write is applied
     in C any more: the rows own every field the kernels write, Stage 3b,
     and every value the damage chain writes, Stage 3d. The one-call scalar
-    push, `fast_pushes`, is no path of a fight since T20 slice 20-WE: no
-    production scalar descriptor is left -- Ruling CPA-79; its binding keeps
-    its own pin, tests/unit/test_native_fast_push.py, until 20-G1 / 20-G5.)"""
+    push's counter, `fast_pushes`, went with the descriptors in T20 slice
+    20-G1: no production scalar descriptor was left -- Ruling CPA-79.)"""
     return {"k0_steps": counts["k0_steps"]}
 
 

@@ -429,13 +429,18 @@ def test_wrong_kind_referent_is_unrepresentable():
     assert _dump(ship)["_sensor_subsystem"] == -2
 
 
-# ── A mirrored field hidden by a subclass (final review, Important 2) ────────
+# ── A Torpedo takes no row ───────────────────────────────────────────────────
 #
-# A subclass that redefines a mirrored attribute (Torpedo's _containing_set
-# and _radius are properties) hides the Native descriptor: its writes never
-# reach the row. The mirror must then never read as a valid value natively.
+# (Registration once refused a class HIDING a mirrored field behind its own
+# attribute, and a guard here walked every registered class to prove the
+# mechanism caught each hider. Both went with the descriptors in T20 slice
+# 20-G1, decision G1-5: no descriptor is left to hide; a subclass attribute
+# of a record member's name is never read.)
 
 def _registered_bases():
+    """The base class of each registered kind, every engine module that
+    could subclass one imported (tests/unit/test_stage3e_class_facts.py
+    walks them)."""
     import pkgutil
 
     import engine.appc
@@ -463,43 +468,6 @@ def _all_subclasses(base):
                 out.add(sub)
                 todo.append(sub)
     return out
-
-
-def _is_native(attr):
-    return isinstance(attr, nc.NativeField)
-
-
-def _hidden_by_lookup(cls):
-    """Mirrored names (a Native descriptor somewhere in the MRO) that
-    attribute lookup on `cls` resolves to something else -- computed with
-    inspect.getattr_static, independently of native_combat's own walk."""
-    import inspect
-    names = {name for klass in cls.__mro__
-             for name, attr in vars(klass).items() if _is_native(attr)}
-    return {name for name in names
-            if not _is_native(inspect.getattr_static(cls, name))}
-
-
-def test_every_hidden_mirrored_field_is_caught():
-    """Guard: every class of every registered kind that hides a mirrored
-    field is one the mechanism catches (its plan names the field). A new
-    override the mechanism would miss fails here."""
-    seen_torpedo = False
-    for base in _registered_bases():
-        for cls in _all_subclasses(base):
-            hidden = _hidden_by_lookup(cls)
-            refs, scalars = nc._hidden_fields(cls)
-            caught = {name for name, _ in refs} | set(scalars)
-            assert hidden == caught, (
-                f"{cls.__module__}.{cls.__qualname__} hides {sorted(hidden)}"
-                f" but the mirror catches {sorted(caught)}")
-            if cls.__name__ == "Torpedo":
-                seen_torpedo = True
-                # Its `_containing_set` / `_radius` properties hide nothing
-                # since C runtime phase 2 Task 8 (the ObjectClass family's
-                # members are its native record's, no descriptor).
-                assert caught == set()
-    assert seen_torpedo        # the walk reached the real projectile class
 
 
 # (The ref-field hider -- a WarpEngineSubsystem subclass hiding

@@ -1,26 +1,24 @@
-"""Ratchet: every C++ string literal of an owned field's name (native App
-layer Stage 7b Task 1, spec
-docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
-trap §6.6; our design).
-
-test_owned_field_guard.py catches a Python `__dict__` read of an owned name,
-but not a C++ one: host code that interns "_x" and reads it from an instance
-dict sees a stale or missing value once "_x" is owned, silently. So every
-string literal in native/src/host/*.cc and *.h that IS an owned name
-(test_owned_field_guard's OWNED_NAMES, which Tasks 2-5 grew; the torpedo's
-left it with C runtime phase 2 Task 11c, its native record) is listed here,
-per file and count, with the reason it is safe. A new
-one fails until it is read and listed: either it reads the row (or the
-descriptor), or it is the name of something else that collides. Headers
-(native/src/host/*.h) are scanned too (review N2).
+"""Ratchet: every C++ string literal of a ShipClass's row-backed name
+(C runtime phase 2 Task 13, T20 slices 20-S and 20-G1; our design).
 
 A ShipClass's row-backed names (tests/helpers/ship_members.py NAMES: the
-slots, the consumers, the target and lock, the AI root, the flags) are no
-owned names since C runtime phase 2 Task 13, but the same trap holds for
-them, worse: no class attribute of those names exists since T20 slice 20-S,
-so a `PyObject_GetAttr(ship, "_hull")` raises, or reads a dead instance
-dict entry a stray write left. SHIP_ALLOWED lists their literals the same
-way.
+slots, the consumers, the target and lock, the AI root, the flags, the
+motion members) are its native record's, and no class attribute of those
+names exists since T20 slice 20-S: a `PyObject_GetAttr(ship, "_hull")`
+raises, or reads a dead instance dict entry a stray write left. So every
+string literal in native/src/host/*.cc and *.h that IS one of those names is
+listed here, per file and count, with the reason it is safe. A new one
+fails until it is read and listed: either it calls ships_native.h's C
+function, or it is the name of something else that collides. Headers
+(native/src/host/*.h) are scanned too (review N2).
+
+(The other half this file had -- the same ratchet over the owned
+descriptors' names, test_owned_field_guard's OWNED_NAMES -- went with the
+descriptors in T20 slice 20-G1: that list had emptied as each descriptor
+became a record member. The Python `__dict__` side is
+tests/unit/test_no_dict_read_of_a_record_member.py. A name-keyed C++ scan
+over EVERY record's member names would flag the member tables themselves,
+whose keys are those names.)
 
 Literals are found by a small C++ lexer: comments are skipped; ordinary,
 raw and character literals are told apart. Blind spots: a name built at run
@@ -29,7 +27,6 @@ from collections import Counter
 from pathlib import Path
 
 from tests.helpers.ship_members import NAMES as ROW_BACKED_FIELDS
-from tests.unit.test_owned_field_guard import OWNED_NAMES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 HOST = PROJECT_ROOT / "native" / "src" / "host"
@@ -46,64 +43,6 @@ _MOTION_ROW = ("the test-only ship_members name of a motion record member "
                "(ship_motion::member_get / member_set read and write the "
                "Object row's field itself): never an attribute or dict "
                "lookup")
-
-#: (file, literal) -> (count, why it is safe).
-ALLOWED = {
-    # (`_target` literals left the list at the join of C runtime phase 2
-    # Tasks 11 and 13: the weapon's `_target` is its record's member and the
-    # ship's its native record's, so no owned field has the name.)
-    # (getters_rows.cc's `_acceleration` FieldRef and method_getters.cc's
-    # two test FieldRefs left with T20 slice 20-M2: the record's members.)
-    # (method_getters.cc's `_placement` kRef test entry left with T20 slice
-    # 20-WE: the warp engine's placement is its kind record's member.)
-    # (host_bindings.cc's `_target_list`, `_held_target`, `_held_offset`,
-    # `_fire_held` and `_force_update` literals left the list with C runtime
-    # phase 2 Task 11: weapon record members, no longer owned names.)
-    # Stage 7b Task 2 (B1 + B2).
-    # Stage 7b Task 3 (B3 + B4).
-    # (startfire's GetSubsystems slot reads left with C runtime phase 2
-    # Task 13 fix round 1: ships_native.h slot_of.)
-    # (Stage 11+12 Task E3's subsystem_match.cc slot reads left with C
-    # runtime phase 2 Task 13 fix round 1: ships_native.h slot_of.)
-    # Stage 7b Task 4 (B5 + B6). (startfire's and weapons_native.cc's
-    # `_unlimited` reads left with C runtime phase 2 Task 11c: the ammo
-    # type's record, ammo_native.h unlimited().)
-    # (Stage 7b Task 5 review M1's getters_rows.cc `_target_ship` left with
-    # C runtime phase 2 Task 11c: GetTargetID reads the torpedo record.)
-    # Stage 7c Task 2 (the control inputs). (`_insystem_warp_transit`'s
-    # FieldRef left with C runtime phase 2 Task 15: the flight is native.)
-    # (firesync's `_target_subsystem` store left with Task 13 fix round 1:
-    # ShipClass.SetTargetSubsystem's C function.)
-    # Stage 7c Task 3 .. Stage 9+10 Task B5 (the AI tree, the activation
-    # and focus edges, the detach, the mutators): their entries left with
-    # C runtime phase 2 Task 17. The AI nodes' and conditions' fields are
-    # C members of the native record (ai_native_objects.cc), so they are
-    # no longer owned names. (Stage 9+10 Task C1's death_walk.cc `_ai` /
-    # `_target` entries left with C runtime phase 2 Tasks 13 and 11: the
-    # ship's record and the weapon's.)
-    # (C runtime phase 2 Task 14's and Task 15's error-message names:
-    # every one is a retired ship name now, SHIP_ALLOWED.)
-    # (ship_motion_native.cc's `_target_angular_velocity_setpoint` and
-    # `_speed_setpoint`, and travel_native.cc's `_current_speed`, moved to
-    # SHIP_ALLOWED with T20 slice 20-M1: retired ship names.)
-    # (travel_native.cc's `_motion_vel` and ship_motion_native.cc's
-    # `_current_angular_velocity` / `_drift_velocity` moved to SHIP_ALLOWED
-    # with T20 slice 20-M2: retired ship names.)
-    # (travel_native.cc's slot_read of `_ai` / `_impulse_engine_subsystem`
-    # left with Task 13 fix round 1: the ship's C getters.)
-    # C runtime phase 2 Task 11 (the weapons native).
-    # (subsystems_native.cc's member-table key names for SetupProperties'
-    # ten weapon members, and ships_native.cc's attribute writes of them,
-    # left with C runtime phase 2 Task 11c: no descriptor owns them.)
-    # (weapons_native.cc's SPAWN writes of the new torpedo by attribute,
-    # `_damage`, `_damage_radius_factor`, `_target_ship`, `_velocity`, left
-    # with C runtime phase 2 Task 11c: the torpedo record's C writers.)
-    # (torpedoes_native.cc's member-table key `_damage` left with T20 slice
-    # 20-NC: MetaNebula's `_damage`, the owned name it matched, is the
-    # nebula's Object record member, no descriptor.)
-    # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
-    # their C functions since C runtime phase 2 Task 9: no literal left.)
-}
 
 #: (file, literal) -> (count, why it is no attribute read of a ship's field).
 SHIP_ALLOWED = {
@@ -247,18 +186,8 @@ def unlisted(got, allowed):
     return new, gone
 
 
-def test_every_owned_name_literal_is_listed_with_a_reason():
-    new, gone = unlisted(found(OWNED_NAMES, _host_sources()), ALLOWED)
-    assert not new, ("C++ literals of owned names not listed (read the row "
-                     "or the descriptor, then list it with a reason):\n"
-                     + "\n".join(new))
-    assert not gone, "listed but gone (drop the entry):\n" + "\n".join(gone)
-    assert all(reason for _n, reason in ALLOWED.values())
-
-
 def test_every_ship_field_literal_is_listed_with_a_reason():
     assert len(ROW_BACKED_FIELDS) == 34
-    assert not set(ROW_BACKED_FIELDS) & OWNED_NAMES
     new, gone = unlisted(found(set(ROW_BACKED_FIELDS), _host_sources()),
                          SHIP_ALLOWED)
     assert not new, ("C++ literals of a ship's row-backed names not listed "

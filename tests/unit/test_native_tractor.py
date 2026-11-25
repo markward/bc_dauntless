@@ -484,12 +484,14 @@ def test_engage_state_coordinate_errors_propagate():
 
 
 def test_engage_state_reads_no_native_combat_name(monkeypatch):
-    """The parser and the keys table are C: with native_combat's
-    EngageStateField and _ENGAGE_KEYS gone, the write and the read still
-    answer (native code reads no Python name for them)."""
+    """The parser and the keys table are C: native_combat's
+    EngageStateField and _ENGAGE_KEYS are gone (T20 slice 20-G1), and the
+    write and the read answer (native code reads no Python name for
+    them)."""
     sys = _engage_system()
-    monkeypatch.delattr(nc, "EngageStateField")
-    monkeypatch.delattr(nc, "_ENGAGE_KEYS")
+    for gone in ("EngageStateField", "_ENGAGE_KEYS", "ENGAGE_NONE",
+                 "ENGAGE_HOLD", "ENGAGE_TOW"):
+        assert not hasattr(nc, gone), gone
     for value, want in _engage_cases():
         _sm.put(sys, _engage_state=value)
         assert _engage_picture(_sm.get(sys, "_engage_state")) == want

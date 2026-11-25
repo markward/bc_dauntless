@@ -372,39 +372,23 @@ def test_a_record_outlives_the_wipe_and_frees_at_its_death(kind):
 
 # ── A registration that raises: no leaked row, no leaked slot ───────────────
 
-def _hider():
+def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
+    """A registration refused before any row is made (here: off the main
+    thread, Stage 3e §2.5) leaks no transform slot. (Until T20 slice 20-G1
+    the refusal used was a class hiding a mirrored field behind a property;
+    that check went with the descriptors, decision G1-5.)"""
     from engine.appc.nebula import MetaNebula
-
-    class OwnedCarrier(MetaNebula):
-        """A TEST-LOCAL owned descriptor on an ObjectClass with a transform
-        slot (T20 slice 20-NC: no production class declares one any more;
-        MetaNebula's `_fbm`, which this hider hid until then, is its Object
-        record's member). The refusal is the descriptor machinery's (20-G1
-        deletes it, and this test with it or re-anchored on what
-        registration then refuses)."""
-        _carried = nc.OwnedVecTuple(3, key="_fbm")
-
-    class SetHider(OwnedCarrier):
-        """Hides a mirrored field: register raises before any row."""
-        @property
-        def _carried(self):
-            return self.__dict__.get("_cs")
-
-        @_carried.setter
-        def _carried(self, value):
-            self.__dict__["_cs"] = value
-    return SetHider
-
-
-def test_a_registration_refused_before_the_row_leaks_no_slot():
     store = _store()
-    cls = _hider()
     gc.collect()
     nc.drain()
     before = store.live_count()
     with _spied() as log:
-        with pytest.raises(TypeError, match="_carried"):
-            cls()
+        # native_combat.register sees another thread; the C init runs on
+        # this one, so the object gets as far as its transform slot.
+        monkeypatch.setattr(nc, "_get_ident", lambda: -1)
+        with pytest.raises(RuntimeError, match="off the main thread"):
+            MetaNebula()
+        monkeypatch.undo()
         gc.collect()
         nc.drain()
     assert log == []                        # no row was made

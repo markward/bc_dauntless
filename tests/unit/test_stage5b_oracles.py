@@ -360,15 +360,15 @@ def test_the_harness_is_deterministic():
     assert a["outcome"] == ("ok", ("NoneType", None))
 
 
-def test_only_fast_pushes_is_left_out_of_the_counters():
-    """B5's C write replica (Task 3) skips combat_push_scalar, so that count
-    alone is not an effect; nor is fire_fallbacks (B13: which path a native
-    body took, never counted by the oracle's Python bodies). Every other
-    counter is compared."""
+def test_only_fire_fallbacks_is_left_out_of_the_counters():
+    """fire_fallbacks (B13: which path a native body took, never counted by
+    the oracle's Python bodies) is no effect. Every other counter is
+    compared. (The scalar push's counter, fast_pushes, went with the
+    descriptors: T20 slice 20-G1.)"""
     counts = _scenario_run("engine", "nothing", "phaser")["effects"]["nc"]
-    assert "fast_pushes" not in counts and "fire_fallbacks" not in counts
-    assert set(counts) == set(nc.counts()) - {"fast_pushes",
-                                              "fire_fallbacks"}
+    assert "fire_fallbacks" not in counts
+    assert "fast_pushes" not in nc.counts()
+    assert set(counts) == set(nc.counts()) - {"fire_fallbacks"}
 
 
 def test_the_scenes_fire():

@@ -24,7 +24,7 @@
 #include "proximity_pass.h"
 #include "set_members.h"
 #include "set_iteration.h"
-#include "owned_descr.h"
+#include "combat_raw_reads.h"
 #include "refusals.h"
 #include "getters_internal.h"  // str_keys_only (cset::read)
 #include "native_context.h"
@@ -5356,12 +5356,6 @@ constexpr const char* kPushCodeNames[] = {
 static_assert(sizeof(kPushCodeNames) / sizeof(kPushCodeNames[0]) ==
               static_cast<size_t>(PushCode::kCount));
 
-// Pushes the binding stored (counts()["fast_pushes"]).
-std::uint64_t& fast_pushes() {
-    static std::uint64_t n = 0;
-    return n;
-}
-
 // int(value) as an int64 into *out: false with int(value)'s own exception
 // set, or OverflowError for an int the int64 row cannot hold.
 bool push_int(PyObject* value, std::int64_t* out) {
@@ -5457,7 +5451,6 @@ PyObject* combat_push_scalar(PyObject*, PyObject* const* args,
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return nullptr;
     }
-    ++fast_pushes();
     Py_RETURN_NONE;
 }
 
@@ -15053,8 +15046,7 @@ PyMethodDef make_course_def = {
 // through THE ROW OBJECT TABLE (Stage 7e), a -2 through the keep. Every case
 // that path does not answer -- no built exact dict holding only str keys, no
 // Object row handle (native_base.h), a stale handle, a live handle whose object is
-// gone, a -2 with no keep, an owned write queued off the main thread
-// (read-your-writes, Stage 7b §5.4: the Python body overlays it) -- is 0,
+// gone, a -2 with no keep -- is 0,
 // and each caller says what it does then. No class is checked: a class that
 // hides the field gets no Object row (native_combat._hidden_fields; Torpedo
 // is row-less by design), so an object with one reads it through ObjectClass's
@@ -23242,47 +23234,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // Task 5; native_base.h): NativeBase, handle_of, the native_*
         // helpers and the combat_*_free(s) bindings.
         dauntless::host::native_base::install(m);
-        // The C read of an owned field (Stage 7b Task 1; owned_descr.cc):
-        // native_combat.OwnedField's second base.
-        {
-            PyTypeObject* ot = dauntless::host::owned_descr::type();
-            if (ot == nullptr) throw py::error_already_set();
-            m.attr("OwnedDescr") = py::handle(reinterpret_cast<PyObject*>(ot));
-        }
-        m.def("owned_set_pending",
-              [](bool on, unsigned long main_ident, py::dict module_globals) {
-                  if (!dauntless::host::owned_descr::set_pending_both(
-                          on, main_ident, module_globals.ptr()))
-                      throw py::error_already_set();
-              },
-              py::arg("on"), py::arg("main_ident"), py::arg("module_globals"),
-              "Stage 7b read-your-writes: an owned write is queued off the "
-              "main thread (native_combat._queue_owned) or the drain emptied "
-              "the queue; off `main_ident` the C reads then defer to Python. Also "
-              "stores `module_globals['_owned_pending']` in the same call, so "
-              "the Python and C flags can never be split by a thread switch.");
-        m.def("owned_pending",
-              []() { return dauntless::host::owned_descr::pending(); },
-              "Test-only: the read-your-writes flag.");
-        m.def("_descr_get_is_c",
-              [](py::handle t) {
-                  return PyType_Check(t.ptr()) != 0 &&
-                         dauntless::host::owned_descr::is_c_get(
-                             reinterpret_cast<PyTypeObject*>(t.ptr()));
-              },
-              py::arg("cls"),
-              "Test-only: is `cls`'s tp_descr_get OwnedDescr's C get?");
-        m.def("_bench_getattr",
-              [](py::handle obj, py::handle name, long long n) {
-                  PyObject* r = dauntless::host::owned_descr::bench_getattr(
-                      obj.ptr(), name.ptr(), n);
-                  if (r == nullptr) throw py::error_already_set();
-                  return py::reinterpret_steal<py::object>(r);
-              },
-              py::arg("obj"), py::arg("name"), py::arg("n"),
-              "Test-only (the Stage 7b Q5 microbenchmark): n "
-              "PyObject_GetAttr(obj, name) reads in a C loop; the elapsed "
-              "nanoseconds.");
         m.def("combat_row_bind",
               [](std::int64_t h, py::object obj) {
                   if (dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
@@ -23371,12 +23322,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_get_point_def, nullptr,
                          m.attr("__name__").ptr())));
-        m.def("combat_push_counts", [] {
-            py::dict d;
-            d["fast_pushes"] = fast_pushes();
-            return d;
-        });
-        m.def("combat_push_reset_counts", [] { fast_pushes() = 0; });
         m.def("combat_set_ref", [fld](std::int64_t h, int f, std::int64_t t) {
             if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_ref") < 0) throw py::error_already_set();
             cb::mirror().set_ref(h, fld(f), t);
@@ -23402,15 +23347,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("handle"), py::arg("field"), py::arg("values"),
               "A FloatList field (a tube's _reload_timers / "
               "_reload_advanced_at): the whole list, every bit kept.");
-        // The read twins for a C++-owned list or set (OwnedFloatList,
-        // OwnedIds; native App layer Stage 3a). Tuples, so an
+        // The read twins for a row's list or set (native App layer Stage
+        // 3a). Tuples, so an
         // in-place write on the result raises. A stale handle raises
         // ValueError; an index past the list raises IndexError.
         // combat_get_floats, combat_get_ids, combat_ids_contains,
         // combat_get_vec, combat_get_spheres: raw C-API functions (Stage 7b
         // Task 6b: the pybind11 dispatch was most of an aggregate read's
-        // cost), defined beside the C read in owned_descr.cc.
-        for (PyMethodDef* def = dauntless::host::owned_descr::read_binding_defs();
+        // cost), combat_raw_reads.cc (T20 slice 20-G5 deletes them).
+        for (PyMethodDef* def = dauntless::host::combat_raw_reads::defs();
              def->ml_name != nullptr; ++def)
             m.add_object(def->ml_name,
                          py::reinterpret_steal<py::object>(PyCFunction_NewEx(

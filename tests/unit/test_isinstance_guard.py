@@ -105,10 +105,6 @@ ALLOW = {
     (_H + "event_bus.cc", "dispatch_body", "PyObject_IsInstance",
      'dest, cls'):
         (1, "a destination's ProcessEvent is called by attribute"),
-    (_H + "getters_owned.cc", "resolve_field", "PyObject_IsInstance",
-     'descr, base'):
-        (1, "NativeField is a Python descriptor class: only tp_descr_get of the real "
-            "type is read after it"),
     (_H + "host_bindings.cc", "combat_dmg_damage_system", "PyObject_IsInstance",
      'sub, ship_subsystem'):
         (1, "the damage chain's fallback after PyObject_TypeCheck said no: the row is "

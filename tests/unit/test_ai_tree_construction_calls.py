@@ -493,20 +493,6 @@ def test_a_false_verdict_never_hides_a_complete_host(monkeypatch):
     assert nc.available() is True
 
 
-def test_reset_lets_go_of_a_class_the_owned_cache_saw():
-    import weakref
-
-    class _Node(PlainAI):
-        pass
-
-    nc._owned_fields_of(_Node)
-    ref = weakref.ref(_Node)
-    del _Node
-    nc.reset()
-    gc.collect()
-    assert ref() is None
-
-
 # ── AI rows skip the other kinds' extras (spec §3.2 item 3) ────────────────
 
 @pytest.mark.parametrize("cls", [PlainAI, TGCondition])

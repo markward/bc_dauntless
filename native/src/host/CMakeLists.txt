@@ -44,7 +44,7 @@ set(HOST_BINDINGS_SOURCES
     ships_native.cc
     object_ids.cc
     set_members.cc
-    owned_descr.cc
+    combat_raw_reads.cc
     refusals.cc
     tick_queues.cc
     proximity_pass.cc
@@ -88,9 +88,9 @@ set(HOST_BINDINGS_SOURCES
 #                        into these units in Stage 4d Task 6
 #   event_bus.cc         the event bus in C (Stage 4d; no float arithmetic
 #                        today, built alike: our design, spec 4d R8)
-#   owned_descr.cc       the C read of every owned scalar, point and ref
-#                        (Stage 7b; no float arithmetic: listed for the
-#                        Debug -O2, as it runs on every such read)
+#   combat_raw_reads.cc  the five raw aggregate read bindings (Stage 7b,
+#                        once in owned_descr.cc; no float arithmetic:
+#                        listed for the Debug -O2, as owned_descr.cc was)
 #   time_slice_*.cc      the TimeSlice scheduler (Stage 8b): the core's
 #                        sums and compares, and the doubles its bindings
 #                        pass through
@@ -244,7 +244,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     getters_relpos.cc
     getters_rosters.cc
     event_bus.cc
-    owned_descr.cc
+    combat_raw_reads.cc
     timer_table.cc
     timer_bindings.cc
     time_slice_table.cc

@@ -254,67 +254,37 @@ def test_plain_watchers_and_none_are_accepted():
     assert watcher_members.get(w)["cond_owner"] is s
     assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == 0
 
-# ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
-# Retargeted at C runtime phase 2 Task 8 to ShipClass's own owned fields:
-# the ObjectClass family's (`_radius`, `_containing_set`) are native record
-# members, no descriptor a class could hide; at T20 slice 20-M2, with
-# ShipClass's last owned descriptors gone, to MetaNebula's `_fbm`; and at
-# 20-NC (no production class declares an owned descriptor any more: the
-# nebula's four and the power class defaults are record members) to a
-# TEST-LOCAL carrier: a MetaNebula subclass (an ObjectClass with a transform
-# slot) declaring an owned descriptor over its record's `_fbm`, which the
-# hider hides. The refusal is the descriptor machinery's (20-G1 deletes it,
-# and these tests with it).
+# ── A refused registration (spec §3, §2.5) ──────────────────────────────────
+# Registration once refused a class HIDING a mirrored field behind its own
+# attribute (`_hidden_fields`): that refusal went with the descriptors in
+# T20 slice 20-G1 (decision G1-5) -- no descriptor is left to hide, and a
+# subclass attribute of a record member's name is simply never read (the
+# tests below; Ruling OVR-1). What registration still refuses before the row
+# is a construction off the main thread, and it must leak nothing.
 
-def _carrier():
-    from engine.appc.nebula import MetaNebula
-
-    class OwnedCarrier(MetaNebula):
-        _carried = nc.OwnedVecTuple(3, key="_fbm")
-    return OwnedCarrier
+def _off_main_register(monkeypatch):
+    """native_combat.register sees another thread (the C init still runs
+    on this one, so the object gets as far as its transform slot)."""
+    monkeypatch.setattr(nc, "_get_ident", lambda: -1)
 
 
-def _hides_fbm():
-    class HidesFbm(_carrier()):
-        @property
-        def _carried(self):
-            return (1.0, 1.0, 1.0)
-
-        @_carried.setter
-        def _carried(self, value):
-            pass
-    return HidesFbm
-
-
-def test_the_carrier_itself_registers():
-    """Not vacuous: the carrier class registers (its descriptor is no
-    hidden field); only the subclass hiding it is refused."""
-    neb = _carrier()()
-    assert handle_of(neb) is not None
-    assert neb._carried == neb.GetFbmDials()
-
-
-def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
-    cls = _hides_fbm()
-    with pytest.raises(TypeError, match="_carried"):
-        cls()
-
-
-def test_a_refused_register_frees_the_transform_slot():
+def test_a_refused_register_frees_the_transform_slot(monkeypatch):
     """Final fix wave (Task 2 minor): ObjectClass allocates its transform
-    slot before register; a register that raises (a class hiding a
-    mirrored field) frees the slot again (at the next drain, as every slot
-    free), instead of leaking it with no finalizer to release it."""
+    slot before register; a register that raises (off the main thread)
+    frees the slot again (at the next drain, as every slot free), instead
+    of leaking it with no finalizer to release it."""
     import gc
+    from engine.appc.nebula import MetaNebula
     from engine.appc.objects import get_store
-    HidesRadius = _hides_fbm()
     store = get_store()
     gc.collect()
     nc.drain()
     before = store.live_count()
+    _off_main_register(monkeypatch)
     for _ in range(3):
-        with pytest.raises(TypeError):
-            HidesRadius()
+        with pytest.raises(RuntimeError, match="off the main thread"):
+            MetaNebula()
+    monkeypatch.undo()
     gc.collect()
     nc.drain()
     assert store.live_count() == before

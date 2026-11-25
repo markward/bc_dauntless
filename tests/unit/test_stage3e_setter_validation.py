@@ -263,14 +263,6 @@ def test_no_former_owned_field_is_left_on_a_descriptor():
                 assert name not in vars(klass), (klass.__name__, name)
 
 
-def test_no_engine_class_declares_a_plain_owned_field():
-    """No mirrored class keeps an unvalidated OwnedField."""
-    for mod in (objects, ships, subsystems, weapon_subsystems):
-        for _n, cls in inspect.getmembers(mod, inspect.isclass):
-            for name, f in vars(cls).items():
-                assert type(f) is not nc.OwnedField, (cls.__name__, name)
-
-
 def test_ramp_field_is_gone():
     assert not hasattr(nc, "RampField")
 

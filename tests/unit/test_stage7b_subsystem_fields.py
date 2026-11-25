@@ -39,14 +39,11 @@ _FLOATS = (
     "_taper_ratio", "_taper_min_length", "_taper_max_length",
     "_perimeter_tile", "_texture_speed", "_max_damage",
     "_max_damage_distance", "_damage_radius_factor")
-#: name -> the owned kind it is declared as.
-KINDS = dict(
-    {n: nc.OwnedScalar for n in _FLOATS + ("_arc_set", "_num_sides")},
-    _position=nc.OwnedPoint, _direction=nc.OwnedPoint, _up=nc.OwnedPoint,
-    _right=nc.OwnedPoint,
-    _outer_shell_color=nc.OwnedVecTuple, _inner_core_color=nc.OwnedVecTuple,
-    _parent_subsystem=nc.OwnedRef, _parent_ship=nc.OwnedRef,
-    _property=nc.OwnedRef, _children=nc.OwnedRefList)
+#: The B1 + B2 names (once each an owned descriptor; record members now).
+KINDS = _FLOATS + (
+    "_arc_set", "_num_sides", "_position", "_direction", "_up", "_right",
+    "_outer_shell_color", "_inner_core_color", "_parent_subsystem",
+    "_parent_ship", "_property", "_children")
 
 
 @pytest.fixture(autouse=True)

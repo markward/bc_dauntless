@@ -403,13 +403,13 @@ def test_a_node_the_scan_cannot_read_runs_the_sdk_loop_counted_no_mirror():
 
 
 def test_the_scan_reads_velocity_from_the_row_not_through_python():
-    """Stage 3c final review I-1: `_velocity` is an OwnedPoint, so a getattr
-    runs its Python `__get__` (two frames and a TGPoint3 per object). The
-    scan reads each ship's mirror row instead, as read_acceleration does,
-    with no Python call for `_velocity`, and decides as the SDK loop does
-    with the descriptor's values."""
-    import sys
-    from engine.appc import native_combat as nc
+    """Stage 3c final review I-1: the scan reads each ship's velocity from
+    its mirror row, as read_acceleration does, and decides as the SDK loop
+    does with the values Python reads. (`_velocity` is the object's native
+    record's member since C runtime phase 2 Task 8, with no descriptor: the
+    profile spy this test had on the deleted descriptor's `__get__` could
+    record nothing and left with the descriptor classes, T20 slice
+    20-G1.)"""
     rng = random.Random(20261114)
     ship = _ship(1.0)
     others = []
@@ -426,22 +426,9 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
     want = _sdk_loop(inst, ship, psr, _ProximityIteration([ship] + others))
     assert 0 < len(want) < len(others)
 
-    get_code = nc._OwnedAggregate.__get__.__code__
-    reads = []
-
-    def spy(frame, event, arg):
-        if event == "call" and frame.f_code is get_code \
-                and ai_fields.attr(frame.f_locals["self"], "_name") == "_velocity":
-            reads.append(frame.f_locals["obj"])
-
     it = _ProximityIteration([ship] + others)
-    sys.setprofile(spy)
-    try:
-        got = _h.combat_ai_avoid_scan(inst, ship, psr, it)
-    finally:
-        sys.setprofile(None)
+    got = _h.combat_ai_avoid_scan(inst, ship, psr, it)
     assert [id(o) for o in got] == [id(o) for o in want]
-    assert reads == []
 
 
 # ── Stage 4b Task 7: no reader contracts ────────────────────────────────────

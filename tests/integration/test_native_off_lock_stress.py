@@ -16,16 +16,17 @@ with the same seeds:
   with __del__ methods and weakref finalizers and collects it (cyclic GC on
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
-  cyclic "pushers" whose __del__ writes an owned field back to itself: a
-  bystander nebula's TEST-LOCAL owned scalar and owned aggregate (made in
-  both arms, in no set; `_Carrier` below): an idempotent write of an owned
-  field from whichever thread collects it. (No production class declares
-  an owned descriptor since T20 slice 20-NC: the ship's went with 20-M1 /
-  20-M2, the warp engine's with 20-WE, and the last two these pushers
-  wrote, the power class default `POWER_MODE` and MetaNebula's `_spheres`,
-  are record members now. The carrier keeps the off-main owned-write queue
-  covered until 20-F / 20-G1 delete it.) A pusher whose write or read raises is
-  recorded (`failed`) and fails the test: a __del__ swallows its error.
+  cyclic "pushers" whose __del__ makes a mirror push that is QUEUED off the
+  main thread: `native_combat.push_set_frame` of a bystander set (made in
+  both arms, in no set manager, holding nothing) and `push_globals`, the
+  queue's two paths (a push held by its object, a push with none). Both are
+  idempotent, from whichever thread collects the pusher. (Until T20 slice
+  20-G1 the pushers wrote owned DESCRIPTOR fields, whose off-main write
+  queued; the descriptors are deleted and every record member's C writer
+  refuses off the main thread -- the family pushers below -- so the queue
+  is exercised by the pushes that still queue, until T20 slice 20-F ports
+  it.) A pusher whose push raises is recorded (`failed`) and fails the
+  test: a __del__ swallows its error.
   The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
   holds the tick's first compute call until the thread has stepped: it
@@ -38,9 +39,9 @@ Compared:
   weapon events, every apply_hit in order and the presentation per tick;
 - the pushes the churn's pushers made OFF the main thread are exactly the
   ones the drains applied for them, by label, in order and in the tick they
-  were made (an off-main owned write is queued and applied at the drain,
-  so the labels, not values, are the queue's evidence). A pusher collected
-  on the main thread writes the row directly and is not queued.
+  were made (an off-main push is queued and re-run at the drain, so the
+  labels, not values, are the queue's evidence). A pusher collected on the
+  main thread pushes directly and is not queued.
 
 The pushers are idempotent, so the state comparison alone could not see a
 race on them. The RATE WRITES can (final review I1): every RATE_EVERY ticks
@@ -107,11 +108,10 @@ WAIT_S = 60.0           # the main loop's wait for a batch, at most
 SWITCH_S = 1e-4         # the stressed arm's switch interval
 SPARES = 2              # spare Object rows dropped as garbage each tick
 RATE_EVERY = 25         # a rate write every this many ticks (I1)
-# The pushers' fields: an owned scalar and an owned aggregate, one per queue
-# path, both TEST-LOCAL descriptors on the bystander nebula (`_Carrier`; T20
-# slice 20-NC moved them off the power class default POWER_MODE and
-# MetaNebula's `_spheres`, record members now).
-PUSHER_FIELDS = ("_carried_scalar", "_carried_spheres")
+# The pushers' pushes, one per queue path: a push held by its object (the
+# bystander set's frame) and one with no object (the globals). Both are
+# production `_main_or_queue` pushes, idempotent here.
+PUSHER_FIELDS = ("push_set_frame", "push_globals")
 # The family pushers' C setters (refused off the main thread), and the hull
 # box the player carries in both arms (the third setter's value).
 FAMILY_METHODS = ("SetRadius", "SetScale", "_set_shield_hull_box")
@@ -151,27 +151,13 @@ class _Node:
         self.churn.deleted += 1
 
 
-def _carrier_class():
-    """The bystander nebula's class: a MetaNebula with two TEST-LOCAL owned
-    descriptors over its Object row (an int field no nebula reads, the
-    spheres), the pushers' scalar and aggregate (T20 slice 20-NC: no
-    production class declares one any more)."""
-    from engine.appc.nebula import MetaNebula
-
-    class _Carrier(MetaNebula):
-        _carried_scalar = nc.OwnedScalar(int, key="alert_level")
-        _carried_spheres = nc.OwnedSpheres()
-    return _Carrier
-
-
 class _Pusher:
-    """Cyclic garbage whose __del__ writes an owned field back to itself (the
-    bystander nebula's test-local scalar and spheres): an idempotent write,
-    from the collecting thread. The value is read through
-    the descriptor (off the main thread, read-your-writes), and the write is
-    an owned one, queued off the main thread. An error is recorded, never lost in the
-    __del__ (a pusher of a deleted field died silently once: T20 slice
-    20-M1's review)."""
+    """Cyclic garbage whose __del__ makes a mirror push from the collecting
+    thread: the bystander set's frame, or the globals. Off the main thread
+    the push is queued (native_combat._main_or_queue) and the drain re-runs
+    it; on the main thread it runs at once. An error is recorded, never
+    lost in the __del__ (a pusher of a deleted field died silently once:
+    T20 slice 20-M1's review)."""
 
     def __init__(self, churn, field):
         self.churn = churn
@@ -180,9 +166,11 @@ class _Pusher:
 
     def __del__(self):
         c = self.churn
-        owner = c.owners[self.field]
         try:
-            setattr(owner, self.field, getattr(owner, self.field))
+            if self.field == "push_set_frame":
+                nc.push_set_frame(c.bystander)
+            else:
+                nc.push_globals()
         except BaseException as e:
             c.failed.append((c.tick, self.field, repr(e)))
             return
@@ -231,13 +219,12 @@ class _FamilyPusher:
 
 
 class _Churn(threading.Thread):
-    def __init__(self, ship, nebula):
+    def __init__(self, ship, bystander):
         super().__init__(name="off-lock-churn", daemon=True)
         self.ship = ship
-        # The pushers' objects, by field: the bystander nebula carries both.
-        self.owners = {name: nebula for name in PUSHER_FIELDS}
-        for o in self.owners.values():
-            assert o is not None and handle_of(o) is not None
+        # The pushers' bystander set (its frame is the object-held push).
+        self.bystander = bystander
+        assert bystander is not None and handle_of(bystander) is not None
         self.go = threading.Event()
         self.halt = threading.Event()
         self.done = threading.Event()
@@ -286,15 +273,10 @@ class _Churn(threading.Thread):
 
     def batch(self):
         step = _h.combat_gil_probe_step
-        # Two owned fields nothing else writes in the player's fight: the
-        # bystander nebula's test-local scalar and aggregate, the two queue
-        # paths. (Every field these pushers once wrote -- the ship's
-        # `_radius` / `_scale`, `_stationary` / `_hurtable`,
-        # `_turn_goal_owns_setpoint` / `_shield_hull_box`, the warp engine's
-        # `_warp_state` / `_transition_remaining`, then POWER_MODE and the
-        # nebula's `_spheres` -- is a native record member now, refused off
-        # the main thread: the family pushers' contract.) 20-G1 retires
-        # these pushers with the descriptor machinery.
+        # Two pushes nothing in the player's fight depends on: the
+        # bystander set's frame and the globals, the two queue paths.
+        # (Every FIELD these pushers once wrote is a native record member
+        # now, refused off the main thread: the family pushers' contract.)
         fields = PUSHER_FIELDS
         if self.rate_tick:
             # K0 is held in compute, GIL released, until this thread steps.
@@ -356,27 +338,28 @@ def _arm(monkeypatch, churn):
         for s in scene.ships:
             s.SetRadius(RADIUS)
         scene.player._set_shield_hull_box(HULL_BOX)
-        # The pushers' bystander nebula, made in both arms (in no set: it
-        # takes no part in the fight).
-        scene.nebula = _carrier_class()()
-        targets = (scene.nebula,)
-        # The drains' applications of a queued owned write on the pushers'
-        # object (the bystander nebula), in order. The two
-        # fields are owned, so
-        # an off-main write is queued as native_combat._push_owned_queued
-        # (looked up when queued: the spy is what the entry holds) and
-        # applied by the drain on the main thread. The read-your-writes
-        # overlay replays the same entry onto a row-less shadow, never the
-        # ship, so only the drain's application is recorded.
+        # The pushers' bystander set, made in both arms (in no set manager,
+        # holding nothing: it takes no part in the fight).
+        scene.bystander = App.SetClass_Create()
+        assert handle_of(scene.bystander) is not None
+        # The drains' applications of the pushers' queued pushes, in order.
+        # An off-main `_main_or_queue` push is queued as native_combat.
+        # _run_queued (looked up when queued: the spy is what the entry
+        # holds) with the push's own body, and re-run by the drain on the
+        # main thread. Only the pushers' two pushes are recorded: the
+        # bystander set's frame, and the globals (which nothing else in
+        # this fight pushes: the reference arm records none).
         scene.drained = []
-        push_owned = nc._push_owned_queued
+        run_queued = nc._run_queued
 
-        def push_owned_spy(obj, arg, _orig=push_owned):
-            if any(obj is t for t in targets) \
-                    and threading.get_ident() == _MAIN:
-                scene.drained.append((scene.tick, arg[0]._name))
+        def run_queued_spy(obj, arg, _orig=run_queued):
+            name = arg[0].__name__
+            if threading.get_ident() == _MAIN and (
+                    name == "push_globals"
+                    or (name == "push_set_frame" and obj is scene.bystander)):
+                scene.drained.append((scene.tick, name))
             return _orig(obj, arg)
-        mp.setattr(nc, "_push_owned_queued", push_owned_spy)
+        mp.setattr(nc, "_run_queued", run_queued_spy)
         # Frees recorded off the main thread (the fight's own row tokens,
         # freed by a collection the churn thread made): the native record's
         # own off-main count (Stage 7e: a token's dealloc runs no Python, so
@@ -443,7 +426,7 @@ def _arm(monkeypatch, churn):
         switch = sys.getswitchinterval()
         gc_was_enabled = gc.isenabled()
         if churn:
-            worker = _Churn(scene.player, scene.nebula)
+            worker = _Churn(scene.player, scene.bystander)
             worker.start()
             sys.setswitchinterval(SWITCH_S)
             _h.combat_gil_probe_arm(True)
@@ -596,7 +579,7 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     assert c.failed == [], c.failed[:5]
     queued = [(t, f) for t, f, off in c.issued if off]
     assert queued, c.issued[:10]
-    # Both fields' pushers ran off the main thread (each queue path).
+    # Both pushes' pushers ran off the main thread (each queue path).
     assert {f for _t, f in queued} == set(PUSHER_FIELDS), queued[:10]
     # The family's record writes (Task 8 fix round 1): every one made OFF
     # the main thread -- while a kernel computed, released, or not -- was

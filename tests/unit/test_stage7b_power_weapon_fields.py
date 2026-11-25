@@ -41,7 +41,6 @@ from engine.appc.weapon_subsystems import (
     PhaserSystem, PulseWeapon, TorpedoAmmoType, TorpedoSystem, TorpedoTube,
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
-_S = nc.OwnedScalar
 #: name -> (declaring class, owned kind, scalar type or None), 5 (C
 #: runtime phase 2 Task 10: the repair queue is the bay's native record,
 #: tests/unit/test_subsystem_deliveries_native.py; Task 19: the sensors'
@@ -112,8 +111,18 @@ def _int(o, key):
 
 
 def _owned_in_dict(o):
-    names = {n for n, _f in nc._owned_fields_of(type(o))}
-    return sorted(names & set(o.__dict__))
+    """The record member names an instance dict holds (none may: a member
+    is its record's, and a dict entry of its name is a dead write)."""
+    if isinstance(o, TorpedoAmmoType):
+        return sorted(set(_h.ammo_member_names()) & set(o.__dict__))
+    held = []
+    for name in sorted(o.__dict__):
+        try:
+            _h.subsystem_member(o, name)    # KeyError: not this record's
+        except KeyError:
+            continue
+        held.append(name)
+    return held
 
 
 def _damaged(cond=50.0):

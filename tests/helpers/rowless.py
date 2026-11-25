@@ -7,8 +7,10 @@ test's: `forget_rows()` before a `combat_clear()` (the conftest's wipe).
 registers every OTHER object that had a row again -- deferred, as an object
 built before the first configure is -- and configures, which gives each its
 fresh row and pushes them all, handles first and sets first (Stage 7a D1),
-so only `objs` are left without a row. Their owned values were handed back
-to their `__dict__` (hand_back_owned). Counters are kept.
+so only `objs` are left without a row. Their members stay where they are:
+each object's native record parks itself (no value is handed back to a
+`__dict__`: T20 slice 20-G1 deleted the hand-back with the descriptors).
+Counters are kept.
 
 Since Stage 3e Task 6 a row-less object meets a counted refusal in every
 stage (motion, drift, articulation, AI, collisions, damage, the render

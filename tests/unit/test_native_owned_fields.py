@@ -1,9 +1,14 @@
-"""OwnedField (engine/appc/native_combat.py): a scalar the C++ mirror row
-owns. Python reads it back from the row (combat_get_scalar) and keeps no
-__dict__ copy while the row lives. Tested on a test-only ShipSubsystem
-subclass (only a ShipSubsystem gets a Subsystem row, Stage 3e) holding one
-existing Subsystem float field id, made without ShipSubsystem.__init__ so
-each test registers it itself."""
+"""The fields the native pieces and kernels write are the objects' native
+records' (native App layer Stages 3a / 3b; records since C runtime phase 2
+Tasks 9-11): no instance dict copy while the row lives, a Python read is
+the record's, the mirror's read bindings answer the row, and a reference
+keeps its referent alive.
+
+(This file also tested the owned descriptor classes themselves, on
+test-only classes carrying one: those tests went with the classes in T20
+slice 20-G1. Their behaviour on the engine's own members is
+tests/unit/test_record_member_reads.py, test_subsystems_native.py and
+test_weapons_native.py.)"""
 from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -20,16 +25,8 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
-from tests.helpers.art_ship import ArtShip  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
-
-
-class _Owned(ShipSubsystem):
-    x = nc.OwnedField(float, key="_charge_accum")
-
-    def __init__(self) -> None:     # no self-registration: the tests do it
-        pass
 
 
 @pytest.fixture(autouse=True)
@@ -44,78 +41,13 @@ def _row(obj):
     return handle_of(obj)
 
 
-def _fc():
-    return nc._fid("_charge_accum"), nc._push_code("PUSH_FLOAT")
-
-
-def test_owned_scalar_reads_the_row_not_the_dict():
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    o.x = 2.5
-    assert "x" not in o.__dict__
-    assert o.x == 2.5
-    fid, code = _fc()
-    _h.combat_push_scalar(_row(o), fid, code, 7.0)
-    assert o.x == 7.0
-
-
-def test_value_set_before_registration_survives_it():
-    o = _Owned()
-    o.x = 1.25
-    assert o.__dict__["x"] == 1.25
-    nc.register(o, "Subsystem")
-    assert "x" not in o.__dict__
-    assert o.x == 1.25
-
-
-def test_forget_rows_hands_owned_values_back():
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    o.x = 3.0
-    nc.forget_rows()
-    assert handle_of(o) is None
-    assert o.__dict__["x"] == 3.0
-    assert o.x == 3.0
-
-
-def test_non_number_write_raises_and_keeps_row_and_value():
-    """Stage 3e: refused at the setter (before it the row dropped)."""
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    h = _row(o)
-    o.x = 4.0
-    with pytest.raises(TypeError):
-        o.x = "bad"
-    assert _row(o) == h
-    assert o.x == 4.0
-
-
-def test_forget_rows_before_clear_keeps_values():
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    o.x = 5.0
-    nc.forget_rows()
-    _h.combat_clear()
-    assert o.x == 5.0
-
-
-def test_before_configure_is_a_plain_attribute():
-    """Registered before the first configure(): no row yet (Stage 7a D1),
-    so the field is a plain attribute."""
-    nc._unconfigure()
-    o = _Owned()
-    nc.register(o, "Subsystem")
-    assert handle_of(o) is None
-    o.x = 6.0
-    assert o.__dict__["x"] == 6.0
-    assert o.x == 6.0
-
-
 def test_get_scalar_raises_on_a_stale_handle():
-    o = _Owned()
-    nc.register(o, "Subsystem")
+    o = ShipSubsystem("Stale")
     h = _row(o)
-    fid, code = _fc()
+    assert h is not None
+    fid, code = nc._fid("_charge_accum"), nc._push_code("PUSH_FLOAT")
+    assert _h.combat_get_scalar(h, fid, code) == 0.0
+    nc.forget_rows()
     _h.combat_clear()
     with pytest.raises(ValueError):
         _h.combat_get_scalar(h, fid, code)
@@ -128,96 +60,8 @@ def test_get_scalar_is_a_required_binding():
 
 # ── Task 2: owned lists, sets and watcher values ──────────────────────────
 
-class _OwnedLists(ShipSubsystem):
-    faces = nc.OwnedFloatList(key="_reload_timers")
-    ramp = nc.OwnedRampField(key="_ramp_fraction")
-
-    def __init__(self) -> None:     # no self-registration: the tests do it
-        pass
-
-
 def _fl(key):
     return nc._fid(key)
-
-
-def test_owned_float_list_reads_a_tuple():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.0, 2.0, 3.0]
-    assert isinstance(o.faces, tuple)
-    assert o.faces == (1.0, 2.0, 3.0)
-    assert "faces" not in o.__dict__
-
-
-def test_in_place_list_write_raises():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.0, 2.0]
-    with pytest.raises(TypeError):
-        o.faces[0] = 1.0
-
-
-def test_set_at_pushes_one_index():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.0, 2.0, 3.0, 4.0]
-    type(o).faces.set_at(o, 2, 9.0)
-    assert o.faces == (1.0, 2.0, 9.0, 4.0)
-
-
-def test_set_at_negative_index_writes_from_the_end():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.0, 2.0, 3.0, 4.0]
-    type(o).faces.set_at(o, -1, 9.0)
-    assert o.faces == (1.0, 2.0, 3.0, 9.0)
-
-
-def test_set_at_without_a_row_edits_the_plain_list():
-    o = _OwnedLists()
-    o.faces = [1.0, 2.0, 3.0]
-    type(o).faces.set_at(o, 1, 8.0)
-    assert o.faces == [1.0, 8.0, 3.0]
-
-
-def test_float_list_set_before_registration_moves_into_the_row():
-    o = _OwnedLists()
-    o.faces = [5.0, 6.0]
-    nc.register(o, "Subsystem")
-    assert "faces" not in o.__dict__
-    assert o.faces == (5.0, 6.0)
-
-
-def test_float_list_hands_back_as_a_list():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.faces = [1.5, 2.5]
-    nc.forget_rows()
-    assert o.__dict__["faces"] == [1.5, 2.5]
-    assert type(o.__dict__["faces"]) is list
-
-
-def test_bad_float_list_write_raises_and_keeps_row_and_value():
-    """Stage 3e: refused at the setter (before it the row dropped)."""
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    h = _row(o)
-    o.faces = [1.0, 2.0]
-    with pytest.raises(TypeError):
-        o.faces = ["bad"]
-    assert _row(o) == h
-    assert list(o.faces) == [1.0, 2.0]
-
-
-def test_ramp_reads_floats_and_nones_and_hands_back():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.ramp = [0.5, None, 1.0]
-    assert "ramp" not in o.__dict__
-    assert o.ramp == (0.5, None, 1.0)
-    assert _h.combat_get_floats(_row(o), _fl("_ramp_set")) == (1.0, 0.0, 1.0)
-    nc.forget_rows()
-    assert o.__dict__["ramp"] == [0.5, None, 1.0]
 
 
 def test_new_bindings_are_required():
@@ -227,8 +71,8 @@ def test_new_bindings_are_required():
 
 
 def test_get_floats_and_push_float_at_bindings():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
+    from engine.appc.weapon_subsystems import TorpedoTube
+    o = TorpedoTube("Tube")
     fid = _fl("_reload_timers")
     _h.combat_set_floats(_row(o), fid, [1.0, 2.0])
     assert _h.combat_get_floats(_row(o), fid) == (1.0, 2.0)
@@ -306,26 +150,6 @@ def test_power_battery_watcher_reads_owner_row():
     assert w.GetWatchedVariable() == 0.625
 
 
-def test_ramp_reads_a_tuple_and_in_place_write_raises():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.ramp = [0.5, None, 1.0]
-    assert isinstance(o.ramp, tuple)
-    assert o.ramp == (0.5, None, 1.0)
-    with pytest.raises(TypeError):
-        o.ramp[0] = 0.1
-
-
-def test_ramp_set_at_pushes_one_index_value_and_none():
-    o = _OwnedLists()
-    nc.register(o, "Subsystem")
-    o.ramp = [0.5, None, 1.0]
-    type(o).ramp.set_at(o, 1, 0.25)
-    assert o.ramp == (0.5, 0.25, 1.0)
-    type(o).ramp.set_at(o, 0, None)
-    assert o.ramp == (None, 0.25, 1.0)
-
-
 # ── The stage's fields (Task 3): owned by C++, no copy-back ─────────────────
 # The spec list (2026-11-13-native-app-stage3a-power-shields-design.md §3.1).
 # C runtime phase 2 Task 9 moved every one but the repair bay's notified set
@@ -345,15 +169,6 @@ MOVED = {"_power_wanted", "_power_received", "_efficiency", "_power_factor",
 OWNED = {}
 _OWNED_NAMES = {n for names in OWNED.values() for n in names}
 _STAGE_WATCHERS = ("_main_battery_watcher", "_backup_battery_watcher")
-
-
-def test_stage_fields_are_owned():
-    from engine.appc import subsystems as S
-    for cls_name, names in OWNED.items():
-        cls = getattr(S, cls_name)
-        for n in names:
-            assert isinstance(cls.__dict__.get(n), nc.OwnedField), (
-                cls_name, n)
 
 
 def _stage_world(mp):
@@ -432,270 +247,12 @@ def test_stage_writes_are_read_back():
 from engine.appc.math import TGPoint3  # noqa: E402
 
 
-class _Ship(ArtShip):
-    """A test-only Object referent. A REAL ship (tests/helpers/art_ship.py):
-    registering an Object row asks articulation for its leaf, and that asks
-    the object's native record -- an object that is no ObjectClass has none
-    and is refused (Ruling CPA-17 OD-A2)."""
-
-
-class _Plain:
-    """A referent the mirror cannot name: it never has a row."""
-
-
-class _OwnedRefs(ShipSubsystem):
-    t = nc.OwnedRef("Object", key="_target")
-    parent = nc.OwnedRef("Subsystem", key="_parent_subsystem")
-    tl = nc.OwnedRefList("Object", key="_target_list")
-    off = nc.OwnedOffset(key="_target_offset")
-    slots = nc.OwnedFloatList(key="_reload_timers", resizable=True)
-    adv = nc.OwnedFloatList(key="_reload_advanced_at", resizable=True)
-
-    def __init__(self) -> None:     # no self-registration: the tests do it
-        pass
-
-
-def _object():
-    s = _Ship()
-    if handle_of(s) is None:        # a ship registers itself when live
-        nc.register(s, "Object")
-    return s
-
-
-def _refs():
-    o = _OwnedRefs()
-    nc.register(o, "Subsystem")
-    return o
-
-
-def _xyz(p):
-    return (p.x, p.y, p.z)
-
-
-def test_owned_ref_reads_the_registry_object():
-    o, s, s2 = _refs(), _object(), _object()
-    fid = nc._fid("_target")
-    o.t = s
-    assert o.t is s
-    assert "t" not in o.__dict__
-    assert _h.combat_get_ref(_row(o), fid) == _row(s)
-    _h.combat_set_ref(_row(o), fid, _row(s2))       # a C++ write
-    assert o.t is s2
-    o.t = None
-    assert o.t is None
-    assert _h.combat_get_ref(_row(o), fid) == -1
-    p = _refs()
-    o.parent = p
-    assert o.parent is p
-    assert _h.combat_get_ref(_row(o), nc._fid("_parent_subsystem")) == _row(p)
-
-
-def test_unnameable_ref_survives_in_dict():
-    """Review Focus 2: a referent the mirror cannot name is kept (in
-    `<name>_keep` since Stage 7b) and read back as itself; the row holds
-    -2."""
-    o, plain = _refs(), _Plain()
-    fid = nc._fid("_target")
-    o.t = plain
-    assert o.t is plain
-    assert _h.combat_get_ref(_row(o), fid) == -2
-    # Stage 7b Task 1 (spec 2026-11-18 §5.1): the keep holds it, never
-    # __dict__[name].
-    assert "t" not in o.__dict__
-    assert o.__dict__["t_keep"] is plain
-    s = _object()
-    o.t = s                              # nameable again: no dict copy
-    assert o.t is s
-    assert "t" not in o.__dict__
-    sub = _refs()                        # a row of the wrong kind
-    o.t = sub
-    assert o.t is sub
-    assert _h.combat_get_ref(_row(o), fid) == -2
-    # Set before the row existed: registration keeps it.
-    o2 = _OwnedRefs()
-    o2.t = plain
-    nc.register(o2, "Subsystem")
-    assert o2.t is plain
-    assert _h.combat_get_ref(_row(o2), fid) == -2
-    # A referent with no row (only a test's forget_rows can make one,
-    # Stage 3e) is unnameable, and stays.
-    s2 = _object()
-    o.t = s2
-    forget_row(s2)
-    assert o.t is s2
-    assert _h.combat_get_ref(_row(o), fid) == -2
-
-
-def test_owned_ref_list_reads_a_tuple_of_objects():
-    o, a, c = _refs(), _object(), _object()
-    b = _Plain()
-    fid = nc._fid("_target_list")
-    o.tl = [a, b, c]
-    got = o.tl
-    assert isinstance(got, tuple)
-    assert len(got) == 3 and got[0] is a and got[1] is b and got[2] is c
-    assert _h.combat_get_ids(_row(o), fid) == (_row(a), -2, _row(c))
-    assert "tl" not in o.__dict__
-    # A C++ write that removes a named member keeps the order.
-    _h.combat_set_ids(_row(o), fid, [-2, _row(c)])
-    got = o.tl
-    assert len(got) == 2 and got[0] is b and got[1] is c
-    # (A member made row-less by a test's forget_rows: the wipe parks this
-    # row too, and since C runtime phase 2 Task 11 a row's `_target_list`
-    # is the weapon record's, parked and re-derived by C under its own side
-    # list -- test_weapons_native's
-    # test_a_mirror_wipe_keeps_a_weapons_references -- not this stand-in
-    # descriptor's `tl_unnamed`.)
-    o.tl = []
-    assert o.tl == ()
-
-
-def test_owned_offset_reads_a_fresh_point():
-    o = _refs()
-    fid = nc._fid("_target_offset")
-    p = TGPoint3(1.0, 2.0, 3.0)
-    o.off = p
-    a, b = o.off, o.off
-    assert isinstance(a, TGPoint3)
-    assert _xyz(a) == _xyz(b) == (1.0, 2.0, 3.0)
-    assert a is not b and a is not p
-    a.x = 9.0                            # a fresh copy: the row is unchanged
-    assert o.off.x == 1.0
-    assert "off" not in o.__dict__
-    assert _h.combat_get_offset(_row(o), fid) == (1.0, 2.0, 3.0)
-    o.off = None
-    assert o.off is None
-    assert _h.combat_get_offset(_row(o), fid) is None
-    o.off = (1.0, 2.0, 3.0)              # not a TGPoint3: unset (OFFSET)
-    assert o.off is None
-
-
-def test_resizable_list_resizes_the_row():
-    """Review Focus 1: a tube's capacity changes 3 -> 5 slots; the row's
-    lists, which the kernel reads, are 5 long."""
-    o = _refs()
-    o.slots = [-1.0] * 3
-    o.adv = [0.0] * 3
-    o.slots = [-1.0] * 5
-    o.adv = [0.0] * 5
-    row = _h.combat_dump(_row(o))
-    assert len(row["_reload_timers"]) == 5
-    assert len(row["_reload_advanced_at"]) == 5
-    assert o.slots == (-1.0,) * 5
-    # resize keeps the values it can and fills the rest.
-    type(o).slots.set_at(o, 0, 2.5)
-    type(o).slots.resize(o, 6, -1.0)
-    assert o.slots == (2.5, -1.0, -1.0, -1.0, -1.0, -1.0)
-    type(o).slots.resize(o, 2, -1.0)
-    assert o.slots == (2.5, -1.0)
-    assert len(_h.combat_dump(_row(o))["_reload_timers"]) == 2
-    # With no row it resizes the plain list.
-    bare = _OwnedRefs()
-    bare.slots = [1.0]
-    type(bare).slots.resize(bare, 3, 0.0)
-    assert bare.slots == [1.0, 0.0, 0.0]
-    # A fixed-shape list (shield faces) has no resize.
-    with pytest.raises(TypeError):
-        _OwnedLists.faces.resize(_OwnedLists(), 2, 0.0)
-
-
-def test_forget_rows_hands_back_refs_lists_offsets():
-    o, s, a = _refs(), _object(), _object()
-    b = _Plain()
-    o.t = s
-    o.parent = None
-    o.tl = [a, b]
-    o.off = TGPoint3(4.0, 5.0, 6.0)
-    o.slots = [1.0, 2.0]
-    # An unnameable ref hands back as itself; a ref the kernel rewrote
-    # from -2 to a handle hands back as that handle's object.
-    o2, plain = _refs(), _Plain()
-    o2.t = plain
-    o3 = _refs()
-    o3.t = plain
-    _h.combat_set_ref(_row(o3), nc._fid("_target"), _row(s))
-    nc.forget_rows()
-    d = o.__dict__
-    assert d["t"] is s
-    assert d["parent"] is None
-    assert type(d["tl"]) is list and len(d["tl"]) == 2
-    assert d["tl"][0] is a and d["tl"][1] is b
-    assert isinstance(d["off"], TGPoint3) and _xyz(d["off"]) == (4.0, 5.0, 6.0)
-    assert d["slots"] == [1.0, 2.0]
-    assert [k for k in d if k.startswith("tl") and k != "tl"] == []
-    assert o.t is s and o.tl == d["tl"]
-    assert o2.__dict__["t"] is plain
-    assert o3.__dict__["t"] is s
-
-
-def test_forget_rows_before_clear_keeps_refs():
-    o, s = _refs(), _object()
-    plain = _Plain()
-    o.t = s
-    o.tl = [s, plain]
-    o.off = TGPoint3(7.0, 8.0, 9.0)
-    nc.forget_rows()
-    _h.combat_clear()
-    assert o.t is s
-    assert len(o.tl) == 2 and o.tl[0] is s and o.tl[1] is plain
-    assert _xyz(o.off) == (7.0, 8.0, 9.0)
-
-
 def test_ref_and_offset_read_bindings_are_required():
     for name in ("combat_get_ref", "combat_get_offset"):
         assert name in nc._REQUIRED_BINDINGS
 
 
 # ── Task 7 fix round 1 ─────────────────────────────────────────────────────
-
-def test_owned_refs_keep_their_referents_alive():
-    """Controller ruling (SDK-forced, spec §3.3): an owned ref keeps the
-    object it was given alive, as the __dict__ copy did before 3b. The
-    target's only other reference goes and a collection runs: GetTarget
-    and the target list still read the same objects."""
-    import gc
-    import weakref
-    from engine.core import ids
-    o = _refs()
-    s, a = _object(), _object()
-    # A real App object is also held by the object-id table: held weakly
-    # there (the engine's own hold for objects the SDK drops freely), so
-    # the owned ref is the ONLY thing keeping each alive below.
-    ids.hold_weakly(s)
-    ids.hold_weakly(a)
-    ws, wa = weakref.ref(s), weakref.ref(a)
-    o.t = s
-    o.tl = [a]
-    del s, a
-    gc.collect()
-    assert ws() is not None and wa() is not None
-    assert o.t is ws()
-    assert len(o.tl) == 1 and o.tl[0] is wa()
-    o.t = None                      # the next write lets it go
-    o.tl = []
-    gc.collect()
-    assert ws() is None and wa() is None
-
-
-def test_ref_list_side_list_mismatch_is_counted_not_misassigned():
-    o, a = _refs(), _object()
-    b, c = _Plain(), _Plain()
-    fid = nc._fid("_target_list")
-    o.tl = [b, a, c]
-    before = nc.owned_ref_counts()["ref_list_mismatch"]
-    # A C++ write that removes a -2 entry: the side list no longer matches.
-    _h.combat_set_ids(_row(o), fid, [_row(a), -2])
-    got = o.tl
-    assert len(got) == 1 and got[0] is a    # no -2 member is guessed
-    assert nc.owned_ref_counts()["ref_list_mismatch"] == before + 1
-
-
-def test_none_member_round_trips_in_a_ref_list():
-    o, a = _refs(), _object()
-    o.tl = [a, None]
-    got = o.tl
-    assert len(got) == 2 and got[0] is a and got[1] is None
-
 
 # ── Stage 3b Task 8: the weapon fields are owned; no weapon write-back ─────
 # Every field K0, K1 and K2 write (re-derived from their write sites:
@@ -718,40 +275,28 @@ OWNED_WEAPON = {
     "TractorBeamSystem": ["_next_emitter_index", "_was_firing",
                           "_engage_state"],
 }
-#: C runtime phase 2 Task 11: every kernel-written weapon field is the
-#: weapon's native record member but these, still owned descriptors
-#: (SetupProperties' `_charge_level` / `_num_ready` until Task 13; the
-#: ammo type, which has no record).
-STILL_DESCRIPTOR = set()
-# (The energy weapon's `_charge_level` and the tube's `_num_ready` left this
-# set with C runtime phase 2 Task 11c: SetupProperties writes them into the
-# weapon record from C, no descriptor; and the ammo's `_available` with it:
-# the ammo type's native record, ammo_native.h.)
-_OWNED_WEAPON_NAMES = {n for c, names in OWNED_WEAPON.items() for n in names
-                       if (c, n) in STILL_DESCRIPTOR}
+# (Every kernel-written weapon field is the weapon's native record member
+# since C runtime phase 2 Tasks 11 and 11c; the ammo's `_available` is the
+# ammo type's record's, ammo_native.h. No descriptor holds one.)
 
 
 def test_weapon_fields_are_owned():
-    """Each kernel-written weapon field is an owned descriptor or, since
-    Task 11, a member of the weapon's native record with no class
-    attribute: the kernels' writes land where the App methods read."""
+    """Each kernel-written weapon field is a member of the weapon's native
+    record with no class attribute: the kernels' writes land where the App
+    methods read."""
     import inspect
     from engine.appc import weapon_subsystems as ws
     from tests.helpers import sub_members
     for cls_name, names in OWNED_WEAPON.items():
         cls = getattr(ws, cls_name)
         for n in names:
-            if (cls_name, n) in STILL_DESCRIPTOR:
-                assert isinstance(inspect.getattr_static(cls, n),
-                                  nc.OwnedField), (cls_name, n)
-            else:
-                # The ammo type's counts are its own record's (Task 11c).
-                members = (_h.ammo_member_names()
-                           if cls_name == "TorpedoAmmoType"
-                           else sub_members.names())
-                assert n in members, (cls_name, n)
-                with pytest.raises(AttributeError):
-                    inspect.getattr_static(cls, n)
+            # The ammo type's counts are its own record's (Task 11c).
+            members = (_h.ammo_member_names()
+                       if cls_name == "TorpedoAmmoType"
+                       else sub_members.names())
+            assert n in members, (cls_name, n)
+            with pytest.raises(AttributeError):
+                inspect.getattr_static(cls, n)
 
 
 def _fight(mp, ticks, ops=("fire",) * 4 + ("fire_pulse", "player_torps")):
@@ -776,22 +321,27 @@ def _weapon_objects(scene):
 def test_registered_weapon_dict_has_no_owned_keys():
     with pytest.MonkeyPatch.context() as mp:
         scene = _fight(mp, 10)
+        from engine.appc import weapon_subsystems as ws
         seen = set()
         for obj in _weapon_objects(scene):
             d = obj.__dict__
             assert handle_of(obj) is not None, type(obj).__name__
-            for name, _field in nc._owned_fields_of(type(obj)):
-                # No owned name is in __dict__ while the row lives, an
-                # unnameable referent's included: it sits in the keep
-                # (Stage 7b spec 2026-11-18 §5.1).
-                assert name not in d, (type(obj).__name__, name)
-                getattr(obj, name)          # reads back from the row
-                if name in _OWNED_WEAPON_NAMES:
-                    seen.add(name)
+            for cls_name, names in OWNED_WEAPON.items():
+                if not isinstance(obj, getattr(ws, cls_name)):
+                    continue
+                for name in names:
+                    # No kernel-written name is in __dict__ (a stray write
+                    # would be a dead entry nothing reads): the record
+                    # holds it, an unnameable referent in its keep.
+                    assert name not in d, (type(obj).__name__, name)
+                    seen.add((cls_name, name))
             w = d.get("_charge_watcher")
             if w is not None:
                 assert not watcher_members.get(w)["has_value"]
-    assert seen == _OWNED_WEAPON_NAMES, sorted(_OWNED_WEAPON_NAMES - seen)
+    # The fight has a weapon of every class but the tractor system.
+    want = {(c, n) for c, names in OWNED_WEAPON.items() for n in names
+            if c != "TractorBeamSystem"}
+    assert seen >= want, sorted(want - seen)
 
 
 def test_charge_drains_and_refills_through_the_row():
@@ -869,7 +419,6 @@ def test_unnameable_target_reads_back_on_the_real_classes():
         _sm.put(system, _fire_held=True)
         host_loop._pump_held_weapons(list(scene.ships), TICK_DELTA)
         assert _sm.get(system, '_target_list') == (foe, ghost)
-        assert nc.owned_ref_counts()["ref_list_mismatch"] == 0
 
 
 def test_kernels_log_no_weapon_write():
@@ -1007,21 +556,3 @@ def test_a_kernel_written_target_is_kept_alive():
 # test_weapons_native's test_an_off_main_watcher_write_is_refused_first.)
 
 
-def test_kernel_clear_of_a_ref_list_releases_its_referents():
-    """Review fix: a kernel's clear (K1/K2 StopFiring writes []) leaves the
-    side list and the keep naming objects nothing lists any more; the next
-    read drops them, so they are not kept alive until a Python write."""
-    import gc
-    import weakref
-    o, a = _refs(), _object()
-    plain = _Plain()
-    o.tl = [a, plain]
-    gone = weakref.ref(plain)
-    del plain
-    before = nc.owned_ref_counts()["ref_list_mismatch"]
-    _h.combat_set_ids(_row(o), nc._fid("_target_list"), [])   # the clear
-    assert o.tl == ()
-    assert nc.owned_ref_counts()["ref_list_mismatch"] == before
-    assert "tl_unnamed" not in o.__dict__ and "tl_keep" not in o.__dict__
-    gc.collect()
-    assert gone() is None

@@ -287,13 +287,10 @@ _PUSHES = [
     # template's C setters write its record at the call (properties_native.h).
     # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
     # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
-    # push_field is not listed since Stage 7 (7c + 7d integrated): no
-    # mirrored NativeField is left for it to re-push (the ledger,
-    # test_mirrored_field_ledger.py, holds only the watcher slots and the
-    # articulation leaf, which push through their own calls), so on the
-    # main thread it writes nothing. The fields it last named are owned:
-    # the subsystem `_radius` (7b Task 2), `_target_subsystem` (7c Task 2),
-    # `_containing_set` (7d Task 5).
+    # push_field is gone (T20 slice 20-G1, with the descriptors it
+    # re-pushed through): the fields it last named -- the subsystem
+    # `_radius`, `_target_subsystem`, `_containing_set` -- are native record
+    # members.
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
     ("push_pulse_params", lambda s: (s[6],)),

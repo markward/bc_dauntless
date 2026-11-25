@@ -74,15 +74,6 @@ def _off_main(fn):
 def test_each_class_default_is_a_plain_constant(cls, name, value, typ):
     d = vars(cls)[name]
     assert type(d) is typ and d == value
-    assert not isinstance(d, _h.OwnedDescr)
-
-
-def test_no_engine_class_declares_an_owned_class_default():
-    import inspect
-    for module in (ss, ws):
-        for _, cls in inspect.getmembers(module, inspect.isclass):
-            for name, v in vars(cls).items():
-                assert not isinstance(v, nc.OwnedField), (cls, name)
 
 
 @pytest.mark.parametrize("cls, name, value", INIT,

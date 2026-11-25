@@ -1,6 +1,10 @@
 """Native App layer Stage 3d Task 1 (our design): the condition scalars
-Python alone writes are OWNED by the C++ mirror row, through 3c's validating
-OwnedScalar, plus the int kind OwnedScalar gained for it."""
+Python alone writes are held by the C++ side only -- the subsystem's and the
+ship's native records since C runtime phase 2 Tasks 9 and 13. (The owned
+descriptor kind this stage added, OwnedScalar(int), and its own test went
+with the descriptors in T20 slice 20-G1: its integral rule is the record's
+at POWER_MODE and `_warp_state`, tests/unit/test_stage3e_setter_validation.py
+CASES.)"""
 from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -47,20 +51,6 @@ def _live():
     nc.configure({})
     yield
     nc.reset()
-
-
-def test_owned_int_accepts_bool_and_integral_float():
-    class C:
-        x = nc.OwnedScalar(int, key="_threshold_state")
-    c = C()
-    c.x = True
-    assert c.x == 1 and type(c.x) is int
-    c.x = 2.0
-    assert c.x == 2
-    for bad in (2.5, "1", None):
-        with pytest.raises(TypeError, match="x"):
-            c.x = bad
-        assert c.x == 2
 
 
 @pytest.mark.parametrize("value,out", [(True, True), (1, False),

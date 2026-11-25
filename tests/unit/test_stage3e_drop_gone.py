@@ -40,15 +40,16 @@ def _live():
 def test_drop_is_gone():
     for name in _DELETED:
         assert not hasattr(nc, name), name
-    for cls in (nc.OwnedRef, nc.OwnedRefList):
-        assert not hasattr(cls, "_unname"), cls.__name__
+    # The descriptor classes `_unname` lived on are gone themselves (T20
+    # slice 20-G1), and the hand-back with them: a record parks itself.
+    assert not hasattr(nc, "OwnedRef") and not hasattr(nc, "OwnedRefList")
     # (The spec §6 sentence that kept the sensor `_py_*` bodies for a
     # row-less pair is superseded by Ruling T20-1 / T20 slice 20k-c: a
     # row-less pair has no latch; tests/unit/test_sensor_rowless_counter.py.)
     assert not hasattr(_h, "combat_effect_rebind")
     assert "combat_effect_rebind" not in nc._REQUIRED_BINDINGS
     assert "dropped" not in nc.counts()["k1_no_fire"]
-    assert callable(nc.hand_back_owned)         # forget_rows' own
+    assert not hasattr(nc, "hand_back_owned")
 
 
 def test_forget_rows_resends_the_kernels_iids_tables():

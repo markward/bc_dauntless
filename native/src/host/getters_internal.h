@@ -50,8 +50,8 @@ enum FastSite : int {
     kFastSlotDict,       // a slot getter read the instance dict (from_dict)
     kFastXformDict,      // `self._xform` read from the instance dict
     kFastStoreRead,      // the transform store read directly (a valid handle)
-    kFastOwnedFast,      // an owned field's replica applied (owned_fast)
-    kFastDictField,      // a NativeField read from the instance dict
+    kFastOwnedFast,      // (no site reports it: the owned replicas went, T20 20-G1)
+    kFastDictField,      // (no site reports it: no NativeField is left, T20 20-G1)
     kFastShipDict,       // `self.__dict__` is the instance dict
     kFastBagRead,        // the property template's max read by its C function
     kFastOwnBody,        // `self.GetMaxCondition()` ran this getter's body
@@ -363,62 +363,28 @@ PyObject* get_rotation(PyObject* self, PyObject*);
 template <int Col, bool Neg>
 PyObject* store_column(PyObject* self, PyObject*);
 
-// ── Owned and dict field reads (getters_owned.cc) ──────────────────────────
+// ── The `__dict__` getset fact (getters_owned.cc) ──────────────────────────
 
 namespace cb = dauntless::combat;
 
-// kRefList (Stage 7b Task 2): an OwnedRefList (owned_fast's dict and
-// handle; the child getters read its row). kPresence (Stage 7c Task 2): an
-// OwnedKeptPresence (owned_presence: the row's presence int beside the
-// `<name>_keep` the object is kept in).
-enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef, kRefList, kPresence };
-enum class ScalarType { kFloat, kInt, kBool };  // combat_get_scalar's result type
-
+// A class attribute the C getters resolve by name, once: the owner's
+// `__dict__` getset (getters_rows.cc g_ship_dict). (The owned / mirrored
+// descriptor kinds this held are gone with the descriptors: C runtime phase
+// 2 Task 20 slice 20-G1.)
 struct FieldRef {
     const char* module;  // where the owner class is defined
     const char* owner;   // its qualname (a top-level class)
     const char* name;    // the attribute
-    FieldKind kind;
     // Resolved on first use (resolve_field):
     int state = 0;                  // 0 unresolved, 1 fast-capable, 2 always generic
     PyObject* name_str = nullptr;   // interned (strong)
     PyObject* descr = nullptr;      // what the owner's MRO resolves the name to (strong)
-    cb::Field fid{};                // kScalar / kPoint / kOptTuple / kRef / kPresence
-    ScalarType scalar = ScalarType::kFloat;  // kScalar
-    bool optional = false;          // kPoint
-    PyObject* keep_str = nullptr;   // kPresence: "<name>_keep", interned (strong)
     Verdicts verdicts{};
-};
-
-struct RowScalar {
-    ScalarType type = ScalarType::kFloat;
-    double f = 0.0;
-    std::int64_t i = 0;
 };
 
 PyObject* attr_of(PyObject* obj, const char* attr);
 int resolve_field(FieldRef& f);
 bool field_type_fast(FieldRef& f, PyTypeObject* t);
-int owned_scalar(FieldRef& f, PyObject* self, RowScalar* row, PyObject** obj);
-int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj);
-int owned_opt_tuple(FieldRef& f, PyObject* self, std::vector<double>* vals, PyObject** obj);
-PyObject* dict_field(FieldRef& f, PyObject* self);
-// owned_fast for an OwnedRefList `f`: 1 with the instance dict (*d,
-// borrowed) and the row handle in *h when the fast replica applies and the
-// object has a row; 0 the descriptor's own read decides; -1 an error.
-int owned_ref_list_row(FieldRef& f, PyObject* self, PyObject** d, long long* h);
-PyObject* scalar_object(const RowScalar& r);
-PyObject* owned_scalar_object(FieldRef& f, PyObject* self);
-PyObject* owned_point_object(FieldRef& f, PyObject* self);
-PyObject* float_tuple(const std::vector<double>& vals);
-PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self);
-// `self.<f>` for an OwnedRef (Stage 7b Task 1's kRef, kept and available to
-// the C getters: spec 2026-11-18 §3.2 Outcome): a new
-// reference, or nullptr with an error.
-PyObject* owned_ref_object(FieldRef& f, PyObject* self);
-// `self.<f> is not None` for an OwnedKeptPresence (Stage 7c Task 2): 1 / 0,
-// or -1 with an error.
-int owned_presence(FieldRef& f, PyObject* self);
 
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 

@@ -399,7 +399,6 @@ def test_no_row_system_is_a_logged_no_fire():
         err = io.StringIO()
         mp.setattr(sys, "stderr", err)
         loose = ws.PhaserSystem("Loose")
-        nc.hand_back_owned(loose)       # its owned values into its dict
         native_set_handle(loose, -1)    # row-less (its row let go of)
         nc.k1_system(loose, 0.0)
         nc.k1_system(loose, 0.0)
@@ -470,12 +469,10 @@ def test_tractor_start_writes_intent_before_the_session():
         nc._queue_push(owner, push, None, "test")
         nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
         nc.k1_tractor_start(tractor, w.target, None)
-        # A row-less tractor (its owned values handed back to its dict, the
-        # one way an engine object is row-less: forget_rows' hand-back):
-        # its intent is written to the dict, then it engages nothing,
-        # counted k1_no_fire tractor_row.
+        # A row-less tractor (its row let go of, as forget_rows leaves an
+        # engine object): its intent is written to its record, then it
+        # engages nothing, counted k1_no_fire tractor_row.
         loose = ws.TractorBeamSystem("Loose")
-        nc.hand_back_owned(loose)       # its owned values into its dict
         native_set_handle(loose, -1)    # row-less (its row let go of)
         no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
