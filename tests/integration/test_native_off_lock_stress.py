@@ -16,14 +16,15 @@ with the same seeds:
   with __del__ methods and weakref finalizers and collects it (cyclic GC on
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
-  cyclic "pushers" whose __del__ writes an owned field back to itself: the
-  player's warp engine's `POWER_MODE` (a class-default owned scalar) and a
-  bystander MetaNebula's `_spheres` (an owned aggregate; made in both arms,
-  in no set): an idempotent write of an owned field from whichever thread
-  collects it. (No ship field is an owned descriptor since T20 slices 20-M1 /
-  20-M2, no warp engine member since 20-WE: the fields these pushers wrote
-  before, `_warp_state` / `_transition_remaining`, are the engine's kind
-  record's.) A pusher whose write or read raises is
+  cyclic "pushers" whose __del__ writes an owned field back to itself: a
+  bystander nebula's TEST-LOCAL owned scalar and owned aggregate (made in
+  both arms, in no set; `_Carrier` below): an idempotent write of an owned
+  field from whichever thread collects it. (No production class declares
+  an owned descriptor since T20 slice 20-NC: the ship's went with 20-M1 /
+  20-M2, the warp engine's with 20-WE, and the last two these pushers
+  wrote, the power class default `POWER_MODE` and MetaNebula's `_spheres`,
+  are record members now. The carrier keeps the off-main owned-write queue
+  covered until 20-F / 20-G1 delete it.) A pusher whose write or read raises is
   recorded (`failed`) and fails the test: a __del__ swallows its error.
   The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
@@ -106,11 +107,11 @@ WAIT_S = 60.0           # the main loop's wait for a batch, at most
 SWITCH_S = 1e-4         # the stressed arm's switch interval
 SPARES = 2              # spare Object rows dropped as garbage each tick
 RATE_EVERY = 25         # a rate write every this many ticks (I1)
-# The pushers' fields: an owned scalar (the player's warp engine's class
-# default POWER_MODE) and an owned aggregate (a bystander MetaNebula's
-# spheres), one per queue path (T20 slice 20-WE moved them off the warp
-# engine's `_warp_state` / `_transition_remaining`, record members now).
-PUSHER_FIELDS = ("POWER_MODE", "_spheres")
+# The pushers' fields: an owned scalar and an owned aggregate, one per queue
+# path, both TEST-LOCAL descriptors on the bystander nebula (`_Carrier`; T20
+# slice 20-NC moved them off the power class default POWER_MODE and
+# MetaNebula's `_spheres`, record members now).
+PUSHER_FIELDS = ("_carried_scalar", "_carried_spheres")
 # The family pushers' C setters (refused off the main thread), and the hull
 # box the player carries in both arms (the third setter's value).
 FAMILY_METHODS = ("SetRadius", "SetScale", "_set_shield_hull_box")
@@ -150,10 +151,23 @@ class _Node:
         self.churn.deleted += 1
 
 
+def _carrier_class():
+    """The bystander nebula's class: a MetaNebula with two TEST-LOCAL owned
+    descriptors over its Object row (an int field no nebula reads, the
+    spheres), the pushers' scalar and aggregate (T20 slice 20-NC: no
+    production class declares one any more)."""
+    from engine.appc.nebula import MetaNebula
+
+    class _Carrier(MetaNebula):
+        _carried_scalar = nc.OwnedScalar(int, key="alert_level")
+        _carried_spheres = nc.OwnedSpheres()
+    return _Carrier
+
+
 class _Pusher:
     """Cyclic garbage whose __del__ writes an owned field back to itself (the
-    player's warp engine's POWER_MODE, the bystander nebula's `_spheres`): an
-    idempotent write, from the collecting thread. The value is read through
+    bystander nebula's test-local scalar and spheres): an idempotent write,
+    from the collecting thread. The value is read through
     the descriptor (off the main thread, read-your-writes), and the write is
     an owned one, queued off the main thread. An error is recorded, never lost in the
     __del__ (a pusher of a deleted field died silently once: T20 slice
@@ -220,10 +234,8 @@ class _Churn(threading.Thread):
     def __init__(self, ship, nebula):
         super().__init__(name="off-lock-churn", daemon=True)
         self.ship = ship
-        # The pushers' objects, by field: the ship's warp engine (its class
-        # default) and the bystander nebula (its spheres).
-        self.owners = {"POWER_MODE": ship.GetWarpEngineSubsystem(),
-                       "_spheres": nebula}
+        # The pushers' objects, by field: the bystander nebula carries both.
+        self.owners = {name: nebula for name in PUSHER_FIELDS}
         for o in self.owners.values():
             assert o is not None and handle_of(o) is not None
         self.go = threading.Event()
@@ -274,16 +286,15 @@ class _Churn(threading.Thread):
 
     def batch(self):
         step = _h.combat_gil_probe_step
-        # Two owned fields nothing else writes in the player's fight: a
-        # scalar (the warp engine's POWER_MODE) and an aggregate (the
-        # bystander nebula's spheres), the two queue paths. (Every ship field
-        # these pushers once wrote -- `_radius` / `_scale`, `_stationary` /
-        # `_hurtable`, then `_turn_goal_owns_setpoint` / `_shield_hull_box`
-        # -- is a native record member now, refused off the main thread: the
-        # family pushers' contract; so are the warp engine's `_warp_state` /
-        # `_transition_remaining` since 20-WE.) 20-NC deletes POWER_MODE's and
-        # `_spheres`' descriptors: it moves the pushers again, or retires
-        # them with the queue (20-F).
+        # Two owned fields nothing else writes in the player's fight: the
+        # bystander nebula's test-local scalar and aggregate, the two queue
+        # paths. (Every field these pushers once wrote -- the ship's
+        # `_radius` / `_scale`, `_stationary` / `_hurtable`,
+        # `_turn_goal_owns_setpoint` / `_shield_hull_box`, the warp engine's
+        # `_warp_state` / `_transition_remaining`, then POWER_MODE and the
+        # nebula's `_spheres` -- is a native record member now, refused off
+        # the main thread: the family pushers' contract.) 20-G1 retires
+        # these pushers with the descriptor machinery.
         fields = PUSHER_FIELDS
         if self.rate_tick:
             # K0 is held in compute, GIL released, until this thread steps.
@@ -347,10 +358,10 @@ def _arm(monkeypatch, churn):
         scene.player._set_shield_hull_box(HULL_BOX)
         # The pushers' bystander nebula, made in both arms (in no set: it
         # takes no part in the fight).
-        scene.nebula = App.MetaNebula_Create()
-        targets = (scene.player.GetWarpEngineSubsystem(), scene.nebula)
+        scene.nebula = _carrier_class()()
+        targets = (scene.nebula,)
         # The drains' applications of a queued owned write on the pushers'
-        # objects (the player's warp engine, the nebula), in order. The two
+        # object (the bystander nebula), in order. The two
         # fields are owned, so
         # an off-main write is queued as native_combat._push_owned_queued
         # (looked up when queued: the spy is what the entry holds) and

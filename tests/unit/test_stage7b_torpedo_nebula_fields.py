@@ -13,10 +13,12 @@ TGPoint3 (§5.1; the target SDK-forced by GetTargetID, Preprocessors.py:707);
 the row's values are parked when the row is dropped (an attributed mount
 key whose target lost its row included); a refused value raises and writes
 nothing (off the main thread every write is refused:
-tests/unit/test_torpedoes_native.py); MetaNebula's
-spheres are a whole write and `GetNebulaSpheres` a list equal to the
-spheres added; `_seed` is None until derived; one-argument `SetupDamage`
-reads (0.0, 0.0). Boots nothing."""
+tests/unit/test_torpedoes_native.py); MetaNebula's `GetNebulaSpheres` is a
+list equal to the spheres added; its seed is None until derived;
+one-argument `SetupDamage` reads (0.0, 0.0). The B8 descriptors are deleted
+(T20 slice 20-NC): MetaNebula's four are its Object record's members, its
+methods C (tests/unit/test_nebula_native.py), read and written here through
+tests/helpers/obj_members.py. Boots nothing."""
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
@@ -32,6 +34,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.nebula import DEFAULT_FBM_DIALS, MetaNebula
 from engine.appc.nebula_density import seed_for
 from engine.appc.projectiles import Torpedo
+from tests.helpers import obj_members
 from tests.helpers.rowless import forget_row
 
 #: B7: name -> the combat_torp_dump key.
@@ -41,9 +44,9 @@ TORP_FLOATS = {
     "_max_angular_accel": "max_angular_accel", "_damage": "damage",
     "_damage_radius_factor": "damage_radius_factor"}
 B7 = tuple(TORP_FLOATS) + ("_target_ship", "_target_offset")
-#: B8: name -> owned kind.
-B8 = {"_spheres": nc.OwnedSpheres, "_fbm": nc.OwnedVecTuple,
-      "_seed": nc.OwnedVecTuple, "_damage": nc.OwnedOptTuple}
+#: B8: MetaNebula's four record members (their descriptors went with T20
+#: slice 20-NC).
+B8 = ("_spheres", "_fbm", "_seed", "_damage")
 
 
 @pytest.fixture(autouse=True)
@@ -311,9 +314,9 @@ def test_the_torpedo_ref_binding_reads_the_row():
 
 # ── B8: MetaNebula ───────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("name", sorted(B8))
-def test_each_b8_field_is_its_owned_kind(name):
-    assert type(vars(MetaNebula)[name]) is B8[name]
+# (test_each_b8_field_is_its_owned_kind retired, T20 slice 20-NC: no
+# descriptor holds a B8 member -- test_nebula_native.py::
+# test_no_member_is_a_descriptor_or_an_attribute.)
 
 
 def test_no_b8_name_is_in_the_dict_while_the_row_lives():
@@ -347,19 +350,28 @@ def test_get_nebula_spheres_is_a_list_equal_to_the_spheres_added(rowless):
             [_hex(*s) for s in neb.GetNebulaSpheres()]
 
 
-def test_two_off_main_sphere_adds_keep_both():
-    """AddNebulaSphere is a whole write built from a read: off the main
-    thread the second add reads the first one's queued write (§5.4)."""
+def test_an_off_main_sphere_add_is_refused():
+    """T20 slice 20-NC (Ruling T20-3 / AB-2): AddNebulaSphere is a C write
+    of the record, THE MAIN-THREAD RULE first: off the main thread the
+    first add raises RuntimeError, nothing is written and nothing queued
+    (the deleted descriptor queued it; the second add read the first's
+    queued write). No engine thread adds spheres."""
     neb = App.MetaNebula_Create()
+    errs = []
 
     def work():
-        neb.AddNebulaSphere(1, 0, 0, 5)
+        try:
+            neb.AddNebulaSphere(1, 0, 0, 5)
+        except RuntimeError as e:
+            errs.append(e)
+            return
         neb.AddNebulaSphere(2, 0, 0, 5)
     _off_main(work)
-    assert neb.GetNebulaSpheres() == []         # main: the row, until drain
+    assert len(errs) == 1 and "main thread" in str(errs[0])
+    assert neb.GetNebulaSpheres() == []
+    assert nc.pending_pushes() == []
     nc.drain()
-    assert neb.GetNebulaSpheres() == [(1.0, 0.0, 0.0, 5.0),
-                                      (2.0, 0.0, 0.0, 5.0)]
+    assert neb.GetNebulaSpheres() == []
 
 
 @pytest.mark.parametrize("rowless", [False, True])
@@ -367,13 +379,14 @@ def test_the_seed_is_none_until_derived_from_the_first_centre(rowless):
     neb = App.MetaNebula_Create()
     if rowless:
         forget_row(neb)
-    assert neb._seed is None
+    assert obj_members.get(neb, "_seed") is None
     neb.AddNebulaSphere(100, -50, 25, 10)
     neb.AddNebulaSphere(7, 7, 7, 1)
-    assert neb._seed is None                    # still lazy
+    assert obj_members.get(neb, "_seed") is None    # still lazy
     seed = neb.GetSeed()
     assert seed == seed_for(100.0, -50.0, 25.0)
-    assert _hex(*neb._seed) == _hex(*seed_for(100.0, -50.0, 25.0))
+    assert _hex(*obj_members.get(neb, "_seed")) == \
+        _hex(*seed_for(100.0, -50.0, 25.0))
     assert neb.GetSeed() == seed                # written once
     if not rowless:
         assert _hex(*_h.combat_dump(handle_of(neb))["_seed"]) == \
@@ -403,22 +416,26 @@ def test_one_argument_setup_damage_reads_zero_zero():
     ("_spheres", [(1, 2, 3)]), ("_fbm", (1, 2)), ("_seed", "seed"),
     ("_damage", (1.0,))])
 def test_a_refused_nebula_value_raises_and_is_counted(name, bad):
+    """The record's test-only raw write validates as the deleted
+    descriptors did (T20 slice 20-NC), counted under the name."""
     neb = App.MetaNebula_Create()
     n = nc.setter_refusals().get(name, 0)
     with pytest.raises(TypeError):
-        setattr(neb, name, bad)
+        obj_members.put(neb, **{name: bad})
     assert nc.setter_refusals().get(name, 0) == n + 1
+    assert name not in neb.__dict__
 
 
 def test_the_discharge_reads_a_none_damage_as_no_damage():
-    """Task 5 review L1: `_damage = None` is accepted (OwnedOptTuple); the
-    native tracker refuses that nebula (counted), and the host's hull
-    discharge reads it as no damage instead of indexing None."""
+    """Task 5 review L1: `_damage = None` is accepted (the record's empty
+    damage since T20 slice 20-NC); the native tracker refuses that nebula
+    (counted), and the host's hull discharge reads it as no damage instead
+    of indexing None."""
     from engine import host_loop
     neb = App.MetaNebula_Create()
     neb.SetupDamage(3, 4)
     assert host_loop._nebula_clump_rate(neb) == 3.0
-    _sm.put(neb, _damage=None)
+    obj_members.put(neb, _damage=None)
     assert neb.GetDamage() is None
     assert host_loop._nebula_clump_rate(neb) == 0.0
 

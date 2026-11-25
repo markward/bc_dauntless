@@ -256,28 +256,46 @@ def test_plain_watchers_and_none_are_accepted():
 # ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
 # Retargeted at C runtime phase 2 Task 8 to ShipClass's own owned fields:
 # the ObjectClass family's (`_radius`, `_containing_set`) are native record
-# members, no descriptor a class could hide; and at T20 slice 20-M2, with
-# ShipClass's last owned descriptors gone, to MetaNebula's `_fbm` (an
-# ObjectClass with a transform slot whose fields are owned until 20-NC; the
-# refusal itself is the descriptor machinery's, 20-G1's to delete).
+# members, no descriptor a class could hide; at T20 slice 20-M2, with
+# ShipClass's last owned descriptors gone, to MetaNebula's `_fbm`; and at
+# 20-NC (no production class declares an owned descriptor any more: the
+# nebula's four and the power class defaults are record members) to a
+# TEST-LOCAL carrier: a MetaNebula subclass (an ObjectClass with a transform
+# slot) declaring an owned descriptor over its record's `_fbm`, which the
+# hider hides. The refusal is the descriptor machinery's (20-G1 deletes it,
+# and these tests with it).
 
-def _hides_fbm():
+def _carrier():
     from engine.appc.nebula import MetaNebula
 
-    class HidesFbm(MetaNebula):
+    class OwnedCarrier(MetaNebula):
+        _carried = nc.OwnedVecTuple(3, key="_fbm")
+    return OwnedCarrier
+
+
+def _hides_fbm():
+    class HidesFbm(_carrier()):
         @property
-        def _fbm(self):
+        def _carried(self):
             return (1.0, 1.0, 1.0)
 
-        @_fbm.setter
-        def _fbm(self, value):
+        @_carried.setter
+        def _carried(self, value):
             pass
     return HidesFbm
 
 
+def test_the_carrier_itself_registers():
+    """Not vacuous: the carrier class registers (its descriptor is no
+    hidden field); only the subclass hiding it is refused."""
+    neb = _carrier()()
+    assert handle_of(neb) is not None
+    assert neb._carried == neb.GetFbmDials()
+
+
 def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
     cls = _hides_fbm()
-    with pytest.raises(TypeError, match="_fbm"):
+    with pytest.raises(TypeError, match="_carried"):
         cls()
 
 

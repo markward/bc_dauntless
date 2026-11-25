@@ -420,8 +420,11 @@ ENGINE = {
 #: ShipClass._set_shield_hull_box (decision M2-1) (ship 102); T20 slice
 #: 20-WE: WarpEngineSubsystem's SetPlacement, GetPlacement,
 #: GetWarpExitLocation, GetWarpExitRotation, TransitionToState (BC surface)
-#: and the EXTENSIONs is_dewarp_driving and _end_dewarp_drive (subsystem 206).
-ADDED = {"property": 233, "object": 104, "subsystem": 206, "weapon": 169,
+#: and the EXTENSIONs is_dewarp_driving and _end_dewarp_drive (subsystem 206);
+#: T20 slice 20-NC: MetaNebula's AddNebulaSphere, GetNebulaSpheres,
+#: SetupDamage, IsObjectInNebula (BC surface) and the EXTENSIONs GetDamage,
+#: SetFbmDials, GetFbmDials, GetSeed (object 112).
+ADDED = {"property": 233, "object": 112, "subsystem": 206, "weapon": 169,
          "ai": 80, "articulation": 12, "ship": 102, "projectile": 16}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -456,6 +459,10 @@ EXTENSIONS = {
     # Python methods sat on DamageableObject.
     ("DamageableObject", "DamageSystem"),
     ("DamageableObject", "DestroySystem"),
+    # T20 slice 20-NC: MetaNebula's engine-facing reads and dials, where the
+    # deleted Python methods sat.
+    *{("MetaNebula", n) for n in (
+        "GetDamage", "SetFbmDials", "GetFbmDials", "GetSeed")},
     *{("TGModelProperty", n) for n in (
         "SetPosition", "GetPosition", "GetPositionTG", "SetPhysicalParent",
         "GetPhysicalParent")},

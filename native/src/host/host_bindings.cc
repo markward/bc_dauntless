@@ -23388,6 +23388,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_set_floats",
               [fld](std::int64_t h, int f, const std::vector<double>& v) {
+                  // A MetaNebula's `_damage` is an object's record member
+                  // (T20 slice 20-NC): the family's guard.
+                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_floats") < 0)
+                      throw py::error_already_set();
                   cb::mirror().set_floats(h, fld(f), v);
               },
               py::arg("handle"), py::arg("field"), py::arg("values"),
@@ -23424,6 +23428,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_set_spheres",
               [](std::int64_t h,
                  const std::vector<std::tuple<double, double, double, double>>& sp) {
+                  // An object's record member (T20 slice 20-NC): the
+                  // family's guard.
+                  if (dauntless::host::objects::guard_generic_write(cb::Field::spheres,
+                                                                    "combat_set_spheres") < 0)
+                      throw py::error_already_set();
                   std::vector<cb::Sphere> v;
                   v.reserve(sp.size());
                   for (const auto& [x, y, z, r] : sp) v.push_back({x, y, z, r});

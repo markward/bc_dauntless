@@ -375,22 +375,23 @@ def test_a_record_outlives_the_wipe_and_frees_at_its_death(kind):
 def _hider():
     from engine.appc.nebula import MetaNebula
 
-    class SetHider(MetaNebula):
+    class OwnedCarrier(MetaNebula):
+        """A TEST-LOCAL owned descriptor on an ObjectClass with a transform
+        slot (T20 slice 20-NC: no production class declares one any more;
+        MetaNebula's `_fbm`, which this hider hid until then, is its Object
+        record's member). The refusal is the descriptor machinery's (20-G1
+        deletes it, and this test with it or re-anchored on what
+        registration then refuses)."""
+        _carried = nc.OwnedVecTuple(3, key="_fbm")
+
+    class SetHider(OwnedCarrier):
         """Hides a mirrored field: register raises before any row."""
-        # A field still mirrored by an owned descriptor on an ObjectClass
-        # with a transform slot: MetaNebula's `_fbm` (until 20-NC). No
-        # ShipClass field is one since T20 slice 20-M2 (`_shield_hull_box`,
-        # the last this hider used, is the ship's native record's member;
-        # the ObjectClass family's and ShipClass's refs went with C runtime
-        # phase 2 Tasks 8 and 13: hiding one hides nothing). The refusal is
-        # the descriptor machinery's (20-G1 deletes it, and this test with
-        # it or re-anchored on what registration then refuses).
         @property
-        def _fbm(self):
+        def _carried(self):
             return self.__dict__.get("_cs")
 
-        @_fbm.setter
-        def _fbm(self, value):
+        @_carried.setter
+        def _carried(self, value):
             self.__dict__["_cs"] = value
     return SetHider
 
@@ -402,7 +403,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot():
     nc.drain()
     before = store.live_count()
     with _spied() as log:
-        with pytest.raises(TypeError, match="_fbm"):
+        with pytest.raises(TypeError, match="_carried"):
             cls()
         gc.collect()
         nc.drain()

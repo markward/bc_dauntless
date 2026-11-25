@@ -9,7 +9,9 @@ record's, ``_dauntless_host.object_set_members``), ``get`` that read
 (``object_members``). Production code calls the App methods; only tests use
 these. A ship's row-backed state (``_hull``, ``_target``, ...) is
 tests/helpers/ship_members.py's (T20 slice 20-S): ``put`` / ``get`` hand it
-there.
+there. A MetaNebula's ``_spheres``, ``_fbm``, ``_seed`` and ``_damage`` are
+its record's (T20 slice 20-NC): ``put`` validates them as the deleted
+descriptors did (a refusal counted in ``native_combat.setter_refusals()``).
 """
 import _dauntless_host as _h
 
@@ -86,7 +88,9 @@ def get(obj, name):
     v = _h.object_members(obj)[name]
     if name == "_angular_velocity" and v is None:
         return None     # the optional spin: None while unset
-    if name in ("_velocity", "_angular_space") and v is None:
+    if name in ("_velocity", "_angular_space", "_fbm") and v is None:
+        # The deleted descriptor's absent read (a MetaNebula's `_fbm` is
+        # not optional: T20 slice 20-NC).
         raise AttributeError(name)
     if name in ("_velocity", "_angular_velocity"):
         from engine.appc.math import TGPoint3

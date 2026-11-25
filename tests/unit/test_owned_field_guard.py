@@ -95,12 +95,10 @@ OWNED_NAMES = frozenset({
     # runtime phase 2 Task 11c: written into the weapon record from C; the
     # ammo's `_unlimited` and `_max_torpedoes` with Task 11c too: the ammo
     # type's native record, ammo_native.h.)
-    # Stage 7b Task 5: MetaNebula's config (B8; nebula.py). (The torpedo's,
-    # B7, is its native record since C runtime phase 2 Task 11c,
-    # torpedoes_native.h.) `_damage` is a nebula's (a torpedo's record
-    # member too); `_seed` collides with particle and thunder seeds
-    # (attribute reads only).
-    "_damage", "_spheres", "_fbm", "_seed",
+    # (Stage 7b Task 5's MetaNebula config, B8 -- `_damage`, `_spheres`,
+    # `_fbm`, `_seed` -- left with T20 slice 20-NC: the nebula's Object
+    # record's members, objects_native.h, no descriptor. The torpedo's, B7,
+    # is its native record since C runtime phase 2 Task 11c.)
     # (Stage 7d Task 5's containing set: a native record member since
     # Task 8.)
     # Stage 7c Task 2: a ship's control inputs (ships.py ShipClass).
@@ -191,15 +189,19 @@ def test_no_dict_access_to_an_owned_field():
     assert not bad, "owned field read through __dict__:\n" + "\n".join(bad)
 
 
-def test_the_scan_catches_each_shape():
-    for snippet in ('o.__dict__["POWER_MODE"]',
-                    'o.__dict__.get("DRAWS_DIRECT_FROM_MAIN")',
-                    'o.__dict__.pop("_seed", 0)',
-                    '"CLOAK_RESERVE_DRAIN_PER_SECOND" in o.__dict__',
-                    'n.__dict__["_fbm"]',
-                    'n.__dict__.get("_spheres")',
-                    '"_damage" in n.__dict__'):
+def test_the_scan_catches_each_shape(monkeypatch):
+    """The scan's shapes, on a synthetic owned name (T20 slice 20-NC took
+    the nebula's names off the list; the scan is the subject here)."""
+    import sys
+    monkeypatch.setattr(sys.modules[__name__], "OWNED_NAMES",
+                        OWNED_NAMES | {"_owned_example"})
+    for snippet in ('o.__dict__["_owned_example"]',
+                    'o.__dict__.get("_owned_example")',
+                    'o.__dict__.pop("_owned_example", 0)',
+                    '"_owned_example" in o.__dict__',
+                    'n.__dict__.setdefault("_owned_example", 0)'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
+    assert not violations('o.__dict__["_not_owned"]')
     assert not violations(
-        'o.__dict__["POWER_MODE"]  # owned-guard: test')
+        'o.__dict__["_owned_example"]  # owned-guard: test')

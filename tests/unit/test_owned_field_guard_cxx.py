@@ -98,11 +98,9 @@ ALLOWED = {
     # (weapons_native.cc's SPAWN writes of the new torpedo by attribute,
     # `_damage`, `_damage_radius_factor`, `_target_ship`, `_velocity`, left
     # with C runtime phase 2 Task 11c: the torpedo record's C writers.)
-    # C runtime phase 2 Task 11c (the torpedo native kind).
-    ("torpedoes_native.cc", "_damage"): (
-        1, "the torpedo record's member table (torpedo_member / "
-           "torpedo_set_members' key name; no instance dict holds it); the "
-           "owned name is MetaNebula's"),
+    # (torpedoes_native.cc's member-table key `_damage` left with T20 slice
+    # 20-NC: MetaNebula's `_damage`, the owned name it matched, is the
+    # nebula's Object record member, no descriptor.)
     # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
     # their C functions since C runtime phase 2 Task 9: no literal left.)
 }

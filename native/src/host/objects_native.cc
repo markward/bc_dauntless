@@ -34,7 +34,9 @@
 #include "native_base.h"
 #include "store_offmain.h"
 
+#include "dauntless/combat/nebula_density.h"
 #include "dauntless/transform_store.h"
+#include "refusals.h"
 
 #include <algorithm>
 #include <array>
@@ -345,6 +347,14 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     t._shield_hull_box_half = f._shield_hull_box_half;
     t.hull_box_set = f.hull_box_set;
     t.ai_next_walk_due = f.ai_next_walk_due;
+    // A MetaNebula's spheres, damage, fbm dials and seed (T20 slice 20-NC:
+    // no descriptor hands them back at a drop any more).
+    t.spheres = f.spheres;
+    t._damage = f._damage;
+    t._fbm = f._fbm;
+    t.fbm_set = f.fbm_set;
+    t._seed = f._seed;
+    t.seed_set = f.seed_set;
 }
 
 // The set handle `set` is named by in a row: its Set row's handle, -2 for a
@@ -1096,6 +1106,9 @@ bool is_family_field(cb::Field f) {
         case cb::Field::_static: case cb::Field::obj_deleted:
         // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
         case cb::Field::nebula_sensor_saved: case cb::Field::nebula_sensor_base:
+        // A MetaNebula's (T20 slice 20-NC).
+        case cb::Field::spheres: case cb::Field::_fbm: case cb::Field::_seed:
+        case cb::Field::_damage:
             return true;
         default:
             return false;
@@ -2062,6 +2075,309 @@ PyObject* get_splash_damage_radius(PyObject* self, PyObject*) {
     return r ? PyFloat_FromDouble(r->_splash_damage_radius) : nullptr;
 }
 
+// ── MetaNebula (T20 slice 20-NC) ────────────────────────────────────────────
+// The deleted engine/appc/nebula.py bodies, over the record's `spheres`,
+// `_damage`, `_fbm` (+ fbm_set) and `_seed` (+ seed_set): the deleted
+// descriptors' (OwnedSpheres, OwnedOptTuple(2), OwnedVecTuple(3),
+// OwnedVecTuple(3, optional)) values, every write THE MAIN-THREAD RULE
+// first (the descriptors queued an off-main write; no engine caller makes
+// one: Ruling T20-3).
+
+namespace {
+
+// float(x) of an int or float that is no str (native_combat._numbers'
+// element rule), or the counted refusal under `field` of `whole`: "not a
+// number: '<type>'", or float()'s OverflowError text. 0, or -1.
+int nebula_number(const char* field, PyObject* whole, PyObject* x, double* out) {
+    if (PyUnicode_Check(x) || PyBytes_Check(x) || !(PyLong_Check(x) || PyFloat_Check(x))) {
+        PyObject* tn = PyType_GetName(Py_TYPE(x));
+        if (tn == nullptr) return -1;
+        PyObject* why = PyUnicode_FromFormat("not a number: %R", tn);
+        Py_DECREF(tn);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(field, whole, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    const double d = PyFloat_AsDouble(x);
+    if (d == -1.0 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError) &&
+            !PyErr_ExceptionMatches(PyExc_TypeError))
+            return -1;
+        PyObject *t, *v, *tb;
+        PyErr_Fetch(&t, &v, &tb);
+        PyObject* why = v != nullptr ? PyObject_Str(v) : nullptr;
+        Py_XDECREF(t);
+        Py_XDECREF(v);
+        Py_XDECREF(tb);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(field, whole, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    *out = d;
+    return 0;
+}
+
+// native_combat._numbers(v, n, what) under `field` of `whole`: exactly a
+// list or tuple of n numbers, each float(); else "<what> needs <n> numbers,
+// not '<type>'" (or `shape_why`, when given, the OwnedOptTuple text). 0, or
+// -1 with the counted refusal.
+int nebula_numbers(const char* field, PyObject* whole, PyObject* v, Py_ssize_t count,
+                   const char* what, const char* shape_why, double* out) {
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v)) || PySequence_Size(v) != count) {
+        if (shape_why != nullptr) return refusals::cannot_hold(field, whole, shape_why);
+        PyObject* tn = PyType_GetName(Py_TYPE(v));
+        if (tn == nullptr) return -1;
+        PyObject* why = PyUnicode_FromFormat("%s needs %zd numbers, not %R", what, count, tn);
+        Py_DECREF(tn);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(field, whole, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    PyObject* f = PySequence_Fast(v, "a sequence");
+    if (f == nullptr) return -1;
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        if (nebula_number(field, whole, PySequence_Fast_GET_ITEM(f, i), &out[i]) < 0) {
+            Py_DECREF(f);
+            return -1;
+        }
+    }
+    Py_DECREF(f);
+    return 0;
+}
+
+// OwnedSpheres._validate: a list or tuple of 4-sequences of numbers. 0, or
+// -1 with the counted refusal under "_spheres".
+int nebula_spheres(PyObject* v, std::vector<cb::Sphere>* out) {
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v))) {
+        PyObject* tn = PyType_GetName(Py_TYPE(v));
+        if (tn == nullptr) return -1;
+        PyObject* why = PyUnicode_FromFormat("needs a list of spheres, not %R", tn);
+        Py_DECREF(tn);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold("_spheres", v, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    PyObject* f = PySequence_Fast(v, "a sequence");
+    if (f == nullptr) return -1;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(f); ++i) {
+        double s[4];
+        if (nebula_numbers("_spheres", v, PySequence_Fast_GET_ITEM(f, i), 4, "a sphere", nullptr,
+                           s) < 0) {
+            Py_DECREF(f);
+            return -1;
+        }
+        out->push_back(cb::Sphere{s[0], s[1], s[2], s[3]});
+    }
+    Py_DECREF(f);
+    return 0;
+}
+
+PyObject* float_tuple(const double* v, std::size_t count) {
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(count));
+    if (t == nullptr) return nullptr;
+    for (std::size_t i = 0; i < count; ++i) {
+        PyObject* x = PyFloat_FromDouble(v[i]);
+        if (x == nullptr) {
+            Py_DECREF(t);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+    }
+    return t;
+}
+
+PyObject* spheres_of(const cb::ObjectRow& r, bool as_list) {
+    const Py_ssize_t count = static_cast<Py_ssize_t>(r.spheres.size());
+    PyObject* out = as_list ? PyList_New(count) : PyTuple_New(count);
+    if (out == nullptr) return nullptr;
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        const cb::Sphere& sp = r.spheres[static_cast<std::size_t>(i)];
+        const double v[4] = {sp.x, sp.y, sp.z, sp.r};
+        PyObject* t = float_tuple(v, 4);
+        if (t == nullptr) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+        if (as_list)
+            PyList_SET_ITEM(out, i, t);
+        else
+            PyTuple_SET_ITEM(out, i, t);
+    }
+    return out;
+}
+
+PyObject* vec3_or_none(const cb::Vec3& v, bool set) {
+    if (!set) Py_RETURN_NONE;
+    return float_tuple(v.data(), 3);
+}
+
+PyObject* floats_or_none(const std::vector<double>& v) {
+    if (v.empty()) Py_RETURN_NONE;
+    return float_tuple(v.data(), v.size());
+}
+
+// MetaNebula.__init__'s four owned writes (object_init "nebula"): no
+// spheres, damage (0.0, 0.0), the fbm dials engine.appc.nebula's
+// DEFAULT_FBM_DIALS (read by name at each init: profile_builder reads the
+// same constant), the seed unset. 0, or -1.
+int nebula_init(PyObject* self) {
+    if (refuse_off_main(self, "__init__") < 0) return -1;
+    PyObject* dials = mod_attr("engine.appc.nebula", "DEFAULT_FBM_DIALS");
+    if (dials == nullptr) return -1;
+    double fbm[3];
+    int rc = dials == Py_None
+                 ? refusals::cannot_hold("_fbm", dials, "_fbm is not optional")
+                 : nebula_numbers("_fbm", dials, dials, 3, "_fbm", nullptr, fbm);
+    Py_DECREF(dials);
+    if (rc < 0) return -1;
+    // Fetched after the read (a module attribute read may run Python).
+    Write w;
+    if (!wrec(self, &w, "__init__")) return -1;
+    w.r->spheres.clear();
+    w.r->_damage.assign({0.0, 0.0});
+    w.r->_fbm = cb::Vec3{fbm[0], fbm[1], fbm[2]};
+    w.r->fbm_set = true;
+    w.r->_seed = cb::Vec3{0.0, 0.0, 0.0};
+    w.r->seed_set = false;
+    w.done();
+    return 0;
+}
+
+}  // namespace
+
+// AddNebulaSphere(x, y, z, radius): THE MAIN-THREAD RULE first; float() of
+// each, in argument order (an error propagates, nothing written); appended.
+PyObject* add_nebula_sphere(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames) {
+    static const char* const kM = "MetaNebula.AddNebulaSphere";
+    if (!no_kwargs(kM, kwnames) || !nargs_is(kM, nargs, 4, 4)) return nullptr;
+    if (refuse_off_main(self, kM) < 0) return nullptr;
+    double v[4];
+    for (int i = 0; i < 4; ++i)
+        if (as_float(args[i], &v[i]) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, kM)) return nullptr;
+    w.r->spheres.push_back(cb::Sphere{v[0], v[1], v[2], v[3]});
+    w.done();
+    Py_RETURN_NONE;
+}
+
+// GetNebulaSpheres(): a fresh list of fresh (x, y, z, r) float tuples.
+PyObject* get_nebula_spheres(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r != nullptr ? spheres_of(*r, true) : nullptr;
+}
+
+// SetupDamage(hull, shields=None): THE MAIN-THREAD RULE first; with no (or
+// a None) shields (0.0, 0.0), hull unread (Multi6's one-argument form arms
+// nothing, stbc-oracle bible §15); else (float(hull), float(shields)).
+PyObject* setup_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                       PyObject* kwnames) {
+    static const char* const kM = "MetaNebula.SetupDamage";
+    if (!no_kwargs(kM, kwnames) || !nargs_is(kM, nargs, 1, 2)) return nullptr;
+    if (refuse_off_main(self, kM) < 0) return nullptr;
+    double hull = 0.0, shields = 0.0;
+    if (nargs == 2 && args[1] != Py_None) {
+        if (as_float(args[0], &hull) < 0 || as_float(args[1], &shields) < 0) return nullptr;
+    }
+    Write w;
+    if (!wrec(self, &w, kM)) return nullptr;
+    w.r->_damage.assign({hull, shields});
+    w.done();
+    Py_RETURN_NONE;
+}
+
+// GetDamage(): (hull, shields) as floats, or None for an empty record (a
+// raw `_damage = None`; the native tracker refuses that nebula).
+PyObject* get_damage(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r != nullptr ? floats_or_none(r->_damage) : nullptr;
+}
+
+// IsObjectInNebula(obj): obj.GetWorldLocation() as native code calls it (an
+// App object's C getter, any other object's attribute: NC-2), its x, y, z
+// read once, then the first sphere holding the point (Python's
+// dx*dx + dy*dy + dz*dz <= rad*rad, unfused: nebula_density.h
+// point_in_spheres, its exact twin): 1, else 0.
+PyObject* is_object_in_nebula(PyObject* self, PyObject* obj) {
+    PyObject* loc = ncall(obj, "GetWorldLocation", {});
+    if (loc == nullptr) return nullptr;
+    double p[3];
+    const int rc = attr_float(loc, n.x, &p[0]) < 0 || attr_float(loc, n.y, &p[1]) < 0 ||
+                           attr_float(loc, n.z, &p[2]) < 0
+                       ? -1
+                       : 0;
+    Py_DECREF(loc);
+    if (rc < 0) return nullptr;
+    // Fetched after the calls (Python ran: CPA-66).
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    return PyLong_FromLong(
+        cb::point_in_spheres(r->spheres.data(), r->spheres.size(), p[0], p[1], p[2]) ? 1 : 0);
+}
+
+// SetFbmDials(freq, gain, floor): THE MAIN-THREAD RULE first; float() of
+// each in order (an error propagates, nothing written).
+PyObject* set_fbm_dials(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) {
+    static const char* const kM = "MetaNebula.SetFbmDials";
+    if (!no_kwargs(kM, kwnames) || !nargs_is(kM, nargs, 3, 3)) return nullptr;
+    if (refuse_off_main(self, kM) < 0) return nullptr;
+    double v[3];
+    for (int i = 0; i < 3; ++i)
+        if (as_float(args[i], &v[i]) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, kM)) return nullptr;
+    w.r->_fbm = cb::Vec3{v[0], v[1], v[2]};
+    w.r->fbm_set = true;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+// GetFbmDials(): (freq, gain, density_floor); AttributeError "_fbm" for a
+// record that never had them (a subclass that skipped MetaNebula.__init__,
+// the deleted non-optional descriptor's unset read).
+PyObject* get_fbm_dials(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    if (!r->fbm_set) {
+        PyErr_SetString(PyExc_AttributeError, "_fbm");
+        return nullptr;
+    }
+    return float_tuple(r->_fbm.data(), 3);
+}
+
+// GetSeed(): the cached seed; else nebula_density.seed_for of the first
+// sphere's centre, or of (0, 0, 0) with none, WRITTEN (cached: the deleted
+// body's `self._seed = ...`) and returned. Deriving writes, so it is THE
+// MAIN-THREAD RULE's (RuntimeError off the main thread, nothing written); a
+// cached seed reads on any thread. (sensor_detect.cc's twin derives without
+// caching: ruling R10.)
+PyObject* get_seed(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    if (r->seed_set) return float_tuple(r->_seed.data(), 3);
+    if (refuse_off_main(self, "MetaNebula.GetSeed") < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "MetaNebula.GetSeed")) return nullptr;
+    double c[3] = {0.0, 0.0, 0.0};
+    if (!w.r->spheres.empty()) {
+        c[0] = w.r->spheres[0].x;
+        c[1] = w.r->spheres[0].y;
+        c[2] = w.r->spheres[0].z;
+    }
+    double seed[3];
+    cb::seed_for(c[0], c[1], c[2], seed);
+    w.r->_seed = cb::Vec3{seed[0], seed[1], seed[2]};
+    w.r->seed_set = true;
+    w.done();
+    return float_tuple(seed, 3);
+}
+
 PyObject* get_cloned_model_radius(PyObject* self, PyObject*) {
     return mg::get_radius(self, nullptr);
 }
@@ -2501,6 +2817,12 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     PyObject* self = args[0];
     const char* kind = PyUnicode_AsUTF8(args[1]);
     if (kind == nullptr) return nullptr;
+    if (std::strcmp(kind, "nebula") == 0) {
+        // MetaNebula.__init__'s (T20 slice 20-NC): its own order (the
+        // module constant read before the record is fetched).
+        if (nebula_init(self) < 0) return nullptr;
+        Py_RETURN_NONE;
+    }
     Write w;
     if (!wrec(self, &w, "object_init")) return nullptr;
     if (std::strcmp(kind, "object") == 0) {
@@ -3382,6 +3704,32 @@ PyObject* py_members(PyObject*, PyObject* o) {
         r->members.rotational_inertia, "use_physics",
         r->members.use_physics ? Py_True : Py_False, "vis_dmg_radius_mod",
         r->members.vis_dmg_radius_mod, "vis_dmg_strength_mod", r->members.vis_dmg_strength_mod);
+    if (out == nullptr) return nullptr;
+    // A MetaNebula's members (T20 slice 20-NC), typed as the deleted
+    // descriptors read: the spheres a tuple of 4-tuples, `_fbm` / `_seed` a
+    // 3-tuple or None while unset, `_damage` a tuple or None while empty.
+    // Fetched again: the dict's making ran no Python, but the read is cheap.
+    r = rec(o);
+    if (r == nullptr) {
+        Py_DECREF(out);
+        return nullptr;
+    }
+    struct {
+        const char* key;
+        PyObject* v;
+    } const neb[] = {{"_spheres", spheres_of(*r, false)},
+                     {"_fbm", vec3_or_none(r->_fbm, r->fbm_set)},
+                     {"_seed", vec3_or_none(r->_seed, r->seed_set)},
+                     {"_damage", floats_or_none(r->_damage)}};
+    int rc = 0;
+    for (const auto& e : neb) {
+        if (rc == 0 && (e.v == nullptr || PyDict_SetItemString(out, e.key, e.v) < 0)) rc = -1;
+        Py_XDECREF(e.v);
+    }
+    if (rc < 0) {
+        Py_DECREF(out);
+        return nullptr;
+    }
     return out;
 }
 
@@ -3555,7 +3903,38 @@ PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
         else if (kk == "vis_dmg_radius_mod") ok = flt(DAUNTLESS_MEMBER(members.vis_dmg_radius_mod));
         else if (kk == "vis_dmg_strength_mod")
             ok = flt(DAUNTLESS_MEMBER(members.vis_dmg_strength_mod));
-        else {
+        // A MetaNebula's (T20 slice 20-NC), validated as the deleted
+        // descriptors (OwnedSpheres, OwnedVecTuple(3), OwnedVecTuple(3,
+        // optional), OwnedOptTuple(2)): a refusal is counted in
+        // setter_refusals() under the name, nothing written.
+        else if (kk == "_spheres") {
+            std::vector<cb::Sphere> sp;
+            ok = nebula_spheres(v, &sp) == 0;
+            put = [sp](cb::ObjectRow& q) { q.spheres = sp; };
+        } else if (kk == "_fbm" || kk == "_seed") {
+            const bool fbm = kk == "_fbm";
+            double t[3] = {0.0, 0.0, 0.0};
+            const bool none = v == Py_None;
+            if (none && fbm)
+                ok = refusals::cannot_hold("_fbm", v, "_fbm is not optional") == 0;
+            else
+                ok = none || nebula_numbers(key, v, v, 3, key, nullptr, t) == 0;
+            put = [fbm, none, t0 = t[0], t1 = t[1], t2 = t[2]](cb::ObjectRow& q) {
+                (fbm ? q._fbm : q._seed) = cb::Vec3{t0, t1, t2};
+                (fbm ? q.fbm_set : q.seed_set) = !none;
+            };
+        } else if (kk == "_damage") {
+            double t[2] = {0.0, 0.0};
+            const bool none = v == Py_None;
+            ok = none || nebula_numbers("_damage", v, v, 2, "_damage",
+                                        "_damage needs None or 2 numbers", t) == 0;
+            put = [none, t0 = t[0], t1 = t[1]](cb::ObjectRow& q) {
+                if (none)
+                    q._damage.clear();
+                else
+                    q._damage.assign({t0, t1});
+            };
+        } else {
             PyErr_Format(PyExc_KeyError, "object_set_members: no member %s", key);
             return nullptr;
         }
@@ -3815,7 +4194,7 @@ PyMethodDef kDefs[] = {
     {"object_init", cxx_errors::meth<&py_object_init>(),
      METH_FASTCALL,
      "object_init(obj, kind): an __init__'s family defaults into the record "
-     "(kind: object / physics / damageable / ship / placement / rock)."},
+     "(kind: object / physics / damageable / ship / placement / rock / nebula)."},
     {"object_set_containing_set",
      cxx_errors::meth<&py_set_containing_set>(),
      METH_FASTCALL, "object_set_containing_set(obj, set): the set doors' write."},

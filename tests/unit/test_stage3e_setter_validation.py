@@ -4,7 +4,6 @@ hold raises TypeError before any write, with or without a row, and changes
 nothing: the object keeps its row (the handle), the old value reads back and
 the row's dump is byte-identical. Before 3e the same write dropped the
 object's row (native_combat._drop, deleted in Stage 3e Task 5)."""
-from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
 
@@ -30,7 +29,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ShipSubsystem, WarpEngineSubsystem)
 from engine.appc.weapon_subsystems import (  # noqa: E402
     PhaserSystem, TorpedoAmmoType)
-from tests.helpers import ship_members  # noqa: E402
+from tests.helpers import obj_members, ship_members  # noqa: E402
 
 
 class _NoTruth:
@@ -74,6 +73,8 @@ CASES = [
     # as the deleted Python bodies did, `int(level)`; test_weapons_native.)
     ("class-default-index", lambda: PoweredSubsystem("V"), "POWER_MODE", 1,
      "x"),
+    # A MetaNebula's spheres: its Object record's since T20 slice 20-NC (the
+    # deleted OwnedSpheres' refusal at the record's test-only raw write).
     ("spheres", _nebula, "_spheres", [(0.0, 0.0, 0.0, 1.0)], [(1.0, 2.0)]),
     # (The sensors' id lists left with C runtime phase 2 Task 19: the
     # known set and probe list are the sensors' record, written only by
@@ -132,10 +133,11 @@ def _snap(v):
 
 
 def _write(obj, name, value):
-    """A ship's or a subsystem's record member through its test-only raw
-    write (sub_members.put hands a ship's to ship_members); another
-    object's descriptor through its setattr (sub_members.put's fallback)."""
-    _sm.put(obj, **{name: value})
+    """A record member through its family's test-only raw write
+    (obj_members.put hands a ship's to ship_members and a subsystem's to
+    sub_members; a MetaNebula's spheres are its Object record's since T20
+    slice 20-NC); another object's descriptor through its setattr."""
+    obj_members.put(obj, **{name: value})
 
 
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
@@ -147,12 +149,12 @@ def test_bad_write_raises_and_changes_nothing(case, row):
     _maybe_forget(row)
     h = handle_of(obj)
     assert (h is not None) == row
-    before = _snap(_sm.get(obj, name))
+    before = _snap(obj_members.get(obj, name))
     dump = repr(_h.combat_dump(h)) if row else None
     with pytest.raises(TypeError):
         _write(obj, name, bad)
     assert handle_of(obj) == h
-    assert _snap(_sm.get(obj, name)) == before
+    assert _snap(obj_members.get(obj, name)) == before
     if row:
         assert repr(_h.combat_dump(h)) == dump
 

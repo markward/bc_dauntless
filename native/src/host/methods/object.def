@@ -363,6 +363,42 @@ DOC(DamageableObject, SetVisibleDamageStrengthModifier,
     "The visible-damage strength scale, float(value): stored only (the voxel carve "
     "that read it is deleted).")
 
+// ── MetaNebula (T20 slice 20-NC) ────────────────────────────────────────────
+// Its spheres, damage, fbm dials and seed are the record's (spheres,
+// _damage, _fbm, _seed): the deleted engine/appc/nebula.py bodies, where they
+// sat. IsObjectInNebula and SetupDamage are BC's Nebula surface (MetaNebula
+// inherits it); GetDamage, the fbm dials and the seed are ours.
+METHOD(MetaNebula, AddNebulaSphere, objects::add_nebula_sphere, METH_FASTCALL | METH_KEYWORDS)
+DOC(MetaNebula, AddNebulaSphere,
+    "AddNebulaSphere(x, y, z, radius): one more sphere, float() of each in order "
+    "(an error writes nothing). Main thread only.")
+METHOD(MetaNebula, GetNebulaSpheres, objects::get_nebula_spheres, METH_NOARGS)
+DOC(MetaNebula, GetNebulaSpheres, "The spheres added, a fresh list of (x, y, z, radius) float tuples.")
+METHOD(MetaNebula, SetupDamage, objects::setup_damage, METH_FASTCALL | METH_KEYWORDS)
+DOC(MetaNebula, SetupDamage,
+    "SetupDamage(hull, shields): arms the nebula's creation hit (float() of each; "
+    "nebula_runtime). The one-argument form (Multi6's SetupDamage(1.0)) does nothing "
+    "measurable on the original exe (stbc-oracle bible s15) and arms nothing: (0.0, 0.0).")
+METHOD(MetaNebula, IsObjectInNebula, objects::is_object_in_nebula, METH_O)
+DOC(MetaNebula, IsObjectInNebula,
+    "1 if obj.GetWorldLocation() is inside (or on) any sphere, else 0.")
+METHOD(MetaNebula, GetDamage, objects::get_damage, METH_NOARGS)
+DOC(MetaNebula, GetDamage, "SetupDamage's (hull, shields), floats.")
+EXTENSION(MetaNebula, GetDamage, "ours: the native nebula tracker's and the hull discharge's read of SetupDamage")
+METHOD(MetaNebula, SetFbmDials, objects::set_fbm_dials, METH_FASTCALL | METH_KEYWORDS)
+DOC(MetaNebula, SetFbmDials,
+    "SetFbmDials(freq, gain, floor): the density field's fbm parameters, float() of each "
+    "(defaults engine.appc.nebula.DEFAULT_FBM_DIALS).")
+EXTENSION(MetaNebula, SetFbmDials, "ours: the density field's dials (sensor concealment, the nebula render)")
+METHOD(MetaNebula, GetFbmDials, objects::get_fbm_dials, METH_NOARGS)
+DOC(MetaNebula, GetFbmDials, "(freq, gain, density_floor) as set by SetFbmDials or the defaults.")
+EXTENSION(MetaNebula, GetFbmDials, "ours: the density field's dials (sensor concealment, the nebula render)")
+METHOD(MetaNebula, GetSeed, objects::get_seed, METH_NOARGS)
+DOC(MetaNebula, GetSeed,
+    "The deterministic per-nebula seed: derived once from the first sphere's centre "
+    "((0, 0, 0) with none) and cached.")
+EXTENSION(MetaNebula, GetSeed, "ours: the density field's noise offset (sensor concealment, the nebula render)")
+
 // ── ObjectGroup ─────────────────────────────────────────────────────────────
 METHOD(ObjectGroup, AddName, objects::group_add_name, METH_O)
 DOC(ObjectGroup, AddName,

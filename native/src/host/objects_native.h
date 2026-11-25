@@ -309,6 +309,20 @@ PyObject* remove_visible_damage(PyObject* self, PyObject*);
 PyObject* set_vis_radius_mod(PyObject* self, PyObject* v);
 PyObject* set_vis_strength_mod(PyObject* self, PyObject* v);
 
+// MetaNebula (T20 slice 20-NC): its spheres, damage, fbm dials and seed,
+// the record's (spheres, _damage, _fbm + fbm_set, _seed + seed_set).
+PyObject* add_nebula_sphere(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames);
+PyObject* get_nebula_spheres(PyObject* self, PyObject*);
+PyObject* setup_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                       PyObject* kwnames);
+PyObject* get_damage(PyObject* self, PyObject*);
+PyObject* is_object_in_nebula(PyObject* self, PyObject* obj);
+PyObject* set_fbm_dials(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames);
+PyObject* get_fbm_dials(PyObject* self, PyObject*);
+PyObject* get_seed(PyObject* self, PyObject*);
+
 // ObjectGroup / ObjectGroupWithInfo
 PyObject* group_add_name(PyObject* self, PyObject* name);
 PyObject* group_remove_name(PyObject* self, PyObject* name);

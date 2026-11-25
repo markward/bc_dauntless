@@ -43,7 +43,8 @@ CONTAINER_NAMES: frozenset = frozenset({
     "_powered_consumers",   # Task 3: ShipClass (_attach_subsystem)
     "_probe_ids",           # Task 4: SensorSubsystem (AddProbe, probes)
     "_queue",               # Task 4: RepairSubsystem (C since phase 2 Task 10)
-    "_spheres",             # Task 5: MetaNebula (AddNebulaSphere)
+    # (Task 5's MetaNebula `_spheres` left with T20 slice 20-NC: its Object
+    # record's member, written by the C AddNebulaSphere.)
     # Stage 7c Task 3 (spec 2026-11-18-native-app-stage7c §8.4): a
     # container node's `_ais` (AddAI / RemoveAI: OwnedChildList.edit) and
     # a ConditionalAI's `_conditions` (AddCondition: a whole write).
