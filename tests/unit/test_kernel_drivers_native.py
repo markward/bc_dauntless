@@ -25,10 +25,13 @@ def test_the_engine_names_are_the_native_drivers():
     to them, so host_loop's `_native_combat.k2_phasers(...)` and an oracle's
     install over the name both still work."""
     assert nc.k2_phasers is _h.combat_k2_phasers
+    assert nc.k0_weapons is _h.combat_k0_weapons
+    assert nc.tractor_force_step is _h.combat_tractor_force
     for gone in ("run_k2", "_run_k2", "_K2PhaserContext", "_K2Walk",
                  "_k2_player_handle", "_k2_send_present_constants",
                  "_k2_present_constants", "_kdmg_ctx", "_K2_ROLES",
-                 "k2_snapshot_stock"):
+                 "k2_snapshot_stock", "run_k0", "_run_k0", "_k0_done",
+                 "_K0_REFUSAL_TEXT", "_k0_log_refusals"):
         assert not hasattr(nc, gone), gone
 
 
@@ -100,3 +103,23 @@ def test_a_read_is_the_record_before_any_python_runs():
     assert got == was
     assert _h.test_iids_state() == now
     _h.combat_iids_forget()
+
+
+def test_k0_reads_the_weapons_clock_once_by_name(monkeypatch):
+    """THE K0 STEP (kernel_drivers.h): the clock every tube of the step
+    reads is weapon_subsystems._game_time(), called ONCE a step and by name
+    (WSM D5; not the K1 clocks' replica), so a patch of it is obeyed."""
+    from engine.appc import weapon_subsystems as ws
+    from tests.helpers import game_clock
+    # The Utopia game time readable (K1's replica would read it and never
+    # call the patch below).
+    game_clock.pin(monkeypatch, 100.0)
+    calls = []
+
+    def clock():
+        calls.append(1)
+        return 7.0
+    monkeypatch.setattr(ws, "_game_time", clock)
+    nc.k0_weapons([], 1.0 / 60.0)
+    assert calls == [1]
+    assert not _h.combat_k0_open()

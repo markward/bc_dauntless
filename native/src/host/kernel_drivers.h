@@ -55,7 +55,36 @@
 // Each refusal is ONE line through native_combat._log_once(("k2_refusal",
 // name), text), by name until 20-Z moves the once-table (Ruling T20-6 I1-3).
 // Every other by-name call is listed above (CC-4; callout.h): a test's patch
-// of one is obeyed. No App method is called on a native object.
+// of one is obeyed. No App method is called on a native object. No native
+// context is pushed (native_context.h): the Python the drivers call by name
+// is attributed to the driver's Python caller, as when the driver was
+// Python (tests/unit/test_stage5b_fire_pin.py judges what a native body
+// under "engine" enters).
+//
+// THE K0 STEP, combat_k0_weapons(ships, dt) (native_combat.k0_weapons, its
+// alias; Ruling T20-6 D-IF-1): off the main thread RuntimeError; require_
+// configured; native_combat.drain() by name; `ships` as a list; the clock
+// read ONCE, weapon_subsystems._game_time() by name (WSM D5: not the K1
+// clocks); combat_k0_begin(ships, dt, now); then inside the session's own
+// deferral, its compute taken after it raised or not (_compute_taken(0)):
+// the fault point "k0.after_begin" (where `_k0_done()` was looked up,
+// cxx_errors.h THE FAULT SEAM), combat_k0_next() (or the hook "k0.next"),
+// a record that is not DONE RuntimeError, combat_k0_end(), its
+// refused_new logged; on any exception abandoned if open, every counted
+// reason logged (the log's own Exception swallowed), re-raised. One line
+// per refusal through native_combat._log_once(("k0_refusal", name), text).
+//
+// THE TRACTOR STEP, combat_tractor_force(ships, dt) (native_combat.
+// tractor_force_step, its alias; D-IF-1): off the main thread
+// RuntimeError; require_configured; `ships` None: the native roster, else
+// each ship's Object handle (`hasattr(ship, "__dict__")` first; a ship with
+// none counted row-less only when `getattr(ship, "GetTractorBeamSystem",
+// None) is not None` -- an attribute read on a non-row object, kept);
+// combat_tractor_force_step(handles, dt), the compute taken after it raised
+// or not (site_compute_taken(TIMER_TRACTORS)'s body, TIMER_TRACTORS read
+// by name); then native_combat._k1_no_fire("tractor_row", ...) by name once
+// per row-less ship (the driver's and the roster's), and
+// _log_once("tractor_force_skipped", ...) when a tractor was skipped.
 //
 // THE IIDS CACHE (Stage 4c fixes §2, moved from native_combat): {Object
 // handle: iid} for a TrackedInstances, cached on (a weak reference to the
@@ -72,17 +101,19 @@
 //   * notify / supply: "k2.after_part_resolve" calls fn() after step 6;
 //     "k2.applier_resolver" calls fn() and installs its result as the
 //     applier context's second slot (the resolver) in place of None;
-//   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon" -- the
+//   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon", "k0.next" -- the
 //     driver calls fn with the binding's own arguments INSTEAD of the
 //     binding's C body (combat_k2_begin(handles, dt, now, use_memo, drift,
-//     ctx); combat_k2_next(); combat_k2_drain(); combat_k2_abandon()) and
+//     ctx); combat_k2_next(); combat_k2_drain(); combat_k2_abandon();
+//     combat_k0_next()) and
 //     reads fn's return as it reads the binding's: a test's spy calls the
 //     real binding itself. (These replace the tests' patches of the
 //     bindings on _dauntless_host, which the native driver never reads.)
 // fn's exception propagates as the binding's would. Cleared per test
 // (tests/helpers/in_flight.py TEST_SEAMS).
 //
-// Bindings (install): combat_k2_phasers, combat_kdmg_ctx(weapon,
+// Bindings (install): combat_k2_phasers, combat_k0_weapons,
+// combat_tractor_force, combat_kdmg_ctx(weapon,
 // ship_instances) (the damage context dict, as K2 and K3 send it),
 // combat_player_handle(), combat_k2_present_forget(), combat_iids_table(m),
 // combat_iids_build(m), combat_iids_stage(which, m), combat_iids_commit(
@@ -97,6 +128,7 @@
 #include <Python.h>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <pybind11/pybind11.h>
@@ -118,6 +150,14 @@ void k2_abandon();
 bool k2_open();
 pybind11::dict k2_counts();
 std::int64_t k2_take_hits();
+void k0_begin(pybind11::handle ships, double dt, double now);
+pybind11::tuple k0_next();
+void k0_end();
+void k0_abandon();
+bool k0_open();
+pybind11::dict k0_counts();
+pybind11::tuple tractor_force_step(const std::optional<std::vector<std::int64_t>>& handles,
+                                   double dt);
 
 }  // namespace dauntless::host::kbind
 

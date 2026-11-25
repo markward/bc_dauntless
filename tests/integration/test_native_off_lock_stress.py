@@ -87,6 +87,7 @@ from engine.core import ids
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split
+from tests.helpers.driver_hooks import hook as _driver_hook
 from tests.helpers.k3_fight import compare_calls
 from tests.helpers import k1_fight as k1d
 from tests.helpers.attr_view import AttrView
@@ -405,7 +406,9 @@ def _arm(monkeypatch, churn):
                     scene.rate_late += 1
                 scene.rate_due = pick
             return rec
-        mp.setattr(_h, "combat_k0_next", k0_next_spy)
+        # The K0 driver is C (T20 slice 20-I1a): its next() is seen
+        # through the TEST-ONLY "k0.next" hook point.
+        _driver_hook(mp, "k0.next", k0_next_spy)
         drain = nc.drain
 
         def drain_spy(*a, _orig=drain, **kw):

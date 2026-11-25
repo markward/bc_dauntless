@@ -365,6 +365,27 @@ def test_unnamed_tractor_is_never_handed_to_python(world, monkeypatch,
     assert tractors.IsEngaged() and _lit(g)
 
 
+def test_a_row_less_ship_in_the_tractor_step_is_a_counted_no_fire(
+        world, capsys, monkeypatch):
+    """THE TRACTOR STEP (native/src/host/kernel_drivers.h; its driver is C
+    since T20 slice 20-I1a): a listed ship with no Object row (row-less via
+    forget_rows (3e Task 6)) that has a tractor system (getattr's presence
+    test) moves nothing and is counted k1_no_fire tractor_row, once a step,
+    logged once; a listed object with neither is not counted. The roster's
+    row-less ships (ships None: the binding's fifth element) likewise."""
+    g = world.ships["Galaxy"]
+    forget_row(g)
+    nc.reset()
+    nc.tractor_force_step([g, object()], DT)
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == 1
+    # The roster: the world's set the manager's only one, so nothing an
+    # earlier test left registered is counted.
+    monkeypatch.setattr(App.g_kSetManager, "_sets", {"T": world.set})
+    nc.tractor_force_step(None, DT)
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == 2
+    assert capsys.readouterr().err.count("tractor_row") == 1
+
+
 def test_tractor_default_roster_includes_rocks(monkeypatch):
     """The tractor step's default roster (ships None) is iter_ships' (rocks
     INCLUDED), not the non-rock ships': a row-less rock in a set is counted

@@ -76,7 +76,7 @@
 // when the record returns (the weapon fields are owned by C++, so there
 // is no write to apply first). A throw from next() drops the call's
 // entries with its writes. The session runs inside the effect queue's deferral
-// (native_combat.run_k0), so one emission order holds.
+// (the K0 driver, native/src/host/kernel_drivers.cc), so one emission order holds.
 //
 // THE WRITES (native App layer Stage 3b, spec 2026-11-13 §3.2; our design).
 // Every field K0 writes is owned by the mirror row: each write is made in

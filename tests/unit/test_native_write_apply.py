@@ -179,10 +179,11 @@ def test_kernel_records_carry_no_writes(monkeypatch):
             rec = real()
             shapes.setdefault(name, set()).add(len(rec))
             return rec
-        if name == "combat_k2_next":
-            # The K2 driver is C (T20 slice 20-I1a): its records are seen
-            # through its TEST-ONLY "k2.next" hook point.
-            _driver_hook(monkeypatch, "k2.next", call)
+        if name in ("combat_k0_next", "combat_k2_next"):
+            # The K0 and K2 drivers are C (T20 slice 20-I1a): their records
+            # are seen through their TEST-ONLY "k0.next" / "k2.next" hook
+            # points.
+            _driver_hook(monkeypatch, "k%s.next" % name[8], call)
         else:
             monkeypatch.setattr(_h, name, call)
 

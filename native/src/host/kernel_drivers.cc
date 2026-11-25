@@ -22,12 +22,13 @@
 #include <pybind11/stl.h>
 
 #include "callout.h"
+#include "cxx_errors.h"
+#include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/k2_beams.h"
 #include "dauntless/combat/mirror.h"
 #include "k2_present.h"
 #include "kernel_session.h"
 #include "native_base.h"
-#include "native_context.h"
 #include "store_offmain.h"
 
 namespace dauntless::host::kernel_drivers {
@@ -97,11 +98,13 @@ enum class Hook : int {
     K2Next,
     K2Drain,
     K2Abandon,
+    K0Next,
     kCount
 };
 constexpr const char* kHookNames[] = {"k2.after_part_resolve", "k2.applier_resolver",
                                       "k2.begin",             "k2.next",
-                                      "k2.drain",             "k2.abandon"};
+                                      "k2.drain",             "k2.abandon",
+                                      "k0.next"};
 static_assert(sizeof(kHookNames) / sizeof(kHookNames[0]) == static_cast<size_t>(Hook::kCount));
 
 PyObject* g_hooks[static_cast<int>(Hook::kCount)] = {};
@@ -764,7 +767,6 @@ void run_k2_body(Host& h) {
 
 PyObject* k2_phasers(PyObject* ships, double dt, PyObject* si, PyObject* planet_instances) {
     dauntless::host::store_offmain::require_main("combat_k2_phasers");
-    const nativectx::Scope scope(nativectx::kEngine);
     Host& h = ks::host();
     ks::require_configured(h);                            // 1
     call_global(h.nc_d, nm("drain"), {});                   // 2
@@ -821,6 +823,179 @@ PyObject* k2_phasers(PyObject* ships, double dt, PyObject* si, PyObject* planet_
         [&] { ks::session(h, [&] { run_k2_body(h); return Ref(); }); },
         [&] { compute_taken(h, 2); });
     Py_RETURN_TRUE;
+}
+
+// ── The K0 step (k0_weapons / run_k0 / _run_k0) ─────────────────────────────
+
+// What each K0 refusal means (k0_charging.h REFUSALS).
+constexpr Text kK0Text[] = {
+    {"no_row", "a ship with no mirror row"},
+    {"not_weapon_system", "a ship whose weapon group the mirror cannot read"},
+    {"stale_row", "a weapon whose row is gone"},
+    {"slot_heal", "a torpedo tube whose slot lists disagree with its capacity"},
+    {"power_level", "a phaser bank whose power level names no discharge entry"},
+    {"parent", "a weapon whose parent system the mirror cannot read"},
+    {"unrepresentable",
+     "a weapon the mirror cannot name (an unnamed child, property or ammo row)"},
+    {"unknown_kind", "a weapon of no kind the kernel steps"},
+    {"watcher", "a pulse cannon whose charge watcher it does not own"},
+};
+
+// _k0_log_refusals(names): one _log_once line each, by name.
+void k0_log_refusals(Host& h, PyObject* names) {
+    Ref it = own(PyObject_GetIter(names));
+    while (PyObject* x = PyIter_Next(it.p)) {
+        Ref name(x);
+        Ref key = own(Py_BuildValue("(sO)", "k0_refusal", name.p));
+        Ref text = text_of(kK0Text, name.p);
+        Ref msg = own(PyUnicode_FromFormat(
+            "charging: %S -- not charged or reloaded this tick (k0_refusal %S)", text.p, name.p));
+        call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+}
+
+// combat_k0_next(), or the armed "k0.next" fn.
+Ref k0_next_rec() {
+    if (Ref f = armed(Hook::K0Next); f.p != nullptr) return call(f.p, {});
+    py::tuple r = ks::kernel([] { return dauntless::host::kbind::k0_next(); });
+    return Ref(r.release().ptr());
+}
+
+// _run_k0's body (inside the session's deferral). K0 writes the rows only
+// and its queue entries name rows by handle: no applier context.
+void run_k0_body(Host& h) {
+    try {
+        // Where `_k0_done()` was looked up, inside the try (a raise there is
+        // the session's abandon): THE FAULT SEAM's point.
+        ks::kernel([] { dauntless::host::cxx_errors::fault_point("k0.after_begin"); });
+        Ref done = int_of(static_cast<std::int64_t>(cb::K0Kind::DONE));
+        Ref rec = k0_next_rec();
+        Ref kind = own(PySequence_GetItem(rec.p, 0));
+        if (ne(kind.p, done.p)) {
+            PyErr_Format(PyExc_RuntimeError, "combat K0: unknown record %R", rec.p);
+            throw py::error_already_set();
+        }
+        ks::kernel([] { dauntless::host::kbind::k0_end(); });
+        Ref refused = own(PySequence_GetItem(rec.p, 1));
+        if (truth(refused.p)) k0_log_refusals(h, refused.p);
+    } catch (...) {
+        py::error_already_set err = ks::caught();
+        try {
+            if (ks::kernel([] { return dauntless::host::kbind::k0_open(); }))
+                ks::kernel([] { dauntless::host::kbind::k0_abandon(); });
+            // Every reason counted so far, logged once each; never masks
+            // `err`.
+            try {
+                py::dict counts = ks::kernel([] { return dauntless::host::kbind::k0_counts(); });
+                Ref names = own(PyList_New(0));
+                for (auto kv : py::reinterpret_borrow<py::dict>(counts["k0_refusals"])) {
+                    if (truth(kv.second.ptr()) && PyList_Append(names.p, kv.first.ptr()) < 0)
+                        throw py::error_already_set();
+                }
+                k0_log_refusals(h, names.p);
+            } catch (py::error_already_set& x) {
+                if (!x.matches(PyExc_Exception)) throw;
+            }
+        } catch (py::error_already_set& x) {
+            ks::chain(x, err);
+            err = x;
+        }
+        throw err;
+    }
+}
+
+// k0_weapons(ships, dt).
+void k0_weapons(PyObject* ships_in, double dt) {
+    dauntless::host::store_offmain::require_main("combat_k0_weapons");
+    Host& h = ks::host();
+    ks::require_configured(h);
+    call_global(h.nc_d, nm("drain"), {});      // a session start (ruling R2)
+    Ref ships = PyList_CheckExact(ships_in) ? borrow(ships_in) : own(PySequence_List(ships_in));
+    // The clock every tube of this step reads (WSM D5): ONE read, Python's
+    // own weapon_subsystems._game_time (its failure is its 0.0 and its log).
+    Ref now_o = call_mod("engine.appc.weapon_subsystems", "_game_time", {});
+    const double now = ks::as_double(now_o.p);
+    ks::kernel([&] { dauntless::host::kbind::k0_begin(py::handle(ships.p), dt, now); });
+    with_finally([&] { ks::session(h, [&] { run_k0_body(h); return Ref(); }); },
+                 [&] { compute_taken(h, 0); });
+}
+
+// ── The tractor force step (tractor_force_step) ─────────────────────────────
+
+// site_compute_taken(k): the environment stage's released compute, timer
+// `k`, to the profiler as `<row>` under its home scope, else `<row>@<scope>`.
+void site_compute_taken(Host& h, PyObject* k_obj) {
+    const std::int64_t k = as_i64(k_obj);
+    const ks::ComputeTaken t = ks::compute_take(static_cast<int>(k));
+    if (t.calls == 0) return;
+    Ref prof = global(h.nc_d, nm("_prof"));
+    Ref enabled = own(PyObject_GetAttr(prof.p, nm("_enabled")));
+    if (!truth(enabled.p)) return;
+    Ref where = own(PyObject_CallMethodNoArgs(prof.p, nm("open_scope")));
+    Ref rows = own(PyObject_GetAttr(prof.p, nm("COMPUTE_ROWS")));
+    Ref row = own(PyObject_GetItem(rows.p, k_obj));
+    Ref homes = global(h.nc_d, nm("_SITE_HOME"));
+    Ref home = own(PyObject_GetItem(homes.p, k_obj));
+    const int eq = PyObject_RichCompareBool(where.p, home.p, Py_EQ);
+    if (eq < 0) throw py::error_already_set();
+    Ref name = eq == 1 ? borrow(row.p) : own(PyUnicode_FromFormat("%S@%S", row.p, where.p));
+    Ref ms = own(PyFloat_FromDouble(t.ms));
+    Ref n = int_of(t.calls);
+    own(PyObject_CallMethodObjArgs(prof.p, nm("record"), name.p, ms.p, n.p, nullptr));
+}
+
+// tractor_force_step(ships, dt).
+void tractor_step(PyObject* ships, double dt) {
+    dauntless::host::store_offmain::require_main("combat_tractor_force");
+    Host& h = ks::host();
+    ks::require_configured(h);
+    std::optional<std::vector<std::int64_t>> handles;
+    std::int64_t row_less = 0;
+    if (ships != Py_None) {
+        handles.emplace();
+        Ref it = own(PyObject_GetIter(ships));
+        while (PyObject* x = PyIter_Next(it.p)) {
+            Ref ship(x);
+            // `_h.handle_of(ship) if hasattr(ship, "__dict__") else None`
+            PyObject* dict = nullptr;
+            const int has_dict = lookup_attr(ship.p, nm("__dict__"), &dict);
+            if (has_dict < 0) throw py::error_already_set();
+            Py_XDECREF(dict);
+            const std::int64_t hd = has_dict == 1 ? object_slot(ship.p) : -1;
+            if (hd < 0) {
+                // getattr(ship, "GetTractorBeamSystem", None) is not None
+                PyObject* tb = nullptr;
+                const int has_tb = lookup_attr(ship.p, nm("GetTractorBeamSystem"), &tb);
+                if (has_tb < 0) throw py::error_already_set();
+                const bool counted = has_tb == 1 && tb != Py_None;
+                Py_XDECREF(tb);
+                if (counted) ++row_less;
+                continue;
+            }
+            handles->push_back(hd);
+        }
+        if (PyErr_Occurred()) throw py::error_already_set();
+    }
+    Ref timer = global(h.nc_d, nm("TIMER_TRACTORS"));
+    py::tuple r = with_finally(
+        [&] {
+            return ks::kernel(
+                [&] { return dauntless::host::kbind::tractor_force_step(handles, dt); });
+        },
+        [&] { site_compute_taken(h, timer.p); });
+    const bool skipped = truth(py::object(r[3]).ptr());
+    const std::int64_t native_row_less = as_i64(py::object(r[4]).ptr());
+    r = py::tuple();
+    Ref why = own(PyUnicode_FromString("tractor_row"));
+    Ref msg = own(PyUnicode_FromString("a ship with no mirror row: its tractor moves nothing"));
+    for (std::int64_t i = 0; i < row_less + native_row_less; ++i)
+        call_global(h.nc_d, nm("_k1_no_fire"), {why.p, msg.p});
+    if (skipped) {
+        Ref key = own(PyUnicode_FromString("tractor_force_skipped"));
+        Ref text = own(PyUnicode_FromString("a tractor the mirror cannot name moved nothing"));
+        call_global(h.nc_d, nm("_log_once"), {key.p, text.p});
+    }
 }
 
 // ── The bindings ────────────────────────────────────────────────────────────
@@ -882,6 +1057,16 @@ py::dict iids_state(py::object set) {
 }  // namespace
 
 void install(py::module_& m) {
+    m.def("combat_k0_weapons",
+          [](py::handle ships, double dt) { k0_weapons(ships.ptr(), dt); }, py::arg("ships"),
+          py::arg("dt"),
+          "native_combat.k0_weapons (its alias): host_loop._advance_weapons(ships, dt) through "
+          "K0 as one native call. native/src/host/kernel_drivers.h, THE K0 STEP.");
+    m.def("combat_tractor_force",
+          [](py::handle ships, double dt) { tractor_step(ships.ptr(), dt); }, py::arg("ships"),
+          py::arg("dt"),
+          "native_combat.tractor_force_step (its alias): one step of the tractor force, as one "
+          "native call. native/src/host/kernel_drivers.h, THE TRACTOR STEP.");
     m.def("combat_k2_phasers",
           [](py::handle ships, double dt, py::handle si, py::handle planet_instances) {
               PyObject* r = k2_phasers(ships.ptr(), dt, si.ptr(), planet_instances.ptr());

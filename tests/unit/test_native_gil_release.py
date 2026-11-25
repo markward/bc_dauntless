@@ -197,6 +197,14 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
                            + ("combat_coll_begin",))
         k1_before = nc.counts()["k1_records"]
         k2_before = nc.counts()["k2_records"]
+        k0_before = nc.counts()["k0_records"]["DONE"]
+        tractor_calls = [0]
+        tractor_step = nc.tractor_force_step
+
+        def tractor_spy(*a, **kw):
+            tractor_calls[0] += 1
+            return tractor_step(*a, **kw)
+        mp.setattr(nc, "tractor_force_step", tractor_spy)
         from engine.appc import native_collisions
         stops_before = native_collisions.counts()
         from engine.appc import proximity_table
@@ -213,6 +221,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         got = _h.combat_gil_probe_take()
         k1_sessions = nc.counts()["k1_records"] - k1_before
         k2_sessions = nc.counts()["k2_records"] - k2_before
+        k0_sessions = nc.counts()["k0_records"]["DONE"] - k0_before
         stops_after = native_collisions.counts()
         stops = sum(stops_after[k] - stops_before[k]
                     for k in ("impacts", "grinds", "asks"))
@@ -230,9 +239,16 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # (kernel_drivers.cc) and calls the binding's body, k2_next(), never
     # the binding by name; one session, one compute, one DONE record.
     assert spied["combat_k2_next"] == 0, spied
+    # ... and K0's and the tractor force's: their drivers' calls of the
+    # body are counted at the driver (K0: one DONE record a session; the
+    # tractor step: one compute a call of native_combat.tractor_force_step).
+    assert spied["combat_k0_next"] == 0, spied
+    assert spied["combat_tractor_force_step"] == 0, spied
     want = [spied[SITE_BINDING[n]] if n in LIVE else 0 for n in SITES]
     want[K1] = k1_sessions
     want[K2] = k2_sessions
+    want[K0] = k0_sessions
+    want[TRACTORS] = tractor_calls[0]
     # The proximity pass: one released report per report its observer saw
     # (each pass at least one).
     want[PROX_REPORT] = len(reports)

@@ -488,29 +488,19 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
 
 
 def test_raise_before_the_record_abandons_the_session(monkeypatch):
-    """run_k0's own setup (the DONE kind) raises after k0_weapons opened the
-    session: the exception propagates, the session is abandoned (not left
+    """The driver's own setup (where the DONE kind was looked up; the fault
+    point "k0.after_begin" since the driver is C) raises after begin opened
+    the session: the exception propagates, the session is abandoned (not left
     open, which would make every later begin raise), and the next tick runs
     K0 natively."""
-    class Boom(Exception):
-        pass
-
-    real = nc._k0_done
-    raised = []
-
-    def kinds_once():
-        if not raised:
-            raised.append(1)
-            raise Boom()
-        return real()
-
     with monkeypatch.context() as mp:
         w = World(mp, True, "k0_setup_boom")
         try:
-            mp.setattr(nc, "_k0_done", kinds_once)
-            with pytest.raises(Boom):
+            # The C driver's setup point, where `_k0_done()` was looked up
+            # (THE FAULT SEAM, one shot; T20 slice 20-I1a).
+            _h.cxx_set_fault("k0.after_begin", "boom")
+            with pytest.raises(RuntimeError, match="boom"):
                 w.tick()
-            assert raised
             assert not _h.combat_k0_open()
             done = nc.counts()["k0_records"]["DONE"]
             w.tick()                                # the next tick runs K0

@@ -989,6 +989,12 @@ _CLASS_PROBE = ("fallback: a class-MRO presence probe (engine.core.ids.implement
                 "(ncall / call: call_native)")
 
 ALLOW = {
+    # kernel_drivers.cc (T20 slice 20-I1a)
+    (_HB + "kernel_drivers.cc", "kernel_drivers::tractor_step"): (
+        ("GetTractorBeamSystem",),
+        "fallback: `object_slot(ship) < 0` -- a ship with NO Object row (none is "
+        "called: `getattr(ship, \"GetTractorBeamSystem\", None) is not None` only counts "
+        "it row-less, tractor_force_step's own presence test; t20-deep-I-F.md I1 order)"),
     # ai_mutators.cc
     (_HB + "ai_mutators.cc", "ai_mutators::builder_body"): (
         ("keys",), "python callee: dict.keys of the blocks dict (the name is also a host export)"),

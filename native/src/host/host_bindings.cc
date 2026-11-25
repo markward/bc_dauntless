@@ -16398,6 +16398,109 @@ py::dict k2_counts() {
 // The damage pulses returned since the last take (the binding combat_k2_take_hits).
 std::int64_t k2_take_hits() { return cb::k2_kernel().take_hits(); }
 
+// Begin _advance_weapons(ships, dt) for one tick (the binding combat_k0_begin).
+void k0_begin(py::handle ships, double dt, double now) {
+    // No override guard (phase 6 A2, Part A): each ship's
+    // Object handle, then the kernel's plan.
+    std::vector<std::int64_t> handles;
+    if (!k0_ship_handles(ships.ptr(), handles))
+        throw py::error_already_set();
+    cb::K0Session& k = cb::k0_session();
+    if (k.open())
+        throw std::logic_error(
+            "combat K0: a session is already open");
+    k.begin(std::move(handles), dt, now);
+}
+
+// The K0 session's record, the whole walk: (DONE, refused_new) (the binding combat_k0_next).
+py::tuple k0_next() {
+    // Compute with the GIL released (THE GIL RELEASE), as
+    // combat_k1_next: no CPython call inside the walk.
+    cb::K0Record r = released_compute(ComputeSite::K0, [] {
+        return cb::k0_session().next();
+    });
+    // No write goes to Python (native App layer Stage 3b: the rows
+    // own every field K0 writes, k0_charging.h THE WRITES). Its
+    // queue entries: THE EFFECT QUEUE, k0_charging.h.
+    k0_append_entries(r.entries);
+    py::list fresh;
+    for (size_t i = 0; i < static_cast<size_t>(cb::K0Reason::kCount);
+         ++i)
+        if ((r.refused_new >> i) & 1u)
+            fresh.append(
+                cb::k0_reason_name(static_cast<cb::K0Reason>(i)));
+    return py::make_tuple(static_cast<int>(r.kind), py::tuple(fresh));
+}
+
+// Close the K0 session (it returned DONE) (the binding combat_k0_end).
+void k0_end() { cb::k0_session().end(); }
+
+// Close the K0 session whatever its state (the binding combat_k0_abandon).
+void k0_abandon() { cb::k0_session().abandon(); }
+
+// Whether a K0 session is open (the binding combat_k0_open).
+bool k0_open() { return cb::k0_session().open(); }
+
+// The K0 counts (the binding combat_k0_counts).
+py::dict k0_counts() {
+    const auto& c = cb::k0_session().counts();
+    py::dict d;
+    d["k0_steps"] = c.steps;
+    py::dict rec, why;
+    for (size_t i = 0; i < c.records.size(); ++i)
+        rec[cb::k0_kind_name(static_cast<cb::K0Kind>(i))] =
+            c.records[i];
+    for (size_t i = 0; i < c.refusals.size(); ++i)
+        why[cb::k0_reason_name(static_cast<cb::K0Reason>(i))] =
+            c.refusals[i];
+    d["k0_records"] = rec;
+    // What K0 refused (k0_charging.h REFUSALS): not charged or
+    // reloaded that tick.
+    d["k0_refusals"] = why;
+    d["k0_logged_writes"] = c.logged_writes;
+    // Watcher lines the mirror already held (phase 6 A2).
+    d["k0_identical_writes"] = c.identical_writes;
+    // Records K0 no longer returns (combat fire events §4.3): a firing
+    // bank drained dry, a reload, a watcher line with checks -- and
+    // the queue entries they produced, by kind.
+    py::dict logged, entries;
+    logged["deplete_stop"] = c.logged_deplete_stop;
+    logged["reload"] = c.logged_reload;
+    logged["watch"] = c.logged_watch;
+    // ... and a holding tractor's stop (fire control native only).
+    logged["hold_stop"] = c.logged_hold_stop;
+    d["k0_logged"] = logged;
+    for (size_t i = 0; i < c.entries.size(); ++i)
+        entries[cb::k0_effect_name(static_cast<cb::K0Effect>(i))] =
+            c.entries[i];
+    d["k0_entries"] = entries;
+    return d;
+}
+
+// One tractor force step over these Object handles, or the roster's (the
+// binding combat_tractor_force_step).
+py::tuple tractor_force_step(const std::optional<std::vector<std::int64_t>>& handles,
+                             double dt) {
+    roster::Handles ships;
+    if (handles)
+        ships.rows = *handles;
+    else
+        ships = roster::handles_of(roster::Kind::Ships, true);
+    const cb::TractorForceResult r =
+        released_compute(ComputeSite::Tractors, [&] {
+            return cb::tractor_force_step(
+                cb::mirror(), dauntless::transform_store(),
+                ships.rows, dt);
+        });
+    py::list captures;
+    for (const cb::TractorEngageCapture& c : r.captures)
+        captures.append(py::make_tuple(
+            c.system, c.kind,
+            py::make_tuple(c.point[0], c.point[1], c.point[2])));
+    return py::make_tuple(r.zero_velocity, captures, r.applied,
+                          r.skipped, ships.row_less);
+}
+
 }  // namespace dauntless::host::kbind
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -25537,82 +25640,22 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return d;
         });
         m.def("combat_k0_begin",
-              [](py::handle ships, double dt, double now) {
-                  // No override guard (phase 6 A2, Part A): each ship's
-                  // Object handle, then the kernel's plan.
-                  std::vector<std::int64_t> handles;
-                  if (!k0_ship_handles(ships.ptr(), handles))
-                      throw py::error_already_set();
-                  cb::K0Session& k = cb::k0_session();
-                  if (k.open())
-                      throw std::logic_error(
-                          "combat K0: a session is already open");
-                  k.begin(std::move(handles), dt, now);
-              },
+              &dauntless::host::kbind::k0_begin,
               py::arg("ships"), py::arg("dt"), py::arg("now"),
               "Begin _advance_weapons(ships, dt) for one tick: `ships` the "
               "Python ship list (each one's Object handle read from its "
               "native base), `now` weapon_subsystems._game_time(). Every ship and "
               "weapon is native; what the mirror cannot represent is a "
               "counted refusal (no override guard, no hand-back).");
-        m.def("combat_k0_next", [] {
-            // Compute with the GIL released (THE GIL RELEASE), as
-            // combat_k1_next: no CPython call inside the walk.
-            cb::K0Record r = released_compute(ComputeSite::K0, [] {
-                return cb::k0_session().next();
-            });
-            // No write goes to Python (native App layer Stage 3b: the rows
-            // own every field K0 writes, k0_charging.h THE WRITES). Its
-            // queue entries: THE EFFECT QUEUE, k0_charging.h.
-            k0_append_entries(r.entries);
-            py::list fresh;
-            for (size_t i = 0; i < static_cast<size_t>(cb::K0Reason::kCount);
-                 ++i)
-                if ((r.refused_new >> i) & 1u)
-                    fresh.append(
-                        cb::k0_reason_name(static_cast<cb::K0Reason>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), py::tuple(fresh));
-        }, "The session's record, the whole walk: (DONE, refused_new) (see "
+        m.def("combat_k0_next", &dauntless::host::kbind::k0_next,
+              "The session's record, the whole walk: (DONE, refused_new) (see "
            "combat_k0_kinds).");
-        m.def("combat_k0_end", [] { cb::k0_session().end(); },
+        m.def("combat_k0_end", &dauntless::host::kbind::k0_end,
               "Close the session (it must have returned DONE).");
-        m.def("combat_k0_abandon", [] { cb::k0_session().abandon(); },
+        m.def("combat_k0_abandon", &dauntless::host::kbind::k0_abandon,
               "Close the session whatever its state (exception path).");
-        m.def("combat_k0_open", [] { return cb::k0_session().open(); });
-        m.def("combat_k0_counts", [] {
-            const auto& c = cb::k0_session().counts();
-            py::dict d;
-            d["k0_steps"] = c.steps;
-            py::dict rec, why;
-            for (size_t i = 0; i < c.records.size(); ++i)
-                rec[cb::k0_kind_name(static_cast<cb::K0Kind>(i))] =
-                    c.records[i];
-            for (size_t i = 0; i < c.refusals.size(); ++i)
-                why[cb::k0_reason_name(static_cast<cb::K0Reason>(i))] =
-                    c.refusals[i];
-            d["k0_records"] = rec;
-            // What K0 refused (k0_charging.h REFUSALS): not charged or
-            // reloaded that tick.
-            d["k0_refusals"] = why;
-            d["k0_logged_writes"] = c.logged_writes;
-            // Watcher lines the mirror already held (phase 6 A2).
-            d["k0_identical_writes"] = c.identical_writes;
-            // Records K0 no longer returns (combat fire events §4.3): a firing
-            // bank drained dry, a reload, a watcher line with checks -- and
-            // the queue entries they produced, by kind.
-            py::dict logged, entries;
-            logged["deplete_stop"] = c.logged_deplete_stop;
-            logged["reload"] = c.logged_reload;
-            logged["watch"] = c.logged_watch;
-            // ... and a holding tractor's stop (fire control native only).
-            logged["hold_stop"] = c.logged_hold_stop;
-            d["k0_logged"] = logged;
-            for (size_t i = 0; i < c.entries.size(); ++i)
-                entries[cb::k0_effect_name(static_cast<cb::K0Effect>(i))] =
-                    c.entries[i];
-            d["k0_entries"] = entries;
-            return d;
-        });
+        m.def("combat_k0_open", &dauntless::host::kbind::k0_open);
+        m.def("combat_k0_counts", &dauntless::host::kbind::k0_counts);
         // ── The subsystem stage (subsystem_step.h) ──────────────────────
         // One call per set runs the whole walk with no Python call (native
         // App layer Stage 3a): combat_subsys_run returns the session, whose
@@ -25981,27 +26024,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // out; 0 for explicit handles). The step runs with the GIL released
         // (Stage 11+12 Task B1): the roster before, the result after.
         m.def("combat_tractor_force_step",
-              [](const std::optional<std::vector<std::int64_t>>& handles,
-                 double dt) {
-                  roster::Handles ships;
-                  if (handles)
-                      ships.rows = *handles;
-                  else
-                      ships = roster::handles_of(roster::Kind::Ships, true);
-                  const cb::TractorForceResult r =
-                      released_compute(ComputeSite::Tractors, [&] {
-                          return cb::tractor_force_step(
-                              cb::mirror(), dauntless::transform_store(),
-                              ships.rows, dt);
-                      });
-                  py::list captures;
-                  for (const cb::TractorEngageCapture& c : r.captures)
-                      captures.append(py::make_tuple(
-                          c.system, c.kind,
-                          py::make_tuple(c.point[0], c.point[1], c.point[2])));
-                  return py::make_tuple(r.zero_velocity, captures, r.applied,
-                                        r.skipped, ships.row_less);
-              },
+              &dauntless::host::kbind::tractor_force_step,
               py::arg("ship_handles"), py::arg("dt"),
               "One tractor force step (motion.tractors) over these Object "
               "handles, or with None the native roster's (every ship of "

@@ -3440,43 +3440,15 @@ def k1_can_fire(weapon) -> int:
     return 1 if ok else 0
 
 
-def tractor_force_step(ships, dt) -> None:
-    """engine.appc.tractor.advance_tractors(ships, dt): one native step of
-    the tractor force (tractor_force.h; fire control native only, R7), in
-    the motion stage (`motion.tractors`, ship_motion.tick_tractors). The
-    kernel writes the transform store itself, the engage geometry it
-    captured into the system's row, which owns `_engage_state` (Stage 3b),
-    and the zero velocity of each target HOLD damps into the target's row,
-    which owns `_velocity` (Stage 3c, Task 7). `ships` None (the stage): the
-    native roster, every ship of every set, rocks included (iter_ships'
-    order; native App layer Stage 3c, Task 7), read in C++; a list: those
-    ships. A ship with no Object row does nothing (k1_no_fire tractor_row,
-    logged once); a tractor the mirror cannot name moves nothing (logged
-    once). Raises before configure() (_require_live)."""
-    _require_live()
-    handles = None
-    row_less = 0
-    if ships is not None:
-        handles = []
-        for ship in ships:
-            h = _h.handle_of(ship) if hasattr(ship, "__dict__") \
-                else None
-            if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-                if getattr(ship, "GetTractorBeamSystem", None) is not None:
-                    row_less += 1
-                continue
-            handles.append(h)
-    try:
-        _zero, _captures, _applied, skipped, native_row_less = \
-            _h.combat_tractor_force_step(handles, dt)
-    finally:
-        site_compute_taken(TIMER_TRACTORS)
-    for _ in range(row_less + native_row_less):
-        _k1_no_fire("tractor_row", "a ship with no mirror row: its "
-                    "tractor moves nothing")
-    if skipped:
-        _log_once("tractor_force_skipped", "a tractor the mirror cannot "
-                  "name moved nothing")
+#: engine.appc.tractor.advance_tractors(ships, dt): one native step of the
+#: tractor force (tractor_force.h; fire control native only, R7), in the
+#: motion stage (`motion.tractors`). ONE native call since T20 slice 20-I1a
+#: (native/src/host/kernel_drivers.h, THE TRACTOR STEP): `ships` None, the
+#: native roster; a list, those ships (one with no Object row does nothing,
+#: k1_no_fire tractor_row, logged once); a tractor the mirror cannot name
+#: moves nothing (logged once). Raises before configure(). The name stays
+#: bound here (CC-1): tractor.py calls it by this attribute.
+tractor_force_step = _h.combat_tractor_force
 
 
 # ── K0: the native charging kernel's driver (native weapon state) ─────────
@@ -3492,8 +3464,8 @@ def tractor_force_step(ships, dt) -> None:
 # drained dry, a reload and a pulse cannon's watcher line are row writes
 # plus LOOP_STOP / TORPEDO_RELOAD /
 # WATCH entries in the combat effect queue, delivered at the tick boundary
-# -- or, for a session begun while nothing defers, at its end (run_k0 opens
-# effect_queue.session(), ruling F3).
+# -- or, for a session begun while nothing defers, at its end (the driver
+# opens its own deferral, effect_queue.session's, ruling F3).
 #
 # NO PYTHON MID-KERNEL (native App layer Stage 3b; spec
 # docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
@@ -3512,105 +3484,14 @@ def tractor_force_step(ships, dt) -> None:
 # per-tick update was internal C++ no script could override.
 
 # k0_weapons has no stand-down (Stage 3b spec §4.5: no switch; an audit
-# stands no kernel down).
-_k0_done_id = None
-
-#: What each K0 refusal means, for its one log line (k0_charging.h
-#: REFUSALS).
-_K0_REFUSAL_TEXT = {
-    "no_row": "a ship with no mirror row",
-    "not_weapon_system": "a ship whose weapon group the mirror cannot read",
-    "stale_row": "a weapon whose row is gone",
-    "slot_heal": "a torpedo tube whose slot lists disagree with its "
-                 "capacity",
-    "power_level": "a phaser bank whose power level names no discharge "
-                   "entry",
-    "parent": "a weapon whose parent system the mirror cannot read",
-    "unrepresentable": "a weapon the mirror cannot name (an unnamed child, "
-                       "property or ammo row)",
-    "unknown_kind": "a weapon of no kind the kernel steps",
-    "watcher": "a pulse cannon whose charge watcher it does not own",
-}
-
-
-def _k0_done() -> int:
-    global _k0_done_id
-    if _k0_done_id is None:
-        _k0_done_id = _h.combat_k0_kinds()["DONE"]
-    return _k0_done_id
-
-
-def _k0_log_refusals(names) -> None:
-    """The K0 refusals counted for the first time (a DONE record's
-    refused_new): one line each (spec 2026-11-13 §4.1)."""
-    for name in names:
-        _log_once(("k0_refusal", name), "charging: %s -- not charged or "
-                  "reloaded this tick (k0_refusal %s)"
-                  % (_K0_REFUSAL_TEXT.get(name, name), name))
-
-
-def k0_weapons(ships, dt) -> None:
-    """host_loop._advance_weapons(ships, dt) through K0: every weapon of
-    every ship is stepped or refused (counts()["k0_refusals"])."""
-    _require_live()
-    drain()                     # a session start (ruling R2)
-    global _ws, _step_memo
-    if _ws is None:
-        from engine.appc import weapon_subsystems
-        from engine.core import step_memo
-        _ws, _step_memo = weapon_subsystems, step_memo
-    if type(ships) is not list:
-        ships = list(ships)
-    # The clock every tube of this step reads (WSM D5): one read, Python's
-    # own _game_time (its failure is its 0.0 and its log, WSM A10).
-    _h.combat_k0_begin(ships, dt, _ws._game_time())
-    run_k0()
-
-
-def run_k0() -> None:
-    """Drive the open K0 session to DONE (see the section comment). On any
-    exception the session is abandoned (the kernel undoes what it had not
-    returned) and re-raised -- the setup before the record included, or the
-    open session would make every later begin raise.
-
-    THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
-    stepping weapons outside the tick's scope), the session opens its own
-    deferral and delivers its kernel's entries at its end, in emission
-    order; inside the tick's scope that one delivers. An abandoned session
-    keeps the entries already queued (ruling F5)."""
-    try:
-        with _effect_queue.session():
-            _run_k0()
-    finally:
-        _compute_taken(0)
-
-
-def _run_k0() -> None:
-    """run_k0's one call, inside the session's deferral. K0 writes the rows
-    only (they own every field it writes, Stage 3b) and its queue entries
-    name rows by handle: no applier context."""
-    try:
-        done = _k0_done()
-        rec = _h.combat_k0_next()
-        if rec[0] != done:
-            raise RuntimeError("combat K0: unknown record %r" % (rec,))
-        _h.combat_k0_end()
-        if rec[1]:
-            _k0_log_refusals(rec[1])
-    except BaseException:
-        if _h.combat_k0_open():
-            _h.combat_k0_abandon()
-        # A raise after the walk (its write delivery) lost the record, whose
-        # refused_new bits the kernel has already marked reported: log
-        # every reason counted so far instead (_log_once keeps it to one
-        # line each). Never masks the exception being raised.
-        try:
-            _k0_log_refusals([k for k, n in
-                              _h.combat_k0_counts()["k0_refusals"].items()
-                              if n])
-        except Exception:
-            pass
-        raise
+# stands no kernel down). Its driver -- the drain, the one clock read,
+# begin, the session's own deferral, the record, the refusal lines (each
+# through _log_once by name), the abandon -- is ONE native call since T20
+# slice 20-I1a (native/src/host/kernel_drivers.h, THE K0 STEP; Ruling
+# T20-6 D-IF-1). The name stays bound here (CC-1): host_loop calls it by
+# this attribute and the K0 differential's oracle (tests/helpers/
+# oracle_k0.py) installs over it.
+k0_weapons = _h.combat_k0_weapons
 
 
 # ── K2: the native beam kernel's driver (phase 2) ───────────────────────────
