@@ -554,7 +554,6 @@ def test_spawn_components_holds_no_by_name_call(lookup_sites):
     assert not found, found
 
 
-@_slice("20-R2")
 def test_begin_death_holds_no_by_name_call(lookup_sites):
     """Clause 6, the death entry: begin_death holds no by-name call of its
     own (a rock's death is C)."""

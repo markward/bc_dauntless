@@ -84,6 +84,10 @@ int cascade_schedule(PyObject* ship);
 // _reap, promotion_native.h; C runtime phase 2 T19b S6): `rock` is in the
 // rock death table (by identity). No Python call, no error.
 bool rock_is_dying(PyObject* rock);
+// rocks.death.begin's `_dying.append({"rock": rock, "time_left": life})`
+// for the C rock death (rocks_native.h THE ROCK DEATH; T20 slice 20-R2):
+// the binding rock_death_begin's body. No error.
+void rock_begin(PyObject* rock, double life);
 
 // object_lifetime.register(obj) for native callers (DamageableObject's C
 // SetLifeTime; OVR-1 fix round 1 F4: no lookup of the module attribute, so a

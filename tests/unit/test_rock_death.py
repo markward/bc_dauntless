@@ -44,6 +44,22 @@ def _debris_count(name, radius, generation=0):
     return min(n, md.get("max_debris_per_death"))
 
 
+# A rock's death script by the SDK's route (SetDeathScript: the C
+# RunDeathScript resolves and calls it). The rock death is C (T20 slice
+# 20-R2) and calls the rock's C RunDeathScript, never an instance override.
+_script = {"fn": None}
+
+
+def _death_script(obj):
+    if _script["fn"] is not None:
+        _script["fn"](obj)
+
+
+def _set_script(monkeypatch, rock, fn):
+    monkeypatch.setitem(_script, "fn", fn)
+    rock.SetDeathScript(__name__ + "._death_script")
+
+
 def _events(monkeypatch):
     seen = []
     def spy(evt, _orig):
@@ -131,7 +147,7 @@ def test_death_script_lifetime_is_honoured(monkeypatch):
     _in_set(rock, "Asteroid 5b")
     # Set INSIDE the death script (E1M2's pattern): pins that the lifetime is
     # read after the script has run.
-    rock.RunDeathScript = lambda: rock.SetLifeTime(2.0)
+    _set_script(monkeypatch, rock, lambda obj: obj.SetLifeTime(2.0))
     death.begin(rock)
     death.advance(1.0)
     assert App.ET_OBJECT_DESTROYED not in seen
@@ -139,18 +155,18 @@ def test_death_script_lifetime_is_honoured(monkeypatch):
     assert App.ET_OBJECT_DESTROYED in seen
 
 
-def test_death_script_runs_once():
+def test_death_script_runs_once(monkeypatch):
     from engine.rocks import death
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     runs = []
-    rock.RunDeathScript = lambda: runs.append(1)
+    _set_script(monkeypatch, rock, lambda obj: runs.append(1))
     death.begin(rock)
     death.begin(rock)        # idempotent
     assert runs == [1]
 
 
-def test_death_script_runs_in_the_presentation_scope():
+def test_death_script_runs_in_the_presentation_scope(monkeypatch):
     """Ruling R1: a rock's death script (E1M2's AsteroidExploding: a point,
     sparks, a sound) runs in the presentation scope, as a ship's does."""
     from engine.appc import presentation_rng
@@ -158,7 +174,8 @@ def test_death_script_runs_in_the_presentation_scope():
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
     seen = []
-    rock.RunDeathScript = lambda: seen.append(presentation_rng.in_scope())
+    _set_script(monkeypatch, rock,
+                lambda obj: seen.append(presentation_rng.in_scope()))
     death.begin(rock)
     assert seen == [True]
     assert not presentation_rng.in_scope()
@@ -494,7 +511,7 @@ def test_script_lifetime_with_object_lifetime_ticking_fires_once(
     from engine.rocks import death
     rock = _make(App.GENUS_ASTEROID)
     _in_set(rock, "Asteroid 5b")
-    rock.RunDeathScript = lambda: rock.SetLifeTime(0.5)
+    _set_script(monkeypatch, rock, lambda obj: obj.SetLifeTime(0.5))
     seen = _typed_events(monkeypatch, rock)
     death.begin(rock)
     for _ in range(90):

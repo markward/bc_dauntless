@@ -229,12 +229,10 @@ int is_breached_plant(PyObject* ship, PyObject* sub) {
 
 // The deleted objects._begin_death: the one death entry.
 int begin_death(PyObject* ship, PyObject* killer) {
-    const bool is_rock = rocks::is_rock(ship);
-    Ref kw(Py_BuildValue("{s:O}", "killer", killer));
-    if (!kw) return -1;
-    if (!is_rock) return ship_begin(ship, killer);
-    Ref r(call_mod("engine.rocks.death", "begin", {ship}, kw.get()));
-    return r ? 0 : -1;
+    if (!rocks::is_rock(ship)) return ship_begin(ship, killer);
+    // A rock's death: its C body (rocks_native.h THE ROCK DEATH; T20 slice
+    // 20-R2), called directly.
+    return rocks::begin(ship, killer);
 }
 
 // getattr(obj, name, None): NEW, or nullptr.
@@ -1466,6 +1464,12 @@ PyMethodDef kThroesDefs[] = {
 };
 
 }  // namespace
+
+int broadcast_exploding_entry(PyObject* ship, PyObject* killer) {
+    return broadcast_exploding(ship, killer);
+}
+
+double lifetime_unset() { return kLifetimeUnset; }
 
 int ship_begin(PyObject* ship, PyObject* killer) {
     if (ship == Py_None) return 0;

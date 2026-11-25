@@ -90,6 +90,27 @@ int maybe_become_rock(PyObject* ship);
 // THE ROCK METHODS' log (SetAI of a rock with a non-None AI). 0, or -1.
 int log_set_ai_ignored(PyObject* rock);
 
+// THE ROCK DEATH (the deleted rocks.death.begin and _life; T20 slice
+// 20-R2; the frozen Python is tests/helpers/rock_death_oracle.py; the
+// binding rock_death_begin_entry is engine.rocks.death.begin): the thread
+// first (RuntimeError off the main thread, nothing written); None: nothing;
+// a rock that is no ObjectClass (by its real type) TypeError. Then, in the
+// deleted Python's order: a rock already in the dying table
+// (countdown_walks.h) or IsDead(): nothing; SetDying(True); its
+// GetContainingSet and GetName; RunDeathScript in the presentation scope
+// (presentation_rng.h; an Exception swallowed "rock death script"); the
+// ET_OBJECT_EXPLODING broadcast (death_native.h); SetCollisionsOn(0); the
+// lifetime READ AFTER the script (GetLifeTime below 1e6, else, or on an
+// Exception, kRockDeathLife 0.5) into the dying table; then THE BREAK-UP
+// CALL (an Exception swallowed "rock breakup"), or for a set-less rock the
+// warning "set-less dying rock: no breakup" once until
+// rock_death_reset (reset_setless_warning). Every App method is its C
+// function (call_fixed: an override is never asked, and the App-call
+// observer never saw these calls). No row pointer is held: the death
+// script and the broadcast run Python. 0, or -1 with the error.
+int begin(PyObject* rock, PyObject* killer);
+void reset_setless_warning();
+
 // THE BREAK-UP CALL (T20 slice 20-R0): the rock death's break-up and the
 // break-up's ghosting as their callers make them. Each asks its TEST-ONLY
 // observer first (THE ROCK-DEATH OBSERVERS: rock_death_set_breakup_observer

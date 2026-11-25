@@ -9,6 +9,7 @@
 
 #include "objects_native.h"
 #include "countdown_walks.h"
+#include "rocks_native.h"
 #include "cxx_errors.h"
 #include "death_native.h"
 #include "subsystem_deliveries.h"
@@ -153,6 +154,10 @@ int cascade_schedule(PyObject* ship) {
     return 0;
 }
 
+void rock_begin(PyObject* rock, double life) {
+    cw::rock_begin(rocks(), py::reinterpret_borrow<Obj>(rock), life);
+}
+
 bool rock_is_dying(PyObject* rock) {
     return cw::rock_is_dying(rocks(), py::reinterpret_borrow<Obj>(rock), same);
 }
@@ -262,7 +267,13 @@ void install(py::module_& m) {
         },
         py::arg("dt"), "rocks.death.advance's countdown (after the ghosts).");
     m.def(
-        "rock_death_reset", [] { cw::rock_reset(rocks()); }, "Empty the rock death table.");
+        "rock_death_reset",
+        [] {
+            cw::rock_reset(rocks());
+            rocks::reset_setless_warning();
+        },
+        "Empty the rock death table (and re-arm the C rock death's set-less warning: "
+        "rocks_native.h THE ROCK DEATH).");
     m.def(
         "rock_death_entries",
         [] {

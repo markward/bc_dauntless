@@ -8,6 +8,9 @@
 #include "ships_native.h"
 #include "dev_log.h"
 #include "store_offmain.h"
+#include "countdown_walks.h"
+#include "death_native.h"
+#include "presentation_rng.h"
 
 #include <algorithm>
 #include <cstring>
@@ -661,6 +664,73 @@ PyObject* py_strip_inward(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return Py_BuildValue("(ddd)", out[0], out[1], out[2]);
 }
 
+// ── THE ROCK DEATH (the deleted rocks.death.begin; T20 slice 20-R2) ─────────
+
+constexpr double kRockDeathLife = 0.5;  // rocks.death.kRockDeathLife
+bool g_warned_setless = false;          // the set-less warning, once per reset
+
+// `rock.<name>(*args)` as native code calls it: its C function (THE RULE,
+// method_table.h). The deleted Python called these by plain attribute, so
+// the C call is call_fixed (the App-call observer never saw them; Ruling
+// CPA-55). nullptr with no error: no App class declares it (*missing).
+PyObject* fixed_call(PyObject* rock, const char* name, PyObject* const* args,
+                     Py_ssize_t nargs, bool* missing) {
+    *missing = false;
+    const mt::Entry* e = mt::resolve_fixed(rock, name);
+    if (e == nullptr) {
+        *missing = true;
+        return nullptr;
+    }
+    return mt::call_fixed(*e, rock, args, nargs);
+}
+
+// fixed_call, a name every ObjectClass rock has: TypeError when missing.
+PyObject* rock_call(PyObject* rock, const char* name, std::initializer_list<PyObject*> args) {
+    bool missing = false;
+    PyObject* r = fixed_call(rock, name, args.begin(), static_cast<Py_ssize_t>(args.size()),
+                             &missing);
+    if (missing)
+        PyErr_Format(PyExc_TypeError, "rock_death.begin: no C %s on %.200s", name,
+                     Py_TYPE(rock)->tp_name);
+    return r;
+}
+
+// dev_mode.log_swallowed(what, <the error set>) for an Exception (0), any
+// other error left set (-1): the C log (dev_log.h).
+int swallow(const char* what) {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t, *v, *tb;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    if (tb != nullptr) PyException_SetTraceback(v, tb);
+    Ref et(t), ev(v), etb(tb);
+    PyObject* saved = PyErr_GetHandledException();
+    PyErr_SetHandledException(ev.get());
+    Ref w(PyUnicode_FromString(what));
+    const int r = w ? dev_log::log_swallowed(w.get(), ev.get()) : -1;
+    PyErr_SetHandledException(saved);
+    Py_XDECREF(saved);
+    return r < 0 ? -1 : 0;
+}
+
+// _life: kRockDeathLife unless a lifetime was set (below BC's 1e6 "unset"
+// sentinel); an Exception reading it is kRockDeathLife. 0, or -1.
+int life_of(PyObject* rock, double* out) {
+    *out = kRockDeathLife;
+    Ref raw(rock_call(rock, "GetLifeTime", {}));
+    Ref f(raw ? PyNumber_Float(raw.get()) : nullptr);
+    if (!f) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    const double life = PyFloat_AS_DOUBLE(f.get());
+    if (life < death::lifetime_unset()) *out = life;
+    return 0;
+}
+
+PyObject* py_begin(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames);
+
 // ── THE ROCK-DEATH OBSERVERS (TEST-ONLY; T20 slice 20-R0, rocks_native.h) ──
 
 // Null in production. Strong references.
@@ -731,6 +801,14 @@ PyObject* py_break_up(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObje
     Py_RETURN_NONE;
 }
 
+PyObject* py_begin(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    static const char* const kNames[] = {"rock", "killer"};
+    PyObject* got[2];
+    if (bind_args("begin", kNames, 2, 1, args, nargs, kwnames, got) < 0) return nullptr;
+    if (begin(got[0], got[1] != nullptr ? got[1] : Py_None) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyObject* py_ghost(PyObject*, PyObject* objs) {
     if (call_ghost(objs) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -772,6 +850,9 @@ PyMethodDef kDefs[] = {
      "TEST-ONLY: every break-up's ghosting becomes fn(objs, body) in place of the ghosting; "
      "body(objs) runs it (None, or no argument: off; tests/helpers/rock_breakup_seam.py; "
      "rocks_native.h THE ROCK-DEATH OBSERVERS)."},
+    {"rock_death_begin_entry", cxx_errors::meth<&py_begin>(), METH_FASTCALL | METH_KEYWORDS,
+     "rock_death_begin_entry(rock, killer=None): THE ROCK DEATH (rocks_native.h). "
+     "engine.rocks.death.begin is this function."},
     {"rock_death_break_up", cxx_errors::meth<&py_break_up>(), METH_FASTCALL | METH_KEYWORDS,
      "rock_death_break_up(rock, pSet, name, killer=None): the rock death's break-up as its "
      "caller makes it (rocks_native.h THE BREAK-UP CALL)."},
@@ -831,6 +912,69 @@ int maybe_become_rock(PyObject* ship) {
     if (eq <= 0) return eq;
     return become_rock(ship) < 0 ? -1 : 1;
 }
+
+int begin(PyObject* rock, PyObject* killer) {
+    if (main_first("rock_death.begin") < 0) return -1;  // AB-2: the thread first
+    if (rock == Py_None) return 0;
+    if (objects::is_object_class(rock) != 1) {
+        PyErr_Format(PyExc_TypeError, "rock_death.begin: a rock is an ObjectClass, not %.200s",
+                     Py_TYPE(rock)->tp_name);
+        return -1;
+    }
+    if (countdown_walks::rock_is_dying(rock)) return 0;
+    {
+        Ref dead(rock_call(rock, "IsDead", {}));
+        const int t = dead ? PyObject_IsTrue(dead.get()) : -1;
+        if (t != 0) return t < 0 ? -1 : 0;
+    }
+    if (Ref r(rock_call(rock, "SetDying", {Py_True})); !r) return -1;
+    Ref pset(rock_call(rock, "GetContainingSet", {}));
+    if (!pset) return -1;
+    Ref name(rock_call(rock, "GetName", {}));
+    if (!name) return -1;
+    // The death script in the presentation scope, as a ship's (ruling R1);
+    // raise-safe. A rock no App class gives RunDeathScript runs none (the
+    // deleted call met TGObject's silent stub).
+    {
+        bool missing = false;
+        Ref r;
+        {
+            presrng::Scope scope;
+            r.reset(fixed_call(rock, "RunDeathScript", nullptr, 0, &missing));
+        }
+        if (!r && !missing && swallow("rock death script") < 0) return -1;
+    }
+    if (death::broadcast_exploding_entry(rock, killer) < 0) return -1;
+    // The parent stops colliding at once (E1M2's authored death script does
+    // the same), so the grind path cannot damage the pieces born inside it.
+    {
+        Ref zero(PyLong_FromLong(0));
+        if (!zero) return -1;
+        if (Ref r(rock_call(rock, "SetCollisionsOn", {zero.get()})); !r) return -1;
+    }
+    // The lifetime AFTER the death script: that is where E1M2 sets it.
+    double life;
+    if (life_of(rock, &life) < 0) return -1;
+    countdown_walks::rock_begin(rock, life);
+    if (pset.get() != Py_None) {
+        if (call_break_up(rock, pset.get(), name.get(), killer) < 0 &&
+            swallow("rock breakup") < 0)
+            return -1;
+        return 0;
+    }
+    // Pieces need a set to join, so a set-less rock cannot break up, and
+    // the countdown drops it without a retire. Say so once, not silently.
+    if (!g_warned_setless) {
+        g_warned_setless = true;
+        Ref text(PyObject_Str(name.get()));
+        Ref err(text ? PyObject_CallOneArg(PyExc_RuntimeError, text.get()) : nullptr);
+        Ref what(err ? PyUnicode_FromString("set-less dying rock: no breakup") : nullptr);
+        if (!what || dev_log::log_swallowed(what.get(), err.get()) < 0) return -1;
+    }
+    return 0;
+}
+
+void reset_setless_warning() { g_warned_setless = false; }
 
 int call_break_up(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer) {
     if (main_first("rock death break-up") < 0) return -1;

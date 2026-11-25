@@ -35,7 +35,6 @@ kMaxQueuedSpecs = 256
 # native/src/host/rock_ghosts.h): a C table of {a, b, time_left}, appended
 # by _ghost(), walked first by advance().
 _vfx_specs: list = []
-_warned_setless = False
 
 
 @dataclass(frozen=True)
@@ -54,52 +53,12 @@ entries = _h.rock_death_entries
 ghost_entries = _h.ghosts_entries
 
 
-def _life(rock) -> float:
-    """kRockDeathLife unless a lifetime was set (below BC's 1e6 "unset"
-    sentinel, the boundary death_cascade.roll_duration also uses)."""
-    from engine.appc.death_cascade import LIFETIME_UNSET
-    try:
-        life = float(rock.GetLifeTime())
-    except Exception:
-        return kRockDeathLife
-    return life if life < LIFETIME_UNSET else kRockDeathLife
-
-
-def begin(rock, killer=None) -> None:
-    if rock is None or is_dying_rock(rock) or rock.IsDead():
-        return
-    rock.SetDying(True)
-    pSet = rock.GetContainingSet()
-    name = rock.GetName()
-    try:
-        # In the presentation scope, as a ship's (ship_death.begin; ruling R1).
-        from engine.appc import presentation_rng
-        with presentation_rng.scope():
-            rock.RunDeathScript()
-    except Exception as e:
-        dev_mode.log_swallowed("rock death script", e)
-    from engine.appc import ship_death
-    ship_death._broadcast_exploding(rock, killer)
-    # The parent stops colliding at once (E1M2's authored death script does
-    # the same), so the grind path cannot damage the pieces born inside it.
-    rock.SetCollisionsOn(0)
-    # Read the lifetime AFTER the death script: that is where E1M2 sets it.
-    _h.rock_death_begin(rock, _life(rock))
-    if pSet is not None:
-        try:
-            # Through C (rocks_native.h THE BREAK-UP CALL): its TEST-ONLY
-            # observer first, else _break_up by name.
-            _h.rock_death_break_up(rock, pSet, name, killer)
-        except Exception as e:
-            dev_mode.log_swallowed("rock breakup", e)
-    else:
-        # Pieces need a set to join, so a set-less rock cannot break up, and
-        # advance() drops it without a retire. Say so once, not silently.
-        global _warned_setless
-        if not _warned_setless:
-            _warned_setless = True
-            dev_mode.log_swallowed("set-less dying rock: no breakup",
-                                   RuntimeError(str(name)))
+#: THE ROCK DEATH (native/src/host/rocks_native.h; T20 slice 20-R2; the
+#: deleted Python is tests/helpers/rock_death_oracle.py): `begin(rock,
+#: killer=None)` -- the death script (presentation scope), ET_OBJECT_EXPLODING,
+#: collisions off, the lifetime read after the script into the dying table,
+#: then the break-up (or, set-less, a warning once per reset()).
+begin = _h.rock_death_begin_entry
 
 
 def _is_immovable(obj) -> bool:
@@ -303,9 +262,7 @@ def drain_death_vfx() -> list:
 
 
 def reset() -> None:
-    global _warned_setless
-    _warned_setless = False
-    _h.rock_death_reset()
+    _h.rock_death_reset()       # the dying table and the set-less warning
     _h.ghosts_clear()
     _vfx_specs.clear()
 
