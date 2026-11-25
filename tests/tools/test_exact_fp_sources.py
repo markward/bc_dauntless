@@ -42,12 +42,14 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # five raw read bindings moved out of the deleted owned_descr.cc, listed
 # for the Debug -O2 as that file was, T20 slice 20-G1; row_register.cc: no
 # arithmetic, every object's construction runs it, listed for the Debug
-# -O2, T20 slice 20-E).
+# -O2, T20 slice 20-E; kernel_session.cc: no arithmetic, the kernel
+# sessions' shared pieces moved out of host_bindings.cc (Debug -O2 as it),
+# T20 slice 20-I1a).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
     r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
-    r"|watcher_native|combat_raw_reads|row_register)\.cc$")
+    r"|watcher_native|combat_raw_reads|row_register|kernel_session)\.cc$")
 
 
 def _code(text):

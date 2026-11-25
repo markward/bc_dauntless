@@ -1,0 +1,223 @@
+// native/src/host/kernel_session.h
+//
+// THE KERNEL SESSION, shared (T20 slice 20-I1a, commit 1; Ruling T20-6
+// I1-2): what every native kernel driver reuses -- the K1 session
+// (host_bindings.cc, namespace k1session; Stage 5b Task 2) first, the K2,
+// K0 and tractor drivers (kernel_drivers.h) after it. Moved out of
+// k1session unchanged ("never a new per-file copy"):
+//   * the error plumbing: rethrow_as_python, caught, chain, kernel;
+//   * Host: native_combat's, step_memo's and weapon_subsystems' globals and
+//     the interned names the bodies read in place;
+//   * the entry's pieces (_k1_entry): require_configured (native_combat.
+//     _require_live's RuntimeError and text), drain_due (a recorded row
+//     free, native_base.h, or a non-empty off-main queue, offmain_queue.h),
+//     launches_stale, parts_stale, and `entry` itself;
+//   * the clocks (_k1_clocks' replicas): weapons_now, memo_active,
+//     drift_now;
+//   * the K1 compute stack (_k1_compute_enter / _exit): compute_enter,
+//     compute_exit, over compute_take (host_bindings.cc's accumulators);
+//   * the session's own deferral (effect_queue.session / session_ended):
+//     `session(h, body)` runs `body()` inside it;
+//   * set_applier (combat_set_applier).
+// Every function: the GIL held, a Python error as py::error_already_set.
+// References are raw (Ref), not py::object: a Debug build's py::object
+// checks the GIL on every inc/dec. Our design throughout.
+#pragma once
+
+#include <Python.h>
+
+#include <cstdint>
+#include <initializer_list>
+
+#include <pybind11/pybind11.h>
+
+#include "dauntless/combat/mirror.h"
+#include "effect_drain.h"
+#include "pyhelp.h"
+
+namespace dauntless::host::kernel_session {
+
+namespace py = pybind11;
+namespace cb = dauntless::combat;
+
+// The owned-reference helpers (pyhelp, shared).
+using pyhelp::borrow;
+using pyhelp::boundary;
+using pyhelp::call;
+using pyhelp::global;
+using pyhelp::lookup_attr;
+using pyhelp::own;
+using pyhelp::Ref;
+using pyhelp::truth;
+
+// Inside a catch block: the in-flight exception as a Python error
+// (py::error_already_set), a C++ one translated as pybind translates it at
+// a binding's boundary.
+[[noreturn]] void rethrow_as_python();
+
+// Inside a catch block: the in-flight exception, as a Python error.
+py::error_already_set caught();
+
+// `x` raised while `e` was being handled: Python's implicit chaining.
+void chain(py::error_already_set& x, const py::error_already_set& e);
+
+// A kernel call, as the binding that made it raised.
+template <class F>
+auto kernel(F&& f) -> decltype(f()) {
+    try {
+        return f();
+    } catch (...) {
+        rethrow_as_python();
+    }
+}
+
+struct Host {
+    PyObject* nc_d;     // native_combat's globals (the module is held)
+    PyObject* sm_d;     // engine.core.step_memo's
+    PyObject* ws;       // weapon_subsystems (held)
+    // Interned names.
+    PyObject *s_enabled;
+    PyObject *s_drain, *s_pulse_stale, *s_pulse_modules;
+    PyObject *s_refresh_stale_launches, *s_part_swept;
+    PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
+    PyObject *s_App, *s_g_kUtopiaModule;
+    PyObject *s_GetGameTime, *s_game_time, *s_depth;
+    PyObject *s_active, *s_k1_compute, *s_k1_compute_enter;
+    PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
+    PyObject *s_k1_log_kernel_no_fires, *s_k1_no_fire;
+    PyObject *s_add_note, *s_notes, *s_name;
+    PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
+    PyObject *s_TGPoint3, *s_x, *s_y, *s_z;
+    PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
+    PyObject *zero, *one, *kind_shift, *k1_index, *float_zero;
+};
+
+
+Host& host();
+
+// `name(*args)`, the module function `name` of globals `d`.
+Ref call_global(PyObject* d, PyObject* name, std::initializer_list<PyObject*> args);
+
+double as_double(PyObject* o);
+
+// `_slot_of(obj)`: the row handle `obj` carries (native_base.h) as an int,
+// or a null Ref for None (no row, or no NativeBase).
+Ref slot_of(Host&, PyObject* obj);
+
+// `(slot >> _KIND_SHIFT) != _kind(<kind>)` -- false: of that kind.
+bool other_kind(Host& h, PyObject* slot, cb::Kind kind);
+
+std::int64_t as_handle(PyObject* slot);
+
+// ── The entry (_k1_entry) ─────────────────────────────────────────────────
+
+// The mirror configured, or RuntimeError naming configure() (Stage 7a spec
+// §2.4): native_combat._require_live's text, `_enabled` read in place.
+void require_configured(Host& h);
+
+// Whether the entry calls drain(): a recorded row free (native_base.h) or a
+// non-empty off-main queue (offmain_queue.h).
+bool drain_due();
+
+// Whether _refresh_stale_launches() has anything to do.
+bool launches_stale(Host& h);
+
+// Whether resolve_stale_part_slots(ships) has anything to do (its own
+// early outs, read in place). Called past require_configured.
+bool parts_stale(Host& h);
+
+struct Clocks {
+    double now;
+    bool use_memo;
+    double drift;
+};
+
+
+// `import App`: sys.modules' entry, else the import.
+Ref import_app(Host& h);
+
+// weapon_subsystems._game_time(): float(App.g_kUtopiaModule.GetGameTime());
+// on any error, the Python clock (which logs the swallow and answers 0.0).
+double weapons_now(Host& h);
+
+// step_memo.active(): `_depth > 0`.
+bool memo_active(Host& h);
+
+// The nebula drift clock (sensor_queries.h drift_now).
+double drift_now(Host&);
+
+// _k1_entry(ships): `ships_of()` builds the ship list, only when the part
+// slots need it.
+template <class ShipsOf>
+Clocks entry(Host& h, ShipsOf&& ships_of) {
+    require_configured(h);
+    if (drain_due()) call_global(h.nc_d, h.s_drain, {});
+    if (launches_stale(h)) call_global(h.nc_d, h.s_refresh_stale_launches, {});
+    if (parts_stale(h)) {
+        Ref ships = ships_of();
+        call_global(h.nc_d, h.s_resolve_stale_part_slots, {ships.p});
+    }
+    Clocks c;
+    c.now = weapons_now(h);
+    c.use_memo = memo_active(h);
+    c.drift = drift_now(h);
+    return c;
+}
+
+// ── The compute timers ─────────────────────────────────────────────────────
+
+// Kernel `kernel`'s compute since the last take, then zeroed (host_bindings.
+// cc's accumulators; combat_compute_take's read). 0 <= kernel < the count.
+struct ComputeTaken {
+    double ms;
+    std::int64_t calls;
+};
+ComputeTaken compute_take(int kernel);
+
+// _k1_compute_enter / _k1_compute_exit (spec B12).
+void compute_enter(Host& h);
+void compute_exit(Host& h);
+
+// ── The session's deferral (effect_queue.session / session_ended) ─────────
+
+// session_ended(): `if not deferring(): flush(boundary=False)`.
+void session_ended(Host&);
+
+// The body's exception `body` gets the delivery error `x` as notes.
+void note_delivery_error(Host& h, PyObject* body, PyObject* x);
+
+// combat_set_applier(ctx): the previous context (owned).
+Ref set_applier(PyObject* ctx);
+
+// effect_queue.session() around the body.
+template <class Body>
+Ref session(Host& h, Body&& body) {
+    namespace drain = dauntless::host::effect_drain;
+    if (drain::deferring()) return body();   // the enclosing one delivers
+    const std::uint64_t epoch = drain::session_enter();
+    Ref r;
+    try {
+        r = body();
+    } catch (...) {
+        // except BaseException as body: deliver, a delivery error noted
+        py::error_already_set err = caught();
+        try {
+            if (drain::session_exit(epoch)) {
+                try {
+                    session_ended(h);
+                } catch (py::error_already_set& x) {
+                    if (!x.matches(PyExc_Exception)) throw;
+                    note_delivery_error(h, err.value().ptr(), x.value().ptr());
+                }
+            }
+        } catch (py::error_already_set& x) {
+            chain(x, err);
+            throw;
+        }
+        throw err;
+    }
+    if (drain::session_exit(epoch)) session_ended(h);
+    return r;
+}
+
+}  // namespace dauntless::host::kernel_session

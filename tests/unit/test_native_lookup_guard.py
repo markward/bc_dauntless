@@ -804,15 +804,14 @@ HELPERS = {
     (_HB + "host_bindings.cc", "fireupd::attr_of"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fireupd::getattr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fireupd::mod_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "k1session::call_global"): H(name=1),
-    (_HB + "host_bindings.cc", "k1session::host::h::globals_of"): H(mod=0),
     (_HB + "host_bindings.cc", "ppentry::call_on_class"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "ppentry::ncall"): H(name=2, gated=True),
     (_HB + "host_bindings.cc", "ppentry::sdk_call"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "proxnear::call_planet"): H(name=0),
     (_HB + "host_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
-    (_HB + "host_bindings.cc", "pyhelp::lookup_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
+    (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
+    (_HB + "pyhelp.h", "pyhelp::lookup_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::call1"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::ncall0"): H(name=2, gated=True),
@@ -1173,7 +1172,7 @@ ALLOW = {
     (_HB + "sensor_queries.cc", "sensor_queries::occ_now"): (("GetGameTime",), _CLOCK),
     # host_bindings.cc: the native SDK-script stand-ins (OD-C8) and their clocks (OD-C7)
     (_HB + "host_bindings.cc", "avoid::filtered_live"): (("IsTypeOf",), _SDK),
-    (_HB + "host_bindings.cc", "k1session::weapons_now"): (("GetGameTime",), _CLOCK),
+    (_HB + "kernel_session.cc", "kernel_session::weapons_now"): (("GetGameTime",), _CLOCK),
     (_HB + "host_bindings.cc", "k1session::system_ships"): (("GetParentShip",), _SDK),
     (_HB + "host_bindings.cc", "startfire::base_python"): (
         ("GetParentShip", "_can_engage"), _SDK),
@@ -1381,7 +1380,7 @@ UNRESOLVED_ALLOW = {
     (_HB + "hit_present.cc", "hit_present::dispatch"): (
         ("st().py->play_audio",), "a callout table entry (module, attribute) installed from "
                                   "Python, read at use"),
-    (_HB + "host_bindings.cc", "k1session::launches_stale"): (
+    (_HB + "kernel_session.cc", "kernel_session::launches_stale"): (
         ("script",), "the pulse-module table's keys (data), looked up in sys.modules"),
     (_HB + "method_getters.cc", "method_getters::install_slot"): (
         ("s",), "a SLOT row's attribute (the getter pool's data)"),
