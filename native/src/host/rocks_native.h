@@ -111,14 +111,46 @@ int log_set_ai_ignored(PyObject* rock);
 int begin(PyObject* rock, PyObject* killer);
 void reset_setless_warning();
 
-// THE BREAK-UP CALL (T20 slice 20-R0): the rock death's break-up and the
-// break-up's ghosting as their callers make them. Each asks its TEST-ONLY
-// observer first (THE ROCK-DEATH OBSERVERS: rock_death_set_breakup_observer
-// fn(rock, pSet, name, killer, body), rock_death_set_ghost_observer fn(objs,
-// body); null in production; tests/helpers/rock_breakup_seam.py), which
-// stands in for the body; else the body: engine.rocks.death._break_up /
-// _ghost, read by name at each call (the Python bodies, until 20-R3). Main
-// thread first. 0, or -1 with the error.
+// THE BREAK-UP CALL (T20 slices 20-R0, 20-R3a): the rock death's break-up
+// and the break-up's ghosting as their callers make them. Each asks its
+// TEST-ONLY observer first (THE ROCK-DEATH OBSERVERS:
+// rock_death_set_breakup_observer fn(rock, pSet, name, killer, body),
+// rock_death_set_ghost_observer fn(objs, body); null in production;
+// tests/helpers/rock_breakup_seam.py), which stands in for the body and is
+// handed its binding (rock_death_break_up_body / rock_death_ghost_body);
+// else the C body, called directly: THE BREAK-UP (below) / rock_ghosts.h THE
+// GHOSTING. Main thread first. 0, or -1 with the error.
+//
+// THE BREAK-UP (the deleted rocks.death._break_up, _is_immovable,
+// _killer_centre; T20 slice 20-R3a; the frozen Python is tests/helpers/
+// rock_breakup_oracle.py), in the deleted order: the killer (none when it
+// is the rock); an immovable one (a Planet by its REAL type, else its C
+// IsImmobile, a type no App class declares it on probed on its type; an
+// Exception swallowed "rock killer IsImmobile") gives its centre in pSet's
+// frame (its containing set, frames_rows offset_between_sets, its
+// GetWorldLocation; None when not comparable; an Exception swallowed "rock
+// killer centre"). The rock's GetWorldLocation / GetWorldRotation /
+// GetVelocityTG, its effective radius (GetBaseRadius, else the hull's
+// GetRadius, x GetScale), the hull's GetMaxCondition (no hull:
+// stats.size_hull), GetMass, `_rock_family` / `_rock_generation` from its
+// dict; the death VFX (death.DeathVfxSpec through death._enqueue); the plan
+// (the C plan, or the TEST-ONLY rock_death_set_plan_observer fn(name,
+// radius, generation, body)); per piece d = R . offset, at = loc + d x
+// radius x 0.5, vel = v + d x breakup.kSeparationSpeedGU (read at use),
+// stripped inward against the centre, ang = (d.y, d.z, d.x) x
+// breakup.kTumbleRate; a major: its name ("<name> - Remnant" or
+// "<name>-<i>"), skipped and logged "rock piece name collision" when the
+// set holds it, engine.rocks.rock.RockClass_Create (a Python callee read
+// at the call) with the piece hull and mass (stats.piece_hull / piece_mass
+// in C), `_rock_generation`, the IsTargetable / IsScannable / IsHailable
+// copies, SetTargetable(0) unless the remnant's BUILT radius reaches
+// breakup.kTargetableMinRadiusGU, SetTranslateXYZ, SetMatrixRotation,
+// _publish_velocity, SetAngularVelocity, pSet.AddObjectToSet. Then the
+// ghosting of [rock] + pieces + [killer] (when a piece was made), and last
+// minors.register_free_cloud(minors.FreeCloudSpec(...)) (Python callees)
+// with App.g_kUtopiaModule.GetGameTime() and THE DEBRIS. Every App method
+// on the rock and its pieces is its C function (call_fixed). No row
+// pointer is held: the factory, AddObjectToSet and the cloud run Python.
 int call_break_up(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer);
 int call_ghost(PyObject* objs);
 
