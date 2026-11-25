@@ -49,8 +49,8 @@ OWNED_NAMES = frozenset({
     # `_turn_goal_owns_setpoint` left with T20 slice 20-M1: the ship's native
     # record's members, tests/helpers/ship_members.py NAMES; and
     # `_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
-    # `_acceleration` and `_target_angular_velocity_fraction` with 20-M2.)
-    "_ai_next_walk_due",
+    # `_acceleration`, `_target_angular_velocity_fraction` and
+    # `_ai_next_walk_due` with 20-M2.)
     # (the articulation pose state: the ship's native record's members
     # since C runtime phase 2 Task 16, articulation_native.h)
     # (Stage 3c's torpedo fields the row owned left with C runtime phase 2
@@ -77,8 +77,8 @@ OWNED_NAMES = frozenset({
     # `_scale`, `_mass` and `_static` collide with UI and character fields:
     # those lines carry escapes. (The ship's slots, consumers, target, lock,
     # offsets, AI root and flags are its native record since C runtime
-    # phase 2 Task 13 fix round 1: no descriptor owns them.)
-    "_shield_hull_box",
+    # phase 2 Task 13 fix round 1: no descriptor owns them; `_shield_hull_box`
+    # since T20 slice 20-M2.)
     # (B4's `_scale`, `_hidden`, `_mass`, `_static`, the splash: native
     # record members since Task 8.)
     # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak

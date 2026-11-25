@@ -12,7 +12,8 @@ setpoint or goal write clears `_turn_goal_owns_setpoint`, and a value the
 record cannot hold raises TypeError), and its body rate, drift snapshot,
 keyboard turn fraction, velocity vector and commanded acceleration (20-M2:
 a point reads a fresh TGPoint3, an unset body rate reads AttributeError as
-the deleted attribute did). Until T20 a test reached them
+the deleted attribute did), its cached shield hull box and its AI due stamp
+(20-M2). Until T20 a test reached them
 through 22 class attributes of these names (ships._ShipField, a test-only
 bridge); they are deleted, and a write to an old name would make a plain
 instance attribute nothing reads. ``put`` is the bridge's raw write
@@ -47,7 +48,12 @@ NAMES = (
     # the motion law's velocity vector `(vx, vy, vz, speed)` and its
     # commanded acceleration `(ax, ay, az)` (a tuple of floats or None).
     "_current_angular_velocity", "_drift_velocity",
-    "_target_angular_velocity_fraction", "_motion_vel", "_acceleration")
+    "_target_angular_velocity_fraction", "_motion_vel", "_acceleration",
+    # ... and its last two owned descriptors': the cached shield hull box
+    # (None, or ((cx, cy, cz), (hx, hy, hz)); a write of anything else is
+    # refused, counted in setter_refusals) and the AI roster's due stamp (a
+    # float; NaN = no stamp).
+    "_shield_hull_box", "_ai_next_walk_due")
 
 _NAMES = frozenset(NAMES)
 

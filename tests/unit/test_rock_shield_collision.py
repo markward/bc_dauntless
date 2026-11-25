@@ -12,6 +12,7 @@ sqrt(3) x that = (1.732, 5.196, 0.866). The hull sphere is |h| = 3.2, contact
 radius 0.8 x 3.2 = 2.56 -- the bubble is FURTHER out than the hull sphere
 forward and NEARER in dorsally, so both axes discriminate.
 """
+from tests.helpers import ship_members
 import math
 from engine.appc import collision_state
 
@@ -320,7 +321,7 @@ def test_no_hull_box_hull_contact_but_shields_still_absorb():
     """No cached hull box = no bubble geometry: the hull sphere is the
     contact, but raised shields still take the ship's share."""
     ship = _ship()
-    del ship._shield_hull_box
+    ship_members.put(ship, _shield_hull_box=None)
     reach = HULL_R * collisions.COLLISION_RADIUS_SCALE + ROCK_R
     rock = _rock((0.0, reach - 0.01, 0.0), (0.0, -5.0, 0.0))
     share_one_set(ship, rock)

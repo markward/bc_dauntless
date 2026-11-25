@@ -774,10 +774,10 @@ def _stale_stamp_scene(mp):
     _install(ship, _plist(ship, "Root", (1, _leaf(ship, "L", interval=0.5))))
 
     def stale():
-        ship._ai_next_walk_due = 300.0
+        ship_members.put(ship, _ai_next_walk_due=300.0)
 
     def inside():
-        ship._ai_next_walk_due = 31 / 60.0 + 3.5 / 60.0
+        ship_members.put(ship, _ai_next_walk_due=31 / 60.0 + 3.5 / 60.0)
     return _scene_of(mp, [ship], {0: stale, 10: stale, 30: inside})
 
 
@@ -1073,7 +1073,7 @@ def test_sleeping_ship_costs_no_python(monkeypatch):
     roster_sets(monkeypatch, [("S1", [a, rock]), ("S2", [b])])
     drv.tick_all_ai(1 / 60.0)                   # walked once: stamped
     assert (a_leaf.n, b_leaf.n) == (1, 1)
-    assert a._ai_next_walk_due > 1 / 60.0 and b._ai_next_walk_due > 1 / 60.0
+    assert ship_members.get(a, '_ai_next_walk_due') > 1 / 60.0 and ship_members.get(b, '_ai_next_walk_due') > 1 / 60.0
     calls = _python_calls(drv.tick_all_ai, 2 / 60.0)
     assert (a_leaf.n, b_leaf.n) == (1, 1)       # both slept
     assert set(calls) <= _FORWARDER_CALLS, calls
@@ -1277,7 +1277,7 @@ def _lifetime_scene(mp):
     def stamp(ship, i):
         # A past stamp so the ship is walked. The row holds a double now
         # (Stage 3c Task 9), so no probe object can be the stamp.
-        ship._ai_next_walk_due = 0.0
+        ship_members.put(ship, _ai_next_walk_due=0.0)
 
     def step(i):
         clock["i"] = i

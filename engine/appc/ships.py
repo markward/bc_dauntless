@@ -2,7 +2,10 @@ from engine.appc import c_getters as _c_getters
 from engine.appc.objects import DamageableObject
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import PoweredSubsystem
-from engine.appc import native_combat
+# (No name of native_combat is used here since T20 slice 20-M2 deleted the
+# last owned descriptor; the import is kept for its place in the import
+# order until native_combat is gutted, 20-Z.)
+from engine.appc import native_combat  # noqa: F401
 import engine.dev_mode as dev_mode
 
 # A plain import: c_getters (imported above) already requires the host
@@ -20,13 +23,15 @@ class ShipClass(DamageableObject):
     YELLOW_ALERT = 1
     RED_ALERT = 2
 
-    # The cached shield hull box the K2 beam kernel reads (rebound, never
-    # mutated): None, or ((cx, cy, cz), (hx, hy, hz)); reads None when
-    # unset, `del` writes None (OwnedHullBox; spec 2026-11-18 §8.4). The
-    # subsystem slots, the target, the lock, the Manual Aim pair and the
-    # hurtable / invincible flags are not descriptors: see the row-backed
+    # The cached shield hull box the K2 beam kernel reads (None, or ((cx,
+    # cy, cz), (hx, hy, hz)); spec 2026-11-18 §8.4) is the ship's native
+    # record's member (T20 slice 20-M2; native/src/host/ships_native.h): no
+    # attribute. The realize step writes it through the C method
+    # `_set_shield_hull_box` (host_loop._cache_shield_hull_box);
+    # combat._hull_box_for reads it (_dauntless_host.ship_shield_hull_box).
+    # The subsystem slots, the target, the lock, the Manual Aim pair and the
+    # hurtable / invincible flags are the record's too: see the row-backed
     # state below.
-    _shield_hull_box = native_combat.OwnedHullBox()
     # The articulation state (poses and in-flight transitions) and the
     # hardpoint leaf are the ship's native record's members, written by the
     # native articulation step and articulation's C queries
@@ -44,16 +49,13 @@ class ShipClass(DamageableObject):
     # GetAngularVelocity / GetAngularVelocityTG and GetAccelerationTG read
     # them in C; tests read and write them by name through
     # tests/helpers/ship_members.py.
-    # The AI roster's due stamp (an absolute game time), OWNED by the row
-    # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
-    # reads and writes it, the row is the only copy while the ship has one.
-    # An unstamped ship with a row reads NaN (the walk's "no stamp"). With
-    # no row it is a plain attribute the native roster never reads, which
-    # reads AttributeError until it is set: a row-less ship is walked every
-    # tick (counted, ai_driver.roster_refusals). A value the row cannot hold
-    # raises TypeError at the setter (native_combat.OwnedScalar).
-    _ai_next_walk_due = native_combat.OwnedScalar(
-        float, key="ai_next_walk_due")
+    # The AI roster's due stamp (an absolute game time; native App layer
+    # Stage 3c Task 9, spec 5.1; our design) is the ship's native record's
+    # member (T20 slice 20-M2): aitree.cc reads and writes the row; NaN is
+    # the walk's "no stamp". No attribute: the AI inspector reads it through
+    # _dauntless_host.ship_ai_walk_due. A ship with no row is not walked by
+    # the native roster's due rule at all: it is refused and counted
+    # (ai_driver.roster_refusals).
     # The sensor range a nebula scaled is the ship's native record member
     # (ObjectRow nebula_sensor_saved / nebula_sensor_base), written only by
     # the C deliveries (native/src/host/nebula_sensor.h; C runtime phase 2

@@ -26,6 +26,7 @@ refusal). Scenarios whose arms legitimately differ
 since Stage 3b (a refusal's outcome: the torpedo flies on, or a repeat is
 stepped once) run native only (_native_only).
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -449,7 +450,7 @@ def test_ttl_and_hit_expire_order(monkeypatch):
 
 
 def _shield_box(w, mp):
-    w.ships["Vorcha"]._shield_hull_box = ((0.0, 0.5, 0.0), (1.2, 2.5, 0.6))
+    ship_members.put(w.ships["Vorcha"], _shield_hull_box=((0.0, 0.5, 0.0), (1.2, 2.5, 0.6)))
 
 
 def test_bubble_hit_point_is_shield_point(monkeypatch):

@@ -48,7 +48,7 @@ def _target():
         ss.SetMaxShields(f, 4000.0)
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(0.0, 0.0, 0.0)
-    s._shield_hull_box = ((0.0, 0.0, 0.0), GALAXY_HALF)
+    ship_members.put(s, _shield_hull_box=((0.0, 0.0, 0.0), GALAXY_HALF))
     obj_members.put(s, _radius=math.sqrt(sum(v * v for v in GALAXY_HALF)))  # bounding sphere
     return s
 

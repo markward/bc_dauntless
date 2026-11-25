@@ -114,7 +114,7 @@ def _ship(aset, name, at, shielded=False):
         ss.SetMaxShields(f, 1000.0)
     ship.SetShieldSubsystem(ss)
     if shielded:
-        ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+        ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (4.0, 4.0, 4.0)))
     aset.AddObjectToSet(ship, name)
     return ship
 

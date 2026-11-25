@@ -4,6 +4,7 @@ Task 3): the one DONE record, the context dict and the queued rests
 tests/unit/test_presentation_observer_rows.py) of combat_k2_* on real ships (k2_beams.h documents every layout). The walk
 itself is pinned by the gtests (native/tests/combat/k2_beams_test.cc); the
 native-vs-Python differential is tests/unit/test_native_k2_dispatch.py."""
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
@@ -191,7 +192,7 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked(scene):
     pset, a, b, sys_ = scene
     k = _kinds()
     c = _ship(pset, "C", "galaxy", (0.0, 30.0, 0.0))
-    c._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+    ship_members.put(c, _shield_hull_box=((0.0, 0.0, 0.0), (4.0, 4.0, 4.0)))
     bank = _bank_in_arc(sys_, a, b)
 
     def walk(ships):

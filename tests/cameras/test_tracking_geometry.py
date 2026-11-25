@@ -2,6 +2,7 @@
 tactical-mode target camera. See:
     docs/superpowers/specs/2026-06-04-tracking-camera-rework-design.md
 """
+from tests.helpers import ship_members
 import math
 import pytest
 
@@ -332,7 +333,7 @@ def test_zoom_target_looks_at_the_box_centre_not_the_aim_point():
     from engine.appc.math import TGPoint3, TGMatrix3
     tc = _zoom_cam()
     tgt = _FakeShip(TGPoint3(0.0, 200.0, 0.0), TGMatrix3(), radius=10.0)
-    tgt._shield_hull_box = ((0.0, 0.0, 5.0), (4.0, 12.0, 3.0))   # centre 5 GU above
+    ship_members.put(tgt, _shield_hull_box=((0.0, 0.0, 5.0), (4.0, 12.0, 3.0)))   # centre 5 GU above
     eye, look_at, _ = tc.compute(
         player=_FakeShip(TGPoint3(0.0, 0.0, 0.0), TGMatrix3()), target=tgt,
         dt=None, aim_point=TGPoint3(3.0, 200.0, 0.0))
@@ -622,7 +623,7 @@ class _ScaledBoxShip(_Scaled):
 def _boxed(loc, scale=3.0):
     from engine.appc.math import TGMatrix3
     tgt = _ScaledBoxShip(loc, TGMatrix3(), radius=10.0, scale=scale)
-    tgt._shield_hull_box = ((0.0, 0.0, 5.0), (4.0, 12.0, 3.0))
+    ship_members.put(tgt, _shield_hull_box=((0.0, 0.0, 5.0), (4.0, 12.0, 3.0)))
     return tgt
 
 

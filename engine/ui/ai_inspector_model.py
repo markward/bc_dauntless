@@ -73,6 +73,16 @@ def _has_focus(ai) -> bool:
         return bool(_field(ai, "_has_focus", False))
 
 
+def _walk_due_of(ship):
+    """The AI roster's due stamp of `ship` (an absolute game time), or None:
+    no stamp yet, or `ship` is no ShipClass (the stamp is the ship's native
+    record's member, T20 slice 20-M2; anything else has none)."""
+    from engine.appc.ships import ShipClass
+    if not isinstance(ship, ShipClass):
+        return None
+    return _h.ship_ai_walk_due(ship)
+
+
 def _name_of(node, attr: str = "_name") -> str:
     getter = getattr(node, "GetName", None)
     if callable(getter):
@@ -628,9 +638,8 @@ def collect_all_ship_ai() -> List[dict]:
             row["target_subsystem"] = None
         # The sleep scheduler's stamp: if this sits far ahead of game time the
         # whole tree is being skipped, which no per-node status reveals.
-        due = getattr(ship, "_ai_next_walk_due", None)
-        # NaN is the owned row's "no stamp yet".
-        if isinstance(due, (int, float)) and due == due:
+        due = _walk_due_of(ship)
+        if due is not None:
             row["ai_next_walk_due"] = float(due)
             if now is not None:
                 row["ai_walk_due_in"] = float(due) - now

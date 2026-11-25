@@ -631,7 +631,7 @@ def _bubble_case(rng, w, i):
         half[rng.randrange(3)] = rng.choice((0.0, -1.0))
     if mode == 2:
         half[0] = NAN
-    ship._shield_hull_box = (tuple(centre), tuple(half))
+    ship_members.put(ship, _shield_hull_box=(tuple(centre), tuple(half)))
     obj_members.put(ship, _scale=rng.choice((1.0, 3.0, 0.0, -1.0, NAN, rng.uniform(0.1, 5.0))
                              ) if mode in (3, 4, 5) else 1.0)
     pos = ship.GetWorldLocation()
@@ -682,7 +682,7 @@ def test_bubble_nan_point_is_a_point_not_none(world):
     comes back, not None (map F16)."""
     w = world
     ship = w.galaxy
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), (10.0, 10.0, 10.0))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))
     origin = TGPoint3(NAN, 100.0, 0.0)
     d = TGPoint3(0.0, -1.0, 0.0)
     want = combat.shield_bubble_entry(ship, origin, d, 1000.0)
@@ -694,7 +694,7 @@ def test_bubble_nan_point_is_a_point_not_none(world):
 
 def test_bubble_without_a_box_is_none(world):
     w = world
-    w.galaxy._shield_hull_box = None
+    ship_members.put(w.galaxy, _shield_hull_box=None)
     o, d = TGPoint3(0.0, 500.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
     assert combat.shield_bubble_entry(w.galaxy, o, d, 1000.0) is None
     assert _h.combat_test_shield_bubble_entry(
@@ -702,8 +702,8 @@ def test_bubble_without_a_box_is_none(world):
     # Owned since Stage 7b Task 3: a malformed box is refused (counted) and
     # the row keeps its unset box (spec 2026-11-18 §5.2).
     with pytest.raises(TypeError):
-        w.galaxy._shield_hull_box = "malformed"
-    assert w.galaxy._shield_hull_box is None
+        ship_members.put(w.galaxy, _shield_hull_box="malformed")
+    assert ship_members.get(w.galaxy, '_shield_hull_box') is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 1000.0) is None
 
@@ -714,17 +714,17 @@ def test_deleting_the_hull_box_unsets_the_row(world):
     always exists and reads None when unset), so the kernel reads no box."""
     w = world
     o, d = TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
-    w.galaxy._shield_hull_box = ((0.0, 0.0, 0.0), (10.0, 10.0, 10.0))
+    ship_members.put(w.galaxy, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))
     assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is not None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is not None
-    del w.galaxy._shield_hull_box
-    assert w.galaxy._shield_hull_box is None
+    ship_members.put(w.galaxy, _shield_hull_box=None)
+    assert ship_members.get(w.galaxy, '_shield_hull_box') is None
     assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is None
-    del w.galaxy._shield_hull_box           # again: still None, no raise
-    assert w.galaxy._shield_hull_box is None
+    ship_members.put(w.galaxy, _shield_hull_box=None)           # again: still None, no raise
+    assert ship_members.get(w.galaxy, '_shield_hull_box') is None
 
 
 def test_stale_handle_throws(world):

@@ -49,6 +49,7 @@ can_detect latch, the incoming-torpedo table) and the full call and event
 logs; they must be equal. The native arm's kernel records are tallied, and
 every branch spec §7 lists must have happened IN THE KERNEL.
 """
+from tests.helpers import ship_members
 import random
 import time
 
@@ -223,10 +224,10 @@ class _Scene:
         for s in self.ships:
             s.SetRadius(RADIUS)
             if s.GetName() in BOXED:
-                s._shield_hull_box = HULL_BOX
+                ship_members.put(s, _shield_hull_box=HULL_BOX)
         self.by_name = {s.GetName(): s for s in self.ships}
         # Its box centre's length is one where `** 0.5` and sqrt differ.
-        self.by_name["SB-2"]._shield_hull_box = odd_hull_box
+        ship_members.put(self.by_name["SB-2"], _shield_hull_box=odd_hull_box)
         for s in self.ships:
             if s.GetContainingSet() is self.qb:
                 face(s, self.foe(random.Random(SEED + 2), s))

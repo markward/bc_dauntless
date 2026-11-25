@@ -186,19 +186,29 @@ def _hull_box_for(ship):
     """The ship's cached hull box as ``(centre, half_extents)`` in the body
     frame at the ship's CURRENT scale, or ``None``.
 
-    ``ship._shield_hull_box`` is written at spawn by the host loop's realize
-    step from the renderer's ``model_aabb`` (see
-    ``engine/host_loop.py`` ↦ ``_cache_shield_hull_box``), in world units at
-    ``GetScale() == 1``. The per-frame ``GetScale()`` multiplier is applied
-    here so a rescaled ship (DockWithStarbase, asteroid systems) keeps its
-    centre offset in step with the instance matrix.
+    The box is written at spawn by the host loop's realize step from the
+    renderer's ``model_aabb`` (see ``engine/host_loop.py`` ↦
+    ``_cache_shield_hull_box``), in world units at ``GetScale() == 1``. The
+    per-frame ``GetScale()`` multiplier is applied here so a rescaled ship
+    (DockWithStarbase, asteroid systems) keeps its centre offset in step
+    with the instance matrix.
+
+    A ship's box is its native record's member (T20 slice 20-M2: the
+    realize step writes it through ``ShipClass._set_shield_hull_box``),
+    read by type: an instance attribute of the old name on a ship is not
+    consulted. Anything else (a planet, a camera target that is no ship)
+    has no such member and answers its own attribute, if it carries one.
 
     Returns ``None`` for anything malformed or degenerate so the caller
     degrades to the raw-axis rule instead of raising inside a combat tick.
     ``_``-prefixed names raise ``AttributeError`` on the ``TGObject`` stub
     path (see ``engine/core/ids.py``), so ``getattr(..., None)`` is safe.
     """
-    box = getattr(ship, "_shield_hull_box", None)
+    from engine.appc.ships import ShipClass
+    if isinstance(ship, ShipClass):
+        box = _host.ship_shield_hull_box(ship)
+    else:
+        box = getattr(ship, "_shield_hull_box", None)
     try:
         centre, half = box
         cx, cy, cz = (float(v) for v in centre)

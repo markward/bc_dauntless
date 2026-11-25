@@ -162,7 +162,7 @@ class Scene:
             ss.SetMaxShields(f, shield)
         ship.SetShieldSubsystem(ss)
         if shielded:
-            ship._shield_hull_box = ((0.0, 0.0, 0.0), (box, box, box))
+            ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (box, box, box)))
         self.set.AddObjectToSet(ship, name)
         self.ships.append(ship)
         return ship

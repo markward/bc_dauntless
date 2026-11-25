@@ -26,6 +26,7 @@
 
 #include "dauntless/combat/mirror.h"
 
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <stdexcept>
@@ -104,7 +105,7 @@ struct Names {
         *consumers, *consumers_keep, *consumers_unnamed, *use_offset, *manual_offset,
         *hurtable, *invincible, *stationary, *alert_level, *ship_name, *ai_string,
         *model_filename, *death_explosion_sound, *death_script, *net_type, *object_emitters,
-        *chain_passed, *ships_module, *ship_class;
+        *chain_passed, *ships_module, *ship_class, *hull_box, *walk_due;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -980,6 +981,126 @@ void unpark_refs_body(PyObject* o, std::int64_t oh) {
 
 }  // namespace
 
+// ── The shield hull box and the AI due stamp (T20 slice 20-M2) ─────────────
+// The deleted ShipClass owned descriptors' state, the record's members:
+// `_shield_hull_box` (OwnedHullBox: _shield_hull_box_center / _half with
+// hull_box_set, the K2 face rule's and the collision's input) and
+// `_ai_next_walk_due` (the roster's absolute due time, NaN = no stamp;
+// aitree.cc reads and writes the row).
+
+namespace {
+
+// `v` as three floats: exactly a list or tuple of three ints and floats
+// (never a str or bytes), the deleted native_combat._numbers. 0, or -1
+// with the refusal (counted, TypeError, nothing written).
+int box_numbers(PyObject* whole, PyObject* v, const char* why, cb::Vec3* out) {
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v)) || PySequence_Fast_GET_SIZE(v) != 3)
+        return refusals::cannot_hold(n.hull_box, whole, why);
+    Ref keep(Py_NewRef(v));  // a float() below may run Python
+    for (int k = 0; k < 3; ++k) {
+        if (PySequence_Fast_GET_SIZE(v) != 3) return refusals::cannot_hold(n.hull_box, whole, why);
+        Ref x(Py_NewRef(PySequence_Fast_GET_ITEM(v, k)));
+        if (!PyLong_Check(x.get()) && !PyFloat_Check(x.get()))
+            return refusals::cannot_hold(n.hull_box, whole, "not a number");
+        const double d = PyFloat_AsDouble(x.get());
+        if (d == -1.0 && PyErr_Occurred()) {
+            if (!PyErr_ExceptionMatches(PyExc_TypeError) &&
+                !PyErr_ExceptionMatches(PyExc_OverflowError))
+                return -1;
+            PyErr_Clear();
+            return refusals::cannot_hold(n.hull_box, whole, "not a number");
+        }
+        (*out)[k] = d;
+    }
+    return 0;
+}
+
+// `ship._shield_hull_box = box` as the deleted OwnedHullBox wrote it: THE
+// MAIN-THREAD RULE first (before `box` is read), then None, or exactly a
+// list or tuple of (centre, half extents), each a list or tuple of three
+// ints and floats; anything else is refused (TypeError, counted under
+// `_shield_hull_box`, nothing written). The record after every conversion
+// (each may run Python). 0, or -1.
+int hull_box_write(PyObject* self, PyObject* box, const char* method) {
+    if (objects::main_only(self, method) < 0) return -1;
+    cb::Vec3 c{0.0, 0.0, 0.0}, hh{0.0, 0.0, 0.0};
+    const bool set = box != Py_None;
+    if (set) {
+        if (!(PyList_CheckExact(box) || PyTuple_CheckExact(box)) ||
+            PySequence_Fast_GET_SIZE(box) != 2)
+            return refusals::cannot_hold(n.hull_box, box, "needs (centre, half extents)");
+        Ref keep(Py_NewRef(box));
+        Ref centre(Py_NewRef(PySequence_Fast_GET_ITEM(box, 0)));
+        Ref half(Py_NewRef(PySequence_Fast_GET_ITEM(box, 1)));
+        if (box_numbers(box, centre.get(), "a hull box centre needs 3 numbers", &c) < 0 ||
+            box_numbers(box, half.get(), "a hull box half extent needs 3 numbers", &hh) < 0)
+            return -1;
+    }
+    Row* r = wrow(self, method);
+    if (r == nullptr) return -1;
+    r->_shield_hull_box_center = c;
+    r->_shield_hull_box_half = hh;
+    r->hull_box_set = set ? 1 : 0;
+    bump();
+    return 0;
+}
+
+// The box as the deleted descriptor read it: None, or ((cx, cy, cz), (hx,
+// hy, hz)) as floats. NEW.
+PyObject* hull_box_read(const Row& r) {
+    if (!r.hull_box_set) Py_RETURN_NONE;
+    const cb::Vec3 c = r._shield_hull_box_center, h = r._shield_hull_box_half;
+    return Py_BuildValue("((ddd)(ddd))", c[0], c[1], c[2], h[0], h[1], h[2]);
+}
+
+// ship_shield_hull_box(ship) -> the box or None: combat._hull_box_for's
+// read of a ShipClass's cached box (the deleted `getattr(ship,
+// "_shield_hull_box", None)`). What is no ObjectClass is refused
+// (TypeError): its caller routes by type. A read: no thread check.
+PyObject* py_shield_hull_box(PyObject*, PyObject* ship) {
+    if (objects::is_object_class(ship) != 1) {
+        PyErr_Format(PyExc_TypeError, "ship_shield_hull_box: no native record (%.200s)",
+                     Py_TYPE(ship)->tp_name);
+        return nullptr;
+    }
+    const Row* r = rrow(ship, "ship_shield_hull_box");
+    return r ? hull_box_read(*r) : nullptr;
+}
+
+// ship_ai_walk_due(ship) -> the roster's due stamp (an absolute game time),
+// or None with no stamp (the row's NaN): the AI inspector's read (the
+// deleted `getattr(ship, "_ai_next_walk_due", None)`). What is no
+// ObjectClass is refused (TypeError). A read: no thread check.
+PyObject* py_ai_walk_due(PyObject*, PyObject* ship) {
+    if (objects::is_object_class(ship) != 1) {
+        PyErr_Format(PyExc_TypeError, "ship_ai_walk_due: no native record (%.200s)",
+                     Py_TYPE(ship)->tp_name);
+        return nullptr;
+    }
+    const Row* r = rrow(ship, "ship_ai_walk_due");
+    if (r == nullptr) return nullptr;
+    if (std::isnan(r->ai_next_walk_due)) Py_RETURN_NONE;
+    return PyFloat_FromDouble(r->ai_next_walk_due);
+}
+
+PyMethodDef kBoxMethods[] = {
+    {"ship_shield_hull_box", cxx_errors::meth<&py_shield_hull_box>(), METH_O,
+     "ship_shield_hull_box(ship): its cached hull box ((cx, cy, cz), (hx, hy, hz)), or "
+     "None."},
+    {"ship_ai_walk_due", cxx_errors::meth<&py_ai_walk_due>(), METH_O,
+     "ship_ai_walk_due(ship): the AI roster's due stamp (game time), or None with no stamp."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+// ShipClass._set_shield_hull_box(box) (methods/ship.def, an EXTENSION): the
+// realize step's cache of the hull AABB (host_loop._cache_shield_hull_box).
+PyObject* set_shield_hull_box(PyObject* self, PyObject* box) {
+    if (hull_box_write(self, box, "_set_shield_hull_box") < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 // ── The test-only read and write (ruling T13-1; T20 slice 20-S) ───────────
 // ship_members / ship_set_members: a row-backed ship field by its old
 // attribute name, the raw read and write tests/helpers/ship_members.py
@@ -1010,6 +1131,10 @@ PyObject* field_get(PyObject* ship, PyObject* name) {
     if (name == n.ai) return get_ai(ship, nullptr);
     const Row* r = rrow(ship, "ship_members");
     if (r == nullptr) return nullptr;
+    if (name == n.hull_box) return hull_box_read(*r);
+    // The due stamp as the deleted OwnedScalar read the row: a float, NaN
+    // with no stamp.
+    if (name == n.walk_due) return PyFloat_FromDouble(r->ai_next_walk_due);
     if (name == n.use_offset) return PyBool_FromLong(r->_use_target_offset != 0);
     if (name == n.manual_offset) {
         if (!r->manual_offset_set) Py_RETURN_NONE;
@@ -1045,6 +1170,26 @@ int field_set(PyObject* ship, PyObject* name, PyObject* v) {
         r->has_target = truth;
         bump();
         return ref_keep(ship, n.target, n.target_keep, v);
+    }
+    if (name == n.hull_box) return hull_box_write(ship, v, "ship_set_members");
+    if (name == n.walk_due) {
+        // The deleted OwnedScalar(float): what float() takes but a string.
+        if (PyUnicode_Check(v) || PyBytes_Check(v))
+            return refusals::cannot_hold(name, v, "not a number");
+        const double due = PyFloat_AsDouble(v);
+        if (due == -1.0 && PyErr_Occurred()) {
+            if (!PyErr_ExceptionMatches(PyExc_TypeError) &&
+                !PyErr_ExceptionMatches(PyExc_ValueError) &&
+                !PyErr_ExceptionMatches(PyExc_OverflowError))
+                return -1;
+            PyErr_Clear();
+            return refusals::cannot_hold(name, v, "not a number");
+        }
+        Row* r = wrow(ship, "ship_set_members");
+        if (r == nullptr) return -1;
+        r->ai_next_walk_due = due;
+        bump();
+        return 0;
     }
     if (name == n.manual_offset) {
         double x = 0, y = 0, z = 0;
@@ -1225,11 +1370,14 @@ int install(PyObject* module) {
         {&n.chain_passed, "_chain_passed"},
         {&n.ships_module, "engine.appc.ships"},
         {&n.ship_class, "ShipClass"},
+        {&n.hull_box, "_shield_hull_box"},
+        {&n.walk_due, "_ai_next_walk_due"},
     };
     for (auto& e : names)
         if ((*e.slot = intern(e.s)) == nullptr) return -1;
     if (PyModule_AddFunctions(module, kModuleMethods) < 0) return -1;
     if (PyModule_AddFunctions(module, kFieldMethods) < 0) return -1;
+    if (PyModule_AddFunctions(module, kBoxMethods) < 0) return -1;
     // ship_set_slot's index for the hull, so no Python caller spells the
     // number (a rock's hull, engine/rocks/rock.py).
     if (PyModule_AddIntConstant(module, "SHIP_SLOT_HULL", kHull) < 0) return -1;

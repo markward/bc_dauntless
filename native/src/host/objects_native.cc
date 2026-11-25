@@ -340,6 +340,11 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     t._target_angular_velocity_fraction_state = f._target_angular_velocity_fraction_state;
     t._motion_vel = f._motion_vel;
     t._acceleration = f._acceleration;
+    // The cached shield hull box and the AI roster's due stamp (20-M2).
+    t._shield_hull_box_center = f._shield_hull_box_center;
+    t._shield_hull_box_half = f._shield_hull_box_half;
+    t.hull_box_set = f.hull_box_set;
+    t.ai_next_walk_due = f.ai_next_walk_due;
 }
 
 // The set handle `set` is named by in a row: its Set row's handle, -2 for a

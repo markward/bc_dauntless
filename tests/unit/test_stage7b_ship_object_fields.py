@@ -47,12 +47,12 @@ RECORD_SCALARS = ("_radius", "_scale", "_hidden", "_mass", "_static",
                   "_splash_damage", "_splash_damage_radius")
 #: name -> (declaring class, kind). The slots and the consumer list are
 #: the ship's native record since C runtime phase 2 Task 13 (ships_native.h;
-#: tests read them by name through tests/helpers/ship_members.py); the hull
-#: box stays owned.
+#: tests read them by name through tests/helpers/ship_members.py), and the
+#: hull box since T20 slice 20-M2 (its owned descriptor deleted).
 KINDS = dict(
     {n: (ShipClass, "C") for n in SLOTS},
     _powered_consumers=(ShipClass, "C"),
-    _shield_hull_box=(ShipClass, nc.OwnedHullBox))
+    _shield_hull_box=(ShipClass, "C"))
 
 
 @pytest.fixture(autouse=True)
@@ -126,7 +126,7 @@ def test_the_14_ship_fields_are_owned_kinds_and_the_family_scalars_native():
 def test_no_owned_name_in_the_dict_while_the_row_lives():
     ship = App.ShipClass_Create()
     ship.SetHull(HullSubsystem("Hull"))
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (1.0, 2.0, 3.0)))
     ship.SetRadius(2.0)
     ship.SetMass(5.0)
     ship.SetStatic(1)
@@ -136,7 +136,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     hit = set(KINDS) & set(ship.__dict__)
     assert not hit, sorted(hit)
     assert ship.GetHull() is ship_members.get(ship, "_hull")
-    assert ship._shield_hull_box == ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
+    assert ship_members.get(ship, '_shield_hull_box') == ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
 
 
 # ── B3: the mount slots ───────────────────────────────────────────────────
@@ -277,8 +277,10 @@ def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
 
 def test_the_hull_box_reads_none_when_unset():
     ship = App.ShipClass_Create()
-    assert hasattr(ship, "_shield_hull_box")
-    assert ship._shield_hull_box is None
+    # No attribute of the name (T20 slice 20-M2): the record's member.
+    assert not hasattr(ship, "_shield_hull_box")
+    assert ship_members.get(ship, '_shield_hull_box') is None
+    assert _h.combat_dump(handle_of(ship))["hull_box_set"] == 0
 
 
 @pytest.mark.parametrize("value, want", [
@@ -288,8 +290,15 @@ def test_the_hull_box_reads_none_when_unset():
 ])
 def test_the_hull_box_takes_none_or_the_exact_shape(value, want):
     ship = App.ShipClass_Create()
-    ship._shield_hull_box = value
-    assert ship._shield_hull_box == want
+    ship_members.put(ship, _shield_hull_box=((9.0, 9.0, 9.0), (9.0, 9.0, 9.0)))
+    ship_members.put(ship, _shield_hull_box=value)
+    assert ship_members.get(ship, '_shield_hull_box') == want
+    # The value written, in the record's own fields.
+    d = _h.combat_dump(handle_of(ship))
+    assert (d["hull_box_set"], tuple(d["_shield_hull_box_center"]),
+            tuple(d["_shield_hull_box_half"])) == (
+        (0, (0.0,) * 3, (0.0,) * 3) if want is None
+        else (1, want[0], want[1]))
 
 
 @pytest.mark.parametrize("bad", [
@@ -297,21 +306,21 @@ def test_the_hull_box_takes_none_or_the_exact_shape(value, want):
     ((1.0, 2.0, 3.0), (4.0, 5.0, "6")), 7.0])
 def test_the_hull_box_refuses_anything_else_counted(bad):
     ship = App.ShipClass_Create()
-    ship._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    ship_members.put(ship, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
     before = nc.setter_refusals().get("_shield_hull_box", 0)
     with pytest.raises(TypeError):
-        ship._shield_hull_box = bad
+        ship_members.put(ship, _shield_hull_box=bad)
     assert nc.setter_refusals().get("_shield_hull_box", 0) == before + 1
-    assert ship._shield_hull_box == ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    assert ship_members.get(ship, '_shield_hull_box') == ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
 
 
 def test_deleting_the_hull_box_reads_none():
     ship = App.ShipClass_Create()
-    ship._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
-    del ship._shield_hull_box
-    assert ship._shield_hull_box is None
-    del ship._shield_hull_box               # again: still None, no raise
-    assert ship._shield_hull_box is None
+    ship_members.put(ship, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
+    ship_members.put(ship, _shield_hull_box=None)
+    assert ship_members.get(ship, '_shield_hull_box') is None
+    ship_members.put(ship, _shield_hull_box=None)               # again: still None, no raise
+    assert ship_members.get(ship, '_shield_hull_box') is None
 
 
 # ── B4: the object core ───────────────────────────────────────────────────

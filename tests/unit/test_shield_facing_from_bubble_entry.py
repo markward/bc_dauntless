@@ -60,7 +60,7 @@ def _galaxy_with_powered_shields(face_max=1000.0):
     # The cached hull box host_loop._cache_shield_hull_box installs at spawn.
     # Without it the chooser falls back to a raw-component compare and the
     # geometry below stops meaning anything.
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), GALAXY_HALF)
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), GALAXY_HALF))
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

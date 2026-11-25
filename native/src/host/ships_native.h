@@ -43,6 +43,23 @@
 //   get_target (subsystem_match, death_walk, damage_queues, travel_native,
 //   the firesync glue, IsCloaked).
 //
+//   THE HULL BOX AND THE AI DUE STAMP (T20 slice 20-M2; their owned
+//   descriptors are deleted). The cached shield hull box (the row's
+//   _shield_hull_box_center / _half with hull_box_set: the K2 face rule's,
+//   the bubble entry's and the collision's input) is written by the realize
+//   step through ShipClass._set_shield_hull_box (an EXTENSION, decision
+//   M2-1): None, or exactly a list or tuple of (centre, half extents), each
+//   a list or tuple of three ints and floats; anything else is TypeError,
+//   counted in setter_refusals() under `_shield_hull_box`, nothing written
+//   (the deleted OwnedHullBox's rule); the main-thread check comes first.
+//   combat._hull_box_for reads it through ship_shield_hull_box(ship). The
+//   AI roster's due stamp (ai_next_walk_due, NaN = no stamp; aitree.cc
+//   reads and writes the row) is read by the AI inspector through
+//   ship_ai_walk_due(ship) (None with no stamp). Both readers refuse what
+//   is no ObjectClass (TypeError; their Python callers route by type) and
+//   take no thread check. Both members park and return with the record
+//   (objects_native.cc copy_family), and are ship_members names.
+//
 //   THE SETTERS' REFUSALS (Task 13 fix round 2). Each App setter refuses
 //   what the deleted Python body and its owned descriptor refused, with the
 //   same error, before anything is written: SetAlertLevel / SetStationary
@@ -155,6 +172,8 @@ PyObject* get_model_filename(PyObject* self, PyObject*);
 PyObject* set_model_filename(PyObject* self, PyObject* v);
 PyObject* is_stationary(PyObject* self, PyObject*);
 PyObject* set_stationary(PyObject* self, PyObject* v);
+// T20 slice 20-M2: the realize step's cache of the hull AABB (an EXTENSION).
+PyObject* set_shield_hull_box(PyObject* self, PyObject* box);
 PyObject* is_immobile(PyObject* self, PyObject*);
 PyObject* get_death_explosion_sound(PyObject* self, PyObject*);
 PyObject* set_death_explosion_sound(PyObject* self, PyObject* v);

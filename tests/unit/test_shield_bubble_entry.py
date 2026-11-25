@@ -45,7 +45,7 @@ def _ship(half=(232.0, 322.0, 70.0), centre=(0.0, 0.0, 0.0), at=(0.0, 0.0, 0.0))
         ss.SetMaxShields(f, 1000.0)
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(*at)
-    s._shield_hull_box = (tuple(centre), tuple(half))
+    ship_members.put(s, _shield_hull_box=(tuple(centre), tuple(half)))
     return s
 
 
@@ -145,7 +145,7 @@ def test_origin_already_inside_the_bubble_returns_none():
 def test_no_cached_hull_box_returns_none():
     """Headless / not-yet-realized ships degrade to the hull path."""
     ship = _ship()
-    del ship._shield_hull_box
+    ship_members.put(ship, _shield_hull_box=None)
     entry = combat.shield_bubble_entry(
         ship, TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0, -1, 0), 10000.0)
     assert entry is None

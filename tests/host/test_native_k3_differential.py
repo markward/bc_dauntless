@@ -36,6 +36,7 @@ full call and event logs; they must be equal. The native arm's kernel records
 are tallied: the mesh, sphere and bubble branches must have happened IN THE
 KERNEL.
 """
+from tests.helpers import ship_members
 import math
 import os
 import random
@@ -151,7 +152,7 @@ class _Scene:
         self.ships = list(iter_ships())
         assert len(self.ships) == 9
         assert all(s in self.session.ship_instances for s in self.ships)
-        assert all(getattr(s, "_shield_hull_box", None) is not None
+        assert all(ship_members.get(s, "_shield_hull_box", None) is not None
                    for s in self.ships)
         assert all(s.GetRadius() > 0.0 for s in self.ships)
         self.by_name = {s.GetName(): s for s in self.ships}

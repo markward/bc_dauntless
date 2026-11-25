@@ -416,9 +416,10 @@ ENGINE = {
 #: slice S2: ScanAllObjects, IdentifyObject, ForceObjectIdentified (BC
 #: surface, no EXTENSION) (subsystem 199); T20 slice 20-M2: ShipClass's
 #: GetAngularVelocity / GetAngularVelocityTG (BC surface, no EXTENSION; the
-#: PhysicsObjectClass rows stay) (ship 101).
+#: PhysicsObjectClass rows stay) (ship 101) and the EXTENSION writer
+#: ShipClass._set_shield_hull_box (decision M2-1) (ship 102).
 ADDED = {"property": 233, "object": 104, "subsystem": 199, "weapon": 169,
-         "ai": 80, "articulation": 12, "ship": 101, "projectile": 16}
+         "ai": 80, "articulation": 12, "ship": 102, "projectile": 16}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -443,6 +444,9 @@ EXTENSIONS = {
     ("Torpedo", "_get_source_ship"), ("TorpedoAmmoType", "_is_unlimited"),
     # C runtime phase 2 Task 14: the motion API's engine-facing reads.
     ("ShipClass", "GetSpeedSetpoint"),
+    # T20 slice 20-M2 (decision M2-1): the realize step's write of the hull
+    # AABB, where the deleted owned attribute `_shield_hull_box` sat.
+    ("ShipClass", "_set_shield_hull_box"),
     ("ShipClass", "GetTargetAngularVelocitySetpoint"),
     ("DamageableObject", "SetDying"),
     # C runtime phase 2 Task 12 slice 3: BC's are ShipClass's; the deleted

@@ -13,6 +13,7 @@ configure() every entry raises and nothing native runs (Stage 7a; there is
 no switch). The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -375,7 +376,7 @@ def _faces_after_one_hit(box):
     nc.reset()
     eq.reset()
     ship = _ship()
-    ship._shield_hull_box = box
+    ship_members.put(ship, _shield_hull_box=box)
     nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     return _shield_faces(ship)

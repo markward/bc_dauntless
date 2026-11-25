@@ -105,6 +105,10 @@ SPARES = 2              # spare Object rows dropped as garbage each tick
 RATE_EVERY = 25         # a rate write every this many ticks (I1)
 # The pushers' fields: WarpEngineSubsystem's owned scalar and aggregate.
 PUSHER_FIELDS = ("_warp_state", "_transition_remaining")
+# The family pushers' C setters (refused off the main thread), and the hull
+# box the player carries in both arms (the third setter's value).
+FAMILY_METHODS = ("SetRadius", "SetScale", "_set_shield_hull_box")
+HULL_BOX = ((0.0, 0.25, 0.0), (1.5, 3.0, 0.75))
 
 _MAIN = threading.main_thread().ident
 
@@ -167,13 +171,17 @@ class _Pusher:
 
 
 class _FamilyPusher:
-    """Cyclic garbage whose __del__ writes a live ship's radius or scale back
-    to itself through its App setter (SetRadius / SetScale). Those are the
-    ObjectClass family's native record members (C runtime phase 2 Task 8):
-    off the main thread the write is REFUSED, every time, with nothing
-    written (THE MAIN-THREAD RULE, objects_native.h; Task 8 fix round 1),
-    never queued. So these cannot be `_Pusher`s, whose contract is the
-    queue's; this records, per push, whether it raised the refusal."""
+    """Cyclic garbage whose __del__ writes a live ship's radius, scale or
+    cached shield hull box back to itself through its C setter (SetRadius /
+    SetScale / _set_shield_hull_box). Those are native record members (the
+    ObjectClass family's since C runtime phase 2 Task 8; the hull box, once
+    an owned field these tests' `_Pusher`s queued, since T20 slice 20-M2,
+    Ruling T20-3): off the main thread the write is REFUSED, every time,
+    with nothing written (THE MAIN-THREAD RULE, objects_native.h; Task 8
+    fix round 1), never queued. So these cannot be `_Pusher`s, whose
+    contract is the queue's; this records, per push, whether it raised the
+    refusal. The value is READ on the collecting thread first (off the
+    lock: a record read has no thread check)."""
 
     def __init__(self, churn, method):
         self.churn = churn
@@ -182,9 +190,19 @@ class _FamilyPusher:
 
     def __del__(self):
         c, ship = self.churn, self.churn.ship
-        get = ship.GetRadius if self.method == "SetRadius" else ship.GetScale
         try:
-            getattr(ship, self.method)(get())
+            if self.method == "_set_shield_hull_box":
+                value = _h.ship_shield_hull_box(ship)
+                if value != HULL_BOX:
+                    c.failed.append((c.tick, self.method, repr(value)))
+            else:
+                value = (ship.GetRadius if self.method == "SetRadius"
+                         else ship.GetScale)()
+        except BaseException as e:
+            c.failed.append((c.tick, self.method, repr(e)))
+            return
+        try:
+            getattr(ship, self.method)(value)
             raised = None
         except RuntimeError as e:
             raised = str(e)
@@ -275,8 +293,8 @@ class _Churn(threading.Thread):
             self.made += 2
             if i % PUSH_EVERY == 0:
                 _Pusher(self, fields[(i // PUSH_EVERY) % 2])
-                _FamilyPusher(self, ("SetRadius", "SetScale")[
-                    (i // PUSH_EVERY) % 2])
+                _FamilyPusher(self, FAMILY_METHODS[
+                    (i // PUSH_EVERY) % len(FAMILY_METHODS)])
             del a, b
             if i % COLLECT_EVERY == COLLECT_EVERY - 1:
                 gc.collect(0)
@@ -315,6 +333,7 @@ def _arm(monkeypatch, churn):
         mp.setattr(combat, "apply_hit", apply_hit)
         for s in scene.ships:
             s.SetRadius(RADIUS)
+        scene.player._set_shield_hull_box(HULL_BOX)
         target = scene.player.GetWarpEngineSubsystem()
         # The drains' applications of a queued owned write on the pushers'
         # object (the player's warp engine), in order. The two fields are
@@ -565,7 +584,10 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
         assert raised is not None and "ShipClass.%s" % method in raised \
             and "main thread" in raised, (method, raised)
     assert all(r[3] is None for r in on), on[:5]
+    # Each of the three setters was refused off the main thread.
+    assert {r[1] for r in off} == set(FAMILY_METHODS), off[:10]
     assert c.ship.GetRadius() == RADIUS * c.ship.GetScale()
+    assert _h.ship_shield_hull_box(c.ship) == HULL_BOX
     assert st.drained == queued, (st.drained[:10], queued[:10])
     # The reference queued none of its own on that ship.
     assert ref.drained == []

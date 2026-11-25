@@ -759,7 +759,7 @@ class _Recorder:
 
         def _walk_due_of(ship):
             # The owned attribute (Stage 3c Task 9); NaN is the row's unset.
-            due = getattr(ship, "_ai_next_walk_due", _ABSENT)
+            due = ship_members.get(ship, "_ai_next_walk_due", _ABSENT)
             return _ABSENT if due != due else due
         ships = {}
         for ship in self.scene.ships() + self.scene.extra_ships:

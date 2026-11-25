@@ -85,7 +85,7 @@ def _shield(ship):
     ship_members.put(ship, _hull=HullSubsystem("Hull"))
     ship.GetHull().SetMaxCondition(1000.0)
     ship.SetShieldSubsystem(ss)
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (4.0, 4.0, 4.0)))
 
 
 def test_ship_in_line_blocks(world):

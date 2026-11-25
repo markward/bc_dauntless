@@ -6,6 +6,7 @@ combat_dump; floats compare by float.hex(), never with a tolerance. The
 switch-off case needs no test body of its own: the existing phaser tests run
 with native off (Step 4 of the brief) are the proof.
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
@@ -139,7 +140,7 @@ def test_k2_fields_write_through(arena):
     assert _dump(galaxy)["hull_box_set"] == 0
     host_loop._cache_shield_hull_box(galaxy, (0.5, -1.0, 0.25), (3.0, 7.0, 1.5))
     d = _dump(galaxy)
-    c, hh = galaxy._shield_hull_box
+    c, hh = ship_members.get(galaxy, '_shield_hull_box')
     assert d["hull_box_set"] == 1
     assert _vec(d["_shield_hull_box_center"]) == _hex(*c)
     assert _vec(d["_shield_hull_box_half"]) == _hex(*hh)
@@ -148,12 +149,12 @@ def test_k2_fields_write_through(arena):
                 ((1.0, "x", 3.0), (4.0, 5.0, 6.0))):
         n = nc.setter_refusals().get("_shield_hull_box", 0)
         with pytest.raises(TypeError):
-            galaxy._shield_hull_box = bad
+            ship_members.put(galaxy, _shield_hull_box=bad)
         assert nc.setter_refusals().get("_shield_hull_box", 0) == n + 1, bad
         assert _dump(galaxy)["hull_box_set"] == 1, bad
-    galaxy._shield_hull_box = None
+    ship_members.put(galaxy, _shield_hull_box=None)
     assert _dump(galaxy)["hull_box_set"] == 0
-    galaxy._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+    ship_members.put(galaxy, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
     assert _dump(galaxy)["hull_box_set"] == 1
 
     # Class flags

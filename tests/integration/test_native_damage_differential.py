@@ -45,6 +45,7 @@ operand by its frozen-contract type (R/H by identity -- a label --, D by
 must show the native chain ran (hits, condition writes and DamageSystem
 calls, no fallback) and end with a clean mirror audit.
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 import random
 
@@ -177,7 +178,7 @@ def _build(name, pos, yaw=0.0, scale=1.0, hull_max=1000.0):
     ship.SetShieldSubsystem(shields)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
     obj_members.put(ship, _radius=3.0)
-    ship._shield_hull_box = ((0.0, 0.1, 0.0), (1.0, 2.0, 0.5))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.1, 0.0), (1.0, 2.0, 0.5)))
     ship.SetScale(scale)
     ship.SetTranslateXYZ(*pos)
     ship.SetMatrixRotation(_yaw(yaw))

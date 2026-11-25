@@ -582,8 +582,8 @@ def test_the_site_scan_names_functions_as_the_clause_does(lookup_sites):
 # ── Clause 7: no bridge for a retired ship attribute ────────────────────────
 
 def _retired_ship_names():
-    """The 32 retired ship attribute names (tests/helpers/ship_members.py:
-    20-S's 22, 20-M1's five motion names and 20-M2's five)."""
+    """The 34 retired ship attribute names (tests/helpers/ship_members.py:
+    20-S's 22, 20-M1's five motion names and 20-M2's seven)."""
     from tests.helpers import ship_members
     return tuple(ship_members.NAMES)
 
@@ -609,7 +609,7 @@ def test_no_retired_ship_attribute_on_a_stock_ship():
     a retired attribute name and nothing wrote one into its `__dict__`."""
     from tests.helpers import p2_surface
     names = _retired_ship_names()
-    assert len(names) == 32, names
+    assert len(names) == 34, names
     ship = p2_surface.create_ship("Galaxy")
     found = _ship_attribute_offenders(ship, names)
     assert not found, "%d retired ship attribute(s): %s" % (len(found),
@@ -642,6 +642,10 @@ ENGINE_SHIP_NAME_ALLOWED = {
      "getattr(player_control, '_current_speed', 0.0)"):
         "the helm controller's own speed (host_loop._PlayerControl), not a "
         "ship's: the panel's readout under manual flight",
+    ("engine/appc/combat.py", "getattr(ship, '_shield_hull_box', None)"):
+        "_hull_box_for's read of what is NO ShipClass (the branch above it "
+        "sends a ship to _dauntless_host.ship_shield_hull_box by type): a "
+        "camera or collision target's own attribute, never a ship's",
 }
 
 

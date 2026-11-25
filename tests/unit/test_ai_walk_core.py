@@ -695,12 +695,12 @@ def test_prologue_globals_are_read_once_per_roster(monkeypatch):
                      interval=100.0)
     ai_driver.tick_all_ai(0.0)             # A's step bumps it mid-run
     assert _runs(a) == _runs(b) == 1
-    assert a._ai_next_walk_due == pytest.approx(4 / 60)    # the cap wins
-    assert b._ai_next_walk_due == pytest.approx(4 / 60)    # the run's read
+    assert ship_members.get(a, '_ai_next_walk_due') == pytest.approx(4 / 60)    # the cap wins
+    assert ship_members.get(b, '_ai_next_walk_due') == pytest.approx(4 / 60)    # the run's read
     ai_driver.tick_all_ai(1.0)             # past both stamps: walked
     assert _runs(a) == _runs(b) == 1       # nothing due
-    assert a._ai_next_walk_due == pytest.approx(5.0)       # 1.0 + 4 * 1.0
-    assert b._ai_next_walk_due == pytest.approx(5.0)
+    assert ship_members.get(a, '_ai_next_walk_due') == pytest.approx(5.0)       # 1.0 + 4 * 1.0
+    assert ship_members.get(b, '_ai_next_walk_due') == pytest.approx(5.0)
 
 
 def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):

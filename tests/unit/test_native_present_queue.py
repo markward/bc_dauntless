@@ -111,7 +111,7 @@ class Arm:
         try:
             v = w.ships["Vorcha"]
             if hull_box:
-                v._shield_hull_box = HULL_BOX
+                ship_members.put(v, _shield_hull_box=HULL_BOX)
             if native and isinstance(view, tuple):
                 # The instance's own sim view offset (no transform slot:
                 # index -1 leaves its drawn pose alone): what the drain reads.

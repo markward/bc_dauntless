@@ -19,6 +19,7 @@ Frames are real: mapped sets get their system frame through
 `frames.frame_of` (region_hooks' flag + resolve's anchor/system lookups,
 patched here to a table, as test_native_k4_eligibility does).
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
@@ -308,9 +309,9 @@ def test_bubble_bound_matches(world):
         if mode == 5:
             centre = [rng.uniform(-60.0, 60.0) for _ in range(3)]  # off-centre
         if mode == 6:
-            ship._shield_hull_box = None                            # no box
+            ship_members.put(ship, _shield_hull_box=None)                            # no box
         else:
-            ship._shield_hull_box = (tuple(centre), tuple(half))
+            ship_members.put(ship, _shield_hull_box=(tuple(centre), tuple(half)))
         want = combat.bubble_bound_radius(ship)
         got = _h.combat_test_bubble_bound_radius(_slot(ship))
         assert got.hex() == float(want).hex(), mode

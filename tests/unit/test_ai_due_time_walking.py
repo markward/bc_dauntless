@@ -151,7 +151,7 @@ def test_due_stamp_owned(scene):
     node, ship = scene(interval=10.0, max_sleep=4)
     _run(1)
     assert "_ai_next_walk_due" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
-    assert ship._ai_next_walk_due == 0.0
+    assert ship_members.get(ship, '_ai_next_walk_due') == 0.0
 
 
 def test_a_row_less_ship_is_refused_and_counted(scene):
@@ -195,7 +195,7 @@ def test_a_due_stamp_from_a_previous_mission_cannot_freeze_a_ship(scene):
 
     # Run out at a late epoch so a real due stamp is written.
     _run(60, start=300.0)
-    stale = ship._ai_next_walk_due
+    stale = ship_members.get(ship, '_ai_next_walk_due')
     assert stale is not None and stale > 100.0, (
         f"expected a due stamp in the old epoch, got {stale!r}")
 

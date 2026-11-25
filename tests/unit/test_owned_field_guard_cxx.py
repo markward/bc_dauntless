@@ -124,7 +124,11 @@ SHIP_ALLOWED = {
         ("_cloaking_subsystem", 1), ("_hull", 1), ("_powered_consumers", 2),
         ("_target", 2), ("_target_subsystem", 1), ("_use_target_offset", 1),
         ("_manual_target_offset", 1), ("_hurtable", 1), ("_invincible", 1),
-        ("_stationary", 2), ("_alert_level", 2), ("_ai", 1))},
+        ("_stationary", 2), ("_alert_level", 2), ("_ai", 1),
+        # T20 slice 20-M2: the hull box (its test-only member name, also
+        # the setter_refusals() counter key of its refusal) and the AI due
+        # stamp (its test-only member name).
+        ("_shield_hull_box", 1), ("_ai_next_walk_due", 1))},
     ("death_walk.cc", "_ai"): (
         1, "ai_present / clear_ai_slot: the attribute only on an object no "
            "App class of whose declares GetAI; a ShipClass goes through "
@@ -259,7 +263,7 @@ def test_every_owned_name_literal_is_listed_with_a_reason():
 
 
 def test_every_ship_field_literal_is_listed_with_a_reason():
-    assert len(ROW_BACKED_FIELDS) == 32
+    assert len(ROW_BACKED_FIELDS) == 34
     assert not set(ROW_BACKED_FIELDS) & OWNED_NAMES
     new, gone = unlisted(found(set(ROW_BACKED_FIELDS), _host_sources()),
                          SHIP_ALLOWED)

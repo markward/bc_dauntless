@@ -24,11 +24,11 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import ship_members
 
 
-def test_names_are_the_32_retired_attributes_and_none_is_a_class_attribute():
+def test_names_are_the_34_retired_attributes_and_none_is_a_class_attribute():
     """20-S's 22 bridge names, 20-M1's five motion descriptors' and
-    20-M2's five."""
-    assert len(ship_members.NAMES) == 32
-    assert len(set(ship_members.NAMES)) == 32
+    20-M2's seven (the law's five, the hull box, the AI due stamp)."""
+    assert len(ship_members.NAMES) == 34
+    assert len(set(ship_members.NAMES)) == 34
     assert ship_members.names() == frozenset(ship_members.NAMES)
     for name in ship_members.NAMES:
         for cls in ShipClass.__mro__:

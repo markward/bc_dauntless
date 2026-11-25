@@ -28,7 +28,7 @@ def make_shielded_ship(name="Target", face_max=1.0e5, hull_max=1.0e6,
     ship.SetRadius(radius if radius is not None
                    else math.sqrt(sum(h * h for h in half)))
     ship.SetMass(1000.0)
-    ship._shield_hull_box = ((0.0, 0.0, 0.0), tuple(half))
+    ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), tuple(half)))
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT if shields_up
                        else ShipClass.GREEN_ALERT)
     return ship

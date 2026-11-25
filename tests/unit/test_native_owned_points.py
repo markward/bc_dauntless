@@ -264,8 +264,9 @@ def test_owned_motion_scalar_bad_write_raises_and_keeps_the_row(
     from engine.appc.ships import ShipClass
     from tests.helpers import ship_members
     # `_current_speed` and `_turn_goal_owns_setpoint` are the native
-    # record's since T20 slice 20-M1 (no descriptor): the same rule at the
-    # record's test-only raw write (ship_members), row or parked.
+    # record's since T20 slice 20-M1, `_ai_next_walk_due` since 20-M2 (no
+    # descriptor): the same rule at the record's test-only raw write
+    # (ship_members), row or parked.
     ship = ShipClass()
     assert handle_of(ship) is not None
     ship_members.put(ship, **{name: good})

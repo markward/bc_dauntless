@@ -13,6 +13,7 @@ Face index conventions (ShieldSubsystem class constants):
     4 LEFT   ↔ body -X
     5 RIGHT  ↔ body +X
 """
+from tests.helpers import ship_members
 import math
 
 import pytest
@@ -239,7 +240,7 @@ def _ShipWithHullBox(loc, R, box, scale=1.0):
     """A real ship carrying the cached hull box the renderer registers at
     spawn: (centre, half_extents) in body frame, world units at scale 1."""
     ship = _ShipWithRotation(loc, R)
-    ship._shield_hull_box = box
+    ship_members.put(ship, _shield_hull_box=box)
     ship.SetScale(scale)
     return ship
 
@@ -321,7 +322,7 @@ def test_a_short_hull_box_is_refused_at_the_write(bad_box):
     leaving the box it had."""
     ship = _ShipWithHullBox(TGPoint3(0.0, 0.0, 0.0), TGMatrix3(), GALAXY_BOX)
     with pytest.raises(TypeError):
-        ship._shield_hull_box = bad_box
+        ship_members.put(ship, _shield_hull_box=bad_box)
     assert _shield_face_from_hit_point(ship, TGPoint3(1.5, 2.0, 0.65)) == TOP
 
 
@@ -338,7 +339,7 @@ def test_cached_hull_box_drives_face_selection():
     # Real Galaxy.nif AABB (renderer model_aabb, NIF units).
     _cache_shield_hull_box(ship, (0.0, 0.0, -0.0029), (232.064, 322.166, 70.4982))
 
-    assert ship._shield_hull_box[1][2] == pytest.approx(70.4982 * BC_MODEL_SCALE)
+    assert ship_members.get(ship, '_shield_hull_box')[1][2] == pytest.approx(70.4982 * BC_MODEL_SCALE)
     # Dorsal, off the centreline and forward of amidships.
     hit = TGPoint3(1.5, 2.0, 0.65)
     assert _shield_face_from_hit_point(ship, hit) == TOP

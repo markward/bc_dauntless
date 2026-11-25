@@ -400,7 +400,7 @@ def test_bubble_contact_matches_all_branches():
         ship.SetTranslateXYZ(*_r3(rng, -5.0, 5.0))
         _orient(rng, ship)
         if rng.random() < 0.08:
-            ship._shield_hull_box = None
+            ship_members.put(ship, _shield_hull_box=None)
         rock = _ship(rng, rock=True)
         rock.SetRadius(rng.uniform(0.1, 2.0))
         rock.SetScale(1.0)
@@ -546,7 +546,7 @@ def test_shield_contact_matches():
         ship.SetTranslateXYZ(*_r3(rng, -2.0, 2.0))
         _orient(rng, ship)
         if rng.random() < 0.1:
-            ship._shield_hull_box = None
+            ship_members.put(ship, _shield_hull_box=None)
         u = rng.random()
         if u < 0.7:
             other = _ship(rng, pos=_r3(rng, -6.0, 6.0), rock=True)

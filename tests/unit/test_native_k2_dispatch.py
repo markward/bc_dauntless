@@ -519,8 +519,8 @@ def test_shields_drop_mid_volley(monkeypatch):
     import engine.dev_mode as dev_mode
 
     def setup(w, mp):
-        w.ships["Vorcha"]._shield_hull_box = ((0.0, 0.5, 0.0),
-                                              (1.2, 2.5, 0.6))
+        ship_members.put(w.ships["Vorcha"], _shield_hull_box=((0.0, 0.5, 0.0),
+                                              (1.2, 2.5, 0.6)))
         mp.setattr(dev_mode, "is_enabled", lambda: True)
         mp.setattr(cheats, "_disable_npc_shields", False)
         nc.push_globals()       # the mirror's dev_mode global follows it

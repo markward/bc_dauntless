@@ -5918,10 +5918,11 @@ def _cache_shield_hull_box(ship, center: tuple, half_extents: tuple) -> None:
     never block spawning the instance.
     """
     s = BC_MODEL_SCALE
-    ship._shield_hull_box = (
+    # The ship's native record's member (T20 slice 20-M2): its C setter.
+    ship._set_shield_hull_box((
         (center[0] * s, center[1] * s, center[2] * s),
         (half_extents[0] * s, half_extents[1] * s, half_extents[2] * s),
-    )
+    ))
 
 
 def _model_sphere_radius_from_aabb(center: tuple, half_extents: tuple) -> float:

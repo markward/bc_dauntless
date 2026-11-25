@@ -373,20 +373,24 @@ def test_a_record_outlives_the_wipe_and_frees_at_its_death(kind):
 # ── A registration that raises: no leaked row, no leaked slot ───────────────
 
 def _hider():
-    from engine.appc.ships import ShipClass
+    from engine.appc.nebula import MetaNebula
 
-    class SetHider(ShipClass):
+    class SetHider(MetaNebula):
         """Hides a mirrored field: register raises before any row."""
-        # A ShipClass field still mirrored by an owned descriptor (the
-        # ObjectClass family's `_containing_set` is a native record member
-        # since C runtime phase 2 Task 8, ShipClass's refs such as
-        # `_target_subsystem` since Task 13: hiding one hides nothing).
+        # A field still mirrored by an owned descriptor on an ObjectClass
+        # with a transform slot: MetaNebula's `_fbm` (until 20-NC). No
+        # ShipClass field is one since T20 slice 20-M2 (`_shield_hull_box`,
+        # the last this hider used, is the ship's native record's member;
+        # the ObjectClass family's and ShipClass's refs went with C runtime
+        # phase 2 Tasks 8 and 13: hiding one hides nothing). The refusal is
+        # the descriptor machinery's (20-G1 deletes it, and this test with
+        # it or re-anchored on what registration then refuses).
         @property
-        def _shield_hull_box(self):
+        def _fbm(self):
             return self.__dict__.get("_cs")
 
-        @_shield_hull_box.setter
-        def _shield_hull_box(self, value):
+        @_fbm.setter
+        def _fbm(self, value):
             self.__dict__["_cs"] = value
     return SetHider
 
@@ -398,7 +402,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot():
     nc.drain()
     before = store.live_count()
     with _spied() as log:
-        with pytest.raises(TypeError, match="_shield_hull_box"):
+        with pytest.raises(TypeError, match="_fbm"):
             cls()
         gc.collect()
         nc.drain()

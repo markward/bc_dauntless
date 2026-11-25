@@ -104,7 +104,7 @@ def scene(viewed, monkeypatch):
             ss.SetMaxShields(f, SHIELD)
         ship.SetShieldSubsystem(ss)
         if shielded:
-            ship._shield_hull_box = ((0.0, 0.0, 0.0), (box, box, box))
+            ship_members.put(ship, _shield_hull_box=((0.0, 0.0, 0.0), (box, box, box)))
         s.set.AddObjectToSet(ship, name)
         return ship
 

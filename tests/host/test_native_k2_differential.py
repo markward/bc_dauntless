@@ -371,7 +371,7 @@ class _Scene:
         self.ships = list(iter_ships())
         assert len(self.ships) == 9
         assert all(s in self.session.ship_instances for s in self.ships)
-        assert all(getattr(s, "_shield_hull_box", None) is not None
+        assert all(ship_members.get(s, "_shield_hull_box", None) is not None
                    for s in self.ships)
         face = random.Random(SEED + 2)
         for ship in self.ships:

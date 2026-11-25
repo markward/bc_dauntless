@@ -43,7 +43,7 @@ def _target(at=(0.0, 0.0, 0.0), shields_up=True):
         ss.TurnOff()
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(*at)
-    s._shield_hull_box = ((0.0, 0.0, 0.0), HALF)
+    ship_members.put(s, _shield_hull_box=((0.0, 0.0, 0.0), HALF))
     obj_members.put(s, _radius=400.0)
     return s
 
