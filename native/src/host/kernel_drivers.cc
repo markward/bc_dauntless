@@ -1099,7 +1099,11 @@ void install(py::module_& m) {
           "The drain's presentation constants as last sent forgotten: the next K2 step sends "
           "them (native_combat.reset).");
     m.def("combat_iids_table",
-          [](py::handle si) { return as_obj(cached_table(si.ptr())); }, py::arg("ship_instances"),
+          [](py::handle si) {
+              dauntless::host::store_offmain::require_main("combat_iids_table");
+              return as_obj(cached_table(si.ptr()));
+          },
+          py::arg("ship_instances"),
           "{Object handle: iid} for a TrackedInstances, cached on (the map, its version), "
           "weakly (THE IIDS CACHE).");
     m.def("combat_iids_build",
@@ -1139,6 +1143,8 @@ void install(py::module_& m) {
           "returns the fn armed before (None). kernel_drivers.h, THE DRIVER HOOKS.");
     m.def("test_k2_context",
           [](py::handle ships, py::handle si, py::handle planet_instances) {
+              // It fills THE IIDS CACHE (cached_table): a writer.
+              dauntless::host::store_offmain::require_main("test_k2_context");
               return as_obj(k2_delta(ships.ptr(), si.ptr(), planet_instances.ptr(), false));
           },
           py::arg("ships"), py::arg("ship_instances"), py::arg("planet_instances"),

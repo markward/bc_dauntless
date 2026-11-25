@@ -51,17 +51,69 @@ def test_a_hook_setter_returns_the_fn_it_replaced_and_none_disarms_all():
         _h.test_set_driver_hook("k2.nope", a)
 
 
-def test_the_hook_setter_refuses_off_the_main_thread():
-    """CPA-53: every C-state write checks the main thread first."""
+def _tracked():
+    from engine.core.tracked_instances import TrackedInstances
+    return TrackedInstances()
+
+
+def _noop():
+    pass
+
+
+# Every C writer kernel_drivers.cc adds, and the three drivers: (door, call).
+# CPA-53 (T20 slice 20-I1a fix round 1, review X I-2): each refuses off the
+# main thread FIRST, naming its door, before any write.
+_DT = 1.0 / 60.0
+OFF_MAIN = [
+    ("combat_k2_phasers", lambda: _h.combat_k2_phasers([], _DT, None)),
+    ("combat_k0_weapons", lambda: _h.combat_k0_weapons([], _DT)),
+    ("combat_tractor_force", lambda: _h.combat_tractor_force([], _DT)),
+    ("combat_iids_table", lambda: _h.combat_iids_table(_tracked())),
+    ("combat_iids_stage", lambda: _h.combat_iids_stage(0, _tracked())),
+    ("combat_iids_commit", lambda: _h.combat_iids_commit(0)),
+    ("combat_iids_unsend", lambda: _h.combat_iids_unsend(0)),
+    ("combat_iids_forget", lambda: _h.combat_iids_forget()),
+    ("combat_k2_present_forget", lambda: _h.combat_k2_present_forget()),
+    ("test_set_driver_hook", lambda: _h.test_set_driver_hook("k2.next", None)),
+    ("test_k2_session_pin", lambda: _h.test_k2_session_pin(object())),
+    ("test_iids_state", lambda: _h.test_iids_state(
+        set={"cache_version": 9, "k2_sent": None, "k3_sent": None,
+             "beam_sent": None})),
+    ("test_k2_context", lambda: _h.test_k2_context([], _tracked(), None)),
+]
+
+
+@pytest.mark.parametrize("door, call", OFF_MAIN, ids=[d for d, _c in OFF_MAIN])
+def test_every_writer_and_driver_refuses_off_the_main_thread_first(
+        door, call, monkeypatch):
+    """CPA-53: off the main thread each refuses with ITS door's RuntimeError
+    before anything is written or run: THE IIDS CACHE and every sent key
+    unchanged, the armed hook still armed, the drivers' first callout
+    (native_combat.drain, by name) never reached, no session counted."""
     import threading
+    armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
+             "beam_sent": 4}
+    _h.test_iids_state(set=armed)
+    _h.test_set_driver_hook("k2.next", _noop)
+    drained = []
+    real_drain = nc.drain
+    monkeypatch.setattr(nc, "drain", lambda *a, **k: (drained.append(1),
+                                                      real_drain(*a, **k)))
+    counts = nc.counts()
+    before = (counts["k2_records"], counts["k0_records"]["DONE"])
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
-        with pytest.raises(RuntimeError, match="off the main thread"):
-            _h.test_set_driver_hook("k2.next", None)
-        with pytest.raises(RuntimeError, match="off the main thread"):
-            _h.combat_iids_forget()
+        with pytest.raises(RuntimeError,
+                           match="^%s: off the main thread" % door):
+            call()
     finally:
         _h.test_set_main_ident(None)
+    assert _h.test_iids_state() == armed
+    assert _h.test_set_driver_hook("k2.next", None) is _noop
+    assert drained == []
+    counts = nc.counts()
+    assert (counts["k2_records"], counts["k0_records"]["DONE"]) == before
+    _h.combat_iids_forget()
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),
