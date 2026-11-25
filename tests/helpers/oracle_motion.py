@@ -7,7 +7,9 @@ Verbatim copies, as they stood when Stage 3c deleted the motion switch, of
 ``_integrate_rotation``, and of ``engine.appc.drift.step`` (here
 ``drift_step``). The reference row's applier (``native_motion.
 _apply_writes_py``) has no copy: Stage 3c Task 5 deleted it with the
-write-back, and the reference row writes through the owned descriptors.
+write-back, and the reference row writes through the owned descriptors
+(and, for the five motion names T20 slice 20-M1 made record members only,
+the record's test-only raw write, tests/helpers/ship_members.py).
 
 A COPY, not a move (our design, spec section 4.6); since native App layer
 Stage 3e Task 11 the only one: the engine's ``_step_ship_motion``,
@@ -50,6 +52,11 @@ from tests.helpers.ship_motion_oracle import (
 from tests.helpers.impulse_oracle import impulse_fractions
 from engine.core.ids import implements
 from tests.helpers import state_probe
+# The speed record, the angular setpoint and the goal's flag are the ship's
+# native record's members (T20 slice 20-M1 deleted their descriptors): the
+# rows write them through the test-only raw write, with the descriptors'
+# side effect (a setpoint write clears the flag).
+from tests.helpers import ship_members
 
 
 def _step_ship_motion(ship, dt: float) -> None:
@@ -169,7 +176,7 @@ def _step_after_warp(ship, dt: float) -> None:
     # -- Powered flight: clear any drift snapshot, re-seed speed --
     drift_vec = state_probe.read(ship, "_drift_velocity", None)
     if drift_vec is not None:
-        ship._current_speed = drift_vec.Length()
+        ship_members.put(ship, _current_speed=drift_vec.Length())
         ship._drift_velocity = None
 
     em = _effective_motion(ship, ies=ies, imp_f=_imp_out_f)
@@ -183,10 +190,11 @@ def _step_after_warp(ship, dt: float) -> None:
     else:
         target_speed = commanded_speed
         accel = FALLBACK_MAX_ACCEL
-    vx, vy, vz, ship._current_speed = step_vector_velocity(
+    vx, vy, vz, _speed = step_vector_velocity(
         ship, world_dir, state_probe.read(ship, "_current_speed"),
         target_speed, accel, dt,
         snap=not em.has_linear)
+    ship_members.put(ship, _current_speed=_speed)
 
     if vx or vy or vz:
         p = ship.GetTranslate()
@@ -535,9 +543,9 @@ def steer_turn_goal(ship, dt: float, max_aa: float):
     # owns this setpoint, and any other angular command replaces it (the
     # step re-steers only while _turn_goal_owns_setpoint holds: the
     # setpoint write clears it, so it is set after).
-    ship._target_angular_velocity_setpoint = target
+    ship_members.put(ship, _target_angular_velocity_setpoint=target)
     ship._target_angular_velocity_fraction = None
-    ship._turn_goal_owns_setpoint = True
+    ship_members.put(ship, _turn_goal_owns_setpoint=True)
     return primary_angle, roll_angle
 
 

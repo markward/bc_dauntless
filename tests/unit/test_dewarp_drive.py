@@ -121,6 +121,20 @@ def test_initiate_with_placement_starts_drive_at_exit_point():
     assert warp_state.is_arriving(s) is True
 
 
+def test_drive_start_zeroes_the_speed_record_and_the_body_rate():
+    """_hold_ship's motion hold (T20 slice 20-M1: one C call,
+    _dauntless_host.motion_hold, for the two writes its deleted descriptors
+    took): the ship's speed record and body rate are zero at the start."""
+    from tests.helpers import ship_members
+    _, s, sub, p = _arrival()
+    ship_members.put(s, _current_speed=6.0)
+    s._current_angular_velocity = TGPoint3(0.1, -0.2, 0.3)
+    _start(s, sub, p)
+    assert ship_members.get(s, "_current_speed") == 0.0
+    cav = s._current_angular_velocity
+    assert (cav.x, cav.y, cav.z) == (0.0, 0.0, 0.0)
+
+
 def test_drive_lands_exactly_on_placement_after_2s():
     _, s, sub, p = _arrival()
     _start(s, sub, p)

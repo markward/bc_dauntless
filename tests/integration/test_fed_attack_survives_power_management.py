@@ -137,6 +137,6 @@ def test_a_real_fed_ship_still_has_a_live_ai_after_ten_seconds(game_context):
     assert ai_fields.attr(power, "_status") != US_DONE, (
         "PowerManagement reported US_DONE — the ManagePower swap is not in effect"
     )
-    assert ours._speed_setpoint is not None, (
+    assert ship_members.get(ours, "_speed_setpoint") is not None, (
         "after 10 s the combat subtree should still be driving the ship"
     )

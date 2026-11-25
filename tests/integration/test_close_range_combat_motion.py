@@ -126,8 +126,8 @@ def test_two_hostile_ships_close_distance_over_time(game_context):
           f"{target.GetWorldLocation().z:.1f}")
     print(f"Attacker speed setpoint: {attacker.GetSpeedSetpoint()}")
     print(f"Target   speed setpoint: {target.GetSpeedSetpoint()}")
-    print(f"Attacker _current_speed: {attacker._current_speed}")
-    print(f"Target   _current_speed: {target._current_speed}")
+    print(f"Attacker _current_speed: {ship_members.get(attacker, '_current_speed')}")
+    print(f"Target   _current_speed: {ship_members.get(target, '_current_speed')}")
     # The minimum-observed distance should drop well below the
     # starting distance — that proves the ships actually flew at each
     # other and entered combat range. Post-engagement they may drift

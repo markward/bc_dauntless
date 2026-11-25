@@ -305,15 +305,16 @@ int output_fraction(std::int64_t ref, const char* what, double* out) {
     return 0;
 }
 
-// The writes, each as its descriptor wrote it: a setpoint or a goal clears
-// turn_goal_owns_setpoint (TurnGoalSetpoint, OwnedTurnGoal).
+// The writes, each as its deleted descriptor wrote it: a setpoint or a goal
+// clears turn_goal_owns_setpoint (TurnGoalSetpoint, OwnedTurnGoal; T20
+// slice 20-M1 deleted them).
 
 int write_speed_setpoint(Ship& s, double speed, const Vec3& d, PyObject* frame_int,
                          const char* what) {
     // The row holds the frame as a double: an int it cannot hold exactly is
-    // refused, as OwnedSpeedSetpoint refuses it (TypeError), and counted in
-    // setter_refusals() under `_speed_setpoint` as its _cannot_hold counted
-    // it (checkpoint A sweep R-t14-4).
+    // refused, as the deleted OwnedSpeedSetpoint refused it (TypeError), and
+    // counted in setter_refusals() under `_speed_setpoint` as its
+    // _cannot_hold counted it (checkpoint A sweep R-t14-4).
     const double f = PyLong_AsDouble(frame_int);
     if (f == -1.0 && PyErr_Occurred()) {
         PyErr_Clear();
@@ -787,7 +788,100 @@ PyObject* py_motion_no_thrust(PyObject*, PyObject* const* args, Py_ssize_t nargs
     Py_RETURN_NONE;
 }
 
+// helm_seed_ship(player, speed, pitch, yaw, roll):
+// _PlayerControl._sync_ship_integrator_from_control's two ship writes, the
+// manual -> AI hand-off (T20 slice 20-M1): `player._current_speed =
+// speed`, then, when the body rate is set, `player._current_angular_velocity
+// = TGPoint3(pitch, -roll, -yaw)` (the deleted
+// `getattr(player, "_current_angular_velocity", None) is not None`: an
+// unset rate is skipped, an unrepresentable one raises TypeError).
+PyObject* py_helm_seed_ship(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    static const char* const kWhat = "helm_seed_ship";
+    if (nargs != 5) {
+        PyErr_SetString(PyExc_TypeError, "helm_seed_ship(player, speed, pitch, yaw, roll)");
+        return nullptr;
+    }
+    PyObject* player = args[0];
+    if (may_write(player, kWhat) < 0) return nullptr;
+    Ship s;
+    if (ship_of(player, kWhat, &s) < 0) return nullptr;
+    double in[4];  // speed, pitch, yaw, roll
+    for (int k = 0; k < 4; ++k) {
+        in[k] = PyFloat_AsDouble(args[1 + k]);
+        if (in[k] == -1.0 && PyErr_Occurred()) return nullptr;
+    }
+    if (refetch(s, kWhat) < 0) return nullptr;  // float() may run Python
+    if (write_speed(s, in[0], kWhat) < 0) return nullptr;
+    int have;
+    Vec3 cav;
+    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    if (have && write_cav(s, {in[1], -in[3], -in[2]}, kWhat) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// helm_sync_from_ship(player) -> (speed, rates): _PlayerControl.
+// _sync_control_from_ship's ship side, the AI -> manual hand-off (T20 slice
+// 20-M1). `speed` is the law's vector speed `_motion_vel[3]` while the
+// vector stands, else the velocity on the nose (`v . GetWorldRotation().
+// GetCol(1)`, GetVelocity's and GetWorldRotation's C functions); `rates`
+// the helm's (pitch, yaw, roll) = (cav.x, -cav.z, -cav.y) from the body
+// rate, or None when it is unset. Then the two setpoint clears
+// (clear_setpoints). The helm assigns its own state from the result; the
+// in-system warp's abort stays the helm's next call.
+PyObject* py_helm_sync_from_ship(PyObject*, PyObject* player) {
+    static const char* const kWhat = "helm_sync_from_ship";
+    if (may_write(player, kWhat) < 0) return nullptr;
+    Ship s;
+    if (ship_of(player, kWhat, &s) < 0) return nullptr;
+    double speed;
+    if (s.row->_motion_vel.size() == 4) {
+        speed = s.row->_motion_vel[3];
+    } else {
+        // pose() may run Python (the store's generic route): the row is
+        // fetched again after it.
+        Mat3 R;
+        Vec3 here;
+        if (pose(player, &R, &here) < 0) return nullptr;
+        const Vec3 fwd = col(R, 1);
+        PyObject* noargs[1] = {nullptr};
+        PyObject* v = mg::get_velocity(player, noargs, 0, nullptr);
+        if (v == nullptr) return nullptr;
+        Vec3 vv;
+        const int rc = raw_point(v, &vv);
+        Py_DECREF(v);
+        if (rc < 0) return nullptr;
+        speed = vv[0] * fwd[0] + vv[1] * fwd[1] + vv[2] * fwd[2];
+        if (refetch(s, kWhat) < 0) return nullptr;
+    }
+    int have;
+    Vec3 cav;
+    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    if (clear_setpoints(player, kWhat) < 0) return nullptr;
+    if (!have) return Py_BuildValue("(dO)", speed, Py_None);
+    return Py_BuildValue("(d(ddd))", speed, cav[0], -cav[2], -cav[1]);
+}
+
+// motion_hold(ship): WarpEngineSubsystem._hold_ship's two motion writes
+// (T20 slice 20-M1), `ship._current_speed = 0.0` then
+// `ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)`.
+PyObject* py_motion_hold(PyObject*, PyObject* ship) {
+    static const char* const kWhat = "motion_hold";
+    if (may_write(ship, kWhat) < 0) return nullptr;
+    Ship s;
+    if (ship_of(ship, kWhat, &s) < 0) return nullptr;
+    if (write_speed(s, 0.0, kWhat) < 0 || write_cav(s, kZero, kWhat) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef kMethods[] = {
+    {"helm_seed_ship", cxx_errors::meth<&py_helm_seed_ship>(), METH_FASTCALL,
+     "helm_seed_ship(player, speed, pitch, yaw, roll): the manual -> AI hand-off's ship "
+     "writes (its speed record and, when set, its body rate)."},
+    {"helm_sync_from_ship", cxx_errors::meth<&py_helm_sync_from_ship>(), METH_O,
+     "helm_sync_from_ship(player) -> (speed, (pitch, yaw, roll) or None): the AI -> manual "
+     "hand-off's ship reads, then its two setpoint clears."},
+    {"motion_hold", cxx_errors::meth<&py_motion_hold>(), METH_O,
+     "motion_hold(ship): its speed record and body rate zeroed (the warp-in slide's hold)."},
     {"helm_fly", cxx_errors::meth<&py_helm_fly>(),
      METH_FASTCALL,
      "helm_fly(player, dt, impulse_level, speed, pitch, yaw, roll, drift, keys) -> (speed, "
@@ -1112,6 +1206,316 @@ int no_thrust(PyObject* ship, bool drop_vector) {
     if (out == nullptr) return -1;
     Py_DECREF(out);
     return 0;
+}
+
+// ── The test-only motion members (T20 slice 20-M1) ─────────────────────────
+// ship_members / ship_set_members' five motion names: the record's value as
+// the deleted descriptor read it, and its write with the descriptor's side
+// effect (a setpoint or goal write clears turn_goal_owns_setpoint) and its
+// rule for a value the record cannot hold (TypeError, nothing written).
+
+namespace {
+
+// A strong reference (ships_native.cc's shape).
+struct Ref {
+    PyObject* p = nullptr;
+    Ref() = default;
+    explicit Ref(PyObject* o) : p(o) {}
+    ~Ref() { Py_XDECREF(p); }
+    Ref(const Ref&) = delete;
+    Ref& operator=(const Ref&) = delete;
+    Ref& operator=(Ref&& o) noexcept {
+        if (this != &o) {
+            Py_XDECREF(p);
+            p = o.p;
+            o.p = nullptr;
+        }
+        return *this;
+    }
+    explicit operator bool() const { return p != nullptr; }
+    PyObject* get() const { return p; }
+};
+
+struct MemberNames {
+    PyObject *speed, *speed_setpoint, *av_setpoint, *goal, *owns;
+};
+
+MemberNames* member_names() {
+    static MemberNames n{};
+    static bool ready = false;
+    if (ready) return &n;
+    const char* const s[] = {"_current_speed", "_speed_setpoint",
+                             "_target_angular_velocity_setpoint", "_turn_goal",
+                             "_turn_goal_owns_setpoint"};
+    PyObject** slots[] = {&n.speed, &n.speed_setpoint, &n.av_setpoint, &n.goal, &n.owns};
+    for (size_t k = 0; k < sizeof(s) / sizeof(s[0]); ++k) {
+        *slots[k] = PyUnicode_InternFromString(s[k]);
+        if (*slots[k] == nullptr) return nullptr;
+    }
+    ready = true;
+    return &n;
+}
+
+// The record: the live row, else the parked one (objects::member_record_read).
+// nullptr with TypeError for an object with no native base.
+cb::ObjectRow* member_rec(PyObject* ship) {
+    if (!native_base::check(ship)) {
+        PyErr_Format(PyExc_TypeError, "%s has no native record", Py_TYPE(ship)->tp_name);
+        return nullptr;
+    }
+    return objects::member_record_read(ship);
+}
+
+int cannot_hold(PyObject* name, const char* why) {
+    PyErr_Format(PyExc_TypeError, "%U cannot hold the value: %s", name, why);
+    return -1;
+}
+
+// The pending conversion error as the descriptor's refusal: a TypeError,
+// ValueError or OverflowError (and, with `attr`, an AttributeError) becomes
+// cannot_hold's TypeError; anything else (KeyboardInterrupt) propagates.
+// -1.
+int refuse_pending(PyObject* name, const char* why, bool attr = false) {
+    if (PyErr_ExceptionMatches(PyExc_TypeError) || PyErr_ExceptionMatches(PyExc_ValueError) ||
+        PyErr_ExceptionMatches(PyExc_OverflowError) ||
+        (attr && PyErr_ExceptionMatches(PyExc_AttributeError))) {
+        PyErr_Clear();
+        return cannot_hold(name, why);
+    }
+    return -1;
+}
+
+// `p` is a TGPoint3 whose three components are exactly floats (the deleted
+// native_combat._goal_point): 1 with *out, 0 not.
+int goal_point(PyObject* p, Vec3* out) {
+    PyTypeObject* pt = registered_point_type();
+    if (pt == nullptr || !Py_IS_TYPE(p, pt)) return 0;
+    Names* n = names();
+    if (n == nullptr) return -1;
+    PyObject* const nm[3] = {n->x, n->y, n->z};
+    for (int k = 0; k < 3; ++k) {
+        PyObject* c = PyObject_GetAttr(p, nm[k]);
+        if (c == nullptr) return -1;
+        const bool ok = PyFloat_CheckExact(c);
+        if (ok) (*out)[k] = PyFloat_AS_DOUBLE(c);
+        Py_DECREF(c);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+// The deleted native_combat._goal_row: [] for None; [1, p] for
+// `[("loc", p), None]`; [2, pf, pt, 0] / [2, pf, pt, 1, sf, st] for
+// `[("dirs", pf, pt, sf, st), None]`. 0, or -1 with TypeError.
+int goal_row(PyObject* name, PyObject* v, std::vector<double>* out) {
+    out->clear();
+    if (v == Py_None) return 0;
+    if (!PyList_CheckExact(v) || PyList_GET_SIZE(v) != 2 || PyList_GET_ITEM(v, 1) != Py_None)
+        return cannot_hold(name, "a turn goal is [spec, None]");
+    PyObject* spec = PyList_GET_ITEM(v, 0);
+    if (!PyTuple_CheckExact(spec) || PyTuple_GET_SIZE(spec) == 0 ||
+        !PyUnicode_CheckExact(PyTuple_GET_ITEM(spec, 0)))
+        return cannot_hold(name, "the spec is not a (kind, ...) tuple");
+    Ref keep(Py_NewRef(spec));  // a component's attribute read may run Python
+    PyObject* kind = PyTuple_GET_ITEM(spec, 0);
+    const Py_ssize_t len = PyTuple_GET_SIZE(spec);
+    Vec3 a{}, b{}, c{}, d{};
+    if (PyUnicode_CompareWithASCIIString(kind, "loc") == 0 && len == 2) {
+        const int ok = goal_point(PyTuple_GET_ITEM(spec, 1), &a);
+        if (ok < 0) return -1;
+        if (ok) {
+            *out = {1.0, a[0], a[1], a[2]};
+            return 0;
+        }
+    }
+    if (PyUnicode_CompareWithASCIIString(kind, "dirs") != 0 || len != 5)
+        return cannot_hold(name, "the spec is neither a loc nor a dirs goal");
+    int ok = goal_point(PyTuple_GET_ITEM(spec, 1), &a);
+    if (ok > 0) ok = goal_point(PyTuple_GET_ITEM(spec, 2), &b);
+    if (ok < 0) return -1;
+    if (!ok) return cannot_hold(name, "a primary is not a TGPoint3 of floats");
+    *out = {2.0, a[0], a[1], a[2], b[0], b[1], b[2]};
+    PyObject* sf = PyTuple_GET_ITEM(spec, 3);
+    PyObject* st = PyTuple_GET_ITEM(spec, 4);
+    if (sf == Py_None && st == Py_None) {
+        out->push_back(0.0);
+        return 0;
+    }
+    ok = goal_point(sf, &c);
+    if (ok > 0) ok = goal_point(st, &d);
+    if (ok < 0) return -1;
+    if (!ok) return cannot_hold(name, "the secondaries are not both TGPoint3s of floats");
+    out->insert(out->end(), {1.0, c[0], c[1], c[2], d[0], d[1], d[2]});
+    return 0;
+}
+
+// The deleted native_combat._goal_of: a fresh `[spec, None]`, or None.
+PyObject* goal_of(const std::vector<double>& v) {
+    if (v.empty()) Py_RETURN_NONE;
+    Ref spec;
+    if (v[0] == 1.0) {
+        spec = Ref(Py_BuildValue("(sN)", "loc", point({v[1], v[2], v[3]})));
+    } else if (v[7] == 0.0) {
+        spec = Ref(Py_BuildValue("(sNNOO)", "dirs", point({v[1], v[2], v[3]}),
+                                 point({v[4], v[5], v[6]}), Py_None, Py_None));
+    } else {
+        spec = Ref(Py_BuildValue("(sNNNN)", "dirs", point({v[1], v[2], v[3]}),
+                                 point({v[4], v[5], v[6]}), point({v[8], v[9], v[10]}),
+                                 point({v[11], v[12], v[13]})));
+    }
+    if (!spec) return nullptr;
+    return Py_BuildValue("[OO]", spec.get(), Py_None);
+}
+
+// The deleted native_combat._speed_row: [] for None, else [speed, dx, dy,
+// dz, frame] of `(speed, direction, frame)`. 0, or -1 with TypeError.
+int speed_row(PyObject* name, PyObject* v, std::vector<double>* out) {
+    out->clear();
+    if (v == Py_None) return 0;
+    Ref seq(PySequence_Fast(v, "not a sequence"));
+    if (!seq) return refuse_pending(name, "not a (speed, direction, frame)");
+    if (PySequence_Fast_GET_SIZE(seq.get()) != 3)
+        return cannot_hold(name, "not a (speed, direction, frame)");
+    PyObject* speed = PySequence_Fast_GET_ITEM(seq.get(), 0);
+    PyObject* direction = PySequence_Fast_GET_ITEM(seq.get(), 1);
+    PyObject* frame = PySequence_Fast_GET_ITEM(seq.get(), 2);
+    if (!PyFloat_CheckExact(speed)) return cannot_hold(name, "the speed is not a float");
+    const double sp = PyFloat_AS_DOUBLE(speed);
+    Vec3 d;
+    if (tg_point(direction, &d) < 0)
+        return refuse_pending(name, "the direction is not a point", true);
+    double f;
+    if (PyLong_CheckExact(frame) || PyBool_Check(frame)) {
+        f = PyLong_AsDouble(frame);
+        if (f == -1.0 && PyErr_Occurred())
+            return refuse_pending(name, "the frame is not exact as a double");
+        Ref back(PyFloat_FromDouble(f));
+        const int same = back ? PyObject_RichCompareBool(back.get(), frame, Py_EQ) : -1;
+        if (same < 0) return -1;
+        if (!same) return cannot_hold(name, "the frame is not exact as a double");
+    } else if (PyFloat_CheckExact(frame)) {
+        f = PyFloat_AS_DOUBLE(frame);
+        if (!std::isfinite(f) || f != std::trunc(f))
+            return cannot_hold(name, "the frame is not integral");
+    } else {
+        return cannot_hold(name, "the frame is not a number");
+    }
+    *out = {sp, d[0], d[1], d[2], f};
+    return 0;
+}
+
+}  // namespace
+
+int member_get(PyObject* ship, PyObject* name, PyObject** out) {
+    MemberNames* n = member_names();
+    if (n == nullptr) return -1;
+    if (name != n->speed && name != n->speed_setpoint && name != n->av_setpoint &&
+        name != n->goal && name != n->owns)
+        return 0;
+    const cb::ObjectRow* r = member_rec(ship);
+    if (r == nullptr) return -1;
+    if (name == n->speed) {
+        *out = PyFloat_FromDouble(r->_current_speed);
+    } else if (name == n->owns) {
+        *out = PyBool_FromLong(r->turn_goal_owns_setpoint != 0);
+    } else if (name == n->av_setpoint) {
+        int have;
+        Vec3 v;
+        if (row_point(r->_target_angular_velocity_setpoint_state,
+                      r->_target_angular_velocity_setpoint, "_target_angular_velocity_setpoint",
+                      &have, &v) < 0)
+            return -1;
+        *out = have ? point(v) : Py_NewRef(Py_None);
+    } else if (name == n->goal) {
+        *out = goal_of(std::vector<double>(r->_turn_goal));  // a copy: points run App code
+    } else {
+        const std::vector<double> v = r->_speed_setpoint;  // a copy, as above
+        if (v.empty()) {
+            *out = Py_NewRef(Py_None);
+        } else {
+            PyObject* frame = PyLong_FromDouble(v[4]);
+            PyObject* p = frame ? point({v[1], v[2], v[3]}) : nullptr;
+            if (p == nullptr) {
+                Py_XDECREF(frame);
+                return -1;
+            }
+            *out = Py_BuildValue("(dNN)", v[0], p, frame);
+        }
+    }
+    return *out != nullptr ? 1 : -1;
+}
+
+int member_set(PyObject* ship, PyObject* name, PyObject* v) {
+    MemberNames* n = member_names();
+    if (n == nullptr) return -1;
+    if (name != n->speed && name != n->speed_setpoint && name != n->av_setpoint &&
+        name != n->goal && name != n->owns)
+        return 0;
+    if (!native_base::check(ship)) {
+        PyErr_Format(PyExc_TypeError, "%s has no native record", Py_TYPE(ship)->tp_name);
+        return -1;
+    }
+    // Every conversion first (each may run Python); the record after.
+    double sp = 0.0;
+    int truth = 0, have = 0;
+    Vec3 p{};
+    std::vector<double> fl;
+    if (name == n->speed) {
+        if (PyUnicode_Check(v) || PyBytes_Check(v)) return cannot_hold(name, "not a number");
+        sp = PyFloat_AsDouble(v);
+        if (sp == -1.0 && PyErr_Occurred()) return refuse_pending(name, "not a number");
+    } else if (name == n->owns) {
+        truth = PyObject_IsTrue(v);
+        if (truth < 0) return refuse_pending(name, "no truth value");
+    } else if (name == n->av_setpoint) {
+        if (v != Py_None) {
+            PyTypeObject* pt = registered_point_type();
+            if (pt == nullptr || !PyObject_TypeCheck(v, pt))
+                return cannot_hold(name, "not a TGPoint3");
+            Names* nm = names();
+            if (nm == nullptr) return -1;
+            PyObject* const xyz[3] = {nm->x, nm->y, nm->z};
+            for (int k = 0; k < 3; ++k) {
+                Ref c(PyObject_GetAttr(v, xyz[k]));
+                if (!c) return -1;
+                if (!PyLong_Check(c.get()) && !PyFloat_Check(c.get()))
+                    return cannot_hold(name, "a component is not a number");
+                p[k] = PyFloat_AsDouble(c.get());
+                if (p[k] == -1.0 && PyErr_Occurred()) return -1;
+            }
+            have = 1;
+        }
+    } else if (name == n->goal) {
+        if (goal_row(name, v, &fl) < 0) return -1;
+    } else if (speed_row(name, v, &fl) < 0) {
+        return -1;
+    }
+    cb::ObjectRow* r = objects::member_record(ship, "ship_set_members");  // thread first
+    if (r == nullptr) return -1;
+    if (native_base::handle_of(ship, cb::Kind::Object) >= 0) {
+        try {
+            cb::refuse_during_compute("ship_set_members");
+        } catch (const std::logic_error& e) {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+            return -1;
+        }
+    }
+    if (name == n->speed) {
+        r->_current_speed = sp;
+    } else if (name == n->owns) {
+        r->turn_goal_owns_setpoint = truth;
+    } else if (name == n->av_setpoint) {
+        r->_target_angular_velocity_setpoint_state = have;
+        r->_target_angular_velocity_setpoint = have ? p : kZero;
+        r->turn_goal_owns_setpoint = 0;
+    } else if (name == n->goal) {
+        r->_turn_goal = fl;
+        r->turn_goal_owns_setpoint = 0;
+    } else {
+        r->_speed_setpoint = fl;
+    }
+    cb::mirror().bump_epoch();
+    return 1;
 }
 
 int install(PyObject* module) {

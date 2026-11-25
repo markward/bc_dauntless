@@ -33,6 +33,7 @@ import weakref
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -172,7 +173,7 @@ def _beat(rng, ships, nan_left):
     elif op == 5:
         ship.CompleteStop()
     elif op == 6:
-        ship._speed_setpoint = None
+        ship_members.put(ship, _speed_setpoint=None)
     elif op == 7 and pods:
         pod = rng.choice(pods)
         pod.SetCondition(rng.choice((0.0, POD_MAX_CONDITION,
@@ -285,13 +286,13 @@ def _law_rows(ships):
     Read through the descriptors: the row owns them (Stage 3c)."""
     rows = []
     for s in ships:
-        av = s._target_angular_velocity_setpoint
-        goal = s._turn_goal
+        av = ship_members.get(s, "_target_angular_velocity_setpoint")
+        goal = ship_members.get(s, "_turn_goal")
         rows.append(["law", s.GetName(), _hexes(s._motion_vel),
                      _hexes(s._acceleration), _point(av),
                      goal is not None,
                      goal is not None and av is not None
-                     and s._turn_goal_owns_setpoint])
+                     and ship_members.get(s, "_turn_goal_owns_setpoint")])
     return rows
 
 

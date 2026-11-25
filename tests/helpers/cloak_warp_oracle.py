@@ -49,6 +49,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.appc.subsystems import WarpEngineSubsystem
 from tests.helpers import state_probe
+from tests.helpers import ship_members
 
 # ── The defensive-cloak controller (engine/appc/defensive_cloak.py, frozen) ──
 
@@ -333,7 +334,7 @@ def _hold_ship(drive, ship, pos) -> None:
     zero = TGPoint3(0.0, 0.0, 0.0)
     ship._publish_velocity(zero)
     ship.SetAngularVelocity(zero)
-    ship._current_speed = 0.0
+    ship_members.put(ship, _current_speed=0.0)
     ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
 
 

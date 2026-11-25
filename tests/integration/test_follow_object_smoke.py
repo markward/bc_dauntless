@@ -54,8 +54,8 @@ def test_follow_object_update_drives_impulse_when_far():
     _plain, inst = _wire_follow_object(ours)
     result = inst.Update()
     assert result == App.ArtificialIntelligence.US_ACTIVE
-    assert ours._speed_setpoint is not None
-    assert ours._speed_setpoint[0] > 0.0
+    assert ship_members.get(ours, "_speed_setpoint") is not None
+    assert ship_members.get(ours, "_speed_setpoint")[0] > 0.0
 
 
 def test_follow_object_update_turns_toward_target():

@@ -54,6 +54,7 @@ from tests.helpers import effect_split, headless_mission
 from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k1_fight import _seed_every_rng
+from tests.helpers import ship_members
 
 MODEL = PhysicsObjectClass.DIRECTION_MODEL_SPACE
 WORLD = PhysicsObjectClass.DIRECTION_WORLD_SPACE
@@ -293,7 +294,7 @@ def _ramp_beat(ship, beat):
         ship.SetSpeed(4.0, TGPoint3(1.0, 1.0, 0.0), WORLD)
     elif beat == "no_speed":
         ship.SetTargetAngularVelocityDirect(TGPoint3(0.3, 0.0, 0.2))
-        ship._speed_setpoint = None
+        ship_members.put(ship, _speed_setpoint=None)
     else:
         raise AssertionError(beat)
 

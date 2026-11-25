@@ -44,8 +44,12 @@
 //   translate and the publishes), per FRAME at the host's _player_dt, the
 //   helm's own state in and out. motion_limits is _effective_motion's,
 //   helm_target_speed GetTargetSpeed's, motion_no_thrust _no_thrust's (and
-//   _drop_motion_vel's). Key reading, the AI hand-off, the dash and the
-//   tunnel override stay in host_loop.py.
+//   _drop_motion_vel's). helm_seed_ship and helm_sync_from_ship are the AI
+//   hand-off's ship side (T20 slice 20-M1: the manual -> AI seed of the
+//   speed record and body rate; the AI -> manual read of the speed and
+//   rates and the two setpoint clears), motion_hold the warp-in slide's
+//   hold of the speed record and body rate. Key reading, the hand-off's
+//   arbitration, the dash and the tunnel override stay in host_loop.py.
 //
 // Subsystem state read here: the impulse
 // engine's Subsystem row (_max_speed, _max_accel, _max_angular_velocity,
@@ -65,8 +69,8 @@
 
 namespace dauntless::host::ship_motion {
 
-// Adds helm_fly, helm_target_speed, motion_limits and motion_no_thrust to
-// `module`. 0, or -1 with an error.
+// Adds helm_fly, helm_target_speed, helm_seed_ship, helm_sync_from_ship,
+// motion_limits, motion_no_thrust and motion_hold to `module`. 0, or -1 with an error.
 int install(PyObject* module);
 
 // motion_no_thrust(ship, drop_vector) for a native caller (the motion
@@ -82,6 +86,18 @@ int no_thrust(PyObject* ship, bool drop_vector);
 // RuntimeError "<Class>.<what>: the ship has no native record"). 0, or -1
 // with the error.
 int clear_setpoints(PyObject* ship, const char* what);
+
+// The test-only motion members (T20 slice 20-M1; ships_native.cc's
+// ship_members / ship_set_members hand these names here): `_current_speed`,
+// `_speed_setpoint`, `_target_angular_velocity_setpoint`, `_turn_goal` and
+// `_turn_goal_owns_setpoint`, the ship's record (the live row, else the
+// parked one) as the deleted owned descriptors read and wrote them. A write
+// carries the descriptor's side effect (a setpoint or goal write clears
+// turn_goal_owns_setpoint) and refuses a value the record cannot hold with
+// TypeError, nothing written; THE MAIN-THREAD RULE is the caller's. 1 done
+// (*out a new reference), 0 not a motion name, -1 with the error.
+int member_get(PyObject* ship, PyObject* name, PyObject** out);
+int member_set(PyObject* ship, PyObject* name, PyObject* v);
 
 // The helm's fallback turn rate for a ship with no authored angular limit
 // (host_loop._PlayerControl.TURN_RATE_RAD_PER_S's twin: change both; the

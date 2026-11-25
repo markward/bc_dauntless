@@ -25,6 +25,7 @@ import math
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -141,7 +142,7 @@ def _cruise(ship, seconds=8.0):
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(int(seconds * 60)):
         native_motion.tick_all_ship_motion(DT)
-    assert ship._current_speed > 6.0
+    assert ship_members.get(ship, "_current_speed") > 6.0
     assert _angle_deg(_vec(ship.GetVelocity()), (0.0, 1.0, 0.0)) < 1e-6
 
 

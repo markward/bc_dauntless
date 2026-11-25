@@ -582,7 +582,8 @@ def test_the_site_scan_names_functions_as_the_clause_does(lookup_sites):
 # ── Clause 7: no bridge for a retired ship attribute ────────────────────────
 
 def _retired_ship_names():
-    """The 22 retired ship attribute names (tests/helpers/ship_members.py)."""
+    """The 27 retired ship attribute names (tests/helpers/ship_members.py:
+    20-S's 22 and 20-M1's five motion names)."""
     from tests.helpers import ship_members
     return tuple(ship_members.NAMES)
 
@@ -608,7 +609,7 @@ def test_no_retired_ship_attribute_on_a_stock_ship():
     a retired attribute name and nothing wrote one into its `__dict__`."""
     from tests.helpers import p2_surface
     names = _retired_ship_names()
-    assert len(names) == 22, names
+    assert len(names) == 27, names
     ship = p2_surface.create_ship("Galaxy")
     found = _ship_attribute_offenders(ship, names)
     assert not found, "%d retired ship attribute(s): %s" % (len(found),
@@ -637,6 +638,10 @@ ENGINE_SHIP_NAME_ALLOWED = {
     ("engine/appc/weapon_tactical_commands.py",
      "weapon_config._torpedo_system"):
         "a module function of weapon_config, not a field",
+    ("engine/ui/weapons_display_panel.py",
+     "getattr(player_control, '_current_speed', 0.0)"):
+        "the helm controller's own speed (host_loop._PlayerControl), not a "
+        "ship's: the panel's readout under manual flight",
 }
 
 

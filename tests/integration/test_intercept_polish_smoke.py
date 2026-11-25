@@ -72,8 +72,8 @@ def test_intercept_update_drives_impulse_toward_distant_target():
     _plain, inst = _wire_intercept(ours)
     result = inst.Update()
     assert result == App.ArtificialIntelligence.US_ACTIVE
-    assert ours._speed_setpoint is not None
-    assert ours._speed_setpoint[0] > 0.0
+    assert ship_members.get(ours, "_speed_setpoint") is not None
+    assert ship_members.get(ours, "_speed_setpoint")[0] > 0.0
 
 
 def test_intercept_update_with_no_target_returns_done():

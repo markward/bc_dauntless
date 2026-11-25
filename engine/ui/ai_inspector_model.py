@@ -503,7 +503,14 @@ def _motion_report(ship) -> Optional[dict]:
     out["speed_gups"] = round(math.sqrt(sum(c * c for c in v)), 3) if v else None
     # The commanded speed (absolute GU/s -- SetImpulse scales the SDK's
     # fraction by max speed) beside what the ship is actually doing.
-    sp = getattr(ship, "_speed_setpoint", None)
+    # GetSpeedSetpoint (C; T20 slice 20-M1: no `_speed_setpoint` attribute):
+    # `(speed, direction, frame)` or None; a ship it cannot answer (no
+    # native record) reads None, as _num's getters do.
+    getter = getattr(ship, "GetSpeedSetpoint", None)
+    try:
+        sp = getter() if callable(getter) else None
+    except Exception:
+        sp = None
     out["speed_setpoint_gups"] = (round(float(sp[0]), 3)
                                   if isinstance(sp, tuple) and sp
                                   and isinstance(sp[0], (int, float)) else None)

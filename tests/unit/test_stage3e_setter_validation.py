@@ -59,6 +59,10 @@ CASES = [
     # are SDK_CASES below.)
     # Stage 7c Task 2: the speed setpoint and the turn goal are owned and
     # refuse what the row cannot hold (before, total encoders: [0]*6 / [0]).
+    # Since T20 slice 20-M1 they, and the turn flag below, are the ship's
+    # native record's (no descriptor): the same refusal at the record's
+    # test-only raw write (tests/helpers/ship_members.py), which the cases
+    # below go through for every name (another object's is its setattr).
     ("speed-setpoint", _ship, "_speed_setpoint",
      (1.0, TGPoint3(0.0, 1.0, 0.0), 0), "x"),
     ("turn-goal", _ship, "_turn_goal",
@@ -126,16 +130,16 @@ def _snap(v):
 def test_bad_write_raises_and_changes_nothing(case, row):
     _id, factory, name, good, bad = case
     obj = factory()
-    setattr(obj, name, good)
+    ship_members.put(obj, **{name: good})
     _maybe_forget(row)
     h = handle_of(obj)
     assert (h is not None) == row
-    before = _snap(getattr(obj, name))
+    before = _snap(ship_members.get(obj, name))
     dump = repr(_h.combat_dump(h)) if row else None
     with pytest.raises(TypeError):
-        setattr(obj, name, bad)
+        ship_members.put(obj, **{name: bad})
     assert handle_of(obj) == h
-    assert _snap(getattr(obj, name)) == before
+    assert _snap(ship_members.get(obj, name)) == before
     if row:
         assert repr(_h.combat_dump(h)) == dump
 

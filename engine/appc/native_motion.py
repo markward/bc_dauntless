@@ -16,8 +16,10 @@ fields it writes (``_current_speed``, ``_current_angular_velocity``,
 ``_velocity``, ``_drift_velocity``, ``_motion_vel``, ``_acceleration``, the
 angular setpoint and turn fraction, ``_turn_goal_owns_setpoint``) are OWNED
 by the rows (native App layer Stage 3c, spec 2026-11-14 section 4.1; our
-design), so Python reads them there through their descriptors and no write
-reaches a Python object. Its binding: ``combat_motion_step``.
+design), so Python reads them there (through their descriptors, or, for the
+speed record, the setpoints, the turn goal and its flag, no attribute at
+all since T20 slice 20-M1: the ship's native record) and no write reaches
+a Python object. Its binding: ``combat_motion_step``.
 
 THE DRIVER. ``tick_all_ship_motion`` calls ``step_all`` every
 tick: there is no switch (native App layer Stage 3c deleted the motion

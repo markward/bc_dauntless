@@ -773,8 +773,8 @@ class WarpEngineSubsystem(PoweredSubsystem):
         zero = TGPoint3(0.0, 0.0, 0.0)
         ship._publish_velocity(zero)
         ship.SetAngularVelocity(zero)
-        ship._current_speed = 0.0
-        ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
+        # The speed record and the body rate, zeroed (T20 slice 20-M1).
+        _host_mod.motion_hold(ship)
 
     @staticmethod
     def _stop_ship_weapons(ship) -> None:

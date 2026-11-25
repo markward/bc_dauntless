@@ -17,6 +17,7 @@
 #include "object_ids.h"
 #include "objects_native.h"
 #include "set_index.h"
+#include "ship_motion_native.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
@@ -998,6 +999,9 @@ PyObject* unknown_field(PyObject* name) {
 }
 
 PyObject* field_get(PyObject* ship, PyObject* name) {
+    // The five motion names (T20 slice 20-M1): ship_motion_native.h.
+    PyObject* motion = nullptr;
+    if (const int k = ship_motion::member_get(ship, name, &motion)) return k > 0 ? motion : nullptr;
     const int i = field_slot(name);
     if (i >= 0) return slot_value(ship, static_cast<Slot>(i), "ship_members");
     if (name == n.consumers) return consumers_read(ship, "ship_members");
@@ -1021,6 +1025,7 @@ PyObject* field_get(PyObject* ship, PyObject* name) {
 
 // The caller (py_set_members) has refused off the main thread first.
 int field_set(PyObject* ship, PyObject* name, PyObject* v) {
+    if (const int k = ship_motion::member_set(ship, name, v)) return k > 0 ? 0 : -1;
     const int i = field_slot(name);
     if (i >= 0) return slot_write(ship, static_cast<Slot>(i), v, "ship_set_members");
     if (name == n.consumers) return consumers_write(ship, v, "ship_set_members");

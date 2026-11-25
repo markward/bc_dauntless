@@ -28,6 +28,7 @@ import math
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -132,7 +133,7 @@ def _cruise_turning(*ships):
     _ticks(4 * 60)
     for ship in ships:
         mv = ship._motion_vel
-        assert mv is not None and ship._current_speed == mv[3]
+        assert mv is not None and ship_members.get(ship, "_current_speed") == mv[3]
         lat = _vec(ship.GetWorldRotation().GetCol(0))
         assert abs(_dot(mv[:3], lat)) > 0.1, "no course lag to pin"
 
@@ -149,7 +150,7 @@ def test_hard_stop_then_teleport_flies_down_the_new_nose(env):
     _arm(env)
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     _ticks(8 * 60)
-    assert ship._current_speed > 6.0
+    assert ship_members.get(ship, "_current_speed") > 6.0
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.0), WORLD)
     R = TGMatrix3()
@@ -166,8 +167,8 @@ def test_hard_stop_then_teleport_flies_down_the_new_nose(env):
     # From rest: one tick of MaxAccel along the nose, not the old 6.3 GU/s.
     assert 0.0 < along <= 1.5 * DT + 1e-12, along
     # The law's step re-derived the speed record from the written vector.
-    assert ship._current_speed == ship._motion_vel[3]
-    assert abs(ship._current_speed - along) < 1e-12
+    assert ship_members.get(ship, "_current_speed") == ship._motion_vel[3]
+    assert abs(ship_members.get(ship, "_current_speed") - along) < 1e-12
 
 
 @ARMS
@@ -197,11 +198,11 @@ def test_writing_the_laws_own_vector_changes_nothing(env):
     a, b = _ship("A", pSet), _ship("B", pSet)
     _arm(env)
     _cruise_turning(a, b)
-    mv0, cs0 = a._motion_vel, a._current_speed
-    assert (b._motion_vel, b._current_speed) == (mv0, cs0)
+    mv0, cs0 = a._motion_vel, ship_members.get(a, "_current_speed")
+    assert (b._motion_vel, ship_members.get(b, "_current_speed")) == (mv0, cs0)
     a.SetVelocity(TGPoint3(mv0[0], mv0[1], mv0[2]))
     assert [x.hex() for x in a._motion_vel] == [x.hex() for x in mv0]
-    assert a._current_speed.hex() == cs0.hex()
+    assert ship_members.get(a, "_current_speed").hex() == cs0.hex()
     _ticks(1)
     assert [x.hex() for x in a._motion_vel] == [
         x.hex() for x in b._motion_vel]
@@ -214,7 +215,7 @@ def test_stopping_a_ship_at_rest_changes_nothing():
     ship = _ship("Galaxy", _set())
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     assert ship._motion_vel is None
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
 
 
 # ── The field contract, on the ship's native record ─────────────────────────
@@ -254,10 +255,10 @@ def test_set_velocity_reseeds_the_vector_and_keeps_the_speed(mode):
     so the law trusts the written vector on its next step."""
     ship = _ship_in(mode)
     ship._motion_vel = (0.5, 6.0, 0.0, 6.02)
-    ship._current_speed = 6.02
+    ship_members.put(ship, _current_speed=6.02)
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     assert ship._motion_vel == (0.0, 0.0, 0.0, 6.02)
-    assert ship._current_speed == 6.02
+    assert ship_members.get(ship, "_current_speed") == 6.02
     assert _vec(ship.GetVelocityTG()) == (0.0, 0.0, 0.0)
     ship.SetVelocity(TGPoint3(3.0, -4.0, 0.0))
     assert ship._motion_vel == (3.0, -4.0, 0.0, 6.02)
@@ -270,10 +271,10 @@ def test_set_velocity_reseeds_the_vector_and_keeps_the_speed(mode):
 def test_set_velocity_of_the_trusted_vector_is_a_no_op(mode):
     ship = _ship_in(mode)
     ship._motion_vel = (0.5, 6.0, 0.0, 6.02)
-    ship._current_speed = 6.02
+    ship_members.put(ship, _current_speed=6.02)
     ship.SetVelocity(TGPoint3(0.5, 6.0, 0.0))
     assert ship._motion_vel == (0.5, 6.0, 0.0, 6.02)
-    assert ship._current_speed == 6.02
+    assert ship_members.get(ship, "_current_speed") == 6.02
 
 
 @MODES
@@ -283,10 +284,10 @@ def test_set_velocity_replaces_an_untrusted_vector(mode):
     instead, even when it equals the stale vector's own components."""
     ship = _ship_in(mode)
     ship._motion_vel = (0.5, 6.0, 0.0, 6.02)
-    ship._current_speed = 2.0
+    ship_members.put(ship, _current_speed=2.0)
     ship.SetVelocity(TGPoint3(0.5, 6.0, 0.0))
     assert ship._motion_vel == (0.5, 6.0, 0.0, 2.0)
-    assert ship._current_speed == 2.0
+    assert ship_members.get(ship, "_current_speed") == 2.0
 
 
 @MODES
@@ -295,7 +296,7 @@ def test_set_velocity_seeds_a_vector_where_none_stands(mode):
     re-seed along the nose at that speed, so a hard stop must stand in."""
     ship = _ship_in(mode)
     ship._motion_vel = None
-    ship._current_speed = 6.0
+    ship_members.put(ship, _current_speed=6.0)
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     assert ship._motion_vel == (0.0, 0.0, 0.0, 6.0)
 
@@ -309,7 +310,7 @@ def test_a_drifters_speed_record_is_untouched(env):
     _arm(env)
     ship.SetVelocity(TGPoint3(1.0, 0.0, 0.5))
     _ticks(3)
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
     p = _vec(ship.GetTranslate())
     assert abs(p[0] - 3.0 * DT) < 1e-12 and abs(p[2] - 1.5 * DT) < 1e-12, p
 
@@ -352,7 +353,7 @@ def test_the_helm_keeps_the_ships_speed_record():
     """Hand-flown, the ship's speed record is the helm's speed and the
     law's vector speed (GetImpulse reads it live)."""
     ship, pc, _ = _hand_flown()
-    assert ship._current_speed == pc._current_speed == ship._motion_vel[3]
+    assert ship_members.get(ship, "_current_speed") == pc._current_speed == ship._motion_vel[3]
     assert ship.GetImpulse() > 0.9
 
 

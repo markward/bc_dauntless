@@ -17,6 +17,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
 from tests.helpers.motion_stage import step_motion
 from engine.host_loop import _PlayerControl
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 _MODEL_FWD = TGPoint3(0.0, 1.0, 0.0)
@@ -62,7 +63,7 @@ def _drive_integrator_to(ship, speed):
     (identity rotation → world +Y) and run one step so the ship publishes
     that velocity, exactly as a helm AI's setpoints would."""
     ship.SetSpeed(speed, _MODEL_FWD, PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    ship._current_speed = speed
+    ship_members.put(ship, _current_speed=speed)
     step_motion(ship, _DT)
 
 
@@ -126,8 +127,8 @@ def test_ai_removal_resumes_manual_control_without_speed_snap():
     v = player.GetVelocity()
     assert 4.9 < v.y < 5.0
     # The AI's setpoints are cleared so kernel M's setpoint flight disengages.
-    assert player._speed_setpoint is None
-    assert player._target_angular_velocity_setpoint is None
+    assert ship_members.get(player, "_speed_setpoint") is None
+    assert ship_members.get(player, "_target_angular_velocity_setpoint") is None
     assert pc._ai_owned is False
 
 
@@ -323,7 +324,7 @@ def test_manual_to_ai_handoff_seeds_ship_integrator():
     player.SetAI(object())
     pc.apply(player, _DT, _Host())
 
-    assert player._current_speed == 7.0
+    assert ship_members.get(player, "_current_speed") == 7.0
     cav = player._current_angular_velocity
     assert cav.z == -0.4
 
@@ -376,4 +377,4 @@ def test_no_ai_manual_flight_path_unchanged():
     v = player.GetVelocity()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
     assert pc._ai_owned is False
-    assert player._speed_setpoint is None
+    assert ship_members.get(player, "_speed_setpoint") is None

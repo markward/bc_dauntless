@@ -37,8 +37,9 @@ _ESCAPE = "# owned-guard:"
 #: PhysicsObjectClass's motion points, and a torpedo's `_velocity`.
 OWNED_POINT_NAMES = frozenset({
     "_current_angular_velocity", "_velocity", "_drift_velocity",
-    "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
-    "_angular_velocity",
+    "_target_angular_velocity_fraction", "_angular_velocity",
+    # (`_target_angular_velocity_setpoint` left with T20 slice 20-M1: the
+    # ship's native record's, no attribute; a read is a fresh point.)
     # (Stage 7b Task 2's subsystem mount point and axes: native record
     # members since C runtime phase 2 Task 9, subsystems_native.h; a read
     # returns a fresh point, so no in-place edit reaches the record.)
@@ -46,8 +47,9 @@ OWNED_POINT_NAMES = frozenset({
 #: Every owned motion field (the points, plus the scalar, the two optional
 #: tuples and the turn goal's ownership bit).
 OWNED_MOTION_NAMES = OWNED_POINT_NAMES | frozenset({
-    "_current_speed", "_motion_vel", "_acceleration",
-    "_turn_goal_owns_setpoint",
+    "_motion_vel", "_acceleration",
+    # (`_current_speed` and `_turn_goal_owns_setpoint` left with T20 slice
+    # 20-M1: the ship's native record's, no attribute.)
 })
 #: TGPoint3 methods that change the point they are called on.
 _MUTATORS = frozenset({"SetXYZ", "SetX", "SetY", "SetZ", "Scale", "Add",
@@ -191,14 +193,14 @@ def test_the_scan_catches_each_shape():
     for snippet in ('ship._current_angular_velocity.x = 1.0',
                     'a.b._velocity.z += 2.0',
                     'p._drift_velocity.y, q = 1.0, 2',
-                    'ship._target_angular_velocity_setpoint.Scale(2.0)',
+                    'ship._target_angular_velocity_fraction.Scale(2.0)',
                     'ship._velocity.SetXYZ(0.0, 0.0, 0.0)',
                     'rock._angular_velocity.Scale(0.5)',
                     'o.__dict__["_angular_velocity"]',
                     'o.__dict__["_motion_vel"]',
                     'o.__dict__.get("_acceleration")',
-                    'o.__dict__.pop("_current_speed", 0)',
-                    '"_turn_goal_owns_setpoint" in o.__dict__',
+                    'o.__dict__.pop("_drift_velocity", 0)',
+                    '"_acceleration" in o.__dict__',
                     'def f(s):\n    cav = s._current_angular_velocity\n'
                     '    cav.x, cav.y = 1.0, 2.0',
                     'def f(s):\n    v = getattr(s, "_velocity", None)\n'

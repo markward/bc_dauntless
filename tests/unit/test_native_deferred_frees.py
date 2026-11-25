@@ -18,6 +18,7 @@ mirror tables while it computes. So:
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
+import math
 import sys
 import threading
 import types
@@ -197,25 +198,29 @@ def test_the_transform_slot_is_freed_with_its_row():
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
     """Retargeted at C runtime phase 2 Task 8 (and Task 13 fix round 1:
-    `_stationary` is the ship's native record now) to two ShipClass owned
-    motion scalars (the ObjectClass family's `_radius` / `_scale` are native
-    record members now, written at once on any thread: objects_native.h)."""
+    `_stationary` is the ship's native record now) to ShipClass owned
+    scalars (the ObjectClass family's `_radius` / `_scale` are native
+    record members now, written at once on any thread: objects_native.h),
+    and at T20 slice 20-M1 to the one ShipClass owned scalar left, the AI
+    due stamp, written twice (`_current_speed` and the turn flag are the
+    native record's, refused off the main thread: test_ship_members). The
+    order is the values': the later write is the one the row holds."""
     from engine.appc.ships import ShipClass_Create
     nc.configure({})
     obj = ShipClass_Create("Queued")
     h = handle_of(obj)
 
     def write():
-        obj._current_speed = 3.5
-        obj._turn_goal_owns_setpoint = True
+        obj._ai_next_walk_due = 3.5
+        obj._ai_next_walk_due = 7.0
     _in_thread(write)
     # Owned since Stage 7b Task 3: the write is queued with its value, and
     # the main thread reads the row until the drain (spec §5.4).
-    assert obj._current_speed == 0.0
-    assert "_current_speed" not in obj.__dict__    # owned-guard: the row owns it
-    assert _h.combat_dump(h)["_current_speed"] == 0.0     # the mirror not yet
+    assert math.isnan(obj._ai_next_walk_due)       # unstamped: NaN
+    assert "_ai_next_walk_due" not in obj.__dict__  # owned-guard: the row owns it
+    assert math.isnan(_h.combat_dump(h)["ai_next_walk_due"])  # not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_current_speed"), (True, "_turn_goal_owns_setpoint")]
+        (True, "_ai_next_walk_due"), (True, "_ai_next_walk_due")]
     log = []
     real = nc._h
     nc._h = _Spy(log)
@@ -223,10 +228,8 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
         nc.drain()
     finally:
         nc._h = real
-    assert [e[2] for e in log] == [nc._fid("_current_speed"),
-                                   nc._fid("turn_goal_owns_setpoint")]
-    row = _h.combat_dump(h)
-    assert (row["_current_speed"], row["turn_goal_owns_setpoint"]) == (3.5, 1)
+    assert [e[2] for e in log] == [nc._fid("ai_next_walk_due")] * 2
+    assert _h.combat_dump(h)["ai_next_walk_due"] == 7.0
     assert nc.pending_pushes() == []
 
 
@@ -278,18 +281,20 @@ def test_an_off_main_owned_write_beats_a_later_main_write():
     threading stage (stage T, 7b §11.5: "An off-main owned write beats a
     later main-thread write") owns changing it. Retargeted at C runtime
     phase 2 Task 8 to a ShipClass owned scalar (`_containing_set` is a
-    native record member now, written at once on any thread)."""
+    native record member now, written at once on any thread), and at T20
+    slice 20-M1 to the AI due stamp (`_current_speed` is the native
+    record's, refused off the main thread)."""
     from engine.appc.ships import ShipClass_Create
     nc.configure({})
     obj = ShipClass_Create("Owned")
     h = handle_of(obj)
-    _in_thread(lambda: setattr(obj, "_current_speed", 1.25))
+    _in_thread(lambda: setattr(obj, "_ai_next_walk_due", 1.25))
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_current_speed")]
-    obj._current_speed = 2.5                        # direct: the row now
-    assert _h.combat_dump(h)["_current_speed"] == 2.5
+        (True, "_ai_next_walk_due")]
+    obj._ai_next_walk_due = 2.5                     # direct: the row now
+    assert _h.combat_dump(h)["ai_next_walk_due"] == 2.5
     nc.drain()                                      # the queued 1.25 lands
-    assert _h.combat_dump(h)["_current_speed"] == 1.25
+    assert _h.combat_dump(h)["ai_next_walk_due"] == 1.25
     assert nc.pending_pushes() == []
 
 
@@ -372,7 +377,7 @@ def test_frees_drain_before_pushes():
     live = ShipClass_Create("Live")
     gone = _object()
     lh, gh = handle_of(live), handle_of(gone)
-    _in_thread(lambda: setattr(live, "_current_speed", 1.5))   # recorded first
+    _in_thread(lambda: setattr(live, "_ai_next_walk_due", 1.5))  # recorded first
     _forget(gone)
     del gone
     gc.collect()
@@ -552,10 +557,10 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
     nc._queue_push(obj, boom, 1, "boom")
-    _in_thread(lambda: setattr(obj, "_current_speed", 3.5))
+    _in_thread(lambda: setattr(obj, "_ai_next_walk_due", 3.5))
     nc._queue_push(obj, boom, 2, "boom")
     nc.drain()
-    assert _h.combat_dump(h)["_current_speed"] == 3.5
+    assert _h.combat_dump(h)["ai_next_walk_due"] == 3.5
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err

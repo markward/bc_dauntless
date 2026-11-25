@@ -14,6 +14,7 @@ import App
 import _dauntless_host as _h
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -54,15 +55,15 @@ def test_a_cxx_exception_in_complete_stops_flight_end_is_a_python_error():
     stop's own writes have landed; the ship stops cleanly after."""
     ship = ShipClass()
     ship.SetName("Bad")
-    ship._current_speed = 3.0
+    ship_members.put(ship, _current_speed=3.0)
     ship.__dict__[_FLIGHT_KEY] = object()
     with pytest.raises(RuntimeError):
         ship.CompleteStop()
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
     del ship.__dict__[_FLIGHT_KEY]
-    ship._current_speed = 2.0
+    ship_members.put(ship, _current_speed=2.0)
     assert ship.CompleteStop() is None
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
 
 
 # ── THE FAULT SEAM: each guarded raw entry point (cxx_errors.h) ─────────────

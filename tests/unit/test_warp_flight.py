@@ -134,7 +134,7 @@ def _old_straight_line(ship_xyz, target_xyz, drop, warp_speed, current_speed):
 
 def test_setless_ship_keeps_todays_arrival_speed_and_exit():
     ship = _make_ship()
-    ship._current_speed = 3.0
+    ship_members.put(ship, _current_speed=3.0)
     target = _make_ship((0.0, 1000.0, 0.0), name="target")
 
     assert ship.InSystemWarp(target, 295.0) == 1
@@ -146,8 +146,8 @@ def test_setless_ship_keeps_todays_arrival_speed_and_exit():
 
     assert _xyz(ship.GetTranslate()) == pytest.approx((0.0, 705.0, 0.0))
     v = ship.GetVelocity()
-    assert v.y == pytest.approx(ship._current_speed)
-    assert ship._current_speed == 3.0
+    assert v.y == pytest.approx(ship_members.get(ship, "_current_speed"))
+    assert ship_members.get(ship, "_current_speed") == 3.0
     assert ship.IsDoingInSystemWarp() == 0
 
 
@@ -269,7 +269,7 @@ def test_unobstructed_same_set_warp_is_byte_for_byte_the_old_trajectory():
     start = (12.5, -40.25, 3.0)
     goal = (310.0, 3000.0, -77.0)
     ship = _make_ship(start, pSet, "ship")
-    ship._current_speed = 4.2
+    ship_members.put(ship, _current_speed=4.2)
     target = _make_ship(goal, pSet, "target")
     # Face the target exactly so the facing gate passes.
     d = TGPoint3(*(g - s for g, s in zip(goal, start)))
@@ -307,7 +307,7 @@ def test_heading_flight_drops_out_at_the_standoff_with_engaged_impulse():
     assert flight.ended_reason == "body"
     assert flight.drop_point == pytest.approx((0.0, 48000.0, 0.0))
     assert _xyz(ship.GetVelocity()) == pytest.approx((0.0, 5.0, 0.0))
-    assert ship._current_speed == 5.0
+    assert ship_members.get(ship, "_current_speed") == 5.0
 
 
 def test_heading_flight_uses_the_callers_standoff():
@@ -333,7 +333,7 @@ def test_heading_flight_uses_the_callers_standoff():
 def test_point_destination_arrives_along_end_dir_at_rest():
     pSet = _plain_set("Arena")
     ship = _make_ship((0.0, 0.0, 0.0), pSet, "ship")
-    ship._current_speed = 9.0
+    ship_members.put(ship, _current_speed=9.0)
     end, end_dir = (30000.0, 30000.0, 0.0), (1.0, 0.0, 0.0)
 
     flight = _h.warp_make_set_course_flight(end, None, end_dir)
@@ -347,7 +347,7 @@ def test_point_destination_arrives_along_end_dir_at_rest():
     f = ship.GetWorldRotation().GetCol(1)
     assert _xyz(f) == pytest.approx(end_dir, abs=1e-6)
     assert _xyz(ship.GetVelocity()) == pytest.approx((0.0, 0.0, 0.0))
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
     assert flight.ended_reason == "arrived"
 
 

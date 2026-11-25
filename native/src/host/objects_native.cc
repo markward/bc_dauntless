@@ -319,6 +319,16 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     // Its articulation state (articulation_native.h, Task 16; the leaf is
     // a member, its row id re-derived at unpark).
     t.art = f.art;
+    // Its motion record members no descriptor carries since T20 slice
+    // 20-M1 (the speed record, the setpoints, the turn goal and its flag;
+    // ship_motion_native.h): a row made after the record keeps them, as the
+    // deleted descriptors' hand-back and push did.
+    t._current_speed = f._current_speed;
+    t._speed_setpoint = f._speed_setpoint;
+    t._target_angular_velocity_setpoint = f._target_angular_velocity_setpoint;
+    t._target_angular_velocity_setpoint_state = f._target_angular_velocity_setpoint_state;
+    t._turn_goal = f._turn_goal;
+    t.turn_goal_owns_setpoint = f.turn_goal_owns_setpoint;
 }
 
 // The set handle `set` is named by in a row: its Set row's handle, -2 for a

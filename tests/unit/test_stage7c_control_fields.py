@@ -3,19 +3,21 @@ layer Stage 7c, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
 §2 rows 1-9, §4.2-4.4, §6, §8, §10.4; our design).
 
-Pinned here: the 9 fields are owned kinds on ShipClass and no owned name
-sits in the instance dict while the row lives; each field written with a
+Pinned here: the 9 fields are the ship's native record's (the last two
+owned kinds, the speed setpoint and the turn goal, left with T20 slice
+20-M1), no class attribute, and none sits in the instance dict while the
+row lives; each field written with a
 NON-default value reads it back (the five the recorded AI-walk vectors never
 vary: `_target_subsystem`, `_use_target_offset`, `_manual_target_offset`,
 `_stationary`, `_alert_level`); SetTarget writes the new `ship_target` row
 field and `has_target` together (a registered referent, None, an unnameable
 one kept), and ET_TARGET_WAS_CHANGED fires only on a resolved change; the
 values the row cannot hold (spec §10.4's dropped `oracle_motion` cases among
-them) raise TypeError, count in `setter_refusals()` and leave the row
+them) raise TypeError at the record's raw write and leave the row
 unchanged; the engine writers never refuse; the speed and turn-goal views'
 shapes; a turn-goal write clears the owns bit; the kept transit; IsStationary
-returns an int; forget_rows' hand back and re-registration round trip; an
-off-main write is queued with its value. Boots nothing."""
+returns an int; forget_rows' park and re-registration round trip; an
+off-main write is refused, nothing queued. Boots nothing."""
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import threading
 
@@ -32,11 +34,11 @@ from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.rowless import forget_row
 from tests.helpers import ship_members
 
-#: name -> the owned kind it is declared as.
-KINDS = {
-    "_speed_setpoint": nc.OwnedSpeedSetpoint,
-    "_turn_goal": nc.OwnedTurnGoal,
-}
+#: Kernel M's two inputs, owned kinds until T20 slice 20-M1 deleted their
+#: descriptors (OwnedSpeedSetpoint, OwnedTurnGoal): the ship's native record
+#: (row, else parked), read and written by tests by name through
+#: tests/helpers/ship_members.py.
+KINDS = ("_speed_setpoint", "_turn_goal")
 #: The control fields whose App methods are C since C runtime phase 2 Task
 #: 13 (ships_native.h): the ship's native record (row, else parked), read
 #: and written by tests by name through tests/helpers/ship_members.py
@@ -105,20 +107,19 @@ def _off_main(fn):
 
 
 def _state(o, name):
-    try:
-        return ("ok", repr(getattr(o, name)))
-    except AttributeError:
-        return ("absent",)
+    return ("ok", repr(ship_members.get(o, name)))
 
 
 def _refused(o, name, bad):
-    """Writing `bad` raises TypeError, counts once and changes nothing (the
-    read and the row)."""
-    before = nc.setter_refusals().get(name, 0)
+    """Writing `bad` (the record's raw write, ship_members) raises TypeError
+    and changes nothing (the read and the row). The deleted descriptor's
+    refusal counter (setter_refusals) is no production path any more: the
+    test-only write counts nothing (T20 slice 20-M1)."""
+    before = dict(nc.setter_refusals())
     was, row = _state(o, name), _dump(o)
     with pytest.raises(TypeError):
-        setattr(o, name, bad)
-    assert nc.setter_refusals().get(name, 0) == before + 1, (name, bad)
+        ship_members.put(o, **{name: bad})
+    assert nc.setter_refusals() == before, (name, bad)
     assert _state(o, name) == was, (name, bad)
     assert repr(_dump(o)) == repr(row), (name, bad)
 
@@ -126,10 +127,7 @@ def _refused(o, name, bad):
 # ── the declarations ──────────────────────────────────────────────────────
 
 def test_the_fields_are_owned_kinds_or_the_native_record():
-    d = vars(ShipClass)
-    for name, kind in KINDS.items():
-        assert type(d[name]) is kind, (name, type(d[name]))
-    for name in C_FIELDS:
+    for name in KINDS + C_FIELDS:
         # The native record's: no class attribute (T20 slice 20-S deleted
         # the test-only bridge).
         assert name in ship_members.NAMES, name
@@ -367,9 +365,9 @@ def _bad_goals():
 def test_a_turn_goal_the_row_cannot_hold_is_refused(i):
     ship = _ship()
     ship.TurnTowardLocation(TGPoint3(10.0, 0.0, 0.0))
-    ship._turn_goal_owns_setpoint = True
+    ship_members.put(ship, _turn_goal_owns_setpoint=True)
     _refused(ship, "_turn_goal", _bad_goals()[i])
-    assert ship._turn_goal_owns_setpoint is True     # a refusal clears nothing
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True     # a refusal clears nothing
 
 
 @pytest.mark.parametrize("name, bad, err", [
@@ -444,20 +442,20 @@ def test_a_str_speed_still_raises_in_set_speed():
 
 def test_the_speed_setpoint_reads_a_fresh_float_point_int():
     ship = _ship()
-    assert ship._speed_setpoint is None
+    assert ship_members.get(ship, "_speed_setpoint") is None
     assert ship.GetSpeedSetpoint() is None
     ship.SetSpeed(2, TGPoint3(0.0, 1.0, 0.0), 1.0)
-    sp = ship._speed_setpoint
+    sp = ship_members.get(ship, "_speed_setpoint")
     assert type(sp) is tuple and len(sp) == 3
     assert (type(sp[0]), type(sp[1]), type(sp[2])) == (float, TGPoint3, int)
     assert sp[0] == 2.0 and sp[2] == 1
     assert (sp[1].x, sp[1].y, sp[1].z) == (0.0, 1.0, 0.0)
-    again = ship._speed_setpoint
+    again = ship_members.get(ship, "_speed_setpoint")
     assert again is not sp and again[1] is not sp[1]
     assert _hex(_dump(ship)["_speed_setpoint"]) == _hex(
         (2.0, 0.0, 1.0, 0.0, 1.0))
-    ship._speed_setpoint = None
-    assert ship._speed_setpoint is None
+    ship_members.put(ship, _speed_setpoint=None)
+    assert ship_members.get(ship, "_speed_setpoint") is None
     assert _dump(ship)["_speed_setpoint"] == []
 
 
@@ -467,15 +465,15 @@ def _points(spec):
 
 def test_a_loc_goal_reads_a_fresh_spec_and_none():
     ship = _ship()
-    assert ship._turn_goal is None
+    assert ship_members.get(ship, "_turn_goal") is None
     ship.TurnTowardLocation(TGPoint3(10.0, -2.0, 0.5))
-    goal = ship._turn_goal
+    goal = ship_members.get(ship, "_turn_goal")
     assert type(goal) is list and len(goal) == 2 and goal[1] is None
     spec = goal[0]
     assert type(spec) is tuple and spec[0] == "loc" and len(spec) == 2
     assert type(spec[1]) is TGPoint3
     assert _points(spec) == [(10.0, -2.0, 0.5)]
-    again = ship._turn_goal
+    again = ship_members.get(ship, "_turn_goal")
     assert again is not goal and again[0][1] is not spec[1]
     assert _dump(ship)["_turn_goal"] == [1.0, 10.0, -2.0, 0.5]
 
@@ -490,8 +488,8 @@ def test_a_dirs_goal_reads_its_spec(secondary):
         written = [("dirs", pf, pt, sf, st), None]
     else:
         written = [("dirs", pf, pt, None, None), None]
-    ship._turn_goal = written
-    goal = ship._turn_goal
+    ship_members.put(ship, _turn_goal=written)
+    goal = ship_members.get(ship, "_turn_goal")
     assert goal is not written and goal[1] is None
     spec = goal[0]
     assert spec[0] == "dirs" and len(spec) == 5
@@ -503,9 +501,10 @@ def test_a_dirs_goal_reads_its_spec(secondary):
 def test_a_turn_goal_write_clears_the_owns_bit():
     ship = _ship()
     for goal in ([("loc", TGPoint3(1.0, 2.0, 3.0)), None], None):
-        ship._turn_goal_owns_setpoint = True
-        ship._turn_goal = goal
-        assert ship._turn_goal_owns_setpoint is False
+        ship_members.put(ship, _turn_goal_owns_setpoint=True)
+        assert _dump(ship)["turn_goal_owns_setpoint"] == 1   # put wrote it
+        ship_members.put(ship, _turn_goal=goal)
+        assert ship_members.get(ship, "_turn_goal_owns_setpoint") is False
         assert _dump(ship)["turn_goal_owns_setpoint"] == 0
 
 
@@ -530,7 +529,7 @@ def test_hand_back_and_re_registration_round_trip():
 
     def values():
         return (ship_members.get(ship, "_target"), ship_members.get(ship, "_target_subsystem"),
-                repr(ship._speed_setpoint), repr(ship._turn_goal),
+                repr(ship_members.get(ship, "_speed_setpoint")), repr(ship_members.get(ship, "_turn_goal")),
                 ship_members.get(ship, "_stationary"),
                 ship_members.get(ship, "_alert_level"), repr(ship_members.get(ship, "_manual_target_offset")),
                 ship_members.get(ship, "_use_target_offset"))
@@ -538,11 +537,10 @@ def test_hand_back_and_re_registration_round_trip():
     forget_row(ship)
     d = ship.__dict__
     assert handle_of(ship) is None
-    for name in KINDS:
-        assert name in d, name                 # handed back into the dict
-    # The C fields park with the record (Task 13 fix round 1): nothing in
-    # the dict but their keeps.
-    for name in C_FIELDS:
+    # The fields park with the record (Task 13 fix round 1; the two motion
+    # inputs since T20 slice 20-M1, objects_native.cc copy_family): nothing
+    # in the dict but the keeps.
+    for name in KINDS + C_FIELDS:
         assert name not in d, name
     for keep in ("_target_keep", "_target_subsystem_keep"):
         assert keep in d, keep
@@ -567,44 +565,30 @@ def test_an_unnameable_target_round_trips():
     _no_owned_name_in_dict(ship)
 
 
-# ── off the main thread: queued with the value ────────────────────────────
+# ── off the main thread: refused, nothing queued ──────────────────────────
 
-def test_an_off_main_write_is_queued_with_its_value():
+@pytest.mark.parametrize("name,value", [
+    ("_speed_setpoint", (2.0, TGPoint3(0.0, 1.0, 0.0), 0)),
+    ("_turn_goal", [("loc", TGPoint3(1.0, 2.0, 3.0)), None]),
+    ("_target", "TARGET"),
+])
+def test_an_off_main_write_refuses_and_queues_nothing(name, value):
+    """The record's fields refuse off the main thread, nothing queued (Task
+    13; the two motion inputs since T20 slice 20-M1, whose deleted
+    descriptors queued the write: Ruling T20-3 refuses every off-main write
+    but the F-5 queues)."""
     ship, target = _ship(), _ship("Target")
-
-    def write():
-        ship._speed_setpoint = (2.0, TGPoint3(0.0, 1.0, 0.0), 0)
-        ship._turn_goal = [("loc", TGPoint3(1.0, 2.0, 3.0)), None]
-    _off_main(write)
-    # Not in the row until the drain (the main thread reads the row).
-    assert ship._speed_setpoint is None
-    assert ship._turn_goal is None
-    nc.drain()
-    assert ship._speed_setpoint[0] == 2.0
-    assert ship._turn_goal[0][0] == "loc"
-    _no_owned_name_in_dict(ship)
-    # The C fields refuse off the main thread, nothing queued (Task 13).
+    if value == "TARGET":
+        value = target
     err = []
     t = threading.Thread(target=lambda: err.append(
-        pytest.raises(RuntimeError, ship_members.put, ship, _target=target)))
+        pytest.raises(RuntimeError, ship_members.put, ship, **{name: value})))
     t.start()
     t.join()
     assert len(err) == 1 and "main thread only" in str(err[0].value)
     nc.drain()
-    assert ship_members.get(ship, "_target") is None and _dump(ship)["has_target"] == 0
-
-
-def test_an_off_main_read_sees_its_own_queued_write():
-    ship = _ship()
-    seen = []
-
-    def write_then_read():
-        # The owned descriptor's write (SetSpeed itself is C since C
-        # runtime phase 2 Task 14 and refuses off the main thread).
-        ship._speed_setpoint = (1.0, TGPoint3(0.0, 1.0, 0.0), 0)
-        seen.append(ship._speed_setpoint[0])
-    _off_main(write_then_read)
-    assert seen == [1.0]
-    nc.drain()
+    assert ship_members.get(ship, name) is None
+    assert _dump(ship)["has_target"] == 0
+    _no_owned_name_in_dict(ship)
 
 

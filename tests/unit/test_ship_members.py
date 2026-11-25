@@ -24,9 +24,10 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import ship_members
 
 
-def test_names_are_the_22_retired_attributes_and_none_is_a_class_attribute():
-    assert len(ship_members.NAMES) == 22
-    assert len(set(ship_members.NAMES)) == 22
+def test_names_are_the_27_retired_attributes_and_none_is_a_class_attribute():
+    """20-S's 22 bridge names and 20-M1's five motion descriptors'."""
+    assert len(ship_members.NAMES) == 27
+    assert len(set(ship_members.NAMES)) == 27
     assert ship_members.names() == frozenset(ship_members.NAMES)
     for name in ship_members.NAMES:
         for cls in ShipClass.__mro__:
@@ -160,3 +161,162 @@ def test_a_referent_the_mirror_cannot_name_is_kept_and_answered():
     ship_members.put(ship, _shield_subsystem=duck)
     assert ship.GetShieldSubsystem() is duck
     assert ship_members.get(ship, "_shield_subsystem") is duck
+
+
+# ── The five motion names (T20 slice 20-M1) ──────────────────────────────────
+# `_current_speed`, `_speed_setpoint`, `_target_angular_velocity_setpoint`,
+# `_turn_goal` and `_turn_goal_owns_setpoint` were owned descriptors; the
+# record's read and write (ship_motion_native.h member_get / member_set)
+# answer what they answered and write what they wrote, side effect included.
+
+_MOTION = ("_current_speed", "_speed_setpoint",
+           "_target_angular_velocity_setpoint", "_turn_goal",
+           "_turn_goal_owns_setpoint")
+
+
+def _dump(ship):
+    return _h.combat_dump(_h.handle_of(ship))
+
+
+def test_a_fresh_ship_reads_the_record_defaults():
+    ship = ShipClass_Create("Probe")
+    assert [ship_members.get(ship, n) for n in _MOTION] == [
+        0.0, None, None, None, False]
+    assert not set(_MOTION) & set(vars(ship))
+
+
+def test_the_motion_reads_answer_what_the_motion_api_wrote():
+    from engine.appc.math import TGPoint3
+    ship = ShipClass_Create("Probe")
+    ship.SetSpeed(2.5, TGPoint3(0.0, 1.0, 0.0), 1)
+    assert repr(ship_members.get(ship, "_speed_setpoint")) == repr(
+        ship.GetSpeedSetpoint())
+    ship.TurnTowardLocation(TGPoint3(10.0, -2.0, 0.5))
+    goal = ship_members.get(ship, "_turn_goal")
+    assert goal[0][0] == "loc" and goal[1] is None
+    p = goal[0][1]
+    assert (p.x, p.y, p.z) == (10.0, -2.0, 0.5)
+    assert ship_members.get(ship, "_turn_goal_owns_setpoint") is True
+    av = ship_members.get(ship, "_target_angular_velocity_setpoint")
+    want = ship.GetTargetAngularVelocitySetpoint()
+    assert (av.x, av.y, av.z) == (want.x, want.y, want.z)
+
+
+def test_put_writes_each_motion_member_and_a_setpoint_or_goal_clears_the_flag():
+    from engine.appc.math import TGPoint3
+    ship = ShipClass_Create("Probe")
+    ship_members.put(ship, _current_speed=3)
+    assert ship_members.get(ship, "_current_speed") == 3.0
+    assert _dump(ship)["_current_speed"] == 3.0
+    ship_members.put(ship, _turn_goal_owns_setpoint=True)
+    assert _dump(ship)["turn_goal_owns_setpoint"] == 1
+    ship_members.put(ship, _target_angular_velocity_setpoint=TGPoint3(0, 0, 1))
+    assert ship.GetTargetAngularVelocitySetpoint().z == 1.0
+    assert _dump(ship)["turn_goal_owns_setpoint"] == 0
+    ship_members.put(ship, _turn_goal_owns_setpoint=1,
+                     _turn_goal=[("loc", TGPoint3(1.0, 2.0, 3.0)), None])
+    assert _dump(ship)["_turn_goal"] == [1.0, 1.0, 2.0, 3.0]
+    assert _dump(ship)["turn_goal_owns_setpoint"] == 0
+    ship_members.put(ship, _speed_setpoint=(1.5, TGPoint3(0, 1, 0), 2))
+    assert repr(ship.GetSpeedSetpoint()) == repr(
+        ship_members.get(ship, "_speed_setpoint"))
+    ship_members.put(ship, _speed_setpoint=None, _turn_goal=None,
+                     _target_angular_velocity_setpoint=None)
+    assert [ship_members.get(ship, n) for n in _MOTION[1:4]] == [None] * 3
+    assert not set(_MOTION) & set(vars(ship))
+
+
+@pytest.mark.parametrize("name,bad", [
+    ("_current_speed", "1.5"), ("_current_speed", b"1"),
+    ("_speed_setpoint", (1, None, 0)), ("_turn_goal", (("loc", None), None)),
+    ("_target_angular_velocity_setpoint", (0.0, 0.0, 1.0)),
+])
+def test_a_motion_value_the_record_cannot_hold_raises_and_writes_nothing(
+        name, bad):
+    from engine.appc.math import TGPoint3
+    ship = ShipClass_Create("Probe")
+    ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 1)
+    ship.TurnTowardLocation(TGPoint3(10.0, 0.0, 0.0))
+    before = (repr([ship_members.get(ship, n) for n in _MOTION]),
+              repr(sorted(_dump(ship).items())))
+    with pytest.raises(TypeError, match="cannot hold"):
+        ship_members.put(ship, **{name: bad})
+    assert (repr([ship_members.get(ship, n) for n in _MOTION]),
+            repr(sorted(_dump(ship).items()))) == before
+
+
+def test_a_keyboard_interrupt_in_a_conversion_is_never_a_refusal():
+    class Interrupts:
+        def __float__(self):
+            raise KeyboardInterrupt
+
+    ship = ShipClass_Create("Probe")
+    with pytest.raises(KeyboardInterrupt):
+        ship_members.put(ship, _current_speed=Interrupts())
+    assert ship_members.get(ship, "_current_speed") == 0.0
+
+
+def test_a_motion_write_lands_on_its_row_after_the_value_moved_it():
+    """The value's `__float__` runs Python that grows the object table and
+    moves the row: the record is fetched after the conversion."""
+    from engine.appc.objects import DamageableObject
+    from tests.helpers import row_growth
+    ship = ShipClass_Create("Probe")
+    speed = row_growth.Mover(6.5, _h.handle_of(ship), DamageableObject)
+    ship_members.put(ship, _current_speed=speed)
+    assert speed.moved
+    assert ship_members.get(ship, "_current_speed") == 6.5
+    assert _dump(ship)["_current_speed"] == 6.5
+
+
+def test_the_motion_members_park_with_the_record_and_come_back():
+    """A forgotten row parks the five (objects_native.cc copy_family), and
+    the row made again takes them back (the deleted descriptors' hand back
+    and push)."""
+    from engine.appc.math import TGPoint3
+    from tests.helpers.rowless import forget_row
+    ship = ShipClass_Create("Probe")
+    ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 1)
+    ship.TurnTowardLocation(TGPoint3(10.0, 5.0, 0.0))
+    ship_members.put(ship, _current_speed=4.25)
+    before = repr([ship_members.get(ship, n) for n in _MOTION])
+    forget_row(ship)
+    assert _h.handle_of(ship) is None
+    assert repr([ship_members.get(ship, n) for n in _MOTION]) == before
+    native_combat.register(ship, "Object")
+    assert _h.handle_of(ship) is not None
+    assert repr([ship_members.get(ship, n) for n in _MOTION]) == before
+    assert _dump(ship)["_current_speed"] == 4.25
+
+
+@pytest.mark.parametrize("name", ["_current_speed", "_turn_goal",
+                                  "_turn_goal_owns_setpoint"])
+def test_an_off_main_motion_write_refuses_before_reading_the_value(name):
+    asked = []
+
+    class Spy:
+        def __float__(self):
+            asked.append("float")
+            return 1.0
+
+        def __bool__(self):
+            asked.append("bool")
+            return True
+
+    ship = ShipClass_Create("Probe")
+    before = repr(sorted(_dump(ship).items()))
+    errors = []
+
+    def off():
+        try:
+            _h.ship_set_members(ship, **{name: Spy()})
+        except RuntimeError as e:
+            errors.append(str(e))
+
+    t = threading.Thread(target=off)
+    t.start()
+    t.join()
+    assert len(errors) == 1 and "main thread only" in errors[0], errors
+    assert asked == []
+    native_combat.drain()
+    assert repr(sorted(_dump(ship).items())) == before

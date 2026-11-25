@@ -262,17 +262,21 @@ def test_owned_motion_scalar_bad_write_raises_and_keeps_the_row(
     hold, as OwnedPoint and OwnedOptTuple do, with or without a row:
     never the 3a/3b OwnedField's row drop, which would stop the ship."""
     from engine.appc.ships import ShipClass
+    from tests.helpers import ship_members
+    # `_current_speed` and `_turn_goal_owns_setpoint` are the native
+    # record's since T20 slice 20-M1 (no descriptor): the same rule at the
+    # record's test-only raw write (ship_members), row or parked.
     ship = ShipClass()
     assert handle_of(ship) is not None
-    setattr(ship, name, good)
+    ship_members.put(ship, **{name: good})
     for bad in bads:
         with pytest.raises(TypeError):
-            setattr(ship, name, bad)
+            ship_members.put(ship, **{name: bad})
         assert handle_of(ship) is not None, bad      # the row is kept
-        assert getattr(ship, name) == good, bad    # and its value
+        assert ship_members.get(ship, name) == good, bad    # and its value
     nc.forget_rows()                               # row-less: raises too
     assert handle_of(ship) is None
     for bad in bads:
         with pytest.raises(TypeError):
-            setattr(ship, name, bad)
-        assert getattr(ship, name) == good, bad
+            ship_members.put(ship, **{name: bad})
+        assert ship_members.get(ship, name) == good, bad

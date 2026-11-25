@@ -95,13 +95,13 @@ def _ship_expect(ship):
         # `_angular_velocity` is the native record's (C runtime phase 2
         # Task 8): read through it; the rest are ShipClass descriptors.
         v = (obj_members.get(ship, name) if name == "_angular_velocity"
-             else getattr(ship, name, None))
+             else ship_members.get(ship, name, None))
         vec, state = _point(v)
         out[name] = vec
         out[name + "_state"] = state
-    out["_current_speed"] = float(ship._current_speed).hex()
+    out["_current_speed"] = float(ship_members.get(ship, "_current_speed")).hex()
     # Owned since Stage 7c Task 2: through the descriptors.
-    out["_speed_setpoint"] = _setpoint(ship._speed_setpoint)
+    out["_speed_setpoint"] = _setpoint(ship_members.get(ship, "_speed_setpoint"))
     # Owned (Stage 4d Task 4): the exact int, the row's 1 while absent.
     sp = _h.object_angular_space(ship)
     out["_angular_space"] = 1 if sp is None else int(sp)
@@ -164,7 +164,7 @@ def test_each_motion_input_is_pushed_on_write():
     writes = (
         lambda: ship.SetSpeed(3.5, TGPoint3(0.25, 1.0, -0.5), 1),
         lambda: ship.SetTargetAngularVelocityDirect(TGPoint3(0.1, -0.2, 0.3)),
-        lambda: setattr(ship, "_current_speed", 2.25),
+        lambda: ship_members.put(ship, _current_speed=2.25),
         lambda: setattr(ship, "_drift_velocity", TGPoint3(1.0, 2.0, 3.0)),
         lambda: setattr(ship, "_drift_velocity", None),
         lambda: ship.SetAngularVelocity(TGPoint3(0.01, 0.02, 0.03), 0),
@@ -215,12 +215,14 @@ def test_point_or_none_states():
     for name in POINTS:
         if name == "_angular_velocity":
             continue    # the native record's (Task 8): no descriptor to test
-        setattr(ship, name, TGPoint3(0.5, 0.0, 0.0))
+        # (`_target_angular_velocity_setpoint` is the native record's
+        # since T20 slice 20-M1: its test-only raw write, ship_members.)
+        ship_members.put(ship, **{name: TGPoint3(0.5, 0.0, 0.0)})
         with pytest.raises(TypeError):
-            setattr(ship, name, (0.0, 0.0, 0.0))
+            ship_members.put(ship, **{name: (0.0, 0.0, 0.0)})
         assert _dump(ship)[name + "_state"] == 1
         assert _hex(_dump(ship)[name]) == _hex((0.5, 0.0, 0.0))
-        setattr(ship, name, TGPoint3(0.0, 0.0, 0.0))
+        ship_members.put(ship, **{name: TGPoint3(0.0, 0.0, 0.0)})
         assert _dump(ship)[name + "_state"] == 1
     assert handle_of(ship) is not None
 
@@ -261,11 +263,11 @@ def test_speed_setpoint_none_tuple_and_garbage():
     for garbage in ("garbage", (1.0, 2.0), (1.0, (0.0, 1.0, 0.0), 0),
                     (1.0, TGPoint3(0.0, 1.0, 0.0), "model"), 7):
         with pytest.raises(TypeError):
-            ship._speed_setpoint = garbage
+            ship_members.put(ship, _speed_setpoint=garbage)
         assert _hex(_dump(ship)["_speed_setpoint"]) == _hex(
             (-1.25, 0.0, 1.0, 0.0, 0.0)), garbage
         assert handle_of(ship) is not None
-    ship._speed_setpoint = None
+    ship_members.put(ship, _speed_setpoint=None)
     assert _dump(ship)["_speed_setpoint"] == []
 
 
@@ -301,7 +303,7 @@ def _cav_matches(ship, want):
     assert _hex(row["_current_angular_velocity"]) == _hex(want)
     assert "_current_angular_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
     assert float(row["_current_speed"]).hex() == \
-        float(ship._current_speed).hex()
+        float(ship_members.get(ship, "_current_speed")).hex()
 
 
 def test_angular_velocity_writers_write_whole_values():
@@ -390,11 +392,11 @@ def test_a_headless_fight_moves_ships(monkeypatch, tmp_path):
     loop = GameLoop()
     ships = list(iter_ships())
     assert len(ships) >= 8
-    speeds = {id(s): s._current_speed for s in ships}
+    speeds = {id(s): ship_members.get(s, "_current_speed") for s in ships}
     for _ in range(120):
         loop.tick()
     # The fight moved ships.
-    assert any(s._current_speed != speeds[id(s)] for s in ships)
+    assert any(ship_members.get(s, "_current_speed") != speeds[id(s)] for s in ships)
 
 
 def test_velocity_state_beside_the_vec3():

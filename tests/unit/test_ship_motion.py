@@ -15,6 +15,7 @@ from engine.appc.math import (
 )
 from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ships import ShipClass
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +84,7 @@ def test_linear_ramp_snaps_with_fallback_accel():
     dt = 1.0 / 60.0
     tick_all_ship_motion(dt)
 
-    assert ship._current_speed == pytest.approx(50.0)
+    assert ship_members.get(ship, "_current_speed") == pytest.approx(50.0)
     p = ship.GetTranslate()
     assert p.y == pytest.approx(50.0 * dt)
     assert p.x == pytest.approx(0.0)
@@ -95,13 +96,13 @@ def test_linear_speed_zero_setpoint_stops_ship():
     setpoint is zero. Fallback accel snaps in one tick."""
     ship = ShipClass()
     _place(ship)
-    ship._current_speed = 100.0
+    ship_members.put(ship, _current_speed=100.0)
     ship.SetSpeed(0.0, TGPoint3_GetModelForward(),
                   App.PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
 
     tick_all_ship_motion(1.0 / 60.0)
-    assert ship._current_speed == pytest.approx(0.0)
+    assert ship_members.get(ship, "_current_speed") == pytest.approx(0.0)
 
 
 def test_direction_model_space_follows_rotation():
@@ -237,7 +238,7 @@ def test_motion_integrator_runs_after_ai_setpoints():
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
 
     tick_all_ship_motion(1.0 / 60.0)
-    assert ship._current_speed == pytest.approx(7.0)
+    assert ship_members.get(ship, "_current_speed") == pytest.approx(7.0)
 
 
 def test_integrator_publishes_velocity_for_sdk_consumers():

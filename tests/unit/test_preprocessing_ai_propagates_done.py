@@ -33,6 +33,7 @@ from engine.appc.ai import PreprocessingAI_Create, PlainAI_Create
 from engine.appc.ai_driver import tick_ai, US_ACTIVE, US_DONE
 from engine.appc.ships import ShipClass
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _Preprocessor:
@@ -298,7 +299,7 @@ def test_a_self_completing_order_hands_the_conn_back_and_the_ship_slows():
     # The order is under way at speed, as an intercept run-in would be.
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0),
                   PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    ship._current_speed = 5.0
+    ship_members.put(ship, _current_speed=5.0)
     step_motion(ship, dt)
     assert ship.GetVelocity().y == pytest.approx(5.0)
 

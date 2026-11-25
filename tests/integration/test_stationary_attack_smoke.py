@@ -57,10 +57,10 @@ def test_stationary_attack_update_holds_position():
     _plain, inst = _wire_stationary_attack(ours)
     result = inst.Update()
     assert result == App.ArtificialIntelligence.US_ACTIVE
-    assert ours._speed_setpoint is not None
-    assert ours._speed_setpoint[0] == 0.0, (
+    assert ship_members.get(ours, "_speed_setpoint") is not None
+    assert ship_members.get(ours, "_speed_setpoint")[0] == 0.0, (
         f"StationaryAttack should hold position; speed setpoint was "
-        f"{ours._speed_setpoint[0]}"
+        f"{ship_members.get(ours, '_speed_setpoint')[0]}"
     )
 
 

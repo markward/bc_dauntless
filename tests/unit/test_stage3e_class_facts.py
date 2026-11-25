@@ -256,18 +256,19 @@ def test_plain_watchers_and_none_are_accepted():
 # ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
 # Retargeted at C runtime phase 2 Task 8 to ShipClass's own owned fields:
 # the ObjectClass family's (`_radius`, `_containing_set`) are native record
-# members, no descriptor a class could hide.
+# members, no descriptor a class could hide. (`_current_speed` too since T20
+# slice 20-M1: the scalar is the AI due stamp, still an owned scalar.)
 
 def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
     from engine.appc.ships import ShipClass
 
     class HidesRadius(ShipClass):
         @property
-        def _current_speed(self):
+        def _ai_next_walk_due(self):
             return 1.0
 
-        @_current_speed.setter
-        def _current_speed(self, value):
+        @_ai_next_walk_due.setter
+        def _ai_next_walk_due(self, value):
             pass
     with pytest.raises(TypeError):
         HidesRadius()
@@ -284,11 +285,11 @@ def test_a_refused_register_frees_the_transform_slot():
 
     class HidesRadius(ShipClass):
         @property
-        def _current_speed(self):
+        def _ai_next_walk_due(self):
             return 1.0
 
-        @_current_speed.setter
-        def _current_speed(self, value):
+        @_ai_next_walk_due.setter
+        def _ai_next_walk_due(self, value):
             pass
     store = get_store()
     gc.collect()

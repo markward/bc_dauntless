@@ -11,6 +11,7 @@ gap by going through the same Initialize() path the live host uses.
 import App
 import pytest
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -108,13 +109,13 @@ def test_m2objects_live_path_fires_phasers():
             d12 = ((la.x - lb.x) ** 2 + (la.y - lb.y) ** 2 + (la.z - lb.z) ** 2) ** 0.5
             d2p = ((lp.x - lb.x) ** 2 + (lp.y - lb.y) ** 2 + (lp.z - lb.z) ** 2) ** 0.5
             print(f"  t={sec:2d}s  d12={d12:6.1f}  d2p={d2p:6.1f}  "
-                  f"G2 cs={g2._current_speed:.2f}")
+                  f"G2 cs={ship_members.get(g2, '_current_speed'):.2f}")
 
     print("\n--- positions after ticking ---")
     for nm, ship in found.items():
         loc = ship.GetWorldLocation()
         sp = ship.GetSpeedSetpoint()
-        cs = getattr(ship, "_current_speed", "?")
+        cs = ship_members.get(ship, "_current_speed")
         print(f"  {nm}  pos=({loc.x:.1f}, {loc.y:.1f}, {loc.z:.1f})  "
               f"sp_setpoint={sp[0] if sp else None}  cur_speed={cs}")
 

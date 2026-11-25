@@ -339,11 +339,14 @@ _register(("_phaser_system", "_pulse_weapon_system", "_tractor_beam_system",
            "_torpedo_system"), _ship)
 # `_target`: a ship's record's; a weapon's its own record member (Task 11).
 REGISTRY["_target"] = _ship("_target", REGISTRY["_target"])
-# Ship motion (Task 14).
-_register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
-           "_speed_setpoint", "_target_angular_velocity_setpoint",
-           "_target_angular_velocity_fraction", "_turn_goal",
-           "_turn_goal_owns_setpoint"))
+# Ship motion (Task 14). The speed record, the setpoints, the turn goal and
+# its flag: a ShipClass's native record (T20 slice 20-M1, the descriptors
+# deleted); an oracle's own object answers by attribute.
+_register(("_current_speed", "_speed_setpoint",
+           "_target_angular_velocity_setpoint", "_turn_goal",
+           "_turn_goal_owns_setpoint"), _ship)
+_register(("_current_angular_velocity", "_drift_velocity",
+           "_target_angular_velocity_fraction"))
 # The motion law's velocity vector (Task 14; the phase 2 motion contracts,
 # tests/helpers/p2_motion_scenes.py).
 _register(("_motion_vel",))

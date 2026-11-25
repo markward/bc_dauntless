@@ -15,6 +15,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _attach_ies(ship, *, max_speed=120.0, max_accel=50.0,
@@ -163,12 +164,12 @@ def test_intercept_speed_ramps_up_then_back_toward_zero():
         loop.tick()
         if ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE:
             break
-        peak_speed = max(peak_speed, hostile._current_speed)
+        peak_speed = max(peak_speed, ship_members.get(hostile, "_current_speed"))
         warped = warp_flight_of(hostile) is not None
         if warped:
             after_warp = []
         elif peak_speed > 0.0:
-            after_warp.append(hostile._current_speed)
+            after_warp.append(ship_members.get(hostile, "_current_speed"))
     assert ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE
     assert peak_speed > 10.0, (
         f"hostile never accelerated meaningfully; peak={peak_speed}"

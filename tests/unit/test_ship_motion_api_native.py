@@ -36,6 +36,7 @@ from engine.appc import ships as ships_mod
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 MODEL = App.PhysicsObjectClass.DIRECTION_MODEL_SPACE
 
@@ -228,7 +229,7 @@ def test_helm_fly_moves_a_real_ship_by_the_law():
     assert (p.x, p.z) == (0.0, 0.0)
     assert p.y == pytest.approx(250.0)
     assert pc.GetCurrentSpeed() == 250.0
-    assert ship._current_speed == 250.0
+    assert ship_members.get(ship, "_current_speed") == 250.0
 
 
 def test_the_helm_fallbacks_are_the_control_classes():

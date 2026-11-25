@@ -16,6 +16,7 @@ import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 
@@ -144,12 +145,12 @@ def test_in_system_warp_preserves_current_speed():
     AI's normal setpoint ramp resumes seamlessly on arrival."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    ship._current_speed = 80.0
+    ship_members.put(ship, _current_speed=80.0)
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 1000.0, 0.0)
     ship.InSystemWarp(target, 295.0)
     _step_until_done(ship)
-    assert ship._current_speed == 80.0
+    assert ship_members.get(ship, "_current_speed") == 80.0
     # Arrival velocity drops back to the pre-warp impulse speed along
     # the approach line — not the warp cruise speed.
     v = ship.GetVelocity()
@@ -162,11 +163,11 @@ def test_in_system_warp_does_not_change_speed_when_no_engage():
     impulse control and may have a non-zero speed to preserve."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    ship._current_speed = 50.0
+    ship_members.put(ship, _current_speed=50.0)
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 50.0, 0.0)  # already inside radius
     ship.InSystemWarp(target, 100.0)
-    assert ship._current_speed == 50.0
+    assert ship_members.get(ship, "_current_speed") == 50.0
 
 
 def test_stop_in_system_warp_aborts_transit():

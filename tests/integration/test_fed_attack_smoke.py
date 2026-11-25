@@ -88,6 +88,6 @@ def test_fed_attack_create_ai_drives_combat(game_context):
         for _ in range(15):                      # 0.25 s of motion per AI tick
             step_motion(ours, 1.0 / 60.0)
 
-    assert ours._speed_setpoint is not None, (
+    assert ship_members.get(ours, "_speed_setpoint") is not None, (
         "after 10 ticks, FedAttack should have written a speed setpoint"
     )

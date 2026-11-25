@@ -2480,12 +2480,11 @@ class _PlayerControl:
         (ship._current_speed / ._current_angular_velocity) from the
         player-control state so the AI ramp starts from the ship's actual
         motion instead of a stale value from a previous AI period."""
-        player._current_speed = self._current_speed
-        # A whole value (the field is owned by the C++ row; a read is a copy).
-        if getattr(player, "_current_angular_velocity", None) is not None:
-            player._current_angular_velocity = TGPoint3(
-                self._current_pitch_rate, -self._current_roll_rate,
-                -self._current_yaw_rate)
+        # The ship's speed record, then its body rate when one is set, as
+        # (pitch, -roll, -yaw): the C hand-off (T20 slice 20-M1).
+        _native_host.helm_seed_ship(
+            player, self._current_speed, self._current_pitch_rate,
+            self._current_yaw_rate, self._current_roll_rate)
 
     def _sync_control_from_ship(self, player) -> None:
         """AI → manual handoff: resume player control from the ship's actual
@@ -2501,20 +2500,13 @@ class _PlayerControl:
         its course lag instead of snapping onto the nose at |v| cos(lag).
         With no vector (never stepped, or dropped by a warp or a dash) it is
         the published velocity on the nose, as before the motion law."""
-        mv = getattr(player, "_motion_vel", None)
-        if type(mv) is tuple and len(mv) == 4:
-            self._current_speed = mv[3]
-        else:
-            fwd = player.GetWorldRotation().GetCol(1)
-            v = player.GetVelocity()
-            self._current_speed = v.x * fwd.x + v.y * fwd.y + v.z * fwd.z
-        cav = getattr(player, "_current_angular_velocity", None)
-        if cav is not None:
-            self._current_pitch_rate = cav.x
-            self._current_yaw_rate   = -cav.z
-            self._current_roll_rate  = -cav.y
-        player._speed_setpoint = None
-        player._target_angular_velocity_setpoint = None
+        # The ship side is C (T20 slice 20-M1): the speed and rates read,
+        # then the two setpoint clears.
+        speed, rates = _native_host.helm_sync_from_ship(player)
+        self._current_speed = speed
+        if rates is not None:
+            (self._current_pitch_rate, self._current_yaw_rate,
+             self._current_roll_rate) = rates
         # Taking the conn also aborts any AI-initiated in-system-warp
         # transit (BC: touching the helm cancels the autopilot's warp).
         # Through the flight's end so it is announced (ruling R10); nothing

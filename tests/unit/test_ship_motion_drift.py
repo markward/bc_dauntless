@@ -24,6 +24,7 @@ from engine.appc.objects import PhysicsObjectClass
 from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ships import ShipClass
 from engine.core.game import Game, _set_current_game
+from tests.helpers import ship_members
 
 
 def setup_function(_):
@@ -128,6 +129,6 @@ def test_ship_with_setpoints_is_unaffected_by_drift_path():
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
     dt = 1.0 / 60.0
     tick_all_ship_motion(dt)
-    assert ship._current_speed == 50.0
+    assert ship_members.get(ship, "_current_speed") == 50.0
     p = ship.GetTranslate()
     assert abs(p.y - 50.0 * dt) < 1e-9

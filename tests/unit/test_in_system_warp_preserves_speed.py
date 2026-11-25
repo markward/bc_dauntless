@@ -50,12 +50,12 @@ def test_in_system_warp_preserves_current_speed():
     4 GU/s before the warp is still at 4 GU/s after arrival."""
     ship = _make_ship(0.0, 0.0, 0.0)
     target = _make_ship(0.0, 1000.0, 0.0)
-    ship._current_speed = 4.0
+    ship_members.put(ship, _current_speed=4.0)
     warped = ship.InSystemWarp(target, 295.0)
     assert warped == 1, "ship should have engaged — distance 1000 > 295, facing +Y"
     _fly_transit_to_completion(ship)
-    assert ship._current_speed == 4.0, (
-        f"InSystemWarp should not reset _current_speed; got {ship._current_speed}"
+    assert ship_members.get(ship, "_current_speed") == 4.0, (
+        f"InSystemWarp should not reset _current_speed; got {ship_members.get(ship, '_current_speed')}"
     )
 
 
@@ -64,10 +64,10 @@ def test_in_system_warp_no_op_within_distance():
     untouched."""
     ship = _make_ship(0.0, 0.0, 0.0)
     target = _make_ship(0.0, 100.0, 0.0)  # within 295
-    ship._current_speed = 2.0
+    ship_members.put(ship, _current_speed=2.0)
     warped = ship.InSystemWarp(target, 295.0)
     assert warped == 0
-    assert ship._current_speed == 2.0
+    assert ship_members.get(ship, "_current_speed") == 2.0
     # Position unchanged
     loc = ship.GetWorldLocation()
     assert (loc.x, loc.y, loc.z) == (0.0, 0.0, 0.0)

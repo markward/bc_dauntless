@@ -69,7 +69,7 @@ def test_ico_update_drives_motion():
     inst.Update()
     # Either impulse or angular velocity should be touched.
     setpoint_set = (
-        ours._speed_setpoint is not None
+        ship_members.get(ours, "_speed_setpoint") is not None
         or getattr(ours, "_angular_velocity_setpoint", None) is not None
     )
     assert setpoint_set, "expected ICO to set speed or angular setpoint"

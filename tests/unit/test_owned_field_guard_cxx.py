@@ -43,6 +43,12 @@ _SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
               "write's side effects) or the AttributeError of a missing "
               "Python-object slot")
 
+#: T20 slice 20-M1 (ship_motion_native.h member_get / member_set).
+_MOTION_ROW = ("the test-only ship_members name of a motion record member "
+               "(ship_motion::member_get / member_set read and write the "
+               "Object row's field itself): never an attribute or dict "
+               "lookup")
+
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {
     # (`_target` literals left the list at the join of C runtime phase 2
@@ -88,16 +94,13 @@ ALLOWED = {
     **{("ship_motion_native.cc", name): (
         n, "an error's name (row_point's unrepresentable TypeError, an unset "
            "point's AttributeError): never an attribute or dict lookup")
-       for name, n in (("_current_angular_velocity", 2), ("_drift_velocity", 1),
-                       ("_target_angular_velocity_setpoint", 1))},
-    ("ship_motion_native.cc", "_speed_setpoint"): (
-        2, "setter_refusals()'s counter key for an inexact setpoint frame "
-           "(refusals::count; checkpoint A sweep R-t14-4): never an "
-           "attribute or dict lookup"),
-    **{("travel_native.cc", name): (
-        n, "need_row's method name in its RuntimeError (a ship with no "
-           "native record): never an attribute or dict lookup")
-       for name, n in (("_current_speed", 2), ("_motion_vel", 1))},
+       for name, n in (("_current_angular_velocity", 2), ("_drift_velocity", 1))},
+    # (ship_motion_native.cc's `_target_angular_velocity_setpoint` and
+    # `_speed_setpoint`, and travel_native.cc's `_current_speed`, moved to
+    # SHIP_ALLOWED with T20 slice 20-M1: retired ship names.)
+    ("travel_native.cc", "_motion_vel"): (
+        1, "need_row's method name in its RuntimeError (a ship with no "
+           "native record): never an attribute or dict lookup"),
     # (travel_native.cc's slot_read of `_ai` / `_impulse_engine_subsystem`
     # left with Task 13 fix round 1: the ship's C getters.)
     # C runtime phase 2 Task 11 (the weapons native).
@@ -147,6 +150,22 @@ SHIP_ALLOWED = {
     ("weapons_native.cc", "_target"): (
         2, "a WEAPON's own `_target`: member_get / member_set's key for "
            "the weapon record's reference, no instance dict holds it"),
+    # T20 slice 20-M1: the five motion names (their owned descriptors
+    # deleted). The owner's test-only member names (ship_motion::member_get
+    # / member_set, the record's fields), its error names and its refusal
+    # counter key; travel's need_row method name.
+    **{("ship_motion_native.cc", name): (n, _MOTION_ROW) for name, n in (
+        ("_current_speed", 1), ("_turn_goal", 1),
+        ("_turn_goal_owns_setpoint", 1))},
+    ("ship_motion_native.cc", "_target_angular_velocity_setpoint"): (
+        3, _MOTION_ROW + "; row_point's unrepresentable TypeError name (x2)"),
+    ("ship_motion_native.cc", "_speed_setpoint"): (
+        3, _MOTION_ROW + "; setter_refusals()'s counter key for an inexact "
+           "setpoint frame (refusals::count; checkpoint A sweep R-t14-4) "
+           "(x2)"),
+    ("travel_native.cc", "_current_speed"): (
+        2, "need_row's method name in its RuntimeError (a ship with no "
+           "native record): never an attribute or dict lookup"),
 }
 
 
@@ -229,7 +248,7 @@ def test_every_owned_name_literal_is_listed_with_a_reason():
 
 
 def test_every_ship_field_literal_is_listed_with_a_reason():
-    assert len(ROW_BACKED_FIELDS) == 22
+    assert len(ROW_BACKED_FIELDS) == 27
     assert not set(ROW_BACKED_FIELDS) & OWNED_NAMES
     new, gone = unlisted(found(set(ROW_BACKED_FIELDS), _host_sources()),
                          SHIP_ALLOWED)

@@ -9,6 +9,7 @@ from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass_Create
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers import ship_members
 
 
 def _galaxy_with_pods():
@@ -34,16 +35,17 @@ def test_all_pods_offline_drift_then_repair_recovers():
     ship, ies = _galaxy_with_pods()
     assert ies.GetNumChildSubsystems() == 3
 
-    ship._speed_setpoint = (
+    ship_members.put(ship, _speed_setpoint=(
         6.3, TGPoint3(0.0, 1.0, 0.0), PhysicsObjectClass.DIRECTION_MODEL_SPACE,
-    )
+
+    ))
 
     # 1. Healthy: ramp to full impulse. The ramp is a rate-limited asymptote
     # (BC_IMPULSE_TAU), so closing the last 4% of the gap takes most of the
     # window: 5 s only reaches 6.06, 20 s lands within 1e-7.
     for _ in range(60 * 20):
         step_motion(ship, 1.0 / 60)
-    assert abs(ship._current_speed - 6.3) < 1e-3
+    assert abs(ship_members.get(ship, "_current_speed") - 6.3) < 1e-3
 
     # 2. Disable all pods → drift.
     _disable_all_pods(ies)
@@ -60,4 +62,4 @@ def test_all_pods_offline_drift_then_repair_recovers():
     pod0.SetCondition(pod0.GetMaxCondition())
     step_motion(ship, 1.0 / 60)
     assert ship._drift_velocity is None
-    assert ship._current_speed > 0.0
+    assert ship_members.get(ship, "_current_speed") > 0.0

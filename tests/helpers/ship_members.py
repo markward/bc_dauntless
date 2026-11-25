@@ -4,7 +4,12 @@
 The ship's twelve subsystem slots, its powered-consumer list, its target,
 target subsystem, target-offset flag and manual offset, its hurtable /
 invincible / stationary flags, its alert level and its AI root are its
-native record's (C runtime phase 2 Task 13). Until T20 a test reached them
+native record's (C runtime phase 2 Task 13), and so are its speed record,
+SetSpeed's command, the angular setpoint, the stored turn goal and the
+goal's ownership of the setpoint (T20 slice 20-M1, whose five owned
+descriptors are deleted: a write carries the descriptor's side effect, a
+setpoint or goal write clears `_turn_goal_owns_setpoint`, and a value the
+record cannot hold raises TypeError). Until T20 a test reached them
 through 22 class attributes of these names (ships._ShipField, a test-only
 bridge); they are deleted, and a write to an old name would make a plain
 instance attribute nothing reads. ``put`` is the bridge's raw write
@@ -17,9 +22,10 @@ Any other object (a weapon's ``_target``, a test double's ``_hull``) keeps
 the attribute, as tests/helpers/sub_members.py does.
 """
 
-#: The deleted attributes, in the bridge's order (tests/unit/test_p2_exit.py
-#: clause 7 reads them; tests/unit/test_owned_field_guard_cxx.py lists their
-#: C++ literals).
+#: The deleted attributes: the bridge's, in its order, then T20 slice
+#: 20-M1's five motion descriptors' (tests/unit/test_p2_exit.py clause 7
+#: reads them; tests/unit/test_owned_field_guard_cxx.py lists their C++
+#: literals).
 NAMES = (
     "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
     "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
@@ -27,7 +33,12 @@ NAMES = (
     "_repair_subsystem", "_cloaking_subsystem", "_hull", "_powered_consumers",
     "_target", "_target_subsystem", "_use_target_offset",
     "_manual_target_offset", "_hurtable", "_invincible", "_stationary",
-    "_alert_level", "_ai")
+    "_alert_level", "_ai",
+    # T20 slice 20-M1: the speed record, SetSpeed's command, the angular
+    # setpoint, the stored turn goal and its ownership of the setpoint (the
+    # deleted owned descriptors'; native/src/host/ship_motion_native.h).
+    "_current_speed", "_speed_setpoint", "_target_angular_velocity_setpoint",
+    "_turn_goal", "_turn_goal_owns_setpoint")
 
 _NAMES = frozenset(NAMES)
 

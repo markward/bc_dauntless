@@ -66,8 +66,8 @@ def test_torpedo_run_update_drives_impulse():
     result = inst.Update()
     assert result == App.ArtificialIntelligence.US_ACTIVE
     # _speed_setpoint is (speed, direction, frame) per ships.py:86-95.
-    assert ours._speed_setpoint is not None
-    assert ours._speed_setpoint[0] > 0.0, "expected non-zero forward impulse"
+    assert ship_members.get(ours, "_speed_setpoint") is not None
+    assert ship_members.get(ours, "_speed_setpoint")[0] > 0.0, "expected non-zero forward impulse"
 
 
 def test_torpedo_run_update_with_no_target_returns_done():

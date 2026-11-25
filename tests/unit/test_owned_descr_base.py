@@ -139,7 +139,7 @@ def _slow_calls(fn):
 #: RootNodeList) left with C runtime phase 2 Task 17: their fields are the
 #: native AI record's members.
 C_KINDS = (nc.OwnedField, nc.OwnedScalar,
-           nc.OwnedClassDefault, nc.OwnedPoint, nc.TurnGoalSetpoint,
+           nc.OwnedClassDefault, nc.OwnedPoint,
            nc.OwnedRef, nc.OwnedMountRef, nc.OwnedTargetRef,
            # The aggregates (Stage 7b Task 6b; their exactness:
            # test_owned_aggregate_c_reads.py). OwnedOptFloat inherits the
@@ -149,10 +149,10 @@ C_KINDS = (nc.OwnedField, nc.OwnedScalar,
            nc.OwnedOptFloat, nc.OwnedVecTuple, nc.OwnedIds, nc.OwnedSlotMap,
            nc.OwnedHullBox, nc.OwnedSpheres)
 #: Kinds that keep a Python `__get__` of their own (the C base serves none
-#: of their reads).
+#: of their reads). (TurnGoalSetpoint, OwnedSpeedSetpoint and OwnedTurnGoal
+#: left with T20 slice 20-M1: their fields are the ship's native record's.)
 PY_KINDS = (nc._OwnedAggregate, nc.OwnedOptView,
-            nc.EngageStateField,
-            nc.OwnedSpeedSetpoint, nc.OwnedTurnGoal)
+            nc.EngageStateField)
 
 
 def test_the_served_kinds_take_the_c_base():

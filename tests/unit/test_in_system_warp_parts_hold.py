@@ -26,6 +26,7 @@ from tests.helpers.articulation_stage import (  # noqa: F401
 from tests.helpers.motion_stage import step_motion
 from tests.helpers import art_members
 from tests.helpers import parts_time
+from tests.helpers import ship_members
 
 _DT = TICK_DELTA
 _WES = WarpEngineSubsystem
@@ -99,7 +100,7 @@ def test_rigged_npc_coasts_on_its_impulse_orders_during_the_hold(monkeypatch):
     ship, target = _npc_and_target()
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0),
                   App.PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    ship._current_speed = 2.0
+    ship_members.put(ship, _current_speed=2.0)
     assert ship.InSystemWarp(target, 100.0) == 1
     for _ in range(30):
         step_motion(ship, _DT)

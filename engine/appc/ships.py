@@ -38,39 +38,24 @@ class ShipClass(DamageableObject):
     # point is a FRESH TGPoint3: edit a copy and nothing changes, so every
     # writer writes a whole value) and a write of a value the row cannot
     # hold raises TypeError at the setter. With no row they are plain
-    # attributes (native_combat.OwnedScalar, OwnedPoint, OwnedOptTuple).
-    # `_current_speed` is a float;
+    # attributes (native_combat.OwnedPoint, OwnedOptTuple).
     # `_current_angular_velocity` (the body rate) a TGPoint3; the inertial
-    # drift snapshot, the angular setpoint and the keyboard turn fraction
-    # TGPoint3 or None; the motion law's velocity vector `(vx, vy, vz,
-    # speed)` and commanded acceleration `(ax, ay, az)` (GetAccelerationTG)
-    # tuples or None.
-    _current_speed = native_combat.OwnedScalar(float)
+    # drift snapshot and the keyboard turn fraction TGPoint3 or None; the
+    # motion law's velocity vector `(vx, vy, vz, speed)` and commanded
+    # acceleration `(ax, ay, az)` (GetAccelerationTG) tuples or None.
     _current_angular_velocity = native_combat.OwnedPoint()
     _drift_velocity = native_combat.OwnedPoint(optional=True)
-    _target_angular_velocity_setpoint = native_combat.TurnGoalSetpoint(
-        optional=True)
     _motion_vel = native_combat.OwnedOptTuple(4)
     _acceleration = native_combat.OwnedOptTuple(3)
     _target_angular_velocity_fraction = native_combat.OwnedPoint(
         optional=True)
-    # The stored turn goal still owns the angular setpoint (it steers it):
-    # Python's former `_turn_goal[1] is _target_angular_velocity_setpoint`,
-    # which fresh-copy reads cannot keep. Set by the goal's steering
-    # (_steer_turn_goal; kernel M's steer in C++), cleared by any other
-    # setpoint write and by a new goal (native_combat.TurnGoalSetpoint,
-    # OwnedTurnGoal).
-    _turn_goal_owns_setpoint = native_combat.OwnedScalar(
-        bool, key="turn_goal_owns_setpoint")
-    # Kernel M's inputs, OWNED by the row (native App layer Stage 7c Task 2,
-    # spec 2026-11-18 §4.2-4.3; our design): SetSpeed's command, read as a
-    # fresh (float, TGPoint3, int) or None, and the stored turn goal, read
-    # as a fresh [spec, None] or None (kernel M steers it). A value the row
-    # cannot hold raises TypeError at the setter, counted
-    # (native_combat.OwnedSpeedSetpoint, OwnedTurnGoal). `_stationary` is an
-    # int (IsStationary returns it; the kernels test its truth).
-    _speed_setpoint = native_combat.OwnedSpeedSetpoint()
-    _turn_goal = native_combat.OwnedTurnGoal()
+    # The speed record, kernel M's inputs (SetSpeed's command, the angular
+    # setpoint, the stored turn goal) and the goal's ownership of the
+    # setpoint are the ship's native record's members only (T20 slice
+    # 20-M1; native/src/host/ship_motion_native.h): no attribute. The motion
+    # API and the helm (helm_seed_ship, helm_sync_from_ship, motion_hold)
+    # write them in C; tests read and write them by name through
+    # tests/helpers/ship_members.py.
     # The AI roster's due stamp (an absolute game time), OWNED by the row
     # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
     # reads and writes it, the row is the only copy while the ship has one.
@@ -127,24 +112,14 @@ class ShipClass(DamageableObject):
         # alert, stbc-oracle bible §13 N2) are written by object_init above
         # into the record (C runtime phase 2 Task 13 fix round 1), never
         # through the bridge's owned descriptors.
-        # Setpoints are AI-written; _current_* are integrator-owned and
-        # ramp toward those setpoints each tick.
-        # Setpoints default to None (no AI input yet) — explicitly stored
-        # as real instance attrs so getattr() returns None (written when
-        # TGObject's catch-all answered a _Stub instead). The integrator's
-        # no-setpoint early-out depends on this.
-        self._speed_setpoint = None
-        self._target_angular_velocity_setpoint = None
-        # The motion law's state (kernel M's): the velocity vector and the
-        # speed it was last stepped to, the acceleration it last commanded,
-        # the keyboard turn fraction, and a stored turn goal (TurnToward* /
-        # TurnDirectionsToDirections).
+        # The record's motion defaults (no speed or angular setpoint, no
+        # turn goal, speed 0.0: T20 slice 20-M1) are object_init's fresh
+        # record's. The motion law's state (kernel M's): the velocity vector
+        # and the speed it was last stepped to, the acceleration it last
+        # commanded, the keyboard turn fraction and the body rate.
         self._motion_vel = None
         self._acceleration = None
         self._target_angular_velocity_fraction = None
-        self._turn_goal = None
-        self._turn_goal_owns_setpoint = False
-        self._current_speed: float = 0.0
         self._current_angular_velocity: TGPoint3 = TGPoint3(0.0, 0.0, 0.0)
 
 

@@ -17,6 +17,7 @@ from engine.appc.math import TGPoint3
 from tests.helpers.motion_stage import step_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 
@@ -105,7 +106,7 @@ def test_complete_stop_ends_the_goal():
     for _ in range(30):
         step_motion(ship, _DT)
     ship.CompleteStop()
-    assert ship._turn_goal is None
+    assert ship_members.get(ship, "_turn_goal") is None
     for _ in range(600):
         step_motion(ship, _DT)
     w = ship._current_angular_velocity

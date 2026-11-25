@@ -20,6 +20,7 @@ import math
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -151,8 +152,8 @@ def test_external_velocity_write_gives_no_spike(env):
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(5 * 60):
         native_motion.tick_all_ship_motion(DT)
-    assert ship._current_speed > 3.0
-    ship._current_speed = 0.0
+    assert ship_members.get(ship, "_current_speed") > 3.0
+    ship_members.put(ship, _current_speed=0.0)
     native_motion.tick_all_ship_motion(DT)
     assert _norm(_accel(ship)) <= 1.5 + 1e-9
 
@@ -162,7 +163,7 @@ def test_drift_and_immobile_rows_report_zero(env):
     pSet = _set()
     drifter = _ship("Drifter", pSet)
     drifter.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    drifter._current_speed = 3.0
+    ship_members.put(drifter, _current_speed=3.0)
     ies = drifter.GetImpulseEngineSubsystem()
     for i in range(ies.GetNumChildSubsystems()):
         _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
