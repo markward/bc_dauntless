@@ -113,22 +113,45 @@ def test_a_negative_id_counts_from_the_end_as_a_list_index():
     assert _h._test_method_name(-1) is name
 
 
+class _Inst:
+    def Update(self):
+        pass
+
+
+_WRITERS = {
+    "SetPreprocessingMethod":
+        lambda pre, name: pre.SetPreprocessingMethod(_Inst(), name),
+    "member_set": lambda pre, name: ai_fields.set(
+        pre, "_preprocessing_method", name),
+    "arity_memo": lambda pre, name: ai_fields.set(
+        pre, "_preprocess_arity_cache", (_Inst(), name, 1)),
+}
+
+
 def test_an_off_main_write_leaves_the_table_unchanged():
-    """The table is written on the main thread only: every writer of a
-    node's preprocessing method refuses off it first (AB-2), so the name
-    is never interned."""
+    """The table is written on the main thread only: every writer that
+    interns a name (SetPreprocessingMethod; a member write of the
+    preprocessing method or of the arity memo, through member_set) refuses
+    off it first (AB-2), so the name is never interned. The same writes on
+    the main thread do intern it."""
+    names = {w: _fresh() for w in _WRITERS}
     pre = PreprocessingAI()
-    name = _fresh()
     errors = []
 
     def write():
-        try:
-            pre.SetPreprocessingMethod(object(), name)
-        except RuntimeError as e:
-            errors.append(e)
+        for w, fn in _WRITERS.items():
+            try:
+                fn(pre, names[w])
+            except RuntimeError as e:
+                errors.append((w, e))
     t = threading.Thread(target=write)
     t.start()
     t.join()
-    assert len(errors) == 1 and "main thread" in str(errors[0])
-    with pytest.raises(KeyError):
-        _h._test_method_id(name)
+    assert [w for w, _e in errors] == list(_WRITERS)
+    assert all("main thread" in str(e) for _w, e in errors), errors
+    for w in _WRITERS:
+        with pytest.raises(KeyError):
+            _h._test_method_id(names[w])
+    for w, fn in _WRITERS.items():
+        fn(pre, names[w])
+        assert _h._test_method_id(names[w]) >= 0, w

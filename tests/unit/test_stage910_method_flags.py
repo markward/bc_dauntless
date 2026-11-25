@@ -57,6 +57,13 @@ def _get(obj, key):
 
 
 # ── the flag ──────────────────────────────────────────────────────────────
+# The rule tests in this section and the SDK-corpus section below assert on
+# the frozen oracle alone (tests/helpers/method_flag_oracle.py): on their own
+# they say nothing about production. They reach the C flags only through the
+# agreement tests further down (`_assert_twins_agree`: every stock class,
+# the synthetic classes, the foreign metatypes), which run the same classes
+# through `_h._test_method_flags`. Deleting an agreement case leaves a rule
+# test pinning only test code.
 
 def test_the_three_values():
     assert (NONE, CLASS, ASK) == (0, 1, 2)
@@ -356,6 +363,18 @@ class _MetaStatic(metaclass=_OrdinaryMeta):
     GotFocus = staticmethod(lambda: None)
 
 
+class _MetaNeither(_Neither, metaclass=_OrdinaryMeta):
+    """A non-callable class attribute: NONE from the last `callable` test."""
+
+
+class _MetaIntercepting(_Intercepting, metaclass=_OrdinaryMeta):
+    """Its own `__getattribute__`: ASK before `__getattr__` is read."""
+
+
+class _MetaSized(_Sized, metaclass=_OrdinaryMeta):
+    """`__len__` alone (no `__bool__`): ASK from the `__len__` read."""
+
+
 class _ForeignCallable(metaclass=_OrdinaryMeta):
     def __call__(self):
         pass
@@ -379,7 +398,19 @@ class _MetaRaising(_Both, metaclass=_RaisingMeta):
 
 
 _FOREIGN = [_MetaBoth, _MetaAbsent, _MetaGate, _MetaDynamic, _MetaTruthy,
-            _MetaStatic, _ForeignAttr]
+            _MetaStatic, _MetaNeither, _MetaIntercepting, _MetaSized,
+            _ForeignAttr]
+
+
+@pytest.mark.parametrize("cls,expected", [
+    (_MetaNeither, NONE), (_MetaIntercepting, ASK), (_MetaSized, ASK)],
+    ids=lambda c: getattr(c, "__name__", c))
+def test_a_foreign_metatype_keeps_the_rule(cls, expected):
+    """Each twin of a `test_the_rule` class reaches its statement-path
+    branch (the last `callable` test, an own `__getattribute__`, the
+    `__len__` read) and keeps its ordinary-class answer."""
+    assert oracle._method_flag(cls(), "GotFocus") == expected
+    assert _h._test_method_flags(cls(), "GotFocus")[0] == expected
 
 
 @pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)

@@ -636,7 +636,7 @@ def test_the_drain_scopes_sessions_and_reset_refuse_off_main(
 def test_the_import_installs_refuse_off_main(monkeypatch, name):
     """Review m2: each replaces the module (or globals) its C body reads;
     off the main thread the junk is refused, and the real one still
-    works (a delivery, a method flag, a builder activation).
+    works (a delivery, a builder activation).
 
     Whatever happens, the import's own install is made again at the end: a
     refusal that stopped refusing must fail THIS test, not leave junk
@@ -658,7 +658,6 @@ def test_the_import_installs_refuse_off_main(monkeypatch, name):
                 mp, lambda kind, ops: seen.append(eq.KIND_NAMES[kind]))
             eq.flush()
         assert seen == ["SPLASH"]
-        assert _h._test_method_flags(ship, "GetName")[0] is not None
         _activation_runs(monkeypatch)
     finally:
         getattr(_h, name)(_real_install(name))
