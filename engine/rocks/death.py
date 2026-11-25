@@ -87,7 +87,9 @@ def begin(rock, killer=None) -> None:
     _h.rock_death_begin(rock, _life(rock))
     if pSet is not None:
         try:
-            _break_up(rock, pSet, name, killer)
+            # Through C (rocks_native.h THE BREAK-UP CALL): its TEST-ONLY
+            # observer first, else _break_up by name.
+            _h.rock_death_break_up(rock, pSet, name, killer)
         except Exception as e:
             dev_mode.log_swallowed("rock breakup", e)
     else:
@@ -234,7 +236,9 @@ def _break_up(rock, pSet, name, killer=None) -> None:
             pSet.AddObjectToSet(piece, piece_name)
             pieces.append(piece)
     if pieces:
-        _ghost([rock] + pieces + ([killer] if killer is not None else []))
+        # Through C (rocks_native.h THE BREAK-UP CALL): its TEST-ONLY
+        # observer first, else _ghost by name.
+        _h.rock_death_ghost([rock] + pieces + ([killer] if killer is not None else []))
     # Last, so nothing here can cost the majors their ghosting.
     p0, v0 = (loc.x, loc.y, loc.z), (v.x, v.y, v.z)
     minors.register_free_cloud(minors.FreeCloudSpec(

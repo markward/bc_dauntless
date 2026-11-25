@@ -96,7 +96,6 @@ class _Ship(ArtShip):
 @pytest.fixture
 def fr(monkeypatch):
     from engine import renderer as real_renderer, host_io
-    from engine.appc import debris_chunk
 
     fake = _FakeRenderer()
     monkeypatch.setattr(real_renderer, "create_instance", fake.create_instance)
@@ -107,7 +106,8 @@ def fr(monkeypatch):
     monkeypatch.setattr(real_renderer, "set_emissive_scale", fake.set_emissive_scale)
     monkeypatch.setattr(host_io, "instance_model", lambda iid: fake.model)
     monkeypatch.setattr(host_io, "set_instance_node_hidden", lambda *a, **k: True)
-    monkeypatch.setattr(debris_chunk, "spawn", lambda *a, **k: None)
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, lambda *a, **k: None)
     # The chunk's first pose is pushed in the VIEWED set's coordinates, so the
     # fake ship must sit in the viewed set; same set -> the raw numbers.
     from engine.appc.sets import SetClass_Create
@@ -169,7 +169,8 @@ def test_a_chunk_spawned_hidden_is_marked_frame_hidden(fr, monkeypatch):
             TGMatrix3(), TGPoint3(), None, 0x7C0FFF00))
         return made[-1]
 
-    monkeypatch.setattr(debris_chunk, "spawn", spawn)
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, spawn)
     monkeypatch.setattr(part_detach_render, "_copy_render_state",
                         lambda ship, iid: False)
     try:

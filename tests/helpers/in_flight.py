@@ -198,6 +198,9 @@ HELPER_SEAMS = {
     "severance_set_record_hit_observer": "tests.helpers.part_check",
     "spawn_set_register_observer": "tests.helpers.register_spy",
     "travel_set_parts_time_observer": "tests.helpers.parts_time",
+    "rock_death_set_breakup_observer": "tests.helpers.rock_breakup_seam",
+    "rock_death_set_ghost_observer": "tests.helpers.rock_breakup_seam",
+    "breakup_set_chunk_spawn_observer": "tests.helpers.chunk_spawn",
 }
 
 # The Python spy lists whose C hook is a TEST_SEAMS entry: emptied with it.

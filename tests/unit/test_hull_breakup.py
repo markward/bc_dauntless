@@ -122,7 +122,8 @@ def test_a_spawn_failure_destroys_the_instance_the_native_side_already_made(monk
     _split(monkeypatch, [_piece(9, 500, (1, 0, 0), (0.5, -.5, -.5), (1.5, .5, .5))])
     def _boom(*a, **k):
         raise RuntimeError("spawn failed")
-    monkeypatch.setattr(dc, "spawn", _boom)
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, _boom)
     destroyed = []
     monkeypatch.setattr(renderer, "destroy_instance", lambda iid: destroyed.append(iid))
     assert hull_breakup.after_wear(_Ship(radius=3.5), 11) == []

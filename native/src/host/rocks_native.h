@@ -90,4 +90,15 @@ int maybe_become_rock(PyObject* ship);
 // THE ROCK METHODS' log (SetAI of a rock with a non-None AI). 0, or -1.
 int log_set_ai_ignored(PyObject* rock);
 
+// THE BREAK-UP CALL (T20 slice 20-R0): the rock death's break-up and the
+// break-up's ghosting as their callers make them. Each asks its TEST-ONLY
+// observer first (THE ROCK-DEATH OBSERVERS: rock_death_set_breakup_observer
+// fn(rock, pSet, name, killer, body), rock_death_set_ghost_observer fn(objs,
+// body); null in production; tests/helpers/rock_breakup_seam.py), which
+// stands in for the body; else the body: engine.rocks.death._break_up /
+// _ghost, read by name at each call (the Python bodies, until 20-R3). Main
+// thread first. 0, or -1 with the error.
+int call_break_up(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer);
+int call_ghost(PyObject* objs);
+
 }  // namespace dauntless::host::rocks

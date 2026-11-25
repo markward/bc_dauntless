@@ -293,7 +293,8 @@ def _breakup(monkeypatch):
     from engine.appc import hull_breakup
 
     dc.clear(True); dg.reset(); hull_breakup.reset(); particles.reset()
-    monkeypatch.setattr(dc, "spawn", lambda *a, **k: ("chunk", a[0]))
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, lambda *a, **k: ("chunk", a[0]))
     yield hull_breakup
     dc.clear(True); dg.reset(); hull_breakup.reset(); particles.reset()
 

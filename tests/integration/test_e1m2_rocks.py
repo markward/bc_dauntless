@@ -228,7 +228,7 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
     never calls collisions._grind_contact or the Python hit_vfx.spawn, so
     the live signal is the native step's own GRIND count
     (native_collisions.counts()["grinds"]; nothing else is within reach of
-    the pieces). The unghosted twin (death._ghost a no-op) must grind
+    the pieces). The unghosted twin (the ghosting a no-op) must grind
     (checkpoint A sweep A4, CPA-11)."""
     import _dauntless_host as _h
     from engine.appc import collisions
@@ -255,13 +255,15 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
         player.SetTranslateXYZ(tl.x + 500, tl.y, tl.z)
         player.SetVelocity(App.TGPoint3(0, 0, 0))
 
+    # Every rock death that breaks up: the break-up observer (T20 slice
+    # 20-R0, rocks_native.h THE ROCK-DEATH OBSERVERS) records it, then runs
+    # the break-up. begin() reaches it once per death (a re-begin of a
+    # dying or dead rock returns first), and every rock here sits in a set.
     deaths = []
-    real_begin = death.begin
 
-    def begin(rock, killer=None):
-        if not (death.is_dying_rock(rock) or rock.IsDead()):
-            deaths.append(rock.GetName())
-        return real_begin(rock, killer)
+    def breakup(rock, pSet, name, killer, body):
+        deaths.append(name)
+        return body(rock, pSet, name, killer)
 
     # The native step reads its constants from the table pushed at import
     # (Stage 11+12 Task C1): a patched constant is pushed after the patch,
@@ -270,9 +272,10 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
     real_rate = collisions.kGrindMinDamageRate
     monkeypatch.setattr(collisions, "kGrindMinDamageRate", 0.0)
     native_collisions.push_constants()
-    monkeypatch.setattr(death, "begin", begin)
+    from tests.helpers import rock_breakup_seam
+    rock_breakup_seam.install_breakup(monkeypatch, breakup)
     if not ghosted:
-        monkeypatch.setattr(death, "_ghost", lambda objs: None)
+        rock_breakup_seam.ghost(monkeypatch, lambda objs: None)
     grinds0 = native_collisions.counts()["grinds"]
     python0 = native_collisions.counts()["python_frames"]
     native0 = native_collisions.counts()["native_frames"]

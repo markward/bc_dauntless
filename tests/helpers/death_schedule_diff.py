@@ -364,7 +364,10 @@ def install(w):
 
     def breakup(rock, pSet, name, killer=None):
         w.row("breakup", w.label(rock), name)
-    mp.setattr(rock_death, "_break_up", breakup)
+    # The rock death's break-up observer (rocks_native.h THE ROCK-DEATH
+    # OBSERVERS; T20 slice 20-R0) stands in for it: the row, not the body.
+    from tests.helpers import rock_breakup_seam
+    rock_breakup_seam.intercept(mp, breakup)
 
     def splash(obj):
         # SPLASH's and the lifetime expiry's splash (the seam, below).

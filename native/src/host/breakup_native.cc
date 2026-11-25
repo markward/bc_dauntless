@@ -85,6 +85,9 @@ PyObject* g_after_wear_observer = nullptr;
 PyObject* g_after_wear_body = nullptr;
 PyObject* g_record_hit_observer = nullptr;
 PyObject* g_record_hit_body = nullptr;
+// The split's chunk-spawn observer (TEST-ONLY; T20 slice 20-R0): null in
+// production; tests/helpers/chunk_spawn.py.
+PyObject* g_chunk_spawn_observer = nullptr;
 
 // `module.fn(*args)`, NEW, fn read at each call (callout.h).
 using callout::call_mod;
@@ -481,9 +484,22 @@ int spawn_components(PyObject* ship, PyObject* iid, PyObject* comps, PyObject* p
             Ref rad_raw(t ? item_of(c, "radius_gu") : nullptr);
             Ref rad(rad_raw ? PyNumber_Float(rad_raw.get()) : nullptr);
             if (!rad) return -1;
-            Ref chunk(call_mod("engine.appc.debris_chunk", "spawn",
-                               {ci.get(), ship, cells.get(), t.get(), rad.get(), parent_mass,
-                                total}));
+            // The body: debris_chunk.spawn, by name at each call (until
+            // 20-R1). The chunk-spawn observer (TEST-ONLY) stands in first.
+            Ref spawn(callout::mod_attr("engine.appc.debris_chunk", "spawn"));
+            if (!spawn) return -1;
+            PyObject* a[] = {ci.get(), ship, cells.get(), t.get(), rad.get(), parent_mass, total};
+            Ref chunk;
+            if (g_chunk_spawn_observer != nullptr) {
+                Ref fn(Py_NewRef(g_chunk_spawn_observer));  // held across the call
+                Ref tuple(PyTuple_New(7));
+                if (!tuple) return -1;
+                for (Py_ssize_t k = 0; k < 7; ++k) PyTuple_SET_ITEM(tuple.get(), k, Py_NewRef(a[k]));
+                chunk.reset(PyObject_CallFunctionObjArgs(fn.get(), tuple.get(), spawn.get(),
+                                                         nullptr));
+            } else {
+                chunk.reset(PyObject_Vectorcall(spawn.get(), a, 7, nullptr));
+            }
             return chunk ? PyList_Append(spawned, chunk.get()) : -1;
         };
         if (body() < 0) {
@@ -1143,6 +1159,12 @@ PyObject* py_set_record_hit_observer(PyObject*, PyObject* const* args, Py_ssize_
                         nargs, kw);
 }
 
+PyObject* py_set_chunk_spawn_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                      PyObject* kw) {
+    return set_observer("breakup_set_chunk_spawn_observer", &g_chunk_spawn_observer, args,
+                        nargs, kw);
+}
+
 // observer(args, body) for a set observer: 1, 0 (none set), or -1.
 int observe(PyObject* observer, PyObject* body, PyObject* const* args, Py_ssize_t n) {
     if (observer == nullptr) return 0;
@@ -1166,6 +1188,11 @@ PyMethodDef kDefs[] = {
      "TEST-ONLY: every severance HIT_PRESENT records becomes fn(args, body) in place of "
      "the C record_hit; body(*args) runs it (None, or no argument: off; "
      "tests/helpers/part_check.py; breakup_native.h THE PART-CHECK OBSERVERS)."},
+    {"breakup_set_chunk_spawn_observer", cxx_errors::meth<&py_set_chunk_spawn_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every chunk the split spawns becomes fn(args, body) in place of the spawn, "
+     "its result the chunk; body(*args) runs it (None, or no argument: off; "
+     "tests/helpers/chunk_spawn.py; breakup_native.h THE PART-CHECK OBSERVERS)."},
     {"breakup_after_wear", cxx_errors::meth<&py_after_wear>(), METH_FASTCALL | METH_KEYWORDS,
      "hull_breakup.after_wear(ship, iid, ship_instances=None, now=None): the chunks this "
      "call spawned (breakup_native.h THE BREAKUP)."},

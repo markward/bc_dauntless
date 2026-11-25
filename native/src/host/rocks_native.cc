@@ -7,6 +7,7 @@
 #include "objects_native.h"
 #include "ships_native.h"
 #include "dev_log.h"
+#include "store_offmain.h"
 
 #include <algorithm>
 #include <cstring>
@@ -660,6 +661,81 @@ PyObject* py_strip_inward(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return Py_BuildValue("(ddd)", out[0], out[1], out[2]);
 }
 
+// ── THE ROCK-DEATH OBSERVERS (TEST-ONLY; T20 slice 20-R0, rocks_native.h) ──
+
+// Null in production. Strong references.
+PyObject* g_breakup_observer = nullptr;
+PyObject* g_ghost_observer = nullptr;
+
+// The thread first (AB-2): 0, or -1 with RuntimeError off the main thread.
+int main_first(const char* entry) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: off the main thread (native_combat._MAIN_IDENT); nothing was written",
+                 entry);
+    return -1;
+}
+
+// An observer's setter: fn=None (None, or no argument: off). A non-callable
+// is refused here: set, it would raise only at the C call, inside the
+// rock death's swallow (a dev-log line, no failure).
+PyObject* set_observer(const char* what, PyObject** slot, PyObject* const* args,
+                       Py_ssize_t nargs, PyObject* kwnames) {
+    static const char* const kN[] = {"fn"};
+    PyObject* got[1];
+    if (bind_args(what, kN, 1, 0, args, nargs, kwnames, got) < 0) return nullptr;
+    PyObject* fn = got[0] != nullptr ? got[0] : Py_None;
+    if (fn != Py_None && !PyCallable_Check(fn)) {
+        PyErr_Format(PyExc_TypeError, "%s: %.200s is not callable", what,
+                     Py_TYPE(fn)->tp_name);
+        return nullptr;
+    }
+    PyObject* old = *slot;
+    *slot = fn == Py_None ? nullptr : Py_NewRef(fn);
+    Py_XDECREF(old);
+    Py_RETURN_NONE;
+}
+
+PyObject* py_set_breakup_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                  PyObject* kwnames) {
+    return set_observer("rock_death_set_breakup_observer", &g_breakup_observer, args, nargs,
+                        kwnames);
+}
+
+PyObject* py_set_ghost_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                PyObject* kwnames) {
+    return set_observer("rock_death_set_ghost_observer", &g_ghost_observer, args, nargs,
+                        kwnames);
+}
+
+// observer(*args, body) when one is set: 1, 0 (none set), or -1. The
+// observer is held across the call (it may clear itself).
+int observe(PyObject* observer, PyObject* body, std::initializer_list<PyObject*> args) {
+    if (observer == nullptr) return 0;
+    Ref fn(Py_NewRef(observer));
+    std::vector<PyObject*> a(args.begin(), args.end());
+    a.push_back(body);
+    Ref r(PyObject_Vectorcall(fn.get(), a.data(), a.size(), nullptr));
+    return r ? 1 : -1;
+}
+
+PyObject* py_break_up(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    static const char* const kNames[] = {"rock", "pSet", "name", "killer"};
+    PyObject* got[4];
+    if (bind_args("rock_death_break_up", kNames, 4, 3, args, nargs, kwnames, got) < 0)
+        return nullptr;
+    if (call_break_up(got[0], got[1], got[2], got[3] != nullptr ? got[3] : Py_None) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_ghost(PyObject*, PyObject* objs) {
+    if (call_ghost(objs) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef kDefs[] = {
     {"rock_breakup_plan",
      cxx_errors::meth<&py_plan>(),
@@ -686,6 +762,22 @@ PyMethodDef kDefs[] = {
     {"ship_maybe_become_rock", cxx_errors::meth<&py_maybe_become>(), METH_O,
      "ship_maybe_become_rock(ship): SetupProperties' MAYBE BECOME (rocks_native.h): True when "
      "ship is (now) a rock."},
+    {"rock_death_set_breakup_observer", cxx_errors::meth<&py_set_breakup_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every rock death's break-up becomes fn(rock, pSet, name, killer, body) in "
+     "place of the break-up; body(rock, pSet, name, killer) runs it (None, or no argument: "
+     "off; tests/helpers/rock_breakup_seam.py; rocks_native.h THE ROCK-DEATH OBSERVERS)."},
+    {"rock_death_set_ghost_observer", cxx_errors::meth<&py_set_ghost_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every break-up's ghosting becomes fn(objs, body) in place of the ghosting; "
+     "body(objs) runs it (None, or no argument: off; tests/helpers/rock_breakup_seam.py; "
+     "rocks_native.h THE ROCK-DEATH OBSERVERS)."},
+    {"rock_death_break_up", cxx_errors::meth<&py_break_up>(), METH_FASTCALL | METH_KEYWORDS,
+     "rock_death_break_up(rock, pSet, name, killer=None): the rock death's break-up as its "
+     "caller makes it (rocks_native.h THE BREAK-UP CALL)."},
+    {"rock_death_ghost", cxx_errors::meth<&py_ghost>(), METH_O,
+     "rock_death_ghost(objs): the break-up's ghosting as its caller makes it "
+     "(rocks_native.h THE BREAK-UP CALL)."},
     {"_test_set_rock",
      cxx_errors::meth<&py_test_set_rock>(),
      METH_FASTCALL,
@@ -738,6 +830,29 @@ int maybe_become_rock(PyObject* ship) {
     const int eq = PyObject_RichCompareBool(as_int.get(), asteroid.get(), Py_EQ);
     if (eq <= 0) return eq;
     return become_rock(ship) < 0 ? -1 : 1;
+}
+
+int call_break_up(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer) {
+    if (main_first("rock death break-up") < 0) return -1;
+    // The body: the Python break-up, by name at each call (until 20-R3).
+    Ref body(mod_attr("engine.rocks.death", "_break_up"));
+    if (!body) return -1;
+    const int seen = observe(g_breakup_observer, body.get(), {rock, pset, name, killer});
+    if (seen != 0) return seen < 0 ? -1 : 0;
+    PyObject* a[] = {rock, pset, name, killer};
+    Ref r(PyObject_Vectorcall(body.get(), a, 4, nullptr));
+    return r ? 0 : -1;
+}
+
+int call_ghost(PyObject* objs) {
+    if (main_first("rock death ghost") < 0) return -1;
+    // The body: the Python ghosting, by name at each call (until 20-R3).
+    Ref body(mod_attr("engine.rocks.death", "_ghost"));
+    if (!body) return -1;
+    const int seen = observe(g_ghost_observer, body.get(), {objs});
+    if (seen != 0) return seen < 0 ? -1 : 0;
+    Ref r(PyObject_CallOneArg(body.get(), objs));
+    return r ? 0 : -1;
 }
 
 int log_set_ai_ignored(PyObject* rock) {

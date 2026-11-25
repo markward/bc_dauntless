@@ -54,7 +54,6 @@ def _part(part, chunk_iid, voxels, lo, hi, total=4000):
 @pytest.fixture
 def spawns(monkeypatch):
     """debris_chunk.spawn replaced by a recorder; returns the call list."""
-    from engine.appc import debris_chunk
     calls = []
 
     def fake_spawn(iid, ship, cells, centroid, radius, parent_mass, total):
@@ -62,7 +61,8 @@ def spawns(monkeypatch):
                       "centroid": centroid, "radius": radius,
                       "parent_mass": parent_mass, "total": total})
         return ("chunk", iid)
-    monkeypatch.setattr(debris_chunk, "spawn", fake_spawn)
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, fake_spawn)
     return calls
 
 
@@ -181,8 +181,9 @@ def test_a_part_reported_again_destroys_its_new_instance(monkeypatch, spawns):
 def test_the_severed_record_does_not_keep_a_ship_alive(monkeypatch):
     import gc
     import sys
-    from engine.appc import debris_chunk, hull_breakup
-    monkeypatch.setattr(debris_chunk, "spawn", lambda *a, **k: object())
+    from engine.appc import hull_breakup
+    from tests.helpers import chunk_spawn
+    chunk_spawn.intercept(monkeypatch, lambda *a, **k: object())
     monkeypatch.setattr(host_io, "hull_split_parts",
                         lambda iid: [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
     # A real ship is kept by the engine's own tables until it is deleted, so

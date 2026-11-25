@@ -98,6 +98,15 @@ PyObject* record_hit(PyObject* ship, PyObject* iid, PyObject* point, PyObject* a
 // (breakup_after_wear / severance_record_hit, held from install). The
 // observer's result is discarded. 1: the observer ran, 0: none set, -1:
 // its error (set). The tuple is built only when an observer is set.
+//
+// The split's chunk-spawn observer (T20 slice 20-R0;
+// `breakup_set_chunk_spawn_observer(fn=None)`; tests/helpers/chunk_spawn.py)
+// is asked by spawn_components itself at each chunk it spawns: fn(args,
+// body) INSTEAD, args = (iid, ship, cells, centroid, radius_gu, parent_mass,
+// total), body = the spawn (debris_chunk.spawn read by name until 20-R1),
+// the observer's result the chunk the split returns; its error is the
+// spawn's (swallowed as "debris_chunk.spawn", the orphan instance
+// destroyed).
 int observe_after_wear(PyObject* const* args, Py_ssize_t n);
 int observe_record_hit(PyObject* const* args, Py_ssize_t n);
 
