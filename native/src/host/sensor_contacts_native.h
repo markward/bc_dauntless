@@ -80,8 +80,9 @@
 // CALLS: the App methods by their C functions (method_table's fixed
 // entries: a patch or an override is never consulted); the clock is
 // sensor_queries::occ_now; engine Python that stays is called BY NAME at
-// each call (callout.h): sensor_media.medium_unknown, sensor_dials.get, contact_refresh.mark_dirty,
-// unknown_labels.release / reset, display_names.apply_display_name,
+// each call (callout.h): sensor_media.medium_unknown, sensor_dials.get,
+// contact_refresh.mark_dirty, unknown_labels.release / reset,
+// display_names.apply_display_name,
 // science_scan_labels.rename_on_identify, and App's TGEvent_Create /
 // ET_SENSORS_SHIP_IDENTIFIED / g_kEventManager for the commit's post; for
 // the sweep, sensor_contacts._helm_exited_set and _scan_menu (the SDK's
@@ -123,8 +124,9 @@ int install(PyObject* module);
 
 // current_player(): the current game's player (NEW; None for no game, for
 // what holds no `_player` field, or any Exception on the way). Field reads
-// only: no Python function is called. nullptr only for a BaseException
-// that is no Exception.
+// only: no engine function is called (the module attribute read can still
+// run Python: whatever sits in sys.modules answers it). nullptr only for a
+// BaseException that is no Exception.
 PyObject* current_player();
 
 // _sensors_of(ship): the ship's sensor array (NEW; None for None, for an

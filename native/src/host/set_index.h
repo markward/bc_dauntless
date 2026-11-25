@@ -5,7 +5,8 @@
 // the `_dauntless_host` binding is seen by Python callers only). Defined in
 // host_bindings.cc, in namespace dauntless::host::set_index beside the
 // bindings, calling into that file's index (its namespace ::si); each is
-// its binding's body.
+// its binding's body, except members, which has no binding (C callers
+// only).
 //
 //   set_delete_me(obj, flag)        set_index_set_delete_me: ObjectClass.
 //                                   SetDeleteMe wrote obj's flag (H6)

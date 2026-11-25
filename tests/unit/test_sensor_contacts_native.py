@@ -514,8 +514,8 @@ def test_current_player_never_asks_a_python_name(monkeypatch):
 
 def test_current_player_of_what_has_no_player_field_is_none(monkeypatch):
     """The Python answered None on any Exception (a game with no GetPlayer,
-    say). The field read runs no Python, so nothing can raise: what is no
-    game, or holds no `_player`, has no player."""
+    say). What is no game, or holds no `_player`, has no player; a stand-in's
+    GetPlayer is never called."""
     s, player, sensors = _world()
     called = []
     other = ShipClass_Create("Galaxy")
@@ -528,6 +528,26 @@ def test_current_player_of_what_has_no_player_field_is_none(monkeypatch):
     monkeypatch.setattr(game_mod, "_current_game",
                         types.SimpleNamespace(_player=other))
     assert sc.current_player() is other
+
+
+def test_current_player_swallows_an_exception_and_only_an_exception(monkeypatch):
+    """The read of the current game can still run Python (whatever object
+    sits in sys.modules under the module's name answers the attribute): an
+    Exception on the way is None, any other BaseException leaves."""
+    s, player, sensors = _world()
+    assert sc.current_player() is player
+    with monkeypatch.context() as mp:
+        def boom():
+            raise ValueError("no game")
+        observe_game_reads(mp, boom)
+        assert sc.current_player() is None
+    with monkeypatch.context() as mp:
+        def interrupt():
+            raise KeyboardInterrupt()
+        observe_game_reads(mp, interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            sc.current_player()
+    assert sc.current_player() is player
 
 
 # ── _sensors_of / player_knows ──────────────────────────────────────────────
