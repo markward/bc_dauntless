@@ -24,10 +24,11 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import ship_members
 
 
-def test_names_are_the_27_retired_attributes_and_none_is_a_class_attribute():
-    """20-S's 22 bridge names and 20-M1's five motion descriptors'."""
-    assert len(ship_members.NAMES) == 27
-    assert len(set(ship_members.NAMES)) == 27
+def test_names_are_the_32_retired_attributes_and_none_is_a_class_attribute():
+    """20-S's 22 bridge names, 20-M1's five motion descriptors' and
+    20-M2's five."""
+    assert len(ship_members.NAMES) == 32
+    assert len(set(ship_members.NAMES)) == 32
     assert ship_members.names() == frozenset(ship_members.NAMES)
     for name in ship_members.NAMES:
         for cls in ShipClass.__mro__:
@@ -172,6 +173,23 @@ def test_a_referent_the_mirror_cannot_name_is_kept_and_answered():
 _MOTION = ("_current_speed", "_speed_setpoint",
            "_target_angular_velocity_setpoint", "_turn_goal",
            "_turn_goal_owns_setpoint")
+#: T20 slice 20-M2's five (the body rate, the drift snapshot, the keyboard
+#: turn fraction, the law's velocity vector and its commanded acceleration).
+_MOTION2 = ("_current_angular_velocity", "_drift_velocity",
+            "_target_angular_velocity_fraction", "_motion_vel",
+            "_acceleration")
+
+
+def _text(v):
+    """A member's value as comparable text (a point its three floats)."""
+    from engine.appc.math import TGPoint3
+    if isinstance(v, TGPoint3):
+        return "P(%r, %r, %r)" % (v.x, v.y, v.z)
+    return repr(v)
+
+
+def _texts(ship, names=_MOTION + _MOTION2):
+    return [_text(ship_members.get(ship, n)) for n in names]
 
 
 def _dump(ship):
@@ -286,14 +304,37 @@ def test_the_motion_members_park_with_the_record_and_come_back():
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 1)
     ship.TurnTowardLocation(TGPoint3(10.0, 5.0, 0.0))
     ship_members.put(ship, _current_speed=4.25)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.5, -0.25, 2.0),
+                     _drift_velocity=TGPoint3(1.0, 2.0, 3.0),
+                     _target_angular_velocity_fraction=TGPoint3(0.0, 1.0, 0.0),
+                     _motion_vel=(1.0, 2.0, 3.0, 4.0),
+                     _acceleration=(0.5, 0.25, 0.125))
     before = repr([ship_members.get(ship, n) for n in _MOTION])
+    before2 = _texts(ship)
+    assert "None" not in before2[len(_MOTION):]
     forget_row(ship)
     assert _h.handle_of(ship) is None
     assert repr([ship_members.get(ship, n) for n in _MOTION]) == before
+    assert _texts(ship) == before2
+    # A parked write is the record's too, and comes back with the row.
+    ship_members.put(ship, _drift_velocity=None,
+                     _motion_vel=(4.0, 3.0, 2.0, 1.0))
+    after2 = _texts(ship)
+    assert after2 != before2
     native_combat.register(ship, "Object")
     assert _h.handle_of(ship) is not None
     assert repr([ship_members.get(ship, n) for n in _MOTION]) == before
-    assert _dump(ship)["_current_speed"] == 4.25
+    assert _texts(ship) == after2
+    d = _dump(ship)
+    assert d["_current_speed"] == 4.25
+    assert (d["_drift_velocity_state"], d["_motion_vel"]) == (
+        0, [4.0, 3.0, 2.0, 1.0])
+    assert (d["_current_angular_velocity_state"],
+            tuple(d["_current_angular_velocity"]), d["_acceleration"]) == (
+                1, (0.5, -0.25, 2.0), [0.5, 0.25, 0.125])
+    assert (d["_target_angular_velocity_fraction_state"],
+            tuple(d["_target_angular_velocity_fraction"])) == (
+                1, (0.0, 1.0, 0.0))
 
 
 @pytest.mark.parametrize("name", ["_current_speed", "_turn_goal",
@@ -330,3 +371,157 @@ def test_an_off_main_motion_write_refuses_before_reading_the_value(name):
         assert asked == []
     native_combat.drain()
     assert repr(sorted(_dump(ship).items())) == before
+
+
+# ── T20 slice 20-M2: the body rate, the drift, the fraction, the law's vector
+# and its acceleration (the deleted OwnedPoint / OwnedOptTuple descriptors') ──
+
+def test_a_fresh_ships_motion_law_state_is_the_deleted_inits():
+    """`ShipClass.__init__` assigned no vector, no acceleration, no fraction
+    and a body rate of TGPoint3(0, 0, 0); the drift was never written (reads
+    None). object_init writes the same into the record: the body rate SET
+    (state 1), which kernel M requires of a ship it steps."""
+    from engine.appc.math import TGPoint3
+    ship = ShipClass_Create("Probe")
+    cav = ship_members.get(ship, "_current_angular_velocity")
+    assert type(cav) is TGPoint3 and (cav.x, cav.y, cav.z) == (0.0, 0.0, 0.0)
+    assert [ship_members.get(ship, n) for n in _MOTION2[1:]] == [None] * 4
+    d = _dump(ship)
+    assert (d["_current_angular_velocity_state"], d["_drift_velocity_state"],
+            d["_target_angular_velocity_fraction_state"], d["_motion_vel"],
+            d["_acceleration"]) == (1, 0, 0, [], [])
+    assert not set(_MOTION2) & set(vars(ship))
+
+
+def test_put_writes_each_law_member_into_the_record():
+    from engine.appc.math import TGPoint3
+    ship = ShipClass_Create("Probe")
+    ship_members.put(ship, _turn_goal_owns_setpoint=True)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(1, -2.5, True))
+    d = _dump(ship)
+    assert (d["_current_angular_velocity_state"],
+            tuple(d["_current_angular_velocity"])) == (1, (1.0, -2.5, 1.0))
+    ship_members.put(ship, _drift_velocity=TGPoint3(0.5, 0.25, -0.0))
+    d = _dump(ship)
+    assert (d["_drift_velocity_state"],
+            [str(c) for c in d["_drift_velocity"]]) == (
+                1, ["0.5", "0.25", "-0.0"])
+    ship_members.put(ship,
+                     _target_angular_velocity_fraction=TGPoint3(0.0, 0.0, 1.0))
+    d = _dump(ship)
+    assert (d["_target_angular_velocity_fraction_state"],
+            tuple(d["_target_angular_velocity_fraction"])) == (
+                1, (0.0, 0.0, 1.0))
+    ship_members.put(ship, _motion_vel=[1, 2.5, True, -4.0],
+                     _acceleration=(0.5, 2, -0.0))
+    d = _dump(ship)
+    assert d["_motion_vel"] == [1.0, 2.5, 1.0, -4.0]
+    assert [str(c) for c in d["_acceleration"]] == ["0.5", "2.0", "-0.0"]
+    # No side effect: the goal's ownership of the setpoint stands.
+    assert d["turn_goal_owns_setpoint"] == 1
+    # The reads: a fresh point each time, a tuple of floats.
+    a = ship_members.get(ship, "_drift_velocity")
+    a.x = 99.0
+    assert ship_members.get(ship, "_drift_velocity").x == 0.5
+    mv = ship_members.get(ship, "_motion_vel")
+    assert type(mv) is tuple and mv == (1.0, 2.5, 1.0, -4.0)
+    assert [type(c) for c in mv] == [float] * 4
+    assert ship_members.get(ship, "_acceleration") == (0.5, 2.0, -0.0)
+    # None unsets the optional ones.
+    ship_members.put(ship, _drift_velocity=None,
+                     _target_angular_velocity_fraction=None,
+                     _motion_vel=None, _acceleration=None)
+    d = _dump(ship)
+    assert (d["_drift_velocity_state"],
+            d["_target_angular_velocity_fraction_state"], d["_motion_vel"],
+            d["_acceleration"]) == (0, 0, [], [])
+    assert [ship_members.get(ship, n) for n in _MOTION2[1:]] == [None] * 4
+    assert not set(_MOTION2) & set(vars(ship))
+
+
+def _law_bad_values():
+    from engine.appc.math import TGPoint3
+
+    class TextPoint(TGPoint3):
+        pass
+
+    text = TextPoint(0.0, 0.0, 0.0)
+    text.y = "1.0"
+    return [
+        ("_current_angular_velocity", None),
+        ("_current_angular_velocity", (0.0, 0.0, 1.0)),
+        ("_current_angular_velocity", text),
+        ("_drift_velocity", [1.0, 2.0, 3.0]),
+        ("_drift_velocity", text),
+        ("_target_angular_velocity_fraction", 1.0),
+        ("_motion_vel", (1.0, 2.0, 3.0)),
+        ("_motion_vel", (1.0, 2.0, 3.0, "4.0")),
+        ("_motion_vel", (1.0, 2.0, 3.0, None)),
+        ("_motion_vel", iter((1.0, 2.0, 3.0, 4.0))),
+        ("_motion_vel", (1.0, 2.0, 3.0, 10 ** 400)),
+        ("_acceleration", (1.0, 2.0, 3.0, 4.0)),
+        ("_acceleration", [1.0, b"2", 3.0]),
+        ("_acceleration", "abc"),
+    ]
+
+
+@pytest.mark.parametrize("case", range(14))
+def test_a_law_value_the_record_cannot_hold_raises_and_writes_nothing(case):
+    from engine.appc.math import TGPoint3
+    name, bad = _law_bad_values()[case]
+    ship = ShipClass_Create("Probe")
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.5, -0.25, 2.0),
+                     _drift_velocity=TGPoint3(1.0, 2.0, 3.0),
+                     _target_angular_velocity_fraction=TGPoint3(0.0, 1.0, 0.0),
+                     _motion_vel=(1.0, 2.0, 3.0, 4.0),
+                     _acceleration=(0.5, 0.25, 0.125))
+    before = (_texts(ship), repr(sorted(_dump(ship).items())))
+    with pytest.raises(TypeError, match="%s cannot hold" % name):
+        ship_members.put(ship, **{name: bad})
+    assert (_texts(ship), repr(sorted(_dump(ship).items()))) == before
+
+
+def test_an_unset_body_rate_reads_attribute_error_and_an_odd_point_type_error():
+    """The record's point states only a direct native write makes: an unset
+    body rate reads AttributeError (it is not optional; an unset drift or
+    fraction is None), an unrepresentable point TypeError, saying so."""
+    ship = ShipClass_Create("Probe")
+    h = _h.handle_of(ship)
+    _h.combat_set_fv(h, native_combat._fid("_current_angular_velocity"), [])
+    with pytest.raises(AttributeError, match="_current_angular_velocity"):
+        ship_members.get(ship, "_current_angular_velocity")
+    for name in _MOTION2[:3]:
+        _h.combat_set_fv(h, native_combat._fid(name), [0.0, 0.0, 0.0, 0.0])
+        with pytest.raises(TypeError,
+                           match="%s is unrepresentable" % name):
+            ship_members.get(ship, name)
+
+
+def test_a_law_write_lands_on_its_row_after_the_value_moved_it():
+    """The record is fetched after the value's conversions: an int whose
+    __float__ grows the Object table (the row moves) still lands."""
+    from engine.appc.objects import DamageableObject
+    from tests.helpers import row_growth
+    ship = ShipClass_Create("Probe")
+    mover = row_growth.Mover(0, _h.handle_of(ship), DamageableObject)
+
+    class MovingInt(int):
+        def __float__(self):
+            mover._move()
+            return 3.5
+
+    ship_members.put(ship, _motion_vel=(1.0, 2.0, MovingInt(3), 4.0))
+    assert mover.moved
+    assert _dump(ship)["_motion_vel"] == [1.0, 2.0, 3.5, 4.0]
+
+
+def test_what_is_no_object_class_has_no_motion_record():
+    """The C members answer an ObjectClass's record and nothing else (the
+    real type decides): another native kind is refused, read and write."""
+    from engine.appc.subsystems import HullSubsystem
+    hull = HullSubsystem("Hull")
+    for name in ("_current_speed", "_motion_vel"):
+        with pytest.raises(TypeError, match="no native record"):
+            _h.ship_members(hull, name)
+        with pytest.raises(TypeError, match="no native record"):
+            _h.ship_set_members(hull, **{name: None})

@@ -42,8 +42,7 @@ from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
 from tests.unit.test_stage4b_row_getters import (
-    _MODES, _build, _outcome, _probe_classes, _python_calls, _same,
-    _same_read, _stale_handle)
+    _MODES, _build, _outcome, _python_calls, _same, _stale_handle)
 from tests.helpers import obj_members  # noqa: E402
 
 _NAMES = tuple(oracle.DEATH_GETTERS)
@@ -291,21 +290,9 @@ def test_a_deleted_threshold_is_a_name_error(monkeypatch):
     assert s.IsDying() == 1
 
 
-def test_every_owned_kind_with_a_stale_handle():
-    """The owned-read family (Task 3's test entries) with a stale handle:
-    the dict's value, else what the descriptor raises (`_off_row`; or None,
-    an optional point)."""
-    ShipProbe, SubProbe, _cloak = _probe_classes()
-    s = ShipProbe.__new__(ShipProbe)
-    native_set_handle(s, _stale_handle())
-    for e in ("drift", "ang", "acceleration"):
-        _same_read(s, e, "stale, empty")
-    s.__dict__["_drift_velocity"] = None  # owned-guard: fixture
-    s.__dict__["_acceleration"] = (4.0, 5.0, 6.0)  # owned-guard: fixture
-    for e in ("drift", "acceleration"):
-        _same_read(s, e, "stale, dict")
-    # (A subsystem's condition family is its native record's since C
-    # runtime phase 2 Task 9: no descriptor, no stale-dict read.)
+# (test_every_owned_kind_with_a_stale_handle left with T20 slice 20-M2: the
+# owned-read family's ShipClass probes are gone with the descriptors; a
+# ship's motion members with no row are tests/unit/test_ship_members.py's.)
 
 
 # ── patching still steers Python callers ────────────────────────────────────

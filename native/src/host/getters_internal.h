@@ -422,7 +422,6 @@ int owned_presence(FieldRef& f, PyObject* self);
 
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 
-extern FieldRef g_acceleration;
 
 struct RowCallees {
     PyObject* tgpoint3 = nullptr;    // engine.appc.math.TGPoint3

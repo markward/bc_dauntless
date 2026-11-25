@@ -62,7 +62,13 @@ the scripted velocity is still silently ignored. E8M2's disabled Matan
 (`DisableMatan`), E7M2's JonKa, E8M1's Galor and E2M1's Karoon are all this
 case: each already has an AI (`SetAI`) installed before its script sends it
 spinning off with a bare SetVelocity/SetAngularVelocity.
+
+(T20 slice 20-M2: the law's vector and its acceleration are the ship's
+native record's members, their owned descriptors deleted; the law reads and
+writes them through the record's test-only raw read and write,
+tests/helpers/ship_members.py. A change of representation, not of logic.)
 """
+from tests.helpers import ship_members
 from dataclasses import dataclass
 
 # Module scope, NOT a per-call `import`/`from ... import` inside the
@@ -224,7 +230,7 @@ def step_vector_velocity(ship, forward, current_speed: float, target_speed: floa
     ``snap``: a ship with no authored linear limits takes the whole gap in
     one step (``accel * dt``, accel = FALLBACK_MAX_ACCEL), as the scalar
     ramp did; a ship whose live accel is 0 still closes at gap / tau."""
-    mv = ship._motion_vel
+    mv = ship_members.get(ship, '_motion_vel')
     if mv is None or current_speed != mv[3]:
         vel = (forward.x * current_speed, forward.y * current_speed, forward.z * current_speed)
     else:
@@ -243,11 +249,11 @@ def step_vector_velocity(ship, forward, current_speed: float, target_speed: floa
         speed = math.sqrt(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2])
         if vel[0] * forward.x + vel[1] * forward.y + vel[2] * forward.z < 0.0:
             speed = -speed
-    ship._motion_vel = (vel[0], vel[1], vel[2], speed)
+    ship_members.put(ship, _motion_vel=(vel[0], vel[1], vel[2], speed))
     if dt <= 0.0:
-        ship._acceleration = (0.0, 0.0, 0.0)
+        ship_members.put(ship, _acceleration=(0.0, 0.0, 0.0))
     else:
-        ship._acceleration = ((vel[0] - sx) / dt, (vel[1] - sy) / dt, (vel[2] - sz) / dt)
+        ship_members.put(ship, _acceleration=((vel[0] - sx) / dt, (vel[1] - sy) / dt, (vel[2] - sz) / dt))
     return vel[0], vel[1], vel[2], speed
 
 
@@ -257,7 +263,7 @@ def _no_thrust(ship) -> None:
     inertial drift): no commanded acceleration, for
     PhysicsObjectClass.GetAccelerationTG. Not the setpoint-less manually
     flown player: its helm (host_loop._PlayerControl) owns it."""
-    ship._acceleration = (0.0, 0.0, 0.0)
+    ship_members.put(ship, _acceleration=(0.0, 0.0, 0.0))
 
 
 def _ramp_toward(current: float, target: float, step: float) -> float:

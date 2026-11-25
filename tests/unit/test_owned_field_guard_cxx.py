@@ -54,10 +54,8 @@ ALLOWED = {
     # (`_target` literals left the list at the join of C runtime phase 2
     # Tasks 11 and 13: the weapon's `_target` is its record's member and the
     # ship's its native record's, so no owned field has the name.)
-    ("getters_rows.cc", "_acceleration"): (1, _KEY),
-    ("method_getters.cc", "_drift_velocity"): (1, _KEY + " (test entry)"),
-    ("method_getters.cc", "_current_angular_velocity"):
-        (1, _KEY + " (test entry)"),
+    # (getters_rows.cc's `_acceleration` FieldRef and method_getters.cc's
+    # two test FieldRefs left with T20 slice 20-M2: the record's members.)
     ("method_getters.cc", "_placement"): (
         1, _KEY + " (kRef test entry, WarpEngineSubsystem's OwnedRef: the "
            "one engine OwnedRef left after C runtime phase 2 Tasks 11 and "
@@ -87,20 +85,14 @@ ALLOWED = {
     # no longer owned names. (Stage 9+10 Task C1's death_walk.cc `_ai` /
     # `_target` entries left with C runtime phase 2 Tasks 13 and 11: the
     # ship's record and the weapon's.)
-    # C runtime phase 2 Task 14 (the ship motion API and the helm; ruling
-    # T14-1: the ship's row and nothing else) and Task 15 (in-system
-    # travel): no attribute is read or written; the literals left are
-    # error-message names.
-    **{("ship_motion_native.cc", name): (
-        n, "an error's name (row_point's unrepresentable TypeError, an unset "
-           "point's AttributeError): never an attribute or dict lookup")
-       for name, n in (("_current_angular_velocity", 2), ("_drift_velocity", 1))},
+    # (C runtime phase 2 Task 14's and Task 15's error-message names:
+    # every one is a retired ship name now, SHIP_ALLOWED.)
     # (ship_motion_native.cc's `_target_angular_velocity_setpoint` and
     # `_speed_setpoint`, and travel_native.cc's `_current_speed`, moved to
     # SHIP_ALLOWED with T20 slice 20-M1: retired ship names.)
-    ("travel_native.cc", "_motion_vel"): (
-        1, "need_row's method name in its RuntimeError (a ship with no "
-           "native record): never an attribute or dict lookup"),
+    # (travel_native.cc's `_motion_vel` and ship_motion_native.cc's
+    # `_current_angular_velocity` / `_drift_velocity` moved to SHIP_ALLOWED
+    # with T20 slice 20-M2: retired ship names.)
     # (travel_native.cc's slot_read of `_ai` / `_impulse_engine_subsystem`
     # left with Task 13 fix round 1: the ship's C getters.)
     # C runtime phase 2 Task 11 (the weapons native).
@@ -165,6 +157,25 @@ SHIP_ALLOWED = {
            "(x2)"),
     ("travel_native.cc", "_current_speed"): (
         2, "need_row's method name in its RuntimeError (a ship with no "
+           "native record): never an attribute or dict lookup"),
+    # T20 slice 20-M2: the five motion names whose owned descriptors it
+    # deleted. The owner's test-only member names, the label of a point
+    # member's unrepresentable TypeError (row_point; point_member) and the
+    # unset body rate's AttributeError name.
+    **{("ship_motion_native.cc", name): (n, _MOTION_ROW) for name, n in (
+        ("_motion_vel", 1), ("_acceleration", 1))},
+    ("ship_motion_native.cc", "_current_angular_velocity"): (
+        5, _MOTION_ROW + "; read_cav's and point_member's label for "
+           "row_point's unrepresentable TypeError (x2); the AttributeError "
+           "name of an unset body rate (begin_turn_goal, body_rate) (x2)"),
+    ("ship_motion_native.cc", "_drift_velocity"): (
+        3, _MOTION_ROW + "; read_drift's and point_member's label for "
+           "row_point's unrepresentable TypeError (x2)"),
+    ("ship_motion_native.cc", "_target_angular_velocity_fraction"): (
+        2, _MOTION_ROW + "; point_member's label for row_point's "
+           "unrepresentable TypeError (x1)"),
+    ("travel_native.cc", "_motion_vel"): (
+        1, "need_row's method name in its RuntimeError (a ship with no "
            "native record): never an attribute or dict lookup"),
 }
 
@@ -248,7 +259,7 @@ def test_every_owned_name_literal_is_listed_with_a_reason():
 
 
 def test_every_ship_field_literal_is_listed_with_a_reason():
-    assert len(ROW_BACKED_FIELDS) == 27
+    assert len(ROW_BACKED_FIELDS) == 32
     assert not set(ROW_BACKED_FIELDS) & OWNED_NAMES
     new, gone = unlisted(found(set(ROW_BACKED_FIELDS), _host_sources()),
                          SHIP_ALLOWED)

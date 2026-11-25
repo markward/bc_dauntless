@@ -20,6 +20,7 @@ bible's measured `GetRadius()` (Galaxy 4.366, Kessok Heavy 6.174) — without it
 torpedoes never collide and collisions never trigger.  Hit points land on the
 aim point, not a hull mesh, so subsystem FOOTPRINT (H2) is not testable here.
 """
+from tests.helpers import ship_members
 import os
 
 import pytest
@@ -127,7 +128,7 @@ class OracleScene:
     def turn_rate_of(ship) -> float:
         """|ω| from the motion integrator's own state (GetAngularVelocity does
         not reflect it — see the memory on the angular readout)."""
-        w = getattr(ship, "_current_angular_velocity", None)
+        w = ship_members.get(ship, "_current_angular_velocity", None)
         if w is None:
             return 0.0
         return (w.x * w.x + w.y * w.y + w.z * w.z) ** 0.5

@@ -32,29 +32,17 @@ class ShipClass(DamageableObject):
     # native articulation step and articulation's C queries
     # (native/src/host/articulation_native.h; C runtime phase 2 Task 16):
     # no attribute.
-    # The motion fields kernel M writes, OWNED by the C++ mirror row (native
-    # App layer Stage 3c, spec 2026-11-14 section 4.1; our design): the row
-    # is the only copy while the ship has one, a read is the row's value (a
-    # point is a FRESH TGPoint3: edit a copy and nothing changes, so every
-    # writer writes a whole value) and a write of a value the row cannot
-    # hold raises TypeError at the setter. With no row they are plain
-    # attributes (native_combat.OwnedPoint, OwnedOptTuple).
-    # `_current_angular_velocity` (the body rate) a TGPoint3; the inertial
-    # drift snapshot and the keyboard turn fraction TGPoint3 or None; the
-    # motion law's velocity vector `(vx, vy, vz, speed)` and commanded
-    # acceleration `(ax, ay, az)` (GetAccelerationTG) tuples or None.
-    _current_angular_velocity = native_combat.OwnedPoint()
-    _drift_velocity = native_combat.OwnedPoint(optional=True)
-    _motion_vel = native_combat.OwnedOptTuple(4)
-    _acceleration = native_combat.OwnedOptTuple(3)
-    _target_angular_velocity_fraction = native_combat.OwnedPoint(
-        optional=True)
-    # The speed record, kernel M's inputs (SetSpeed's command, the angular
-    # setpoint, the stored turn goal) and the goal's ownership of the
-    # setpoint are the ship's native record's members only (T20 slice
-    # 20-M1; native/src/host/ship_motion_native.h): no attribute. The motion
-    # API and the helm (helm_seed_ship, helm_sync_from_ship, motion_hold)
-    # write them in C; tests read and write them by name through
+    # The motion state -- the speed record, kernel M's inputs (SetSpeed's
+    # command, the angular setpoint, the stored turn goal and its ownership
+    # of the setpoint; T20 slice 20-M1) and what kernel M and the helm write
+    # (the body rate, the inertial drift snapshot, the keyboard turn
+    # fraction, the motion law's velocity vector `(vx, vy, vz, speed)` and
+    # its commanded acceleration; T20 slice 20-M2) -- is the ship's native
+    # record's members only (native/src/host/ship_motion_native.h): no
+    # attribute. The motion API, the helm (helm_seed_ship,
+    # helm_sync_from_ship, motion_hold) and kernel M write them in C;
+    # GetAngularVelocity / GetAngularVelocityTG and GetAccelerationTG read
+    # them in C; tests read and write them by name through
     # tests/helpers/ship_members.py.
     # The AI roster's due stamp (an absolute game time), OWNED by the row
     # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
@@ -113,15 +101,9 @@ class ShipClass(DamageableObject):
         # into the record (C runtime phase 2 Task 13 fix round 1), never
         # through the bridge's owned descriptors.
         # The record's motion defaults (no speed or angular setpoint, no
-        # turn goal, speed 0.0: T20 slice 20-M1) are object_init's fresh
-        # record's. The motion law's state (kernel M's): the velocity vector
-        # and the speed it was last stepped to, the acceleration it last
-        # commanded, the keyboard turn fraction and the body rate.
-        self._motion_vel = None
-        self._acceleration = None
-        self._target_angular_velocity_fraction = None
-        self._current_angular_velocity: TGPoint3 = TGPoint3(0.0, 0.0, 0.0)
-
+        # turn goal, speed 0.0: T20 slice 20-M1; no velocity vector, no
+        # commanded acceleration, no keyboard turn fraction and a body rate
+        # of (0, 0, 0): 20-M2) are object_init's too.
 
     # GetAI is a C method descriptor: engine/appc/c_getters.py.
 
@@ -135,30 +117,14 @@ class ShipClass(DamageableObject):
     # p2_ship_motion_api contract and, for the steer, in
     # tests/helpers/oracle_motion.py.
 
-    def GetAngularVelocityTG(self) -> TGPoint3:
-        """The ship's actual angular velocity, world space (rad/s). Ships turn
-        through _current_angular_velocity (body frame, the motion law); the base
-        ObjectClass field this used to return is never written for a ship, so
-        it read (0, 0, 0) mid-turn. The original reports the live rate
-        (stbc-oracle telemetry xm `w`); the drop-and-watch camera predicts the
-        target's rotation from it."""
-        cav = self._current_angular_velocity
-        if not (cav.x or cav.y or cav.z):
-            # Not turning under its own controller: a drifter or rock spins by
-            # SetAngularVelocity (kernel M's drift step) -- that field.
-            return super().GetAngularVelocityTG()
-        v = TGPoint3(cav.x, cav.y, cav.z)
-        v.MultMatrixLeft(self.GetWorldRotation())          # R . w_body
-        return v
-
-    def GetAngularVelocity(self, space: int = None) -> TGPoint3:
-        cav = self._current_angular_velocity
-        if not (cav.x or cav.y or cav.z):
-            return super().GetAngularVelocity() if space is None else super().GetAngularVelocity(space)
-        import App
-        if space == getattr(App.PhysicsObjectClass, "DIRECTION_MODEL_SPACE", 1):
-            return TGPoint3(cav.x, cav.y, cav.z)
-        return self.GetAngularVelocityTG()
+    # GetAngularVelocity / GetAngularVelocityTG are C method descriptors too
+    # (T20 slice 20-M2): the ship's ACTUAL angular velocity, the motion
+    # law's body rate (the base ObjectClass field is never written for a
+    # ship, so it read (0, 0, 0) mid-turn; the original reports the live
+    # rate, stbc-oracle telemetry xm `w`, and the drop-and-watch camera
+    # predicts the target's rotation from it). A ship not turning under its
+    # own controller answers the base's spin (a drifter's or a rock's
+    # SetAngularVelocity, kernel M's drift step).
 
     # ── Pure-math kinematic helpers ──────────────────────────────────────────
     # No state read/written beyond the explicit arg list (GetPredictedPosition)

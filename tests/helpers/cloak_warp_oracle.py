@@ -335,7 +335,7 @@ def _hold_ship(drive, ship, pos) -> None:
     ship._publish_velocity(zero)
     ship.SetAngularVelocity(zero)
     ship_members.put(ship, _current_speed=0.0)
-    ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.0, 0.0, 0.0))
 
 
 def _end_dewarp_drive(sub) -> None:

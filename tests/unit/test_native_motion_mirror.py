@@ -165,8 +165,8 @@ def test_each_motion_input_is_pushed_on_write():
         lambda: ship.SetSpeed(3.5, TGPoint3(0.25, 1.0, -0.5), 1),
         lambda: ship.SetTargetAngularVelocityDirect(TGPoint3(0.1, -0.2, 0.3)),
         lambda: ship_members.put(ship, _current_speed=2.25),
-        lambda: setattr(ship, "_drift_velocity", TGPoint3(1.0, 2.0, 3.0)),
-        lambda: setattr(ship, "_drift_velocity", None),
+        lambda: ship_members.put(ship, _drift_velocity=TGPoint3(1.0, 2.0, 3.0)),
+        lambda: ship_members.put(ship, _drift_velocity=None),
         lambda: ship.SetAngularVelocity(TGPoint3(0.01, 0.02, 0.03), 0),
         lambda: ship.SetAngularVelocity(TGPoint3(0.04, 0.05, 0.06), 1),
         lambda: ship.SetStatic(1),
@@ -199,16 +199,16 @@ def test_point_or_none_states():
     state 2)."""
     ship = App.ShipClass_Create("Points")
     assert "_drift_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
-    ship._drift_velocity = TGPoint3(1.5, -2.5, 3.5)
+    ship_members.put(ship, _drift_velocity=TGPoint3(1.5, -2.5, 3.5))
     assert _hex(_dump(ship)["_drift_velocity"]) == _hex((1.5, -2.5, 3.5))
     assert _dump(ship)["_drift_velocity_state"] == 1
     with pytest.raises(TypeError):
-        ship._drift_velocity = (1.0, 2.0, 3.0)      # not a TGPoint3
+        ship_members.put(ship, _drift_velocity=(1.0, 2.0, 3.0))      # not a TGPoint3
     assert _dump(ship)["_drift_velocity_state"] == 1
-    ship._drift_velocity = None
+    ship_members.put(ship, _drift_velocity=None)
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
     assert handle_of(ship) is not None
@@ -238,8 +238,8 @@ def test_absent_optional_fields_read_like_plain_attributes():
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert getattr(ship, "_angular_space", 7) == 7
     assert not obj_members.has(ship, "_angular_space")
-    assert ship._drift_velocity is None
-    ship._drift_velocity = TGPoint3(1.0, 2.0, 3.0)
+    assert ship_members.get(ship, '_drift_velocity') is None
+    ship_members.put(ship, _drift_velocity=TGPoint3(1.0, 2.0, 3.0))
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_drift_velocity_state"] == 1
@@ -247,6 +247,8 @@ def test_absent_optional_fields_read_like_plain_attributes():
     obj_members.put(ship, _angular_space=None)
     assert _dump(ship)["_angular_space"] == \
         PhysicsObjectClass.DIRECTION_WORLD_SPACE
+    # No attribute of the name exists (T20 slice 20-M2: the record's
+    # member), so there is nothing to `del`, and the record keeps its value.
     with pytest.raises(AttributeError):
         del ship._drift_velocity
     assert _dump(ship)["_drift_velocity_state"] == 1
@@ -296,7 +298,7 @@ def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
 # ── Angular velocity writers write whole values ─────────────────────────────
 
 def _cav_matches(ship, want):
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert _hex((cav.x, cav.y, cav.z)) == _hex(want)
     row = _dump(ship)
     assert row["_current_angular_velocity_state"] == 1
@@ -314,8 +316,8 @@ def test_angular_velocity_writers_write_whole_values():
     from engine import host_loop
     from tests.helpers.motion_stage import step_motion
     ship = App.ShipClass_Create("Whole")
-    first = ship._current_angular_velocity
-    assert first is not ship._current_angular_velocity  # a fresh copy
+    first = ship_members.get(ship, '_current_angular_velocity')
+    assert first is not ship_members.get(ship, '_current_angular_velocity')  # a fresh copy
 
     # The helm's flight (the C law, helm_fly) holding pitch up, yaw right
     # and roll left: the body rate it writes is (pitch, -roll, -yaw).
@@ -332,10 +334,10 @@ def test_angular_velocity_writers_write_whole_values():
 
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.4, 0.5, -0.6))
     ship.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), 0)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     before = (cav.x, cav.y, cav.z)
     step_motion(ship, DT)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) != before                      # it ramped
     _cav_matches(ship, (cav.x, cav.y, cav.z))
 

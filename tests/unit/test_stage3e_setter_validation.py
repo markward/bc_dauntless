@@ -78,10 +78,12 @@ CASES = [
     # (The sensors' id lists left with C runtime phase 2 Task 19: the
     # known set and probe list are the sensors' record, written only by
     # their C methods, tests/unit/test_sensor_known_native.py.)
-    # Each _OwnedAggregate subclass left on a descriptor.
-    ("owned-point", _ship, "_current_angular_velocity",
+    # The ship's body rate and the law's vector: record members since T20
+    # slice 20-M2 (the deleted OwnedPoint's and OwnedOptTuple's refusal, at
+    # the C member write, through ship_members).
+    ("ship-record-point", _ship, "_current_angular_velocity",
      TGPoint3(0.0, 0.0, 0.0), "x"),
-    ("owned-opt-tuple", _ship, "_motion_vel", None, "x"),
+    ("ship-record-opt-tuple", _ship, "_motion_vel", None, "x"),
     # owned-pose-map is gone (C runtime phase 2 Task 16): the ship's pose
     # state is its record's member; a bad whole-value write's refusal is
     # tests/unit/test_articulation_native.py's.

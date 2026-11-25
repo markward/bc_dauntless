@@ -167,9 +167,9 @@ def test_angular_ramp_snaps_with_fallback_accel():
     ship.SetTargetAngularVelocityDirect(target_av)
 
     tick_all_ship_motion(1.0 / 60.0)
-    assert ship._current_angular_velocity.x == pytest.approx(0.0)
-    assert ship._current_angular_velocity.y == pytest.approx(0.0)
-    assert ship._current_angular_velocity.z == pytest.approx(1.0)
+    assert ship_members.get(ship, '_current_angular_velocity').x == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').y == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').z == pytest.approx(1.0)
 
 
 def test_angular_zero_setpoint_stops_rotation():
@@ -177,15 +177,15 @@ def test_angular_zero_setpoint_stops_rotation():
     zero when the target is zero."""
     ship = ShipClass()
     _place(ship)
-    ship._current_angular_velocity = TGPoint3(0.5, 0.5, 0.5)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.5, 0.5, 0.5))
     ship.SetSpeed(0.0, TGPoint3_GetModelForward(),
                   App.PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
 
     tick_all_ship_motion(1.0 / 60.0)
-    assert ship._current_angular_velocity.x == pytest.approx(0.0)
-    assert ship._current_angular_velocity.y == pytest.approx(0.0)
-    assert ship._current_angular_velocity.z == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').x == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').y == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').z == pytest.approx(0.0)
 
 
 def test_angular_rotation_advances_world_rotation():
@@ -215,15 +215,15 @@ def test_angular_per_axis_ramp_is_independent():
     rate ramps up — yaw and roll stay at zero."""
     ship = ShipClass()
     _place(ship)
-    ship._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.0, 0.0, 0.0))
     ship.SetSpeed(0.0, TGPoint3_GetModelForward(),
                   App.PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.7, 0.0, 0.0))
 
     tick_all_ship_motion(1.0 / 60.0)
-    assert ship._current_angular_velocity.x == pytest.approx(0.7)
-    assert ship._current_angular_velocity.y == pytest.approx(0.0)
-    assert ship._current_angular_velocity.z == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').x == pytest.approx(0.7)
+    assert ship_members.get(ship, '_current_angular_velocity').y == pytest.approx(0.0)
+    assert ship_members.get(ship, '_current_angular_velocity').z == pytest.approx(0.0)
 
 
 def test_motion_integrator_runs_after_ai_setpoints():

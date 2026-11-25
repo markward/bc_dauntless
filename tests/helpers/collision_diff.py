@@ -405,7 +405,7 @@ def _v_drive(objs, spin=False):
             v = o.GetVelocity()
             p = o.GetTranslate()
             o.SetTranslateXYZ(p.x + v.x * DT, p.y + v.y * DT, p.z + v.z * DT)
-            w = getattr(o, "_current_angular_velocity", None)
+            w = ship_members.get(o, "_current_angular_velocity", None)
             if spin and w is not None:
                 D = TGMatrix3()
                 D.MakeRotation(w.z * DT, _V_Z)
@@ -456,13 +456,13 @@ def _v_glancing(rng, mp):
     turn = TGMatrix3()
     turn.MakeRotation(-0.6, _V_Z)
     a.SetMatrixRotation(turn)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 3.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 3.0))
     b = _v_ship(s, "B", (3.0, 0.4, 0.0), (0.0, 0.0, 0.0), mass=5000.0,
                 rng=rng, pieces=[(0.0, 0.0, 0.0, 1.4)])
-    b._current_angular_velocity = TGPoint3(0.2, -0.4, 0.9)
+    ship_members.put(b, _current_angular_velocity=TGPoint3(0.2, -0.4, 0.9))
     c = _v_ship(s, "C", (6.5, 2.2, 0.0), (-2.0, 0.0, 0.0), rng=rng,
                 pieces=[(0.0, 0.0, 0.0, 1.4)])
-    c._current_angular_velocity = TGPoint3(0.0, 0.5, -1.2)
+    ship_members.put(c, _current_angular_velocity=TGPoint3(0.0, 0.5, -1.2))
     return Scene([a, b, c], beat=_v_drive([a, b, c], spin=True))
 
 

@@ -22,6 +22,7 @@ adds a separate, dt-scaled GRIND channel driven by tangential slip at the
 contact point, which is what abrasion physically is. A contact with no relative
 motion still does nothing.
 """
+from tests.helpers import ship_members
 import pytest
 
 from engine.appc.math import TGPoint3
@@ -68,7 +69,7 @@ def test_a_spinning_ship_in_contact_damages_the_hull(damage_calls):
     # Body-frame yaw; _current_angular_velocity is body frame (ship_motion
     # post-multiplies the delta), so the implementation must rotate it into
     # world space before crossing it with the contact arm.
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 2.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 2.0))
 
     _grind(a, b, frames=60)   # one second of grinding
 
@@ -87,7 +88,7 @@ def test_sustained_contact_keeps_accruing_damage(damage_calls):
     """
     a = _ship(0.0)
     b = _ship(1.5)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 1.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 1.0))
 
     _grind(a, b, frames=10)
     after_10 = sum(d for _s, d in damage_calls)
@@ -95,7 +96,7 @@ def test_sustained_contact_keeps_accruing_damage(damage_calls):
 
     a2 = _ship(0.0)
     b2 = _ship(1.5)
-    a2._current_angular_velocity = TGPoint3(0.0, 0.0, 1.0)
+    ship_members.put(a2, _current_angular_velocity=TGPoint3(0.0, 0.0, 1.0))
     _grind(a2, b2, frames=60)
     after_60 = sum(d for _s, d in damage_calls)
 
@@ -120,14 +121,14 @@ def test_grind_damage_is_frame_rate_independent(damage_calls):
     same manoeuvre hurts more on a faster machine."""
     a = _ship(0.0)
     b = _ship(1.5)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 1.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 1.0))
     _grind(a, b, frames=120, dt=1.0 / 120.0)   # 1 s at 120 fps
     fast = sum(d for _s, d in damage_calls)
     damage_calls.clear()
 
     a2 = _ship(0.0)
     b2 = _ship(1.5)
-    a2._current_angular_velocity = TGPoint3(0.0, 0.0, 1.0)
+    ship_members.put(a2, _current_angular_velocity=TGPoint3(0.0, 0.0, 1.0))
     _grind(a2, b2, frames=30, dt=1.0 / 30.0)   # 1 s at 30 fps
     slow = sum(d for _s, d in damage_calls)
 
@@ -140,7 +141,7 @@ def test_dt_zero_is_the_pre_existing_behaviour(damage_calls):
     channel must contribute nothing, so their behaviour is unchanged."""
     a = _ship(0.0)
     b = _ship(1.5)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 2.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 2.0))
     _grind(a, b, frames=60, dt=0.0)
     assert damage_calls == []
 
@@ -162,7 +163,7 @@ def test_grinding_never_posts_a_collision_event(monkeypatch, damage_calls):
 
     a = _ship(0.0)
     b = _ship(1.5)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 2.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 2.0))
     _grind(a, b, frames=120)
 
     assert sum(d for _s, d in damage_calls) > 0.0, "fixture did not grind"
@@ -198,7 +199,7 @@ def test_grind_contact_is_refined_to_the_mesh_like_an_impact(monkeypatch):
 
     a = _ship(0.0)
     b = _ship(1.5)
-    a._current_angular_velocity = TGPoint3(0.0, 0.0, 2.0)
+    ship_members.put(a, _current_angular_velocity=TGPoint3(0.0, 0.0, 2.0))
     insts = {a: 11, b: 22}
     from engine.appc.collisions import _resolve_body, _respond_pair
     _respond_pair(_resolve_body(a), _resolve_body(b), insts, FRAME)

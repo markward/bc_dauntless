@@ -142,7 +142,7 @@ def test_ai_removal_resyncs_angular_rates_with_sign_mapping():
     player.SetAI(object())
     pc.apply(player, _DT, _Host())
     # A whole value: the field is owned by the row, a read is a copy.
-    player._current_angular_velocity = TGPoint3(0.6, -0.9, 0.9)
+    ship_members.put(player, _current_angular_velocity=TGPoint3(0.6, -0.9, 0.9))
 
     player.ClearAI()
     pc.apply(player, _DT, _Host())
@@ -325,7 +325,7 @@ def test_manual_to_ai_handoff_seeds_ship_integrator():
     pc.apply(player, _DT, _Host())
 
     assert ship_members.get(player, "_current_speed") == 7.0
-    cav = player._current_angular_velocity
+    cav = ship_members.get(player, '_current_angular_velocity')
     assert cav.z == -0.4
 
 

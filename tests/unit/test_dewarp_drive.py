@@ -7,6 +7,7 @@ held at zero, heading held at the placement's, and every weapon on it held
 silent until it lands. Advanced by warp_state.tick_warp_states, which
 GameLoop.tick runs, so the host and the headless harness drive it alike.
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 import math
 
@@ -128,10 +129,10 @@ def test_drive_start_zeroes_the_speed_record_and_the_body_rate():
     from tests.helpers import ship_members
     _, s, sub, p = _arrival()
     ship_members.put(s, _current_speed=6.0)
-    s._current_angular_velocity = TGPoint3(0.1, -0.2, 0.3)
+    ship_members.put(s, _current_angular_velocity=TGPoint3(0.1, -0.2, 0.3))
     _start(s, sub, p)
     assert ship_members.get(s, "_current_speed") == 0.0
-    cav = s._current_angular_velocity
+    cav = ship_members.get(s, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) == (0.0, 0.0, 0.0)
 
 
@@ -189,7 +190,7 @@ def test_ai_setpoints_cannot_turn_or_move_during_drive():
     for _ in range(30):
         warp_state.tick_warp_states(DT)
     s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 2.0))
-    s._current_angular_velocity = TGPoint3(0.0, 0.0, 2.0)
+    ship_members.put(s, _current_angular_velocity=TGPoint3(0.0, 0.0, 2.0))
     s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     before = _loc(s)
     for _ in range(5):
@@ -202,7 +203,7 @@ def test_ai_setpoints_cannot_turn_or_move_during_drive():
     # The drive itself also holds the heading against a stale spin.
     warp_state.tick_warp_states(DT)
     _assert_rot(s.GetWorldRotation(), p.GetWorldRotation())
-    w = s._current_angular_velocity
+    w = ship_members.get(s, '_current_angular_velocity')
     assert (w.x, w.y, w.z) == (0.0, 0.0, 0.0)
 
 

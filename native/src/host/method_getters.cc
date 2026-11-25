@@ -500,22 +500,10 @@ PyObject* test_echo_arg(PyObject* self, PyObject* arg) {
 // PyMethodDef, never the function address).
 PyObject* test_shared(PyObject* self, PyObject* /*unused*/) { return Py_NewRef(self); }
 
-// Test entries (tests/unit/test_stage4b_row_getters.py): `self.<field>`
-// through the owned-read family, one per kind, so the replica is checked
-// against the descriptor directly (the kinds Tasks 4-5 reuse included).
-FieldRef g_test_drift{"engine.appc.ships", "ShipClass", "_drift_velocity", FieldKind::kPoint};
-FieldRef g_test_ang{"engine.appc.ships", "ShipClass", "_current_angular_velocity",
-                    FieldKind::kPoint};
-
-PyObject* test_owned_drift(PyObject* self, PyObject*) {
-    return owned_point_object(g_test_drift, self);
-}
-PyObject* test_owned_ang(PyObject* self, PyObject*) {
-    return owned_point_object(g_test_ang, self);
-}
-PyObject* test_owned_acceleration(PyObject* self, PyObject*) {
-    return owned_opt_tuple_object(g_acceleration, self);
-}
+// Test entry (tests/unit/test_owned_ref_replica.py): `self.<field>` through
+// the owned-read family. (The point and opt-tuple kinds' entries over
+// ShipClass's drift, body rate and acceleration left with T20 slice 20-M2:
+// those are the ship's native record's members, no descriptor to replicate.)
 // kRef (Stage 7b Task 1; tests/unit/test_owned_ref_replica.py): over
 // WarpEngineSubsystem's `_placement`, the one engine OwnedRef left (the
 // weapon system's `_held_target` it read is the weapon record's member since
@@ -541,10 +529,7 @@ const Fixed kTestFixed[] = {
     {"_test_echo_arg", cxx_errors::meth<&test_echo_arg>(), METH_O},
     {"_test_shared_a", cxx_errors::meth<&test_shared>(), METH_NOARGS},
     {"_test_shared_b", cxx_errors::meth<&test_shared>(), METH_NOARGS},
-    // The owned-read family, one entry per kind (tests only).
-    {"_test_owned_drift", cxx_errors::meth<&test_owned_drift>(), METH_NOARGS},
-    {"_test_owned_ang", cxx_errors::meth<&test_owned_ang>(), METH_NOARGS},
-    {"_test_owned_acceleration", cxx_errors::meth<&test_owned_acceleration>(), METH_NOARGS},
+    // The owned-read family's one entry left (tests only).
     {"_test_owned_ref", cxx_errors::meth<&test_owned_ref>(), METH_NOARGS},
 };
 

@@ -203,7 +203,7 @@ def _record(scene):
                b"".join(_d(v) for v in s.GetWorldRotation().as_tuple()),
                _p(obj_members.get(s, "_velocity")), _p(obj_members.get(s, "_angular_velocity")),
                getattr(s, "_angular_space", "absent"),
-               _d(ship_members.get(s, "_current_speed")), _p(s._current_angular_velocity),
+               _d(ship_members.get(s, "_current_speed")), _p(ship_members.get(s, '_current_angular_velocity')),
                _h.combat_dump(handle_of(s))["arriving"]]
         sub = s.GetWarpEngineSubsystem()
         if sub is not None:

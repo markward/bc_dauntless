@@ -47,7 +47,7 @@ def _dump(o):
 
 
 def _cav(ship):
-    p = ship._current_angular_velocity
+    p = ship_members.get(ship, '_current_angular_velocity')
     return (p.x, p.y, p.z)
 
 
@@ -56,7 +56,7 @@ def _unset_cav(ship):
     AttributeError), as only a direct native write makes it."""
     _h.combat_set_fv(_h.handle_of(ship), nc._fid("_current_angular_velocity"), [])
     with pytest.raises(AttributeError):
-        ship._current_angular_velocity
+        ship_members.get(ship, '_current_angular_velocity')
 
 
 def _unrepresentable_cav(ship):
@@ -128,7 +128,7 @@ def test_the_seed_reads_the_rate_from_the_row_as_it_is_after_the_arguments():
 def _python_sync(ship):
     """The deleted `_sync_control_from_ship` reads (7e046f48b
     engine/host_loop.py), over the live ship: (speed, rates or None)."""
-    mv = ship._motion_vel
+    mv = ship_members.get(ship, '_motion_vel')
     if type(mv) is tuple and len(mv) == 4:
         speed = mv[3]
     else:
@@ -136,7 +136,7 @@ def _python_sync(ship):
         v = ship.GetVelocity()
         speed = v.x * fwd.x + v.y * fwd.y + v.z * fwd.z
     try:
-        cav = ship._current_angular_velocity
+        cav = ship_members.get(ship, '_current_angular_velocity')
     except AttributeError:
         cav = None
     rates = None if cav is None else (cav.x, -cav.z, -cav.y)
@@ -159,8 +159,8 @@ def test_the_sync_reads_what_the_python_read_and_clears_both_setpoints(
     m.MakeYRotation(0.3)
     ship.SetMatrixRotation(m)
     ship.SetVelocity(TGPoint3(0.3, 2.7, -1.1))
-    ship._current_angular_velocity = TGPoint3(0.01, -0.02, 0.03)
-    ship._motion_vel = (0.1, 2.2, 0.3, 2.25) if with_vector else None
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.01, -0.02, 0.03))
+    ship_members.put(ship, _motion_vel=(0.1, 2.2, 0.3, 2.25) if with_vector else None)
     _steering(ship)
     want = _python_sync(ship)
     goal = ship_members.get(ship, "_turn_goal")
@@ -190,8 +190,8 @@ def test_the_helm_takes_the_sync_and_keeps_its_rates_with_none():
     pc._sync_control_from_ship(ship)
     assert (pc._current_pitch_rate, pc._current_yaw_rate,
             pc._current_roll_rate) == (9.0, 8.0, 7.0)
-    ship._current_angular_velocity = TGPoint3(0.5, 0.25, 0.125)
-    ship._motion_vel = (0.0, 1.5, 0.0, 1.5)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.5, 0.25, 0.125))
+    ship_members.put(ship, _motion_vel=(0.0, 1.5, 0.0, 1.5))
     pc._sync_control_from_ship(ship)
     assert pc._current_speed == 1.5
     assert (pc._current_pitch_rate, pc._current_yaw_rate,
@@ -203,7 +203,7 @@ def test_the_helm_takes_the_sync_and_keeps_its_rates_with_none():
 def test_the_hold_zeroes_the_speed_record_and_the_body_rate():
     ship = _ship()
     ship_members.put(ship, _current_speed=6.0)
-    ship._current_angular_velocity = TGPoint3(0.1, 0.2, 0.3)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.1, 0.2, 0.3))
     _h.motion_hold(ship)
     assert ship_members.get(ship, "_current_speed") == 0.0
     assert _cav(ship) == (0.0, 0.0, 0.0)

@@ -197,6 +197,11 @@ int guard_generic_write(dauntless::combat::Field f, const char* binding);
 // `__instancecheck__` (a Mock(spec=Planet)) has no record, so it is 0 and
 // its own methods answer (OVR-1 fix round 1 F3, Ruling OVR-16).
 int is_object_class(PyObject* o);
+// 1 when `o` is a PhysicsObjectClass by its REAL type (as is_object_class:
+// a `__class__` claim does not count), 0 when not, -1 with an error
+// (engine.appc.objects has no such class yet). A Torpedo is an ObjectClass
+// and no PhysicsObjectClass: its GetAccelerationTG is its own BC stub.
+int is_physics_object_class(PyObject* o);
 
 // `o`'s containing set as GetContainingSet answers it, a NEW reference
 // (None when it is in none), or nullptr with an error. For a debris chunk,

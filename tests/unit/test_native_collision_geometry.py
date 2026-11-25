@@ -7,6 +7,7 @@ bitwise: floats by their bytes (so -0.0 != 0.0), NaN as NaN on both sides.
 A mismatch means the C++ operand order differs from the Python; never
 loosen a comparison here.
 """
+from tests.helpers import ship_members
 from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -169,7 +170,7 @@ def _ship(rng, pos=None, rock=False, immobile=False):
     # raises TypeError): the None draw keeps the default zero point, which
     # every reader treats as None's no spin. (A DebrisChunk keeps None.)
     if spin is not None:
-        s._current_angular_velocity = spin
+        ship_members.put(s, _current_angular_velocity=spin)
     if immobile:
         if rng.random() < 0.5:
             s.SetStatic(1)

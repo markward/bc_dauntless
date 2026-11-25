@@ -53,7 +53,7 @@ def _fly(ship, pt, seconds, reissue):
         if reissue or i == 0:
             ship.TurnTowardLocation(pt)
         step_motion(ship, _DT)
-        w = ship._current_angular_velocity
+        w = ship_members.get(ship, '_current_angular_velocity')
         rows.append(((i + 1) * _DT, _angle(ship, pt), math.sqrt(w.x * w.x + w.y * w.y + w.z * w.z)))
     return rows
 
@@ -90,7 +90,7 @@ def test_another_angular_command_replaces_the_goal():
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
     for _ in range(600):
         step_motion(ship, _DT)
-    w = ship._current_angular_velocity
+    w = ship_members.get(ship, '_current_angular_velocity')
     assert abs(w.z) < 1e-3
     assert _angle(ship, pt) > 45.0          # stopped short: the goal no longer steers
 
@@ -109,6 +109,6 @@ def test_complete_stop_ends_the_goal():
     assert ship_members.get(ship, "_turn_goal") is None
     for _ in range(600):
         step_motion(ship, _DT)
-    w = ship._current_angular_velocity
+    w = ship_members.get(ship, '_current_angular_velocity')
     assert (w.x, w.y, w.z) == (0.0, 0.0, 0.0)
     assert _angle(ship, pt) > 45.0

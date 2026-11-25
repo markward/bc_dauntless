@@ -7,9 +7,10 @@ Verbatim copies, as they stood when Stage 3c deleted the motion switch, of
 ``_integrate_rotation``, and of ``engine.appc.drift.step`` (here
 ``drift_step``). The reference row's applier (``native_motion.
 _apply_writes_py``) has no copy: Stage 3c Task 5 deleted it with the
-write-back, and the reference row writes through the owned descriptors
-(and, for the five motion names T20 slice 20-M1 made record members only,
-the record's test-only raw write, tests/helpers/ship_members.py).
+write-back, and the reference row writes the ship's native record through
+its test-only raw write (tests/helpers/ship_members.py): every motion field
+is a record member only since T20 slices 20-M1 and 20-M2 (their owned
+descriptors deleted), a change of representation, not of logic.
 
 A COPY, not a move (our design, spec section 4.6); since native App layer
 Stage 3e Task 11 the only one: the engine's ``_step_ship_motion``,
@@ -52,10 +53,11 @@ from tests.helpers.ship_motion_oracle import (
 from tests.helpers.impulse_oracle import impulse_fractions
 from engine.core.ids import implements
 from tests.helpers import state_probe
-# The speed record, the angular setpoint and the goal's flag are the ship's
-# native record's members (T20 slice 20-M1 deleted their descriptors): the
-# rows write them through the test-only raw write, with the descriptors'
-# side effect (a setpoint write clears the flag).
+# The speed record, the angular setpoint and the goal's flag (T20 slice
+# 20-M1), the body rate, the drift snapshot and the keyboard fraction
+# (20-M2) are the ship's native record's members (their descriptors are
+# deleted): the rows write them through the test-only raw write, with the
+# descriptors' side effect (a setpoint write clears the flag).
 from tests.helpers import ship_members
 
 
@@ -163,7 +165,7 @@ def _step_after_warp(ship, dt: float) -> None:
                 world_dir.y * speed,
                 world_dir.z * speed,
             )
-            ship._drift_velocity = drift_vec
+            ship_members.put(ship, _drift_velocity=drift_vec)
         p = ship.GetTranslate()
         ship.SetTranslateXYZ(
             p.x + drift_vec.x * dt, p.y + drift_vec.y * dt, p.z + drift_vec.z * dt,
@@ -177,7 +179,7 @@ def _step_after_warp(ship, dt: float) -> None:
     drift_vec = state_probe.read(ship, "_drift_velocity", None)
     if drift_vec is not None:
         ship_members.put(ship, _current_speed=drift_vec.Length())
-        ship._drift_velocity = None
+        ship_members.put(ship, _drift_velocity=None)
 
     em = _effective_motion(ship, ies=ies, imp_f=_imp_out_f)
 
@@ -240,7 +242,7 @@ def _step_after_warp(ship, dt: float) -> None:
         ny = _ramp_toward(cav.y, ty, ang_step)
         nz = _ramp_toward(cav.z, tz, ang_step)
     # A whole value: the field is owned by the row (a read is a copy).
-    ship._current_angular_velocity = TGPoint3(nx, ny, nz)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(nx, ny, nz))
 
     _integrate_rotation(ship, dt)
 
@@ -544,7 +546,7 @@ def steer_turn_goal(ship, dt: float, max_aa: float):
     # step re-steers only while _turn_goal_owns_setpoint holds: the
     # setpoint write clears it, so it is set after).
     ship_members.put(ship, _target_angular_velocity_setpoint=target)
-    ship._target_angular_velocity_fraction = None
+    ship_members.put(ship, _target_angular_velocity_fraction=None)
     ship_members.put(ship, _turn_goal_owns_setpoint=True)
     return primary_angle, roll_angle
 

@@ -31,11 +31,10 @@ namespace dauntless::host::method_getters::detail {
 // sweep A8c-3, H12; no body here calls it): a later patch of them is not followed (the Appc
 // contract). Float maths stays in this file (-ffp-contract=off).
 
-// `_radius` / `_scale` / `_cloaking_subsystem` are owned since Stage 7b Task
-// 3 (spec 2026-11-18 §3.3: kScalar for a scalar, kRef for a ref, never
-// kGeneric): the replicas read the row, and a row-less dict, in C.
-FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
-                        FieldKind::kOptTuple};
+// The motion law's commanded acceleration is the object's native record's
+// member (ObjectRow::_acceleration; T20 slice 20-M2 deleted ShipClass's
+// owned descriptor and PhysicsObjectClass's class default None): kernel M
+// and the helm write a ship's, any other object's stays empty.
 FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
 
 // The callees (held for good), or nullptr with the import's error (tried
@@ -193,31 +192,20 @@ PyObject* get_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 }
 
 // PhysicsObjectClass.GetAccelerationTG: `a = self._acceleration; if a is
-// None: return TGPoint3(0.0, 0.0, 0.0); return TGPoint3(a[0], a[1], a[2])`.
-// The row's three floats build the point directly; any other value takes
-// the body's subscripts and TGPoint3 call.
+// None: return TGPoint3(0.0, 0.0, 0.0); return TGPoint3(a[0], a[1], a[2])`
+// over the record's member (the row, else the parked record): empty is
+// None. A list shorter than three (only a direct native write makes one)
+// raises the body's IndexError.
 PyObject* get_acceleration_tg(PyObject* self, PyObject*) {
-    std::vector<double> vals;
-    PyObject* a = nullptr;
-    const int r = owned_opt_tuple(g_acceleration, self, &vals, &a);
-    if (r < 0) return nullptr;
-    if (r == 1) {
-        if (vals.size() == 3) return make_point_nothrow(vals[0], vals[1], vals[2]);
-        a = float_tuple(vals);
-        if (a == nullptr) return nullptr;
+    const dauntless::combat::ObjectRow* r = objects::member_record_read(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<double>& a = r->_acceleration;
+    if (a.empty()) return make_point_nothrow(0.0, 0.0, 0.0);
+    if (a.size() < 3) {
+        PyErr_SetString(PyExc_IndexError, "tuple index out of range");
+        return nullptr;
     }
-    if (a == Py_None) {
-        Py_DECREF(a);
-        return make_point_nothrow(0.0, 0.0, 0.0);
-    }
-    const RowCallees* c = row_callees();
-    PyObject* item[3] = {nullptr, nullptr, nullptr};
-    bool ok = c != nullptr;
-    for (int k = 0; ok && k < 3; ++k) ok = (item[k] = PyObject_GetItem(a, c->index[k])) != nullptr;
-    Py_DECREF(a);
-    PyObject* out = ok ? PyObject_Vectorcall(c->tgpoint3, item, 3, nullptr) : nullptr;
-    for (PyObject* i : item) Py_XDECREF(i);
-    return out;
+    return make_point_nothrow(a[0], a[1], a[2]);
 }
 
 namespace {
@@ -459,7 +447,25 @@ int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj) {
 }
 
 int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject** obj) {
-    return owned_opt_tuple(g_acceleration, self, vals, obj);
+    // The real type decides (objects_native.h is_physics_object_class):
+    // what is no PhysicsObjectClass (a test double, a Torpedo) has no such
+    // member, and its own GetAccelerationTG answers (the caller's Python
+    // getter).
+    const int physics = objects::is_physics_object_class(self);
+    if (physics < 0) return -1;
+    if (physics == 0) {
+        PyErr_Format(PyExc_TypeError, "%.200s is no PhysicsObjectClass",
+                     Py_TYPE(self)->tp_name);
+        return -1;
+    }
+    const dauntless::combat::ObjectRow* r = objects::member_record_read(self);
+    if (r == nullptr) return -1;
+    if (r->_acceleration.empty()) {
+        *obj = Py_NewRef(Py_None);
+        return 0;
+    }
+    *vals = r->_acceleration;
+    return 1;
 }
 
 }  // namespace dauntless::host::method_getters

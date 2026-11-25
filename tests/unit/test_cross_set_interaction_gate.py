@@ -19,6 +19,7 @@ scenario is paired with its same-set control so a test cannot pass by
 excluding everything. (The retired predicate's own identity/no-set-frame
 coverage now lives in tests/unit/test_system_frames.py.)
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 import App
 import pytest
@@ -364,7 +365,7 @@ def _pair_ship(x, y, vx, vy, radius=1.0, pieces=None, spin=None):
         cache_hull_bound_spheres(
             s, [(ox * inv, oy * inv, 0.0, r * inv) for ox, oy, r in pieces])
     if spin is not None:
-        s._current_angular_velocity = TGPoint3(*spin)
+        ship_members.put(s, _current_angular_velocity=TGPoint3(*spin))
     return s
 
 

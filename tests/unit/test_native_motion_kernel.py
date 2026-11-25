@@ -157,15 +157,15 @@ def _state(ship):
         "pos": (_hx(p.x), _hx(p.y), _hx(p.z)),
         "rot": tuple(_hx(v) for v in ship.GetWorldRotation().as_tuple()),
         "_current_speed": _hx(ship_members.get(ship, "_current_speed")),
-        "_current_angular_velocity": _vec(ship._current_angular_velocity),
+        "_current_angular_velocity": _vec(ship_members.get(ship, '_current_angular_velocity')),
         "_velocity": _vec(obj_members.get(ship, "_velocity")),
-        "_drift_velocity": _vec(ship._drift_velocity),
-        "_motion_vel": _floats(ship._motion_vel),
-        "_acceleration": _floats(ship._acceleration),
+        "_drift_velocity": _vec(ship_members.get(ship, '_drift_velocity')),
+        "_motion_vel": _floats(ship_members.get(ship, '_motion_vel')),
+        "_acceleration": _floats(ship_members.get(ship, '_acceleration')),
         "_target_angular_velocity_setpoint": _vec(
             ship_members.get(ship, "_target_angular_velocity_setpoint")),
         "_target_angular_velocity_fraction": _vec(
-            ship._target_angular_velocity_fraction),
+            ship_members.get(ship, '_target_angular_velocity_fraction')),
         "goal_owns_setpoint": (None if goal is None
                                else ship_members.get(ship, "_turn_goal_owns_setpoint")),
     }
@@ -189,13 +189,13 @@ class _Snap:
         self.pos = (p.x, p.y, p.z)
         self.rot = ship.GetWorldRotation()
         self.speed = ship_members.get(ship, "_current_speed")
-        self.cav = _copy(ship._current_angular_velocity)
+        self.cav = _copy(ship_members.get(ship, '_current_angular_velocity'))
         self.vel = _copy(obj_members.get(ship, "_velocity"))
-        self.drift = _copy(ship._drift_velocity)
-        self.motion_vel = ship._motion_vel
-        self.accel = ship._acceleration
+        self.drift = _copy(ship_members.get(ship, '_drift_velocity'))
+        self.motion_vel = ship_members.get(ship, '_motion_vel')
+        self.accel = ship_members.get(ship, '_acceleration')
         self.av = _copy(ship_members.get(ship, "_target_angular_velocity_setpoint"))
-        self.frac = _copy(ship._target_angular_velocity_fraction)
+        self.frac = _copy(ship_members.get(ship, '_target_angular_velocity_fraction'))
         self.goal = ship_members.get(ship, "_turn_goal")
         self.owns = ship_members.get(ship, "_turn_goal_owns_setpoint")
         self.state = _state(ship)
@@ -205,13 +205,13 @@ class _Snap:
         s.SetTranslateXYZ(*self.pos)
         s.SetMatrixRotation(self.rot)
         ship_members.put(s, _current_speed=self.speed)
-        s._current_angular_velocity = self.cav
+        ship_members.put(s, _current_angular_velocity=self.cav)
         obj_members.put(s, _velocity=self.vel)
-        s._drift_velocity = self.drift
-        s._motion_vel = self.motion_vel
-        s._acceleration = self.accel
+        ship_members.put(s, _drift_velocity=self.drift)
+        ship_members.put(s, _motion_vel=self.motion_vel)
+        ship_members.put(s, _acceleration=self.accel)
         ship_members.put(s, _target_angular_velocity_setpoint=self.av)
-        s._target_angular_velocity_fraction = self.frac
+        ship_members.put(s, _target_angular_velocity_fraction=self.frac)
         ship_members.put(s, _turn_goal=self.goal)
         # Last: the setpoint and goal writes above clear it.
         ship_members.put(s, _turn_goal_owns_setpoint=self.owns)
@@ -361,7 +361,7 @@ def test_angular_caps():
     # Each axis capped at 0.31; the law then closes the rate vector's gap
     # at 0.11/s, then with tau = 1 s: within 1e-6 after 20 s.
     _differential([ship], ticks=1200)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     for got, want in zip((cav.x, cav.y, cav.z), (0.31, -0.31, 0.31)):
         assert abs(got - want) < 1e-6
 
@@ -382,7 +382,7 @@ def test_turning_at_speed_the_course_lags_the_nose():
     along = v.x * nose.x + v.y * nose.y + v.z * nose.z
     assert along < v.Length() - 1e-6            # off the nose
     assert ship_members.get(ship, "_current_speed") < 6.3            # the speed bled
-    ax, ay, az = ship._acceleration
+    ax, ay, az = ship_members.get(ship, '_acceleration')
     assert (ax * ax + ay * ay + az * az) > 0.0
 
 
@@ -402,7 +402,7 @@ def test_keyboard_turn_fraction_of_the_live_rate():
     assert _h.combat_dump(_slot(ship))[
         "_target_angular_velocity_fraction_state"] == 1
     _differential([ship], ticks=60)
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert cav.x > 0.0 > cav.z
 
 
@@ -542,20 +542,20 @@ def test_odd_acceleration_and_motion_vel_are_normalised_or_refused():
     for odd in ((1, 2, 3), [0.0, 0.0, 0.0]):
         ship, _ies = _ship()
         ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-        ship._acceleration = odd
-        assert ship._acceleration == tuple(float(v) for v in odd)
+        ship_members.put(ship, _acceleration=odd)
+        assert ship_members.get(ship, '_acceleration') == tuple(float(v) for v in odd)
         assert len(_h.combat_dump(_slot(ship))["_acceleration"]) == 3
         _differential([ship], ticks=2)
     ship, _ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._motion_vel = (1, 2, 3, 4)
-    assert ship._motion_vel == (1.0, 2.0, 3.0, 4.0)
+    ship_members.put(ship, _motion_vel=(1, 2, 3, 4))
+    assert ship_members.get(ship, '_motion_vel') == (1.0, 2.0, 3.0, 4.0)
     _differential([ship], ticks=2)
     for bad in ((1.0, 2.0), ("1", 2.0, 3.0), 7):
         with pytest.raises(TypeError):
-            ship._acceleration = bad
+            ship_members.put(ship, _acceleration=bad)
     with pytest.raises(TypeError):
-        ship._motion_vel = (1.0, 2.0, 3.0)
+        ship_members.put(ship, _motion_vel=(1.0, 2.0, 3.0))
     assert handle_of(ship) is not None
 
 
@@ -565,9 +565,9 @@ def test_total_loss_snapshot_then_hold():
     ship, ies = _ship()
     ship.SetSpeed(3.0, TGPoint3(0.2, 1.0, 0.1), MODEL)
     ship_members.put(ship, _current_speed=3.0)
-    ship._current_angular_velocity = TGPoint3(0.01, 0.02, -0.03)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(0.01, 0.02, -0.03))
     _kill_pods(ies)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     log = _differential([ship], ticks=3)
     # The snapshot is taken on the first tick, then held; the velocity is
     # it and the acceleration zero throughout.
@@ -575,7 +575,7 @@ def test_total_loss_snapshot_then_hold():
     assert drifts[0] is not None and drifts == [drifts[0]] * 3
     assert all(tick[0]["_velocity"] == drifts[0] for tick in log)
     assert all(tick[0]["_acceleration"] == (_hx(0.0),) * 3 for tick in log)
-    assert isinstance(ship._drift_velocity, TGPoint3)
+    assert isinstance(ship_members.get(ship, '_drift_velocity'), TGPoint3)
 
 
 def test_total_loss_with_no_speed_setpoint_drifts_world_y():
@@ -585,20 +585,20 @@ def test_total_loss_with_no_speed_setpoint_drifts_world_y():
     ship_members.put(ship, _current_speed=2.5)
     _kill_pods(ies)
     _differential([ship], ticks=2)
-    d = ship._drift_velocity
+    d = ship_members.get(ship, '_drift_velocity')
     assert (d.x, d.y, d.z) == (0.0, 2.5, 0.0)
 
 
 def test_repair_reseeds_speed_from_drift_length():
     ship, _ies = _ship()
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    ship._drift_velocity = TGPoint3(1.0, 2.0, 2.0)      # length 3
+    ship_members.put(ship, _drift_velocity=TGPoint3(1.0, 2.0, 2.0))      # length 3
     log = _differential([ship], ticks=2)
     # The first tick clears the snapshot and re-seeds the speed from its
     # length (3), then the law ramps it toward 5.
     assert log[0][0]["_drift_velocity"] is None
     assert 3.0 < ship_members.get(ship, "_current_speed") <= 5.0
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
 
 
 # ── No real limits: the FALLBACK_MAX_ACCEL snap ──────────────────────────────
@@ -613,7 +613,7 @@ def test_fallback_limits_bare_ship():
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.5, 0.0, -0.25))
     _differential([ship], ticks=3)
     assert ship_members.get(ship, "_current_speed") == 7.0
-    cav = ship._current_angular_velocity
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) == (0.5, 0.0, -0.25)
 
 
@@ -630,7 +630,7 @@ def test_fallback_limits_zero_authored():
     ship2.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship2.SetTargetAngularVelocityDirect(TGPoint3(0.5, 0.0, -0.25))
     _differential([ship2], ticks=3)
-    assert ship2._current_angular_velocity.x == 0.31
+    assert ship_members.get(ship2, '_current_angular_velocity').x == 0.31
 
 
 # ── No setpoints ─────────────────────────────────────────────────────────────
@@ -668,7 +668,7 @@ def test_setpointless_player_is_untouched():
     # Its helm owns the acceleration: nothing written, not even zeros.
     assert log == [[before]] * 2
     assert _state(player) == before
-    assert player._acceleration is None
+    assert ship_members.get(player, '_acceleration') is None
 
 
 # ── Rows the kernel passes over ──────────────────────────────────────────────
@@ -685,7 +685,7 @@ def test_immobile_skips():
     before = [_motion(a), _motion(b)]
     _differential([a, b], ticks=2)
     assert [_motion(a), _motion(b)] == before
-    assert a._acceleration == b._acceleration == (0.0, 0.0, 0.0)
+    assert ship_members.get(a, '_acceleration') == ship_members.get(b, '_acceleration') == (0.0, 0.0, 0.0)
 
 
 def test_arriving_skips():
@@ -701,7 +701,7 @@ def test_arriving_skips():
     before = _motion(ship)
     _differential([ship], ticks=2)
     assert _motion(ship) == before
-    assert ship._acceleration == (0.0, 0.0, 0.0)
+    assert ship_members.get(ship, '_acceleration') == (0.0, 0.0, 0.0)
 
 
 # ── Odd values ───────────────────────────────────────────────────────────────
@@ -734,7 +734,7 @@ def test_rows_python_raises_on_are_refused_untouched():
     # rate stays infinite (under the law's vector step it becomes a NaN).
     spinner = ShipClass()
     spinner.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    spinner._current_angular_velocity = TGPoint3(float("inf"), 0.0, 0.0)
+    ship_members.put(spinner, _current_angular_velocity=TGPoint3(float("inf"), 0.0, 0.0))
     drifter = App.ShipClass_Create("Tiny")
     drifter.SetAngularVelocity(TGPoint3(1e-200, 0.0, 0.0), WORLD)
     for ship, exc in ((spinner, ValueError), (drifter, ZeroDivisionError)):
@@ -751,7 +751,7 @@ def _unrepresentable_cav(ship):
     """State 2 in the row (Python can no longer write it: the owned
     setter raises TypeError, Stage 3c)."""
     with pytest.raises(TypeError):
-        ship._current_angular_velocity = (0.1, 0.2, 0.3)
+        ship_members.put(ship, _current_angular_velocity=(0.1, 0.2, 0.3))
     _h.combat_set_fv(_slot(ship), nc._fid("_current_angular_velocity"),
                      [0.0, 0.0, 0.0, 0.0])
     assert _h.combat_dump(_slot(ship))[

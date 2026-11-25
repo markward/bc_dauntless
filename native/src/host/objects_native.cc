@@ -329,6 +329,17 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     t._target_angular_velocity_setpoint_state = f._target_angular_velocity_setpoint_state;
     t._turn_goal = f._turn_goal;
     t.turn_goal_owns_setpoint = f.turn_goal_owns_setpoint;
+    // ... and since T20 slice 20-M2 (the body rate, the drift snapshot, the
+    // keyboard turn fraction, the law's velocity vector and its commanded
+    // acceleration).
+    t._current_angular_velocity = f._current_angular_velocity;
+    t._current_angular_velocity_state = f._current_angular_velocity_state;
+    t._drift_velocity = f._drift_velocity;
+    t._drift_velocity_state = f._drift_velocity_state;
+    t._target_angular_velocity_fraction = f._target_angular_velocity_fraction;
+    t._target_angular_velocity_fraction_state = f._target_angular_velocity_fraction_state;
+    t._motion_vel = f._motion_vel;
+    t._acceleration = f._acceleration;
 }
 
 // The set handle `set` is named by in a row: its Set row's handle, -2 for a
@@ -2578,6 +2589,17 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r._invincible = 0;
         r._stationary = 0;
         r.alert_level = 2;  // ShipClass.RED_ALERT (bible §13 N2)
+        // The motion law's state, as the deleted ShipClass.__init__ assigned
+        // it (T20 slice 20-M2): no velocity vector, no commanded
+        // acceleration, no keyboard turn fraction, and a body rate of
+        // TGPoint3(0.0, 0.0, 0.0) -- SET (state 1), unlike every other
+        // object's, which kernel M refuses to step.
+        r._motion_vel.clear();
+        r._acceleration.clear();
+        r._target_angular_velocity_fraction = cb::Vec3{0.0, 0.0, 0.0};
+        r._target_angular_velocity_fraction_state = 0;
+        r._current_angular_velocity = cb::Vec3{0.0, 0.0, 0.0};
+        r._current_angular_velocity_state = 1;
         // Last: these stores may run Python (OD-R7), so the row is not
         // touched after them.
         PyObject* empty = PyUnicode_FromString("");
@@ -2782,6 +2804,20 @@ PyObject* cast_to(const char* cls_name, PyObject* obj) {
     if (t < 0) return nullptr;
     return Py_NewRef(t ? obj : Py_None);
 }
+
+}  // namespace
+
+int is_physics_object_class(PyObject* o) {
+    if (is_object(o) != 1) return 0;
+    PyObject* cls = objects_global("PhysicsObjectClass");  // borrowed
+    if (cls == nullptr) return -1;
+    return PyType_Check(cls) &&
+                   PyType_IsSubtype(Py_TYPE(o), reinterpret_cast<PyTypeObject*>(cls))
+               ? 1
+               : 0;
+}
+
+namespace {
 
 PyObject* py_object_cast(PyObject*, PyObject* o) { return cast_to("ObjectClass", o); }
 PyObject* py_physics_cast(PyObject*, PyObject* o) { return cast_to("PhysicsObjectClass", o); }

@@ -7,6 +7,7 @@ flight is the C motion law since C runtime phase 2 Task 14, which reads the
 engine's native record). _drift_velocity is pre-seeded to (0, 5, 0); the
 drift branch must publish that same vector before returning.
 """
+from tests.helpers import ship_members
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
@@ -119,13 +120,13 @@ def test_player_control_publishes_body_angular_velocity_for_collisions():
 
     pc.apply(player, 1.0 / 60.0, _HoldPitchDown())
     assert pc._current_pitch_rate < 0.0, "fixture inert: pitch key not seen"
-    cav = player._current_angular_velocity
+    cav = ship_members.get(player, '_current_angular_velocity')
     assert cav.x == pc._current_pitch_rate and cav.y == 0.0 and cav.z == 0.0
 
     # Releasing the key must zero it again (the fallback ramp is instant), or
     # a parked ship would keep "spinning" against a neighbour forever.
     pc.apply(player, 1.0 / 60.0, _FakeHost())
-    cav = player._current_angular_velocity
+    cav = ship_members.get(player, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) == (0.0, 0.0, 0.0)
 
 

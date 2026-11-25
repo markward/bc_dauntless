@@ -166,7 +166,7 @@ def test_in_system_warp_drop_out_follows_the_drop_out_heading(env):
             break
         native_motion.tick_all_ship_motion(DT)
     assert warp_flight_of(ship) is None, "flight never dropped out"
-    assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
+    assert ship_members.get(ship, '_motion_vel') is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (0.0, 1.0, 0.0)) > 45.0, "heading did not change"
     native_motion.tick_all_ship_motion(DT)
@@ -196,7 +196,7 @@ def test_set_to_set_arrival_follows_the_placement_heading(env):
     _PlacePlayerAction(ship, "Dest", "Arrival")._do_play()
     v0 = _vec(ship.GetVelocity())
     assert v0 == (0.0, 0.0, 0.0)
-    assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
+    assert ship_members.get(ship, '_motion_vel') is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (1.0, 0.0, 0.0)) < 1e-6
     native_motion.tick_all_ship_motion(DT)
@@ -301,14 +301,14 @@ def test_warp_burst_drops_the_helm_vector():
     reader.pressed_once.add(reader.keys.KEY_9)
     for _ in range(8 * 60):
         pc.apply(player, dt=DT, h=reader)
-    cruise = player._motion_vel[3]
+    cruise = ship_members.get(player, '_motion_vel')[3]
     assert cruise > 6.0
     pc._warp_speed_override = 0.0                # the tunnel's align
     R = TGMatrix3()
     R.MakeZRotation(-math.pi / 2.0)
     player.SetMatrixRotation(R)
     pc.apply(player, dt=DT, h=reader)
-    assert player._motion_vel is None and _mirrored_motion_vel(player) == []
+    assert ship_members.get(player, '_motion_vel') is None and _mirrored_motion_vel(player) == []
     pc._warp_speed_override = cruise             # a burst at that speed
     pc.apply(player, dt=DT, h=reader)
     pc._warp_speed_override = None

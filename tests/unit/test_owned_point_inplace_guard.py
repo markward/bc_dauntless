@@ -149,23 +149,27 @@ def _alias_edits(fn):
     return out
 
 
-def test_owned_motion_names_match_the_code():
-    """The lists are the code's: every owned point of ShipClass (and
-    ShipSubsystem, none since Task 9), and the torpedo's `_velocity`, and
-    every owned motion field of ShipClass."""
+def test_the_motion_names_are_no_owned_field_any_more():
+    """T20 slice 20-M2 deleted the last owned motion descriptors: no class
+    holds an OwnedPoint, and every name scanned here is a retired ship
+    attribute (the ship's native record's member, tests/helpers/
+    ship_members.py NAMES) or the ObjectClass family's `_velocity` /
+    `_angular_velocity` (native record members since C runtime phase 2 Task
+    8; a torpedo's `_velocity` is its table's). The names stay scanned: an
+    engine `__dict__` read or in-place edit of one is a dead read or write
+    now, never a stale one."""
     from engine.appc import native_combat
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
+    from tests.helpers import ship_members
     owned = dict(native_combat._owned_fields_of(ShipClass))
     points = {n for cls in (ShipClass, ShipSubsystem)
               for n, f in native_combat._owned_fields_of(cls)
               if isinstance(f, native_combat.OwnedPoint)}
-    # `_velocity` / `_angular_velocity`: the ObjectClass family's points are
-    # native record members since C runtime phase 2 Task 8 (no OwnedPoint);
-    # the names stay scanned (a torpedo's `_velocity` is its table's).
-    assert points == OWNED_POINT_NAMES - {"_velocity", "_angular_velocity"}
-    assert OWNED_MOTION_NAMES - set(owned) - {"_velocity",
-                                              "_angular_velocity"} == set()
+    assert points == set()
+    assert not OWNED_MOTION_NAMES & set(owned)
+    assert OWNED_MOTION_NAMES - {"_velocity", "_angular_velocity"} \
+        <= set(ship_members.NAMES)
 
 
 def test_no_dict_access_or_inplace_edit_of_an_owned_motion_field():

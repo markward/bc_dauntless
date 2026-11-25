@@ -9,7 +9,10 @@ SetSpeed's command, the angular setpoint, the stored turn goal and the
 goal's ownership of the setpoint (T20 slice 20-M1, whose five owned
 descriptors are deleted: a write carries the descriptor's side effect, a
 setpoint or goal write clears `_turn_goal_owns_setpoint`, and a value the
-record cannot hold raises TypeError). Until T20 a test reached them
+record cannot hold raises TypeError), and its body rate, drift snapshot,
+keyboard turn fraction, velocity vector and commanded acceleration (20-M2:
+a point reads a fresh TGPoint3, an unset body rate reads AttributeError as
+the deleted attribute did). Until T20 a test reached them
 through 22 class attributes of these names (ships._ShipField, a test-only
 bridge); they are deleted, and a write to an old name would make a plain
 instance attribute nothing reads. ``put`` is the bridge's raw write
@@ -22,10 +25,10 @@ Any other object (a weapon's ``_target``, a test double's ``_hull``) keeps
 the attribute, as tests/helpers/sub_members.py does.
 """
 
-#: The deleted attributes: the bridge's, in its order, then T20 slice
-#: 20-M1's five motion descriptors' (tests/unit/test_p2_exit.py clause 7
-#: reads them; tests/unit/test_owned_field_guard_cxx.py lists their C++
-#: literals).
+#: The deleted attributes: the bridge's, in its order, then T20 slices
+#: 20-M1's and 20-M2's motion descriptors' (tests/unit/test_p2_exit.py
+#: clause 7 reads them; tests/unit/test_owned_field_guard_cxx.py lists their
+#: C++ literals).
 NAMES = (
     "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
     "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
@@ -38,7 +41,13 @@ NAMES = (
     # setpoint, the stored turn goal and its ownership of the setpoint (the
     # deleted owned descriptors'; native/src/host/ship_motion_native.h).
     "_current_speed", "_speed_setpoint", "_target_angular_velocity_setpoint",
-    "_turn_goal", "_turn_goal_owns_setpoint")
+    "_turn_goal", "_turn_goal_owns_setpoint",
+    # T20 slice 20-M2: the body rate (a TGPoint3; never None), the inertial
+    # drift snapshot and the keyboard turn fraction (a TGPoint3 or None),
+    # the motion law's velocity vector `(vx, vy, vz, speed)` and its
+    # commanded acceleration `(ax, ay, az)` (a tuple of floats or None).
+    "_current_angular_velocity", "_drift_velocity",
+    "_target_angular_velocity_fraction", "_motion_vel", "_acceleration")
 
 _NAMES = frozenset(NAMES)
 

@@ -225,10 +225,10 @@ def test_repair_one_pod_resumes_powered_flight():
     _disable_pods(ship, 3)
     for _ in range(60 * 2):
         step_motion(ship, 1.0 / 60)
-    assert getattr(ship, "_drift_velocity", None) is not None
+    assert ship_members.get(ship, "_drift_velocity", None) is not None
     ies = ship.GetImpulseEngineSubsystem()
     pod = ies.GetChildSubsystem(0)
     pod.SetCondition(pod.GetMaxCondition())
     step_motion(ship, 1.0 / 60)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     assert ship_members.get(ship, "_current_speed") > 0.0   # re-seeded from drift speed

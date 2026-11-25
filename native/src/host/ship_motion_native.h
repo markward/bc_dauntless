@@ -30,12 +30,19 @@
 //   _acceleration), written in the rows' own encodings with the owned
 //   descriptors' side effect (a setpoint or goal write clears
 //   turn_goal_owns_setpoint). That record is the only state these
-//   functions read or write (ruling T14-1): a ship with NO row (only a
-//   test's forget_rows, or an object made before configure(); every
-//   ShipClass has one while the mirror is live, since Task 8) raises
-//   RuntimeError "<Class>.<method>: the ship has no native record" right
-//   after the thread check, before anything is read or written. No Python
-//   attribute of the ship is consulted.
+//   functions read or write (ruling T14-1), and no Python attribute of the
+//   ship is consulted. A ship with NO row (only a test's forget_rows, or an
+//   object made before configure(); every ShipClass has one while the
+//   mirror is live, since Task 8) answers from THE PARKED RECORD
+//   (objects_native.h; Ruling T13-2, T20 slice 20-M2: the motion fields
+//   park and return with the row, copy_family), reads and writes alike;
+//   its impulse engine is the slot's kept referent. What is no ObjectClass
+//   raises RuntimeError "<Class>.<method>: the ship has no native record"
+//   right after the thread check, before anything is read or written.
+//   GetAngularVelocity / GetAngularVelocityTG (T20 slice 20-M2; the deleted
+//   ships.py bodies) answer the live body rate, in the body frame or
+//   rotated into the world's, and PhysicsObjectClass's spin (its C
+//   function, called directly) while the rate is zero.
 //
 //   THE HELM LAW (module functions): helm_fly is _PlayerControl.apply's
 //   flight (r4 A6 steps 5-6: the online fraction, the inertial drift or the
@@ -70,7 +77,8 @@
 namespace dauntless::host::ship_motion {
 
 // Adds helm_fly, helm_target_speed, helm_seed_ship, helm_sync_from_ship,
-// motion_limits, motion_no_thrust and motion_hold to `module`. 0, or -1 with an error.
+// motion_limits, motion_no_thrust, motion_hold and motion_body_rate to
+// `module`. 0, or -1 with an error.
 int install(PyObject* module);
 
 // motion_no_thrust(ship, drop_vector) for a native caller (the motion
@@ -87,15 +95,22 @@ int no_thrust(PyObject* ship, bool drop_vector);
 // with the error.
 int clear_setpoints(PyObject* ship, const char* what);
 
-// The test-only motion members (T20 slice 20-M1; ships_native.cc's
-// ship_members / ship_set_members hand these names here): `_current_speed`,
-// `_speed_setpoint`, `_target_angular_velocity_setpoint`, `_turn_goal` and
-// `_turn_goal_owns_setpoint`, the ship's record (the live row, else the
-// parked one) as the deleted owned descriptors read and wrote them. A write
-// carries the descriptor's side effect (a setpoint or goal write clears
-// turn_goal_owns_setpoint) and refuses a value the record cannot hold with
-// TypeError, nothing written; THE MAIN-THREAD RULE is the caller's. 1 done
-// (*out a new reference), 0 not a motion name, -1 with the error.
+// The test-only motion members (T20 slices 20-M1 and 20-M2;
+// ships_native.cc's ship_members / ship_set_members hand these names here):
+// `_current_speed`, `_speed_setpoint`, `_target_angular_velocity_setpoint`,
+// `_turn_goal`, `_turn_goal_owns_setpoint` (20-M1) and
+// `_current_angular_velocity`, `_drift_velocity`,
+// `_target_angular_velocity_fraction`, `_motion_vel`, `_acceleration`
+// (20-M2), the ship's record (the live row, else the parked one) as the
+// deleted owned descriptors read and wrote them: a point a FRESH TGPoint3
+// or None (the body rate is not optional: unset reads AttributeError, a
+// None write is refused), the vector and the acceleration None or a tuple
+// of floats (a write takes None or exactly a list or tuple of 4 / 3 ints
+// and floats). A write carries the descriptor's side effect (a setpoint or
+// goal write clears turn_goal_owns_setpoint) and refuses a value the
+// record cannot hold with TypeError, nothing written; THE MAIN-THREAD RULE
+// is the caller's. 1 done (*out a new reference), 0 not a motion name, -1
+// with the error.
 int member_get(PyObject* ship, PyObject* name, PyObject** out);
 int member_set(PyObject* ship, PyObject* name, PyObject* v);
 
@@ -119,6 +134,9 @@ PyObject* get_speed_setpoint(PyObject* self, PyObject*);
 PyObject* set_target_av_direct(PyObject* self, PyObject* vec);
 PyObject* set_target_av_fraction(PyObject* self, PyObject* vec);
 PyObject* get_target_av_setpoint(PyObject* self, PyObject*);
+PyObject* get_angular_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames);
+PyObject* get_angular_velocity_tg(PyObject* self, PyObject*);
 PyObject* get_impulse(PyObject* self, PyObject*);
 PyObject* is_reverse(PyObject* self, PyObject*);
 PyObject* set_velocity(PyObject* self, PyObject* v);

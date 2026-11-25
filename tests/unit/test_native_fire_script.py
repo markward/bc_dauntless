@@ -26,6 +26,7 @@ systems' rows and owned fields, the fire events in delivery order, the
 mirror's counters moved), so what those calls did is compared, not that they
 were made. Plus Review Focus 4 (a callback that removes the target
 mid-Update) and 5 (a FireScript method patched after a native call)."""
+from tests.helpers import ship_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
@@ -565,15 +566,14 @@ class _Scene:
             self.target.SetAngleAxisRotation(angle, axis)
         if isinstance(self.target, PhysicsObjectClass):
             self.target.SetVelocity(velocity)
-            # A ship's `_acceleration` is owned by its row (Stage 3c): an
-            # attribute write; "missing" is a ship's None, and a plain
-            # physics object's absent attribute (the class default).
+            # A ship's acceleration is its native record's member (T20 slice
+            # 20-M2): the record's test-only write; "missing" is a ship's
+            # None. A plain physics object's is never set and reads zeros
+            # (an attribute of the name on one is not consulted).
             if accel_mode == "tuple":
-                self.target._acceleration = accel
+                ship_members.put(self.target, _acceleration=accel)
             elif accel_mode == "none" or isinstance(self.target, ShipClass):
-                self.target._acceleration = None
-            else:
-                self.target.__dict__.pop("_acceleration", None)  # owned-guard: a row-less or handed-back value, or a test fixture
+                ship_members.put(self.target, _acceleration=None)
         if opt.get("visibility"):
             sen = self.ours.GetSensorSubsystem()
             sen.SetCondition(sen.GetMaxCondition()
@@ -1525,9 +1525,9 @@ def test_fire_script_reads_row_acceleration():
     try:
         ship = App.ShipClass_Create("Accel")
         assert handle_of(ship) is not None
-        ship._acceleration = (1.0, 2.0, 3.0)
+        ship_members.put(ship, _acceleration=(1.0, 2.0, 3.0))
         assert _h.combat_ai_fire_read_acceleration(ship) == (1.0, 2.0, 3.0)
-        ship._acceleration = None
+        ship_members.put(ship, _acceleration=None)
         assert _h.combat_ai_fire_read_acceleration(ship) == (0.0, 0.0, 0.0)
     finally:
         nc.reset()
@@ -1546,7 +1546,7 @@ def _reader_modes_ships(mode, monkeypatch):
     # a ship with no native record (C runtime phase 2 Task 13).
     ship = App.ShipClass() if mode == "preconfigure" \
         else App.ShipClass_Create("Reader")
-    ship._acceleration = (1.0, 2.0, 3.0)
+    ship_members.put(ship, _acceleration=(1.0, 2.0, 3.0))
     # The record's write (PhysicsObjectClass's): ShipClass.SetVelocity
     # refuses a ship with no native record (ruling T14-1).
     App.PhysicsObjectClass.SetVelocity(ship, TGPoint3(4.0, 5.0, 6.0))

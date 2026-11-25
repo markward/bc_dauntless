@@ -288,8 +288,8 @@ def _law_rows(ships):
     for s in ships:
         av = ship_members.get(s, "_target_angular_velocity_setpoint")
         goal = ship_members.get(s, "_turn_goal")
-        rows.append(["law", s.GetName(), _hexes(s._motion_vel),
-                     _hexes(s._acceleration), _point(av),
+        rows.append(["law", s.GetName(), _hexes(ship_members.get(s, '_motion_vel')),
+                     _hexes(ship_members.get(s, '_acceleration')), _point(av),
                      goal is not None,
                      goal is not None and av is not None
                      and ship_members.get(s, "_turn_goal_owns_setpoint")])

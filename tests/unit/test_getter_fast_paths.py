@@ -80,14 +80,18 @@ def test_get_radius_reads_the_record():
     assert out == ship.GetRadius() == 5.0
 
 
-@pytest.mark.parametrize("getter_id", [
-    "PhysicsObjectClass.GetAccelerationTG"])
-def test_owned_reads_take_the_replica(getter_id):
+def test_get_acceleration_tg_reads_the_record():
+    # The commanded acceleration is a member of the NATIVE RECORD since T20
+    # slice 20-M2 (its owned descriptor and the getter's replica of it are
+    # deleted): read in place, no replica, no dict.
+    from tests.helpers import ship_members
     ship = _ship()
-    method = getter_id.split(".")[1]
-    out, sites = _sites(ship, getter_id)
-    assert "owned_fast" in sites
-    assert out == getattr(ship, method)()
+    ship_members.put(ship, _acceleration=(1.5, -2.0, 0.25))
+    out, sites = _sites(ship, "PhysicsObjectClass.GetAccelerationTG")
+    assert "owned_fast" not in sites
+    assert "dict_field" not in sites
+    got = ship.GetAccelerationTG()
+    assert (out.x, out.y, out.z) == (got.x, got.y, got.z) == (1.5, -2.0, 0.25)
 
 
 @pytest.mark.parametrize("getter_id", [

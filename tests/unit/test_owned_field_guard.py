@@ -47,10 +47,10 @@ OWNED_NAMES = frozenset({
     # its record's since Task 8.)
     # (`_current_speed`, `_target_angular_velocity_setpoint` and
     # `_turn_goal_owns_setpoint` left with T20 slice 20-M1: the ship's native
-    # record's members, tests/helpers/ship_members.py NAMES.)
-    "_current_angular_velocity",
-    "_drift_velocity", "_motion_vel", "_acceleration",
-    "_target_angular_velocity_fraction", "_ai_next_walk_due",
+    # record's members, tests/helpers/ship_members.py NAMES; and
+    # `_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
+    # `_acceleration` and `_target_angular_velocity_fraction` with 20-M2.)
+    "_ai_next_walk_due",
     # (the articulation pose state: the ship's native record's members
     # since C runtime phase 2 Task 16, articulation_native.h)
     # (Stage 3c's torpedo fields the row owned left with C runtime phase 2
@@ -197,9 +197,9 @@ def test_the_scan_catches_each_shape():
                     'o.__dict__.get("_transition_remaining")',
                     'o.__dict__.pop("_dewarp_drive", 0)',
                     '"_placement" in o.__dict__',
-                    's.__dict__["_current_angular_velocity"]',
+                    'n.__dict__["_fbm"]',
                     'n.__dict__.get("_spheres")',
-                    '"_motion_vel" in s.__dict__'):
+                    '"_damage" in n.__dict__'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
     assert not violations(

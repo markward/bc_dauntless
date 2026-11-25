@@ -79,12 +79,12 @@ def test_complete_stop_halts_the_ship():
     ship_members.put(ship, _current_speed=40.0)
     ship.SetSpeed(40.0, TGPoint3(0, 1, 0), 0)
     ship.SetTargetAngularVelocityDirect(TGPoint3(1, 1, 1))
-    ship._current_angular_velocity = TGPoint3(2, 2, 2)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(2, 2, 2))
     ship.CompleteStop()
     assert ship_members.get(ship, "_current_speed") == 0.0
     sp = ship.GetSpeedSetpoint()
     assert sp is not None and sp[0] == 0.0
-    assert ship._current_angular_velocity.Length() == 0.0
+    assert ship_members.get(ship, '_current_angular_velocity').Length() == 0.0
 
 
 # ── StopFiringWeapons ───────────────────────────────────────────────────────

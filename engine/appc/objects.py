@@ -139,10 +139,9 @@ class PhysicsObjectClass(ObjectClass):
     DIRECTION_MODEL_SPACE = 0
     DIRECTION_WORLD_SPACE = 1
 
-    # The motion law's commanded acceleration (GetAccelerationTG): a ship's
-    # is owned by its row (ShipClass._acceleration); any other physics
-    # object never has one, and reads this class default.
-    _acceleration = None
+    # The motion law's commanded acceleration (GetAccelerationTG) is the
+    # native record's member: kernel M and the helm write a ship's, any
+    # other physics object's stays unset and reads (0, 0, 0). No attribute.
 
     def __init__(self):
         super().__init__()

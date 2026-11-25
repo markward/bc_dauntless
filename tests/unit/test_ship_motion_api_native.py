@@ -180,39 +180,139 @@ def test_a_write_refuses_off_the_main_thread_and_writes_nothing(name):
     assert _dump(ship) == before
 
 
-#: Every motion entry, called on `s` (ruling T14-1: a ship with no native
-#: record raises; there is no attribute path).
+#: Every motion entry, called on `s`.
 _ENTRIES = dict(_WRITES, **{
     "GetSpeedSetpoint": lambda s: s.GetSpeedSetpoint(),
     "GetTargetAngularVelocitySetpoint":
         lambda s: s.GetTargetAngularVelocitySetpoint(),
     "GetImpulse": lambda s: s.GetImpulse(),
     "IsReverse": lambda s: s.IsReverse(),
+    "GetAngularVelocity": lambda s: s.GetAngularVelocity(),
+    "GetAngularVelocity(MODEL)": lambda s: s.GetAngularVelocity(MODEL),
+    "GetAngularVelocityTG": lambda s: s.GetAngularVelocityTG(),
     "helm_fly": lambda s: _h.helm_fly(s, 1.0 / 60.0, 1, 0.0, 0.0, 0.0, 0.0,
                                       None, 0),
     "helm_target_speed": lambda s: _h.helm_target_speed(s, 3),
     "motion_limits": lambda s: _h.motion_limits(s),
     "motion_no_thrust": lambda s: _h.motion_no_thrust(s, True),
+    "motion_body_rate": lambda s: _h.motion_body_rate(s),
+    "motion_hold": lambda s: _h.motion_hold(s),
+    "helm_seed_ship": lambda s: _h.helm_seed_ship(s, 2.0, 0.1, 0.2, 0.3),
+    "helm_sync_from_ship": lambda s: _h.helm_sync_from_ship(s),
 })
 
+#: The ship's motion record members, by their ship_members names.
+_MEMBERS = (
+    "_current_speed", "_speed_setpoint", "_target_angular_velocity_setpoint",
+    "_turn_goal", "_turn_goal_owns_setpoint", "_current_angular_velocity",
+    "_drift_velocity", "_target_angular_velocity_fraction", "_motion_vel",
+    "_acceleration")
 
+
+def _plain(v):
+    """A value as text-comparable data: a point its three floats' hex."""
+    if isinstance(v, TGPoint3):
+        return ("point", float(v.x).hex(), float(v.y).hex(), float(v.z).hex())
+    if isinstance(v, float):
+        return v.hex()
+    if isinstance(v, (list, tuple)):
+        return (type(v).__name__,) + tuple(_plain(x) for x in v)
+    return v
+
+
+def _whole_state(ship):
+    loc, vel = ship.GetWorldLocation(), ship.GetVelocityTG()
+    return ([(n, _plain(ship_members.get(ship, n))) for n in _MEMBERS]
+            + [_plain(loc), _plain(vel),
+               _plain(tuple(ship.GetWorldRotation().as_tuple()))])
+
+
+def _flying(engined):
+    """A ship mid-flight: a speed command, a stored turn, a body rate and a
+    speed record; with an impulse engine when `engined`."""
+    ship = _engined()[0] if engined else ShipClass()
+    ship.SetSpeed(0.75, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    ship.TurnTowardLocation(TGPoint3(40.0, 10.0, -5.0))
+    ship_members.put(ship, _current_speed=1.5,
+                     _current_angular_velocity=TGPoint3(0.01, -0.02, 0.03))
+    return ship
+
+
+#: The entries that read the impulse engine's LIVE limits: the derating walk
+#: (native/src/combat impulse.h impulse_fractions) follows the engine's
+#: `_parent_ship` to the ship's ROW, so with an engine and no ship row it
+#: refuses (the combat library's RuntimeError), as kernel M's own read would.
+_NEEDS_THE_SHIP_ROW = frozenset({
+    "SetImpulse", "TurnDirectionsToDirections", "TurnTowardDifference",
+    "TurnTowardDirection", "TurnTowardLocation", "TurnTowardOrientation",
+    "helm_fly", "helm_target_speed", "motion_limits"})
+
+
+@pytest.mark.parametrize("engined", [False, True])
 @pytest.mark.parametrize("name", sorted(_ENTRIES))
-def test_a_ship_with_no_native_record_raises(name):
-    """Ruling T14-1: the motion state is the ship's native record, and
-    nothing else. A ship with none (only a test's forget_rows makes one;
-    every ShipClass has a record since Task 8) raises RuntimeError naming
-    the entry, before anything is read or written; no Python attribute is
-    consulted."""
+def test_a_ship_with_no_row_answers_from_its_parked_record(name, engined):
+    """Ruling T13-2 (T20 slice 20-M2; it replaces T14-1's refusal for a real
+    ship): the motion state is the ship's native record, and a ship whose
+    row was taken back (only a test's forget_rows; every ShipClass has a row
+    while the mirror is live) answers from its PARKED record: each entry
+    returns what it returns for a twin that kept its row and leaves the same
+    motion state, pose and velocity; no Python attribute is consulted or
+    made; and the state is the row's when the row returns. The one limit:
+    an entry that needs the engine's live limits (above) raises for an
+    ENGINED ship with no row, naming itself."""
+    from engine.appc import native_combat as nc
     from tests.helpers.rowless import forget_row
-    ship, _ies = _engined()
-    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    forget_row(ship)
-    assert _h.handle_of(ship) is None
-    before = dict(ship.__dict__)
+    rowed, parked = _flying(engined), _flying(engined)
+    forget_row(parked)
+    assert _h.handle_of(parked) is None
+    assert _whole_state(parked) == _whole_state(rowed)
+    before = dict(parked.__dict__)
+    if engined and name in _NEEDS_THE_SHIP_ROW:
+        with pytest.raises(RuntimeError) as e:
+            _ENTRIES[name](parked)
+        assert name in str(e.value) and "no native record" not in str(e.value)
+        return
+    want = _plain(_ENTRIES[name](rowed))
+    got = _plain(_ENTRIES[name](parked))
+    assert got == want
+    assert _whole_state(parked) == _whole_state(rowed)
+    assert parked.__dict__ == before
+    nc.register(parked, "Object")
+    assert _h.handle_of(parked) is not None
+    assert _whole_state(parked) == _whole_state(rowed)
+
+
+def test_the_parked_entries_change_the_state_they_are_compared_on():
+    """The twin comparison above is not two ships that never moved: each
+    writing entry leaves a state its ship did not start in."""
+    for name in sorted(_WRITES) + ["helm_fly", "motion_hold", "helm_seed_ship",
+                                   "helm_sync_from_ship", "motion_no_thrust"]:
+        from tests.helpers.rowless import forget_row
+        parked = _flying(False)
+        forget_row(parked)
+        ship_members.put(parked, _motion_vel=(0.0, 1.5, 0.0, 1.5),
+                         _acceleration=(0.0, 0.25, 0.0))
+        before = _whole_state(parked)
+        _ENTRIES[name](parked)
+        assert _whole_state(parked) != before, name
+
+
+@pytest.mark.parametrize("name", [
+    "helm_fly", "helm_target_speed", "motion_limits", "motion_no_thrust",
+    "motion_body_rate", "motion_hold", "helm_seed_ship",
+    "helm_sync_from_ship"])
+def test_what_is_no_object_class_has_no_native_record(name):
+    """Ruling T14-1 still holds for what is no ObjectClass (the real type
+    decides): a module entry handed one raises RuntimeError naming the
+    entry, before anything is read or written."""
+    class Duck:
+        pass
+
+    duck = Duck()
     with pytest.raises(RuntimeError) as e:
-        _ENTRIES[name](ship)
-    assert str(e.value) == "ShipClass.%s: the ship has no native record" % name
-    assert ship.__dict__ == before
+        _ENTRIES[name](duck)
+    assert str(e.value) == "Duck.%s: the ship has no native record" % name
+    assert duck.__dict__ == {}
 
 
 def test_helm_fly_moves_a_real_ship_by_the_law():

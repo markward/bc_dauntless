@@ -70,8 +70,9 @@ DOC(ShipClass, EndGetSubsystemMatch,
     "EndGetSubsystemMatch(iterator=None): a no-op, for symmetry with the SDK's native iterator API; returns None.")
 
 // ── ShipClass: the motion API (C runtime phase 2 Task 14) ──────────────────
-// The deleted ships.py bodies over the ship's motion state (kernel M's row
-// fields; a row-less ship's attributes), the turns on kernel M's own steer
+// The deleted ships.py bodies over the ship's motion state (its native
+// record: kernel M's row fields, the parked record for a row-less ship;
+// never an attribute), the turns on kernel M's own steer
 // (ship_motion_native.h). Each calls the others' C functions: a patch of one
 // reaches Python callers only.
 METHOD(ShipClass, SetSpeed, ship_motion::set_speed, METH_FASTCALL | METH_KEYWORDS)
@@ -92,6 +93,12 @@ DOC(ShipClass, SetTargetAngularVelocityFraction,
 METHOD(ShipClass, GetTargetAngularVelocitySetpoint, ship_motion::get_target_av_setpoint, METH_NOARGS)
 DOC(ShipClass, GetTargetAngularVelocitySetpoint, "The angular-velocity setpoint (body frame), or None.")
 EXTENSION(ShipClass, GetTargetAngularVelocitySetpoint, "ours: the engine's read of the angular command (subsystem_glow, tests), where the deleted Python method sat")
+METHOD(ShipClass, GetAngularVelocity, ship_motion::get_angular_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, GetAngularVelocity,
+    "GetAngularVelocity(space=None): the ship's actual angular velocity (rad/s), a fresh TGPoint3: the body rate itself for DIRECTION_MODEL_SPACE, else rotated into world space (GetAngularVelocityTG). A ship that is not turning under its own controller answers PhysicsObjectClass's spin.")
+METHOD(ShipClass, GetAngularVelocityTG, ship_motion::get_angular_velocity_tg, METH_NOARGS)
+DOC(ShipClass, GetAngularVelocityTG,
+    "The ship's actual angular velocity, world space (rad/s), a fresh TGPoint3: the motion law's body rate through the world rotation (the original reports the live rate; the drop-and-watch camera predicts the target's rotation from it). A zero body rate answers PhysicsObjectClass's spin (a drifter's or a rock's SetAngularVelocity).")
 METHOD(ShipClass, GetImpulse, ship_motion::get_impulse, METH_NOARGS)
 DOC(ShipClass, GetImpulse,
     "Current impulse as a FRACTION of the authored max speed (0.0..1.0), magnitude only (IsReverse gives the sign); 0.0 with no impulse engine or a max speed of 0.")

@@ -174,7 +174,7 @@ def test_drift_and_immobile_rows_report_zero(env):
     _arm(env)
     native_motion.tick_all_ship_motion(DT)
     # The drifter really is drifting on its snapshot velocity.
-    assert drifter._drift_velocity is not None
+    assert ship_members.get(drifter, '_drift_velocity') is not None
     v = drifter.GetVelocityTG()
     assert _norm((v.x, v.y, v.z)) > 2.9
     assert _accel(drifter) == (0.0, 0.0, 0.0)
@@ -222,7 +222,7 @@ def test_player_helm_records_controller_acceleration():
     reader = _Reader()
     reader.pressed_once.add(reader.keys.KEY_9)
     pc.apply(player, dt=DT, h=reader)
-    mv = player._motion_vel
+    mv = ship_members.get(player, '_motion_vel')
     assert mv is not None
     # From rest: the helm stepped from (0, 0, 0).
     want = ((mv[0] - 0.0) / DT, (mv[1] - 0.0) / DT, (mv[2] - 0.0) / DT)
@@ -312,13 +312,13 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ships.append(anchor)
     handles = [handle_of(s) for s in ships]
-    assert [s._acceleration for s in ships] == [None] * 4
+    assert [ship_members.get(s, '_acceleration') for s in ships] == [None] * 4
     for _ in range(2):
         stop, at, refused = _h.combat_motion_step_rows(
             handles, -1, DT, 0, False)
         assert (stop, at, refused) == (nm.DONE, len(ships), [])
         for s in ships:
-            assert s._acceleration == (0.0, 0.0, 0.0)
+            assert ship_members.get(s, '_acceleration') == (0.0, 0.0, 0.0)
             assert _h.combat_dump(handle_of(s))["_acceleration"] == \
                 [0.0, 0.0, 0.0]
             assert "_acceleration" not in s.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)

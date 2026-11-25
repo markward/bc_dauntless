@@ -9,11 +9,13 @@
 #include "ship_motion_native.h"
 
 #include "app_rows.h"          // make_point_nothrow
+#include "callout.h"
 #include "cxx_errors.h"
 #include "getters_internal.h"  // read_xform, exact_handle, store_failed, store_*_x
 #include "native_base.h"
 #include "objects_native.h"
 #include "refusals.h"
+#include "ships_native.h"      // slot_of (a parked ship's impulse engine)
 #include "travel_native.h"
 
 #include "dauntless/combat/impulse.h"
@@ -214,15 +216,26 @@ struct Ship {
     cb::ObjectRow* row = nullptr;
 };
 
-// `self`'s motion state: its live Object row (ruling T14-1: nothing else;
-// every ShipClass has one while the mirror is live, since Task 8). A ship
-// with none -- only a test's forget_rows, or an object made before
-// configure(), makes one -- raises RuntimeError "<Class>.<method>: the
-// ship has no native record". Runs no Python. 0, or -1 with the error.
+// `self`'s motion state: its native record (ruling T14-1: nothing else),
+// the live Object row, else -- for an ObjectClass with no row: only a
+// test's forget_rows, or an object made before configure(), makes one --
+// THE PARKED RECORD (objects_native.h; Ruling T13-2, T20 slice 20-M2: it
+// answers as ships_native.cc's row-backed state does; `s->h` is then -1).
+// What is no ObjectClass (the real type decides), or holds a stale handle,
+// raises RuntimeError "<Class>.<method>: the ship has no native record".
+// Runs no Python. 0, or -1 with the error.
 int ship_of(PyObject* self, const char* method, Ship* s) {
     s->self = self;
     const std::int64_t h = native_base::handle_of(self, cb::Kind::Object);
     cb::ObjectRow* r = h >= 0 ? cb::mirror().object_mut(h) : nullptr;
+    if (r == nullptr && h < 0 && native_base::handle_of(self) < 0 &&
+        objects::is_object_class(self) == 1) {
+        r = objects::member_record_read(self);
+        if (r == nullptr) return -1;
+        s->h = -1;
+        s->row = r;
+        return 0;
+    }
     if (r == nullptr) {
         if (const char* dot = std::strrchr(method, '.')) method = dot + 1;
         PyObject* cls = PyType_GetName(Py_TYPE(self));
@@ -254,6 +267,32 @@ int row_write(const char* what, F&& f) {
     return 0;
 }
 
+// A motion write: `row` through the mirror's setters on the ship's live row
+// (`s.h`), or -- a ship answering from its parked record (Ruling T13-2: no
+// kernel reads it, no epoch) -- `parked` on that record, fetched now (a
+// ship that gained its row since ship_of is written through the row).
+template <class F, class G>
+int rec_write(Ship& s, const char* what, F&& row, G&& parked) {
+    if (s.h < 0) {
+        const std::int64_t h = native_base::handle_of(s.self, cb::Kind::Object);
+        if (h < 0) {
+            cb::ObjectRow* r = objects::member_record_read(s.self);
+            if (r == nullptr) return -1;
+            parked(*r);
+            return 0;
+        }
+        s.h = h;
+    }
+    return row_write(what, row);
+}
+
+// A point-or-None member of a parked record, as Mirror::set_fv writes a
+// row's (the vector zero when unset).
+void park_point(Vec3& field, std::int64_t& state, const Vec3* v) {
+    field = v ? *v : Vec3{0.0, 0.0, 0.0};
+    state = v ? 1 : 0;
+}
+
 double read_speed(const Ship& s) { return s.row->_current_speed; }
 
 // A point-or-None field's row state as its descriptor reads it: 0 None, 1
@@ -280,7 +319,23 @@ int read_drift(const Ship& s, int* have, Vec3* out) {
 }
 
 // GetImpulseEngineSubsystem as kernel M reads it: the row's ref (-1 None).
-std::int64_t ies_ref(const Ship& s) { return s.row->_impulse_engine_subsystem; }
+// A parked record holds a set slot as kRefUnrepresentable (its keep
+// answers, ships_native.h): the kept engine's row is named again here (an
+// exact dict read, no Python), kRefUnrepresentable when it has none.
+std::int64_t ies_ref(const Ship& s) {
+    const std::int64_t ref = s.row->_impulse_engine_subsystem;
+    if (s.h >= 0 || ref != cb::kRefUnrepresentable) return ref;
+    PyObject* sub = ships::slot_of(s.self, ships::kSlotImpulse);
+    if (sub == nullptr) {
+        PyErr_Clear();
+        return ref;
+    }
+    const std::int64_t h =
+        sub == Py_None ? -1 : native_base::handle_of(sub, cb::Kind::Subsystem);
+    const bool none = sub == Py_None;
+    Py_DECREF(sub);
+    return none ? -1 : (h >= 0 ? h : cb::kRefUnrepresentable);
+}
 
 // The impulse engine's row for `ref` (nullptr with no error: none), or
 // nullptr with RuntimeError: an engine with no row (only a test's).
@@ -332,9 +387,12 @@ int write_speed_setpoint(Ship& s, double speed, const Vec3& d, PyObject* frame_i
         PyErr_Format(PyExc_TypeError, "%s: the frame is not exact as a double", what);
         return -1;
     }
-    return row_write(what, [&](cb::Mirror& m) {
-        m.set_floats(s.h, cb::Field::_speed_setpoint, {speed, d[0], d[1], d[2], f});
-    });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) {
+            m.set_floats(s.h, cb::Field::_speed_setpoint, {speed, d[0], d[1], d[2], f});
+        },
+        [&](cb::ObjectRow& r) { r._speed_setpoint = {speed, d[0], d[1], d[2], f}; });
 }
 
 std::vector<double> opt3(const Vec3* v) {
@@ -342,52 +400,87 @@ std::vector<double> opt3(const Vec3* v) {
 }
 
 int write_av(Ship& s, const Vec3* v, const char* what) {
-    return row_write(what, [&](cb::Mirror& m) {
-        m.set_fv(s.h, cb::Field::_target_angular_velocity_setpoint, opt3(v));
-        m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, 0);
-    });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) {
+            m.set_fv(s.h, cb::Field::_target_angular_velocity_setpoint, opt3(v));
+            m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, 0);
+        },
+        [&](cb::ObjectRow& r) {
+            park_point(r._target_angular_velocity_setpoint,
+                       r._target_angular_velocity_setpoint_state, v);
+            r.turn_goal_owns_setpoint = 0;
+        });
 }
 
 int write_fraction(Ship& s, const Vec3* v, const char* what) {
-    return row_write(what, [&](cb::Mirror& m) {
-        m.set_fv(s.h, cb::Field::_target_angular_velocity_fraction, opt3(v));
-    });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) {
+            m.set_fv(s.h, cb::Field::_target_angular_velocity_fraction, opt3(v));
+        },
+        [&](cb::ObjectRow& r) {
+            park_point(r._target_angular_velocity_fraction,
+                       r._target_angular_velocity_fraction_state, v);
+        });
 }
 
 int write_goal(Ship& s, const std::vector<double>& g, const char* what) {
-    return row_write(what, [&](cb::Mirror& m) {
-        m.set_floats(s.h, cb::Field::_turn_goal, g);
-        m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, 0);
-    });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) {
+            m.set_floats(s.h, cb::Field::_turn_goal, g);
+            m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, 0);
+        },
+        [&](cb::ObjectRow& r) {
+            r._turn_goal = g;
+            r.turn_goal_owns_setpoint = 0;
+        });
 }
 
 int write_owns(Ship& s, bool v, const char* what) {
-    return row_write(what,
-                     [&](cb::Mirror& m) { m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, v); });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) { m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, v); },
+        [&](cb::ObjectRow& r) { r.turn_goal_owns_setpoint = v ? 1 : 0; });
 }
 
 int write_speed(Ship& s, double v, const char* what) {
-    return row_write(what, [&](cb::Mirror& m) { m.set_f(s.h, cb::Field::_current_speed, v); });
+    return rec_write(
+        s, what, [&](cb::Mirror& m) { m.set_f(s.h, cb::Field::_current_speed, v); },
+        [&](cb::ObjectRow& r) { r._current_speed = v; });
 }
 
 int write_cav(Ship& s, const Vec3& v, const char* what) {
-    return row_write(what, [&](cb::Mirror& m) {
-        m.set_fv(s.h, cb::Field::_current_angular_velocity, {v[0], v[1], v[2]});
-    });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) {
+            m.set_fv(s.h, cb::Field::_current_angular_velocity, {v[0], v[1], v[2]});
+        },
+        [&](cb::ObjectRow& r) {
+            park_point(r._current_angular_velocity, r._current_angular_velocity_state, &v);
+        });
 }
 
 int write_drift(Ship& s, const Vec3* v, const char* what) {
-    return row_write(what,
-                     [&](cb::Mirror& m) { m.set_fv(s.h, cb::Field::_drift_velocity, opt3(v)); });
+    return rec_write(
+        s, what, [&](cb::Mirror& m) { m.set_fv(s.h, cb::Field::_drift_velocity, opt3(v)); },
+        [&](cb::ObjectRow& r) { park_point(r._drift_velocity, r._drift_velocity_state, v); });
 }
 
 int write_mv(Ship& s, const std::vector<double>& mv, const char* what) {
-    return row_write(what, [&](cb::Mirror& m) { m.set_floats(s.h, cb::Field::_motion_vel, mv); });
+    return rec_write(
+        s, what, [&](cb::Mirror& m) { m.set_floats(s.h, cb::Field::_motion_vel, mv); },
+        [&](cb::ObjectRow& r) { r._motion_vel = mv; });
 }
 
 int write_accel(Ship& s, const Vec3& a, const char* what) {
-    return row_write(what,
-                     [&](cb::Mirror& m) { m.set_floats(s.h, cb::Field::_acceleration, {a[0], a[1], a[2]}); });
+    return rec_write(
+        s, what,
+        [&](cb::Mirror& m) {
+            m.set_floats(s.h, cb::Field::_acceleration, {a[0], a[1], a[2]});
+        },
+        [&](cb::ObjectRow& r) { r._acceleration = {a[0], a[1], a[2]}; });
 }
 
 // ── Arguments ───────────────────────────────────────────────────────────────
@@ -873,7 +966,25 @@ PyObject* py_motion_hold(PyObject*, PyObject* ship) {
     Py_RETURN_NONE;
 }
 
+// motion_body_rate(ship) -> (x, y, z) or None: the ship's body rate as
+// collisions._resolve_body's deleted `getattr(obj,
+// "_current_angular_velocity", None)` read it (T20 slice 20-M2): the
+// record's rate, BODY frame; None when it is unset; TypeError for one the
+// record holds as unrepresentable. A read: no thread check.
+PyObject* py_motion_body_rate(PyObject*, PyObject* ship) {
+    Ship s;
+    if (ship_of(ship, "motion_body_rate", &s) < 0) return nullptr;
+    int have;
+    Vec3 cav;
+    if (read_cav(s, &have, &cav) < 0) return nullptr;
+    if (!have) Py_RETURN_NONE;
+    return Py_BuildValue("(ddd)", cav[0], cav[1], cav[2]);
+}
+
 PyMethodDef kMethods[] = {
+    {"motion_body_rate", cxx_errors::meth<&py_motion_body_rate>(), METH_O,
+     "motion_body_rate(ship) -> (x, y, z) or None: its body rate (body frame), None when "
+     "unset."},
     {"helm_seed_ship", cxx_errors::meth<&py_helm_seed_ship>(), METH_FASTCALL,
      "helm_seed_ship(player, speed, pitch, yaw, roll): the manual -> AI hand-off's ship "
      "writes (its speed record and, when set, its body rate)."},
@@ -1007,6 +1118,88 @@ PyObject* get_target_av_setpoint(PyObject* self, PyObject*) {
         return nullptr;
     if (!have) Py_RETURN_NONE;
     return point(v);
+}
+
+namespace {
+
+// `cav = self._current_angular_velocity` as the deleted descriptor read it:
+// the record's body rate; AttributeError when it is unset, TypeError for an
+// unrepresentable one. 0 with *out, or -1.
+int body_rate(PyObject* self, const char* what, Vec3* out) {
+    Ship s;
+    if (ship_of(self, what, &s) < 0) return -1;
+    int have;
+    if (read_cav(s, &have, out) < 0) return -1;
+    if (!have) {
+        PyErr_SetString(PyExc_AttributeError, "_current_angular_velocity");
+        return -1;
+    }
+    return 0;
+}
+
+// `not (cav.x or cav.y or cav.z)`: a NaN is true, -0.0 false.
+bool at_rest(const Vec3& cav) { return !(cav[0] != 0.0 || cav[1] != 0.0 || cav[2] != 0.0); }
+
+}  // namespace
+
+// ShipClass.GetAngularVelocityTG (T20 slice 20-M2; the deleted ships.py
+// body): the ship's actual angular velocity, world space. Not turning
+// under its own controller (a zero body rate): the PhysicsObjectClass
+// field a drifter spins by, its C function. Else `v = TGPoint3(cav.x,
+// cav.y, cav.z); v.MultMatrixLeft(self.GetWorldRotation())`: R . w_body,
+// each row's sum left to right (math.py TGPoint3.MultMatrixLeft).
+PyObject* get_angular_velocity_tg(PyObject* self, PyObject*) {
+    Vec3 cav;
+    if (body_rate(self, "GetAngularVelocityTG", &cav) < 0) return nullptr;
+    if (at_rest(cav)) return objects::get_angular_velocity_tg(self, nullptr);
+    Mat3 R;
+    Vec3 here;
+    if (pose(self, &R, &here) < 0) return nullptr;
+    return point({R[0] * cav[0] + R[1] * cav[1] + R[2] * cav[2],
+                  R[3] * cav[0] + R[4] * cav[1] + R[5] * cav[2],
+                  R[6] * cav[0] + R[7] * cav[1] + R[8] * cav[2]});
+}
+
+// ShipClass.GetAngularVelocity(space=None) (the deleted ships.py body). At
+// rest: the base's C function, with `space` when one was given. Else
+// `space == getattr(App.PhysicsObjectClass, "DIRECTION_MODEL_SPACE", 1)`
+// (the class and its constant read by name now, as the body's `import App`
+// did; the comparison is `space`'s own): the body rate itself, a fresh
+// point; any other space GetAngularVelocityTG's answer, which reads the
+// record again (the comparison may have run Python).
+PyObject* get_angular_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames) {
+    static const char* const kQual = "ShipClass.GetAngularVelocity";
+    static const char* const kParams[] = {"space"};
+    PyObject* a[1];
+    if (bind_args(kQual, kParams, 1, 0, args, nargs, kwnames, a) < 0) return nullptr;
+    PyObject* space = a[0] != nullptr ? a[0] : Py_None;
+    Vec3 cav;
+    if (body_rate(self, "GetAngularVelocity", &cav) < 0) return nullptr;
+    if (at_rest(cav)) {
+        if (space == Py_None) return objects::get_angular_velocity(self, nullptr, 0, nullptr);
+        PyObject* one[1] = {space};
+        return objects::get_angular_velocity(self, one, 1, nullptr);
+    }
+    PyObject* cls = callout::mod_attr("App", "PhysicsObjectClass");
+    if (cls == nullptr) return nullptr;
+    PyObject* key = callout::name("DIRECTION_MODEL_SPACE");
+    PyObject* model = key != nullptr ? PyObject_GetAttr(cls, key) : nullptr;
+    Py_DECREF(cls);
+    if (model == nullptr) {
+        if (key == nullptr || !PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
+        PyErr_Clear();
+        model = PyLong_FromLong(1);
+        if (model == nullptr) return nullptr;
+    }
+    PyObject* eq = PyObject_RichCompare(space, model, Py_EQ);
+    Py_DECREF(model);
+    if (eq == nullptr) return nullptr;
+    const int same = PyObject_IsTrue(eq);
+    Py_DECREF(eq);
+    if (same < 0) return nullptr;
+    if (same) return point(cav);
+    return get_angular_velocity_tg(self, nullptr);
 }
 
 PyObject* get_impulse(PyObject* self, PyObject*) {
@@ -1193,9 +1386,10 @@ int clear_setpoints(PyObject* ship, const char* what) {
     if (may_write(ship, what) < 0) return -1;
     Ship s;
     if (ship_of(ship, what, &s) < 0) return -1;
-    if (row_write(what, [&](cb::Mirror& m) {
-            m.set_floats(s.h, cb::Field::_speed_setpoint, {});
-        }) < 0)
+    if (rec_write(
+            s, what,
+            [&](cb::Mirror& m) { m.set_floats(s.h, cb::Field::_speed_setpoint, {}); },
+            [&](cb::ObjectRow& r) { r._speed_setpoint.clear(); }) < 0)
         return -1;
     return write_av(s, nullptr, what);
 }
@@ -1238,6 +1432,19 @@ struct Ref {
 
 struct MemberNames {
     PyObject *speed, *speed_setpoint, *av_setpoint, *goal, *owns;
+    // T20 slice 20-M2: the body rate, the drift snapshot, the keyboard turn
+    // fraction, the law's velocity vector and its commanded acceleration.
+    PyObject *cav, *drift, *fraction, *motion_vel, *accel;
+
+    bool has(PyObject* name) const {
+        return name == speed || name == speed_setpoint || name == av_setpoint ||
+               name == goal || name == owns || name == cav || name == drift ||
+               name == fraction || name == motion_vel || name == accel;
+    }
+    // A TGPoint3 member (None too unless it is the body rate).
+    bool is_point(PyObject* name) const {
+        return name == av_setpoint || name == cav || name == drift || name == fraction;
+    }
 };
 
 MemberNames* member_names() {
@@ -1246,8 +1453,12 @@ MemberNames* member_names() {
     if (ready) return &n;
     const char* const s[] = {"_current_speed", "_speed_setpoint",
                              "_target_angular_velocity_setpoint", "_turn_goal",
-                             "_turn_goal_owns_setpoint"};
-    PyObject** slots[] = {&n.speed, &n.speed_setpoint, &n.av_setpoint, &n.goal, &n.owns};
+                             "_turn_goal_owns_setpoint", "_current_angular_velocity",
+                             "_drift_velocity", "_target_angular_velocity_fraction",
+                             "_motion_vel", "_acceleration"};
+    PyObject** slots[] = {&n.speed, &n.speed_setpoint, &n.av_setpoint, &n.goal, &n.owns,
+                          &n.cav,   &n.drift,          &n.fraction,    &n.motion_vel,
+                          &n.accel};
     for (size_t k = 0; k < sizeof(s) / sizeof(s[0]); ++k) {
         *slots[k] = PyUnicode_InternFromString(s[k]);
         if (*slots[k] == nullptr) return nullptr;
@@ -1257,9 +1468,10 @@ MemberNames* member_names() {
 }
 
 // The record: the live row, else the parked one (objects::member_record_read).
-// nullptr with TypeError for an object with no native base.
+// nullptr with TypeError for what is no ObjectClass (the real type decides:
+// another native kind's parked record is no Object row).
 cb::ObjectRow* member_rec(PyObject* ship) {
-    if (!native_base::check(ship)) {
+    if (objects::is_object_class(ship) != 1) {
         PyErr_Format(PyExc_TypeError, "%s has no native record", Py_TYPE(ship)->tp_name);
         return nullptr;
     }
@@ -1404,28 +1616,89 @@ int speed_row(PyObject* name, PyObject* v, std::vector<double>* out) {
     return 0;
 }
 
+// A point-or-None member's vector and state in `r`, and its name for the
+// unrepresentable read's message.
+struct PointMember {
+    Vec3* vec;
+    std::int64_t* state;
+    const char* label;
+};
+
+PointMember point_member(const MemberNames& n, cb::ObjectRow& r, PyObject* name) {
+    if (name == n.cav)
+        return {&r._current_angular_velocity, &r._current_angular_velocity_state,
+                "_current_angular_velocity"};
+    if (name == n.drift) return {&r._drift_velocity, &r._drift_velocity_state, "_drift_velocity"};
+    if (name == n.fraction)
+        return {&r._target_angular_velocity_fraction, &r._target_angular_velocity_fraction_state,
+                "_target_angular_velocity_fraction"};
+    return {&r._target_angular_velocity_setpoint, &r._target_angular_velocity_setpoint_state,
+            "_target_angular_velocity_setpoint"};
+}
+
+// The deleted OwnedOptTuple(n)'s write: None, or exactly a list or tuple of
+// `n` ints and floats (never a str or bytes), as floats. 0 with *out ([]
+// for None), or -1 with the refusal.
+int float_row(PyObject* name, PyObject* v, Py_ssize_t n, std::vector<double>* out) {
+    out->clear();
+    if (v == Py_None) return 0;
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v)) || PySequence_Fast_GET_SIZE(v) != n)
+        return cannot_hold(name, n == 4 ? "needs None or 4 numbers" : "needs None or 3 numbers");
+    Ref keep(Py_NewRef(v));  // a float() below may run Python
+    for (Py_ssize_t k = 0; k < n; ++k) {
+        // (Read again each turn: a list may have been cut short meanwhile.)
+        if (PySequence_Fast_GET_SIZE(v) != n)
+            return cannot_hold(name, "the value changed while it was read");
+        PyObject* x = PySequence_Fast_GET_ITEM(v, k);
+        if (!PyLong_Check(x) && !PyFloat_Check(x)) return cannot_hold(name, "not a number");
+        Ref item(Py_NewRef(x));
+        const double d = PyFloat_AsDouble(item.get());
+        if (d == -1.0 && PyErr_Occurred()) return refuse_pending(name, "not a number");
+        out->push_back(d);
+    }
+    return 0;
+}
+
 }  // namespace
 
 int member_get(PyObject* ship, PyObject* name, PyObject** out) {
     MemberNames* n = member_names();
     if (n == nullptr) return -1;
-    if (name != n->speed && name != n->speed_setpoint && name != n->av_setpoint &&
-        name != n->goal && name != n->owns)
-        return 0;
+    if (!n->has(name)) return 0;
     const cb::ObjectRow* r = member_rec(ship);
     if (r == nullptr) return -1;
     if (name == n->speed) {
         *out = PyFloat_FromDouble(r->_current_speed);
     } else if (name == n->owns) {
         *out = PyBool_FromLong(r->turn_goal_owns_setpoint != 0);
-    } else if (name == n->av_setpoint) {
+    } else if (n->is_point(name)) {
+        // A fresh TGPoint3, or None when unset; the body rate is not
+        // optional (the deleted OwnedPoint: unset reads AttributeError).
+        const PointMember pm = point_member(*n, const_cast<cb::ObjectRow&>(*r), name);
         int have;
         Vec3 v;
-        if (row_point(r->_target_angular_velocity_setpoint_state,
-                      r->_target_angular_velocity_setpoint, "_target_angular_velocity_setpoint",
-                      &have, &v) < 0)
+        if (row_point(*pm.state, *pm.vec, pm.label, &have, &v) < 0) return -1;
+        if (!have && name == n->cav) {
+            PyErr_SetObject(PyExc_AttributeError, name);
             return -1;
+        }
         *out = have ? point(v) : Py_NewRef(Py_None);
+    } else if (name == n->motion_vel || name == n->accel) {
+        // None, or a tuple of the record's floats (the deleted OwnedOptTuple).
+        const std::vector<double>& v = name == n->motion_vel ? r->_motion_vel : r->_acceleration;
+        if (v.empty()) {
+            *out = Py_NewRef(Py_None);
+        } else {
+            *out = PyTuple_New(static_cast<Py_ssize_t>(v.size()));
+            for (size_t k = 0; *out != nullptr && k < v.size(); ++k) {
+                PyObject* f = PyFloat_FromDouble(v[k]);
+                if (f == nullptr) {
+                    Py_CLEAR(*out);
+                } else {
+                    PyTuple_SET_ITEM(*out, static_cast<Py_ssize_t>(k), f);
+                }
+            }
+        }
     } else if (name == n->goal) {
         *out = goal_of(std::vector<double>(r->_turn_goal));  // a copy: points run App code
     } else {
@@ -1448,10 +1721,8 @@ int member_get(PyObject* ship, PyObject* name, PyObject** out) {
 int member_set(PyObject* ship, PyObject* name, PyObject* v) {
     MemberNames* n = member_names();
     if (n == nullptr) return -1;
-    if (name != n->speed && name != n->speed_setpoint && name != n->av_setpoint &&
-        name != n->goal && name != n->owns)
-        return 0;
-    if (!native_base::check(ship)) {
+    if (!n->has(name)) return 0;
+    if (objects::is_object_class(ship) != 1) {
         PyErr_Format(PyExc_TypeError, "%s has no native record", Py_TYPE(ship)->tp_name);
         return -1;
     }
@@ -1467,8 +1738,10 @@ int member_set(PyObject* ship, PyObject* name, PyObject* v) {
     } else if (name == n->owns) {
         truth = PyObject_IsTrue(v);
         if (truth < 0) return refuse_pending(name, "no truth value");
-    } else if (name == n->av_setpoint) {
-        if (v != Py_None) {
+    } else if (n->is_point(name)) {
+        if (v == Py_None) {
+            if (name == n->cav) return cannot_hold(name, "not optional");
+        } else {
             PyTypeObject* pt = registered_point_type();
             if (pt == nullptr || !PyObject_TypeCheck(v, pt))
                 return cannot_hold(name, "not a TGPoint3");
@@ -1487,6 +1760,8 @@ int member_set(PyObject* ship, PyObject* name, PyObject* v) {
         }
     } else if (name == n->goal) {
         if (goal_row(name, v, &fl) < 0) return -1;
+    } else if (name == n->motion_vel || name == n->accel) {
+        if (float_row(name, v, name == n->motion_vel ? 4 : 3, &fl) < 0) return -1;
     } else if (speed_row(name, v, &fl) < 0) {
         return -1;
     }
@@ -1504,13 +1779,20 @@ int member_set(PyObject* ship, PyObject* name, PyObject* v) {
         r->_current_speed = sp;
     } else if (name == n->owns) {
         r->turn_goal_owns_setpoint = truth;
-    } else if (name == n->av_setpoint) {
-        r->_target_angular_velocity_setpoint_state = have;
-        r->_target_angular_velocity_setpoint = have ? p : kZero;
-        r->turn_goal_owns_setpoint = 0;
+    } else if (n->is_point(name)) {
+        const PointMember pm = point_member(*n, *r, name);
+        *pm.state = have;
+        *pm.vec = have ? p : kZero;
+        // A setpoint write clears the goal's ownership of it; the body
+        // rate, the drift and the fraction carry no side effect.
+        if (name == n->av_setpoint) r->turn_goal_owns_setpoint = 0;
     } else if (name == n->goal) {
         r->_turn_goal = fl;
         r->turn_goal_owns_setpoint = 0;
+    } else if (name == n->motion_vel) {
+        r->_motion_vel = fl;
+    } else if (name == n->accel) {
+        r->_acceleration = fl;
     } else {
         r->_speed_setpoint = fl;
     }

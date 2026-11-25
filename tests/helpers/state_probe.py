@@ -215,7 +215,7 @@ def _sub(name, then=None):
     return entry
 
 
-_register(("_obj_id", "_xform", "_acceleration"))
+_register(("_obj_id", "_xform"))
 REGISTRY["_radius"] = _sub("_radius", _member("_radius"))
 for _n in ("_scale", "_angular_space"):
     REGISTRY[_n] = _member(_n)
@@ -345,11 +345,25 @@ REGISTRY["_target"] = _ship("_target", REGISTRY["_target"])
 _register(("_current_speed", "_speed_setpoint",
            "_target_angular_velocity_setpoint", "_turn_goal",
            "_turn_goal_owns_setpoint"), _ship)
+# The body rate, the drift snapshot and the keyboard turn fraction: the
+# record's too since T20 slice 20-M2.
 _register(("_current_angular_velocity", "_drift_velocity",
-           "_target_angular_velocity_fraction"))
+           "_target_angular_velocity_fraction"), _ship)
 # The motion law's velocity vector (Task 14; the phase 2 motion contracts,
-# tests/helpers/p2_motion_scenes.py).
-_register(("_motion_vel",))
+# tests/helpers/p2_motion_scenes.py) and its commanded acceleration.
+_register(("_motion_vel",), _ship)
+def _acceleration(obj):
+    """The commanded acceleration from an ObjectClass's native record (a
+    ship's is the motion law's; any other object's is unset, None: the
+    deleted PhysicsObjectClass class default), else the attribute."""
+    from engine.appc.objects import ObjectClass
+    if isinstance(obj, ObjectClass):
+        import _dauntless_host as h
+        return h.ship_members(obj, "_acceleration")
+    return obj._acceleration
+
+
+REGISTRY["_acceleration"] = _acceleration
 
 
 def _chunk_tumble(then):

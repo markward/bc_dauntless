@@ -25,6 +25,7 @@ Review Focus:
      a row-less ship (Stage 3e Task 6) is refused and holds still; the
      audit stays clean.
 """
+from tests.helpers import ship_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pathlib
@@ -866,7 +867,7 @@ def test_fallback_refused():
     spinner = _ship("Spinner", pSet, (0.0, 0.02, 0.0), engine=False)
     spinner.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     spinner.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
-    spinner._current_angular_velocity = TGPoint3(float("inf"), 0.0, 0.0)
+    ship_members.put(spinner, _current_angular_velocity=TGPoint3(float("inf"), 0.0, 0.0))
     after = _ship("After", pSet, (0.0, 0.0, 0.03))
     _fly(after)
     nm.reset()

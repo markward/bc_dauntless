@@ -102,9 +102,9 @@ def test_motion_fields_never_in_dict():
     assert ship_members.get(ship, "_current_speed") == row["_current_speed"] > 0.0
     v = ship.GetVelocityTG()        # the object's record (Task 8)
     assert (v.x, v.y, v.z) == tuple(row["_velocity"])
-    assert ship._motion_vel == tuple(row["_motion_vel"])
-    assert ship._acceleration == tuple(row["_acceleration"])
-    cav = ship._current_angular_velocity
+    assert ship_members.get(ship, '_motion_vel') == tuple(row["_motion_vel"])
+    assert ship_members.get(ship, '_acceleration') == tuple(row["_acceleration"])
+    cav = ship_members.get(ship, '_current_angular_velocity')
     assert (cav.x, cav.y, cav.z) == tuple(row["_current_angular_velocity"])
     assert (cav.x, cav.y, cav.z) != (0.0, 0.0, 0.0)
 
@@ -159,4 +159,4 @@ def test_a_row_less_ship_keeps_its_fields_in_its_dict():
     assert handle_of(ship) is None
     assert "_current_speed" not in ship.__dict__
     assert ship_members.get(ship, "_current_speed") == speed
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None

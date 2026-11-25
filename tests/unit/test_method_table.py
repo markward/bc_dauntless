@@ -414,9 +414,11 @@ ENGINE = {
 #: methods (GetIdentificationTime, GetSensorRange, IsObjectNear,
 #: IsObjectFar, IsObjectVisible: BC surface, no EXTENSION) (subsystem 196);
 #: slice S2: ScanAllObjects, IdentifyObject, ForceObjectIdentified (BC
-#: surface, no EXTENSION) (subsystem 199).
+#: surface, no EXTENSION) (subsystem 199); T20 slice 20-M2: ShipClass's
+#: GetAngularVelocity / GetAngularVelocityTG (BC surface, no EXTENSION; the
+#: PhysicsObjectClass rows stay) (ship 101).
 ADDED = {"property": 233, "object": 104, "subsystem": 199, "weapon": 169,
-         "ai": 80, "articulation": 12, "ship": 99, "projectile": 16}
+         "ai": 80, "articulation": 12, "ship": 101, "projectile": 16}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the

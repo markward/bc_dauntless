@@ -55,11 +55,11 @@ def test_all_pods_offline_drift_then_repair_recovers():
     for _ in range(60 * 2):
         step_motion(ship, 1.0 / 60)
     assert abs(ship.GetVelocityTG().Length() - v_before) < 1e-6
-    assert ship._drift_velocity is not None
+    assert ship_members.get(ship, '_drift_velocity') is not None
 
     # 4. Repair one pod → gate releases, powered flight resumes.
     pod0 = ies.GetChildSubsystem(0)
     pod0.SetCondition(pod0.GetMaxCondition())
     step_motion(ship, 1.0 / 60)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     assert ship_members.get(ship, "_current_speed") > 0.0

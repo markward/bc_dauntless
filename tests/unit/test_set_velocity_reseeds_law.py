@@ -132,7 +132,7 @@ def _cruise_turning(*ships):
         ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.2))
     _ticks(4 * 60)
     for ship in ships:
-        mv = ship._motion_vel
+        mv = ship_members.get(ship, '_motion_vel')
         assert mv is not None and ship_members.get(ship, "_current_speed") == mv[3]
         lat = _vec(ship.GetWorldRotation().GetCol(0))
         assert abs(_dot(mv[:3], lat)) > 0.1, "no course lag to pin"
@@ -167,7 +167,7 @@ def test_hard_stop_then_teleport_flies_down_the_new_nose(env):
     # From rest: one tick of MaxAccel along the nose, not the old 6.3 GU/s.
     assert 0.0 < along <= 1.5 * DT + 1e-12, along
     # The law's step re-derived the speed record from the written vector.
-    assert ship_members.get(ship, "_current_speed") == ship._motion_vel[3]
+    assert ship_members.get(ship, "_current_speed") == ship_members.get(ship, '_motion_vel')[3]
     assert abs(ship_members.get(ship, "_current_speed") - along) < 1e-12
 
 
@@ -198,14 +198,14 @@ def test_writing_the_laws_own_vector_changes_nothing(env):
     a, b = _ship("A", pSet), _ship("B", pSet)
     _arm(env)
     _cruise_turning(a, b)
-    mv0, cs0 = a._motion_vel, ship_members.get(a, "_current_speed")
-    assert (b._motion_vel, ship_members.get(b, "_current_speed")) == (mv0, cs0)
+    mv0, cs0 = ship_members.get(a, '_motion_vel'), ship_members.get(a, "_current_speed")
+    assert (ship_members.get(b, '_motion_vel'), ship_members.get(b, "_current_speed")) == (mv0, cs0)
     a.SetVelocity(TGPoint3(mv0[0], mv0[1], mv0[2]))
-    assert [x.hex() for x in a._motion_vel] == [x.hex() for x in mv0]
+    assert [x.hex() for x in ship_members.get(a, '_motion_vel')] == [x.hex() for x in mv0]
     assert ship_members.get(a, "_current_speed").hex() == cs0.hex()
     _ticks(1)
-    assert [x.hex() for x in a._motion_vel] == [
-        x.hex() for x in b._motion_vel]
+    assert [x.hex() for x in ship_members.get(a, '_motion_vel')] == [
+        x.hex() for x in ship_members.get(b, '_motion_vel')]
     assert _vec(a.GetVelocityTG()) == _vec(b.GetVelocityTG())
 
 
@@ -214,38 +214,31 @@ def test_stopping_a_ship_at_rest_changes_nothing():
     0): the law already starts from zero, so nothing is re-seeded."""
     ship = _ship("Galaxy", _set())
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    assert ship._motion_vel is None
+    assert ship_members.get(ship, '_motion_vel') is None
     assert ship_members.get(ship, "_current_speed") == 0.0
 
 
 # ── The field contract, on the ship's native record ─────────────────────────
 #
 # Ruling T14-1 (C runtime phase 2 Task 14 fix round 1): SetVelocity is C over
-# the ship's native record and nothing else. A ship with none (before
-# configure, or a test's forget_rows) raises; the contract runs on a ship
-# with its row (the "row" mode; the attribute modes are gone).
+# the ship's native record and nothing else. Ruling T13-2 (T20 slice 20-M2):
+# a ship with no row (before configure, or a test's forget_rows) answers
+# from its PARKED record, so the contract runs on a ship with its row
+# ("row") and on the two parked kinds (the attribute modes are gone).
 
-MODES = pytest.mark.parametrize("mode", ["row"])
+MODES = pytest.mark.parametrize("mode", ["row", "preconfigure", "rowless"])
 
 
 def _ship_in(mode):
-    assert mode == "row"
-    return _ship("Galaxy", _set())
-
-
-@pytest.mark.parametrize("mode", ["preconfigure", "rowless"])
-def test_a_ship_with_no_native_record_refuses_set_velocity(mode):
     if mode == "preconfigure":
         nc._unconfigure()             # the autouse reset configures again
         ship = App.ShipClass_Create("Galaxy")
     else:
         ship = _ship("Galaxy", _set())
-        forget_row(ship)
-    assert handle_of(ship) is None
-    with pytest.raises(RuntimeError,
-                       match="^ShipClass.SetVelocity: the ship has no native "
-                             "record$"):
-        ship.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
+        if mode == "rowless":
+            forget_row(ship)
+    assert (handle_of(ship) is None) == (mode != "row")
+    return ship
 
 
 @MODES
@@ -254,14 +247,14 @@ def test_set_velocity_reseeds_the_vector_and_keeps_the_speed(mode):
     record stays the law's last output (our design) and ``[3]`` copies it,
     so the law trusts the written vector on its next step."""
     ship = _ship_in(mode)
-    ship._motion_vel = (0.5, 6.0, 0.0, 6.02)
+    ship_members.put(ship, _motion_vel=(0.5, 6.0, 0.0, 6.02))
     ship_members.put(ship, _current_speed=6.02)
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    assert ship._motion_vel == (0.0, 0.0, 0.0, 6.02)
+    assert ship_members.get(ship, '_motion_vel') == (0.0, 0.0, 0.0, 6.02)
     assert ship_members.get(ship, "_current_speed") == 6.02
     assert _vec(ship.GetVelocityTG()) == (0.0, 0.0, 0.0)
     ship.SetVelocity(TGPoint3(3.0, -4.0, 0.0))
-    assert ship._motion_vel == (3.0, -4.0, 0.0, 6.02)
+    assert ship_members.get(ship, '_motion_vel') == (3.0, -4.0, 0.0, 6.02)
     if mode == "row":
         assert list(_h.combat_dump(handle_of(ship))[
             "_motion_vel"]) == [3.0, -4.0, 0.0, 6.02]
@@ -270,10 +263,10 @@ def test_set_velocity_reseeds_the_vector_and_keeps_the_speed(mode):
 @MODES
 def test_set_velocity_of_the_trusted_vector_is_a_no_op(mode):
     ship = _ship_in(mode)
-    ship._motion_vel = (0.5, 6.0, 0.0, 6.02)
+    ship_members.put(ship, _motion_vel=(0.5, 6.0, 0.0, 6.02))
     ship_members.put(ship, _current_speed=6.02)
     ship.SetVelocity(TGPoint3(0.5, 6.0, 0.0))
-    assert ship._motion_vel == (0.5, 6.0, 0.0, 6.02)
+    assert ship_members.get(ship, '_motion_vel') == (0.5, 6.0, 0.0, 6.02)
     assert ship_members.get(ship, "_current_speed") == 6.02
 
 
@@ -283,10 +276,10 @@ def test_set_velocity_replaces_an_untrusted_vector(mode):
     match) would re-seed along the nose at that speed: the write wins
     instead, even when it equals the stale vector's own components."""
     ship = _ship_in(mode)
-    ship._motion_vel = (0.5, 6.0, 0.0, 6.02)
+    ship_members.put(ship, _motion_vel=(0.5, 6.0, 0.0, 6.02))
     ship_members.put(ship, _current_speed=2.0)
     ship.SetVelocity(TGPoint3(0.5, 6.0, 0.0))
-    assert ship._motion_vel == (0.5, 6.0, 0.0, 2.0)
+    assert ship_members.get(ship, '_motion_vel') == (0.5, 6.0, 0.0, 2.0)
     assert ship_members.get(ship, "_current_speed") == 2.0
 
 
@@ -295,10 +288,10 @@ def test_set_velocity_seeds_a_vector_where_none_stands(mode):
     """No vector (a warp end dropped it) at a non-zero speed: the law would
     re-seed along the nose at that speed, so a hard stop must stand in."""
     ship = _ship_in(mode)
-    ship._motion_vel = None
+    ship_members.put(ship, _motion_vel=None)
     ship_members.put(ship, _current_speed=6.0)
     ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    assert ship._motion_vel == (0.0, 0.0, 0.0, 6.0)
+    assert ship_members.get(ship, '_motion_vel') == (0.0, 0.0, 0.0, 6.0)
 
 
 @ARMS
@@ -353,7 +346,7 @@ def test_the_helm_keeps_the_ships_speed_record():
     """Hand-flown, the ship's speed record is the helm's speed and the
     law's vector speed (GetImpulse reads it live)."""
     ship, pc, _ = _hand_flown()
-    assert ship_members.get(ship, "_current_speed") == pc._current_speed == ship._motion_vel[3]
+    assert ship_members.get(ship, "_current_speed") == pc._current_speed == ship_members.get(ship, '_motion_vel')[3]
     assert ship.GetImpulse() > 0.9
 
 
@@ -405,7 +398,7 @@ def _drifting(env):
     for i in range(ies.GetNumChildSubsystems()):
         ies.GetChildSubsystem(i).SetCondition(0.0)
     _ticks(2)
-    assert ship._drift_velocity is not None
+    assert ship_members.get(ship, '_drift_velocity') is not None
     return ship
 
 
@@ -436,9 +429,9 @@ def test_a_push_moves_a_ship_with_every_pod_out(env):
 @MODES
 def test_set_velocity_replaces_a_standing_drift_snapshot(mode):
     ship = _ship_in(mode)
-    ship._drift_velocity = TGPoint3(0.0, 6.0, 0.0)
+    ship_members.put(ship, _drift_velocity=TGPoint3(0.0, 6.0, 0.0))
     ship.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
-    assert _vec(ship._drift_velocity) == (1.0, 2.0, 3.0)
+    assert _vec(ship_members.get(ship, '_drift_velocity')) == (1.0, 2.0, 3.0)
 
 
 @MODES
@@ -446,6 +439,6 @@ def test_set_velocity_takes_no_drift_snapshot_where_none_stands(mode):
     """Only an engines-out ship has a snapshot: a powered ship's next step
     would read one as 'engines back' and re-seed its speed from it."""
     ship = _ship_in(mode)
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
     ship.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
-    assert ship._drift_velocity is None
+    assert ship_members.get(ship, '_drift_velocity') is None
