@@ -119,15 +119,12 @@ def test_adopted_watcher_value_survives_forget_rows():
     assert not watcher_members.get(w)["has_value"]
     assert w.GetWatchedVariable() == 0.5
 
-def test_released_watcher_keeps_its_value():
-    s = _shield()
-    w = s.GetShieldWatcher(0)
-    _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 0, 0.125)
-    s._shield_watchers = [w] + [type(w)() for _ in range(6)]
-    w2 = s.GetShieldWatcher(4)
-    s._shield_watchers = [type(w)() for _ in range(7)]
-    assert watcher_members.get(w2)["watch_owner"] is not s
-    assert w.GetWatchedVariable() == 0.125
+
+# (test_released_watcher_keeps_its_value retired, T20 slice 20-G1 fix round
+# 1: it replaced the `_shield_watchers` slot and released nothing, so it
+# passed whatever a release did -- checkpoint A row 10f-M4a. A watcher's
+# adoption and value are its native struct's since 20-W:
+# tests/unit/test_watcher_native.py.)
 
 
 def test_unadopted_watcher_keeps_its_own_value():
