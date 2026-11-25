@@ -38,7 +38,6 @@ Class hierarchy (mirrors SDK):
 """
 
 from engine.appc import c_getters as _c_getters
-from engine.appc import native_combat  # noqa: F401 (kept: the import order this module gave it)
 from engine.appc.objects import ObjectClass
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
