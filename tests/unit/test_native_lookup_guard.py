@@ -916,8 +916,6 @@ HELPERS = {
     # subsystems_native.cc
     (_HB + "subsystems_native.cc", "subsystems::c_call0"): H(obj=0, name=1, gated=True),
     (_HB + "subsystems_native.cc", "subsystems::c_truth0"): H(obj=0, name=1, gated=True),
-    (_HB + "subsystems_native.cc", "subsystems::call_attr"): H(obj=0, name=1),
-    (_HB + "subsystems_native.cc", "subsystems::call_attr_void"): H(obj=0, name=1),
     # T20 slice 20-NC: a power class default's read off `type(self)` (a
     # class constant, no App method), the deleted OwnedClassDefault's.
     (_HB + "subsystems_native.cc", "subsystems::class_default"): H(name=1),
@@ -966,6 +964,11 @@ HELPERS = {
     (_HB + "weapons_native.cc", "weapons::mattr"): H(mod=0, name=1),
     (_HB + "weapons_native.cc", "weapons::mcall"): H(mod=0, name=1),
     # Review m5: method_table::call_native since A8c-4 (every calling convention).
+    # T20 slice 20-W: the watcher's AddEvent call (resolve_fixed first, the
+    # attribute only for an object no App class declares it on: a test
+    # double) and its FRW_* class constant read.
+    (_HB + "watcher_native.cc", "watcher::class_constant"): H(name=0),
+    (_HB + "watcher_native.cc", "watcher::fixed_call1"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall"): H(name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall0"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::opt_attr"): H(obj=0, name=1),

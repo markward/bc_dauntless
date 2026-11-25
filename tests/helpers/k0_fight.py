@@ -158,7 +158,7 @@ class World:
             hx(d.get("_cooldown_remaining")), hx(d.get("_num_ready")),
             tuple(hx(v) for v in d.get("_reload_timers", ())),
             tuple(hx(v) for v in d.get("_reload_advanced_at", ())),
-            None if watcher is None else hx(watcher._value),
+            None if watcher is None else hx(watcher.GetWatchedVariable()),
         )
 
     def record(self):

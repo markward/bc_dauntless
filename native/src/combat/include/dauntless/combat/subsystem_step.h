@@ -112,7 +112,7 @@
 //            then the watchers.
 // THE WATCHERS: indices 0..5 take GetSingleShieldPercentage(f), 6 takes
 // GetShieldPercentage(). Each watcher's new value is written; one that
-// crosses any of its checks (FloatRangeWatcher._crossed) is also queued,
+// crosses any of its checks (the watcher's crossing test) is also queued,
 // SHIELD_CROSS (THE ENTRIES).
 //
 // THE POWER PIECE (Task 4): the plant's tick with its consumer pump (the

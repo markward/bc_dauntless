@@ -217,17 +217,17 @@ int64_t owning_ship(const Mirror& m, int64_t h) {
     return -1;
 }
 
-// FloatRangeWatcher._update_queued for the subsystem's watcher `which`
-// (the deleted ShipSubsystem._condition_changed's order: combined, then
-// condition).
+// The subsystem's condition watcher `which`'s value push (the deleted
+// FloatRangeWatcher._update_queued; the deleted
+// ShipSubsystem._condition_changed's order: combined, then condition).
 void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
     const SubsystemRow& s = sub(S.m(), h);
     const bool combined = which == kWatchCombined;
     const int64_t checks = combined ? s.comb_watch_checks : s.cond_watch_checks;
     if (checks == kWatchNone) return;  // never handed out: None
     const double old = combined ? s.comb_watch_value : s.cond_watch_value;
-    // The row owns the watcher's value (Stage 3d): FloatRangeWatcher._value
-    // reads it there (float_range_watcher._WatchedValue).
+    // The row owns the watcher's value (Stage 3d): the watcher reads it
+    // there (host watcher_native.h, an adopted watcher's value).
     S.put_f(h, combined ? Field::comb_watch_value : Field::cond_watch_value,
             pct);
     if (checks > 0)

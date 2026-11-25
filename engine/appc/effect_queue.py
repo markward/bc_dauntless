@@ -21,9 +21,9 @@ damage kinds always append (THE DAMAGE KINDS).
 THE PRODUCERS. The weapon kinds are produced in C: by the kernels (K1's
 fire control, K0's charging step) and by the weapons' C methods
 (native/src/host/weapons_native.h), which append while the queue defers and
-otherwise deliver at once. The one Python producer left is
-float_range_watcher's ``_update`` (WATCH here, COND_WATCH among the damage
-kinds): ``if effect_queue.deferring(): post(...)``, else it acts at once.
+otherwise deliver at once, FloatRangeWatcher's ``_update`` (C since T20
+slice 20-W, native/src/host/watcher_native.h) among them: an owned watcher
+with checks appends WATCH while the queue defers, else it acts at once.
   FIRE_SOUND(bank)            a beam's fire edge (only K1 appends it:
                               fire control native only)
   LOOP_STOP(bank)             a firing bank's StopFiring, and K0's bank

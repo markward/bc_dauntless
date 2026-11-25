@@ -30,6 +30,7 @@ import pytest
 import App
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
+from tests.helpers import watcher_members
 
 # The only SDK objects a released stock tree may leave to the cyclic GC
 # (measured with gc off): ConditionSystemDisabled's SubsystemInfo, which puts
@@ -124,6 +125,11 @@ def _release_walk_state():
     _dauntless_host.aitree_release_walk_state()
 
 
+def _checks_of(w):
+    """`w`'s check ids (its native struct's since T20 slice 20-W)."""
+    return watcher_members.get(w)["checks"]
+
+
 def _system_below_checks(census):
     """(watcher, range-check id) of every range check a live
     ConditionSystemBelow added (SDK ConditionSystemBelow.dWatchInfo)."""
@@ -165,7 +171,7 @@ def test_a_released_tree_leaves_only_inert_subsystem_infos(
     if case != "parts/NoSensorsEvasive":
         # The hull is the ship's one critical subsystem: one child.
         assert len(checks) == 1
-        assert all(rid in w._checks for w, rid in checks)
+        assert all(rid in _checks_of(w) for w, rid in checks)
     gc.collect()
     gc.disable()
     try:
@@ -174,7 +180,7 @@ def test_a_released_tree_leaves_only_inert_subsystem_infos(
         _release_walk_state()
         assert _alive(census) == ALLOWED[case]
         # ConditionSystemBelow.__del__ (RemoveWatchers) has run.
-        assert [rid for w, rid in checks if rid in w._checks] == []
+        assert [rid for w, rid in checks if rid in _checks_of(w)] == []
     finally:
         gc.enable()
     assert unraisable == []
@@ -239,7 +245,7 @@ def test_a_child_also_watched_from_outside_is_kept_and_still_works(
         _release_walk_state()
         assert parent_inst() is None          # the parent went
         assert child._instance is not None    # the shared child did not
-        assert [rid for w, rid in checks if rid not in w._checks] == []
+        assert [rid for w, rid in checks if rid not in _checks_of(w)] == []
     finally:
         gc.enable()
     # ... and still works: the hull drops below the fraction, it turns true.
@@ -270,7 +276,7 @@ def test_set_ai_to_a_wrapper_around_the_old_tree_keeps_its_children(
         del tree
         _release_walk_state()
         assert [l for l, r in census if r() is None] == []
-        assert [rid for w, rid in checks if rid not in w._checks] == []
+        assert [rid for w, rid in checks if rid not in _checks_of(w)] == []
     finally:
         gc.enable()
     assert unraisable == []
@@ -304,9 +310,9 @@ def test_a_partial_graft_keeps_a_kept_nodes_children_and_releases_the_rest(
         del old
         _release_walk_state()
         assert child_a() is None
-        assert rid_a not in watcher._checks
+        assert rid_a not in _checks_of(watcher)
         assert child_b._instance is not None
-        assert rid_b in watcher._checks
+        assert rid_b in _checks_of(watcher)
     finally:
         gc.enable()
     assert child_b.GetStatus() == 0

@@ -23,6 +23,7 @@
 #include "objects_native.h"
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
+#include "watcher_native.h"
 
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/mirror.h"
@@ -2366,24 +2367,19 @@ int b_torpedo_reload(PyObject* ops) {
 }
 
 // WATCH(watcher | weapon, old, new): a kernel's names the weapon, whose
-// watcher is read NOW; the checks crossed fire (FloatRangeWatcher, the
-// SDK's range handlers).
+// watcher is read NOW; the checks crossed fire (the watcher's C walk,
+// watcher_native.h fire_crossed: the SDK's range handlers).
 int b_watch(PyObject* ops) {
     if (need(ops, 3, "WATCH") < 0) return -1;
-    Ref frw(mattr("engine.appc.float_range_watcher", "FloatRangeWatcher"));
-    if (!frw) return -1;
     PyObject* w0 = op(ops, 0);
-    const int is = PyObject_IsInstance(w0, frw.get());
-    if (is < 0) return -1;
     // A kernel's names the cannon: its watcher is the slot, read NOW.
-    PyObject* slot = is ? w0 : sh::slot_get(w0, NM("_charge_watcher"));
+    PyObject* slot = watcher::is_watcher(w0) ? w0 : sh::slot_get(w0, NM("_charge_watcher"));
     if (slot == nullptr) {
         if (!PyErr_Occurred()) PyErr_SetString(PyExc_AttributeError, "_charge_watcher");
         return -1;
     }
-    Ref watcher(Py_NewRef(slot));
-    Ref r(PyObject_CallMethod(watcher.get(), "_fire_crossed", "OO", op(ops, 1), op(ops, 2)));
-    return r ? 0 : -1;
+    Ref held(Py_NewRef(slot));
+    return watcher::deliver_crossed(held.get(), op(ops, 1), op(ops, 2), "WATCH");
 }
 
 // LOOP_STOP(bank): stop and drop the looped fire sound (`_loop_handle`).
@@ -2768,28 +2764,22 @@ enum InitKind : long {
 // `_charge_watcher` slot, made and adopted here by the constructor's
 // weapon_init; its STATE is the pulse record's: `_watch_checks` (the check
 // count K0 reads to stand in for the watcher line) and `_watch_value` (the
-// committed value, K0's WATCH old value). The watcher keeps no `_value`
-// copy. Its reads and writes are the ONE watcher pattern every adopted
-// FloatRangeWatcher shares (subsystems_native.cc THE WATCHERS: adopted_of's
-// kind 3 is this one): float_range_watcher._WatchedValue reads and writes
-// the record through subsystem_watcher_value / _set_value, its
-// Add/RemoveRangeCheck write the count through subsystem_watcher_changed,
-// and every write checks the thread FIRST (subsystem_watcher_guard, then
-// the record write), nothing written off the main thread.
+// committed value, K0's WATCH old value). The watcher keeps no value of its
+// own. Its reads and writes are the ONE watcher pattern every adopted
+// FloatRangeWatcher shares (watcher_native.h adopted_of's kind 3 is this
+// one; subsystems_native.cc THE WATCHERS): its value reads and writes the
+// record (watcher_record_value / _write), its Add/RemoveRangeCheck write
+// the count (watcher_changed), and every write checks the thread FIRST
+// (watcher::guard, then the record write), nothing written off the main
+// thread.
 
-// `_charge_watcher = FloatRangeWatcher()`, its `_owner` the cannon, its
-// `_value` the record's from here. 0, or -1.
+// `_charge_watcher = FloatRangeWatcher()`, its `owner` the cannon, its
+// value the record's from here (its own dropped). 0, or -1.
 int make_charge_watcher(PyObject* self) {
-    Ref frw(mattr("engine.appc.float_range_watcher", "FloatRangeWatcher"));
-    Ref w(frw ? PyObject_CallNoArgs(frw.get()) : nullptr);
+    Ref w(watcher::make(0.0));
     if (!w) return -1;
-    if (PyObject_SetAttrString(w.get(), "_owner", self) < 0) return -1;
-    PyObject** dp = _PyObject_GetDictPtr(w.get());
-    if (dp != nullptr && *dp != nullptr && PyDict_Check(*dp) &&
-        PyDict_DelItemString(*dp, "_value") < 0) {
-        if (!PyErr_ExceptionMatches(PyExc_KeyError)) return -1;
-        PyErr_Clear();
-    }
+    watcher::set_owner(w.get(), self);
+    watcher::drop_own_value(w.get());
     return sh::slot_set(self, NM("_charge_watcher"), w.get());
 }
 

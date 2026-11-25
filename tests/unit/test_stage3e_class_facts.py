@@ -8,6 +8,7 @@ making a row the native chain cannot stand in for.
 The facts must reproduce, for every stock class, what the deleted
 `implements()` flags answered (recon §2's class scan): the scan below
 re-computes the old formulas independently and compares."""
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
@@ -250,7 +251,7 @@ def test_plain_watchers_and_none_are_accepted():
     assert s.__dict__["_condition_watcher"] is None
     assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == -2
     w = s.GetConditionWatcher()
-    assert w._cond_owner is s
+    assert watcher_members.get(w)["cond_owner"] is s
     assert _hh.combat_dump(_hh.handle_of(s))["cond_watch_checks"] == 0
 
 # ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────

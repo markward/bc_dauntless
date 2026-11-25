@@ -28,6 +28,7 @@ from engine.appc import weapon_subsystems as ws
 from tests.helpers import k0_fight
 from tests.helpers import oracle_k0
 from tests.helpers import sub_members as _sm
+from tests.helpers import watcher_members
 from tests.helpers.p2_weapon_scenes import CLOSE, DUEL
 from tests.helpers import event_posts
 
@@ -446,10 +447,12 @@ def test_the_spawn_order_is_create_join_sound_fired(world, monkeypatch):
 
 
 # ── The pulse cannon's charge watcher (ruling T10-2) ───────────────────────
-# The watcher object stays a Python FloatRangeWatcher (SDK-facing: Conditions/
-# ConditionPulseReady.py), made and adopted by the C weapon_init into the
-# cannon's `_charge_watcher` slot; its check count and value are the pulse
-# record's `_watch_checks` / `_watch_value`, every write thread-first.
+# The watcher object is a FloatRangeWatcher (SDK-facing: Conditions/
+# ConditionPulseReady.py; a native type since T20 slice 20-W, its struct
+# read through tests/helpers/watcher_members), made and adopted by the C
+# weapon_init into the cannon's `_charge_watcher` slot; its check count and
+# value are the pulse record's `_watch_checks` / `_watch_value`, every write
+# thread-first.
 
 def _cannon(world):
     return world.weapons("Vorcha", PULSE)[0]
@@ -472,9 +475,10 @@ def test_c_makes_and_adopts_the_charge_watcher():
     nc.configure({})
     cannon = ws.PulseWeapon("P")
     w = cannon.GetChargeWatcher()
-    assert type(w) is FloatRangeWatcher and w._owner is cannon
+    assert type(w) is FloatRangeWatcher
+    assert watcher_members.get(w)["owner"] is cannon
     assert cannon.__dict__["_charge_watcher"] is w
-    assert "_value" not in w.__dict__           # the record owns the value
+    assert not watcher_members.get(w)["has_value"]  # the record owns it
     assert _sm.get(cannon, "_watch_checks") == 0
     assert w.GetWatchedVariable() == 0.0
     assert cannon.GetChargeWatcher() is w
@@ -489,9 +493,9 @@ def test_the_checks_and_the_value_are_the_record(world):
     assert _sm.get(cannon, "_watch_checks") == 1
     w.RemoveRangeCheck(cid)
     assert _sm.get(cannon, "_watch_checks") == 0
-    w._value = 0.25
+    w._update(0.25)                             # no check: the write only
     assert _sm.get(cannon, "_watch_value") == 0.25
-    assert "_value" not in w.__dict__
+    assert not watcher_members.get(w)["has_value"]
     _sm.put(cannon, _watch_value=0.75)          # a kernel's write
     assert w.GetWatchedVariable() == 0.75
     # The C K0 step commits what Python reads.
@@ -506,14 +510,14 @@ def _off_main_watcher(w, op):
         w.AddRangeCheck(0.9, FloatRangeWatcher.FRW_BOTH,
                         App.TGFloatEvent_Create())
     elif op == "remove":
-        w.RemoveRangeCheck(next(iter(w._checks)))
+        w.RemoveRangeCheck(next(iter(watcher_members.get(w)["checks"])))
     elif op == "update":
         w._update(0.9)
     else:
-        w._value = 0.9
+        watcher_members.put(w, value=0.9)
 
 
-@pytest.mark.parametrize("op", ["add", "remove", "update", "value"])
+@pytest.mark.parametrize("op", ["add", "remove", "update", "put"])
 def test_an_off_main_watcher_write_is_refused_first(world, op):
     """Thread first, nothing written: the record and the watcher's checks
     are as before."""
@@ -521,8 +525,8 @@ def test_an_off_main_watcher_write_is_refused_first(world, op):
     cannon = _cannon(world)
     w = cannon.GetChargeWatcher()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
-    w._value = 0.25
-    before = (dict(w._checks), _h.subsystem_members(cannon))
+    _sm.put(cannon, _watch_value=0.25)
+    before = (watcher_members.get(w), _h.subsystem_members(cannon))
     errors = []
 
     def body():
@@ -534,8 +538,8 @@ def test_an_off_main_watcher_write_is_refused_first(world, op):
     t.start()
     t.join()
     assert errors and "main thread" in errors[0], errors
-    assert (dict(w._checks), _h.subsystem_members(cannon)) == before
-    assert "_value" not in w.__dict__
+    assert (watcher_members.get(w), _h.subsystem_members(cannon)) == before
+    assert not watcher_members.get(w)["has_value"]
 
 
 def test_the_parked_record_carries_the_watcher_state(world):
@@ -544,7 +548,7 @@ def test_the_parked_record_carries_the_watcher_state(world):
     cannon = _cannon(world)
     w = cannon.GetChargeWatcher()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
-    w._value = 0.4
+    _sm.put(cannon, _watch_value=0.4)
     forget_row(cannon)
     assert _h.handle_of(cannon) is None
     assert w.GetWatchedVariable() == 0.4         # the parked record's
@@ -556,20 +560,18 @@ def test_the_parked_record_carries_the_watcher_state(world):
 
 def test_the_watch_delivery_and_the_getter_read_the_slot(world, monkeypatch):
     """WATCH (a kernel's names the cannon) and GetChargeWatcher read the
-    `_charge_watcher` slot, not a class attribute shadowing it."""
+    `_charge_watcher` slot, not a class attribute shadowing it. (The walk
+    that fires is seen through the TEST-ONLY fire observer: the watcher's C
+    walk since T20 slice 20-W.)"""
     from engine.appc.float_range_watcher import FloatRangeWatcher
     cannon = _cannon(world)
     w = cannon.GetChargeWatcher()
     fired = []
-
-    class _Decoy(FloatRangeWatcher):
-        def _fire_crossed(self, old, new):
-            fired.append(("decoy", old, new))
-    decoy = _Decoy()
+    decoy = FloatRangeWatcher()
     monkeypatch.setattr(ws.PulseWeapon, "_charge_watcher",
                         property(lambda self: decoy), raising=False)
-    monkeypatch.setattr(w, "_fire_crossed",
-                        lambda old, new: fired.append(("slot", old, new)))
+    _h.watcher_set_fire_observer(lambda ww, old, new, body: fired.append(
+        ("slot" if ww is w else "decoy" if ww is decoy else ww, old, new)))
     assert cannon._charge_watcher is decoy        # the attribute: shadowed
     assert cannon.GetChargeWatcher() is w
     _h.effect_deliver_now(effect_queue.WATCH, cannon, 0.0, 1.0)

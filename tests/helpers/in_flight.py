@@ -141,6 +141,9 @@ TEST_SEAMS = (
     ("fire_sync_set_observer", (None,)),
     # The native App-call observer (method_table::call_native).
     ("method_table_set_call_observer", (None,)),
+    # FloatRangeWatcher's crossing walk (watcher_native.h; T20 slice 20-W:
+    # the five tests that patched the deleted `_fire_crossed`, effect_split).
+    ("watcher_set_fire_observer", (None,)),
     # AddEvent's post observer (tests/helpers/event_posts.py: its spies go
     # with it, below).
     ("event_set_post_observer", (None,)),

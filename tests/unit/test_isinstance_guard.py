@@ -270,9 +270,6 @@ ALLOW = {
      'dest_set, py::module_::import("engine.appc.sets").attr("SetClass")'):
         (1, "SetClass is a Python class: set_iteration::get_object reads its members "
             "attribute"),
-    (_H + "weapons_native.cc", "b_watch", "PyObject_IsInstance",
-     'w0, frw.get()'):
-        (1, "FloatRangeWatcher is a Python class: its _fire_crossed is called"),
     (_H + "weapons_native.cc", "offset_value", "PyObject_IsInstance",
      'value, cls.get()'):
         (1, "an offset field's x / y / z: attribute reads and Python calls only"),

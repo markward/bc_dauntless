@@ -236,7 +236,31 @@ _register(("_condition", "_max_condition", "_disabled_percentage",
 REGISTRY["_in_repair_queue"] = _sub("_in_repair_queue")
 # Watchers: a subsystem's (instance dict), and any watcher's value and owner.
 _register(("_condition_watcher", "_combined_watcher"), _dict)
-_register(("_value", "_owner"))
+
+
+def _watcher(name, then):
+    """A FloatRangeWatcher's `_value` / `_owner`: its native struct's since
+    T20 slice 20-W (watcher_native.h): the value as its C
+    GetWatchedVariable answers it (its own, else an adopted watcher's
+    record's; AttributeError for neither), the owner from the struct (None
+    for none, as the deleted class default). Any other object: `then`."""
+    def entry(obj):
+        from _dauntless_host import FloatRangeWatcherBase, watcher_members
+        if not isinstance(obj, FloatRangeWatcherBase):
+            return then(obj)
+        if name == "_owner":
+            return watcher_members(obj)["owner"]
+        try:
+            return _native_method("FloatRangeWatcher",
+                                  "GetWatchedVariable")(obj)
+        except AttributeError:
+            raise AttributeError(name) from None
+    entry.__name__ = "watcher" + name
+    return entry
+
+
+for _n in ("_value", "_owner"):
+    REGISTRY[_n] = _watcher(_n, _attr(_n))
 # Every powered consumer.
 _register(("_is_on", "_power_wanted", "_power_received", "_efficiency",
            "_power_factor", "_normal_power", "_power_percentage_wanted"),

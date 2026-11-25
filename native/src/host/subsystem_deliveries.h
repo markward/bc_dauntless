@@ -43,9 +43,9 @@
 // not yet native (ShipClass's GetRepairSubsystem, IsDestroyBrokenSystems)
 // and an object that is no
 // App object (a test double) are asked by attribute. SDK-forced and
-// not-moving Python is called out to, by name at each call:
-// FloatRangeWatcher._fire_crossed (the SDK's range
-// handlers), contact_refresh.mark_dirty,
+// not-moving Python is called out to, by name at each call (a watcher's
+// crossings are its C walk, watcher_native.h fire_crossed, whose posts run
+// the SDK's range handlers), contact_refresh.mark_dirty,
 // objects' IsTargetable fallback, the sound
 // manager, ship_death.deliver_splash, events.WeaponHitEvent,
 // engine.core.ids.implements, print. The swallow log and the --developer

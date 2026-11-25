@@ -121,8 +121,9 @@ double watched_value(const SubsystemRow& s, int32_t w) {
     return total_cur / total_max;
 }
 
-// FloatRangeWatcher._crossed (float_range_watcher.py); code 1 FRW_ABOVE,
-// 2 FRW_BELOW, else either.
+// A watcher check's crossing test (the host's watcher_native.cc fire walk,
+// the deleted FloatRangeWatcher._crossed); code 1 FRW_ABOVE, 2 FRW_BELOW,
+// else either.
 bool crossed(double old_v, double new_v, double threshold, double code) {
     const bool downward = old_v >= threshold && threshold > new_v;
     const bool upward = old_v < threshold && threshold <= new_v;

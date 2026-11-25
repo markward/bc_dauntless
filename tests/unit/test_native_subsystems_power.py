@@ -5,6 +5,7 @@ queued and delivered after the stage's walks (Stage 3a, spec §2). The
 goldens pin it bit for bit; these pin the pieces of the contract one at a
 time.
 """
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
@@ -69,8 +70,8 @@ def _state(ships):
     for ship in ships:
         plant = ship.GetPowerSubsystem()
         rows.append([_hex(getattr(plant, n)) for n in _PLANT]
-                    + [_hex(plant._main_battery_watcher._value),
-                       _hex(plant._backup_battery_watcher._value)])
+                    + [_hex(plant._main_battery_watcher.GetWatchedVariable()),
+                       _hex(plant._backup_battery_watcher.GetWatchedVariable())])
         for c in ship_members.get(ship, "_powered_consumers"):
             rows.append([type(c).__name__]
                         + [_hex(getattr(c, n)) for n in _CONSUMER]
@@ -279,7 +280,7 @@ def test_native_pumps_and_a_battery_check_land_in_the_record():
         watcher = plant.GetMainBatteryWatcher()
         watcher.AddRangeCheck(
             0.25, App.FloatRangeWatcher.FRW_BELOW, App.TGFloatEvent_Create())
-        assert len(watcher._checks) == 1
+        assert len(watcher_members.get(watcher)["checks"]) == 1
         _tick(5)
         assert watcher.GetWatchedVariable() == (
             plant.GetMainBatteryPower() / plant.GetMainBatteryLimit())

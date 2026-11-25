@@ -16,6 +16,7 @@ oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
 by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
 both arms).
 """
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -634,17 +635,19 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
 
 
 def test_the_adopted_watchers_value_is_the_record():
-    """The cannon's C-made watcher (ruling T10-2) keeps no `_value`: a write
-    lands in the record, and a shadow copy behind its back is no second
-    copy: the record keeps its value."""
+    """The cannon's C-made watcher (ruling T10-2) keeps no value of its
+    own: a write lands in the record and GetWatchedVariable reads it there.
+    (The dict shadow copy this pinned as ignored cannot exist since T20
+    slice 20-W: the watcher's value is its C struct's or the record's.)"""
     nc.configure({})
     cannon = ws.PulseWeapon("c")
     w = cannon.GetChargeWatcher()
-    assert "_value" not in w.__dict__
-    w._value = 0.125                        # a write lands in the row
+    assert not watcher_members.get(w)["has_value"]
+    w._update(0.125)                        # no check: a write, in the row
     assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
-    w.__dict__["_value"] = 0.25             # a shadow copy, behind its back
-    assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
+    assert not watcher_members.get(w)["has_value"]
+    _sm.put(cannon, _watch_value=0.25)      # a kernel's write
+    assert w.GetWatchedVariable() == 0.25
 
 
 

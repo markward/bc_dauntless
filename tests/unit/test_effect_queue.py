@@ -8,6 +8,7 @@ tick boundary). Outside the scope every producer acts at once; host_loop
 opens the scope only with native combat on.
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import watcher_members
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc
 import logging
@@ -855,7 +856,7 @@ def test_native_watch_names_the_weapon(monkeypatch):
     class Mgr:
         def AddEvent(self, evt):
             fired.append(evt.v)
-    watcher._event_manager = Mgr()
+    watcher_members.put(watcher, event_manager=Mgr())
     watcher.AddRangeCheck(0.5, FloatRangeWatcher.FRW_ABOVE, Evt())
     with eq.scope():
         _post_native(eq.WATCH, handle_of(cannon), 0.25, 0.75)

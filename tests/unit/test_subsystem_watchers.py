@@ -17,6 +17,7 @@ actually pushes the right quantity into its watcher each tick / on value
 change, so the registered crossing event fires.
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import watcher_members
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import SHIELD_CHARGE_PERIOD_S
 from engine.appc.subsystems import HullSubsystem, PowerSubsystem, ShieldSubsystem
@@ -105,7 +106,7 @@ def test_power_update_drives_main_battery_fraction_into_watcher():
 
     mgr = _FiringManager()
     w = ps.GetMainBatteryWatcher()
-    w._event_manager = mgr
+    watcher_members.put(w, event_manager=mgr)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -150,7 +151,7 @@ def test_shield_update_drives_face_fraction_into_watcher():
     assert w.GetWatchedVariable() == 1.0
 
     mgr = _FiringManager()
-    w._event_manager = mgr
+    watcher_members.put(w, event_manager=mgr)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -194,7 +195,7 @@ def test_combined_shield_watcher_fires_on_downward_crossing():
     assert w.GetWatchedVariable() == 1.0
 
     mgr = _FiringManager()
-    w._event_manager = mgr
+    watcher_members.put(w, event_manager=mgr)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -279,7 +280,7 @@ def test_set_condition_drives_combined_percentage_watcher():
     assert w.GetWatchedVariable() == 1.0
 
     mgr = _FiringManager()
-    w._event_manager = mgr
+    watcher_members.put(w, event_manager=mgr)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -312,7 +313,7 @@ def test_pulse_update_drives_charge_fraction_into_watcher():
     assert w.GetWatchedVariable() == 1.0
 
     mgr = _FiringManager()
-    w._event_manager = mgr
+    watcher_members.put(w, event_manager=mgr)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -329,33 +330,33 @@ def test_pulse_record_watch_checks_follow_the_charge_watchers_checks():
     watcher's check count (ruling T10-2), followed through the SDK's
     Add/RemoveRangeCheck; the watcher's value is the record's, so after a
     K0 step it keeps no `_value` of its own (what the deleted mirror audit
-    checked, T20 slice 20-A; 20-W moves `_checks` to C and re-points the
-    count read here)."""
+    checked, T20 slice 20-A; the checks and the own-value flag are the
+    watcher's C struct since 20-W: tests/helpers/watcher_members)."""
     pw = PulseWeapon("Pulse")
     w = pw.GetChargeWatcher()
 
     def count():
         return _sm.get(pw, "_watch_checks")
 
-    assert count() == len(w._checks) == 0
+    assert count() == len(watcher_members.get(w)["checks"]) == 0
     first = w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW,
                             _RecordingEvent())
-    assert count() == len(w._checks) == 1
+    assert count() == len(watcher_members.get(w)["checks"]) == 1
     second = w.AddRangeCheck(0.25, FloatRangeWatcher.FRW_ABOVE,
                              _RecordingEvent())
-    assert count() == len(w._checks) == 2
+    assert count() == len(watcher_members.get(w)["checks"]) == 2
     w.RemoveRangeCheck(first)
-    assert count() == len(w._checks) == 1
+    assert count() == len(watcher_members.get(w)["checks"]) == 1
     w.RemoveRangeCheck(second)
-    assert count() == len(w._checks) == 0
+    assert count() == len(watcher_members.get(w)["checks"]) == 0
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _RecordingEvent())
     _sm.put(pw, _max_charge=10.0)
     _sm.put(pw, _recharge_rate=1.0)
     pw.SetChargeLevel(2.0)
     pw.UpdateCharge(0.5)                # the K0 step
     assert w.GetWatchedVariable() > 0.2
-    assert count() == len(w._checks) == 1
-    assert "_value" not in w.__dict__
+    assert count() == len(watcher_members.get(w)["checks"]) == 1
+    assert not watcher_members.get(w)["has_value"]
 
 # ── Integration: ConditionPowerBelow flips on a real drain ───────────────────
 

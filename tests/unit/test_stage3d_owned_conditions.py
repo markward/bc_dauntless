@@ -1,6 +1,7 @@
 """Native App layer Stage 3d Task 1 (our design): the condition scalars
 Python alone writes are OWNED by the C++ mirror row, through 3c's validating
 OwnedScalar, plus the int kind OwnedScalar gained for it."""
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -227,15 +228,15 @@ def test_adopted_condition_watcher_value_is_row_owned(slot):
     w = (sub.GetConditionWatcher() if which == eq.WATCH_CONDITION
          else sub.GetCombinedPercentageWatcher())
     assert sub.__dict__[slot] is w
-    assert w._cond_owner is sub and w._cond_which == which
-    assert "_value" not in w.__dict__           # the record holds it
+    assert watcher_members.get(w)["cond_owner"] is sub and watcher_members.get(w)["cond_which"] == which
+    assert not watcher_members.get(w)["has_value"]           # the record holds it
     assert _watch_row(sub, which) == (0, 0.75)
-    assert w._value == 0.75
     assert w.GetWatchedVariable() == 0.75
-    w._value = 0.25
-    assert "_value" not in w.__dict__
+    assert w.GetWatchedVariable() == 0.75
+    w._update(0.25)
+    assert not watcher_members.get(w)["has_value"]
     assert _watch_row(sub, which)[1] == 0.25
-    assert w._value == 0.25
+    assert w.GetWatchedVariable() == 0.25
 
 def test_condition_watcher_reads_row_after_native_damage(monkeypatch):
     """A native condition write commits the watcher's value in the row
@@ -246,12 +247,12 @@ def test_condition_watcher_reads_row_after_native_damage(monkeypatch):
     try:
         _ship, sensor = _sensor_on_ship("RowWatch")
         w = sensor.GetConditionWatcher()
-        assert "_value" not in w.__dict__
+        assert not watcher_members.get(w)["has_value"]
         assert nc.set_condition(sensor, 5.0) is True
-        assert "_value" not in w.__dict__       # nothing copied back
+        assert not watcher_members.get(w)["has_value"]       # nothing copied back
         # (The Python body this was compared with is deleted, C runtime
         # phase 2 Task 9: the native chain is the one condition write.)
-        assert w._value == 5.0 / 200.0
+        assert w.GetWatchedVariable() == 5.0 / 200.0
     finally:
         eq.reset()
 
@@ -264,13 +265,13 @@ def test_forget_row_keeps_the_watcher_value_in_the_record():
     sub.SetMaxCondition(100.0)
     sub.SetCondition(50.0)
     w = sub.GetConditionWatcher()
-    w._value = 0.125
-    assert "_value" not in w.__dict__
+    w._update(0.125)
+    assert not watcher_members.get(w)["has_value"]
     from engine.appc import effect_queue
     effect_queue.boundary()     # the writes' own entries, before the wipe
     forget_row(sub)
-    assert "_value" not in w.__dict__
-    assert w._value == 0.125
+    assert not watcher_members.get(w)["has_value"]
+    assert w.GetWatchedVariable() == 0.125
 
 def test_preconfigure_watcher_value_moves_into_row():
     """A watcher made before the mirror is live keeps its value in the
@@ -280,12 +281,12 @@ def test_preconfigure_watcher_value_moves_into_row():
     nc._unconfigure()
     sub = ShipSubsystem("EarlyWatch")
     w = sub.GetConditionWatcher()
-    w._value = 0.625                # a parked record write
-    assert "_value" not in w.__dict__ and w._value == 0.625
+    w._update(0.625)                # a parked record write
+    assert not watcher_members.get(w)["has_value"] and w.GetWatchedVariable() == 0.625
     nc.configure({})
-    assert "_value" not in w.__dict__
+    assert not watcher_members.get(w)["has_value"]
     assert _watch_row(sub, eq.WATCH_CONDITION) == (0, 0.625)
-    assert w._value == 0.625
+    assert w.GetWatchedVariable() == 0.625
 
 def test_write_applier_writes_no_python_object():
     """combat_write_apply.cc resolves handles only (Stage 3d): no store

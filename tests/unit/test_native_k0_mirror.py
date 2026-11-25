@@ -18,6 +18,7 @@ lists are mostly written IN PLACE (`list[i] = v`), which no descriptor sees:
 each such writer pushes after mutating (the `_add_target` + `push_field`
 precedent). Floats compare by float.hex(), -0.0 included.
 """
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -198,16 +199,17 @@ def test_watch_checks_follows_add_remove():
     watcher.RemoveRangeCheck(a)                 # already gone: no-op
     assert _dump(weapon)["_watch_checks"] == 1
     watcher.RemoveRangeCheck(b)
-    assert _dump(weapon)["_watch_checks"] == 0 == len(watcher._checks)
+    assert _dump(weapon)["_watch_checks"] == 0 == len(
+        watcher_members.get(watcher)["checks"])
 
 
 def test_watcher_without_owner_unchanged():
     w = FloatRangeWatcher(0.5)
-    assert "_owner" not in vars(w)
+    assert watcher_members.get(w)["owner"] is None
     i = w.AddRangeCheck(0.25, FloatRangeWatcher.FRW_BOTH,
                         App.TGFloatEvent_Create())
     w.RemoveRangeCheck(i)
-    assert w._checks == {}
+    assert watcher_members.get(w)["checks"] == {}
 
 
 

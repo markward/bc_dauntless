@@ -67,3 +67,8 @@ FAMILY("articulation")
 #define kFam "articulation"
 #include "articulation.def"
 #undef kFam
+
+FAMILY("watcher")
+#define kFam "watcher"
+#include "watcher.def"
+#undef kFam

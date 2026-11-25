@@ -10,6 +10,7 @@
 #include "effect_drain.h"
 #include "method_table.h"
 #include "subsystems_native.h"
+#include "watcher_native.h"
 
 #include <initializer_list>
 #include <vector>
@@ -290,10 +291,12 @@ PyObject* watcher_slot(PyObject* sub, const char* slot) {
     return Py_NewRef(w);
 }
 
-// `watcher._fire_crossed(old, new)`.
-int crossed(PyObject* watcher, PyObject* old_v, PyObject* new_v) {
-    Ref r(PyObject_CallMethod(watcher, "_fire_crossed", "OO", old_v, new_v));
-    return r ? 0 : -1;
+// The watcher's crossings between the two operands, its C walk (T20
+// slice 20-W, watcher_native.h fire_crossed; option A: a patch of the
+// deleted `_fire_crossed` is never asked). A slot holding no watcher
+// raises TypeError naming the kind.
+int crossed(PyObject* w, PyObject* old_v, PyObject* new_v, const char* kind) {
+    return watcher::deliver_crossed(w, old_v, new_v, kind);
 }
 
 int tractor(PyObject* ops, const char* et, const char* kind) {
@@ -313,7 +316,7 @@ int b_shield_cross(PyObject* ops) {
     if (need(ops, 4, "SHIELD_CROSS") < 0) return -1;
     Ref ws(watcher_slot(op(ops, 0), "_shield_watchers"));
     Ref w(ws ? PyObject_GetItem(ws.get(), op(ops, 1)) : nullptr);
-    return w ? crossed(w.get(), op(ops, 2), op(ops, 3)) : -1;
+    return w ? crossed(w.get(), op(ops, 2), op(ops, 3), "SHIELD_CROSS") : -1;
 }
 
 // BATTERY_CROSS(plant, which, old, new): 0 main, else backup.
@@ -322,7 +325,7 @@ int b_battery_cross(PyObject* ops) {
     const int main = is_code(op(ops, 1), 0);
     if (main < 0) return -1;
     Ref w(watcher_slot(op(ops, 0), main ? "_main_battery_watcher" : "_backup_battery_watcher"));
-    return w ? crossed(w.get(), op(ops, 2), op(ops, 3)) : -1;
+    return w ? crossed(w.get(), op(ops, 2), op(ops, 3), "BATTERY_CROSS") : -1;
 }
 
 // BREACH(plant): the deleted `_trigger_breach`: only a TARGETABLE plant
@@ -435,7 +438,7 @@ int b_cond_watch(PyObject* ops) {
     if (cond < 0) return -1;
     Ref w(watcher_slot(op(ops, 0), cond ? "_condition_watcher" : "_combined_watcher"));
     if (!w) return -1;
-    return w.get() == Py_None ? 0 : crossed(w.get(), op(ops, 2), op(ops, 3));
+    return w.get() == Py_None ? 0 : crossed(w.get(), op(ops, 2), op(ops, 3), "COND_WATCH");
 }
 
 // SUBSYS_EVENT(subsystem, which): the threshold event (0 destroyed, 1

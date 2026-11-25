@@ -47,6 +47,7 @@ back to back on one game clock; the tubes credit the whole frame in the
 first session and nothing in the next two, exactly as Python.
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import watcher_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -188,7 +189,7 @@ class _K0Scene(k1d._Scene):
                 _hx(d.get("_cooldown_remaining")), _hx(d.get("_num_ready")),
                 tuple(_hx(v) for v in d.get("_reload_timers", ())),
                 tuple(_hx(v) for v in d.get("_reload_advanced_at", ())),
-                None if watcher is None else _hx(watcher._value))
+                None if watcher is None else _hx(watcher.GetWatchedVariable()))
 
     def ship_of(self, obj):
         sub = getattr(obj, "GetParentSubsystem", None)
@@ -222,13 +223,15 @@ class _K0Scene(k1d._Scene):
             for w in self.weapons:
                 watcher = w.__dict__.get("_charge_watcher")
                 h = handle_of(w)
-                if h is None or getattr(watcher, "_owner", None) is not w:
+                if h is None or watcher is None or \
+                        watcher_members.get(watcher)["owner"] is not w:
                     continue
                 self.watch_checked += 1
                 got = _h.combat_dump(h)["_watch_value"]
-                if float(got).hex() != watcher._value.hex():
+                value = watcher.GetWatchedVariable()
+                if float(got).hex() != value.hex():
                     self.watch_mismatch.append(
-                        (self.tick, self.label(w), watcher._value, got))
+                        (self.tick, self.label(w), value, got))
         row = []
         for w in self.weapons:
             d = AttrView(w)

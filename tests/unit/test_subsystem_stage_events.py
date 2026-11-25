@@ -164,8 +164,9 @@ def test_operands_ints_are_not_resolved_as_handles(monkeypatch):
     # TEST-ONLY delivery log: SHIELD_CROSS is delivered in C, Task 10).
     from tests.helpers.hit_present_spy import log_deliveries
     log = log_deliveries(monkeypatch)
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed",
-                        lambda self, old, new: None)
+    # The watcher's walk suppressed (its C walk since T20 slice 20-W: the
+    # TEST-ONLY fire observer stands in for it).
+    _h.watcher_set_fire_observer(lambda w, old, new, body: None)
     _post("SHIELD_CROSS", _h_of(gen), 3, 0.6, 0.4)
     eq.flush(boundary=False)
     seen = [ops for k, ops in log if k == "SHIELD_CROSS"]
@@ -224,10 +225,10 @@ def test_entry_for_a_deleted_ship_is_skipped(monkeypatch):
     ship = ShipClass()
     ship.SetShieldSubsystem(gen)
     ship.SetPowerSubsystem(plant)
-    def first(self, old, new):
+    def first(w, old, new, body):
         from engine.appc import objects
         objects._mark_deleted(ship)     # THE GONE-OBJECT RULE's one marker
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", first)
+    _h.watcher_set_fire_observer(first)    # the watcher's C walk (20-W)
     calls = _breach_log(kinds=("BREACH",))
     _post("SHIELD_CROSS", _h_of(gen), 0, 0.6, 0.4)
     _post("BREACH", _h_of(plant))

@@ -15,6 +15,7 @@ seen by K0 (the native arm matches the unpatched native arm).
 This file replaces test_native_k0_override_guard.py, whose tests asserted
 the opposite (the guard's hand-backs, its class-verdict and object caches).
 """
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -138,7 +139,7 @@ def _watcher_update(w):
     real = FloatRangeWatcher._update
 
     def patched(self, value):
-        if isinstance(self.__dict__.get("_owner"), ws.PulseWeapon):
+        if isinstance(watcher_members.get(self)["owner"], ws.PulseWeapon):
             _LOG[-1].append("watcher")
         real(self, value)
     w.mp.setattr(FloatRangeWatcher, "_update", patched)

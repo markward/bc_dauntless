@@ -183,8 +183,8 @@ def _set_max_arm(monkeypatch):
                  _row(sensor, "_max_condition").hex(),
                  sensor.GetCondition().hex(), sensor.GetMaxCondition().hex(),
                  _sm.get(sensor, '_threshold_state'),
-                 sensor.GetConditionWatcher()._value.hex(),
-                 sensor.GetCombinedPercentageWatcher()._value.hex())
+                 sensor.GetConditionWatcher().GetWatchedVariable().hex(),
+                 sensor.GetCombinedPercentageWatcher().GetWatchedVariable().hex())
         eq.boundary()
     return state, entries, nc.damage_python_calls()
 
@@ -295,8 +295,8 @@ def _off_main_arm(monkeypatch, call, on_thread):
                 _row(hull, "_condition").hex(),
                 _sm.get(sensor, '_threshold_state'), _sm.get(hull, '_threshold_state'),
                 sensor.IsDisabled(),
-                sensor.GetConditionWatcher()._value.hex(),
-                sensor.GetCombinedPercentageWatcher()._value.hex())
+                sensor.GetConditionWatcher().GetWatchedVariable().hex(),
+                sensor.GetCombinedPercentageWatcher().GetWatchedVariable().hex())
     entries = []
     with monkeypatch.context() as mp:
         # Every delivery recorded, none run (native bodies included: the

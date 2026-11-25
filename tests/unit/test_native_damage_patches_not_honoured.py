@@ -69,9 +69,12 @@ def test_a_patched_watcher_method_is_not_honoured(monkeypatch):
     _ship, sensor = _sensor()
     sensor.GetConditionWatcher()
     assert _native_write(sensor, 90.0)
-    monkeypatch.setattr(FloatRangeWatcher, "_update_queued",
+    # (`_update_queued`, the method this patched, was deleted with no
+    # caller at T20 slice 20-W; the value push is `_update`.)
+    monkeypatch.setattr(FloatRangeWatcher, "_update",
                         lambda self, *a, **k: None)
     assert _native_write(sensor, 80.0)
+    assert sensor.GetConditionWatcher().GetWatchedVariable() == 0.8
 
 
 def test_a_class_defined_with_a_foreign_override_is_not_honoured():

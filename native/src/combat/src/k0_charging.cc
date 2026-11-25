@@ -332,9 +332,9 @@ void pulse_into(const Mirror& m, int64_t weapon, double dt, K0Step& s) {
 }
 
 // self._charge_watcher._update(self.GetChargePercentage()) (WS:3020), the
-// owned FloatRangeWatcher's (float_range_watcher.py) inside the effect
-// queue's deferral: `self._value = float(new_value)`, and with checks
-// WATCH(self, old, new) for delivery to fire the crossings.
+// owned FloatRangeWatcher's (host watcher_native.h `_update`) inside the
+// effect queue's deferral: the value committed, and with checks WATCH(self,
+// old, new) for delivery to fire the crossings.
 void watch_into(const Mirror& m, int64_t weapon, K0Step& s) {
     const SubsystemRow* w = weapon < 0 ? nullptr : m.subsystem(weapon);
     if (w == nullptr) return refuse(s, K0Reason::StaleRow);

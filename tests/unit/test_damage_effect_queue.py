@@ -304,9 +304,12 @@ def test_a_handlers_invincibility_saves_the_ship_from_a_same_tick_kill(
     assert subsystem_cascade.entries() == []
 
 
-def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
+def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery(
+        monkeypatch):
     """Ruling E3 for condition watchers: the value is committed in the write;
-    delivery fires the checks crossed, as registered THEN."""
+    delivery fires the checks crossed, as registered THEN. (The fires are
+    seen as the posts they make: the watcher's walk is C since T20 slice
+    20-W.)"""
     ship = _ship()
     hull = ship.GetHull()
     watcher = hull.GetConditionWatcher()
@@ -318,8 +321,12 @@ def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
     evt = App.TGFloatEvent_Create()
     evt.SetEventType(App.ET_AI_SYSTEM_STATUS_WATCHER)
     watcher.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, evt)
-    orig = watcher._fire
-    watcher._fire = lambda e, v: (fired.append((e, v)), orig(e, v))
+
+    def add_event(e, _orig):
+        if e.GetEventType() == App.ET_AI_SYSTEM_STATUS_WATCHER:
+            fired.append((e, e.GetFloat()))
+        return _orig(e)
+    event_posts.observe(monkeypatch, add_event)
 
     eq.boundary()
 
@@ -671,10 +678,10 @@ def test_a_raising_delivery_does_not_stop_the_rest_and_is_raised_under_tests(
     ship = _ship()
     _check(ship.GetHull().GetCombinedPercentageWatcher())
 
-    def boom(self, old, new):
+    def boom(w, old, new, body):
         raise RuntimeError("watcher boom")
 
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", boom)
+    _h.watcher_set_fire_observer(boom)     # the watcher's C walk (20-W)
     apply_hit(ship, 800.0, _AT, source=None)
     with pytest.raises(RuntimeError, match="watcher boom"):
         eq.boundary()
@@ -687,10 +694,10 @@ def test_in_play_a_raising_delivery_is_logged_and_the_rest_delivered(
     ship = _ship()
     _check(ship.GetHull().GetCombinedPercentageWatcher())
 
-    def boom(self, old, new):
+    def boom(w, old, new, body):
         raise RuntimeError("watcher boom")
 
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", boom)
+    _h.watcher_set_fire_observer(boom)     # the watcher's C walk (20-W)
     monkeypatch.setattr(eq, "_strict", lambda modules=None: False)
     apply_hit(ship, 800.0, _AT, source=None)
     with caplog.at_level(logging.ERROR, logger=eq.__name__):

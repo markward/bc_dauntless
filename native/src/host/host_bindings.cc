@@ -42,6 +42,7 @@
 #include "breakup_native.h"
 #include "rocks_native.h"
 #include "weapons_native.h"
+#include "watcher_native.h"
 #include "torpedoes_native.h"
 #include "ammo_native.h"
 #include "subsystems_native.h"
@@ -22985,6 +22986,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // phase 2 Task 9): the record's module functions.
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::weapons::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::watcher::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::torpedoes::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::ammo::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)

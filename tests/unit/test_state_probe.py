@@ -355,6 +355,16 @@ def _old_read(obj, name):
         if state is None:
             raise AttributeError(name)
         return state[_NEBULA_READS[name]]
+    if name in ("_value", "_owner"):
+        # A FloatRangeWatcher's (T20 slice 20-W): its struct, read as the
+        # deleted attributes answered -- the value as GetWatchedVariable
+        # answers it (the old `_value` descriptor's read), the owner its
+        # struct's (the old instance attribute, else the class's None).
+        import _dauntless_host as _h
+        if isinstance(obj, _h.FloatRangeWatcherBase):
+            if name == "_owner":
+                return _h.watcher_members(obj)["owner"]
+            return obj.GetWatchedVariable()
     if name in _AI_MEMBER_READS:
         from engine.appc.ai import ArtificialIntelligence
         if not isinstance(obj, ArtificialIntelligence):

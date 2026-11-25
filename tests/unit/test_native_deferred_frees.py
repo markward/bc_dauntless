@@ -16,6 +16,7 @@ mirror tables while it computes. So:
   combat_clear rebuilds the mirror) applies none of the pending row frees.
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import watcher_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import math
@@ -347,7 +348,7 @@ def test_an_off_main_condition_watch_write_is_refused():
             errors.append(str(e))
     _in_thread(add)
     assert len(errors) == 1 and "nothing was written" in errors[0]
-    assert w.__dict__["_checks"] == {}
+    assert watcher_members.get(w)["checks"] == {}
     nc.drain()
     assert _h.combat_dump(h)["cond_watch_checks"] == 0
 

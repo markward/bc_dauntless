@@ -328,7 +328,7 @@ class _World:
             row.append((name, bool(obj_members.get(ship, "_dying")), bool(obj_members.get(ship, "_dead"))))
             for s in self.subsystems(ship):
                 watchers = tuple(
-                    None if w is None else float(w._value).hex()
+                    None if w is None else float(w.GetWatchedVariable()).hex()
                     for w in (s.__dict__.get("_combined_watcher"),
                               s.__dict__.get("_condition_watcher")))
                 row.append((self.label(s), float(_sm.get(s, '_condition')).hex(),

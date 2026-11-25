@@ -215,7 +215,7 @@ def test_a_foreign_subsystem_class_is_not_honoured():
     nc.configure({})
     odd.GetConditionWatcher()
     odd.SetCondition(80.0)
-    assert odd.GetConditionWatcher()._value == 0.8      # the stock reading
+    assert odd.GetConditionWatcher().GetWatchedVariable() == 0.8  # stock
     assert nc.damage_counts()["conditions"] == 1
     assert nc.damage_counts()["fallbacks"] == 0
 

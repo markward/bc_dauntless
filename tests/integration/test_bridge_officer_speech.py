@@ -8,6 +8,7 @@ STButton.SendActivationEvent (engine/ui/crew_menu_panel.py), so these tests
 click the same way. Speech is asserted at crew_speech.emit — the single
 funnel every CharacterAction speak type routes through (engine/appc/ai.py).
 """
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 import re
 
@@ -176,8 +177,8 @@ def test_configure_wires_brex_without_error(bridge_world):
     # Brex.py:110-123; EngineerCharacterHandlers adds its own copy on top).
     shields = player.GetShields().GetShieldWatcher(6)
     hull = player.GetHull().GetCombinedPercentageWatcher()
-    assert len(shields._checks) >= 7
-    assert len(hull._checks) >= 7
+    assert len(watcher_members.get(shields)["checks"]) >= 7
+    assert len(watcher_members.get(hull)["checks"]) >= 7
 
     # End-to-end id match: the broadcast handler AttachMenuToEngineer
     # registered listens under the SAME int the watcher range-check events
@@ -196,7 +197,7 @@ def test_configure_wires_brex_without_error(bridge_world):
         registered = App.g_kEventManager.GetBroadcastHandlers().get(et, [])
         assert any(qn == eng + handler for _dest, qn, _target in registered), et_name
         assert any(ev.GetEventType() == et
-                   for _t, _d, ev in watcher._checks.values()), et_name
+                   for _t, _d, ev in watcher_members.get(watcher)["checks"].values()), et_name
 
 
 def test_configure_registers_helm_handlers(bridge_world):

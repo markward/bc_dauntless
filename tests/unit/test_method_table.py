@@ -44,7 +44,7 @@ _METHODS = os.path.join(_ROOT, "native", "src", "host", "methods")
 #: The families, in registry order (spec §5.3's tracks).
 FAMILIES = ("object", "property", "subsystem", "weapon", "projectile", "ship",
             "ai", "set", "event", "timer", "time_slice", "particle",
-            "articulation")
+            "articulation", "watcher")
 
 #: Every entry of c_getters' Python tables at BASE f73d329f9 (_table(),
 #: _global_calls(), _fixed()), in their order: (module, class, method, kind,
@@ -423,9 +423,12 @@ ENGINE = {
 #: and the EXTENSIONs is_dewarp_driving and _end_dewarp_drive (subsystem 206);
 #: T20 slice 20-NC: MetaNebula's AddNebulaSphere, GetNebulaSpheres,
 #: SetupDamage, IsObjectInNebula (BC surface) and the EXTENSIONs GetDamage,
-#: SetFbmDials, GetFbmDials, GetSeed (object 112).
+#: SetFbmDials, GetFbmDials, GetSeed (object 112); T20 slice 20-W:
+#: FloatRangeWatcher, a family of its own: AddRangeCheck, RemoveRangeCheck,
+#: GetWatchedVariable (BC surface) and the EXTENSION _update (watcher 4).
 ADDED = {"property": 233, "object": 112, "subsystem": 206, "weapon": 169,
-         "ai": 80, "articulation": 12, "ship": 102, "projectile": 16}
+         "ai": 80, "articulation": 12, "ship": 102, "projectile": 16,
+         "watcher": 4}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -598,6 +601,9 @@ EXTENSIONS = {
     *{("BuilderAI", n) for n in (
         "GetModuleName", "GetAIBlock", "GetDependencies",
         "GetDependencyObjects")},
+    # T20 slice 20-W: FloatRangeWatcher's value push, where the deleted
+    # Python method sat.
+    ("FloatRangeWatcher", "_update"),
     # C runtime phase 2 Task 16: ArticulatedPartProperty is ours (BC has no
     # articulation surface), every method an extension.
     *{("ArticulatedPartProperty", n) for n in (

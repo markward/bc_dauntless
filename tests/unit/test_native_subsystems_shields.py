@@ -104,7 +104,7 @@ def test_crossings_are_delivered_after_the_walk_with_values_committed():
             def add_event(evt, _orig=orig):
                 if evt.GetEventType() == et:
                     fired.append((evt.GetFloat().hex(),
-                                  [w._value.hex()
+                                  [w.GetWatchedVariable().hex()
                                    for w in shields._shield_watchers]))
                 return _orig(evt)
 
@@ -117,7 +117,8 @@ def test_crossings_are_delivered_after_the_walk_with_values_committed():
                 shields.GetShieldWatcher(face).AddRangeCheck(
                     0.5, App.FloatRangeWatcher.FRW_ABOVE, evt)
             _tick(CHARGE_TICK)
-            values = [w._value.hex() for w in shields._shield_watchers]
+            values = [w.GetWatchedVariable().hex()
+                      for w in shields._shield_watchers]
             return fired, values, native_subsystems.counts()
 
     fired, values, counts = run()

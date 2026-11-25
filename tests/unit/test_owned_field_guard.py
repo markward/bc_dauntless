@@ -7,8 +7,7 @@ test_path_indirection.py. A line carrying `# owned-guard: <reason>` is exempt.
 
 Blind spots (a hole is not a licence): aliases (`d = obj.__dict__;
 d["_x"]`), `vars(obj)[...]`, non-literal keys, an `in` test only on the
-first Compare operator, an adopted watcher's `_value` (not a listed name),
-and it does not scan tools/.
+first Compare operator, and it does not scan tools/.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import ast
@@ -167,8 +166,7 @@ def test_owned_name_list_matches_the_code():
     for module in (subsystems, weapon_subsystems, ships, objects, nebula,
                    ai):
         for _, cls in inspect.getmembers(module, inspect.isclass):
-            derived.update(n for n, _f in native_combat._owned_fields_of(cls)
-                           if n != "_value")
+            derived.update(n for n, _f in native_combat._owned_fields_of(cls))
     # The torpedo has no owned descriptor (Task 11c: its native record).
     assert not [n for n, v in vars(projectiles.Torpedo).items()
                 if isinstance(v, _h.OwnedDescr)]

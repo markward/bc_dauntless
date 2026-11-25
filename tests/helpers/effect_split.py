@@ -31,7 +31,6 @@ class StandInLoop:
 
     def Stop(self):
         pass
-from engine.appc.float_range_watcher import FloatRangeWatcher
 from tests.helpers import state_probe
 
 
@@ -55,7 +54,6 @@ class Queued:
         self.tick = tick
         self.types = _queued_types()
         self._watching = [0]
-        fire = FloatRangeWatcher._fire
         from engine.appc import effect_queue as eq
         import _dauntless_host as _h
         FIRE_SOUND, LOOP_STOP = eq.FIRE_SOUND, eq.LOOP_STOP
@@ -80,17 +78,22 @@ class Queued:
                                       self.tick()))
             return NotImplemented
 
-        def fire_spy(watcher, pEvent, value, _orig=fire):
+        # A charge watcher's crossings (every event an owned watcher
+        # fires): the watcher's C walk is handed to the TEST-ONLY fire
+        # observer (T20 slice 20-W; watcher_native.h), which wraps it as
+        # the deleted `_fire` spy wrapped each fire.
+        def fire_spy(watcher, old, new, body):
             owned = state_probe.read(watcher, "_owner") is not None
             self._watching[0] += owned
             try:
-                return _orig(watcher, pEvent, value)
+                return body()
             finally:
                 self._watching[0] -= owned
 
         from tests.helpers import hit_present_spy
         hit_present_spy.stub_every_delivery(mp, sound_spy)
-        mp.setattr(FloatRangeWatcher, "_fire", fire_spy)
+        _h.watcher_set_fire_observer(fire_spy)
+        state_probe.restore_on_undo(mp, None, _h.watcher_set_fire_observer)
 
     def takes(self, evt) -> bool:
         """Whether `evt` is a queued kind (see the module docstring)."""

@@ -25,6 +25,7 @@ from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (PowerSubsystem, ShieldSubsystem,
                                     ShipSubsystem)
+from tests.helpers import watcher_members
 
 
 def _row(sub):
@@ -54,9 +55,10 @@ def test_the_generators_seven_are_adopted_and_the_record_owns_them():
     ws = gen.__dict__["_shield_watchers"]
     assert len(ws) == 7 and all(type(w) is FloatRangeWatcher for w in ws)
     for i, w in enumerate(ws):
-        assert w.__dict__["_watch_owner"] is gen
-        assert w.__dict__["_watch_index"] == i
-        assert "_value" not in w.__dict__
+        m = watcher_members.get(w)
+        assert m["watch_owner"] is gen
+        assert m["watch_index"] == i
+        assert not m["has_value"]
     row = _row(gen)
     assert row["shield_watch_ok"] == 1
     assert row["shield_watch_values"] == [0.0] * 7
@@ -64,7 +66,7 @@ def test_the_generators_seven_are_adopted_and_the_record_owns_them():
     ws[2]._update(0.25)
     assert _row(gen)["shield_watch_values"][2] == 0.25
     assert ws[2].GetWatchedVariable() == 0.25
-    assert "_value" not in ws[2].__dict__
+    assert not watcher_members.get(ws[2])["has_value"]
     cid = ws[2].AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, None)
     checks = _row(gen)["shield_watch_checks"]
     assert checks[:2] == [0.0, 0.0] and checks[2:5] == [1.0, 0.5, 2.0]
@@ -97,11 +99,11 @@ def test_the_plants_two_are_adopted_and_the_record_owns_them():
     main = plant.GetMainBatteryWatcher()
     backup = plant.GetBackupBatteryWatcher()
     assert main is plant.__dict__["_main_battery_watcher"]
-    assert (main.__dict__["_watch_index"], backup.__dict__["_watch_index"]) \
-        == (0, 1)
+    assert (watcher_members.get(main)["watch_index"],
+            watcher_members.get(backup)["watch_index"]) == (0, 1)
     backup._update(0.75)
     assert _row(plant)["power_watch_values"] == [0.0, 0.75]
-    assert "_value" not in backup.__dict__
+    assert not watcher_members.get(backup)["has_value"]
     main.AddRangeCheck(0.25, FloatRangeWatcher.FRW_ABOVE, None)
     assert _row(plant)["power_watch_checks"] == [1.0, 0.25, 1.0, 0.0]
 
@@ -113,28 +115,28 @@ def test_a_condition_watcher_is_made_adopted_and_record_owned():
     assert _row(sub)["cond_watch_checks"] == -2
     w = sub.GetConditionWatcher()
     assert sub.GetConditionWatcher() is w
-    assert w.__dict__["_cond_owner"] is sub
+    assert watcher_members.get(w)["cond_owner"] is sub
     assert _row(sub)["cond_watch_checks"] == 0
     assert _row(sub)["cond_watch_value"] == 1.0
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, None)
     assert _row(sub)["cond_watch_checks"] == 1
     sub.SetCondition(25.0)          # the native chain commits the value
     assert w.GetWatchedVariable() == 0.25 == _row(sub)["cond_watch_value"]
-    assert "_value" not in w.__dict__
+    assert not watcher_members.get(w)["has_value"]
     c = sub.GetCombinedPercentageWatcher()
     assert c is not w and _row(sub)["comb_watch_checks"] == 0
 
 
-@pytest.mark.parametrize("write", ["add", "remove", "update", "value"])
+@pytest.mark.parametrize("write", ["add", "remove", "update", "put"])
 def test_an_off_main_write_of_an_adopted_watcher_is_refused_first(write):
     gen = ShieldSubsystem("Shields")
     w = gen.__dict__["_shield_watchers"][1]
     cid = w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, None)
-    before = (_row(gen), dict(w.__dict__["_checks"]))
+    before = (_row(gen), watcher_members.get(w))
     calls = {"add": lambda: w.AddRangeCheck(0.3, 1, None),
              "remove": lambda: w.RemoveRangeCheck(cid),
              "update": lambda: w._update(0.9),
-             "value": lambda: setattr(w, "_value", 0.9)}
+             "put": lambda: watcher_members.put(w, value=0.9)}
     errors = []
 
     def off():
@@ -146,8 +148,8 @@ def test_an_off_main_write_of_an_adopted_watcher_is_refused_first(write):
     t.start()
     t.join()
     assert len(errors) == 1 and "nothing was written" in errors[0], errors
-    assert (_row(gen), dict(w.__dict__["_checks"])) == before
-    assert "_value" not in w.__dict__
+    assert (_row(gen), watcher_members.get(w)) == before
+    assert not watcher_members.get(w)["has_value"]
 
 
 def test_the_parked_record_carries_the_watcher_state():
@@ -179,84 +181,81 @@ def test_the_parked_record_carries_the_watcher_state():
 
 def test_a_delivery_reads_the_watcher_slot_not_an_attribute(monkeypatch):
     """SHIELD_CROSS's C body reads the generator's `_shield_watchers` from
-    its slot: a class attribute shadowing the name is not what it reads."""
+    its slot: a class attribute shadowing the name is not what it reads.
+    (The walk is seen through the TEST-ONLY fire observer: T20 slice 20-W
+    made it the watcher's C walk.)"""
     gen = ShieldSubsystem("Shields")
     ship = ShipClass()
     ship.SetShieldSubsystem(gen)
     w = gen.__dict__["_shield_watchers"][3]
     seen = []
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed",
-                        lambda self, old, new: seen.append(self))
+    _h.watcher_set_fire_observer(
+        lambda ww, old, new, body: seen.append((ww, old, new)))
     decoy = [FloatRangeWatcher() for _ in range(7)]
     monkeypatch.setattr(ShieldSubsystem, "_shield_watchers",
                         property(lambda self: decoy), raising=False)
     eq.emit(eq.SHIELD_CROSS, gen, 3, 0.6, 0.4)
     eq.flush(boundary=False)
-    assert seen == [w]
+    assert seen == [(w, 0.6, 0.4)]
 
 
 # --- the push HOLDS what it reads across Python (checkpoint A sweep A9a 3) --
 
-def test_the_push_holds_a_watcher_its_index_check_replaces():
-    """The push's index check can run Python (`__index__`) that replaces an
-    entry of the generator's list. The push read its seven before that, so
-    it holds each: the replaced watcher is alive until the push returns
+class _Below:
+    """A patched FRW_BELOW whose `__eq__` (the push's direction compare,
+    which runs Python) calls `act` once, while armed."""
+
+    def __init__(self, act):
+        self.act, self.armed, self.done = act, False, False
+
+    def __eq__(self, other):
+        if self.armed and not self.done:
+            self.done = True
+            self.act()
+        return other == 2
+
+    __hash__ = None
+
+
+def test_the_push_holds_a_watcher_a_direction_compare_replaces(monkeypatch):
+    """The push's direction compare can run Python that replaces an entry
+    of the generator's list. The push read its seven before that, so it
+    holds each: the replaced watcher is alive until the push returns
     (borrowed, it was freed and then read and written)."""
     gen = ShieldSubsystem("Shields")
     ws = gen.__dict__["_shield_watchers"]
     seen = {}
 
-    class Idx:
-        def __index__(self):
-            if "alive" not in seen:
-                old = weakref.ref(ws[3])
-                fresh = FloatRangeWatcher(0.0)
-                fresh.__dict__["_watch_owner"] = gen
-                fresh.__dict__["_watch_index"] = 3
-                ws[3] = fresh
-                gc.collect()
-                seen["alive"] = old() is not None
-                seen["old"] = old
-            return 0
-
-    ws[0].__dict__["_watch_index"] = Idx()
-    cid = ws[2].AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, None)
+    def replace():
+        old = weakref.ref(ws[3])
+        ws[3] = FloatRangeWatcher(0.0)
+        gc.collect()
+        seen["alive"] = old() is not None
+        seen["old"] = old
+    below = _Below(replace)
+    monkeypatch.setattr(FloatRangeWatcher, "FRW_BELOW", below)
+    below.armed = True
+    cid = ws[0].AddRangeCheck(0.5, 2, None)
     assert seen["alive"] is True
     gc.collect()
     assert seen["old"]() is None          # released when the push ended
-    ws[0].__dict__["_watch_index"] = 0
-    ws[2].RemoveRangeCheck(cid)
-    assert _row(gen)["shield_watch_ok"] == 1
+    ws[0].RemoveRangeCheck(cid)            # a slot this owner did not adopt
+    assert _row(gen)["shield_watch_ok"] == 0
 
 
-def test_the_push_holds_a_check_entry_across_the_direction_compare(monkeypatch):
-    """A direction constant's reflected `__eq__` can empty the watcher's
-    checks while the push is reading one: the entry is held across the
-    compare (its event is alive inside it)."""
+def test_the_encode_reads_a_snapshot_of_the_checks(monkeypatch):
+    """A direction compare that removes the very check being encoded (and
+    so re-encodes, nested) cannot corrupt the walk: the encode reads a copy
+    of the checks, and the next push encodes what is registered then."""
     gen = ShieldSubsystem("Shields")
     w = gen.__dict__["_shield_watchers"][2]
-    seen = {}
-
-    class Event:
-        pass
-
-    class Below:
-        def __eq__(self, other):
-            if "alive" not in seen and seen.get("armed"):
-                w.__dict__["_checks"] = {}
-                gc.collect()
-                seen["alive"] = seen["event"]() is not None
-            return other == 2
-
-        __hash__ = None
-
-    ev = Event()
-    seen["event"] = weakref.ref(ev)
-    monkeypatch.setattr(FloatRangeWatcher, "FRW_BELOW", Below())
-    w.__dict__["_checks"][1] = (0.5, 2, ev)
-    del ev
-    seen["armed"] = True
+    below = _Below(lambda: w.RemoveRangeCheck(first))
+    monkeypatch.setattr(FloatRangeWatcher, "FRW_BELOW", below)
+    first = w.AddRangeCheck(0.5, 2, None)
+    second = w.AddRangeCheck(0.25, 1, None)
+    below.armed = True
     w.RemoveRangeCheck(99)                 # no such check: a re-encode only
-    assert seen["alive"] is True
-    gc.collect()
-    assert seen["event"]() is None
+    assert below.done
+    assert list(watcher_members.get(w)["checks"]) == [second]
+    w.RemoveRangeCheck(99)
+    assert _row(gen)["shield_watch_checks"][2:5] == [1.0, 0.25, 1.0]

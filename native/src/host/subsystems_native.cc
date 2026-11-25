@@ -31,6 +31,7 @@
 #include "sensor_contacts_native.h"
 #include "sensor_queries.h"
 #include "store_offmain.h"
+#include "watcher_native.h"
 
 #include "dauntless/combat/impulse.h"
 #include "dauntless/combat/py_math.h"
@@ -64,7 +65,7 @@ struct Names {
         *parent_subsystem_keep, *parent_ship_keep, *property_keep, *children_keep,
         *condition_watcher, *combined_watcher, *shield_watchers, *main_battery_watcher,
         *backup_battery_watcher, *queue_keep, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
-        *update, *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
+        *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
         *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
         *IsDisabled, *IsDestroyed, *placement_keep;
 } n{};
@@ -74,24 +75,6 @@ PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
 // `module.attr` / `module.fn(*args)`, NEW, read at each call (callout.h).
 using callout::call_mod;
 using callout::mod_attr;
-
-// `obj.<name>(*args)` by attribute (a callout: an SDK post, a delivery body
-// of Task 10's): a NEW reference, or nullptr.
-PyObject* call_attr(PyObject* obj, PyObject* name, std::initializer_list<PyObject*> args) {
-    PyObject* f = PyObject_GetAttr(obj, name);
-    if (f == nullptr) return nullptr;
-    std::vector<PyObject*> v(args);
-    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
-    Py_DECREF(f);
-    return r;
-}
-
-int call_attr_void(PyObject* obj, PyObject* name, std::initializer_list<PyObject*> args) {
-    PyObject* r = call_attr(obj, name, args);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
-}
 
 // The deleted `self._fire(<event_attr>)`: the subsystem event post, C
 // (subsystem_deliveries.h; a cloak's marks the contact list dirty first).
@@ -524,7 +507,7 @@ PyObject* chain_set_condition(PyObject* self, PyObject* value, PyObject* killer,
     Py_RETURN_NONE;
 }
 
-// ── THE WATCHERS (C runtime phase 2 Task 10 fix round 1) ───────────────────
+// ── THE WATCHERS (C runtime phase 2 Task 10 fix round 1; T20 slice 20-W) ───
 // A subsystem's FloatRangeWatchers are Python-object slots in its instance
 // dict (`_condition_watcher`, `_combined_watcher`; a shield generator's
 // seven `_shield_watchers`; a plant's `_main_battery_watcher` /
@@ -532,65 +515,35 @@ PyObject* chain_set_condition(PyObject* self, PyObject* value, PyObject* killer,
 // native pieces read is the record's: a condition watcher's check count and
 // value (SubsystemRow cond_watch_* / comb_watch_*), the generator's and the
 // plant's ok flag, values and encoded checks (SubsystemShields
-// shield_watch_*, SubsystemPowerPlant power_watch_*). The deleted
-// CondWatcherField / ShieldWatchersField / PowerWatcherField and their
-// adopt / push / hand-back machinery (native_combat) are these C writers.
-// A pulse cannon's charge watcher (weapons_native.cc THE PULSE CANNON'S
-// CHARGE WATCHER, its `_owner`, made by weapon_init) is the same pattern
-// through the same four functions, its state the pulse record's
-// `_watch_checks` / `_watch_value` (Task 11, ruling T10-2; adopted_of's
-// kind 3): ONE adoption rule (adopted_of), ONE thread-first guard.
+// shield_watch_*, SubsystemPowerPlant power_watch_*). A pulse cannon's
+// charge watcher (weapons_native.cc THE PULSE CANNON'S CHARGE WATCHER, its
+// `owner`, made by weapon_init) is the same pattern, its state the pulse
+// record's `_watch_checks` / `_watch_value` (Task 11, ruling T10-2;
+// adopted_of's kind 3). The watcher itself is a native type since T20
+// slice 20-W (watcher_native.h): its checks, its own value and its adoption
+// are its C struct's, and THE ONE ADOPTION RULE is watcher::adopted_of.
 //   ADOPTION  only C makes a subsystem's watchers (its __init__, the lazy
 //             GetConditionWatcher / GetCombinedPercentageWatcher) and adopts
-//             them: the watcher's `_cond_owner` / `_cond_which` or
-//             `_watch_owner` / `_watch_index`, then its state into the
+//             them (watcher::adopt: `cond_owner` / `cond_which` or
+//             `watch_owner` / `watch_index`), then its state into the
 //             record, whose value the record OWNS from then on (the
-//             watcher's own `_value` copy goes; FloatRangeWatcher._value
-//             reads and writes the record through subsystem_watcher_value
-//             / _set_value).
-//   CHANGES   FloatRangeWatcher.AddRangeCheck / RemoveRangeCheck call
-//             subsystem_watcher_changed, which re-encodes its owner's state.
-//   THREADS   subsystem_watcher_guard, called FIRST by every watcher write
-//             of an adopted watcher, refuses off the main thread (nothing
-//             written); the record writes refuse too (wrec).
+//             watcher's own value is dropped; its value reads and writes
+//             are watcher_record_value / watcher_record_write).
+//   CHANGES   AddRangeCheck / RemoveRangeCheck call watcher_changed, which
+//             re-encodes its owner's state.
+//   THREADS   every write of an adopted watcher checks its owner's rule
+//             FIRST (watcher::guard), nothing written off the main thread;
+//             the record writes refuse too (wrec).
 //   PARKING   the state is numbers in the record (no handle), so it moves
 //             whole with the parked record and its watchers keep reading it.
 // A slot assigned by hand runs no code here: the new watcher is not adopted
 // and the record does not follow it (no engine code or SDK setter writes
-// one). At the owner's next push, an encoding the record cannot hold (a
-// watcher whose `_checks` or `_value` was replaced behind its methods, a
-// slot holding a watcher this owner did not adopt) writes not ok (0) for
-// the generator and the plant, the rest of their state kept
-// (push_owned_watch), and raises TypeError for a condition watcher
-// (push_cond_watch).
+// one). At the owner's next push, a slot holding what this owner did not
+// adopt (or no list of seven) writes not ok (0) for the generator and the
+// plant, the rest of their state kept (push_owned_watch), and a condition
+// slot holding no watcher raises TypeError (push_cond_watch).
 
 namespace {
-
-PyObject* g_frw = nullptr;  // FloatRangeWatcher (strong, at first use)
-
-struct WatchNames {
-    PyObject *cond_owner, *cond_which, *watch_owner, *watch_index, *checks, *value, *owner,
-        *charge_watcher;
-} wn{};
-
-int watch_names() {
-    if (wn.cond_owner != nullptr) return 0;
-    struct {
-        PyObject** slot;
-        const char* text;
-    } const t[] = {{&wn.cond_owner, "_cond_owner"}, {&wn.cond_which, "_cond_which"},
-                   {&wn.watch_owner, "_watch_owner"}, {&wn.watch_index, "_watch_index"},
-                   {&wn.checks, "_checks"},         {&wn.value, "_value"},
-                   {&wn.owner, "_owner"},           {&wn.charge_watcher, "_charge_watcher"}};
-    for (const auto& e : t)
-        if ((*e.slot = intern(e.text)) == nullptr) return -1;
-    return 0;
-}
-
-PyObject* frw_cls() {
-    if (g_frw == nullptr) g_frw = mod_attr("engine.appc.float_range_watcher", "FloatRangeWatcher");
-    return g_frw;
-}
 
 // `w.__dict__`, BORROWED (nullptr when it has none).
 PyObject* dict_of(PyObject* w) {
@@ -605,123 +558,12 @@ PyObject* dget(PyObject* d, PyObject* name) {
     return v;
 }
 
-// Who adopted `w`: 0 nobody, 1 a condition watcher (*owner, *which), 2 an
-// owned one (*owner, *index), 3 a pulse cannon's charge watcher (*owner the
-// cannon whose `_charge_watcher` slot holds `w`, made and adopted by its C
-// weapon_init: weapons_native.cc THE PULSE CANNON'S CHARGE WATCHER, ruling
-// T10-2); owner BORROWED. -1 an error. THE ONE ADOPTION RULE: every
-// FloatRangeWatcher write asks it (a watcher with a hand-set `_owner` whose
-// cannon slot does not hold it -- a test fixture's `owner=` -- is nobody's).
-int adopted_of(PyObject* w, PyObject** owner, long* slot) {
-    if (watch_names() < 0) return -1;
-    PyObject* d = dict_of(w);
-    PyObject* o = dget(d, wn.cond_owner);
-    if (o != nullptr && o != Py_None) {
-        PyObject* which = dget(d, wn.cond_which);
-        *owner = o;
-        *slot = which != nullptr ? PyLong_AsLong(which) : 0;
-        if (*slot == -1 && PyErr_Occurred()) return -1;
-        return 1;
-    }
-    o = dget(d, wn.watch_owner);
-    if (o != nullptr && o != Py_None) {
-        PyObject* idx = dget(d, wn.watch_index);
-        *owner = o;
-        *slot = idx != nullptr ? PyLong_AsLong(idx) : -1;
-        if (*slot == -1 && PyErr_Occurred()) return -1;
-        return 2;
-    }
-    o = dget(d, wn.owner);
-    if (o != nullptr && o != Py_None) {
-        PyObject* held = slot_get(o, wn.charge_watcher);
-        if (held == nullptr && PyErr_Occurred()) return -1;
-        if (held == w) {
-            *owner = o;
-            *slot = 0;
-            return 3;
-        }
-    }
-    return 0;
-}
-
-// A new FloatRangeWatcher(initial), NEW.
-PyObject* new_watcher(double initial) {
-    PyObject* cls = frw_cls();
-    if (cls == nullptr) return nullptr;
-    PyObject* v = PyFloat_FromDouble(initial);
-    if (v == nullptr) return nullptr;
-    PyObject* w = PyObject_CallOneArg(cls, v);
-    Py_DECREF(v);
-    return w;
-}
-
-// The watcher's own `_value` copy (its dict), BORROWED, or nullptr.
-PyObject* own_value(PyObject* w) { return dget(dict_of(w), wn.value); }
-
-int drop_own_value(PyObject* w) {
-    PyObject* d = dict_of(w);
-    if (dget(d, wn.value) == nullptr) return 0;
-    return PyDict_DelItem(d, wn.value);
-}
-
-// The record's encoding of `w`'s checks appended to *out (count, then per
-// check threshold and direction code: 2 FRW_BELOW, 1 FRW_ABOVE, 3 any
-// other, FloatRangeWatcher._crossed's order of tests). 1, 0 not
-// representable, -1 an error.
-int encode_checks(PyObject* w, std::vector<double>* out, std::size_t* count) {
-    PyObject* cd = dget(dict_of(w), wn.checks);
-    if (cd == nullptr || !PyDict_CheckExact(cd)) return 0;
-    *count = static_cast<std::size_t>(PyDict_GET_SIZE(cd));
-    if (out == nullptr) return 1;
-    PyObject* cls = frw_cls();
-    if (cls == nullptr) return -1;
-    PyObject* below = PyObject_GetAttrString(cls, "FRW_BELOW");
-    PyObject* above = below ? PyObject_GetAttrString(cls, "FRW_ABOVE") : nullptr;
-    if (above == nullptr) {
-        Py_XDECREF(below);
-        return -1;
-    }
-    out->push_back(static_cast<double>(*count));
-    Py_ssize_t pos = 0;
-    PyObject *k, *e;
-    int ok = 1;
-    // The compares below may run Python (a direction constant's reflected
-    // __eq__) that empties or replaces the checks: the dict and the entry
-    // being read are HELD across them (checkpoint A sweep A9a item 3).
-    Py_INCREF(cd);
-    while (ok == 1 && PyDict_Next(cd, &pos, &k, &e)) {
-        if (!PyTuple_CheckExact(e) || PyTuple_GET_SIZE(e) != 3 ||
-            !PyFloat_CheckExact(PyTuple_GET_ITEM(e, 0)) ||
-            !PyLong_CheckExact(PyTuple_GET_ITEM(e, 1))) {
-            ok = 0;
-            break;
-        }
-        Py_INCREF(e);
-        PyObject* d = PyTuple_GET_ITEM(e, 1);
-        const int b = PyObject_RichCompareBool(d, below, Py_EQ);
-        const int a = b == 1 ? 0 : PyObject_RichCompareBool(d, above, Py_EQ);
-        if (b < 0 || a < 0) {
-            Py_DECREF(e);
-            ok = -1;
-            break;
-        }
-        out->push_back(PyFloat_AS_DOUBLE(PyTuple_GET_ITEM(e, 0)));
-        out->push_back(b == 1 ? 2.0 : a == 1 ? 1.0 : 3.0);
-        Py_DECREF(e);
-    }
-    Py_DECREF(cd);
-    Py_DECREF(below);
-    Py_DECREF(above);
-    return ok;
-}
-
 // The owner's watchers in index order, each HELD (a strong reference, or
 // nullptr for an empty plant slot), or false: a generator's
 // `_shield_watchers` (a list of seven), a plant's two slots. Held, not
-// borrowed: the push's checks run Python (an index's __index__, a
-// direction's __eq__) that can replace an entry of the owner's list, and
-// the push drops each watcher's value copy afterwards (checkpoint A sweep
-// A9a item 3). Runs no Python.
+// borrowed: the push's direction compares run Python (a patched FRW_*
+// constant's __eq__) that can replace an entry of the owner's list
+// (checkpoint A sweep A9a item 3). Runs no Python.
 struct HeldWatchers {
     std::vector<PyObject*> ws;
     HeldWatchers() = default;
@@ -759,72 +601,62 @@ bool owned_watchers(PyObject* owner, const Row& r, HeldWatchers* held) {
 
 // The generator's or the plant's whole watcher state into its record (the
 // deleted push_shield_watch / push_power_watch): ok 1 when every watcher is
-// a FloatRangeWatcher this owner adopted at its index, its values (its own
-// copy, else the record's) and its encoded checks; else ok 0, the rest
-// kept -- a generator whose `_shield_watchers` is no list of seven too
-// (checkpoint A sweep 10f-M2). On ok the record owns every value (each copy
-// dropped). Another kind writes nothing. 0, or -1.
+// a FloatRangeWatcher (that exact class) this owner adopted at its index
+// and nobody else's, its values (its own, else the record's) and its
+// encoded checks; else ok 0, the rest kept -- a generator whose
+// `_shield_watchers` is no list of seven too (checkpoint A sweep 10f-M2).
+// On ok the record owns every value (each own value dropped). Another kind
+// writes nothing. 0, or -1.
 int push_owned_watch(PyObject* owner) {
-    if (watch_names() < 0) return -1;
     const Row* cr = rrec(owner);
     if (cr == nullptr) return -1;
     const bool shields = cr->kind() == cb::SubsystemKind::Shields;
     if (!shields && cr->kind() != cb::SubsystemKind::PowerPlant) return 0;
     HeldWatchers held;   // released last: after the record's last use
-    int ok = owned_watchers(owner, *cr, &held) ? 1 : 0;
+    bool ok = owned_watchers(owner, *cr, &held);
     const std::vector<PyObject*>& ws = held.ws;
-    // A copy: the checks below may run Python (an index's __index__, a
-    // direction's __eq__) that moves the row (OD-R7).
+    // A copy: the encodes below may run Python (a direction's __eq__) that
+    // moves the row (OD-R7).
     const std::vector<double> old =
         shields ? cr->shields().shield_watch_values : cr->plant().power_watch_values;
     cr = nullptr;
-    PyObject* cls = frw_cls();
+    PyObject* cls = watcher::python_class();
     if (cls == nullptr) return -1;
     std::vector<double> values, checks;
-    for (std::size_t i = 0; ok == 1 && i < ws.size(); ++i) {
+    for (std::size_t i = 0; ok && i < ws.size(); ++i) {
         PyObject* w = ws[i];
-        PyObject* d = w != nullptr ? dict_of(w) : nullptr;
-        PyObject* o = dget(d, wn.watch_owner);
-        PyObject* idx = dget(d, wn.watch_index);
-        PyObject* co = dget(d, wn.cond_owner);
-        PyObject* wo = dget(d, wn.owner);
+        PyObject* o = nullptr;
+        long idx = -1;
+        bool other = false;
+        if (w != nullptr && watcher::is_watcher(w)) watcher::owned_fields(w, &o, &idx, &other);
         if (w == nullptr || Py_TYPE(w) != reinterpret_cast<PyTypeObject*>(cls) || o != owner ||
-            idx == nullptr || PyLong_AsLong(idx) != static_cast<long>(i) ||
-            (co != nullptr && co != Py_None) || (wo != nullptr && wo != Py_None)) {
-            if (PyErr_Occurred()) return -1;
-            ok = 0;
+            idx != static_cast<long>(i) || other) {
+            ok = false;
             break;
         }
-        PyObject* v = own_value(w);
-        if (v != nullptr) {
-            if (!PyFloat_CheckExact(v)) {
-                ok = 0;
-                break;
-            }
-            values.push_back(PyFloat_AS_DOUBLE(v));
-        } else if (i < old.size()) {
-            values.push_back(old[i]);
-        } else {
-            ok = 0;
+        double v;
+        if (watcher::own_value(w, &v) == 1) values.push_back(v);
+        else if (i < old.size()) values.push_back(old[i]);
+        else {
+            ok = false;
             break;
         }
-        std::size_t count = 0;
-        ok = encode_checks(w, &checks, &count);
+        double count = 0.0;
+        if (watcher::encode_checks(w, &count, &checks) < 0) return -1;
     }
-    if (ok < 0) return -1;
     bool row;
     Row* r = wrec(owner, "a watcher's push", &row);
     if (r == nullptr) return -1;
     if (shields) {
         Shields& sh = r->shields_mut();
-        sh.shield_watch_ok = ok;
+        sh.shield_watch_ok = ok ? 1 : 0;
         if (ok) {
             sh.shield_watch_values = values;
             sh.shield_watch_checks = checks;
         }
     } else {
         Plant& pl = r->plant_mut();
-        pl.power_watch_ok = ok;
+        pl.power_watch_ok = ok ? 1 : 0;
         if (ok) {
             pl.power_watch_values = values;
             pl.power_watch_checks = checks;
@@ -832,39 +664,28 @@ int push_owned_watch(PyObject* owner) {
     }
     wrote(row);
     if (ok)
-        for (PyObject* w : ws)
-            if (drop_own_value(w) < 0) return -1;
+        for (PyObject* w : ws) watcher::drop_own_value(w);
     return 0;
 }
 
 // The condition watcher `which` (0 GetConditionWatcher's, 1 the combined
 // one) into the record (the deleted push_cond_watch): its check count (-2
-// for no watcher) and value; the record owns the value. 0, or -1 (TypeError
-// for a state it cannot hold).
+// for no watcher) and value; the record owns the value. 0, or -1
+// (TypeError for a slot holding no watcher).
 int push_cond_watch(PyObject* sub, long which) {
-    if (watch_names() < 0) return -1;
     PyObject* w = dget(dict_of(sub), which == 0 ? n.condition_watcher : n.combined_watcher);
     std::int64_t checks = -2;
     double value = 0.0;
-    bool has_value = false;
+    bool has_value = true;   // none: 0.0
     if (w != nullptr && w != Py_None) {
-        std::size_t count = 0;
-        const int ok = encode_checks(w, nullptr, &count);
-        if (ok < 0) return -1;
-        PyObject* v = own_value(w);
-        if (ok == 0 || (v != nullptr && !PyFloat_CheckExact(v))) {
+        if (!watcher::is_watcher(w)) {
             PyErr_Format(PyExc_TypeError,
                          "%.200s: condition watcher state not representable",
                          Py_TYPE(sub)->tp_name);
             return -1;
         }
-        checks = static_cast<std::int64_t>(count);
-        if (v != nullptr) {
-            value = PyFloat_AS_DOUBLE(v);
-            has_value = true;
-        }
-    } else {
-        has_value = true;   // none: 0.0
+        checks = watcher::check_count(w);
+        has_value = watcher::own_value(w, &value) == 1;
     }
     bool row;
     Row* r = wrec(sub, "a condition watcher's push", &row);
@@ -872,37 +693,11 @@ int push_cond_watch(PyObject* sub, long which) {
     (which == 0 ? r->cond_watch_checks : r->comb_watch_checks) = checks;
     if (has_value) (which == 0 ? r->cond_watch_value : r->comb_watch_value) = value;
     wrote(row);
-    return w != nullptr && w != Py_None ? drop_own_value(w) : 0;
-}
-
-// `w` adopted as `owner`'s condition watcher `which` (`kind` 1) or its
-// owned watcher at `index` (`kind` 2): the watcher's own fields.
-int adopt(PyObject* w, PyObject* owner, int kind, long slot) {
-    if (watch_names() < 0) return -1;
-    PyObject* idx = PyLong_FromLong(slot);
-    if (idx == nullptr) return -1;
-    int rc;
-    if (kind == 1)
-        rc = PyObject_SetAttr(w, wn.cond_owner, owner) < 0 ? -1
-             : PyObject_SetAttr(w, wn.cond_which, idx);
-    else
-        rc = PyObject_SetAttr(w, wn.watch_owner, owner) < 0 ? -1
-             : PyObject_SetAttr(w, wn.watch_index, idx);
-    Py_DECREF(idx);
-    return rc;
+    if (w != nullptr && w != Py_None) watcher::drop_own_value(w);
+    return 0;
 }
 
 namespace {
-
-// THE MAIN-THREAD RULE for a watcher write: 0 on the main thread or for a
-// watcher no subsystem adopted, -1 (RuntimeError) off it.
-int watcher_guard(PyObject* w) {
-    PyObject* owner = nullptr;
-    long slot = 0;
-    const int k = adopted_of(w, &owner, &slot);
-    if (k <= 0) return k;
-    return main_only(owner, "FloatRangeWatcher (a subsystem's watcher)");
-}
 
 // `w = self.<attr>; if w is None: w = self.<attr> = FloatRangeWatcher(pct)`,
 // adopted, its state the record's.
@@ -913,10 +708,10 @@ PyObject* lazy_watcher(PyObject* self, PyObject* attr) {
     if (main_only(self, "GetConditionWatcher") < 0) return nullptr;
     double pct;
     if (condition_percentage(self, &pct) < 0) return nullptr;
-    PyObject* made = new_watcher(pct);
+    PyObject* made = watcher::make(pct);
     if (made == nullptr) return nullptr;
     const long which = attr == n.condition_watcher ? 0 : 1;
-    if (adopt(made, self, 1, which) < 0 || slot_set(self, attr, made) < 0 ||
+    if (watcher::adopt(made, self, 1, which) < 0 || slot_set(self, attr, made) < 0 ||
         push_cond_watch(self, which) < 0) {
         Py_DECREF(made);
         return nullptr;
@@ -929,8 +724,8 @@ int init_owned_watchers(PyObject* self, bool shields) {
     std::vector<PyObject*> made;
     const int k = shields ? 7 : 2;
     for (int i = 0; i < k; ++i) {
-        PyObject* w = new_watcher(0.0);
-        if (w == nullptr || adopt(w, self, 2, i) < 0) {
+        PyObject* w = watcher::make(0.0);
+        if (w == nullptr || watcher::adopt(w, self, 2, i) < 0) {
             Py_XDECREF(w);
             for (PyObject* m : made) Py_DECREF(m);
             return -1;
@@ -958,11 +753,30 @@ int init_owned_watchers(PyObject* self, bool shields) {
     return rc < 0 ? -1 : push_owned_watch(self);
 }
 
-// The record's value of an adopted watcher: 1 with *out, 0 none to read.
-int watcher_record_value(PyObject* w, double* out) {
+// A pulse cannon's adopted charge watcher added or removed a check: the
+// pulse record's `_watch_checks` = its check count (the count K0 reads to
+// stand in for the watcher line). Thread first, nothing written off it.
+int write_charge_watch_checks(PyObject* cannon, PyObject* w) {
+    if (main_only(cannon, "charge watcher") < 0) return -1;
+    const std::int64_t count = watcher::check_count(w);
+    bool row;
+    Row* r = wrec(cannon, "charge watcher", &row);
+    if (r == nullptr) return -1;
+    Pulse* p = part_mut<Pulse>(*r, "charge watcher");
+    if (p == nullptr) return -1;
+    p->_watch_checks = count;
+    wrote(row);
+    return 0;
+}
+
+}  // namespace
+
+// ── The watcher's record calls (watcher_native.cc; exported below) ─────────
+
+int record_value(PyObject* w, double* out) {
     PyObject* owner = nullptr;
     long slot = 0;
-    const int k = adopted_of(w, &owner, &slot);
+    const int k = watcher::adopted_of(w, &owner, &slot);
     if (k <= 0) return k;
     if (is_subsystem(owner) != 1) return 0;
     const Row* r = rrec(owner);
@@ -984,83 +798,20 @@ int watcher_record_value(PyObject* w, double* out) {
     return 1;
 }
 
-}  // namespace
-
-// ── The watcher module functions (FloatRangeWatcher's calls) ────────────────
-
-namespace {
-
-// A pulse cannon's adopted charge watcher added or removed a check: the
-// pulse record's `_watch_checks` = its check count (the count K0 reads to
-// stand in for the watcher line). Thread first, nothing written off it.
-int write_charge_watch_checks(PyObject* cannon, PyObject* w) {
-    if (main_only(cannon, "charge watcher") < 0) return -1;
-    PyObject* cd = dget(dict_of(w), wn.checks);
-    const std::int64_t count = cd != nullptr && PyDict_Check(cd) ? PyDict_GET_SIZE(cd) : 0;
-    bool row;
-    Row* r = wrec(cannon, "charge watcher", &row);
-    if (r == nullptr) return -1;
-    Pulse* p = part_mut<Pulse>(*r, "charge watcher");
-    if (p == nullptr) return -1;
-    p->_watch_checks = count;
-    wrote(row);
-    return 0;
-}
-
-PyObject* py_watcher_guard(PyObject*, PyObject* w) {
-    if (watcher_guard(w) < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-// A check added or removed: the owner's state re-encoded.
-PyObject* py_watcher_changed(PyObject*, PyObject* w) {
+int record_write(PyObject* w, double v) {
     PyObject* owner = nullptr;
     long slot = 0;
-    const int k = adopted_of(w, &owner, &slot);
-    if (k < 0) return nullptr;
-    if (k == 0 || is_subsystem(owner) != 1) Py_RETURN_NONE;
-    Py_INCREF(owner);
-    const int rc = k == 1   ? push_cond_watch(owner, slot)
-                   : k == 3 ? write_charge_watch_checks(owner, w)
-                            : push_owned_watch(owner);
-    Py_DECREF(owner);
-    if (rc < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-PyObject* py_watcher_value(PyObject*, PyObject* w) {
-    double v = 0.0;
-    const int got = watcher_record_value(w, &v);
-    if (got < 0) return nullptr;
-    if (got == 0) {
-        PyErr_SetString(PyExc_AttributeError, "_value");
-        return nullptr;
-    }
-    return PyFloat_FromDouble(v);
-}
-
-// `w._value = value` for an adopted watcher: the record's (True); False
-// when no subsystem adopted it (its own dict keeps it).
-PyObject* py_watcher_set_value(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2) {
-        PyErr_SetString(PyExc_TypeError, "subsystem_watcher_set_value(w, value)");
-        return nullptr;
-    }
-    PyObject* owner = nullptr;
-    long slot = 0;
-    const int k = adopted_of(args[0], &owner, &slot);
-    if (k < 0) return nullptr;
-    if (k == 0 || is_subsystem(owner) != 1) Py_RETURN_FALSE;
+    const int k = watcher::adopted_of(w, &owner, &slot);
+    if (k < 0) return -1;
+    if (k == 0 || is_subsystem(owner) != 1) return 0;
     if (main_only(owner, k == 3 ? "charge watcher" : "FloatRangeWatcher._value") < 0)
-        return nullptr;  // first
-    double v;
-    if (to_double(args[1], &v) < 0) return nullptr;
+        return -1;  // first
     bool row;
     Row* r = wrec(owner, "FloatRangeWatcher._value", &row);
-    if (r == nullptr) return nullptr;
+    if (r == nullptr) return -1;
     if (k == 3) {
         Pulse* p = part_mut<Pulse>(*r, "charge watcher");
-        if (p == nullptr) return nullptr;
+        if (p == nullptr) return -1;
         p->_watch_value = v;
     } else if (k == 1) {
         (slot == 0 ? r->cond_watch_value : r->comb_watch_value) = v;
@@ -1070,15 +821,27 @@ PyObject* py_watcher_set_value(PyObject*, PyObject* const* args, Py_ssize_t narg
         else if (r->kind() == cb::SubsystemKind::PowerPlant)
             vals = &r->plant_mut().power_watch_values;
         if (vals == nullptr || slot < 0 || static_cast<std::size_t>(slot) >= vals->size())
-            Py_RETURN_FALSE;
+            return 0;
         (*vals)[static_cast<std::size_t>(slot)] = v;
     }
     wrote(row);
-    if (drop_own_value(args[0]) < 0) return nullptr;
-    Py_RETURN_TRUE;
+    watcher::drop_own_value(w);
+    return 1;
 }
 
-}  // namespace
+int changed_watcher(PyObject* w) {
+    PyObject* owner = nullptr;
+    long slot = 0;
+    const int k = watcher::adopted_of(w, &owner, &slot);
+    if (k < 0) return -1;
+    if (k == 0 || is_subsystem(owner) != 1) return 0;
+    Py_INCREF(owner);
+    const int rc = k == 1   ? push_cond_watch(owner, slot)
+                   : k == 3 ? write_charge_watch_checks(owner, w)
+                            : push_owned_watch(owner);
+    Py_DECREF(owner);
+    return rc;
+}
 
 // ── Cloak constants (read through the instance, as the bodies) ─────────────
 
@@ -3132,10 +2895,7 @@ PyObject* sh_set_current_shields(PyObject* self, PyObject* const* args, Py_ssize
     PyObject* w = shield_watcher(self, f);
     double pct = 0.0;
     int rc = w == nullptr ? -1 : single_percentage(self, f, &pct);
-    PyObject* p = rc == 0 ? PyFloat_FromDouble(pct) : nullptr;
-    if (p != nullptr) rc = call_attr_void(w, n.update, {p});
-    else rc = -1;
-    Py_XDECREF(p);
+    if (rc == 0) rc = watcher::native_update(w, pct, "SetCurrentShields");
     Py_XDECREF(w);
     Py_DECREF(f);
     if (rc < 0) return nullptr;
@@ -3145,9 +2905,7 @@ PyObject* sh_set_current_shields(PyObject* self, PyObject* const* args, Py_ssize
     Py_XDECREF(six);
     if (all == nullptr) return nullptr;
     rc = shield_percentage(self, &pct);
-    p = rc == 0 ? PyFloat_FromDouble(pct) : nullptr;
-    rc = p != nullptr ? call_attr_void(all, n.update, {p}) : -1;
-    Py_XDECREF(p);
+    if (rc == 0) rc = watcher::native_update(all, pct, "SetCurrentShields");
     Py_DECREF(all);
     if (rc < 0) return nullptr;
     Py_RETURN_NONE;
@@ -5458,20 +5216,6 @@ PyMethodDef kDefs[] = {
     {"subsystem_set_max_condition",
      cxx_errors::meth<&py_set_max_condition>(),
      METH_FASTCALL, "subsystem_set_max_condition(sub, value): SetMaxCondition's C function."},
-    {"subsystem_watcher_guard", cxx_errors::meth<&py_watcher_guard>(), METH_O,
-     "subsystem_watcher_guard(w): FloatRangeWatcher's first step on every write: "
-     "RuntimeError off the main thread for a watcher a subsystem adopted."},
-    {"subsystem_watcher_changed", cxx_errors::meth<&py_watcher_changed>(), METH_O,
-     "subsystem_watcher_changed(w): a check added or removed: its owner's watcher "
-     "state into the record."},
-    {"subsystem_watcher_value", cxx_errors::meth<&py_watcher_value>(), METH_O,
-     "subsystem_watcher_value(w): an adopted watcher's value, the record's "
-     "(AttributeError: none to read)."},
-    {"subsystem_watcher_set_value",
-     cxx_errors::meth<&py_watcher_set_value>(),
-     METH_FASTCALL,
-     "subsystem_watcher_set_value(w, value): an adopted watcher's value into the "
-     "record (True), else False (its own dict keeps it)."},
     {"subsystem_repair_priority_event",
      cxx_errors::meth<&rp_priority_event>(),
      METH_FASTCALL,
@@ -5532,7 +5276,6 @@ int install(PyObject* module) {
         {&n.GetParentSubsystem, "GetParentSubsystem"},
         {&n.parent_ship, "_parent_ship"},
         {&n.parent_subsystem, "_parent_subsystem"},
-        {&n.update, "_update"},
         {&n.CLOAK_DECLOAKED, "CLOAK_DECLOAKED"},
         {&n.CLOAK_CLOAKING, "CLOAK_CLOAKING"},
         {&n.CLOAK_CLOAKED, "CLOAK_CLOAKED"},
@@ -5598,6 +5341,11 @@ PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyO
 }
 PyObject* children_tuple(PyObject* self) { return subsystems::children_tuple(self); }
 }  // namespace shared
+
+// The watcher's record calls (THE WATCHERS above; watcher_native.cc).
+int watcher_record_value(PyObject* w, double* out) { return record_value(w, out); }
+int watcher_record_write(PyObject* w, double v) { return record_write(w, v); }
+int watcher_changed(PyObject* w) { return changed_watcher(w); }
 
 // THE SUBSYSTEM WALK (the deleted combat._iter_subsystems, statement by
 // statement; C runtime phase 2 Task 12): every leaf subsystem of `ship`, the

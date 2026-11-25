@@ -4,6 +4,7 @@ __dict__ copy while the row lives. Tested on a test-only ShipSubsystem
 subclass (only a ShipSubsystem gets a Subsystem row, Stage 3e) holding one
 existing Subsystem float field id, made without ShipSubsystem.__init__ so
 each test registers it itself."""
+from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -248,8 +249,8 @@ def _shield():
 def test_adopted_watcher_value_reads_owner_row():
     s = _shield()
     w = s.GetShieldWatcher(1)
-    assert w._watch_owner is s
-    assert "_value" not in w.__dict__
+    assert watcher_members.get(w)["watch_owner"] is s
+    assert not watcher_members.get(w)["has_value"]
     _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 1, 0.375)
     assert w.GetWatchedVariable() == 0.375
 
@@ -258,7 +259,7 @@ def test_adopted_watcher_write_goes_to_the_owner_row():
     s = _shield()
     w = s.GetShieldWatcher(2)
     w._update(0.25)
-    assert "_value" not in w.__dict__
+    assert not watcher_members.get(w)["has_value"]
     assert _h.combat_get_floats(
         _row(s), _fl("shield_watch_values"))[2] == 0.25
     assert w.GetWatchedVariable() == 0.25
@@ -271,7 +272,7 @@ def test_adopted_watcher_value_survives_forget_rows():
     w = s.GetShieldWatcher(3)
     w._update(0.5)
     nc.forget_rows()
-    assert "_value" not in w.__dict__
+    assert not watcher_members.get(w)["has_value"]
     assert w.GetWatchedVariable() == 0.5
 
 def test_released_watcher_keeps_its_value():
@@ -281,7 +282,7 @@ def test_released_watcher_keeps_its_value():
     s._shield_watchers = [w] + [type(w)() for _ in range(6)]
     w2 = s.GetShieldWatcher(4)
     s._shield_watchers = [type(w)() for _ in range(7)]
-    assert w2._watch_owner is not s
+    assert watcher_members.get(w2)["watch_owner"] is not s
     assert w.GetWatchedVariable() == 0.125
 
 
@@ -290,7 +291,7 @@ def test_unadopted_watcher_keeps_its_own_value():
     w = FloatRangeWatcher()
     w._update(0.3)
     assert w.GetWatchedVariable() == 0.3
-    assert w.__dict__["_value"] == 0.3
+    assert watcher_members.get(w)["value"] == 0.3
 
 
 def test_power_battery_watcher_reads_owner_row():
@@ -299,8 +300,8 @@ def test_power_battery_watcher_reads_owner_row():
     if handle_of(p) is None:
         nc.register(p, "Subsystem")
     w = p._backup_battery_watcher
-    assert w._watch_owner is p and w._watch_index == 1
-    assert "_value" not in w.__dict__
+    assert watcher_members.get(w)["watch_owner"] is p and watcher_members.get(w)["watch_index"] == 1
+    assert not watcher_members.get(w)["has_value"]
     _h.combat_push_float_at(_row(p), _fl("power_watch_values"), 1, 0.625)
     assert w.GetWatchedVariable() == 0.625
 
@@ -399,7 +400,7 @@ def test_registered_subsystem_dict_has_no_owned_keys():
                 watchers = list(d.get("_shield_watchers") or ())
                 watchers += [d[n] for n in _STAGE_WATCHERS if n in d]
                 for w in watchers:
-                    assert "_value" not in w.__dict__, type(sub).__name__
+                    assert not watcher_members.get(w)["has_value"], type(sub).__name__
     # Every owned name was read back.
     assert seen >= _OWNED_NAMES, sorted(seen)
 
@@ -789,7 +790,7 @@ def test_registered_weapon_dict_has_no_owned_keys():
                     seen.add(name)
             w = d.get("_charge_watcher")
             if w is not None:
-                assert "_value" not in w.__dict__
+                assert not watcher_members.get(w)["has_value"]
     assert seen == _OWNED_WEAPON_NAMES, sorted(_OWNED_WEAPON_NAMES - seen)
 
 
@@ -929,18 +930,18 @@ def test_pulse_watcher_value_reads_the_row():
         cannon = next(w for w in scene.weapons
                       if isinstance(w, ws.PulseWeapon))
         w = cannon._charge_watcher
-        assert w._owner is cannon
-        assert "_value" not in w.__dict__
+        assert watcher_members.get(w)["owner"] is cannon
+        assert not watcher_members.get(w)["has_value"]
         fid = nc._fid("_watch_value")
         _h.combat_set_f(_row(cannon), fid, 0.375)
         assert w.GetWatchedVariable() == 0.375
         w._update(0.5)
-        assert "_value" not in w.__dict__
+        assert not watcher_members.get(w)["has_value"]
         assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.5
         nc.forget_rows()
         # The parked record answers (ruling T10-2: the value is the pulse
         # record's, parked whole; nothing is handed back to the watcher).
-        assert "_value" not in w.__dict__
+        assert not watcher_members.get(w)["has_value"]
         assert w.GetWatchedVariable() == 0.5
 
 

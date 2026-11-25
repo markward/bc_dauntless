@@ -42,7 +42,8 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
-    r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native)\.cc$")
+    r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
+    r"|watcher_native)\.cc$")
 
 
 def _code(text):

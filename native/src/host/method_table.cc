@@ -31,6 +31,7 @@
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
 #include "timer_bindings.h"       // the timers
 #include "weapons_native.h"       // the weapon family
+#include "watcher_native.h"       // FloatRangeWatcher
 #include "torpedoes_native.h"     // the torpedo
 #include "ammo_native.h"          // the torpedo ammo type
 

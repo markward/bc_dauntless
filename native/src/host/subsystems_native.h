@@ -39,8 +39,8 @@
 //   `_children_keep`: the row holds the handles, -2 for a referent with no
 //   row of the field's kind, which the keep then answers). The watchers
 //   (`_condition_watcher`, ..., FloatRangeWatcher objects handed to SDK
-//   handlers) keep their adopting fields (native_combat's watcher fields,
-//   Task 10's deliveries).
+//   handlers) are slots; each watcher's adoption is its own native struct's
+//   (watcher_native.h; THE WATCHERS in subsystems_native.cc).
 //
 // SDK-forced and engine Python called out, each by name at call time as the
 // deleted body made it: the event posts (`self._fire(...)`, the cloak's
@@ -286,6 +286,19 @@ PyObject* cl_is_trying_to_cloak(PyObject* self, PyObject*);
 PyObject* cl_get_transition_fraction(PyObject* self, PyObject*);
 PyObject* cl_force_decloak(PyObject* self, PyObject*);
 PyObject* cl_set_transition_duration(PyObject* self, PyObject* v);
+
+// ── An adopted FloatRangeWatcher's record (THE WATCHERS; T20 slice 20-W:
+// watcher_native.cc's calls) ─────────────────────────────────────────────
+// The record's value of an adopted watcher: 1 with *out, 0 none to read
+// (no subsystem adopted it), -1.
+int watcher_record_value(PyObject* w, double* out);
+// `w._value = v` for an adopted watcher: 1 the record took it (the
+// watcher's own copy dropped; THE MAIN-THREAD RULE first), 0 no subsystem
+// record takes it (its own struct keeps it), -1.
+int watcher_record_write(PyObject* w, double v);
+// A check added or removed: an adopted watcher's owner state re-encoded
+// (nothing for any other). 0, or -1.
+int watcher_changed(PyObject* w);
 
 // ── Shared with the weapon family (weapons_native.cc; C runtime phase 2
 // Task 11): the rules above, exported. ─────────────────────────────────────
