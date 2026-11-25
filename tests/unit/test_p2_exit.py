@@ -1,0 +1,533 @@
+"""C runtime phase 2, Task 20: the exit test (one test per clause).
+
+Task 20 deletes the Python bridge between the engine's Python classes and
+the native records: the descriptor machinery, the generic mirror bindings,
+the ENGINE method-table entries and most of engine/appc/native_combat.py.
+Each clause below is what "deleted" means for one of them.
+
+A clause a later slice finishes is a STRICT xfail naming that slice: the
+slice removes the marker in the commit that makes the clause true, and a
+clause that passes early fails the file (so a clause that checks nothing is
+caught). Every scanner a clause uses has a plain passing test beside it that
+plants what the clause must find, so no clause is vacuous while it waits.
+
+    1  no descriptor class in engine/                       20-G1 (after 20-W)
+    2  no generic combat_get_* / combat_set_* binding        20-G5
+    3  no row-less sensor query in a stock fight             green (20k-c)
+    4  no ENGINE method-table entry                          20-L
+    5  native_combat holds only the survivor set             20-Z
+    6  begin_death / spawn_components call nothing by name   20-R2 / 20-R1
+    7  no bridge for a retired ship attribute                20-S
+"""
+import ast
+import collections
+import importlib
+import importlib.util
+import re
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+import _dauntless_host as _h
+
+ROOT = Path(__file__).resolve().parents[2]
+ENGINE_DIR = ROOT / "engine"
+
+
+def _slice(name):
+    return pytest.mark.xfail(strict=True, reason="T20 slice %s" % name)
+
+
+# ── Clause 1: no descriptor class in engine/ ────────────────────────────────
+
+#: The one class that may define `__get__`: the stub machinery's mask (a
+#: non-data descriptor that holds no state), keyed (file, class).
+DESCRIPTOR_ALLOWED = {("engine/core/app_surface.py", "_Absent")}
+#: The same class for the runtime half, keyed (module, class).
+DESCRIPTOR_TYPES_ALLOWED = {("engine.core.app_surface", "_Absent")}
+
+_MACHINERY_CLASS = re.compile(
+    r"^Owned|^NativeField|^NativeRefField$|^EngageStateField$")
+_MACHINERY_EXPORT = re.compile(r"^Owned[A-Z]|^Native\w*Field$")
+
+#: The modules that declare descriptors today (tests/unit/
+#: test_owned_field_guard.py's list, plus the watcher): the runtime half
+#: imports these and then walks every engine module the process holds. It
+#: imports nothing else (the AST half reads the rest of engine/ unimported).
+DESCRIPTOR_MODULES = (
+    "engine.appc.subsystems", "engine.appc.weapon_subsystems",
+    "engine.appc.ships", "engine.appc.objects", "engine.appc.nebula",
+    "engine.appc.ai", "engine.appc.projectiles", "engine.appc.native_combat",
+    "engine.appc.float_range_watcher")
+
+
+def _target_names(node):
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    out = []
+    for t in targets:
+        for n in ast.walk(t):
+            if isinstance(n, ast.Name):
+                out.append(n.id)
+    return out
+
+
+def _ast_descriptor_offenders(source, rel):
+    """What the AST half finds in one file: a class that defines `__get__`,
+    carries a machinery name or lists a base `*.OwnedDescr`; a module-level
+    name that re-exports the machinery."""
+    tree = ast.parse(source)
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        if (rel, node.name) in DESCRIPTOR_ALLOWED:
+            continue
+        defines_get = any(
+            (isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and s.name == "__get__")
+            or (isinstance(s, (ast.Assign, ast.AnnAssign))
+                and "__get__" in _target_names(s))
+            for s in node.body)
+        if defines_get:
+            out.append("%s:%d class %s defines __get__"
+                       % (rel, node.lineno, node.name))
+        if _MACHINERY_CLASS.search(node.name):
+            out.append("%s:%d class %s is descriptor machinery"
+                       % (rel, node.lineno, node.name))
+        for base in node.bases:
+            if ast.unparse(base).split(".")[-1] == "OwnedDescr":
+                out.append("%s:%d class %s has the base %s"
+                           % (rel, node.lineno, node.name, ast.unparse(base)))
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for name in _target_names(node):
+                if _MACHINERY_EXPORT.search(name):
+                    out.append("%s:%d module name %s re-exports the machinery"
+                               % (rel, node.lineno, name))
+    return out
+
+
+def _is_data_descriptor(value):
+    t = type(value)
+    return hasattr(t, "__set__") or hasattr(t, "__delete__")
+
+
+#: Data descriptors that are not state bridges: a property, the C getset /
+#: member descriptors a C base type or `__slots__` makes, and a namedtuple's
+#: field getters (read-only views of the tuple's own items).
+_PLAIN_DESCRIPTORS = (property, types.GetSetDescriptorType,
+                      types.MemberDescriptorType,
+                      type(collections.namedtuple("_T", "a").a))
+
+
+def _class_descriptor_offenders(cls):
+    """The runtime half for one class: every value of its own `vars()` that
+    is a data descriptor other than a plain one, or an instance of a
+    non-allowed class that defines `__get__` and `__set__`."""
+    out = []
+    for name, value in vars(cls).items():
+        if isinstance(value, _PLAIN_DESCRIPTORS):
+            continue
+        t = type(value)
+        if (t.__module__, t.__name__) in DESCRIPTOR_TYPES_ALLOWED:
+            continue
+        if _is_data_descriptor(value):
+            out.append("%s.%s.%s is a %s"
+                       % (cls.__module__, cls.__qualname__, name, t.__name__))
+    return out
+
+
+def _engine_classes():
+    for mod_name in DESCRIPTOR_MODULES:
+        importlib.import_module(mod_name)
+    seen = set()
+    for mod_name, module in sorted(sys.modules.items()):
+        if module is None or not (mod_name == "engine"
+                                  or mod_name.startswith("engine.")):
+            continue
+        for value in list(vars(module).values()):
+            if (isinstance(value, type) and value not in seen
+                    and (value.__module__ or "").startswith("engine")):
+                seen.add(value)
+                yield value
+
+
+@_slice("20-G1")
+def test_no_descriptor_class_in_engine():
+    """Clause 1. (a) no engine source defines a descriptor class or keeps a
+    machinery name; (b) no engine class carries a data descriptor, and the
+    host module no longer has the descriptors' C base."""
+    found = []
+    for path in sorted(ENGINE_DIR.rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        found += _ast_descriptor_offenders(path.read_text(encoding="utf-8"),
+                                           rel)
+    for cls in _engine_classes():
+        found += _class_descriptor_offenders(cls)
+    if hasattr(_h, "OwnedDescr"):
+        found.append("_dauntless_host.OwnedDescr exists")
+    assert not found, "%d descriptor(s) left:\n%s" % (len(found),
+                                                      "\n".join(found))
+
+
+def test_the_ast_half_sees_each_planted_shape():
+    src = (
+        "class A:\n    def __get__(self, o, t=None):\n        return 1\n"
+        "class B:\n    __get__ = base.__get__\n"
+        "class OwnedThing:\n    pass\n"
+        "class NativeFieldX:\n    pass\n"
+        "class NativeRefField:\n    pass\n"
+        "class EngageStateField:\n    pass\n"
+        "class C(_h.OwnedDescr):\n    pass\n"
+        "OwnedScalar = nc.OwnedScalar\n"
+        "NativeIntField: object = None\n"
+        "class Plain:\n    x = 1\n    def get(self):\n        return 2\n"
+        "Owner = 3\nnative_field = 4\n")
+    got = _ast_descriptor_offenders(src, "engine/x.py")
+    assert [g.split(" ", 1)[1] for g in got] == [
+        "class A defines __get__",
+        "class B defines __get__",
+        "class OwnedThing is descriptor machinery",
+        "class NativeFieldX is descriptor machinery",
+        "class NativeRefField is descriptor machinery",
+        "class EngageStateField is descriptor machinery",
+        "class C has the base _h.OwnedDescr",
+        "module name OwnedScalar re-exports the machinery",
+        "module name NativeIntField re-exports the machinery"]
+    allowed = "class _Absent:\n    def __get__(self, o, t=None):\n        raise AttributeError\n"
+    assert _ast_descriptor_offenders(allowed, "engine/core/app_surface.py") == []
+    assert len(_ast_descriptor_offenders(allowed, "engine/other.py")) == 1
+
+
+def test_the_runtime_half_sees_a_planted_data_descriptor():
+    class Bridge:
+        def __get__(self, o, t=None):
+            return 1
+
+        def __set__(self, o, v):
+            pass
+
+    class OnlyDelete:
+        def __delete__(self, o):
+            pass
+
+    class NonData:
+        def __get__(self, o, t=None):
+            return 1
+
+    class Holder:
+        __slots__ = ("slot",)
+        bridged = Bridge()
+        deleter = OnlyDelete()
+        non_data = NonData()
+        prop = property(lambda self: 1)
+        row = collections.namedtuple("Row", "a b")
+
+        def method(self):
+            return 2
+
+    assert _class_descriptor_offenders(Holder.row) == []
+    got = _class_descriptor_offenders(Holder)
+    assert [g.rsplit(".", 1)[1] for g in got] == [
+        "bridged is a Bridge", "deleter is a OnlyDelete"]
+    # A method-table entry is a C METHOD descriptor (non-data): never found.
+    from engine.appc.objects import ObjectClass
+    assert not _is_data_descriptor(vars(ObjectClass)["GetName"])
+
+
+def test_the_runtime_half_walks_the_classes_that_hold_state():
+    classes = {(c.__module__, c.__name__) for c in _engine_classes()}
+    for key in (("engine.appc.ships", "ShipClass"),
+                ("engine.appc.nebula", "MetaNebula"),
+                ("engine.appc.subsystems", "WarpEngineSubsystem"),
+                ("engine.appc.float_range_watcher", "FloatRangeWatcher")):
+        assert key in classes, key
+
+
+# ── Clause 2: no generic mirror binding ─────────────────────────────────────
+
+def _generic_mirror_bindings(names):
+    return sorted(n for n in names
+                  if n.startswith(("combat_get_", "combat_set_")))
+
+
+@_slice("20-G5")
+def test_no_generic_mirror_bindings():
+    """Clause 2: the host module has no combat_get_* / combat_set_* entry."""
+    found = _generic_mirror_bindings(dir(_h))
+    assert found == [], "%d generic mirror bindings left: %s" % (
+        len(found), found)
+
+
+def test_the_binding_filter_takes_only_the_two_prefixes():
+    assert _generic_mirror_bindings(
+        ["combat_set_f", "combat_get_i", "combat_kinds", "combat_k1_next",
+         "xcombat_get_i", "sensor_counts"]) == ["combat_get_i", "combat_set_f"]
+
+
+# ── Clause 3: no row-less sensor query in a stock fight ─────────────────────
+
+#: The stock fight: 20k-a's measured scene set's GameLoop fight (eight
+#: stock ships under the real AI, tests/helpers/golden_fight.py).
+STOCK_FIGHT = "k1_gameloop_ai"
+
+
+def test_python_rowless_zero_across_a_stock_fight(monkeypatch, tmp_path):
+    """Clause 3: across a stock fight every sensor query is answered by the
+    kernel: none is refused for want of a mirror row."""
+    from engine.appc import native_combat as nc
+    from engine.appc import sensor_detection as sd
+    from tests.helpers import bc_assets, golden_fight
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
+    nc.reset()
+    sd.reset_counts()
+    try:
+        golden_fight.run_scene(STOCK_FIGHT,
+                               golden_fight.SCENES[STOCK_FIGHT].arm)
+        counts = sd.counts()
+    finally:
+        if _h.combat_k3_open():
+            _h.combat_k3_abandon()
+        if _h.combat_k2_open():
+            _h.combat_k2_abandon()
+        nc.reset()
+    assert counts["python_rowless"] == 0, counts
+    # The fight asked: a scene with no sensor query would read 0 too.
+    assert counts["native"] > 100, counts
+
+
+def test_a_rowless_query_moves_the_count_the_fight_reads():
+    """Clause 3's companion: one query about an object no record backs
+    moves the same counter, so a counter nobody increments cannot pass."""
+    import App
+    from engine.appc import native_combat as nc
+    from engine.appc import sensor_detection as sd
+    from engine.appc.ships import ShipClass_Create
+    nc.reset()
+    nc.configure({})
+    sd.reset_counts()
+    try:
+        pSet = App.SetClass_Create()
+        ship = ShipClass_Create("Galaxy")
+        pSet.AddObjectToSet(ship, "observer")
+        assert sd.counts()["python_rowless"] == 0
+        assert sd.can_detect(ship, object()) is False
+        assert sd.counts()["python_rowless"] == 1
+    finally:
+        nc.reset()
+        sd.reset_counts()
+
+
+# ── Clause 4: no ENGINE method-table entry ──────────────────────────────────
+
+def _engine_entries():
+    out = []
+    for cls_name in _h.method_table_classes():
+        for name, mid in _h.method_table(cls_name):
+            if _h.method_table_info(mid)["engine"] is not None:
+                out.append("%s.%s" % (cls_name, name))
+    return out
+
+
+def _engine_def_rows(text, rel):
+    return ["%s:%d" % (rel, text.count("\n", 0, m.start()) + 1)
+            for m in re.finditer(r"^ENGINE\(", text, re.M)]
+
+
+@_slice("20-L")
+def test_method_table_has_no_engine_entry():
+    """Clause 4: every method-table entry is BC surface or a pinned
+    EXTENSION; no `.def` holds an ENGINE row."""
+    found = _engine_entries()
+    for path in sorted((ROOT / "native/src/host/methods").glob("*.def")):
+        found += _engine_def_rows(path.read_text(encoding="utf-8"),
+                                  path.relative_to(ROOT).as_posix())
+    assert not found, "%d ENGINE entries / rows left: %s" % (len(found),
+                                                             found)
+
+
+def test_the_def_scan_sees_a_row_and_not_a_comment():
+    text = ("// a row is ENGINE(Class, Name, \"Tnn: why\")\n"
+            "METHOD(object, GetName, f, METH_NOARGS)\n"
+            "ENGINE(TGTimerManager, tick, \"T20: ours\")\n")
+    assert _engine_def_rows(text, "x.def") == ["x.def:3"]
+    assert len(list((ROOT / "native/src/host/methods").glob("*.def"))) >= 5
+
+
+# ── Clause 5: native_combat is the survivor set ─────────────────────────────
+
+#: What may remain in engine/appc/native_combat.py (Ruling T20-1 D5: the
+#: module name stays, gutted). The PROPOSED list of the 20-Z brief; slice
+#: 20-Z confirms each name against its production callers, deletes the ones
+#: with none and removes the marker.
+NATIVE_COMBAT_SURVIVORS = frozenset({
+    # lifecycle
+    "configure", "reset", "forget_rows", "counts", "now", "available",
+    "_unconfigure", "_go_live", "_take_back_rows", "row_object",
+    "row_objects", "site_compute_taken", "REF_NONE", "REF_UNREPRESENTABLE",
+    "_KIND_SHIFT", "_kind",
+    # the off-main queue and deferred frees
+    "drain", "defer_free", "pending_frees", "unregister_handle",
+    # registration
+    "register",
+    # the damage glue C calls by name until damage is C
+    "apply_hit", "set_condition", "damage_system", "set_max_condition",
+    "damage_counts", "damage_python_calls", "damage_refusals",
+    "damage_snapshot_stock",
+    # driver aliases
+    "k0_weapons", "tractor_force_step", "k2_phasers", "run_k3", "step_scan",
+    "tick_ships", "clear_step", "k4_update", "k4_clear_marks", "beam_feed",
+    "torpedo_feed", "vfx_feed", "beam_feed_counts", "torpedo_feed_counts",
+    "vfx_feed_counts", "reset_beam_feed_counts", "reset_torpedo_feed_counts",
+    "reset_vfx_feed_counts", "_BEAM_SKIPS", "_TORP_SKIPS",
+    # launch / part / set aliases
+    "push_ammo_launch", "mark_pulse_stale", "refresh_stale_pulse_params",
+    "part_gen", "bump_part_gen", "push_set_frame", "repush_set_frames",
+    "push_globals", "art_poses", "art_transitions", "_StaleReferent",
+    # fire control forwarders
+    "k1_fire", "k1_can_fire", "k1_dumb_fire", "k1_pump",
+    # counters tests read
+    "setter_refusals", "_log_once",
+})
+#: Name families of the survivor set (the damage glue's privates, the
+#: profiler's timer ids, the torpedo table aliases).
+NATIVE_COMBAT_SURVIVOR_PREFIXES = ("_dmg_", "TIMER_", "torpedo_table_")
+
+
+def _beyond_the_survivors(names):
+    return sorted(
+        n for n in names
+        if not (n.startswith("__") and n.endswith("__"))
+        and n not in NATIVE_COMBAT_SURVIVORS
+        and not n.startswith(NATIVE_COMBAT_SURVIVOR_PREFIXES))
+
+
+@_slice("20-Z")
+def test_native_combat_is_the_d5_survivor_set():
+    """Clause 5: nothing but the survivor set is left in native_combat."""
+    from engine.appc import native_combat
+    extra = _beyond_the_survivors(vars(native_combat))
+    assert not extra, "%d names beyond the survivor set, e.g. %s" % (
+        len(extra), extra[:12])
+
+
+def test_the_survivor_filter_keeps_dunders_and_families_only():
+    assert _beyond_the_survivors(
+        ["__name__", "__doc__", "configure", "_dmg_defer", "TIMER_K2",
+         "torpedo_table_len", "OwnedScalar", "_fid", "__private",
+         "audit_mirror"]) == ["OwnedScalar", "__private", "_fid",
+                              "audit_mirror"]
+
+
+# ── Clause 6: the death entry and the chunk spawn call nothing by name ──────
+
+@pytest.fixture(scope="module")
+def lookup_sites():
+    """Every by-name lookup in native/src/host (the lookup guard's parser,
+    tests/helpers/cpp_lookups.py)."""
+    from tests.helpers import cpp_lookups as cl
+    return cl.scan(cl.sources()).sites
+
+
+def _by_name_sites(sites, path, function):
+    return ["%s:%d %s %s.%s" % (s.path, s.line, s.via, s.module, s.name)
+            for s in sites if s.path == path and s.function == function]
+
+
+def _defines(path, signature):
+    return signature in (ROOT / path).read_text(encoding="utf-8")
+
+
+@_slice("20-R1")
+def test_spawn_components_holds_no_by_name_call(lookup_sites):
+    """Clause 6, the chunk spawn: breakup's spawn_components reaches no
+    Python body by name (the debris chunk spawn is C)."""
+    path = "native/src/host/breakup_native.cc"
+    assert _defines(path, "int spawn_components(PyObject* ship")
+    found = _by_name_sites(lookup_sites, path, "breakup::spawn_components")
+    assert not found, found
+
+
+@_slice("20-R2")
+def test_begin_death_holds_no_by_name_call(lookup_sites):
+    """Clause 6, the death entry: begin_death reaches no Python body by
+    name (a rock's death is C)."""
+    path = "native/src/host/death_native.cc"
+    assert _defines(path, "int begin_death(PyObject* ship")
+    found = _by_name_sites(lookup_sites, path, "death::begin_death")
+    assert not found, found
+
+
+def test_the_site_scan_names_functions_as_the_clause_does(lookup_sites):
+    """The clause's (file, function) keys match how the parser names a
+    function, and both functions are still where the clause looks: a
+    renamed or moved function cannot make the clause pass empty."""
+    for path, sig in (
+            ("native/src/host/breakup_native.cc",
+             "int spawn_components(PyObject* ship"),
+            ("native/src/host/death_native.cc",
+             "int begin_death(PyObject* ship")):
+        assert _defines(path, sig), (path, sig)
+    # A neighbour with a by-name site the later slices do not remove.
+    assert _by_name_sites(lookup_sites, "native/src/host/death_native.cc",
+                          "death::ship_begin")
+    assert _by_name_sites(lookup_sites, "native/src/host/death_native.cc",
+                          "death::no_such_function") == []
+
+
+# ── Clause 7: no bridge for a retired ship attribute ────────────────────────
+
+def _retired_ship_names():
+    """The 22 retired ship attribute names: tests/helpers/ship_members.py's
+    NAMES once slice 20-S has made it, the bridge's own list until then."""
+    if importlib.util.find_spec("tests.helpers.ship_members") is not None:
+        from tests.helpers import ship_members
+        return tuple(ship_members.NAMES)
+    from engine.appc import ships
+    return tuple(ships.ROW_BACKED_FIELDS)
+
+
+def _ship_attribute_offenders(ship, names):
+    """Per name: a class attribute of that name anywhere on the ship's MRO
+    (a bridge), or an entry in the ship's own `__dict__` (a dead write: a
+    native object keeps an instance dict, so `ship._hull = x` with no
+    bridge stores a value nothing reads)."""
+    out = []
+    for name in names:
+        for cls in type(ship).__mro__:
+            if name in vars(cls):
+                out.append("%s.%s is a class attribute (%s)" % (
+                    cls.__name__, name, type(vars(cls)[name]).__name__))
+        if name in vars(ship):
+            out.append("%s is in the ship's __dict__" % name)
+    return out
+
+
+@_slice("20-S")
+def test_no_retired_ship_attribute_on_a_stock_ship():
+    """Clause 7: a stock ship built as the SDK builds one has no bridge for
+    a retired attribute name and nothing wrote one into its `__dict__`."""
+    from tests.helpers import p2_surface
+    names = _retired_ship_names()
+    assert len(names) == 22, names
+    ship = p2_surface.create_ship("Galaxy")
+    found = _ship_attribute_offenders(ship, names)
+    assert not found, "%d retired ship attribute(s): %s" % (len(found),
+                                                            found[:6])
+
+
+def test_the_ship_attribute_check_sees_a_bridge_and_a_dead_write():
+    class Base:
+        _hull = property(lambda self: None)
+
+    class Ship(Base):
+        pass
+
+    ship = Ship()
+    ship.__dict__["_ai"] = 1
+    assert _ship_attribute_offenders(ship, ("_hull", "_ai", "_target")) == [
+        "Base._hull is a class attribute (property)",
+        "_ai is in the ship's __dict__"]
