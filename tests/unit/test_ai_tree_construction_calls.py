@@ -79,6 +79,7 @@ from engine.appc import ai
 from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
+import _dauntless_host as _host  # the real one (`nc._h` is recorded)
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
 
@@ -218,7 +219,7 @@ def _normalise(calls):
                 # An index into the process-wide, append-only method-name
                 # table: which id a name gets depends on what interned
                 # names earlier in the process, so the pin names it.
-                norm[2] = "method:" + nc._method_names[args[2]]
+                norm[2] = "method:" + _host._test_method_name(args[2])
             elif name == "combat_set_ids" and \
                     not norm[1].endswith("_priority"):
                 norm[2] = tuple(handle(x) for x in args[2])

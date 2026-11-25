@@ -553,12 +553,12 @@ enum class Field : int32_t {
     // decided from the instance's class at the write: 0 nothing callable,
     // 1 a class-level plain function or callable, 2 ask Python -- a
     // `__getattr__` / non-object `__getattribute__` or a descriptor
-    // DamageEvent; native_combat._damage_event_flag, Task 4. An
+    // DamageEvent; ai_mutators.cc's damage event flag, Task 4. An
     // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`:
     // ain_pre_method_set (not None; Stage 7c: -1 alone could not tell None
     // from a value that is not an exact str), ain_pre_method_truth (its
-    // truth) and ain_pre_method_id (an exact str's id in native_combat's
-    // append-only intern table; -1 any other value).
+    // truth) and ain_pre_method_id (an exact str's id in ai_mutators.cc's
+    // append-only method-name table; -1 any other value).
     // The EvalFunc (`_evaluation_function`): ain_eval_fn_set (not None) and
     // ain_eval_fn_addr (`id()`, 0 for None).
     // Since Stage 7c Task 3 the row OWNS all of these (the kept kinds hold
@@ -631,7 +631,7 @@ enum class Field : int32_t {
     // AiNode and Condition, native App layer Stage 9+10 Task A2 (spec
     // 2026-11-19-native-app-stage9-10 §4.2 A2; our design): what the AI
     // edges read of a node or a condition. Every one an int. The method
-    // flags are native_combat._method_flag's values (0 NONE: nothing
+    // flags are ai_mutators.cc's method flag values (0 NONE: nothing
     // callable, 1 CLASS: a class-level callable, 2 ASK: Python decides),
     // decided from the instance's CLASS at the write.
     // AiNode: ain_hook, whose `_on_activated` / `_on_deactivated` the type

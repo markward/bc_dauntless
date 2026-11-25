@@ -6,8 +6,8 @@
 // B-construction and B-builder; our design unless labelled).
 //
 // THE MUTATORS moved into the node methods (C runtime phase 2 Task 17:
-// ai_native_objects.h); this file keeps the method flags (native_combat's
-// R14 rule, in C, below) and the BuilderAI activation.
+// ai_native_objects.h); this file keeps the method flags (the R14 rule, in
+// C, below), the method-name table and the BuilderAI activation.
 //
 // THE BUILDER. `aitree_activate_builder(ai)` (the walk's `activate_builder`
 // op calls `activate_builder` directly; ai_driver._activate_builder is a
@@ -54,30 +54,34 @@ namespace dauntless::host::ai_mutators {
 // a Python error set (a BaseException, or an error in the capture itself).
 int activate_builder(PyObject* ai, PyObject* driver_globals);
 
-// The method flags (native_combat's `_method_flag(value, name)`,
-// `_damage_event_flag(value)`, `_method_id(value)`: TWINS, see the .cc) for
-// the node methods: 0, or -1 with a Python error.
+// The method flags and the method-name table for the node methods (C
+// runtime phase 2 Task 20 slice 20-B1, Ruling T20-1 D9; our design). The
+// Python they were ported from is frozen in tests/helpers/
+// method_flag_oracle.py (`_method_flag(value, name)`,
+// `_damage_event_flag(value)`, `_method_id(value)`): TWINS, see the .cc.
+// The flags read no engine Python: a class whose metatype is not `type`
+// takes the oracle's statements in C (its metaclass hooks run, as there).
+// 0, or -1 with a Python error.
 int method_flag_of(PyObject* value, const char* name, std::int64_t* out);
 int damage_event_flag_of(PyObject* value, std::int64_t* out);
+// `value`'s id (an exact str; -1 for anything else), the name appended to
+// the process-global, append-only table first if it is new: id = the
+// table's size then. Main thread only (every caller refuses off it first).
 int method_id_of(PyObject* value, std::int64_t* out);
+// The table's name at `id` (`_method_names[id]`: a negative id counts from
+// the end, out of range is IndexError), a new reference; nullptr with the
+// error.
+PyObject* method_name_of(std::int64_t id);
 
 // THREADS (AB-2; checkpoint A sweep A10, tracks56 M-5): the binding
 // aitree_activate_builder refuses off the main thread FIRST, before any
 // block is read or builder called: RuntimeError "aitree_activate_builder:
 // off the main thread (native_combat._MAIN_IDENT); nothing was run". The
-// walk's op calls activate_builder only on the main thread. The two
-// installs (ai_mutators_install, aitree_builder_install) refuse off it
-// first too, before the held globals are replaced (A10 fix round 1 m2).
+// walk's op calls activate_builder only on the main thread. The install
+// (aitree_builder_install) refuses off it first too, before the held
+// globals are replaced (A10 fix round 1 m2).
 //
-// THE TWO INSTALLS' PYTHON, CLASSIFIED (Ruling OVR-12; checkpoint A sweep):
-//   ai_mutators_install(native_combat's module dict). Read from it: the
-//       method-name table (`_method_ids`, `_method_names`: data, written
-//       in place by method_id_of) and the two flag rules `_method_flag` /
-//       `_damage_event_flag`, CALLED only for a value the C twins cannot
-//       decide (a class, or an attribute's class, whose metatype is not
-//       `type`). All of it is our own rule, NOT SDK-forced: to RETIRE.
-//       It is a Task 20 blocker (the table and the rules move to C before
-//       Task 20 deletes the native_combat names read here).
+// THE INSTALL'S PYTHON, CLASSIFIED (Ruling OVR-12; checkpoint A sweep):
 //   aitree_builder_install(ai_driver's module dict). The activation looks
 //       up, as the old body's globals: `__import__` (the builtins') and
 //       the block builders it then calls. KEEP, SDK-forced: a BuilderAI's
@@ -86,11 +90,15 @@ int method_id_of(PyObject* value, std::int64_t* out);
 //       `gc_freeze`, whose `note_growth()` is called (our own Python, not
 //       SDK-forced: it could become a C constant and a C call; optional,
 //       not done).
+//   (ai_mutators_install, which handed C native_combat's module dict for
+//   the table and the Python flag rules, is gone with them: Task 20 slice
+//   20-B1.)
 //
 // Add the bindings to `module`: aitree_activate_builder,
-// ai_mutators_install(native_combat_globals) (engine.appc.ai at import) and
-// aitree_builder_install(driver_globals) (engine.appc.ai_driver at import).
-// 0, or -1 with a Python error.
+// aitree_builder_install(driver_globals) (engine.appc.ai_driver at import)
+// and the TEST-ONLY _test_method_flags / _test_method_id /
+// _test_method_name; make the module state (object's `__getattribute__`,
+// the unpack helpers). 0, or -1 with a Python error.
 int install(PyObject* module);
 
 }  // namespace dauntless::host::ai_mutators

@@ -18,7 +18,7 @@ namespace ce = condition_edges;
 // PlainAI (kind 1), PreprocessingAI (kind 6).
 constexpr std::int64_t kIsaPlain = std::int64_t{1} << 0;
 constexpr std::int64_t kIsaPreprocessing = std::int64_t{1} << 5;
-constexpr std::int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
+constexpr std::int64_t kMethodNone = 0;  // the method flag's NONE (ai_mutators.cc)
 
 struct Names {
     PyObject* script_instance;

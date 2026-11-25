@@ -3,8 +3,9 @@ layer Stage 9+10 Task A2; spec
 docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.1, §4.2
 A2, §15 items 10, 12 and 15; our design).
 
-``native_combat._method_flag(value, name)`` says, from `value`'s CLASS,
-what ``callable(getattr(value, name, None))`` is: METHOD_NONE (0, nothing
+``_method_flag(value, name)`` (C since Task 20 slice 20-B1; the Python
+reference is frozen in tests/helpers/method_flag_oracle.py) says, from
+`value`'s CLASS, what ``callable(getattr(value, name, None))`` is: METHOD_NONE (0, nothing
 callable), METHOD_CLASS (1, a class-level plain function or a callable that
 is no descriptor) or METHOD_ASK (2, decided by Python every time: the class
 answers attributes through code, the attribute is another descriptor, or
@@ -31,12 +32,13 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers import method_flag_oracle as oracle
 from tests.helpers.row_read import get_i as _get_i
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
                             TGCondition, _AIScriptInstance)
 from tests.helpers import ai_fields
 
-NONE, CLASS, ASK = nc.METHOD_NONE, nc.METHOD_CLASS, nc.METHOD_ASK
+NONE, CLASS, ASK = oracle.METHOD_NONE, oracle.METHOD_CLASS, oracle.METHOD_ASK
 FOCUS = ("GotFocus", "LostFocus")
 ACTIVATION = ("Activate", "Deactivate")
 
@@ -119,19 +121,19 @@ class _InheritsBool(_Truthy):
     (_Dynamic, ASK), (_Intercepting, ASK), (_InheritsBool, ASK),
     (object, NONE)])
 def test_the_rule(cls, expected):
-    assert nc._method_flag(cls(), "GotFocus") == expected
+    assert oracle._method_flag(cls(), "GotFocus") == expected
 
 
 def test_none_has_no_method():
     """None is the absent instance: NONE, whatever NoneType defines."""
-    assert nc._method_flag(None, "GotFocus") == NONE
+    assert oracle._method_flag(None, "GotFocus") == NONE
 
 
 def test_the_data_bag_asks_python():
     """`_AIScriptInstance` answers every public name through `__getattr__`."""
     bag = _AIScriptInstance(None)
     for name in FOCUS + ACTIVATION:
-        assert nc._method_flag(bag, name) == ASK
+        assert oracle._method_flag(bag, name) == ASK
 
 
 def test_an_instance_level_method_is_not_seen():
@@ -139,7 +141,7 @@ def test_an_instance_level_method_is_not_seen():
     decides."""
     o = _Neither()
     o.LostFocus = lambda: None
-    assert nc._method_flag(o, "LostFocus") == NONE
+    assert oracle._method_flag(o, "LostFocus") == NONE
 
 
 def test_the_damage_event_flag_keeps_its_rule():
@@ -151,8 +153,8 @@ def test_the_damage_event_flag_keeps_its_rule():
 
         def __bool__(self):
             return False
-    assert nc._damage_event_flag(Gate()) == nc.DAMAGE_EVENT_CLASS
-    assert nc._method_flag(Gate(), "DamageEvent") == ASK
+    assert oracle._damage_event_flag(Gate()) == oracle.DAMAGE_EVENT_CLASS
+    assert oracle._method_flag(Gate(), "DamageEvent") == ASK
 
 
 # ── the SDK corpus ────────────────────────────────────────────────────────
@@ -200,7 +202,7 @@ def test_every_sdk_class_flag_matches_callable_getattr(module_name):
         inst = _bare(cls)
         for name in FOCUS + ACTIVATION + ("Update", "Reset"):
             expected = CLASS if callable(getattr(cls, name, None)) else NONE
-            assert nc._method_flag(inst, name) == expected, (
+            assert oracle._method_flag(inst, name) == expected, (
                 cls.__name__, name)
 
 
@@ -212,7 +214,7 @@ def test_the_corpus_sees_both_kinds_of_hook():
     for module_name in _sdk_modules():
         for cls in _classes_of(module_name):
             for name in seen:
-                if nc._method_flag(_bare(cls), name) == CLASS:
+                if oracle._method_flag(_bare(cls), name) == CLASS:
                     seen[name].add(module_name)
     assert seen["GotFocus"] and seen["LostFocus"]
     assert {"Conditions.ConditionFacingToward",
@@ -226,8 +228,8 @@ def test_the_corpus_sees_both_kinds_of_hook():
 
 # ── the three copies of the rule agree (A+B review M-3) ───────────────────
 # The method-presence rule has three implementations, each with its own
-# tests: native_combat's `_method_flag` / `_class_method_flag` (Python, the
-# reference), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
+# tests: the frozen oracle's `_method_flag` / `_class_method_flag` (Python,
+# the reference), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
 # writes) and condition_edges.cc's `instance_method_state` (the edges'
 # narrow "provably nothing to call" proof before a skip). The C pair is
 # read through the test-only `_h._test_method_flags(value, name)`. Agreement:
@@ -244,14 +246,14 @@ _TWIN_NAMES = FOCUS + ACTIVATION + ("Update", "DamageEvent")
 
 def _narrow_none(value, name):
     cls = type(value)
-    return (all(nc._class_attr(cls, d) is nc._NO_CLASS_ATTR
+    return (all(oracle._class_attr(cls, d) is oracle._NO_CLASS_ATTR
                 for d in ("__bool__", "__len__", "__getattr__", name))
-            and nc._class_attr(cls, "__getattribute__")
-            is nc._OBJECT_GETATTRIBUTE)
+            and oracle._class_attr(cls, "__getattribute__")
+            is oracle._OBJECT_GETATTRIBUTE)
 
 
 def _assert_twins_agree(value, name):
-    py = nc._method_flag(value, name)
+    py = oracle._method_flag(value, name)
     c_flag, state = _h._test_method_flags(value, name)
     where = (type(value).__name__, name)
     assert c_flag == py, where
@@ -317,6 +319,118 @@ def test_a_non_callable_class_attribute_is_the_stale_exception():
     so an edge takes the Python path every time (condition_edges.h: Stale
     sends the core there)."""
     assert _h._test_method_flags(_Neither(), "GotFocus") == (NONE, _STALE)
+
+
+# ── a metatype other than `type` (Task 20 slice 20-B1) ────────────────────
+# The C flags read such a class with the oracle's statements (`__mro__`,
+# `__dict__`, `in`, the item read), where they used to call the Python
+# rule: the copies must still agree, and a metaclass's error must still
+# propagate from both.
+
+class _OrdinaryMeta(type):
+    pass
+
+
+class _MetaBoth(_Both, metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaAbsent(metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaGate(metaclass=_OrdinaryMeta):
+    def DamageEvent(self, e):
+        pass
+
+
+class _MetaDynamic(_Dynamic, metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaTruthy(_Truthy, metaclass=_OrdinaryMeta):
+    pass
+
+
+class _MetaStatic(metaclass=_OrdinaryMeta):
+    GotFocus = staticmethod(lambda: None)
+
+
+class _ForeignCallable(metaclass=_OrdinaryMeta):
+    def __call__(self):
+        pass
+
+
+class _ForeignAttr:
+    """An ordinary class whose attribute's class has a foreign metatype."""
+    GotFocus = _ForeignCallable()
+    DamageEvent = _ForeignCallable()
+
+
+class _RaisingMeta(type):
+    def __getattribute__(cls, name):
+        if name == "__mro__":
+            raise LookupError("no __mro__ here")
+        return super().__getattribute__(name)
+
+
+class _MetaRaising(_Both, metaclass=_RaisingMeta):
+    pass
+
+
+_FOREIGN = [_MetaBoth, _MetaAbsent, _MetaGate, _MetaDynamic, _MetaTruthy,
+            _MetaStatic, _ForeignAttr]
+
+
+@pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)
+def test_the_three_copies_agree_on_a_foreign_metatype(cls):
+    for name in _TWIN_NAMES:
+        _assert_twins_agree(cls(), name)
+
+
+def test_a_foreign_metatype_reaches_every_flag_value():
+    """The foreign cases are not all one answer (each value is reached)."""
+    got = {oracle._method_flag(cls(), "GotFocus") for cls in _FOREIGN}
+    assert got == {NONE, CLASS, ASK}
+
+
+@pytest.mark.parametrize("cls", _FOREIGN, ids=lambda c: c.__name__)
+def test_the_damage_event_flag_on_a_foreign_metatype(cls):
+    """The SelectTarget gate's flag (a preprocessing instance's write) is
+    the oracle's `_damage_event_flag`, and the focus flags its
+    `_method_flag`, for a class the C fast path cannot read."""
+    n = PreprocessingAI()
+    inst = cls()
+    ai_fields.set(n, "_preprocessing_instance", inst)
+    assert _get(n, "ain_pre_inst_damage_event") == oracle._damage_event_flag(inst)
+    assert _focus(n) == (oracle._method_flag(inst, "GotFocus"),
+                         oracle._method_flag(inst, "LostFocus"))
+
+
+def test_the_foreign_damage_event_cases_reach_every_value():
+    got = {oracle._damage_event_flag(cls()) for cls in _FOREIGN}
+    assert got == {NONE, CLASS, ASK}
+
+
+def test_a_metaclass_error_propagates_from_both_flag_copies():
+    v = _MetaRaising()
+    for name in _TWIN_NAMES:
+        with pytest.raises(LookupError, match="no __mro__ here"):
+            oracle._method_flag(v, name)
+        with pytest.raises(LookupError, match="no __mro__ here"):
+            _h._test_method_flags(v, name)
+    with pytest.raises(LookupError, match="no __mro__ here"):
+        oracle._damage_event_flag(v)
+
+
+def test_a_metaclass_error_writes_no_instance():
+    """The gate's flag is read before anything is written: the error
+    propagates from the write and the node keeps no instance."""
+    n = PreprocessingAI()
+    with pytest.raises(LookupError, match="no __mro__ here"):
+        ai_fields.set(n, "_preprocessing_instance", _MetaRaising())
+    assert _get(n, "ain_pre_inst_set") == 0
+    assert n._preprocessing_instance is None
 
 
 # ── PlainAI._script_instance and the focus flags ──────────────────────────

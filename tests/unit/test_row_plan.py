@@ -24,6 +24,7 @@ import _dauntless_host as _h
 
 from engine.appc import ai
 from engine.appc import native_combat as nc
+from tests.helpers import method_flag_oracle as oracle
 from engine.appc.ai import (ArtificialIntelligence, BuilderAI, ConditionalAI,
                             ConditionScript, PlainAI, PreprocessingAI,
                             PriorityListAI, RandomAI, SequenceAI, TGCondition)
@@ -230,10 +231,10 @@ def test_reset_lets_go_of_a_class_a_plan_saw():
 
 def _want_ai_hook(cls):
     names = ("_on_activated", "_on_deactivated")
-    if nc._class_attr(cls, "__getattribute__") is not nc._OBJECT_GETATTRIBUTE:
+    if oracle._class_attr(cls, "__getattribute__") is not oracle._OBJECT_GETATTRIBUTE:
         return 2
     for k, owner in enumerate((ArtificialIntelligence, ConditionalAI)):
-        if all(nc._class_attr(cls, n) is owner.__dict__[n] for n in names):
+        if all(oracle._class_attr(cls, n) is owner.__dict__[n] for n in names):
             return k
     return 2
 
@@ -241,7 +242,7 @@ def _want_ai_hook(cls):
 def _want_cond_hook(cls):
     names = ("SetActive", "SetInactive")
     for k, owner in enumerate((TGCondition, ConditionScript)):
-        if all(nc._class_attr(cls, n) is owner.__dict__[n] for n in names):
+        if all(oracle._class_attr(cls, n) is owner.__dict__[n] for n in names):
             return k
     return 2
 
@@ -264,14 +265,14 @@ def _check_row_flags(o):
         inst = o._instance if isinstance(o, ConditionScript) else None
         assert row["cond_inst_set"] == (inst is not None)
         assert row["cond_inst_addr"] == (0 if inst is None else id(inst))
-        assert row["cond_inst_activate"] == nc._method_flag(inst, "Activate")
-        assert row["cond_inst_deactivate"] == nc._method_flag(
+        assert row["cond_inst_activate"] == oracle._method_flag(inst, "Activate")
+        assert row["cond_inst_deactivate"] == oracle._method_flag(
             inst, "Deactivate")
         return
     assert row["ain_hook"] == _want_ai_hook(type(o))
     focus = _focus_instance(o)
-    assert row["ain_focus_got"] == nc._method_flag(focus, "GotFocus")
-    assert row["ain_focus_lost"] == nc._method_flag(focus, "LostFocus")
+    assert row["ain_focus_got"] == oracle._method_flag(focus, "GotFocus")
+    assert row["ain_focus_lost"] == oracle._method_flag(focus, "LostFocus")
     script = o._script_instance if isinstance(o, PlainAI) else None
     assert row["ain_script_inst_set"] == (script is not None)
     assert row["ain_script_inst_addr"] == (0 if script is None else id(script))

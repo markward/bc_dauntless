@@ -51,8 +51,8 @@ Names* names() {
 
 }  // namespace
 
-// `_class_attr(t, name)` (native_combat): the MRO lookup, borrowed, or
-// nullptr. _PyType_Lookup runs no Python code and sets no error.
+// The oracle's `_class_attr(t, name)` (tests/helpers/method_flag_oracle.py)
+// read from the type's own MRO: the lookup, borrowed, or nullptr. _PyType_Lookup runs no Python code and sets no error.
 PyObject* class_attr(PyTypeObject* t, PyObject* name) { return _PyType_Lookup(t, name); }
 
 // Row `h`'s object, borrowed, or nullptr (no error set): a stale handle, a
@@ -93,10 +93,11 @@ bool own_attr_has(PyObject* o, PyObject* name) {
     return r > 0;
 }
 
-// TWINS (change all three together; A+B review M-3): native_combat's
-// `_method_flag` / `_class_method_flag` and ai_mutators.cc `method_flag`;
+// TWINS (change all three together; A+B review M-3): the frozen oracle's
+// `_method_flag` / `_class_method_flag` (tests/helpers/
+// method_flag_oracle.py) and ai_mutators.cc `method_flag`;
 // test_stage910_method_flags.py cross-checks them (`_test_method_flags`).
-// native_combat._method_flag(value, name) is METHOD_NONE for an instance of
+// `_method_flag(value, name)` is METHOD_NONE for an instance of
 // `t`, proven the narrow way: no `__bool__` / `__len__`, `__getattribute__`
 // object's, no `__getattr__`, and no `name` anywhere in the MRO. (A class
 // whose flag is NONE for another reason -- a non-callable `name` -- is not

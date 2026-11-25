@@ -894,8 +894,6 @@ bool exact_int64(PyObject* o, long long* v) {
     return overflow == 0;
 }
 
-PyObject* method_name_of(std::int64_t id);
-
 PyObject* memo_read(PyObject* node, const cb::AiNodeRow* r, bool eval, PyObject* name) {
     const Names* n = names();
     if ((eval ? r->ain_memo_set : r->ain_arity_set) == 0) {
@@ -917,7 +915,7 @@ PyObject* memo_read(PyObject* node, const cb::AiNodeRow* r, bool eval, PyObject*
         if (!st) return nullptr;
         return PyTuple_Pack(3, held.get(), k.get(), st.get());
     }
-    Ref m(method_name_of(r->ain_arity_method_id));
+    Ref m(ai_mutators::method_name_of(r->ain_arity_method_id));  // the table (C)
     if (!m) return nullptr;
     Ref a(PyLong_FromLongLong(r->ain_arity));
     if (!a) return nullptr;
@@ -982,15 +980,6 @@ int memo_write(PyObject* node, std::int64_t h, bool eval, PyObject* value, PyObj
     }
     bump();
     return PyDict_SetItem(d.get(), keep, obj);
-}
-
-// native_combat._method_names[id] (the interned exact str), new ref.
-PyObject* method_name_of(std::int64_t id) {
-    Ref nc(import("engine.appc.native_combat"));
-    if (!nc) return nullptr;
-    Ref names_list(PyObject_GetAttrString(nc.get(), "_method_names"));
-    if (!names_list) return nullptr;
-    return PySequence_GetItem(names_list.get(), static_cast<Py_ssize_t>(id));
 }
 
 // ── THE MEMBER TABLE (member_get / member_set) ──────────────────────────────

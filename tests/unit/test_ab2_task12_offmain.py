@@ -632,7 +632,6 @@ def test_the_drain_scopes_sessions_and_reset_refuse_off_main(
 
 
 @pytest.mark.parametrize("name", ["effect_drain_install",
-                                  "ai_mutators_install",
                                   "aitree_builder_install"])
 def test_the_import_installs_refuse_off_main(monkeypatch, name):
     """Review m2: each replaces the module (or globals) its C body reads;
@@ -668,11 +667,10 @@ def test_the_import_installs_refuse_off_main(monkeypatch, name):
 
 def _real_install(name):
     """What the engine's import hands each install (effect_queue.py,
-    ai.py, ai_driver.py)."""
+    ai_driver.py)."""
     import sys
     from engine.appc import ai_driver
     return {"effect_drain_install": sys.modules["engine.appc.effect_queue"],
-            "ai_mutators_install": nc.__dict__,
             "aitree_builder_install": vars(ai_driver)}[name]
 
 

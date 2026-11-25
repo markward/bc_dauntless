@@ -247,7 +247,7 @@
 // identity of `_preprocessing_method_keep`), else through the attribute. A memo hit runs no Python. The
 // oracle reads and writes through the views (R16), so both walkers keep the
 // same entries. The SelectTarget gate reads the instance's class flag
-// (ain_pre_inst_damage_event, native_combat._damage_event_flag) for the
+// (ain_pre_inst_damage_event, ai_mutators.cc's damage event flag) for the
 // instance it records (ain_pre_inst_addr): 0, nothing is read; 1 (a
 // class-level plain function), 5a's gate until the sentinel
 // `_dauntless_codeaiset_done` reads true, which sets ain_select_latched,

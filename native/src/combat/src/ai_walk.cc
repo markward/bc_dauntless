@@ -438,8 +438,8 @@ constexpr int64_t kIsaConditional = int64_t{1} << 4;
 constexpr int64_t kIsaPreprocessing = int64_t{1} << 5;
 constexpr const char* kStaleCondition =
     "aitree: the AI walk reached a stale Condition handle";
-constexpr int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
-constexpr int64_t kMethodAsk = 2;   // native_combat.METHOD_ASK
+constexpr int64_t kMethodNone = 0;  // the method flag's NONE (ai_mutators.cc)
+constexpr int64_t kMethodAsk = 2;   // the method flag's ASK
 int bad_ref(Bridge& b, int64_t node, Field field);
 
 // Stage 9+10 Task B1: may row `h`'s verdict `v` on an SDK object be trusted

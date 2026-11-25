@@ -237,7 +237,7 @@ def test_the_preprocessing_method_set_truth_and_id(value, row):
     got = _dump(pre)
     assert (got["ain_pre_method_set"], got["ain_pre_method_truth"]) == row[:2]
     if row[2] is None:
-        assert got["ain_pre_method_id"] == nc._method_id(value) >= 0
+        assert got["ain_pre_method_id"] == _h._test_method_id(value) >= 0
     else:
         assert got["ain_pre_method_id"] == row[2]
 

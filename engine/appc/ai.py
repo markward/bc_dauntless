@@ -38,7 +38,7 @@ Class hierarchy (mirrors SDK):
 """
 
 from engine.appc import c_getters as _c_getters
-from engine.appc import native_combat
+from engine.appc import native_combat  # noqa: F401 (kept: the import order this module gave it)
 from engine.appc.objects import ObjectClass
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
@@ -367,9 +367,6 @@ _h.tickq_install(_log_condition_event_failure)
 # ai_ids.h); a condition's object id comes from THE COUNTER (object_ids.h,
 # C runtime phase 2 Task 8).
 _h.ai_ids_install(ArtificialIntelligence)
-# The method-name table and Python flag rules the C method flags read
-# (ai_mutators.h).
-_h.ai_mutators_install(native_combat.__dict__)
 # The native records' constructors, the pickle hooks and the classes the
 # records' class facts read (ai_native_objects.h).
 _h.ai_objects_install(TGCondition, ConditionScript, ArtificialIntelligence,

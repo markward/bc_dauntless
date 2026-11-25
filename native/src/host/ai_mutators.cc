@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <new>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -50,15 +51,24 @@ private:
     PyObject* p_;
 };
 
-// native_combat.METHOD_* / DAMAGE_EVENT_* (the same numbers).
+// The method flag's three values (the frozen oracle's METHOD_* /
+// DAMAGE_EVENT_*, tests/helpers/method_flag_oracle.py: the same numbers).
 constexpr std::int64_t kMethodNone = 0, kMethodClass = 1, kMethodAsk = 2;
 
-// ── Installed state (module lifetime; strong references) ────────────────────
-PyObject* g_nc = nullptr;       // native_combat's module dict
-PyObject* g_driver = nullptr;   // ai_driver's module dict
-PyObject* g_object_getattribute = nullptr;
-PyObject* g_itemgetter0 = nullptr;  // operator.itemgetter(0): the sort key
+// ── Module state (made at the extension's import; strong references) ──────
+PyObject* g_driver = nullptr;   // ai_driver's module dict (its install)
+PyObject* g_object_getattribute = nullptr;  // object.__dict__["__getattribute__"]
 PyObject* g_unpack[2] = {nullptr, nullptr};  // the 2- / 3-unpack helpers
+
+// THE METHOD-NAME TABLE (Task 20 slice 20-B1; the oracle's `_method_ids` /
+// `_method_names`): an exact str -> its id, and the names by id. Process
+// lifetime, append-only (never cleared: an id a record holds stays valid for
+// the process); an id is the table's size when its name is first seen, so
+// the same first-seen order gives the same ids. Written by `method_id` only,
+// whose every caller refuses off the main thread first (ai_native_objects.cc
+// `main_only`: member_set, SetPreprocessingMethod, the node's __init__).
+PyObject* g_method_ids = nullptr;         // dict: exact str -> int
+std::vector<PyObject*> g_method_names;    // strong references, by id
 
 struct Names {
     PyObject *ais, *ais_keep, *ais_unnamed, *contained, *conditions, *conditions_keep,
@@ -66,9 +76,8 @@ struct Names {
         *pre_instance_keep, *pre_method, *pre_method_keep, *activated, *activation_failed,
         *activation_error, *status, *edit, *store, *keys, *get, *sort, *key, *name_,
         *ship, *blocks, *dependencies, *dep_objects, *module_name, *gc_freeze, *note_growth,
-        *us_done, *import_, *builtins_, *modules, *sys, *main_ident, *method_flag,
-        *damage_event_flag, *method_ids, *method_names, *got_focus, *lost_focus,
-        *damage_event, *getattribute, *getattr, *bool_, *len, *get_dunder, *dict_;
+        *us_done, *import_, *builtins_, *modules, *sys, *got_focus, *lost_focus,
+        *damage_event, *getattribute, *getattr, *bool_, *len, *get_dunder, *dict_, *mro;
 };
 Names* g_n = nullptr;
 
@@ -114,11 +123,6 @@ const Names* names() {
                  {&n->builtins_, "__builtins__"},
                  {&n->modules, "modules"},
                  {&n->sys, "sys"},
-                 {&n->main_ident, "_MAIN_IDENT"},
-                 {&n->method_flag, "_method_flag"},
-                 {&n->damage_event_flag, "_damage_event_flag"},
-                 {&n->method_ids, "_method_ids"},
-                 {&n->method_names, "_method_names"},
                  {&n->got_focus, "GotFocus"},
                  {&n->lost_focus, "LostFocus"},
                  {&n->damage_event, "DamageEvent"},
@@ -127,7 +131,8 @@ const Names* names() {
                  {&n->bool_, "__bool__"},
                  {&n->len, "__len__"},
                  {&n->get_dunder, "__get__"},
-                 {&n->dict_, "__dict__"}};
+                 {&n->dict_, "__dict__"},
+                 {&n->mro, "__mro__"}};
     for (auto& t : table) {
         *t.slot = PyUnicode_InternFromString(t.text);
         if (*t.slot == nullptr) return nullptr;  // leaked: interpreter init only
@@ -136,33 +141,25 @@ const Names* names() {
     return g_n;
 }
 
-int require_installed() {
-    if (g_nc != nullptr) return 0;
-    PyErr_SetString(PyExc_RuntimeError,
-                    "ai_mutators_install has not run (engine.appc.ai does it)");
-    return -1;
-}
-
-// native_combat's global `name`, borrowed (nullptr with an error).
-PyObject* nc_global(PyObject* name) {
-    PyObject* v = PyDict_GetItemWithError(g_nc, name);
-    if (v == nullptr && !PyErr_Occurred())
-        PyErr_Format(PyExc_RuntimeError, "native_combat.%U is missing", name);
-    return v;
-}
-
 bool std_meta(PyTypeObject* t) {
     return Py_IS_TYPE(reinterpret_cast<PyObject*>(t), &PyType_Type);
 }
 
-// ── The method flags (native_combat._method_flag's R14 rule) ────────────────
-// TWINS (change all three together; A+B review M-3): native_combat's
-// `_method_flag` / `_class_method_flag` (the reference) and
-// condition_edges.cc `instance_method_state` (the edges' narrow NONE proof);
+// ── The method flags (the R14 rule) ────────────────────────────────────────
+// TWINS (change all three together; A+B review M-3): the frozen oracle's
+// `_method_flag` / `_class_method_flag` (tests/helpers/method_flag_oracle.py,
+// the reference these were written from) and condition_edges.cc
+// `instance_method_state` (the edges' narrow NONE proof);
 // test_stage910_method_flags.py cross-checks them (`_test_method_flags`).
+//
+// Two C paths: `class_method_flag_c`, for a class (and an attribute's class)
+// whose metatype is exactly `type`, reads the MRO with _PyType_Lookup (no
+// Python code runs); anything else takes the oracle's statements one by one
+// (`class_attr`, `class_method_flag_py`, `method_flag_py`), so a metaclass's
+// attribute hooks run as they did in Python and their errors propagate.
 
-// `_class_method_flag(cls, name)`, or -1 "ask Python" (a metatype other
-// than `type` anywhere it reads).
+// The fast path: `_class_method_flag(cls, name)`, or -1 "take the statement
+// path" (a metatype other than `type` anywhere it reads).
 std::int64_t class_method_flag_c(PyTypeObject* cls, PyObject* name, const Names* n) {
     if (!std_meta(cls)) return -1;
     if (_PyType_Lookup(cls, n->getattribute) != g_object_getattribute ||
@@ -177,17 +174,94 @@ std::int64_t class_method_flag_c(PyTypeObject* cls, PyObject* name, const Names*
     return PyCallable_Check(attr) ? kMethodClass : kMethodNone;
 }
 
-// Python's flag for `value` (native_combat.<fn>(value[, name])): 0 / -1.
-int python_flag(PyObject* fn_name, PyObject* value, PyObject* name, std::int64_t* out) {
-    PyObject* fn = nc_global(fn_name);
-    if (fn == nullptr) return -1;
-    Ref r(name != nullptr ? PyObject_CallFunctionObjArgs(fn, value, name, nullptr)
-                          : PyObject_CallOneArg(fn, value));
-    if (!r) return -1;
-    const long long v = PyLong_AsLongLong(r.get());
-    if (v == -1 && PyErr_Occurred()) return -1;
-    *out = v;
+// `_class_attr(cls, name)`: `for klass in cls.__mro__: d = klass.__dict__;
+// if name in d: return d[name]`, statement for statement (the attribute
+// reads, the iteration, `in` and the item read are the interpreter's own, so
+// a metaclass's hooks run and an error propagates). 1 with `*out` a new
+// reference, 0 absent (the oracle's _NO_CLASS_ATTR), -1 an error.
+int class_attr(PyObject* cls, PyObject* name, const Names* n, PyObject** out) {
+    *out = nullptr;
+    Ref mro(PyObject_GetAttr(cls, n->mro));
+    if (!mro) return -1;
+    Ref it(PyObject_GetIter(mro.get()));
+    if (!it) return -1;
+    for (;;) {
+        Ref klass(PyIter_Next(it.get()));
+        if (!klass) return PyErr_Occurred() ? -1 : 0;
+        Ref d(PyObject_GetAttr(klass.get(), n->dict_));
+        if (!d) return -1;
+        const int has = PySequence_Contains(d.get(), name);
+        if (has < 0) return -1;
+        if (has) {
+            *out = PyObject_GetItem(d.get(), name);
+            return *out != nullptr ? 1 : -1;
+        }
+    }
+}
+
+// `_class_attr(cls, name) is not _NO_CLASS_ATTR`: 1 / 0, -1 an error.
+int class_has(PyObject* cls, PyObject* name, const Names* n) {
+    PyObject* v = nullptr;
+    const int r = class_attr(cls, name, n, &v);
+    Py_XDECREF(v);
+    return r;
+}
+
+// `_class_method_flag(cls, name)`, the statement path: 0 / -1.
+int class_method_flag_py(PyObject* cls, PyObject* name, const Names* n, std::int64_t* out) {
+    // if (_class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE
+    //         or _class_attr(cls, "__getattr__") is not _NO_CLASS_ATTR):
+    PyObject* ga = nullptr;
+    const int r = class_attr(cls, n->getattribute, n, &ga);
+    if (r < 0) return -1;
+    const bool own = r == 1 && ga == g_object_getattribute;
+    Py_XDECREF(ga);
+    int ask = own ? class_has(cls, n->getattr, n) : 1;
+    if (ask < 0) return -1;
+    if (ask) {
+        *out = kMethodAsk;
+        return 0;
+    }
+    // attr = _class_attr(cls, name)
+    PyObject* a = nullptr;
+    const int found = class_attr(cls, name, n, &a);
+    if (found < 0) return -1;
+    if (found == 0) {
+        *out = kMethodNone;
+        return 0;
+    }
+    Ref attr(a);
+    if (Py_IS_TYPE(attr.get(), &PyFunction_Type)) {  // type(attr) is _FUNCTION_TYPE
+        *out = kMethodClass;
+        return 0;
+    }
+    // if _class_attr(type(attr), "__get__") is not _NO_CLASS_ATTR:
+    ask = class_has(reinterpret_cast<PyObject*>(Py_TYPE(attr.get())), n->get_dunder, n);
+    if (ask < 0) return -1;
+    if (ask) {
+        *out = kMethodAsk;
+        return 0;
+    }
+    *out = PyCallable_Check(attr.get()) ? kMethodClass : kMethodNone;
     return 0;
+}
+
+// `_method_flag(value, name)`, the statement path: 0 / -1.
+int method_flag_py(PyObject* value, PyObject* name, const Names* n, std::int64_t* out) {
+    if (value == Py_None) {
+        *out = kMethodNone;
+        return 0;
+    }
+    PyObject* cls = reinterpret_cast<PyObject*>(Py_TYPE(value));
+    Ref keep(Py_NewRef(cls));
+    int ask = class_has(cls, n->bool_, n);
+    if (ask == 0) ask = class_has(cls, n->len, n);
+    if (ask < 0) return -1;
+    if (ask) {
+        *out = kMethodAsk;
+        return 0;
+    }
+    return class_method_flag_py(cls, name, n, out);
 }
 
 // `_method_flag(value, name)`: 0 / -1.
@@ -208,47 +282,57 @@ int method_flag(PyObject* value, PyObject* name, const Names* n, std::int64_t* o
             return 0;
         }
     }
-    return python_flag(n->method_flag, value, name, out);
+    return method_flag_py(value, name, n, out);
 }
 
 // `_damage_event_flag(value)` (value not None): 0 / -1.
 int damage_event_flag(PyObject* value, const Names* n, std::int64_t* out) {
+    PyObject* cls = reinterpret_cast<PyObject*>(Py_TYPE(value));
+    Ref keep(Py_NewRef(cls));
     const std::int64_t f = class_method_flag_c(Py_TYPE(value), n->damage_event, n);
     if (f >= 0) {
         *out = f;
         return 0;
     }
-    return python_flag(n->damage_event_flag, value, nullptr, out);
+    return class_method_flag_py(cls, n->damage_event, n, out);
 }
 
-// `_method_id(value)`: the method-name table's id, appended as Python's.
-int method_id(PyObject* value, const Names* n, std::int64_t* out) {
+// `value`'s id in the method-name table: -1 (no error) for a value that is
+// not an exact str; else its id, the name appended first when `insert` (the
+// oracle's `_method_id`), or KeyError for a name the table has not seen when
+// not (the test-only lookup). 0 / -1.
+int method_id(PyObject* value, bool insert, std::int64_t* out) {
     *out = -1;
     if (!PyUnicode_CheckExact(value)) return 0;
-    PyObject* ids = nc_global(n->method_ids);
-    if (ids == nullptr) return -1;
-    PyObject* names_list = nc_global(n->method_names);
-    if (names_list == nullptr) return -1;
-    if (!PyDict_CheckExact(ids) || !PyList_CheckExact(names_list)) {
-        PyErr_SetString(PyExc_TypeError, "native_combat's method-name table is not a dict / list");
-        return -1;
+    if (g_method_ids == nullptr) {
+        g_method_ids = PyDict_New();
+        if (g_method_ids == nullptr) return -1;
     }
-    PyObject* i = PyDict_GetItemWithError(ids, value);  // exact str key
-    if (i == nullptr) {
-        if (PyErr_Occurred()) return -1;
-        Ref fresh(PyLong_FromSsize_t(PyDict_GET_SIZE(ids)));
-        if (!fresh) return -1;
-        if (PyDict_SetItem(ids, value, fresh.get()) < 0) return -1;
-        if (PyList_Append(names_list, value) < 0) return -1;
-        i = fresh.get();
+    PyObject* i = PyDict_GetItemWithError(g_method_ids, value);  // exact str key: no Python
+    if (i != nullptr) {
         const long long v = PyLong_AsLongLong(i);
         if (v == -1 && PyErr_Occurred()) return -1;
         *out = v;
         return 0;
     }
-    const long long v = PyLong_AsLongLong(i);
-    if (v == -1 && PyErr_Occurred()) return -1;
-    *out = v;
+    if (PyErr_Occurred()) return -1;
+    if (!insert) {
+        PyErr_SetObject(PyExc_KeyError, value);
+        return -1;
+    }
+    const Py_ssize_t id = PyDict_GET_SIZE(g_method_ids);  // len(_method_ids)
+    // Room for the name first, so the dict and the names never disagree.
+    try {
+        g_method_names.reserve(g_method_names.size() + 1);
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    Ref fresh(PyLong_FromSsize_t(id));
+    if (!fresh) return -1;
+    if (PyDict_SetItem(g_method_ids, value, fresh.get()) < 0) return -1;
+    g_method_names.push_back(Py_NewRef(value));  // reserved: does not throw
+    *out = id;
     return 0;
 }
 
@@ -629,42 +713,6 @@ int install_first(const char* entry) {
     return -1;
 }
 
-PyObject* py_mutators_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (install_first("ai_mutators_install") < 0) return nullptr;
-    if (nargs != 1 || !PyDict_Check(args[0])) {
-        PyErr_SetString(PyExc_TypeError, "ai_mutators_install(native_combat_globals)");
-        return nullptr;
-    }
-    const Names* n = names();
-    if (n == nullptr) return nullptr;
-    Py_XSETREF(g_nc, Py_NewRef(args[0]));
-    if (g_object_getattribute == nullptr) {
-        PyObject* ga = _PyType_Lookup(&PyBaseObject_Type, n->getattribute);  // borrowed
-        if (ga == nullptr) {
-            PyErr_SetString(PyExc_SystemError, "object.__getattribute__ is missing");
-            return nullptr;
-        }
-        g_object_getattribute = Py_NewRef(ga);
-    }
-    if (g_itemgetter0 == nullptr) {
-        Ref op(PyImport_ImportModule("operator"));
-        if (!op) return nullptr;
-        Ref ig(PyObject_GetAttrString(op.get(), "itemgetter"));
-        if (!ig) return nullptr;
-        Ref zero(PyLong_FromLong(0));
-        if (!zero) return nullptr;
-        g_itemgetter0 = PyObject_CallOneArg(ig.get(), zero.get());
-        if (g_itemgetter0 == nullptr) return nullptr;
-    }
-    if (g_unpack[0] == nullptr) {
-        g_unpack[0] = compile_unpacker("def u2(v):\n    a, b = v\n    return a, b\n", "u2");
-        if (g_unpack[0] == nullptr) return nullptr;
-        g_unpack[1] = compile_unpacker("def u3(v):\n    a, b, c = v\n    return a, b, c\n", "u3");
-        if (g_unpack[1] == nullptr) return nullptr;
-    }
-    Py_RETURN_NONE;
-}
-
 PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (install_first("aitree_builder_install") < 0) return nullptr;
     if (nargs != 1 || !PyDict_Check(args[0])) {
@@ -677,10 +725,11 @@ PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs)
 
 // TEST-ONLY (A+B review M-3; our design): `_test_method_flags(value,
 // name)` -> (this file's `method_flag`, condition_edges'
-// `instance_method_state`), the two C copies of native_combat's
+// `instance_method_state`), the two C copies of the oracle's
 // `_method_flag` rule, for test_stage910_method_flags.py's cross-check of
-// all three. Runs no Python code unless `method_flag` hands a non-`type`
-// metatype to Python (as on its real path).
+// all three. Runs no Python code unless `method_flag` takes its statement
+// path (a non-`type` metatype, whose hooks run, as on its real path).
+// Stateless.
 PyObject* py_test_method_flags(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2 || !PyUnicode_Check(args[1])) {
         PyErr_SetString(PyExc_TypeError, "_test_method_flags(value, name: str)");
@@ -688,23 +737,42 @@ PyObject* py_test_method_flags(PyObject*, PyObject* const* args, Py_ssize_t narg
     }
     const Names* n = names();
     if (n == nullptr) return nullptr;
-    if (require_installed() < 0) return nullptr;
     std::int64_t flag = 0;
     if (method_flag(args[0], args[1], n, &flag) < 0) return nullptr;
     const int state = condition_edges::instance_method_state(args[0], args[1]);
     return Py_BuildValue("(Li)", static_cast<long long>(flag), state);
 }
 
+// TEST-ONLY (Task 20 slice 20-B1; our design): `_test_method_id(value)` ->
+// `value`'s id in the method-name table, -1 for a value that is not an
+// exact str, KeyError for a name the table has not seen. A lookup: it never
+// inserts (stateless, so it needs no thread check).
+PyObject* py_test_method_id(PyObject*, PyObject* value) {
+    std::int64_t id = -1;
+    if (method_id(value, /*insert=*/false, &id) < 0) return nullptr;
+    return PyLong_FromLongLong(id);
+}
+
+// TEST-ONLY (Task 20 slice 20-B1; our design): `_test_method_name(id)` ->
+// the name the table holds at `id` (`method_name_of`). Stateless.
+PyObject* py_test_method_name(PyObject*, PyObject* arg) {
+    const long long id = PyLong_AsLongLong(arg);
+    if (id == -1 && PyErr_Occurred()) return nullptr;
+    return method_name_of(id);
+}
+
 PyMethodDef kDefs[] = {
     {"aitree_activate_builder", cxx_errors::meth<&py_activate_builder>(), METH_FASTCALL,
      "aitree_activate_builder(ai): the BuilderAI activation (ai_mutators.h)."},
-    {"ai_mutators_install", cxx_errors::meth<&py_mutators_install>(), METH_FASTCALL,
-     "ai_mutators_install(native_combat_globals): the method-name table and the "
-     "Python flag rules the C flags hand a foreign metatype to (engine.appc.ai at "
-     "import)."},
     {"_test_method_flags", cxx_errors::meth<&py_test_method_flags>(), METH_FASTCALL,
      "_test_method_flags(value, name) -> (method_flag, instance_method_state): "
-     "TEST-ONLY, the C twins of native_combat._method_flag (ai_mutators.cc)."},
+     "TEST-ONLY, the C twins of the method flag rule (ai_mutators.cc)."},
+    {"_test_method_id", cxx_errors::meth<&py_test_method_id>(), METH_O,
+     "_test_method_id(value) -> int: TEST-ONLY, value's id in the method-name "
+     "table (a lookup; KeyError for an unseen name, -1 for a non-str)."},
+    {"_test_method_name", cxx_errors::meth<&py_test_method_name>(), METH_O,
+     "_test_method_name(id) -> str: TEST-ONLY, the method-name table's name "
+     "at id (ai_mutators.cc)."},
     {"aitree_builder_install", cxx_errors::meth<&py_builder_install>(), METH_FASTCALL,
      "aitree_builder_install(driver_globals): ai_driver's module dict "
      "(engine.appc.ai_driver at import)."},
@@ -715,7 +783,6 @@ PyMethodDef kDefs[] = {
 int activate_builder(PyObject* ai, PyObject* driver_globals) {
     const Names* n = names();
     if (n == nullptr) return -1;
-    if (require_installed() < 0) return -1;
     Ref held(Py_NewRef(ai));
     // import sys   (first, outside the try: its error propagates)
     Ref sys(import_sys(driver_globals, n));
@@ -738,7 +805,7 @@ int activate_builder(PyObject* ai, PyObject* driver_globals) {
 
 int method_flag_of(PyObject* value, const char* name, std::int64_t* out) {
     const Names* n = names();
-    if (n == nullptr || require_installed() < 0) return -1;
+    if (n == nullptr) return -1;
     Ref nm(PyUnicode_InternFromString(name));
     if (!nm) return -1;
     return method_flag(value, nm.get(), n, out);
@@ -746,18 +813,43 @@ int method_flag_of(PyObject* value, const char* name, std::int64_t* out) {
 
 int damage_event_flag_of(PyObject* value, std::int64_t* out) {
     const Names* n = names();
-    if (n == nullptr || require_installed() < 0) return -1;
+    if (n == nullptr) return -1;
     return damage_event_flag(value, n, out);
 }
 
-int method_id_of(PyObject* value, std::int64_t* out) {
-    const Names* n = names();
-    if (n == nullptr || require_installed() < 0) return -1;
-    return method_id(value, n, out);
+int method_id_of(PyObject* value, std::int64_t* out) { return method_id(value, true, out); }
+
+PyObject* method_name_of(std::int64_t id) {
+    // `_method_names[id]` (PySequence_GetItem on the list): a negative id
+    // counts from the end; out of range is the list's IndexError.
+    const auto size = static_cast<std::int64_t>(g_method_names.size());
+    const std::int64_t i = id < 0 ? id + size : id;
+    if (i < 0 || i >= size) {
+        PyErr_SetString(PyExc_IndexError, "list index out of range");
+        return nullptr;
+    }
+    return Py_NewRef(g_method_names[static_cast<std::size_t>(i)]);
 }
 
 int install(PyObject* module) {
-    if (names() == nullptr) return -1;
+    const Names* n = names();
+    if (n == nullptr) return -1;
+    // The module state the install binding used to make (object's
+    // `__getattribute__`, the flag's identity test; the unpack helpers).
+    if (g_object_getattribute == nullptr) {
+        PyObject* ga = _PyType_Lookup(&PyBaseObject_Type, n->getattribute);  // borrowed
+        if (ga == nullptr) {
+            PyErr_SetString(PyExc_SystemError, "object.__getattribute__ is missing");
+            return -1;
+        }
+        g_object_getattribute = Py_NewRef(ga);
+    }
+    if (g_unpack[0] == nullptr) {
+        g_unpack[0] = compile_unpacker("def u2(v):\n    a, b = v\n    return a, b\n", "u2");
+        if (g_unpack[0] == nullptr) return -1;
+        g_unpack[1] = compile_unpacker("def u3(v):\n    a, b, c = v\n    return a, b, c\n", "u3");
+        if (g_unpack[1] == nullptr) return -1;
+    }
     PyObject* modname = PyModule_GetNameObject(module);
     if (modname == nullptr) return -1;
     for (PyMethodDef& def : kDefs) {

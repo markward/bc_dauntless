@@ -57,6 +57,8 @@ ALLOWLIST = {
     # Stateless test entries (pure, or one-shot actions).
     "_test_getter_fast_path": "stateless",
     "_test_method_flags": "stateless",
+    "_test_method_id": "stateless (a lookup of the method-name table; never inserts)",
+    "_test_method_name": "stateless (a read of the method-name table)",
     "_test_object_by_id": "stateless (the FireScript sync's id lookup)",
     "_test_read_radius": "stateless (the avoidance scan's radius read)",
     "_test_start_firing_kind_of": "stateless (fire::update's kind_of)",
