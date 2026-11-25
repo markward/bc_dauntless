@@ -10,6 +10,24 @@
 // And THE IDENTIFICATION COMMIT (slice S2, Ruling T20k-1 B-4):
 // engine/appc/sensor_identification.py binds `_identify_one` to
 // identify_one below; that module's docstring is its authority.
+// And THE SWEEP (slice S4, Ruling CPA-49 NB-3): tick, the due commits, the
+// sweep, the continuity clock, the lost track; bound as `tick`, `_sweep`,
+// `_lose_track`, `_scan_blocked`, `is_concealed`. The Python they replaced
+// is frozen in tests/helpers/oracle_sensor_contacts.py (the reference of
+// tests/unit/test_sensor_sweep_native.py and of the can_detect
+// differentials' Python arm).
+//
+// THE SWEEP'S CONTRACT (per contact, in this order; the order of the
+// events is what the SDK's handlers see): the two bands asked (the C
+// IsObjectFar / IsObjectNear), then up to four ET_SENSORS_SHIP_FAR /
+// NEAR_PROXIMITY posts (far entered, near entered, near left, far left),
+// each a TGBoolEvent with the CONTACT as source and the sensors as
+// destination, posted synchronously through the C AddEvent AFTER the
+// membership is written; then the continuity clock (a known contact) or
+// the passive arming (an unknown one); then the Science label. Every
+// identification commits through identify_one. The walk goes over strong
+// references taken first (the set's ships and planets, or pending's live
+// entries), and reads the tables again after every step that runs Python.
 //
 // THE STATE (the deleted module globals):
 //   near, far          membership (were WeakSets);
@@ -52,9 +70,10 @@
 //
 // THREADS (Ruling CPA-53): every entry that writes the state checks the
 // main thread FIRST, before any argument is read: reset, schedule_scan,
-// on_exited_set, _sync_player, _identify_one, the private writers and the
-// two test seams.
-// The readers check nothing of their own.
+// on_exited_set, _sync_player, _identify_one, tick, _sweep, _lose_track,
+// the private writers and the two test seams; so do is_concealed and
+// _scan_blocked, whose sensor queries count and whose refusal writes the
+// swallow log. The other readers check nothing of their own.
 //
 // CALLS: the App methods by their C functions (method_table's fixed
 // entries: a patch or an override is never consulted); the clock is
@@ -63,7 +82,15 @@
 // sensor_media.medium_unknown, sensor_dials.get, contact_refresh.mark_dirty,
 // unknown_labels.release / reset, display_names.apply_display_name,
 // science_scan_labels.rename_on_identify, and App's TGEvent_Create /
-// ET_SENSORS_SHIP_IDENTIFIED / g_kEventManager for the commit's post.
+// ET_SENSORS_SHIP_IDENTIFIED / g_kEventManager for the commit's post; for
+// the sweep, sensor_contacts._helm_exited_set (the SDK's Helm ExitedSet
+// callout: a test's patch of it is seen), sensor_detection.
+// ENHANCED_SENSOR_CONTEST (the module attribute, at each scan check),
+// engine.appc.planet.Planet (the class a planet contact is told by) and
+// App's TGBoolEvent_Create / ET_SENSORS_SHIP_FAR_PROXIMITY /
+// ET_SENSORS_SHIP_NEAR_PROXIMITY. The sensor queries are the C bodies of
+// sensor_queries.h (begin_tick, can_detect, in_reach, is_hidden_by_cloak,
+// blocked, effective_sensor_range), counted there.
 //
 // Every function: the GIL held; no C++ exception leaves it; nullptr / -1
 // has the Python error set.

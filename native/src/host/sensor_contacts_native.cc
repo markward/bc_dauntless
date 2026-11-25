@@ -585,6 +585,502 @@ int identify_one(PyObject* sensors, PyObject* obj) {
 
 namespace {
 
+// ── The sweep (slice S4) ────────────────────────────────────────────────────
+// engine/appc/sensor_contacts.py's tick / _commit_due / _sweep / _continuity
+// / _lose_track / is_concealed / _unknown_by_medium / _in_near_band /
+// _scan_blocked / _contacts / _post, statement for statement (the frozen
+// Python is tests/helpers/oracle_sensor_contacts.py). Times are doubles
+// (`now_gt` is converted once, where the Python's begin_tick did its
+// float()). Nothing of a table or of a record is held across a step that
+// can run Python: every post, callout, dial read and commit is followed by
+// a fresh lookup; the walks go over strong references taken first.
+
+// _sync_player(player): a different player ship starts a clean manager (BC
+// HandleSetPlayer).
+//
+// The state is wiped only when a PREVIOUS player was recorded and differs
+// from the new one. With none recorded (first sight, or right after
+// reset()) the new player is recorded and pending is left alone: a scan
+// scheduled before the manager's first tick (IdentifyObject calling
+// schedule_scan) must still commit when due, not be cancelled by the first
+// tick that sees it.
+//
+// A RECORDED player that no longer answers `player` is a swap too, also
+// when it is dead (the old player was collected): "never recorded" is the
+// ONLY state that skips the wipe. Reading a dead record as "first sight"
+// kept the dead player's near / far membership across the swap, and the
+// new player's sweep saw no crossing to post.
+int sync_player(PyObject* player) {
+    if (main_only("sensor_contacts_sync_player") < 0) return -1;
+    if (!st().player_recorded) {
+        if (player == Py_None) return 0;
+        PyObject* wr = PyWeakref_NewRef(player, nullptr);  // can run a collection
+        if (wr == nullptr) return -1;
+        State& s = st();
+        PyObject* old = s.player_wr;
+        s.player_wr = wr;
+        s.player_recorded = true;
+        Py_XDECREF(old);
+        return 0;
+    }
+    {
+        // `_player_ref() is player`: a dead record reads None.
+        PyObject* current = recorded_player();
+        const bool same = (current == nullptr ? Py_None : current) == player;
+        Py_XDECREF(current);  // the caller holds `player`; a different one is held elsewhere
+        if (same) return 0;
+    }
+    wipe_tables();
+    PyObject* wr = nullptr;
+    if (player != Py_None) {
+        wr = PyWeakref_NewRef(player, nullptr);
+        if (wr == nullptr) return -1;  // the record stays, as the Python's raise left it
+    }
+    State& s = st();
+    PyObject* old = s.player_wr;
+    s.player_wr = wr;
+    s.player_recorded = wr != nullptr;
+    Py_XDECREF(old);
+    return 0;
+}
+
+
+// `x.GetContainingSet() if implements(x, "GetContainingSet") else None`:
+// its C function for an ObjectClass, None for anything else (which has no
+// record). NEW, or nullptr.
+PyObject* set_of(PyObject* x) {
+    if (objects::is_object_class(x) != 1) Py_RETURN_NONE;
+    bool found = false;
+    PyObject* r = fixed(x, "GetContainingSet", nullptr, 0, &found);
+    if (!found) Py_RETURN_NONE;
+    return r;
+}
+
+// `sensors.IsObjectFar(obj)` / `IsObjectNear(obj)` as a truth, by their C
+// functions: 1 / 0, or -1. A `sensors` that is no SensorSubsystem has no
+// band, counted (refuse_sensors).
+int is_far(PyObject* sensors, PyObject* obj) {
+    bool found = false;
+    Ref r(fixed(sensors, "IsObjectFar", &obj, 1, &found));
+    if (!found) return refuse_sensors();
+    if (!r) return -1;
+    return PyObject_IsTrue(r.get());
+}
+
+int is_near(PyObject* sensors, PyObject* obj) {
+    bool found = false;
+    Ref r(fixed(sensors, "IsObjectNear", &obj, 1, &found));
+    if (!found) return refuse_sensors();
+    if (!r) return -1;
+    return PyObject_IsTrue(r.get());
+}
+
+// is_concealed's `try` body: 1 / 0, or -1 with the error.
+int concealed_body(PyObject* player, PyObject* obj) {
+    Ref pset(set_of(player));
+    if (!pset) return -1;
+    Ref oset(set_of(obj));
+    if (!oset) return -1;
+    if (pset.get() == Py_None || oset.get() != pset.get()) return 0;
+    const int reach = sensor_queries::in_reach_objects(player, obj);
+    if (reach <= 0) return reach;
+    const int cloaked = sensor_queries::is_hidden_by_cloak_object(obj);
+    if (cloaked != 0) return cloaked < 0 ? -1 : 0;
+    const int seen = sensor_queries::can_detect_objects(player, obj);
+    if (seen < 0) return -1;
+    return seen == 0 ? 1 : 0;
+}
+
+// Does `obj` run the lost-track clock? In the player's set, IN REACH,
+// HIDDEN (not can_detect) and not fully cloaked; never for what is no ship
+// (only a ship has a signature). An Exception on the way is logged as
+// "sensor_contacts.is_concealed" and answers no. The main thread FIRST (the
+// queries count, and a refusal writes the swallow log). 1 / 0, or -1.
+int is_concealed(PyObject* player, PyObject* obj) {
+    if (main_only("sensor_contacts_is_concealed") < 0) return -1;
+    if (player == Py_None || obj == Py_None) return 0;
+    const int ship = is_ship(obj);
+    if (ship <= 0) return ship;
+    const int r = concealed_body(player, obj);
+    if (r >= 0) return r;
+    return log_swallowed("sensor_contacts.is_concealed") < 0 ? -1 : 0;
+}
+
+// Does `obj` read Unknown by medium? Ships only. It gates the passive
+// identification; it never starts the lost-track clock. An Exception is
+// logged as "sensor_contacts._unknown_by_medium" and answers no.
+int unknown_by_medium(PyObject* obj) {
+    const int ship = is_ship(obj);
+    if (ship <= 0) return ship;
+    Ref unknown(callout::call_mod("engine.appc.sensor_media", "medium_unknown", {obj}));
+    const int t = unknown ? PyObject_IsTrue(unknown.get()) : -1;
+    if (t >= 0) return t;
+    return log_swallowed("sensor_contacts._unknown_by_medium") < 0 ? -1 : 0;
+}
+
+// Concealed for the whole window: the identity is forgotten and the Hail
+// button dropped (sensor_contacts._helm_exited_set, the SDK callout, BY
+// NAME at this call). Never an ET_EXITED_SET: the contact is still in the
+// set. The main thread FIRST. 0, or -1.
+int lose_track(PyObject* sensors, PyObject* obj) {
+    if (main_only("sensor_contacts_lose_track") < 0) return -1;
+    {
+        bool found = false;
+        Ref removed(fixed(sensors, "RemoveKnownObject", &obj, 1, &found));
+        if (!found) {
+            if (refuse_sensors() < 0) return -1;  // no record to forget from: counted
+        } else if (!removed &&
+                   log_swallowed("sensor_contacts lost-track RemoveKnownObject") < 0) {
+            return -1;
+        }
+    }
+    {
+        Ref left(callout::call_mod("engine.appc.sensor_contacts", "_helm_exited_set", {obj}));
+        if (!left && log_swallowed("sensor_contacts lost-track Helm ExitedSet") < 0) return -1;
+    }
+    drop(&State::concealed_since, obj);
+    drop(&State::scanned_at, obj);
+    PyObject* why = callout::name("lose_track");
+    if (why == nullptr) return -1;
+    Ref marked(callout::call_mod("engine.appc.contact_refresh", "mark_dirty", {why}));
+    return marked ? 0 : -1;
+}
+
+// A scan never sees through a major rock, under the switch that gates
+// occlusion inside can_detect: sensor_detection.ENHANCED_SENSOR_CONTEST,
+// the module attribute read at this call (the kernel reads its own pushed
+// copy), and only then the occlusion query. 1 / 0, or -1.
+int scan_blocked(PyObject* player, PyObject* obj) {
+    if (main_only("sensor_contacts_scan_blocked") < 0) return -1;
+    Ref contest(callout::mod_attr("engine.appc.sensor_detection", "ENHANCED_SENSOR_CONTEST"));
+    if (!contest) return -1;
+    const int on = PyObject_IsTrue(contest.get());
+    if (on <= 0) return on;
+    return sensor_queries::blocked_objects(player, obj);
+}
+
+// _post(event_type, obj, entered, sensors): a TGBoolEvent (engine Python,
+// by name at this call) with the contact as SOURCE and the sensors as
+// destination, through the C AddEvent (synchronously: handlers run here).
+// `event_type` is the caller's read of App's constant (nullptr: its error).
+int band_post(PyObject* event_type, PyObject* obj, bool entered, PyObject* sensors) {
+    if (event_type == nullptr) return -1;
+    Ref evt(callout::call_mod("App", "TGBoolEvent_Create", {}));
+    if (!evt) return -1;
+    PyObject* set_type = callout::name("SetEventType");
+    PyObject* set_bool = callout::name("SetBool");
+    PyObject* set_source = callout::name("SetSource");
+    PyObject* set_dest = callout::name("SetDestination");
+    if (set_type == nullptr || set_bool == nullptr || set_source == nullptr ||
+        set_dest == nullptr)
+        return -1;
+    Ref typed(PyObject_CallMethodOneArg(evt.get(), set_type, event_type));
+    if (!typed) return -1;
+    Ref flag(PyLong_FromLong(entered ? 1 : 0));
+    if (!flag) return -1;
+    Ref flagged(PyObject_CallMethodOneArg(evt.get(), set_bool, flag.get()));
+    if (!flagged) return -1;
+    Ref sourced(PyObject_CallMethodOneArg(evt.get(), set_source, obj));
+    if (!sourced) return -1;
+    Ref aimed(PyObject_CallMethodOneArg(evt.get(), set_dest, sensors));
+    if (!aimed) return -1;
+    Ref em(callout::mod_attr("App", "g_kEventManager"));
+    if (!em) return -1;
+    try {
+        Ref posted(event_bus::post(em.get(), evt.get()));
+        return posted ? 0 : -1;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
+int post_far(PyObject* obj, bool entered, PyObject* sensors) {
+    Ref et(callout::mod_attr("App", "ET_SENSORS_SHIP_FAR_PROXIMITY"));
+    return band_post(et.get(), obj, entered, sensors);
+}
+
+int post_near(PyObject* obj, bool entered, PyObject* sensors) {
+    Ref et(callout::mod_attr("App", "ET_SENSORS_SHIP_NEAR_PROXIMITY"));
+    return band_post(et.get(), obj, entered, sensors);
+}
+
+// _in_near_band(player, obj): live sensors, and the near band.
+int in_near_band(PyObject* player, PyObject* obj) {
+    double range;
+    if (sensor_queries::effective_sensor_range_of(player, &range) < 0) return -1;
+    if (range <= 0.0) return 0;
+    Ref sensors(sensors_of(player));
+    if (!sensors) return -1;
+    if (sensors.get() == Py_None) return 0;
+    return is_near(sensors.get(), obj);
+}
+
+// `now_gt + x` for a dial's value `x`, as a time: 0 with *out, or -1.
+int time_plus(double now, PyObject* x, double* out) {
+    Ref base(PyFloat_FromDouble(now));
+    if (!base) return -1;
+    Ref sum(PyNumber_Add(base.get(), x));
+    if (!sum) return -1;
+    return as_float(sum.get(), out);
+}
+
+// _commit_due: every pending entry that has fallen due, in pending's order
+// as it stood when the walk began (the Python's list(_pending.items())).
+// A scan entry commits unless a major rock blocks the line now (a KNOWN
+// contact is a rescan of one reading Unknown in a medium: its glimpse
+// restarts with no second ET_SENSORS_SHIP_IDENTIFIED), and a hidden one
+// starts one window from the scan; a passive entry asks the near band,
+// can_detect and the medium again.
+int commit_due(PyObject* player, PyObject* sensors, double now) {
+    LiveList due;
+    if (snapshot(st().pending, &due) < 0) return -1;
+    for (const Live& entry : due.v) {
+        PyObject* obj = entry.obj;
+        if (now < entry.a) continue;
+        drop(&State::pending, obj);
+        const int k = known(sensors, obj);
+        if (k < 0) return -1;
+        if (entry.b) {
+            const int blocked = scan_blocked(player, obj);
+            if (blocked < 0) return -1;
+            if (blocked) continue;
+            int shown = k;
+            if (!shown) {
+                shown = identify_one(sensors, obj);
+                if (shown < 0) return -1;
+            }
+            if (!shown) continue;
+            if (put(&State::scanned_at, obj, now, false) < 0) return -1;
+            const int hidden = is_concealed(player, obj);
+            if (hidden < 0) return -1;
+            // One window from the scan.
+            if (hidden && put(&State::concealed_since, obj, now, false) < 0) return -1;
+        } else if (!k) {
+            const int near = in_near_band(player, obj);
+            if (near < 0) return -1;
+            if (!near) continue;
+            const int seen = sensor_queries::can_detect_objects(player, obj);
+            if (seen < 0) return -1;
+            if (!seen) continue;
+            const int medium = unknown_by_medium(obj);
+            if (medium < 0) return -1;
+            if (medium) continue;
+            if (identify_one(sensors, obj) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
+// The continuity clock for one KNOWN contact.
+int continuity(PyObject* player, PyObject* sensors, PyObject* obj, double now) {
+    const int hidden = is_concealed(player, obj);
+    if (hidden < 0) return -1;
+    if (!hidden) {
+        drop(&State::concealed_since, obj);
+        return 0;
+    }
+    // `since = _concealed_since.setdefault(obj, now_gt)`.
+    double since = now;
+    bool running = false;
+    {
+        const Table& t = st().concealed_since;
+        const Py_ssize_t i = find(t, obj);
+        if (i >= 0) {
+            since = t[i].a;
+            running = true;
+        }
+    }
+    if (!running && put(&State::concealed_since, obj, now, false) < 0) return -1;
+    PyObject* dial = callout::name("continuity_window_s");
+    if (dial == nullptr) return -1;
+    Ref window(callout::call_mod("engine.appc.sensor_dials", "get", {dial}));
+    if (!window) return -1;
+    Ref elapsed(PyFloat_FromDouble(now - since));
+    if (!elapsed) return -1;
+    Ref lost(PyObject_RichCompare(elapsed.get(), window.get(), Py_GE));
+    if (!lost) return -1;
+    const int t = PyObject_IsTrue(lost.get());
+    if (t <= 0) return t;
+    return lose_track(sensors, obj);
+}
+
+// Strong references, for a walk that runs Python at every step.
+struct Held {
+    std::vector<PyObject*> v;
+    Held() = default;
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+    ~Held() {
+        for (PyObject* o : v) Py_DECREF(o);
+    }
+};
+
+// _contacts(player): the ships and planets in the player's set, minus the
+// player, in the set's order. By REAL type: a ship (is_ship), or an object
+// whose type is engine.appc.planet.Planet or a subclass (the class read by
+// name at this call; a Python class with no record of its own). 0, or -1.
+int contacts_of(PyObject* player, Held* out) {
+    Ref planet(callout::mod_attr("engine.appc.planet", "Planet"));
+    if (!planet) return -1;
+    Ref pset(set_of(player));
+    if (!pset) return -1;
+    if (pset.get() == Py_None) return 0;
+    PyObject* list_name = callout::name("GetObjectList");
+    if (list_name == nullptr) return -1;
+    PyObject* getter = nullptr;
+#if PY_VERSION_HEX >= 0x030D0000
+    const int has = PyObject_GetOptionalAttr(pset.get(), list_name, &getter);
+#else
+    const int has = _PyObject_LookupAttr(pset.get(), list_name, &getter);
+#endif
+    Ref get(getter);
+    if (has <= 0) return has;  // `not hasattr(pset, "GetObjectList")`: no contacts
+    Ref list(PyObject_CallNoArgs(get.get()));
+    if (!list) return -1;
+    Ref it(PyObject_GetIter(list.get()));
+    if (!it) return -1;
+    while (PyObject* item = PyIter_Next(it.get())) {
+        Ref o(item);
+        if (item == Py_None || item == player) continue;
+        const int ship = is_ship(item);
+        if (ship < 0) return -1;
+        if (ship == 0 &&
+            !(PyType_Check(planet.get()) &&
+              PyObject_TypeCheck(item, reinterpret_cast<PyTypeObject*>(planet.get()))))
+            continue;
+        try {
+            out->v.push_back(item);
+        } catch (...) {
+            cxx_errors::set_from_current();
+            return -1;
+        }
+        o.release();
+    }
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// The Science label sync, still engine Python for one commit (slice S4a):
+// sensor_contacts._sync_science_label(obj, now_gt), by name at this call.
+int sync_science_label(PyObject* obj, double now) {
+    Ref when(PyFloat_FromDouble(now));
+    if (!when) return -1;
+    Ref synced(callout::call_mod("engine.appc.sensor_contacts", "_sync_science_label",
+                                 {obj, when.get()}));
+    return synced ? 0 : -1;
+}
+
+// _sweep: the player's set walked once. Per contact, in this order (the
+// order of the events is the contract): the two bands asked, then up to
+// four posts (far entered, near entered, near left, far left; the
+// membership written BEFORE its post), then the continuity clock for a
+// known contact or the passive arming of an unknown one, then the Science
+// label. Then the contact list is marked dirty. The main thread FIRST.
+int sweep(PyObject* player, PyObject* sensors, double now) {
+    if (main_only("sensor_contacts_sweep") < 0) return -1;
+    double range;
+    if (sensor_queries::effective_sensor_range_of(player, &range) < 0) return -1;
+    const bool alive = range > 0.0;  // BC's sweep bails on dead sensors
+    PyObject* dwell_name = callout::name("identification_time_s");
+    if (dwell_name == nullptr) return -1;
+    Ref dwell(callout::call_mod("engine.appc.sensor_dials", "get", {dwell_name}));
+    if (!dwell) return -1;
+    Held contacts;
+    if (contacts_of(player, &contacts) < 0) return -1;
+    for (PyObject* obj : contacts.v) {
+        int far = 0, near = 0;
+        if (alive) {
+            far = is_far(sensors, obj);
+            if (far < 0) return -1;
+            near = is_near(sensors, obj);
+            if (near < 0) return -1;
+        }
+        const bool was_far = find(st().far_band, obj) >= 0;
+        const bool was_near = find(st().near_band, obj) >= 0;
+        if (far && !was_far) {
+            if (put(&State::far_band, obj, 0.0, true) < 0) return -1;
+            if (post_far(obj, true, sensors) < 0) return -1;
+        }
+        if (near && !was_near) {
+            if (put(&State::near_band, obj, 0.0, true) < 0) return -1;
+            if (post_near(obj, true, sensors) < 0) return -1;
+        }
+        if (was_near && !near) {
+            drop(&State::near_band, obj);
+            if (post_near(obj, false, sensors) < 0) return -1;
+        }
+        if (was_far && !far) {
+            drop(&State::far_band, obj);
+            if (post_far(obj, false, sensors) < 0) return -1;
+        }
+        const int k = known(sensors, obj);
+        if (k < 0) return -1;
+        if (k) {
+            if (continuity(player, sensors, obj, now) < 0) return -1;
+        } else {
+            drop(&State::concealed_since, obj);
+            if (near && find(st().pending, obj) < 0) {
+                const int seen = sensor_queries::can_detect_objects(player, obj);
+                if (seen < 0) return -1;
+                const int medium = seen ? unknown_by_medium(obj) : 1;
+                if (medium < 0) return -1;
+                if (!medium) {
+                    double due;
+                    if (time_plus(now, dwell.get(), &due) < 0) return -1;
+                    if (put(&State::pending, obj, due, false) < 0) return -1;
+                }
+            }
+        }
+        if (sync_science_label(obj, now) < 0) return -1;
+    }
+    // The contact list's membership and verdicts follow the sweep (range
+    // and cloak-bubble crossings, sensor damage and media have no event).
+    PyObject* why = callout::name("sweep");
+    if (why == nullptr) return -1;
+    Ref marked(callout::call_mod("engine.appc.contact_refresh", "mark_dirty", {why}));
+    return marked ? 0 : -1;
+}
+
+// tick(player, now_gt): the host's per-frame contact pass. The main thread
+// FIRST; then, as the Python: the occlusion tick begun (its float(now_gt),
+// the one conversion), the player synced, and with sensors the due commits
+// and, every sweep_period_s (the dial read when a sweep is due), the sweep.
+// A player without sensors only marks the contact list dirty, every tick.
+int tick(PyObject* player, PyObject* now_gt) {
+    if (main_only("sensor_contacts_tick") < 0) return -1;
+    const double now = PyFloat_AsDouble(now_gt);
+    if (now == -1.0 && PyErr_Occurred()) return -1;
+    if (sensor_queries::begin_tick(now) < 0) return -1;
+    if (sync_player(player) < 0) return -1;
+    Ref sensors(sensors_of(player));
+    if (!sensors) return -1;
+    if (sensors.get() == Py_None) {
+        PyObject* why = callout::name("no_sensors");
+        if (why == nullptr) return -1;
+        Ref marked(callout::call_mod("engine.appc.contact_refresh", "mark_dirty", {why}));
+        return marked ? 0 : -1;
+    }
+    if (commit_due(player, sensors.get(), now) < 0) return -1;
+    {
+        const State& s = st();
+        if (s.has_next_sweep && !(now >= s.next_sweep)) return 0;
+    }
+    PyObject* period_name = callout::name("sweep_period_s");
+    if (period_name == nullptr) return -1;
+    Ref period(callout::call_mod("engine.appc.sensor_dials", "get", {period_name}));
+    if (!period) return -1;
+    double next;
+    if (time_plus(now, period.get(), &next) < 0) return -1;
+    State& s = st();
+    s.has_next_sweep = true;
+    s.next_sweep = next;
+    return sweep(player, sensors.get(), now);
+}
+
+}  // namespace
+
+namespace {
+
 // ── The entries ─────────────────────────────────────────────────────────────
 
 PyObject* py_reset(PyObject*, PyObject*) {
@@ -705,53 +1201,66 @@ PyObject* py_on_exited_set(PyObject*, PyObject* const* args, Py_ssize_t nargs,
     Py_RETURN_NONE;
 }
 
-// _sync_player(player): a different player ship starts a clean manager (BC
-// HandleSetPlayer).
-//
-// The state is wiped only when a PREVIOUS player was recorded and differs
-// from the new one. With none recorded (first sight, or right after
-// reset()) the new player is recorded and pending is left alone: a scan
-// scheduled before the manager's first tick (IdentifyObject calling
-// schedule_scan) must still commit when due, not be cancelled by the first
-// tick that sees it.
-//
-// A RECORDED player that no longer answers `player` is a swap too, also
-// when it is dead (the old player was collected): "never recorded" is the
-// ONLY state that skips the wipe. Reading a dead record as "first sight"
-// kept the dead player's near / far membership across the swap, and the
-// new player's sweep saw no crossing to post.
 PyObject* py_sync_player(PyObject*, PyObject* player) {
-    if (main_only("sensor_contacts_sync_player") < 0) return nullptr;
-    if (!st().player_recorded) {
-        if (player == Py_None) Py_RETURN_NONE;
-        PyObject* wr = PyWeakref_NewRef(player, nullptr);  // can run a collection
-        if (wr == nullptr) return nullptr;
-        State& s = st();
-        PyObject* old = s.player_wr;
-        s.player_wr = wr;
-        s.player_recorded = true;
-        Py_XDECREF(old);
-        Py_RETURN_NONE;
-    }
-    {
-        // `_player_ref() is player`: a dead record reads None.
-        PyObject* current = recorded_player();
-        const bool same = (current == nullptr ? Py_None : current) == player;
-        Py_XDECREF(current);  // the caller holds `player`; a different one is held elsewhere
-        if (same) Py_RETURN_NONE;
-    }
-    wipe_tables();
-    PyObject* wr = nullptr;
-    if (player != Py_None) {
-        wr = PyWeakref_NewRef(player, nullptr);
-        if (wr == nullptr) return nullptr;  // the record stays, as the Python's raise left it
-    }
-    State& s = st();
-    PyObject* old = s.player_wr;
-    s.player_wr = wr;
-    s.player_recorded = wr != nullptr;
-    Py_XDECREF(old);
+    if (sync_player(player) < 0) return nullptr;
     Py_RETURN_NONE;
+}
+
+// ── The sweep's entries ─────────────────────────────────────────────────────
+// `tick` is what the host calls each frame; `_sweep`, `_lose_track`,
+// `_scan_blocked` and `is_concealed` keep their module names for the tests
+// that call them. Each: the main thread FIRST, before any argument is read.
+
+PyObject* py_tick(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (main_only("sensor_contacts_tick") < 0) return nullptr;
+    static const char* const params[] = {"player", "now_gt"};
+    PyObject* a[2];
+    if (parse("tick", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
+    if (tick(a[0], a[1]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_sweep(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (main_only("sensor_contacts_sweep") < 0) return nullptr;
+    static const char* const params[] = {"player", "sensors", "now_gt"};
+    PyObject* a[3];
+    if (parse("_sweep", args, nargs, kwnames, params, 3, 3, 3, a) < 0) return nullptr;
+    double now;
+    if (as_float(a[2], &now) < 0) return nullptr;
+    if (sweep(a[0], a[1], now) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_lose_track(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) {
+    if (main_only("sensor_contacts_lose_track") < 0) return nullptr;
+    static const char* const params[] = {"player", "sensors", "obj"};
+    PyObject* a[3];
+    if (parse("_lose_track", args, nargs, kwnames, params, 3, 3, 3, a) < 0) return nullptr;
+    if (lose_track(a[1], a[2]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_scan_blocked(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    if (main_only("sensor_contacts_scan_blocked") < 0) return nullptr;
+    static const char* const params[] = {"player", "obj"};
+    PyObject* a[2];
+    if (parse("_scan_blocked", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
+    const int r = scan_blocked(a[0], a[1]);
+    if (r < 0) return nullptr;
+    return PyBool_FromLong(r);
+}
+
+PyObject* py_is_concealed(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    if (main_only("sensor_contacts_is_concealed") < 0) return nullptr;
+    static const char* const params[] = {"player", "obj"};
+    PyObject* a[2];
+    if (parse("is_concealed", args, nargs, kwnames, params, 2, 2, 2, a) < 0) return nullptr;
+    const int r = is_concealed(a[0], a[1]);
+    if (r < 0) return nullptr;
+    return PyBool_FromLong(r);
 }
 
 // ── The private readers and writers of the Python sweep ─────────────────────
@@ -1002,6 +1511,20 @@ PyMethodDef g_defs[] = {
      METH_FASTCALL | METH_KEYWORDS, "sensor_contacts.on_exited_set(pSet, obj)."},
     {"sensor_contacts_sync_player", cxx_errors::meth<&py_sync_player>(), METH_O,
      "sensor_contacts._sync_player(player)."},
+    {"sensor_contacts_tick", cxx_errors::meth<&py_tick>(), METH_FASTCALL | METH_KEYWORDS,
+     "sensor_contacts.tick(player, now_gt): the host's per-frame contact pass."},
+    {"sensor_contacts_sweep", cxx_errors::meth<&py_sweep>(), METH_FASTCALL | METH_KEYWORDS,
+     "sensor_contacts._sweep(player, sensors, now_gt): one sweep of the player's set."},
+    {"sensor_contacts_lose_track", cxx_errors::meth<&py_lose_track>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "sensor_contacts._lose_track(player, sensors, obj): the identity forgotten, the Hail "
+     "button dropped."},
+    {"sensor_contacts_scan_blocked", cxx_errors::meth<&py_scan_blocked>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "sensor_contacts._scan_blocked(player, obj): a major rock blocks a scan's line."},
+    {"sensor_contacts_is_concealed", cxx_errors::meth<&py_is_concealed>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "sensor_contacts.is_concealed(player, obj): does obj run the lost-track clock?"},
     {"sensor_contacts_get", cxx_errors::meth<&py_get>(), METH_FASTCALL,
      "get(table, obj): the Python sweep's read of the C state (until slice S4)."},
     {"sensor_contacts_put", cxx_errors::meth<&py_put>(), METH_FASTCALL,

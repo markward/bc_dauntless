@@ -299,10 +299,12 @@ PyObject* pair_query(const char* door, const char* fn, PyObject* const* args, Py
 }
 
 PyObject* py_in_reach(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
-    return pair_query("sensor_in_reach", "in_reach", args, nargs, kwnames,
-                      [](std::int64_t o, std::int64_t t) {
-                          return cb::in_reach(cb::mirror(), o, t);
-                      });
+    if (main_only("sensor_in_reach") < 0) return nullptr;
+    PyObject* a[2];
+    if (parse("in_reach", args, nargs, kwnames, kPair, 2, 2, 2, a) < 0) return nullptr;
+    const int got = in_reach_objects(a[0], a[1]);
+    if (got < 0) return nullptr;
+    return PyBool_FromLong(got);
 }
 
 PyObject* py_jammed(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
@@ -316,19 +318,9 @@ PyObject* py_blocked(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObjec
     if (main_only("sensor_blocked") < 0) return nullptr;
     PyObject* a[2];
     if (parse("blocked", args, nargs, kwnames, kPair, 2, 2, 2, a) < 0) return nullptr;
-    const std::int64_t obs = row_of(a[0]);
-    const std::int64_t tgt = obs < 0 ? -1 : row_of(a[1]);
-    if (tgt < 0) {
-        count_rowless();
-        Py_RETURN_FALSE;
-    }
-    double occ;
-    if (occ_now(&occ) < 0) return nullptr;
-    bool answer = false;
-    const int got =
-        ask("blocked", [&] { return cb::occ_blocked(cb::mirror(), obs, tgt, occ); }, &answer);
+    const int got = blocked_objects(a[0], a[1]);
     if (got < 0) return nullptr;
-    return PyBool_FromLong(got == 1 && answer);
+    return PyBool_FromLong(got);
 }
 
 PyObject* py_effective_sensor_range(PyObject*, PyObject* const* args, Py_ssize_t nargs,
@@ -363,12 +355,7 @@ PyObject* py_is_hidden_by_cloak(PyObject*, PyObject* const* args, Py_ssize_t nar
     PyObject* a[1];
     if (parse("is_hidden_by_cloak", args, nargs, kwnames, kTarget, 1, 1, 1, a) < 0)
         return nullptr;
-    const std::int64_t h = row_of(a[0]);
-    if (h < 0) {
-        count_rowless();
-        Py_RETURN_FALSE;
-    }
-    const int got = is_hidden_by_cloak_row(h);
+    const int got = is_hidden_by_cloak_object(a[0]);
     if (got < 0) return nullptr;
     return PyBool_FromLong(got);
 }
@@ -428,7 +415,7 @@ PyObject* py_begin_tick(PyObject*, PyObject* arg) {
     if (main_only("sensor_begin_tick") < 0) return nullptr;
     const double t = PyFloat_AsDouble(arg);  // float(now_gt)
     if (t == -1.0 && PyErr_Occurred()) return nullptr;
-    if (run([&] { cb::occ_begin_tick(cb::mirror(), t); }) < 0) return nullptr;
+    if (begin_tick(t) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -706,6 +693,53 @@ int can_detect_objects(PyObject* observer, PyObject* target, bool* refused) {
         return 0;
     }
     return can_detect_rows(obs, tgt, refused);
+}
+
+int in_reach_objects(PyObject* observer, PyObject* target) {
+    if (main_only("sensor_in_reach") < 0) return -1;
+    const std::int64_t obs = row_of(observer);
+    const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
+    if (tgt < 0) {
+        count_rowless();
+        return 0;
+    }
+    bool answer = false;
+    const int got =
+        ask("in_reach", [&] { return cb::in_reach(cb::mirror(), obs, tgt); }, &answer);
+    if (got < 0) return -1;
+    return got == 1 && answer ? 1 : 0;
+}
+
+int is_hidden_by_cloak_object(PyObject* target) {
+    if (main_only("sensor_is_hidden_by_cloak") < 0) return -1;
+    const std::int64_t h = row_of(target);
+    if (h < 0) {
+        count_rowless();
+        return 0;
+    }
+    return is_hidden_by_cloak_row(h);
+}
+
+int blocked_objects(PyObject* observer, PyObject* target) {
+    if (main_only("sensor_blocked") < 0) return -1;
+    const std::int64_t obs = row_of(observer);
+    const std::int64_t tgt = obs < 0 ? -1 : row_of(target);
+    if (tgt < 0) {
+        count_rowless();
+        return 0;
+    }
+    double occ;
+    if (occ_now(&occ) < 0) return -1;
+    bool answer = false;
+    const int got =
+        ask("blocked", [&] { return cb::occ_blocked(cb::mirror(), obs, tgt, occ); }, &answer);
+    if (got < 0) return -1;
+    return got == 1 && answer ? 1 : 0;
+}
+
+int begin_tick(double now_gt) {
+    if (main_only("sensor_begin_tick") < 0) return -1;
+    return run([&] { cb::occ_begin_tick(cb::mirror(), now_gt); });
 }
 
 int install(PyObject* module) { return PyModule_AddFunctions(module, g_defs); }

@@ -125,6 +125,19 @@ int effective_sensor_range_of(PyObject* ship, double* out);
 // can_detect_rows', a row-less object included.
 int can_detect_objects(PyObject* observer, PyObject* target, bool* refused = nullptr);
 
+// in_reach(observer, target), is_hidden_by_cloak(target) and the occlusion
+// blocked(observer, target) (occ_now read here), for the contact manager's
+// sweep (T19b part B slice S4, sensor_contacts_native.cc): 1 / 0 (a
+// row-less object or a kernel refusal is 0, counted), or -1.
+// sensor_in_reach / sensor_is_hidden_by_cloak / sensor_blocked are these.
+int in_reach_objects(PyObject* observer, PyObject* target);
+int is_hidden_by_cloak_object(PyObject* target);
+int blocked_objects(PyObject* observer, PyObject* target);
+
+// sensor_occlusion.begin_tick(now_gt), the time already a double: the
+// thread FIRST, then the occlusion caches' tick time. 0, or -1.
+int begin_tick(double now_gt);
+
 // A refusal made OUTSIDE a query, counted with the queries' (Ruling CPA-54:
 // the contact manager handed a `sensors` argument that is no
 // SensorSubsystem, which has no record to ask): the thread FIRST

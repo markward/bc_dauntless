@@ -363,11 +363,26 @@ def test_sweep_identifies_a_contact_in_the_probes_near_band(_no_game):
     assert sensors.IsObjectKnown(bird) == 1
 
 
+def _band_posts(monkeypatch):
+    """Every FAR / NEAR proximity post from here on, as (type, source,
+    entered): the sweep posts through the C AddEvent, so the TEST-ONLY post
+    observer sees them (tests/helpers/event_posts.py); each goes on to its
+    handlers."""
+    from tests.helpers import event_posts
+    bands = (App.ET_SENSORS_SHIP_FAR_PROXIMITY, App.ET_SENSORS_SHIP_NEAR_PROXIMITY)
+    posted = []
+
+    def spy(evt, _orig):
+        if evt.GetEventType() in bands:
+            posted.append((evt.GetEventType(), evt.GetSource(), bool(evt.GetBool())))
+        return _orig(evt)
+    event_posts.observe(monkeypatch, spy)
+    return posted
+
+
 def test_sweep_posts_far_and_near_via_probe(_no_game, monkeypatch):
     from engine.appc import sensor_contacts
-    posted = []
-    monkeypatch.setattr(sensor_contacts, "_post",
-                        lambda et, obj, entered, sensors: posted.append((et, obj, entered)))
+    posted = _band_posts(monkeypatch)
     s, player, sensors = _player_world()
     bird = _ship_at(s, "Bird", 4400.0)
     _probe_at(s, sensors, 4000.0)
@@ -378,9 +393,7 @@ def test_sweep_posts_far_and_near_via_probe(_no_game, monkeypatch):
 
 def test_sweep_posts_nothing_via_probe_when_player_sensors_dead(_no_game, monkeypatch):
     from engine.appc import sensor_contacts
-    posted = []
-    monkeypatch.setattr(sensor_contacts, "_post",
-                        lambda et, obj, entered, sensors: posted.append((et, obj, entered)))
+    posted = _band_posts(monkeypatch)
     s, player, sensors = _player_world()
     bird = _ship_at(s, "Bird", 4400.0)
     _probe_at(s, sensors, 4000.0)

@@ -577,12 +577,20 @@ def stand_in(mp) -> None:
 
     SensorSubsystem's band methods are C and call the C queries directly
     (T19b part B slice S1), so the class gets their frozen Python too
-    (tests/helpers/oracle_sensor_bands.py), which reads the names above."""
+    (tests/helpers/oracle_sensor_bands.py), which reads the names above.
+
+    The player's contact manager is C and calls the C queries directly too
+    (slice S4): its per-tick pass (whose can_detect calls move the latch,
+    and whose `_scan_blocked` shares the occlusion cache) is the frozen
+    Python manager's here (tests/helpers/oracle_sensor_contacts.py), which
+    reads the names above and the class's band methods."""
     from engine.appc import ai_sensor_gate
     from engine.appc import sensor_occlusion as occ
     from engine.appc.subsystems import SensorSubsystem
     from tests.helpers import oracle_sensor_bands as _bands
+    from tests.helpers import oracle_sensor_contacts as _contacts
     reset()
+    _contacts.stand_in(mp)
     for query in _QUERIES:
         mp.setattr(sd, query.__name__, query)
     for method in _bands.METHODS:
