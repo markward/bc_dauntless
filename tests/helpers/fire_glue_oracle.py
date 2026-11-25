@@ -10,7 +10,13 @@ for the sync, Task 6; the sync, Task 7) and delete or bypass the Python; this
 file keeps them, and the effect differential (tests/helpers/fire_diff.py)
 proves the C against them.
 
-VERBATIM as of 06288ad94 (code identical at 3380656e5):
+COPIED from 06288ad94 (code identical at 3380656e5). What compare_with_live
+holds equal to the live Python is each body's CODE: the AST of the def with
+every docstring left out (tests/helpers/oracle_bodies.without_docstrings;
+Ruling CPA-60), so every statement, the signature and the decorators are
+compared and a docstring's wording is not. A docstring here is whatever it
+was when the body was copied or last changed; rewording the live one changes
+nothing here. The bodies:
   * engine/appc/ai_optimized.py: ``_fire_update`` (:778), and the FireScript
     ``Update`` closure of ``_non_lethal_class`` (:825-846, the decorated def,
     kept inside :func:`_update_factory`; the two lines around it that pick
@@ -47,7 +53,7 @@ these bodies' BEHAVIOUR changes this oracle in the same commit. A PORT never
 edits an oracle body: it adds the key to :data:`PORTED` (compare_with_live
 stops comparing it) and leaves the text here as it is. While a body still
 exists in Python and is not PORTED, :func:`compare_with_live` fails on any
-drift between the two.
+drift between the two (of their statements; not of a docstring).
 
 :func:`installed` recompiles each body from its text here with its live
 owner module's ``__dict__`` as globals and binds it onto the live module for

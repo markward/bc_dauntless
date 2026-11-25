@@ -20,7 +20,8 @@ import App
 from engine.appc import ai_optimized
 from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
-from tests.helpers import fire_diff, fire_glue_oracle, start_firing_oracle
+from tests.helpers import (fire_diff, fire_glue_oracle, oracle_bodies,
+                           start_firing_oracle)
 
 _ORACLES = (start_firing_oracle, fire_glue_oracle)
 
@@ -66,6 +67,122 @@ def test_oracle_bodies_match_the_live_python():
         assert mismatched == [] and \
             checked == len(set(oracle.KEYS) - oracle.PORTED), \
             (oracle.__name__, checked, mismatched)
+
+
+# What the comparison compares (Ruling CPA-60): every STATEMENT of a
+# mirrored body, and no docstring. A docstring is prose about the body; its
+# wording is not behaviour, so rewording one in the live module must not
+# turn the oracle red, and the oracle's copy need not follow it.
+
+def _doc_plain(x):
+    """One wording."""
+    def inner(y):
+        """Inner, one wording."""
+        return y + 1
+
+    class Holder:
+        """Class, one wording."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_reworded(x):
+    """Another wording altogether,
+    on two lines."""
+    def inner(y):
+        return y + 1
+
+    class Holder:
+        """Class, reworded."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_other_statement(x):
+    """One wording."""
+    def inner(y):
+        """Inner, one wording."""
+        return y + 2
+
+    class Holder:
+        """Class, one wording."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_late_string(x):
+    """One wording."""
+    def inner(y):
+        """Inner, one wording."""
+        return y + 1
+    "a string statement that is no docstring"
+
+    class Holder:
+        """Class, one wording."""
+        limit = 3
+    return inner(x) if x < Holder.limit else x
+
+
+def _doc_only_a(x):
+    """A body that is its docstring."""
+
+
+def _doc_only_b(x):
+    """The same body, reworded."""
+
+
+def test_the_comparison_ignores_docstrings_and_nothing_else():
+    dump = oracle_bodies.ast_of_function
+    assert dump(_doc_plain).replace("_doc_plain", "f") == \
+        dump(_doc_reworded).replace("_doc_reworded", "f")
+    assert dump(_doc_only_a).replace("_doc_only_a", "f") == \
+        dump(_doc_only_b).replace("_doc_only_b", "f")
+    for other in (_doc_other_statement, _doc_late_string):
+        assert dump(_doc_plain).replace("_doc_plain", "f") != \
+            dump(other).replace(other.__name__, "f"), other.__name__
+    # A closure compared on its own text: the same rule.
+    nested = oracle_bodies.nested_def
+    assert nested(_doc_plain, "inner") == nested(_doc_reworded, "inner")
+    assert nested(_doc_plain, "inner") != nested(_doc_other_statement, "inner")
+
+
+_MIRRORED = "sensor_media.medium_unknown"
+
+
+def _live_text_edited(mp, key, old, new):
+    """The live body of `key` reads as if its module's text had `old`
+    replaced by `new` (once), for compare_with_live."""
+    fn = oracle_bodies.live_function(fire_glue_oracle._BY_KEY[key])
+    assert fn is not None, key
+    real = oracle_bodies.source_text
+
+    def source_text(obj):
+        text = real(obj)
+        if inspect.unwrap(obj) is fn:
+            assert text.count(old) == 1, (key, old)
+            text = text.replace(old, new)
+        return text
+    mp.setattr(oracle_bodies, "source_text", source_text)
+
+
+def test_a_docstring_only_edit_of_a_mirrored_live_body_is_no_mismatch(monkeypatch):
+    assert _MIRRORED not in fire_glue_oracle.PORTED
+    doc = inspect.getdoc(oracle_bodies.live_function(
+        fire_glue_oracle._BY_KEY[_MIRRORED]))
+    first_words = doc.split()[0]
+    _live_text_edited(monkeypatch, _MIRRORED, '"""' + first_words,
+                      '"""Reworded, at length. ' + first_words)
+    assert fire_glue_oracle.compare_with_live()[1] == []
+
+
+@pytest.mark.parametrize("old, new", [
+    ('>= sensor_dials.get("field_unknown_threshold")',
+     '> sensor_dials.get("field_unknown_threshold")'),
+    ("    if obj is None:\n", '    "no docstring"\n    if obj is None:\n'),
+], ids=["an operator", "a string statement"])
+def test_a_statement_edit_of_a_mirrored_live_body_is_a_mismatch(monkeypatch, old, new):
+    _live_text_edited(monkeypatch, _MIRRORED, old, new)
+    assert fire_glue_oracle.compare_with_live()[1] == [_MIRRORED]
 
 
 def test_the_base_body_is_already_native():
