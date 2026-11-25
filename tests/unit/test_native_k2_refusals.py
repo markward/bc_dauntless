@@ -262,22 +262,28 @@ def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
     """CC-5 (T20 slice 20-I1a; native/src/host/kernel_drivers.h, THE K2
     STEP): the driver reads the ships' Object handles (step 4) BEFORE the
     step boundary's part resolve (step 6), as the Python driver did. A
-    row-less ship (row-less via forget_rows (3e Task 6)) that is given its
-    row between the two -- at the TEST-ONLY point "k2.after_part_resolve"
-    -- was scanned without one, so the walk refuses it (`unslotted_ship`);
-    a scan after the resolve would have found the row and stepped it."""
+    row-less ship (row-less via forget_rows (3e Task 6)) is given its row
+    INSIDE K2's own call of native_combat.resolve_stale_part_slots (by name
+    until I3a, CC-4; K2's call told from the pump's and the scan's by the
+    driver's TEST-ONLY counter, which moves just before it): it was scanned
+    without one, so the walk refuses it (`unslotted_ship`). A scan anywhere
+    after the resolve -- before its hook point or after -- would have found
+    the row and stepped it."""
     shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
     target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
     late = scene.ship("Late", (400.0, 0.0, 0.0))
     forget_row(late)
     scene.fire(shooter, target)
+    k2_start = _h.test_part_resolve_sites()["k2"]
+    real = nc.resolve_stale_part_slots
     given = []
 
-    def give_row():
-        if not given:
-            _h.native_register(late, "Object")
+    def resolve(ships, *a, **kw):
+        if not given and _h.test_part_resolve_sites()["k2"] > k2_start:
+            _h.native_register(late, "Object")      # K2's resolve: the row
             given.append(nc.slot(late))
-    _driver_hook(monkeypatch, "k2.after_part_resolve", give_row)
+        return real(ships, *a, **kw)
+    monkeypatch.setattr(nc, "resolve_stale_part_slots", resolve)
     scene.tick()
     assert given and given[0] is not None, given
     assert nexts == [_done()], nexts
