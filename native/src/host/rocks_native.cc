@@ -11,12 +11,15 @@
 #include "countdown_walks.h"
 #include "death_native.h"
 #include "presentation_rng.h"
+#include "frames_rows.h"
+#include "rock_ghosts.h"
 
 #include <algorithm>
 #include <cstring>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -690,7 +693,7 @@ PyObject* rock_call(PyObject* rock, const char* name, std::initializer_list<PyOb
     PyObject* r = fixed_call(rock, name, args.begin(), static_cast<Py_ssize_t>(args.size()),
                              &missing);
     if (missing)
-        PyErr_Format(PyExc_TypeError, "rock_death.begin: no C %s on %.200s", name,
+        PyErr_Format(PyExc_TypeError, "rock death: no C %s on %.200s", name,
                      Py_TYPE(rock)->tp_name);
     return r;
 }
@@ -730,6 +733,439 @@ int life_of(PyObject* rock, double* out) {
 }
 
 PyObject* py_begin(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames);
+
+// ── THE BREAK-UP (the deleted rocks.death._break_up; T20 slice 20-R3a) ──────
+
+int main_first(const char* entry);
+
+// The bodies the TEST-ONLY observers are handed (the bindings, held from
+// install), and the plan observer (null in production).
+PyObject* g_breakup_body = nullptr;
+PyObject* g_ghost_body = nullptr;
+PyObject* g_plan_body = nullptr;
+PyObject* g_plan_observer = nullptr;
+// Frame offsets frames.offset_between answered for the killer's centre.
+std::int64_t g_python_offsets = 0;
+
+// float(o): 0, or -1.
+int to_double(PyObject* o, double* out) {
+    Ref f(PyNumber_Float(o));
+    if (!f) return -1;
+    *out = PyFloat_AS_DOUBLE(f.get());
+    return 0;
+}
+
+// A TGPoint3's x, y, z: 0, or -1.
+int point3(PyObject* p, double out[3]) {
+    static const char* const kN[] = {"x", "y", "z"};
+    for (int i = 0; i < 3; ++i) {
+        Ref v(PyObject_GetAttrString(p, kN[i]));
+        if (!v) return -1;
+        out[i] = PyFloat_AsDouble(v.get());
+        if (out[i] == -1.0 && PyErr_Occurred()) return -1;
+    }
+    return 0;
+}
+
+// A TGMatrix3's nine floats, row-major: 0, or -1.
+int matrix9(PyObject* m, double out[9]) {
+    static const char* const kN[] = {"m00", "m01", "m02", "m10", "m11",
+                                     "m12", "m20", "m21", "m22"};
+    for (int i = 0; i < 9; ++i) {
+        Ref v(PyObject_GetAttrString(m, kN[i]));
+        if (!v) return -1;
+        out[i] = PyFloat_AsDouble(v.get());
+        if (out[i] == -1.0 && PyErr_Occurred()) return -1;
+    }
+    return 0;
+}
+
+// TGPoint3(x, y, z): NEW.
+PyObject* new_point(const double v[3]) {
+    Ref cls(mod_attr("engine.appc.math", "TGPoint3"));
+    if (!cls) return nullptr;
+    Ref a(PyFloat_FromDouble(v[0])), b(PyFloat_FromDouble(v[1])), c(PyFloat_FromDouble(v[2]));
+    if (!a || !b || !c) return nullptr;
+    PyObject* args[] = {a.get(), b.get(), c.get()};
+    return PyObject_Vectorcall(cls.get(), args, 3, nullptr);
+}
+
+// (x, y, z): NEW.
+PyObject* tuple3(const double v[3]) { return Py_BuildValue("(ddd)", v[0], v[1], v[2]); }
+
+// `obj.<name>(*args)` for an object an App class may not declare `name` on
+// (a killer, a hull): its C function when one does (call_fixed), else the
+// attribute, called (the deleted body's plain attribute call). NEW.
+PyObject* any_call(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    if (const mt::Entry* e = mt::resolve_fixed(obj, name))
+        return mt::call_fixed(*e, obj, args.begin(), static_cast<Py_ssize_t>(args.size()));
+    Ref fn(PyObject_GetAttrString(obj, name));
+    if (!fn) return nullptr;
+    return PyObject_Vectorcall(fn.get(), const_cast<PyObject**>(args.begin()), args.size(),
+                               nullptr);
+}
+
+// _is_immovable: a Planet (its REAL type; moons and suns included), or
+// anything whose class says it is immobile (its C IsImmobile; a type no App
+// class declares it on, probed on its type). 1 / 0, or -1.
+int is_immovable(PyObject* obj) {
+    Ref planet(mod_attr("engine.appc.planet", "Planet"));
+    if (!planet) return -1;
+    if (PyType_Check(planet.get()) &&
+        PyType_IsSubtype(Py_TYPE(obj), reinterpret_cast<PyTypeObject*>(planet.get())))
+        return 1;
+    Ref r;
+    if (const mt::Entry* e = mt::resolve_fixed(obj, "IsImmobile")) {
+        r.reset(mt::call_fixed0(*e, obj));
+    } else {
+        Ref fn(PyObject_GetAttrString(reinterpret_cast<PyObject*>(Py_TYPE(obj)), "IsImmobile"));
+        if (!fn) {
+            if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+            PyErr_Clear();
+            return 0;
+        }
+        if (fn.get() == Py_None) return 0;
+        r.reset(PyObject_CallOneArg(fn.get(), obj));
+    }
+    const int t = r ? PyObject_IsTrue(r.get()) : -1;
+    if (t >= 0) return t;
+    return swallow("rock killer IsImmobile") < 0 ? -1 : 0;
+}
+
+// _killer_centre: the killer's centre in `pset`'s coordinates (1, `out`),
+// 0 when its frame is not comparable (it has left, or sits in an unrelated
+// set) or an Exception was swallowed ("rock killer centre"), -1.
+int killer_centre(PyObject* killer, PyObject* pset, double out[3]) {
+    auto body = [&]() -> int {
+        Ref k_set;
+        if (objects::is_object_class(killer) == 1) {
+            k_set.reset(objects::containing_set_of(killer));
+        } else {
+            Ref fn(mod_attr("engine.systems.frames", "containing_set"));
+            k_set.reset(fn ? PyObject_CallOneArg(fn.get(), killer) : nullptr);
+        }
+        if (!k_set) return -1;
+        std::optional<dauntless::combat::Vec3> off;
+        try {
+            off = frames_rows::offset_between_sets(pset, k_set.get(), g_python_offsets);
+        } catch (...) {
+            cxx_errors::set_from_current();
+            return -1;
+        }
+        if (!off) return 0;
+        Ref c(any_call(killer, "GetWorldLocation", {}));
+        double p[3];
+        if (!c || point3(c.get(), p) < 0) return -1;
+        out[0] = p[0] + (*off)[0];
+        out[1] = p[1] + (*off)[1];
+        out[2] = p[2] + (*off)[2];
+        return 1;
+    };
+    const int r = body();
+    if (r >= 0) return r;
+    return swallow("rock killer centre") < 0 ? -1 : 0;
+}
+
+// effective_radius (engine.rocks.rock): base x GetScale(); base is
+// GetBaseRadius() when set, else the hull's radius (0 with no hull).
+int effective_radius(PyObject* rock, double* out) {
+    double base;
+    Ref b(rock_call(rock, "GetBaseRadius", {}));
+    if (!b || to_double(b.get(), &base) < 0) return -1;
+    if (base <= 0.0) {
+        Ref hull(rock_call(rock, "GetHull", {}));
+        if (!hull) return -1;
+        base = 0.0;
+        if (hull.get() != Py_None) {
+            Ref r(any_call(hull.get(), "GetRadius", {}));
+            if (!r || to_double(r.get(), &base) < 0) return -1;
+        }
+    }
+    double scale;
+    Ref s(rock_call(rock, "GetScale", {}));
+    if (!s || to_double(s.get(), &scale) < 0) return -1;
+    *out = base * scale;
+    return 0;
+}
+
+// `obj.__dict__.get(key, dflt)`: NEW.
+PyObject* dict_get_or(PyObject* obj, const char* key, PyObject* dflt) {
+    Ref d(PyObject_GenericGetDict(obj, nullptr));
+    if (!d) return nullptr;
+    PyObject* v = PyDict_GetItemString(d.get(), key);  // borrowed
+    return Py_NewRef(v != nullptr ? v : dflt);
+}
+
+// `<module>.<name>` as a float, read at each use.
+int module_float(const char* module, const char* name, double* out) {
+    Ref v(mod_attr(module, name));
+    return v ? to_double(v.get(), out) : -1;
+}
+
+// breakup.plan(name, radius, generation=gen) as the break-up makes it: the
+// plan observer (TEST-ONLY) first, else the C plan. NEW.
+PyObject* plan_call(PyObject* name, PyObject* radius, PyObject* gen);
+
+// The break-up's body, statement for statement (rocks_native.h THE
+// BREAK-UP). 0, or -1.
+int break_up_body(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer_in) {
+    if (main_first("rock_death_break_up_body") < 0) return -1;  // AB-2
+    PyObject* killer = killer_in == rock ? Py_None : killer_in;
+    double centre[3] = {0.0, 0.0, 0.0};
+    bool have_centre = false;
+    if (killer != Py_None) {
+        const int imm = is_immovable(killer);
+        if (imm < 0) return -1;
+        if (imm) {
+            const int k = killer_centre(killer, pset, centre);
+            if (k < 0) return -1;
+            have_centre = k == 1;
+        }
+    }
+    double loc[3], R[9], v[3];
+    Ref loc_o(rock_call(rock, "GetWorldLocation", {}));
+    if (!loc_o || point3(loc_o.get(), loc) < 0) return -1;
+    Ref rot_o(rock_call(rock, "GetWorldRotation", {}));
+    if (!rot_o || matrix9(rot_o.get(), R) < 0) return -1;
+    Ref v_o(rock_call(rock, "GetVelocityTG", {}));
+    if (!v_o || point3(v_o.get(), v) < 0) return -1;
+    double radius;
+    if (effective_radius(rock, &radius) < 0) return -1;
+    Ref hull(rock_call(rock, "GetHull", {}));
+    if (!hull) return -1;
+    double parent_max;
+    if (hull.get() != Py_None) {
+        Ref m(any_call(hull.get(), "GetMaxCondition", {}));
+        if (!m || to_double(m.get(), &parent_max) < 0) return -1;
+    } else {
+        parent_max = 2500.0 * std::pow(radius / 0.8, 2.0);  // stats.size_hull
+    }
+    double parent_mass;
+    Ref mass_o(rock_call(rock, "GetMass", {}));
+    if (!mass_o || to_double(mass_o.get(), &parent_mass) < 0) return -1;
+    Ref silicate(PyUnicode_FromString("silicate"));
+    Ref family(silicate ? dict_get_or(rock, "_rock_family", silicate.get()) : nullptr);
+    Ref zero(PyLong_FromLong(0));
+    Ref gen_raw(zero && family ? dict_get_or(rock, "_rock_generation", zero.get()) : nullptr);
+    Ref parent_gen(gen_raw ? PyNumber_Long(gen_raw.get()) : nullptr);
+    Ref one(PyLong_FromLong(1));
+    Ref gen(parent_gen && one ? PyNumber_Add(parent_gen.get(), one.get()) : nullptr);
+    Ref radius_o(gen ? PyFloat_FromDouble(radius) : nullptr);
+    if (!radius_o) return -1;
+    // The death VFX (render-side), queued.
+    {
+        Ref loc_t(tuple3(loc));
+        Ref spec_cls(loc_t ? mod_attr("engine.rocks.death", "DeathVfxSpec") : nullptr);
+        PyObject* a[] = {loc_t.get(), radius_o.get(), pset};
+        Ref spec(spec_cls ? PyObject_Vectorcall(spec_cls.get(), a, 3, nullptr) : nullptr);
+        Ref items(spec ? PyList_New(1) : nullptr);
+        if (!items) return -1;
+        PyList_SET_ITEM(items.get(), 0, spec.release());
+        Ref queue(mod_attr("engine.rocks.death", "_vfx_specs"));
+        Ref enqueue(queue ? mod_attr("engine.rocks.death", "_enqueue") : nullptr);
+        PyObject* q[] = {queue.get(), items.get()};
+        Ref r(enqueue ? PyObject_Vectorcall(enqueue.get(), q, 2, nullptr) : nullptr);
+        if (!r) return -1;
+    }
+    long major_i = 0;
+    Ref pieces(PyList_New(0));
+    Ref plan_o(pieces ? plan_call(name, radius_o.get(), parent_gen.get()) : nullptr);
+    Ref plan_list(plan_o ? PySequence_List(plan_o.get()) : nullptr);
+    Ref ats(plan_list ? PyList_New(0) : nullptr);
+    Ref vels(ats ? PyList_New(0) : nullptr);
+    if (!vels) return -1;
+    Ref name_str(PyObject_Str(name));
+    if (!name_str) return -1;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(plan_list.get()); ++i) {
+        PyObject* p = PyList_GET_ITEM(plan_list.get(), i);
+        // d = TGPoint3(*p.offset); d.MultMatrixLeft(R): body -> world.
+        double d0[3] = {0.0, 0.0, 0.0};
+        {
+            Ref off(PyObject_GetAttrString(p, "offset"));
+            Ref t(off ? PySequence_Tuple(off.get()) : nullptr);
+            if (!t) return -1;
+            if (PyTuple_GET_SIZE(t.get()) > 3) {
+                PyErr_SetString(PyExc_TypeError, "a piece offset has more than 3 items");
+                return -1;
+            }
+            for (Py_ssize_t k = 0; k < PyTuple_GET_SIZE(t.get()); ++k)
+                if (to_double(PyTuple_GET_ITEM(t.get(), k), &d0[k]) < 0) return -1;
+        }
+        const double d[3] = {R[0] * d0[0] + R[1] * d0[1] + R[2] * d0[2],
+                             R[3] * d0[0] + R[4] * d0[1] + R[5] * d0[2],
+                             R[6] * d0[0] + R[7] * d0[1] + R[8] * d0[2]};
+        const double at[3] = {loc[0] + d[0] * radius * 0.5, loc[1] + d[1] * radius * 0.5,
+                              loc[2] + d[2] * radius * 0.5};
+        double sp;
+        if (module_float("engine.rocks.breakup", "kSeparationSpeedGU", &sp) < 0) return -1;
+        double vel[3] = {v[0] + d[0] * sp, v[1] + d[1] * sp, v[2] + d[2] * sp};
+        if (have_centre) {
+            double out[3];
+            bool same = true;
+            strip_inward(vel, at, centre, out, &same);
+            if (!same)
+                for (int k = 0; k < 3; ++k) vel[k] = out[k];
+        }
+        {
+            Ref at_t(tuple3(at)), vel_t(tuple3(vel));
+            if (!at_t || !vel_t || PyList_Append(ats.get(), at_t.get()) < 0 ||
+                PyList_Append(vels.get(), vel_t.get()) < 0)
+                return -1;
+        }
+        double tr;
+        if (module_float("engine.rocks.breakup", "kTumbleRate", &tr) < 0) return -1;
+        const double ang[3] = {d[1] * tr, d[2] * tr, d[0] * tr};
+        Ref tier(PyObject_GetAttrString(p, "tier"));
+        if (!tier) return -1;
+        const int is_major = PyUnicode_Check(tier.get()) &&
+                             PyUnicode_CompareWithASCIIString(tier.get(), "major") == 0;
+        if (!is_major) continue;
+        Ref rank(PyObject_GetAttrString(p, "rank"));
+        if (!rank) return -1;
+        const bool remnant = PyUnicode_Check(rank.get()) &&
+                             PyUnicode_CompareWithASCIIString(rank.get(), "remnant") == 0;
+        Ref piece_name(remnant ? PyUnicode_FromFormat("%U - Remnant", name_str.get())
+                               : PyUnicode_FromFormat("%U-%ld", name_str.get(), ++major_i));
+        if (!piece_name) return -1;
+        {
+            Ref taken(rock_call(pset, "GetObject", {piece_name.get()}));
+            if (!taken) return -1;
+            if (taken.get() != Py_None) {
+                // Should not happen -- one remnant per parent, and a remnant
+                // never breaks into majors -- but don't clobber whatever
+                // already holds that name.
+                Ref err(PyObject_CallOneArg(PyExc_RuntimeError, piece_name.get()));
+                Ref what(err ? PyUnicode_FromString("rock piece name collision") : nullptr);
+                if (!what || dev_log::log_swallowed(what.get(), err.get()) < 0) return -1;
+                continue;
+            }
+        }
+        double v_ratio;
+        Ref vr(PyObject_GetAttrString(p, "v_ratio"));
+        if (!vr || to_double(vr.get(), &v_ratio) < 0) return -1;
+        Ref piece_radius(PyObject_GetAttrString(p, "radius_gu"));
+        if (!piece_radius) return -1;
+        // RockClass_Create (the factory: catalogue model and asset load; a
+        // Python callee, read at the call).
+        Ref piece;
+        {
+            Ref create(mod_attr("engine.rocks.rock", "RockClass_Create"));
+            Ref fragment(create ? PyUnicode_FromString("fragment") : nullptr);
+            Ref hull_v(fragment ? PyFloat_FromDouble(parent_max * std::pow(v_ratio, 2.0 / 3.0))
+                                : nullptr);
+            Ref mass_v(hull_v ? PyFloat_FromDouble(parent_mass * v_ratio) : nullptr);
+            Ref kw(mass_v ? Py_BuildValue("{s:O,s:O,s:O,s:O,s:O,s:O}", "family", family.get(),
+                                          "seed", piece_name.get(), "name", piece_name.get(),
+                                          "kind", fragment.get(), "hull", hull_v.get(), "mass",
+                                          mass_v.get())
+                          : nullptr);
+            Ref args(kw ? PyTuple_Pack(1, piece_radius.get()) : nullptr);
+            piece.reset(args ? PyObject_Call(create.get(), args.get(), kw.get()) : nullptr);
+            if (!piece) return -1;
+        }
+        if (PyObject_SetAttrString(piece.get(), "_rock_generation", gen.get()) < 0) return -1;
+        for (auto [getter, setter] : {std::pair<const char*, const char*>{"IsTargetable",
+                                                                          "SetTargetable"},
+                                      {"IsScannable", "SetScannable"},
+                                      {"IsHailable", "SetHailable"}}) {
+            Ref g(rock_call(rock, getter, {}));
+            Ref s(g ? rock_call(piece.get(), setter, {g.get()}) : nullptr);
+            if (!s) return -1;
+        }
+        // Only the remnant may stay targetable, and only at a BUILT radius
+        // >= the threshold.
+        bool untarget = !remnant;
+        if (!untarget) {
+            double built, threshold;
+            Ref r(rock_call(piece.get(), "GetRadius", {}));
+            if (!r || to_double(r.get(), &built) < 0 ||
+                module_float("engine.rocks.breakup", "kTargetableMinRadiusGU", &threshold) < 0)
+                return -1;
+            untarget = built < threshold;
+        }
+        if (untarget) {
+            if (Ref r(rock_call(piece.get(), "SetTargetable", {zero.get()})); !r) return -1;
+        }
+        {
+            Ref x(PyFloat_FromDouble(at[0])), y(PyFloat_FromDouble(at[1])),
+                z(PyFloat_FromDouble(at[2]));
+            if (!x || !y || !z) return -1;
+            if (Ref r(rock_call(piece.get(), "SetTranslateXYZ", {x.get(), y.get(), z.get()})); !r)
+                return -1;
+        }
+        if (Ref r(rock_call(piece.get(), "SetMatrixRotation", {rot_o.get()})); !r) return -1;
+        {
+            Ref pv(new_point(vel));
+            Ref r(pv ? rock_call(piece.get(), "_publish_velocity", {pv.get()}) : nullptr);
+            if (!r) return -1;
+        }
+        {
+            Ref pa(new_point(ang));
+            Ref r(pa ? rock_call(piece.get(), "SetAngularVelocity", {pa.get()}) : nullptr);
+            if (!r) return -1;
+        }
+        {
+            Ref add(PyObject_GetAttrString(pset, "AddObjectToSet"));
+            PyObject* a[] = {piece.get(), piece_name.get()};
+            Ref r(add ? PyObject_Vectorcall(add.get(), a, 2, nullptr) : nullptr);
+            if (!r) return -1;
+        }
+        if (PyList_Append(pieces.get(), piece.get()) < 0) return -1;
+    }
+    if (PyList_GET_SIZE(pieces.get()) > 0) {
+        Ref objs(PyList_New(0));
+        if (!objs || PyList_Append(objs.get(), rock) < 0) return -1;
+        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(pieces.get()); ++i)
+            if (PyList_Append(objs.get(), PyList_GET_ITEM(pieces.get(), i)) < 0) return -1;
+        if (killer != Py_None && PyList_Append(objs.get(), killer) < 0) return -1;
+        if (call_ghost(objs.get()) < 0) return -1;
+    }
+    // Last, so nothing here can cost the majors their ghosting.
+    Ref p0(tuple3(loc)), v0(tuple3(v));
+    if (!p0 || !v0) return -1;
+    Ref reg(mod_attr("engine.rocks.minors", "register_free_cloud"));
+    Ref spec_cls(reg ? mod_attr("engine.rocks.minors", "FreeCloudSpec") : nullptr);
+    if (!spec_cls) return -1;
+    // _game_time(): App.g_kUtopiaModule.GetGameTime() (a GLOBAL_CALL).
+    Ref t0;
+    {
+        Ref utopia(mod_attr("App", "g_kUtopiaModule"));
+        Ref gt(utopia ? PyObject_CallMethod(utopia.get(), "GetGameTime", nullptr) : nullptr);
+        t0.reset(gt ? PyNumber_Float(gt.get()) : nullptr);
+        if (!t0) return -1;
+    }
+    Ref centre_o(have_centre ? tuple3(centre) : Py_NewRef(Py_None));
+    if (!centre_o) return -1;
+    PyObject* da[] = {name, plan_o.get(), ats.get(), p0.get(), v0.get(),
+                      vels.get(), radius_o.get(), centre_o.get()};
+    Ref debris(debris_specs(da, centre_o.get()));
+    if (!debris) return -1;
+    PyObject* sa[] = {name, pset, p0.get(), v0.get(), t0.get(),
+                      family.get(), debris.get(), radius_o.get()};
+    Ref spec(PyObject_Vectorcall(spec_cls.get(), sa, 8, nullptr));
+    Ref r(spec ? PyObject_CallOneArg(reg.get(), spec.get()) : nullptr);
+    return r ? 0 : -1;
+}
+
+PyObject* py_break_up_body(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                           PyObject* kwnames) {
+    static const char* const kNames[] = {"rock", "pSet", "name", "killer"};
+    PyObject* got[4];
+    if (bind_args("rock_death_break_up_body", kNames, 4, 3, args, nargs, kwnames, got) < 0)
+        return nullptr;
+    if (break_up_body(got[0], got[1], got[2], got[3] != nullptr ? got[3] : Py_None) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* plan_call(PyObject* name, PyObject* radius, PyObject* gen) {
+    if (g_plan_observer != nullptr) {
+        Ref fn(Py_NewRef(g_plan_observer));  // held across the call
+        PyObject* a[] = {name, radius, gen, g_plan_body};
+        return PyObject_Vectorcall(fn.get(), a, 4, nullptr);
+    }
+    return plan(name, radius, gen);
+}
 
 // ── THE ROCK-DEATH OBSERVERS (TEST-ONLY; T20 slice 20-R0, rocks_native.h) ──
 
@@ -777,6 +1213,12 @@ PyObject* py_set_breakup_observer(PyObject*, PyObject* const* args, Py_ssize_t n
 PyObject* py_set_ghost_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                                 PyObject* kwnames) {
     return set_observer("rock_death_set_ghost_observer", &g_ghost_observer, args, nargs,
+                        kwnames);
+}
+
+PyObject* py_set_plan_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames) {
+    return set_observer("rock_death_set_plan_observer", &g_plan_observer, args, nargs,
                         kwnames);
 }
 
@@ -853,6 +1295,15 @@ PyMethodDef kDefs[] = {
     {"rock_death_begin_entry", cxx_errors::meth<&py_begin>(), METH_FASTCALL | METH_KEYWORDS,
      "rock_death_begin_entry(rock, killer=None): THE ROCK DEATH (rocks_native.h). "
      "engine.rocks.death.begin is this function."},
+    {"rock_death_set_plan_observer", cxx_errors::meth<&py_set_plan_observer>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "TEST-ONLY: every break-up's plan becomes fn(name, radius, generation, body) in place "
+     "of the C plan, its result the plan; body(name, radius, generation=g) runs it (None, or "
+     "no argument: off; tests/helpers/rock_breakup_seam.py; rocks_native.h THE BREAK-UP)."},
+    {"rock_death_break_up_body", cxx_errors::meth<&py_break_up_body>(),
+     METH_FASTCALL | METH_KEYWORDS,
+     "rock_death_break_up_body(rock, pSet, name, killer=None): THE BREAK-UP itself "
+     "(rocks_native.h), no observer asked."},
     {"rock_death_break_up", cxx_errors::meth<&py_break_up>(), METH_FASTCALL | METH_KEYWORDS,
      "rock_death_break_up(rock, pSet, name, killer=None): the rock death's break-up as its "
      "caller makes it (rocks_native.h THE BREAK-UP CALL)."},
@@ -978,25 +1429,16 @@ void reset_setless_warning() { g_warned_setless = false; }
 
 int call_break_up(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer) {
     if (main_first("rock death break-up") < 0) return -1;
-    // The body: the Python break-up, by name at each call (until 20-R3).
-    Ref body(mod_attr("engine.rocks.death", "_break_up"));
-    if (!body) return -1;
-    const int seen = observe(g_breakup_observer, body.get(), {rock, pset, name, killer});
+    const int seen = observe(g_breakup_observer, g_breakup_body, {rock, pset, name, killer});
     if (seen != 0) return seen < 0 ? -1 : 0;
-    PyObject* a[] = {rock, pset, name, killer};
-    Ref r(PyObject_Vectorcall(body.get(), a, 4, nullptr));
-    return r ? 0 : -1;
+    return break_up_body(rock, pset, name, killer);  // THE BREAK-UP, directly
 }
 
 int call_ghost(PyObject* objs) {
     if (main_first("rock death ghost") < 0) return -1;
-    // The body: the Python ghosting, by name at each call (until 20-R3).
-    Ref body(mod_attr("engine.rocks.death", "_ghost"));
-    if (!body) return -1;
-    const int seen = observe(g_ghost_observer, body.get(), {objs});
+    const int seen = observe(g_ghost_observer, g_ghost_body, {objs});
     if (seen != 0) return seen < 0 ? -1 : 0;
-    Ref r(PyObject_CallOneArg(body.get(), objs));
-    return r ? 0 : -1;
+    return rock_ghosts::ghost(objs);  // THE GHOSTING, directly
 }
 
 int log_set_ai_ignored(PyObject* rock) {
@@ -1020,6 +1462,15 @@ int install(PyObject* module) {
         }
     }
     Py_DECREF(mod_name);
+    // The bodies the TEST-ONLY observers are handed (rock_ghosts installs
+    // its binding first).
+    for (auto [body, name] : {std::pair<PyObject**, const char*>{&g_breakup_body,
+                                                                "rock_death_break_up_body"},
+                              {&g_ghost_body, "rock_death_ghost_body"},
+                              {&g_plan_body, "rock_breakup_plan"}}) {
+        Py_CLEAR(*body);
+        if ((*body = PyObject_GetAttrString(module, name)) == nullptr) return -1;
+    }
     // THE PLAN's constants, bound by engine/rocks/breakup.py.
     PyObject* k = Py_BuildValue(
         "{s:d,s:d,s:d,s:l,s:d,s:d,s:d,s:l,s:d,s:d,s:l,s:d,s:l}", "kMajorMinRadiusGU",

@@ -200,6 +200,7 @@ HELPER_SEAMS = {
     "travel_set_parts_time_observer": "tests.helpers.parts_time",
     "rock_death_set_breakup_observer": "tests.helpers.rock_breakup_seam",
     "rock_death_set_ghost_observer": "tests.helpers.rock_breakup_seam",
+    "rock_death_set_plan_observer": "tests.helpers.rock_breakup_seam",
     "breakup_set_chunk_spawn_observer": "tests.helpers.chunk_spawn",
 }
 

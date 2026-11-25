@@ -549,10 +549,11 @@ def test_scaled_hardpoint_rock_breaks_up_at_effective_radius(monkeypatch):
     """E1M2's SetScale 3.7-8.5 rocks: GetRadius 0, hull 0.8, SetScale(5)
     plans at 4.0 GU, so at least one targetable major piece spawns."""
     from engine.rocks import breakup, death
+    from tests.helpers import rock_breakup_seam
     planned = []
     real_plan = breakup.plan
-    monkeypatch.setattr(breakup, "plan",
-                        lambda n, r, **k: planned.append(r) or real_plan(n, r, **k))
+    rock_breakup_seam.plan(
+        monkeypatch, lambda n, r, **k: planned.append(r) or real_plan(n, r, **k))
     rock = _make(App.GENUS_ASTEROID)
     rock.SetScale(5.0)
     pSet = _in_set(rock, "Asteroid 5b")
@@ -796,7 +797,8 @@ def _one_piece_death(monkeypatch, piece_radius, parent_targetable,
     from engine.rocks import breakup, death
     spec = breakup.PieceSpec(radius_gu=piece_radius, offset=(1.0, 0.0, 0.0),
                              v_ratio=0.3, tier="major", rank=rank)
-    monkeypatch.setattr(breakup, "plan", lambda *a, **k: [spec])
+    from tests.helpers import rock_breakup_seam
+    rock_breakup_seam.plan(monkeypatch, lambda *a, **k: [spec])
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(6.0)
     rock.SetTargetable(1 if parent_targetable else 0)

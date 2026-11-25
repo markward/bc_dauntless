@@ -881,7 +881,9 @@ HELPERS = {
     # rock_ghosts.cc
     (_HB + "rock_ghosts.cc", "rock_ghosts::module_attr"): H(mod=0, name=1),
     # rocks_native.cc
+    (_HB + "rocks_native.cc", "rocks::any_call"): H(obj=0, name=1, gated=True),
     (_HB + "rocks_native.cc", "rocks::call_mod_void"): H(mod=0, name=1),
+    (_HB + "rocks_native.cc", "rocks::module_float"): H(mod=0, name=1),
     (_HB + "rocks_native.cc", "rocks::ncall"): H(name=1, gated=True),
     # ships_native.cc
     (_HB + "ships_native.cc", "ships::call_attr"): H(obj=0, name=1),
@@ -1305,11 +1307,27 @@ ALLOW = {
         ("GetWorldLocation",),
         "fallback: Kind::kRowless (a peer that is no ObjectClass); kRow and kParked read "
         "the C getter (A8c-4 M17)"),
+    (_HB + "rock_ghosts.cc", "rock_ghosts::mask"): (
+        ("EnableCollisionsWith",),
+        "fallback: resolve_fixed(x, \"EnableCollisionsWith\") is null (a type no App class "
+        "declares it on: probed on its type, skipped without it -- a Planet -- else called "
+        "by attribute, as the deleted _set_pairs did); an App object's is call_fixed "
+        "(20-R3a)"),
     (_HB + "rock_ghosts.cc", "rock_ghosts::unmask"): (
         ("EnableCollisionsWith",),
         "fallback: resolve_fixed(x, \"EnableCollisionsWith\") is null (a type no App class "
         "declares it on: probed, skipped without it -- a Planet); the call is call_native "
         "(A8c-4 M18)"),
+    # rocks_native.cc
+    (_HB + "rocks_native.cc", "rocks::is_immovable"): (
+        ("IsImmobile",),
+        "fallback: resolve_fixed(obj, \"IsImmobile\") is null (a killer no App class "
+        "declares it on: getattr(type(obj), \"IsImmobile\", None), as the deleted "
+        "_is_immovable did); an App killer's is call_fixed (20-R3a)"),
+    (_HB + "rocks_native.cc", "rocks::break_up_body"): (("GetGameTime",), _CLOCK),
+    (_HB + "rocks_native.cc", "rocks::install"): (
+        ("rock_death_break_up_body", "rock_death_ghost_body", "rock_breakup_plan"),
+        _OBSERVER),
     # time_slice_bindings.cc
     (_HB + "time_slice_bindings.cc", "timeslice::update"): (
         ("Update",), "python callee: the process's Update -- SDK TimeSliceProcess subclasses "

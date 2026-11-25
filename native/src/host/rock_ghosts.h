@@ -95,4 +95,14 @@ namespace dauntless::host::rock_ghosts {
 
 void install(pybind11::module_& m);
 
+// THE GHOSTING (the deleted rocks.death._ghost and _set_pairs(objs, False);
+// T20 slice 20-R3a; the binding rock_death_ghost_body is rocks.death._ghost):
+// the thread first (RuntimeError off the main thread), the compute refusal;
+// EnableCollisionsWith(y, 0) both ways for every pair i < j of `objs`, in
+// order, raise-safe per pair ("rock piece collision mask"; a
+// DamageableObject's C function by call_fixed; a type no App class declares
+// it on probed on its type: skipped without it, a Planet, else called by
+// attribute); then ghosts_add(objs). 0, or -1 with the error.
+int ghost(PyObject* objs) noexcept;
+
 }  // namespace dauntless::host::rock_ghosts

@@ -31,6 +31,8 @@
 #include "instance_dict.h"
 #include "sys_module.h"
 #include "walk_support.h"
+#include "cxx_errors.h"
+#include "store_offmain.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -421,6 +423,47 @@ void add(py::sequence objs) {
             table().push_back(std::make_shared<Entry>(Entry{items[i], items[j], t}));
 }
 
+// THE GHOSTING's mask (the deleted rocks.death._set_pairs(objs, False)):
+// EnableCollisionsWith(y, 0) both ways for every pair i < j, raise-safe per
+// pair. A DamageableObject's is its C function, called directly (the
+// deleted call was a plain attribute call: call_fixed, the App-call
+// observer never saw it). Only a type no App class declares it on is
+// probed (getattr(type(x), name, None)): one without it (a Planet) is
+// skipped, as the deleted body did; one with it is called by attribute.
+void mask(const std::vector<py::object>& objs) {
+    static PyObject* name = nullptr;
+    interned(name, "EnableCollisionsWith");
+    const py::int_ off(0);
+    for (std::size_t i = 0; i < objs.size(); ++i) {
+        for (std::size_t j = i + 1; j < objs.size(); ++j) {
+            PyObject* pairs[2][2] = {{objs[i].ptr(), objs[j].ptr()},
+                                     {objs[j].ptr(), objs[i].ptr()}};
+            for (auto& xy : pairs) {
+                PyObject* x = xy[0];
+                PyObject* y = xy[1];
+                const mt::Entry* e = mt::resolve_fixed(x, "EnableCollisionsWith");
+                if (e == nullptr) {
+                    bool missing = false;
+                    PyObject* fn = ws::getattr_or_null(reinterpret_cast<PyObject*>(Py_TYPE(x)),
+                                                       name, &missing);
+                    if (fn == nullptr && !missing) throw py::error_already_set();
+                    const bool skip = fn == nullptr || fn == Py_None;
+                    Py_XDECREF(fn);
+                    if (skip) continue;
+                }
+                run_or_swallow("rock piece collision mask", [&] {
+                    PyObject* args[2] = {y, off.ptr()};
+                    PyObject* r = e != nullptr
+                                      ? mt::call_fixed(*e, x, args, 2)
+                                      : PyObject_CallMethodObjArgs(x, name, y, off.ptr(), nullptr);
+                    if (r == nullptr) throw py::error_already_set();
+                    Py_DECREF(r);
+                });
+            }
+        }
+    }
+}
+
 void clear_table() {
     cb::refuse_during_compute("ghosts_clear");
     std::vector<EntryPtr> old;
@@ -432,7 +475,29 @@ void clear_table() {
 
 }  // namespace
 
+void ghost_body(py::handle objs_in) {
+    store_offmain::require_main("rock_death_ghost_body");  // AB-2: the thread first
+    cb::refuse_during_compute("rock_death_ghost_body");
+    const py::sequence objs = py::reinterpret_borrow<py::sequence>(objs_in);
+    const std::vector<py::object> items(objs.begin(), objs.end());
+    mask(items);
+    add(objs);
+}
+
+int ghost(PyObject* objs) noexcept {
+    try {
+        ghost_body(py::handle(objs));
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
 void install(py::module_& m) {
+    m.def("rock_death_ghost_body", &ghost_body, py::arg("objs"),
+          "rocks.death._ghost (rock_ghosts.h THE GHOSTING): every pair of `objs` "
+          "masked both ways, then ghosted (ghosts_add). Main thread only.");
     m.def("ghosts_add", &add, py::arg("objs"),
           "rocks.death._ghost's table half: every pair i < j of `objs`, in "
           "order, time_left = breakup.kGhostMaxTime (rock_ghosts.h).");
