@@ -951,6 +951,8 @@ HELPERS = {
     (_HB + "torpedoes_native.cc", "torpedoes::mod_attr"): H(mod=0, name=1),
     (_HB + "torpedoes_native.cc", "torpedoes::ncall"): H(name=1, gated=True),
     (_HB + "torpedoes_native.cc", "torpedoes::post_set_transition"): H(name=1, module='App'),
+    # travel_native.cc (T20 slice 20-WE: the warp engine's slide, the silence)
+    (_HB + "travel_native.cc", "travel::ncall"): H(name=1, gated=True),
     # walk_support.h
     (_HB + "walk_support.h", "walk_support::getattr_or_null"): H(obj=0, name=1),
     (_HB + "walk_support.h", "walk_support::present"): H(obj=0, name=1),

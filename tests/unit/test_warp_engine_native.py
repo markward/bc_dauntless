@@ -383,3 +383,71 @@ def test_the_hold_runs_after_the_slide_is_written_and_arriving_pushed():
     assert at_hold == [(16, 1)]
     assert order == ["SetTranslate", "SetMatrixRotation", "_publish_velocity",
                      "SetAngularVelocity", "StopFiring", "StopFiring"]
+
+
+# ── Ruling CPA-74: the state's three methods answer a row-less engine ──────
+# from its PARKED record (as T13-2), the thread checked first; __init__
+# parked a record, so "has no native record" was false.
+
+def _parked_engine():
+    from tests.helpers.rowless import forget_row
+    import engine.appc.native_combat as nc_
+    nc_.configure({})
+    w = W("Parked")
+    w.SetWarpEffectTime(3.0)
+    w.TransitionToState(W.WES_DEWARP_BEGINNING)    # a pending transition
+    forget_row(w)
+    assert _h.handle_of(w) is None and _h.subsystem_has_parked(w)
+    return w
+
+
+def test_a_parked_engine_reads_its_state():
+    w = _parked_engine()
+    assert w.GetWarpState() == W.WES_DEWARP_BEGINNING
+    assert w.IsWarping() is True
+
+
+def test_a_parked_engine_writes_its_state_and_takes_it_to_its_row():
+    import engine.appc.native_combat as nc_
+    w = _parked_engine()
+    w.SetWarpState(W.WES_WARPING)
+    assert w.GetWarpState() == W.WES_WARPING and w.IsWarping() is True
+    assert _sm.get(w, "_transition_remaining") == 3.0   # kept: not 0
+    w.SetWarpState(W.WES_NOT_WARPING)                   # clears it
+    assert w.GetWarpState() == 0 and w.IsWarping() is False
+    assert _sm.get(w, "_transition_remaining") is None
+    w.SetWarpState(5.7)                                  # int()
+    nc_.register(w, "Subsystem")
+    row = _row(w)
+    assert row["_warp_state"] == 5
+    assert row["_transition_remaining"] == []
+    assert row["_transition_remaining_set"] == 1
+    assert w.GetWarpState() == 5
+
+
+def test_a_parked_engines_state_write_refuses_off_main_first():
+    w = _parked_engine()
+    errors = _off_main(lambda: w.SetWarpState("not a number"))
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    assert w.GetWarpState() == W.WES_DEWARP_BEGINNING
+
+
+def test_a_rowed_engines_state_write_refuses_off_main_first():
+    w = W("Rowed")
+    errors = _off_main(lambda: w.SetWarpState("not a number"))
+    assert len(errors) == 1 and type(errors[0]) is RuntimeError, errors
+    assert w.GetWarpState() == 0
+
+
+# ── Ruling CPA-75: the recorded exemption, a quiet return for what is no
+# ObjectClass (the silence's and the arriving flag's)
+
+def test_the_arriving_flag_of_what_is_no_object_class_is_a_quiet_zero():
+    for odd in (W("NotAnObject"), object(), 7, "ship"):
+        assert _h.warp_arriving_flag(odd) == 0
+
+
+def test_the_silence_of_what_is_no_object_class_returns_quietly():
+    from engine.appc import warp
+    for odd in (W("NotAnObject"), object(), 7, "ship", None):
+        assert warp._silence_ship_weapons(odd) is None

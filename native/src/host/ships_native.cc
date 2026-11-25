@@ -400,8 +400,9 @@ int slot_write(PyObject* self, Slot s, PyObject* value, const char* method) {
     if (old.get() != value &&
         call_mod_void("engine.appc.native_combat", "push_mount_order", {self}) < 0)
         return -1;
-    if (s == kWarp && call_mod_void("engine.appc.native_combat", "push_arriving", {self}) < 0)
-        return -1;
+    // The warp slot's arriving flag: its C body (Ruling CPA-76; T20 slice
+    // 20-WE: travel_native.h push_arriving), never the module attribute.
+    if (s == kWarp && travel::push_arriving(self) < 0) return -1;
     return 0;
 }
 

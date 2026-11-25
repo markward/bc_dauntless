@@ -90,7 +90,9 @@ def _arriving(ship):
 
 @pytest.fixture
 def side_effects(monkeypatch):
-    """The mount-order and arriving pushes OwnedMountRef makes, recorded."""
+    """The mount-order and arriving pushes OwnedMountRef makes, recorded.
+    (The ship's warp slot pushes its arriving flag in C since Ruling CPA-76:
+    a patch of `push_arriving` sees only Python callers.)"""
     seen = []
     mount, arriving = nc.push_mount_order, nc.push_arriving
 
@@ -189,14 +191,26 @@ def test_a_slot_written_off_main_is_refused(side_effects):
 
 
 def test_the_warp_slot_pushes_arriving(side_effects):
+    """Every warp-slot write re-reads the ship row's arriving flag: the C
+    push (Ruling CPA-76: ships_native.cc calls travel's push_arriving
+    directly, never `native_combat.push_arriving`, so a patch of that name
+    sees nothing). Seen in the row: a slide on the engine reads 1 after the
+    write, and after the slide is gone (a raw write, no push) the next
+    write of the SAME engine (no mount push) reads 0."""
     ship = App.ShipClass_Create()
     warp = WarpEngineSubsystem("Warp")
+    _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
     del side_effects[:]
+    assert _arriving(ship) == 0
     ship.SetWarpEngineSubsystem(warp)
-    assert side_effects == [("mount", ship), ("arriving", ship)]
+    assert _arriving(ship) == 1
+    assert side_effects == [("mount", ship)]
+    _sm.put(warp, _dewarp_drive=None)
+    assert _arriving(ship) == 1             # a raw write pushes nothing
     ship.SetWarpEngineSubsystem(warp)       # every write pushes arriving
-    assert side_effects == [("mount", ship), ("arriving", ship),
-                            ("arriving", ship)]
+    assert _arriving(ship) == 0
+    assert side_effects == [("mount", ship)]
 
 
 def _dewarping(ship):

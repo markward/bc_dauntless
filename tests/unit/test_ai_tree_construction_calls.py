@@ -177,6 +177,13 @@ def _normalise(calls):
             # the result.
             out.append((name, obj(args[0]), value(result)))
             continue
+        if name in ("warp_arriving_flag", "warp_push_arriving"):
+            # T20 slice 20-WE: the ship row's arriving flag is C
+            # (travel_native.h): the registration plan's read, and the
+            # pending push that replaced `combat_set_i <row> arriving`:
+            # the ship's row, the result.
+            out.append((name, obj(args[0]), value(result)))
+            continue
         if name == "art_leaf":
             # C runtime phase 2 Task 16: the ship's hardpoint leaf is a
             # member of its native record (articulation_native.h); the
@@ -255,6 +262,23 @@ def _without_refresh_refs(seq):
     """`seq` without its `ship_refresh_refs` calls (Task 13 fix round 1's),
     handles renumbered by first appearance."""
     return _renumbered([c for c in seq if c[0] != "ship_refresh_refs"])
+
+
+def _arriving_as_python(seq):
+    """`seq` as the deleted Python arriving push made it (T20 slice 20-WE):
+    no `warp_arriving_flag` read (the plan's flag was Python), and each
+    `warp_push_arriving` the `combat_set_i <row> arriving 0` it replaced
+    (no ship of this world arrives). The 20-WE re-pin's evidence."""
+    out = []
+    for c in seq:
+        if c[0] == "warp_arriving_flag":
+            assert c[2] == 0, c
+            continue
+        if c[0] == "warp_push_arriving":
+            out.append(("combat_set_i", c[1], "arriving", 0, None))
+            continue
+        out.append(c)
+    return out
 
 
 def _sha(seq) -> str:
@@ -336,6 +360,12 @@ def test_fed_attack_construction_makes_no_ai_host_call(monkeypatch):
         bare = _without_refresh_refs(seq)
         assert (len(bare), _sha(bare)) == (EXPECTED_NO_REFRESH_CALLS,
                                            EXPECTED_NO_REFRESH_SHA256)
+        # T20 slice 20-WE's re-pin, asserted: with the arriving calls as
+        # the deleted Python made them, the sequence is the one pinned
+        # before it, call for call.
+        old = _arriving_as_python(seq)
+        assert (len(old), _sha(old)) == (PRE_WE_SEQUENCE_CALLS,
+                                         PRE_WE_SEQUENCE_SHA256)
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
@@ -536,6 +566,8 @@ EXPECTED_COUNTS = {
     'object_refresh_containing_set': 5,
     'ship_refresh_refs': 5,
     'object_delete_me': 5,
+    # T20 slice 20-WE: the registration plan's arriving flag read, C.
+    'warp_arriving_flag': 5,
 }
 
 #: The family's members (C runtime phase 2 Task 8): no combat_set_* names
@@ -566,18 +598,30 @@ FAMILY_FIELDS = {
 #: `combat_set_i <row> is_rock 0` pushes gone (the rock flag is written by C,
 #: rocks_native.h); with those five put back the sequence is the 95-call
 #: one, digest e3996552...4cc6a3, call for call (checked at the change).
-EXPECTED_SEQUENCE_CALLS = 90
+#: T20 slice 20-WE (fix round 1): 90 -> 95 calls. The ship row's arriving
+#: flag is C (travel_native.h): the registration plan reads it with one
+#: `warp_arriving_flag` per Object row (the deleted Python `_arriving_flag`
+#: made no host call); a pending push would be `warp_push_arriving` (none
+#: is made in this world). With those calls put back as the deleted Python
+#: made them the sequence is the 90-call one pinned before, digest
+#: 42b00f00...0e52, call for call (asserted: PRE_WE_*).
+PRE_WE_SEQUENCE_CALLS = 90
+PRE_WE_SEQUENCE_SHA256 = (
+    "42b00f003f3c22f4c2157f113d8cc8606fc395859fa62c70d65298b670ff0e52")
+EXPECTED_SEQUENCE_CALLS = 95
 EXPECTED_SEQUENCE_SHA256 = (
-    "42b00f003f3c22f4c2157f113d8cc8606fc395859fa62c70d65298b670ff0e52")
-EXPECTED_READ_FREE_CALLS = 90
+    "d53fcae0c7e7070f3dffe2586e5c05825e173eda4ca5cc2a72b6ba6fd4847f89")
+EXPECTED_READ_FREE_CALLS = 95
 EXPECTED_READ_FREE_SHA256 = (
-    "42b00f003f3c22f4c2157f113d8cc8606fc395859fa62c70d65298b670ff0e52")
+    "d53fcae0c7e7070f3dffe2586e5c05825e173eda4ca5cc2a72b6ba6fd4847f89")
 #: Checkpoint A sweep (audit M2): the sequence without the five
 #: `ship_refresh_refs` calls, asserted, so the history above is checked by
 #: the pin and not only by the comment. db09d168 (the 90-call sequence of
 #: Task 13 fix round 1) is THIS sequence plus the five `combat_set_i <row>
 #: is_rock 0` pushes Task 12 slice 4 removed; it cannot be rebuilt by a
 #: filter of today's sequence, so it is not asserted.
-EXPECTED_NO_REFRESH_CALLS = 85
+#: (T20 slice 20-WE: 85 -> 90, the five `warp_arriving_flag` reads; was
+#: 15a1f86c...a07b.)
+EXPECTED_NO_REFRESH_CALLS = 90
 EXPECTED_NO_REFRESH_SHA256 = (
-    "15a1f86ccc86aafb0bd32c88e50797ad198a533ff19b4aa8ade04e2a6349a07b")
+    "de0222196bccc657dc3443296be4bf52480ec2695805c37de563c313f23b1847")

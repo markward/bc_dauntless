@@ -1845,19 +1845,6 @@ void install_dash(py::module_& m) {
 
 namespace {
 
-// The engine's Subsystem row for a C method, or nullptr with RuntimeError
-// (ruling T14-1: a subsystem with no native record raises).
-const cb::SubsystemRow* engine_row(PyObject* self, const char* what, std::int64_t* h_out) {
-    const std::int64_t h = native_base::handle_of(self, cb::Kind::Subsystem);
-    const cb::SubsystemRow* s = h >= 0 ? cb::mirror().subsystem(h) : nullptr;
-    if (s == nullptr) {
-        PyErr_Format(PyExc_RuntimeError, "%s: the subsystem has no native record", what);
-        return nullptr;
-    }
-    *h_out = h;
-    return s;
-}
-
 // SetWarpState's body (`self._warp_state = int(state)`; WES_NOT_WARPING
 // cancels a pending dewarp completion) on row `h`.
 void write_warp_state(std::int64_t h, std::int64_t state) {
@@ -2082,30 +2069,48 @@ void warp_end_flythrough(PyObject* ship) {
     end_flythrough(py::reinterpret_borrow<py::object>(ship));
 }
 
-// WarpEngineSubsystem.GetWarpState().
+// WarpEngineSubsystem.GetWarpState(): the record's, its row or (a row-less
+// engine: Ruling CPA-74, as T13-2) its parked copy.
 PyObject* we_get_warp_state(PyObject* self, PyObject*) {
-    std::int64_t h;
-    const cb::SubsystemRow* s = engine_row(self, "WarpEngineSubsystem.GetWarpState", &h);
-    if (s == nullptr) return nullptr;
-    return PyLong_FromLongLong(s->warp()._warp_state);
+    const dauntless::host::subsystems::Row* r = dauntless::host::subsystems::rrec(self);
+    if (r == nullptr) return nullptr;
+    return PyLong_FromLongLong(r->kind() == cb::SubsystemKind::Warp ? r->warp()._warp_state : 0);
 }
 
-// WarpEngineSubsystem.SetWarpState(state).
+// WarpEngineSubsystem.SetWarpState(state): THE MAIN-THREAD RULE first, then
+// int(state), then the record: the row through the mirror, as before, or
+// (row-less: Ruling CPA-74) the parked copy, `_warp_state` and, for
+// WES_NOT_WARPING, no pending transition (a write: present).
 PyObject* we_set_warp_state(PyObject* self, PyObject* state) {
     may_write(self, "WarpEngineSubsystem.SetWarpState");
-    std::int64_t h;
-    if (engine_row(self, "WarpEngineSubsystem.SetWarpState", &h) == nullptr)
-        throw py::error_already_set();
-    write_warp_state(h, int_of(state));
+    const std::int64_t st = int_of(state);
+    const std::int64_t h = native_base::handle_of(self, cb::Kind::Subsystem);
+    if (h >= 0 && cb::mirror().subsystem(h) != nullptr) {
+        write_warp_state(h, st);
+        Py_RETURN_NONE;
+    }
+    bool row;
+    dauntless::host::subsystems::Row* r =
+        dauntless::host::subsystems::wrec(self, "SetWarpState", &row);
+    if (r == nullptr) throw py::error_already_set();
+    auto* w = dauntless::host::subsystems::part_mut<dauntless::host::subsystems::Warp>(
+        *r, "SetWarpState");
+    if (w == nullptr) throw py::error_already_set();
+    w->_warp_state = st;
+    if (st == 0) {
+        w->_transition_remaining.clear();
+        w->_transition_remaining_set = 1;
+    }
+    dauntless::host::subsystems::wrote(row);
     Py_RETURN_NONE;
 }
 
-// WarpEngineSubsystem.IsWarping().
+// WarpEngineSubsystem.IsWarping(): the record's (row or parked, CPA-74).
 PyObject* we_is_warping(PyObject* self, PyObject*) {
-    std::int64_t h;
-    const cb::SubsystemRow* s = engine_row(self, "WarpEngineSubsystem.IsWarping", &h);
-    if (s == nullptr) return nullptr;
-    return PyBool_FromLong(s->warp()._warp_state != kWesNotWarping);
+    const dauntless::host::subsystems::Row* r = dauntless::host::subsystems::rrec(self);
+    if (r == nullptr) return nullptr;
+    return PyBool_FromLong(r->kind() == cb::SubsystemKind::Warp &&
+                           r->warp()._warp_state != kWesNotWarping);
 }
 
 // ── WarpEngineSubsystem's placement, transition and slide (T20 slice 20-WE) ──
@@ -2204,33 +2209,21 @@ sb::Warp* warp_for_write(PyObject* self, const char* method, bool* row) {
 }
 
 // _stop_ship_weapons(ship): every weapon system already firing when the
-// slide starts is stopped (the fire gate blocks only NEW fire). Per getter,
-// in this order, its own swallow (the deleted try / except Exception, which
-// logged): `fn = getattr(ship, getter, None); system = fn() if callable(fn)
-// else None` (the C function when the ship's class installed one), then
+// slide starts is stopped (the fire gate blocks only NEW fire). A parent
+// that is no ShipClass (by type) has none: nothing. Per getter, in this
+// order, its own swallow (the deleted try / except Exception, which
+// logged): the system (the ship's C getter), then
 // `system.StopFiring()` when the system's class resolves one (option A: the
 // C function, called as native code calls it; `implements`' test is the
 // fixed entry). 0, or -1 for an error that is no Exception.
 int stop_ship_weapons(PyObject* ship) {
     static const char* const kWhat = "dewarp weapons stop";
+    // Routed by type (option A): only a ShipClass has weapon systems, and
+    // its getters are its C functions.
+    if (!is_ship(py::handle(ship))) return 0;
     for (const char* getter :
          {"GetPhaserSystem", "GetPulseWeaponSystem", "GetTorpedoSystem", "GetTractorBeamSystem"}) {
-        PyRef system;
-        if (method_table::resolve_fixed(ship, getter) != nullptr) {
-            system.reset(ncall(ship, getter, {}));
-        } else {
-            PyRef fn(PyObject_GetAttrString(ship, getter));
-            if (!fn) {
-                if (!PyErr_ExceptionMatches(PyExc_AttributeError)) {
-                    if (swallow_logged(kWhat) < 0) return -1;
-                    continue;
-                }
-                PyErr_Clear();
-                continue;
-            }
-            if (!PyCallable_Check(fn.get())) continue;
-            system.reset(PyObject_CallNoArgs(fn.get()));
-        }
+        PyRef system(ncall(ship, getter, {}));
         if (!system) {
             if (swallow_logged(kWhat) < 0) return -1;
             continue;
@@ -2538,46 +2531,27 @@ PyObject* we_end_dewarp_drive(PyObject* self, PyObject*) {
 // loop forever in the new system). The deleted Python body, statement for
 // statement: a ShipClass only (by its REAL type: the set walks hand every
 // member -- waypoints, light placements, planets -- and no getter is
-// probed on them); per weapon-system getter, in order, `get =
-// getattr(ship, getter, None)` (the ship's C getter; never a patch),
-// skipped unless callable; `wsys = get()` (a raise: skipped);
-// `hasattr(wsys, "GetNumChildSubsystems")`; `n = wsys.GetNumChildSubsystems()`
-// (a raise: skipped); each child `bank = wsys.GetChildSubsystem(i)` (a raise
-// propagates, as it did), and `bank.StopFiring()` when the bank has a
-// callable one (the C function when its class declares one, option A),
-// each stop in its own swallow (`except Exception: pass`, no log). 0, or -1
-// with the error.
+// probed on them); per weapon-system getter, in order, the system (the
+// ship's C getter; never a patch; a raise: skipped); a system that is no
+// ShipSubsystem is skipped (the deleted hasattr, by type); `n =
+// wsys.GetNumChildSubsystems()` (a raise: skipped); each child `bank =
+// wsys.GetChildSubsystem(i)` (a raise propagates, as it did), and
+// `bank.StopFiring()` when the bank's class declares the C function (the
+// deleted `callable(getattr(...))`, by type, option A), each stop in its own
+// swallow (`except Exception: pass`, no log). 0, or -1 with the error.
 int silence_ship_weapons(PyObject* ship) {
     if (ship == nullptr || !is_ship(py::handle(ship))) return 0;
     for (const char* getter :
          {"GetPhaserSystem", "GetPulseWeaponSystem", "GetTorpedoSystem", "GetTractorBeamSystem"}) {
-        PyRef wsys;
-        if (method_table::resolve_fixed(ship, getter) != nullptr) {
-            wsys.reset(ncall(ship, getter, {}));
-        } else {
-            PyRef get(PyObject_GetAttrString(ship, getter));
-            if (!get) {
-                if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
-                PyErr_Clear();
-                continue;
-            }
-            if (!PyCallable_Check(get.get())) continue;
-            wsys.reset(PyObject_CallNoArgs(get.get()));
-        }
+        PyRef wsys(ncall(ship, getter, {}));
         if (!wsys) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
             PyErr_Clear();
             continue;
         }
-        if (wsys.get() == Py_None) continue;
-        // `hasattr(wsys, "GetNumChildSubsystems")`: only AttributeError
-        // means no.
-        PyRef probe(PyObject_GetAttrString(wsys.get(), "GetNumChildSubsystems"));
-        if (!probe) {
-            if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
-            PyErr_Clear();
-            continue;
-        }
+        // `hasattr(wsys, "GetNumChildSubsystems")`, routed by type: a
+        // ShipSubsystem has it (its C function); anything else is skipped.
+        if (sb::is_subsystem(wsys.get()) != 1) continue;
         PyRef n(ncall(wsys.get(), "GetNumChildSubsystems", {}));
         if (!n) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
@@ -2593,19 +2567,10 @@ int silence_ship_weapons(PyObject* ship) {
             PyRef i(raw);
             PyRef bank(ncall(wsys.get(), "GetChildSubsystem", {i.get()}));
             if (!bank) return -1;
-            PyRef r;
-            if (method_table::resolve_fixed(bank.get(), "StopFiring") != nullptr) {
-                r.reset(ncall(bank.get(), "StopFiring", {}));
-            } else {
-                PyRef stop(PyObject_GetAttrString(bank.get(), "StopFiring"));
-                if (!stop) {
-                    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
-                    PyErr_Clear();
-                    continue;
-                }
-                if (!PyCallable_Check(stop.get())) continue;
-                r.reset(PyObject_CallNoArgs(stop.get()));
-            }
+            // `callable(getattr(bank, "StopFiring", None))`, routed by type:
+            // a bank whose class declares the C function (a weapon).
+            if (method_table::resolve_fixed(bank.get(), "StopFiring") == nullptr) continue;
+            PyRef r(ncall(bank.get(), "StopFiring", {}));
             if (!r) {
                 if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
                 PyErr_Clear();
