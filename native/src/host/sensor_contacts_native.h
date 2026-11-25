@@ -11,8 +11,9 @@
 // engine/appc/sensor_identification.py binds `_identify_one` to
 // identify_one below; that module's docstring is its authority.
 // And THE SWEEP (slice S4, Ruling CPA-49 NB-3): tick, the due commits, the
-// sweep, the continuity clock, the lost track; bound as `tick`, `_sweep`,
-// `_lose_track`, `_scan_blocked`, `is_concealed`. The Python they replaced
+// sweep, the continuity clock, the lost track and the Science label sync;
+// bound as `tick`, `_sweep`, `_lose_track`, `_scan_blocked`,
+// `is_concealed`. The Python they replaced
 // is frozen in tests/helpers/oracle_sensor_contacts.py (the reference of
 // tests/unit/test_sensor_sweep_native.py and of the can_detect
 // differentials' Python arm).
@@ -70,8 +71,9 @@
 //
 // THREADS (Ruling CPA-53): every entry that writes the state checks the
 // main thread FIRST, before any argument is read: reset, schedule_scan,
-// on_exited_set, _sync_player, _identify_one, tick, _sweep, _lose_track,
-// the private writers and the two test seams; so do is_concealed and
+// on_exited_set, _sync_player, _identify_one, tick, _sweep, _lose_track
+// and the three test seams (test_put, test_set_scanned,
+// test_drop_player_ref: state reset() clears); so do is_concealed and
 // _scan_blocked, whose sensor queries count and whose refusal writes the
 // swallow log. The other readers check nothing of their own.
 //
@@ -83,8 +85,12 @@
 // unknown_labels.release / reset, display_names.apply_display_name,
 // science_scan_labels.rename_on_identify, and App's TGEvent_Create /
 // ET_SENSORS_SHIP_IDENTIFIED / g_kEventManager for the commit's post; for
-// the sweep, sensor_contacts._helm_exited_set (the SDK's Helm ExitedSet
-// callout: a test's patch of it is seen), sensor_detection.
+// the sweep, sensor_contacts._helm_exited_set and _scan_menu (the SDK's
+// Helm ExitedSet and Science submenu callouts: a test's patch of one is
+// seen), unknown_labels.current / placeholder, target_menu.
+// STTargetMenu_GetTargetMenu (its row's `contact_for` / `targetable` and
+// the SDK menu's GetButtonW / RenameButton by attribute: engine and SDK
+// Python with no method rows), sensor_detection.
 // ENHANCED_SENSOR_CONTEST (the module attribute, at each scan check),
 // engine.appc.planet.Planet (the class a planet contact is told by) and
 // App's TGBoolEvent_Create / ET_SENSORS_SHIP_FAR_PROXIMITY /

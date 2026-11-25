@@ -45,6 +45,37 @@ def _pending():
     return [o for o, _due, _scan in _state()["pending"]]
 
 
+def _put(table, obj, value):
+    """TEST ONLY: one entry of the manager's state written (None: dropped).
+    The Python sweep's private door into the state went with it (slice
+    S4); the tests that arm a state the entries cannot reach use this seam,
+    which sensor_contacts.reset() undoes."""
+    _h.sensor_contacts_test_put(table, obj, value)
+
+
+def _get(table, obj):
+    """The entry of `obj` as the readback shows it: True for a member, (due,
+    by_scan) for pending, the time or the flag; None for none."""
+    st = _state()
+    if table in ("near", "far"):
+        return True if any(o is obj for o in st[table]) else None
+    if table == "pending":
+        return next(((due, scan) for o, due, scan in st["pending"] if o is obj), None)
+    return next((v for o, v in st[table].items() if o is obj), None)
+
+
+def _pending_items():
+    return [(o, (due, scan)) for o, due, scan in _state()["pending"]]
+
+
+def _sweep_due():
+    return _state()["next_sweep"]
+
+
+def _sweep_due_put(value):
+    _h.sensor_contacts_test_put("next_sweep", None, value)
+
+
 def _off_main(monkeypatch):
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
 
@@ -80,7 +111,7 @@ def test_a_dropped_and_rearmed_contact_goes_to_the_end():
     a, b = _ship(s, "a", 1500.0), _ship(s, "b", 1500.0)
     sc.schedule_scan(a, 4.0, 0.0)
     sc.schedule_scan(b, 4.0, 0.0)
-    _h.sensor_contacts_drop("pending", a)
+    _put("pending", a, None)
     assert _pending() == [b]
     sc.schedule_scan(a, 4.0, 0.0)
     assert _pending() == [b, a]
@@ -89,12 +120,12 @@ def test_a_dropped_and_rearmed_contact_goes_to_the_end():
 def test_a_put_on_a_pending_contact_keeps_its_place():
     s, player, sensors = _world()
     a, b = _ship(s, "a", 1500.0), _ship(s, "b", 1500.0)
-    _h.sensor_contacts_put("pending", a, (5.0, False))
-    _h.sensor_contacts_put("pending", b, (6.0, False))
-    _h.sensor_contacts_put("pending", a, (7.0, True))
+    _put("pending", a, (5.0, False))
+    _put("pending", b, (6.0, False))
+    _put("pending", a, (7.0, True))
     assert _state()["pending"] == [(a, 7.0, True), (b, 6.0, False)]
-    assert _h.sensor_contacts_pending_items() == [(a, (7.0, True)), (b, (6.0, False))]
-    assert _h.sensor_contacts_get("pending", a) == (7.0, True)
+    assert _pending_items() == [(a, (7.0, True)), (b, (6.0, False))]
+    assert _get("pending", a) == (7.0, True)
 
 
 def test_schedule_scan_reads_the_game_clock_without_a_time(monkeypatch):
@@ -139,11 +170,11 @@ _VALUES = {"near": True, "far": True, "pending": (3.0, True), "concealed_since":
 
 def _fill(obj):
     for t in _TABLES:
-        _h.sensor_contacts_put(t, obj, _VALUES[t])
+        _put(t, obj, _VALUES[t])
 
 
 def _held(obj):
-    return {t: _h.sensor_contacts_get(t, obj) for t in _TABLES}
+    return {t: _get(t, obj) for t in _TABLES}
 
 
 def test_every_table_answers_what_was_put():
@@ -157,7 +188,7 @@ def test_every_table_answers_what_was_put():
     assert st["concealed_since"] == {k: 3.0} and st["scanned_at"] == {k: 3.0}
     assert st["shown_real"] == {k: True}
     for t in _TABLES:
-        _h.sensor_contacts_drop(t, k)
+        _put(t, k, None)
     assert _held(k) == dict.fromkeys(_TABLES)
 
 
@@ -181,7 +212,7 @@ def test_a_dead_contact_leaves_no_entry():
     assert st["pending"] == [(a, 3.0, True), (c, 3.0, True)]
     assert list(st["scanned_at"]) == [a, c] and list(st["shown_real"]) == [a, c]
     assert list(st["concealed_since"]) == [a, c]
-    assert _h.sensor_contacts_pending_items() == [(a, (3.0, True)), (c, (3.0, True))]
+    assert _pending_items() == [(a, (3.0, True)), (c, (3.0, True))]
 
 
 def test_a_reused_address_is_not_the_old_contact():
@@ -200,7 +231,7 @@ def test_a_reused_address_is_not_the_old_contact():
     assert _held(fresh) == dict.fromkeys(_TABLES)
     assert sc.is_pending(fresh) is False
     assert sc.concealed_since(fresh) is None
-    _h.sensor_contacts_put("pending", fresh, (9.0, False))
+    _put("pending", fresh, (9.0, False))
     assert _state()["pending"] == [(fresh, 9.0, False)]
 
 
@@ -223,14 +254,14 @@ def test_is_pending_is_false_and_concealed_since_refuses_what_cannot_be_weak():
     with pytest.raises(TypeError, match="weak reference"):
         sc.concealed_since(7)
     with pytest.raises(TypeError, match="weak reference"):
-        _h.sensor_contacts_put("near", 7, True)
+        _put("near", 7, True)
 
 
 def test_concealed_since_reads_the_clock_entry():
     s, player, sensors = _world()
     a = _ship(s, "a", 1500.0)
     assert sc.concealed_since(a) is None
-    _h.sensor_contacts_put("concealed_since", a, 12)
+    _put("concealed_since", a, 12)
     assert sc.concealed_since(a) == 12.0
 
 
@@ -241,7 +272,7 @@ def test_the_first_player_keeps_what_was_armed_and_a_swap_wipes_it():
     a = _ship(s, "a", 1500.0)
     other = ShipClass_Create("Galaxy")
     _fill(a)
-    _h.sensor_contacts_sweep_due_put(8.0)
+    _sweep_due_put(8.0)
     assert _state()["player_recorded"] is False
     sc._sync_player(None)                    # nothing to record
     assert _state()["player_recorded"] is False
@@ -303,7 +334,7 @@ def test_reset_undoes_everything_the_seams_included():
     a = _ship(s, "a", 1500.0)
     sc._sync_player(player)
     _fill(a)
-    _h.sensor_contacts_sweep_due_put(8.0)
+    _sweep_due_put(8.0)
     _h.sensor_contacts_test_set_scanned(a, 5.0)
     _h.sensor_contacts_test_drop_player_ref()
     assert _state()["scanned_at"] == {a: 5.0}
@@ -311,7 +342,7 @@ def test_reset_undoes_everything_the_seams_included():
     assert _state() == {"pending": [], "near": [], "far": [], "scanned_at": {},
                         "shown_real": {}, "concealed_since": {}, "next_sweep": None,
                         "player_recorded": False, "player": None}
-    assert _h.sensor_contacts_sweep_due() is None
+    assert _sweep_due() is None
 
 
 def test_the_mission_swaps_reset_clears_the_manager():
@@ -338,7 +369,7 @@ def test_the_per_test_reset_empties_the_manager():
     a = _ship(s, "a", 1500.0)
     sc._sync_player(player)
     _fill(a)
-    _h.sensor_contacts_sweep_due_put(8.0)
+    _sweep_due_put(8.0)
     _h.sensor_contacts_test_set_scanned(a, 5.0)
     _h.sensor_contacts_test_drop_player_ref()
     assert _state()["near"] == [a] and _state()["player_recorded"] is True
@@ -368,9 +399,9 @@ def _writers(a, counting):
         "schedule_scan": lambda: sc.schedule_scan(a, counting, counting),
         "on_exited_set": lambda: sc.on_exited_set(None, a),
         "_sync_player": lambda: sc._sync_player(a),
-        "put": lambda: _h.sensor_contacts_put("scanned_at", a, counting),
-        "drop": lambda: _h.sensor_contacts_drop("pending", a),
-        "sweep_due_put": lambda: _h.sensor_contacts_sweep_due_put(counting),
+        "test_put": lambda: _put("scanned_at", a, counting),
+        "test_put (a drop)": lambda: _put("pending", a, None),
+        "test_put (the sweep time)": lambda: _sweep_due_put(counting),
         "test_set_scanned": lambda: _h.sensor_contacts_test_set_scanned(a, counting),
         "test_drop_player_ref": lambda: _h.sensor_contacts_test_drop_player_ref(),
     }
@@ -383,8 +414,8 @@ def test_a_writer_refuses_off_the_main_thread_first(which, monkeypatch):
     sensors.AddKnownObject(b)
     sc._sync_player(player)
     _fill(b)
-    _h.sensor_contacts_put("pending", a, (3.0, True))
-    _h.sensor_contacts_sweep_due_put(8.0)
+    _put("pending", a, (3.0, True))
+    _sweep_due_put(8.0)
     marks = []
     monkeypatch.setattr(contact_refresh, "mark_dirty", marks.append)
     counting = _Counting()
@@ -409,9 +440,9 @@ def test_the_readers_answer_off_the_main_thread(monkeypatch):
     assert sc.is_pending(a) is True
     assert sc.concealed_since(a) == 3.0
     assert sc.current_player() is player
-    assert _h.sensor_contacts_get("near", a) is True
-    assert _h.sensor_contacts_pending_items() == [(a, (3.0, True))]
-    assert _h.sensor_contacts_sweep_due() is None
+    assert _get("near", a) is True
+    assert _pending_items() == [(a, (3.0, True))]
+    assert _sweep_due() is None
     assert _state()["near"] == [a]
 
 
@@ -687,7 +718,7 @@ def test_a_callout_that_rearms_the_contact_is_read_afresh(monkeypatch):
     crowd = [_ship(s, "c%d" % i, 1500.0) for i in range(40)]
     _fill(a)
     monkeypatch.setattr(contact_refresh, "mark_dirty", lambda why: [
-        _h.sensor_contacts_put("pending", c, (1.0, True)) for c in crowd])
+        _put("pending", c, (1.0, True)) for c in crowd])
     sc.on_exited_set(s, a)
     assert sc.is_pending(a) is False
     assert _pending() == crowd
@@ -746,28 +777,27 @@ def test_exited_set_calls_the_c_known_set_not_a_patch(monkeypatch):
     assert seen == [] and sensors.IsObjectKnown(a) == 0
 
 
-# ── the private readers the Python sweep uses ───────────────────────────────
+# ── the test seam ───────────────────────────────────────────────────────────
 
 def test_the_sweep_time_round_trips():
-    assert _h.sensor_contacts_sweep_due() is None
-    _h.sensor_contacts_sweep_due_put(3)
-    assert _h.sensor_contacts_sweep_due() == 3.0
-    _h.sensor_contacts_sweep_due_put(None)
-    assert _h.sensor_contacts_sweep_due() is None
+    assert _sweep_due() is None
+    _sweep_due_put(3)
+    assert _sweep_due() == 3.0
+    _sweep_due_put(None)
+    assert _sweep_due() is None
 
 
 def test_an_unknown_table_is_refused():
     k = _Weakable()
-    for call in (lambda: _h.sensor_contacts_get("nope", k),
-                 lambda: _h.sensor_contacts_put("nope", k, 1.0),
-                 lambda: _h.sensor_contacts_drop("nope", k)):
+    for call in (lambda: _put("nope", k, 1.0),
+                 lambda: _put("nope", k, None)):
         with pytest.raises(ValueError, match="nope"):
             call()
 
 
 def test_a_sweep_still_orders_identification_by_arming(monkeypatch):
-    """End to end through the Python sweep that reads the C state: three
-    contacts armed in set order are identified in that order."""
+    """End to end through the sweep: three contacts armed in set order are
+    identified in that order."""
     s, player, sensors = _world()
     ships = [_ship(s, n, 500.0) for n in ("a", "b", "c")]
     App.g_kEventManager.AddBroadcastPythonFuncHandler(

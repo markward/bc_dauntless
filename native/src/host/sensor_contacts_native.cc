@@ -960,14 +960,127 @@ int contacts_of(PyObject* player, Held* out) {
     return PyErr_Occurred() ? -1 : 0;
 }
 
-// The Science label sync, still engine Python for one commit (slice S4a):
-// sensor_contacts._sync_science_label(obj, now_gt), by name at this call.
+// player_knows(obj): the current player's sensors have identified obj.
+// 1 / 0, or -1.
+int player_knows(PyObject* obj) {
+    Ref player(current_player());
+    if (!player) return -1;
+    Ref sensors(sensors_of(player.get()));
+    if (!sensors) return -1;
+    if (sensors.get() == Py_None || obj == Py_None) return 0;
+    const int k = known(sensors.get(), obj);
+    if (k < 0 && !swallow_exception()) return -1;
+    return k > 0 ? 1 : 0;
+}
+
+// _listed's `try` body: is obj a targetable row in the player's target
+// list? target_menu.STTargetMenu_GetTargetMenu by name at this call; the
+// menu and its row are engine Python, asked by attribute.
+int listed_body(PyObject* obj) {
+    Ref menu(callout::call_mod("engine.appc.target_menu", "STTargetMenu_GetTargetMenu", {}));
+    if (!menu) return -1;
+    if (menu.get() == Py_None) return 0;
+    PyObject* contact_for = callout::name("contact_for");
+    PyObject* targetable = callout::name("targetable");
+    if (contact_for == nullptr || targetable == nullptr) return -1;
+    Ref row(PyObject_CallMethodOneArg(menu.get(), contact_for, obj));
+    if (!row) return -1;
+    if (row.get() == Py_None) return 0;
+    Ref flag(PyObject_GetAttr(row.get(), targetable));
+    if (!flag) return -1;
+    return PyObject_IsTrue(flag.get());
+}
+
+// _listed(obj): any Exception answers no (not logged, as the Python).
+int listed(PyObject* obj) {
+    const int r = listed_body(obj);
+    if (r >= 0) return r;
+    return swallow_exception() ? 0 : -1;
+}
+
+// The label sync's `try` body: the Scan Object button of `obj` renamed
+// between its "Unknown N" placeholder and its real name. Science's submenu
+// (sensor_contacts._scan_menu, the SDK callout) and unknown_labels BY NAME
+// at this call; the display name by its C function; the SDK menu's
+// GetButtonW / RenameButton by attribute (no App method rows). 0, or -1
+// with the error.
+int label_body(PyObject* obj, bool want_real) {
+    Ref labels(callout::module("engine.appc.unknown_labels"));  // the Python's import, first
+    if (!labels) return -1;
+    Ref menu(callout::call_mod("engine.appc.sensor_contacts", "_scan_menu", {}));
+    if (!menu) return -1;
+    bool found = false;
+    Ref real(fixed(obj, "GetDisplayName", nullptr, 0, &found));
+    if (!found) no_record("_sync_science_label", obj);
+    if (!real) return -1;
+    PyObject* get_button = callout::name("GetButtonW");
+    PyObject* rename = callout::name("RenameButton");
+    if (get_button == nullptr || rename == nullptr) return -1;
+    bool has_real_button = false;
+    if (menu.get() != Py_None) {
+        Ref button(PyObject_CallMethodOneArg(menu.get(), get_button, real.get()));
+        if (!button) return -1;
+        has_real_button = button.get() != Py_None;
+    }
+    Ref label(callout::call_mod("engine.appc.unknown_labels", "current", {obj}));
+    if (!label) return -1;
+    if (want_real) {
+        if (label.get() != Py_None && menu.get() != Py_None) {
+            Ref renamed(PyObject_CallMethodObjArgs(menu.get(), rename, label.get(), real.get(),
+                                                   nullptr));
+            if (!renamed) return -1;
+        }
+        return 0;
+    }
+    if (label.get() == Py_None) {
+        const int wanted = has_real_button ? 1 : listed(obj);
+        if (wanted < 0) return -1;
+        if (wanted) {
+            label.reset(callout::call_mod("engine.appc.unknown_labels", "placeholder", {obj}));
+            if (!label) return -1;
+        }
+    }
+    if (label.get() != Py_None && has_real_button) {
+        Ref renamed(
+            PyObject_CallMethodObjArgs(menu.get(), rename, real.get(), label.get(), nullptr));
+        if (!renamed) return -1;
+    }
+    return 0;
+}
+
+// _sync_science_label(obj, now_gt): the Scan Object button follows the ONE
+// display answer (shows_identity). The last answer is remembered in
+// shown_real as THREE states (none / False / True): the Python compared
+// `prior is want_real`, an identity of bools, so an answer that is no bool
+// never equals the remembered one. First sight of a never-identified
+// contact renames nothing: its button (if any) was built with the
+// placeholder already, and buttons are keyed by LABEL, so looking one up
+// by this contact's real name could find a known NAMESAKE's. An Exception
+// in the rename is logged as "sensor_contacts science label sync".
 int sync_science_label(PyObject* obj, double now) {
     Ref when(PyFloat_FromDouble(now));
     if (!when) return -1;
-    Ref synced(callout::call_mod("engine.appc.sensor_contacts", "_sync_science_label",
-                                 {obj, when.get()}));
-    return synced ? 0 : -1;
+    Ref want(shows_identity(obj, when.get(), Py_None, Py_None));
+    if (!want) return -1;
+    int prior = -1;
+    {
+        const Table& t = st().shown_real;
+        const Py_ssize_t i = find(t, obj);
+        if (i >= 0) prior = t[i].b ? 1 : 0;
+    }
+    if (prior >= 0 && want.get() == (prior == 1 ? Py_True : Py_False)) return 0;
+    const int want_real = PyObject_IsTrue(want.get());
+    if (want_real < 0) return -1;
+    if (put(&State::shown_real, obj, 0.0, want_real == 1) < 0) return -1;
+    if (prior < 0 && !want_real) {
+        const int known_to_player = player_knows(obj);
+        if (known_to_player < 0) return -1;
+        if (!known_to_player) return 0;
+    }
+    if (label_body(obj, want_real == 1) < 0 &&
+        log_swallowed("sensor_contacts science label sync") < 0)
+        return -1;
+    return 0;
 }
 
 // _sweep: the player's set walked once. Per contact, in this order (the
@@ -1098,14 +1211,9 @@ PyObject* py_current_player(PyObject*, PyObject*) { return current_player(); }
 PyObject* py_sensors_of(PyObject*, PyObject* ship) { return sensors_of(ship); }
 
 PyObject* py_player_knows(PyObject*, PyObject* obj) {
-    Ref player(current_player());
-    if (!player) return nullptr;
-    Ref sensors(sensors_of(player.get()));
-    if (!sensors) return nullptr;
-    if (sensors.get() == Py_None || obj == Py_None) Py_RETURN_FALSE;
-    const int k = known(sensors.get(), obj);
-    if (k < 0 && !swallow_exception()) return nullptr;
-    return PyBool_FromLong(k > 0);
+    const int k = player_knows(obj);
+    if (k < 0) return nullptr;
+    return PyBool_FromLong(k);
 }
 
 PyObject* py_shows_identity(PyObject*, PyObject* const* args, Py_ssize_t nargs,
@@ -1263,10 +1371,7 @@ PyObject* py_is_concealed(PyObject*, PyObject* const* args, Py_ssize_t nargs,
     return PyBool_FromLong(r);
 }
 
-// ── The private readers and writers of the Python sweep ─────────────────────
-// (engine/appc/sensor_contacts.py's tick / _sweep / _commit_due /
-// _continuity / _lose_track / _sync_science_label read the state through
-// these until slice S4 ports them and deletes these rows: Ruling B-3.)
+// ── The test seams ──────────────────────────────────────────────────────────
 
 enum class Shape { Member, Pending, Time, Flag };
 
@@ -1284,16 +1389,6 @@ const Named kTables[] = {
     {"scanned_at", &State::scanned_at, Shape::Time},
     {"shown_real", &State::shown_real, Shape::Flag},
 };
-
-const Named* table_named(PyObject* name) {
-    const char* s = PyUnicode_Check(name) ? PyUnicode_AsUTF8(name) : nullptr;
-    if (s == nullptr && PyErr_Occurred()) return nullptr;
-    if (s != nullptr)
-        for (const Named& n : kTables)
-            if (std::strcmp(n.name, s) == 0) return &n;
-    PyErr_Format(PyExc_ValueError, "sensor_contacts: no table %R", name);
-    return nullptr;
-}
 
 PyObject* value_of(Shape shape, double a, bool b) {
     switch (shape) {
@@ -1315,36 +1410,57 @@ int arity(const char* fn, Py_ssize_t nargs, Py_ssize_t want) {
     return -1;
 }
 
-// get(table, obj): the entry's value (True for a member), or None.
-PyObject* py_get(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (arity("sensor_contacts_get", nargs, 2) < 0) return nullptr;
-    const Named* n = table_named(args[0]);
-    if (n == nullptr) return nullptr;
-    const Table& t = st().*(n->table);
-    const Py_ssize_t i = find(t, args[1]);
-    if (i < 0) Py_RETURN_NONE;
-    return value_of(n->shape, t[i].a, t[i].b);
-}
-
-// put(table, obj, value): value per the table ((due, by_scan), a time, a
-// flag; ignored for a membership table).
-PyObject* py_put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (main_only("sensor_contacts_put") < 0) return nullptr;
-    if (arity("sensor_contacts_put", nargs, 3) < 0) return nullptr;
-    const Named* n = table_named(args[0]);
-    if (n == nullptr) return nullptr;
+// TEST ONLY: test_put(table, obj, value): one entry of the state written
+// as the sweep writes it, for the tests that arm a state the entries
+// cannot reach (a plain weakable object as a contact, a table alone).
+// The table is near / far (value ignored), pending ((due, by_scan)),
+// concealed_since / scanned_at (a time), shown_real (a flag); a value of
+// None drops obj's entry. The table "next_sweep" writes the next sweep's
+// time (obj ignored; None clears it). The main thread FIRST.
+// sensor_contacts.reset() undoes all of it.
+PyObject* py_test_put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_only("sensor_contacts_test_put") < 0) return nullptr;
+    if (arity("sensor_contacts_test_put", nargs, 3) < 0) return nullptr;
+    const char* name = PyUnicode_Check(args[0]) ? PyUnicode_AsUTF8(args[0]) : nullptr;
+    if (name == nullptr && PyErr_Occurred()) return nullptr;
+    PyObject* value = args[2];
+    if (name != nullptr && std::strcmp(name, "next_sweep") == 0) {
+        if (value == Py_None) {
+            st().has_next_sweep = false;
+            Py_RETURN_NONE;
+        }
+        const double v = PyFloat_AsDouble(value);
+        if (v == -1.0 && PyErr_Occurred()) return nullptr;
+        State& s = st();
+        s.has_next_sweep = true;
+        s.next_sweep = v;
+        Py_RETURN_NONE;
+    }
+    const Named* n = nullptr;
+    if (name != nullptr)
+        for (const Named& candidate : kTables)
+            if (std::strcmp(candidate.name, name) == 0) n = &candidate;
+    if (n == nullptr) {
+        PyErr_Format(PyExc_ValueError, "sensor_contacts: no table %R", args[0]);
+        return nullptr;
+    }
+    if (value == Py_None) {
+        drop(n->table, args[1]);
+        Py_RETURN_NONE;
+    }
     double a = 0.0;
     bool b = false;
     switch (n->shape) {
         case Shape::Member:
             break;
         case Shape::Pending: {
-            if (!PyTuple_Check(args[2]) || PyTuple_GET_SIZE(args[2]) != 2) {
-                PyErr_SetString(PyExc_TypeError, "sensor_contacts_put: pending is (due, by_scan)");
+            if (!PyTuple_Check(value) || PyTuple_GET_SIZE(value) != 2) {
+                PyErr_SetString(PyExc_TypeError,
+                                "sensor_contacts_test_put: pending is (due, by_scan)");
                 return nullptr;
             }
-            Ref due(Py_NewRef(PyTuple_GET_ITEM(args[2], 0)));
-            Ref scan(Py_NewRef(PyTuple_GET_ITEM(args[2], 1)));
+            Ref due(Py_NewRef(PyTuple_GET_ITEM(value, 0)));
+            Ref scan(Py_NewRef(PyTuple_GET_ITEM(value, 1)));
             a = PyFloat_AsDouble(due.get());
             if (a == -1.0 && PyErr_Occurred()) return nullptr;
             const int t = PyObject_IsTrue(scan.get());
@@ -1353,11 +1469,11 @@ PyObject* py_put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
             break;
         }
         case Shape::Time:
-            a = PyFloat_AsDouble(args[2]);
+            a = PyFloat_AsDouble(value);
             if (a == -1.0 && PyErr_Occurred()) return nullptr;
             break;
         case Shape::Flag: {
-            const int t = PyObject_IsTrue(args[2]);
+            const int t = PyObject_IsTrue(value);
             if (t < 0) return nullptr;
             b = t == 1;
             break;
@@ -1366,52 +1482,6 @@ PyObject* py_put(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (put(n->table, args[1], a, b) < 0) return nullptr;
     Py_RETURN_NONE;
 }
-
-PyObject* py_drop(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (main_only("sensor_contacts_drop") < 0) return nullptr;
-    if (arity("sensor_contacts_drop", nargs, 2) < 0) return nullptr;
-    const Named* n = table_named(args[0]);
-    if (n == nullptr) return nullptr;
-    drop(n->table, args[1]);
-    Py_RETURN_NONE;
-}
-
-// [(obj, (due, by_scan)), ...] in order, live objects only.
-PyObject* py_pending_items(PyObject*, PyObject*) {
-    LiveList live;
-    if (snapshot(st().pending, &live) < 0) return nullptr;
-    Ref out(PyList_New(static_cast<Py_ssize_t>(live.v.size())));
-    if (!out) return nullptr;
-    for (std::size_t i = 0; i < live.v.size(); ++i) {
-        const Live& l = live.v[i];
-        PyObject* item = Py_BuildValue("(O(dO))", l.obj, l.a, l.b ? Py_True : Py_False);
-        if (item == nullptr) return nullptr;
-        PyList_SET_ITEM(out.get(), static_cast<Py_ssize_t>(i), item);
-    }
-    return out.release();
-}
-
-PyObject* py_sweep_due(PyObject*, PyObject*) {
-    const State& s = st();
-    if (!s.has_next_sweep) Py_RETURN_NONE;
-    return PyFloat_FromDouble(s.next_sweep);
-}
-
-PyObject* py_sweep_due_put(PyObject*, PyObject* value) {
-    if (main_only("sensor_contacts_sweep_due_put") < 0) return nullptr;
-    if (value == Py_None) {
-        st().has_next_sweep = false;
-        Py_RETURN_NONE;
-    }
-    const double v = PyFloat_AsDouble(value);
-    if (v == -1.0 && PyErr_Occurred()) return nullptr;
-    State& s = st();
-    s.has_next_sweep = true;
-    s.next_sweep = v;
-    Py_RETURN_NONE;
-}
-
-// ── The test seams ──────────────────────────────────────────────────────────
 
 int set_list(PyObject* out, const char* key, const Table& t, Shape shape) {
     LiveList live;
@@ -1452,7 +1522,7 @@ PyObject* py_state(PyObject*, PyObject*) {
         set_map(out.get(), "shown_real", st().shown_real, Shape::Flag) < 0 ||
         set_map(out.get(), "concealed_since", st().concealed_since, Shape::Time) < 0)
         return nullptr;
-    Ref sweep(py_sweep_due(nullptr, nullptr));
+    Ref sweep(st().has_next_sweep ? PyFloat_FromDouble(st().next_sweep) : Py_NewRef(Py_None));
     if (!sweep || PyDict_SetItemString(out.get(), "next_sweep", sweep.get()) < 0) return nullptr;
     if (PyDict_SetItemString(out.get(), "player_recorded",
                              st().player_recorded ? Py_True : Py_False) < 0)
@@ -1525,20 +1595,11 @@ PyMethodDef g_defs[] = {
     {"sensor_contacts_is_concealed", cxx_errors::meth<&py_is_concealed>(),
      METH_FASTCALL | METH_KEYWORDS,
      "sensor_contacts.is_concealed(player, obj): does obj run the lost-track clock?"},
-    {"sensor_contacts_get", cxx_errors::meth<&py_get>(), METH_FASTCALL,
-     "get(table, obj): the Python sweep's read of the C state (until slice S4)."},
-    {"sensor_contacts_put", cxx_errors::meth<&py_put>(), METH_FASTCALL,
-     "put(table, obj, value): the Python sweep's write of the C state (until slice S4)."},
-    {"sensor_contacts_drop", cxx_errors::meth<&py_drop>(), METH_FASTCALL,
-     "drop(table, obj): the Python sweep's removal (until slice S4)."},
-    {"sensor_contacts_pending_items", cxx_errors::meth<&py_pending_items>(), METH_NOARGS,
-     "[(obj, (due, by_scan)), ...] in order (until slice S4)."},
-    {"sensor_contacts_sweep_due", cxx_errors::meth<&py_sweep_due>(), METH_NOARGS,
-     "The next sweep's game time, or None (until slice S4)."},
-    {"sensor_contacts_sweep_due_put", cxx_errors::meth<&py_sweep_due_put>(), METH_O,
-     "The next sweep's game time written (None clears it; until slice S4)."},
     {"sensor_contacts_state", cxx_errors::meth<&py_state>(), METH_NOARGS,
      "TEST ONLY: the manager's state, live objects only."},
+    {"sensor_contacts_test_put", cxx_errors::meth<&py_test_put>(), METH_FASTCALL,
+     "TEST ONLY: test_put(table, obj, value): one entry of the state written (None drops "
+     "it; the table next_sweep writes the sweep time)."},
     {"sensor_contacts_test_set_scanned", cxx_errors::meth<&py_test_set_scanned>(),
      METH_FASTCALL, "TEST ONLY: scanned_at[obj] = t."},
     {"sensor_contacts_test_drop_player_ref", cxx_errors::meth<&py_test_drop_player_ref>(),

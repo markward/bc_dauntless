@@ -549,7 +549,7 @@ def test_reset_mission_state_clears_the_contact_manager():
     a = _ship(s, "a", 500.0)
     sc._sync_player(player)
     sc.schedule_scan(a, 4.0, 0.0)
-    _h.sensor_contacts_sweep_due_put(8.0)
+    _h.sensor_contacts_test_put("next_sweep", None, 8.0)
     assert _state()["pending"] != [] and _state()["player_recorded"] is True
     host_loop.reset_mission_state(None)
     st = _state()

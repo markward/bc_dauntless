@@ -9,8 +9,9 @@ Two kinds of test:
     bound under the engine module's names) and once through the C, and what
     each DID must be equal step for step: every event posted (type, source,
     destination, flag) in order, every contact-list dirty mark, the
-    lost-track callout, every swallowed error's context, every Scan button
-    rename, and after each tick the manager's whole state and the known set.
+    lost-track callout, every swallowed error's context, every ask for
+    Science's submenu, every Scan button rename, and after each tick the
+    manager's whole state, the known set and the placeholder labels.
     Both arms ask the same native sensor kernel.
   * PINS on the C alone: what the move could have lost (the thread check, the
     by-name callouts read at each call, the C functions called directly).
@@ -24,10 +25,11 @@ import App
 import _dauntless_host as _h
 from engine.appc import (contact_refresh, native_combat as nc, sensor_contacts as sc,
                          sensor_detection as sd, sensor_dials, sensor_identification as si,
-                         sensor_media, sensor_occlusion as occ, unknown_labels)
+                         sensor_media, sensor_occlusion as occ, target_menu,
+                         unknown_labels)
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
-from engine.appc.ships import ShipClass_Create
+from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.core.game import Game, _set_current_game
 from engine.rocks import far_tier
@@ -42,7 +44,13 @@ pytestmark = pytest.mark.usefixtures("occlusion_enabled", "no_sensor_refusals")
 
 _C_ENTRIES = ("tick", "_sweep", "_lose_track", "_scan_blocked", "is_concealed")
 _GONE = ("_commit_due", "_continuity", "_contacts", "_post", "_in_near_band",
-         "_unknown_by_medium", "_has_signature")
+         "_unknown_by_medium", "_has_signature", "_sync_science_label", "_listed",
+         "_get", "_put", "_drop")
+#: The Python sweep's private door into the C state (slice S3's, deleted
+#: with the last of the Python sweep).
+_PRIVATE_BINDINGS = ("sensor_contacts_get", "sensor_contacts_put", "sensor_contacts_drop",
+                     "sensor_contacts_pending_items", "sensor_contacts_sweep_due",
+                     "sensor_contacts_sweep_due_put")
 
 
 #: The known set's C reader, held from before any test patches the class.
@@ -98,6 +106,9 @@ class _World:
         game.SetPlayer(self.player)
         _set_current_game(game)
         self.menu = _Menu(self.trace)
+        self.listed = []
+        self.target_menu = types.SimpleNamespace(contact_for=self._contact_for)
+        mp.setattr(target_menu, "STTargetMenu_GetTargetMenu", lambda: self.target_menu)
         event_posts.observe(mp, self._post)
         mp.setattr(contact_refresh, "mark_dirty",
                    lambda why: self.trace.append(("dirty", why)))
@@ -107,7 +118,7 @@ class _World:
         for module in (sc, oracle):
             mp.setattr(module, "_helm_exited_set",
                        lambda obj: self.trace.append(("helm", self.name(obj))))
-            mp.setattr(module, "_scan_menu", lambda: self.menu)
+            mp.setattr(module, "_scan_menu", self._scan_menu)
 
     def _sensors(self, ship, base_range):
         sensors = SensorSubsystem("Sensors")
@@ -117,6 +128,19 @@ class _World:
         ship.SetSensorSubsystem(sensors)
         self.names[id(sensors)] = "sensors of " + self.name(ship)
         return sensors
+
+    def _scan_menu(self):
+        """Science's submenu, and a record that it was asked for (the sync
+        asks only when a contact's display answer changed)."""
+        self.trace.append(("scan_menu",))
+        return self.menu
+
+    def _contact_for(self, obj):
+        """The target list's row of `obj`: a targetable one for what the
+        scene listed, none for the rest."""
+        if any(o is obj for o in self.listed):
+            return types.SimpleNamespace(targetable=True)
+        return None
 
     def name(self, obj):
         if obj is None:
@@ -175,6 +199,8 @@ class _World:
             "player": n(st["player"]),
             "known": sorted(n(o) for o in self.contacts
                             if sensors is not None and _IS_KNOWN(sensors, o)),
+            "labels": sorted((n(o), unknown_labels.current(o)) for o in self.contacts
+                             if unknown_labels.current(o) is not None),
         }))
 
     def tick(self, *times, player=None):
@@ -422,6 +448,73 @@ def test_the_scan_buttons_follow_the_display_answer():
     assert _kinds(trace, "swallow") == []
 
 
+def test_first_sight_of_an_unknown_contact_never_touches_a_namesakes_button():
+    def scene(w):
+        bird = w.ship("bird", 1500.0)        # far band: seen, never identified
+        w.menu.labels.add(bird.GetDisplayName())     # a known namesake's button
+        w.tick(0.0, 1.0)
+
+    trace = _both(scene)
+    assert _kinds(trace, "rename") == []
+    assert _last_state(trace)["shown_real"] == [("bird", False)]
+    assert _last_state(trace)["labels"] == []
+
+
+def test_a_listed_contact_without_a_button_gets_its_placeholder():
+    def scene(w):
+        listed = w.ship("listed", 500.0)
+        plain = w.ship("plain", 500.0, y=300.0)
+        for ship in (listed, plain):
+            w.sensors.AddKnownObject(ship)
+        w.listed.append(listed)
+        w.tick(0.0)
+        box = {"v": 1.0}                     # both read Unknown by medium
+        w.mp.setattr(far_tier, "field_strength_at", lambda obj: box["v"])
+        w.tick(1.0, 2.0)
+        w.menu.labels.add(listed.GetDisplayName())
+        box["v"] = 0.0
+        w.tick(3.0)
+
+    trace = _both(scene)
+    labels = [t[1]["labels"] for t in trace if t[0] == "state"]
+    assert [name for name, _label in labels[1]] == ["listed"]    # not `plain`
+    # No real button to rename while Unknown; the name coming back renames
+    # the placeholder's.
+    renames = _kinds(trace, "rename")
+    assert len(renames) == 1 and renames[0][0] == labels[1][0][1]
+
+
+def test_a_failing_menu_is_logged_and_the_sweep_goes_on():
+    def scene(w):
+        bird = w.ship("bird", 500.0)
+        other = w.ship("other", 500.0, y=300.0)
+        for ship in (bird, other):
+            w.sensors.AddKnownObject(ship)
+        w.menu.labels.update((bird.GetDisplayName(), other.GetDisplayName()))
+        w.tick(0.0)
+        box = {"v": 1.0}
+        w.mp.setattr(far_tier, "field_strength_at", lambda obj: box["v"])
+
+        def rename(old, new):
+            raise KeyError(old)
+        w.menu.RenameButton = rename
+        w.tick(1.0)
+
+        def no_target_menu():
+            raise LookupError("no target menu")
+        w.mp.setattr(target_menu, "STTargetMenu_GetTargetMenu", no_target_menu)
+        late = w.ship("late", 500.0, y=-300.0)   # no button: the list is asked
+        w.sensors.AddKnownObject(late)
+        w.tick(2.0)
+
+    trace = _both(scene)
+    swallows = _kinds(trace, "swallow")
+    assert swallows.count(("sensor_contacts science label sync", "KeyError")) == 2
+    assert [s for s in swallows if s[1] == "LookupError"] == []   # _listed: not logged
+    assert [name for name, _label in _last_state(trace)["labels"]] == ["bird", "other"]
+    assert _kinds(trace, "dirty").count(("sweep",)) == 3
+
+
 def test_a_planet_is_identified_and_never_concealed():
     def scene(w):
         haven = w.planet("haven", 500.0)     # known, in a field, behind a rock
@@ -573,6 +666,11 @@ def test_the_python_sweep_is_gone(name):
     assert not hasattr(sc, name)
 
 
+@pytest.mark.parametrize("name", _PRIVATE_BINDINGS)
+def test_the_python_sweeps_private_door_into_the_state_is_gone(name):
+    assert not hasattr(_h, name)
+
+
 def test_the_two_sdk_callouts_stay_python():
     assert type(sc._helm_exited_set) is types.FunctionType
     assert type(sc._scan_menu) is types.FunctionType
@@ -599,7 +697,8 @@ def _lost_track_scene(w, built=lambda: None):
 #: The manager's own names the C sweep must never look up.
 _NEVER_ASKED = ("is_pending", "_sync_player", "_sensors_of", "is_concealed",
                 "_scan_blocked", "_lose_track", "_sweep", "current_player",
-                "concealed_since", "on_exited_set", "reset")
+                "concealed_since", "on_exited_set", "reset", "shows_identity",
+                "player_knows")
 
 
 def _boom(*_a, **_k):
@@ -627,6 +726,7 @@ def test_the_c_sweep_calls_c_and_never_a_patched_name(monkeypatch):
             mp.setattr(occ, "blocked", _boom)
             mp.setattr(occ, "begin_tick", _boom)
             mp.setattr(si, "_identify_one", _boom)
+            mp.setattr(ShipClass, "GetSensorSubsystem", _boom)
             for name in _NEVER_ASKED:
                 mp.setattr(sc, name, _boom)
             # (The scene itself calls these two by name.)
@@ -842,3 +942,66 @@ def test_a_post_that_moves_every_row_mid_sweep_is_safe(monkeypatch):
     assert st["near"] == [a, b] and [p[0] for p in st["pending"]] == [a, b]
     sc.tick(w.player, 4.0)
     assert w.sensors.IsObjectKnown(a) == 1 and w.sensors.IsObjectKnown(b) == 1
+
+
+
+def test_the_scan_menu_callout_is_read_by_name_at_each_call(monkeypatch):
+    w = _c_world(monkeypatch)
+    bird = w.ship("bird", 500.0)
+    w.sensors.AddKnownObject(bird)
+    box = w.field(bird, 0.0)
+    first, second = _Menu([]), _Menu([])
+    for menu in (first, second):
+        menu.labels.add(bird.GetDisplayName())
+    monkeypatch.setattr(sc, "_scan_menu", lambda: first)
+    sc.tick(w.player, 0.0)                   # shows its name: nothing to rename
+    box["v"] = 1.0
+    sc.tick(w.player, 1.0)                   # Unknown: the placeholder
+    placeholder = unknown_labels.current(bird)
+    assert first.labels == {placeholder} and second.labels == {bird.GetDisplayName()}
+    monkeypatch.setattr(sc, "_scan_menu", lambda: second)        # after a first call
+    second.labels = {placeholder}
+    box["v"] = 0.0
+    sc.tick(w.player, 2.0)
+    assert second.labels == {bird.GetDisplayName()} and first.labels == {placeholder}
+
+
+def test_no_scan_menu_is_no_rename_and_no_error(monkeypatch):
+    w = _c_world(monkeypatch)
+    bird = w.ship("bird", 500.0)
+    w.sensors.AddKnownObject(bird)
+    w.listed.append(bird)
+    box = w.field(bird, 0.0)
+    monkeypatch.setattr(sc, "_scan_menu", lambda: None)
+    sc.tick(w.player, 0.0)
+    box["v"] = 1.0
+    sc.tick(w.player, 1.0)
+    assert _kinds(w.trace, "swallow") == []
+    assert unknown_labels.current(bird) is not None      # listed: a placeholder is made
+    assert _h.sensor_contacts_state()["shown_real"] == {bird: False}
+
+
+def test_the_label_sync_swallows_only_an_exception(monkeypatch):
+    w = _c_world(monkeypatch)
+    bird = w.ship("bird", 500.0)
+    w.sensors.AddKnownObject(bird)
+
+    def menu():
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(sc, "_scan_menu", menu)
+    with pytest.raises(KeyboardInterrupt):
+        sc.tick(w.player, 0.0)
+
+
+def test_the_display_answers_error_leaves_the_sweep(monkeypatch):
+    """shows_identity is asked outside the sync's `try`, as the Python."""
+    w = _c_world(monkeypatch)
+    bird = w.ship("bird", 500.0)
+    w.sensors.AddKnownObject(bird)
+
+    def medium(obj, concealment=None):
+        raise ValueError("no medium")
+    monkeypatch.setattr(sensor_media, "medium_unknown", medium)
+    with pytest.raises(ValueError, match="no medium"):
+        sc.tick(w.player, 0.0)
+    assert _kinds(w.trace, "swallow") == []

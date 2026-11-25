@@ -69,25 +69,22 @@ render_payload.
 """
 import _dauntless_host as _h
 
-import engine.dev_mode as dev_mode
-
 # THE MANAGER IS C (C runtime phase 2 T19b part B slices S3 and S4;
 # native/src/host/sensor_contacts_native.h). Its tables (near, far, pending,
 # concealed_since, scanned_at, shown_real), its next sweep time and its
 # player record live there, weak by OBJECT as this module's WeakSets and
 # WeakKeyDictionaries were; so do tick, the due commits, the sweep, the
-# continuity clock and the lost track. There is no Python copy (the frozen
-# one the tests compare with is tests/helpers/oracle_sensor_contacts.py).
-# The names below are bound to the C functions: native code calls those
-# functions, never these names, so a patch of one is seen by Python callers
-# only. The clock is the sensor queries' (float(App.g_kUtopiaModule.
+# continuity clock, the lost track and the Science label sync. There is no
+# Python copy (the frozen one the tests compare with is
+# tests/helpers/oracle_sensor_contacts.py) and no Python door into the
+# state. The names below are bound to the C functions: native code calls
+# those functions, never these names, so a patch of one is seen by Python
+# callers only. The clock is the sensor queries' (float(App.g_kUtopiaModule.
 # GetGameTime()), 0.0 on any Exception).
 #
-# Still Python, until slice S4b: the Science label sync (`_sync_science_label`,
-# `_listed`), which the C sweep calls by name and which reads and writes the
-# C state through `_get` / `_put` below (private; S4b deletes them).
-# `_helm_exited_set` and `_scan_menu` stay Python for good: they are the SDK
-# callouts, called BY NAME at each call (a test's patch of one is seen).
+# `_helm_exited_set` and `_scan_menu` stay Python: they are the SDK
+# callouts, which the C calls BY NAME at each call (a test's patch of one
+# is seen).
 reset = _h.sensor_contacts_reset
 is_pending = _h.sensor_contacts_is_pending
 current_player = _h.sensor_contacts_current_player
@@ -103,9 +100,6 @@ _lose_track = _h.sensor_contacts_lose_track
 _scan_blocked = _h.sensor_contacts_scan_blocked
 _sweep = _h.sensor_contacts_sweep
 tick = _h.sensor_contacts_tick
-
-_get = _h.sensor_contacts_get
-_put = _h.sensor_contacts_put
 
 
 def _helm_exited_set(obj) -> None:
@@ -127,46 +121,3 @@ def _scan_menu():
         return MissionLib.GetCharacterSubmenu("Science", "Scan Object")
     except Exception:
         return None
-
-
-def _sync_science_label(obj, now_gt) -> None:
-    """Rename *obj*'s Scan Object button between its placeholder and its real
-    name when its shows_identity answer changes. No-op without a button."""
-    want_real = shows_identity(obj, now_gt)
-    prior = _get("shown_real", obj)
-    if prior is want_real:
-        return
-    _put("shown_real", obj, want_real)
-    if prior is None and not want_real and not player_knows(obj):
-        # First sight of a never-identified contact: its button (if any) was
-        # built with the placeholder already (science_scan_labels wraps
-        # CreateScanButton). Buttons are keyed by LABEL, so looking one up by
-        # this contact's real name could find a known NAMESAKE's button.
-        return
-    try:
-        from engine.appc import unknown_labels
-        menu = _scan_menu()
-        real = obj.GetDisplayName()
-        has_real_button = menu is not None and menu.GetButtonW(real) is not None
-        label = unknown_labels.current(obj)
-        if want_real:
-            if label is not None and menu is not None:
-                menu.RenameButton(label, real)
-            return
-        if label is None and (has_real_button or _listed(obj)):
-            label = unknown_labels.placeholder(obj)
-        if label is not None and has_real_button:
-            menu.RenameButton(real, label)
-    except Exception as e:
-        dev_mode.log_swallowed("sensor_contacts science label sync", e)
-
-
-def _listed(obj) -> bool:
-    """Is *obj* a targetable row in the player's target list?"""
-    try:
-        from engine.appc.target_menu import STTargetMenu_GetTargetMenu
-        tm = STTargetMenu_GetTargetMenu()
-        c = tm.contact_for(obj) if tm is not None else None
-        return bool(c is not None and c.targetable)
-    except Exception:
-        return False
