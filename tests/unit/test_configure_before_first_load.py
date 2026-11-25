@@ -239,7 +239,6 @@ def test_configure_works_in_a_bare_process_after_import_app(tmp_path):
     env = dict(os.environ)
     env["DAUNTLESS_GAME_DIR"] = str(no_game)
     env["DAUNTLESS_DATA_DIR"] = str(tmp_path / "data")
-    env.pop("DAUNTLESS_NATIVE_AUDIT", None)
     code = textwrap.dedent("""
         import App
         from engine.appc import native_combat as nc

@@ -190,7 +190,6 @@ def _move_to(ship, pSet, at):
 
 class _Scene:
     def __init__(self, mp, env, odd_hull_box):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
         nc.reset()
         App.g_kTimerManager._time = 0.0
@@ -469,10 +468,7 @@ class _Scene:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -494,7 +490,6 @@ def _both(monkeypatch, odd_hull_box, ticks_per_frame, ticks=TICKS,
                 projectiles._active.clear()
     ref, nat = runs
     compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     assert ref.counts.get("k4_runs", 0) == 0, ref.counts
     # The reference's damage was Python's: the native chain did nothing

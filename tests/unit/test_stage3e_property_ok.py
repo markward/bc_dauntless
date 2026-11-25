@@ -174,7 +174,5 @@ def test_stock_properties_set_every_ok_flag(monkeypatch):
         for prop in props:
             row = _row(prop)
             assert all(row[f] == 1 for f in OK_FLAGS), (prop, row)
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
     finally:
         w.close()

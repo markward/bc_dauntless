@@ -222,8 +222,6 @@ def test_point_or_none_states():
         setattr(ship, name, TGPoint3(0.0, 0.0, 0.0))
         assert _dump(ship)[name + "_state"] == 1
     assert handle_of(ship) is not None
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_absent_optional_fields_read_like_plain_attributes():
@@ -249,8 +247,6 @@ def test_absent_optional_fields_read_like_plain_attributes():
     with pytest.raises(AttributeError):
         del ship._drift_velocity
     assert _dump(ship)["_drift_velocity_state"] == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_speed_setpoint_none_tuple_and_garbage():
@@ -270,8 +266,6 @@ def test_speed_setpoint_none_tuple_and_garbage():
         assert handle_of(ship) is not None
     ship._speed_setpoint = None
     assert _dump(ship)["_speed_setpoint"] == []
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
@@ -294,8 +288,6 @@ def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_angular_space"] == \
         PhysicsObjectClass.DIRECTION_MODEL_SPACE
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 # ── Angular velocity writers write whole values ─────────────────────────────
@@ -343,8 +335,6 @@ def test_angular_velocity_writers_write_whole_values():
     cav = ship._current_angular_velocity
     assert (cav.x, cav.y, cav.z) != before                      # it ramped
     _cav_matches(ship, (cav.x, cav.y, cav.z))
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 # ── No class flags (Stage 3c) ────────────────────────────────────────────────
@@ -374,20 +364,16 @@ def test_no_motion_class_flags():
                 ImpulseEngineSubsystem("Impulse"), _ModImpulse("Impulse"),
                 ShipSubsystem("Pod"), _ModPod("Pod")):
         assert not gone & set(_dump(obj)), type(obj).__name__
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
-# ── The net: a headless fight audits clean ───────────────────────────────────
+# ── The net: a headless fight moves ships ────────────────────────────────────
 
-def test_audit_clean_after_a_headless_fight(monkeypatch, tmp_path):
-    """120 GameLoop ticks of combat_stress (8 ships) under
-    DAUNTLESS_NATIVE_AUDIT=1, which audits the mirror at the end of every
-    tick: a motion input written without a push shows up here."""
+def test_a_headless_fight_moves_ships(monkeypatch, tmp_path):
+    """120 GameLoop ticks of combat_stress (8 ships): the fight moved
+    ships."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -401,14 +387,12 @@ def test_audit_clean_after_a_headless_fight(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     loop = GameLoop()
-    assert nc.audit_enabled()
     ships = list(iter_ships())
     assert len(ships) >= 8
     speeds = {id(s): s._current_speed for s in ships}
     for _ in range(120):
         loop.tick()
-    assert nc.audit_failures() == [], nc.audit_failures()
-    # The fight moved ships: the audit saw motion inputs change.
+    # The fight moved ships.
     assert any(s._current_speed != speeds[id(s)] for s in ships)
 
 

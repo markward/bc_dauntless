@@ -565,21 +565,6 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     assert "[native-combat]" not in capsys.readouterr().err
 
 
-def test_the_audit_runs_after_the_drain():
-    """M3: DAUNTLESS_NATIVE_AUDIT audits the mirror once a GameLoop tick. An
-    off-main push queued since the last drain is not a mirror bypass: the
-    audit drains first, so it does not read as Python != mirror."""
-    from engine.core.loop import GameLoop
-    loop = GameLoop(owns_boundary=False)    # a host's: its boundary is later
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})   # (GameLoop configures)
-    assert nc.audit_enabled()
-    obj = _object()
-    _in_thread(lambda: _sm.put(obj, _radius=3.5))
-    loop.tick()
-    assert ("ObjectClass", "_radius") not in nc.audit_failures(), \
-        nc.audit_failures()
-
-
 def test_an_unregistered_object_id_is_not_found_by_the_mirror():
     """M5: Python's probe walk (SensorSubsystem.probes) skips an id that no
     longer resolves (ids.unregister); native can_detect's _live_probes finds

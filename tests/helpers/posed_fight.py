@@ -234,7 +234,6 @@ class PosedFight:
     headless."""
 
     def __init__(self, mp, env, seed, r=None, setup=None):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         if r is not None:
             # Radii come from the models (realize), as live.
             mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -865,10 +864,7 @@ class PosedFight:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k2_open()
@@ -899,7 +895,6 @@ def both(monkeypatch, ticks_per_frame, seed, r=None, ticks=TICKS,
                 scene.close()
     ref, nat = runs
     compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     # Fire control is native in both arms (fire control native only, M9):
     # the reference runs the frozen oracles of K0, K2, K3 and K4 and the

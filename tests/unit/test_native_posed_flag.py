@@ -119,10 +119,6 @@ def _off_identity(ship):
     return int(any(not part_pose.is_identity(p) for p in poses.values()))
 
 
-def _audit_clean():
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-
 
 def _hx(p):
     if isinstance(p, TGPoint3):
@@ -161,7 +157,6 @@ def test_rigged_ship_at_identity_reads_unposed(scene):
     assert all(part_pose.is_identity(p)
                for p in art_members.poses(bop).values())
     assert _flag(galaxy) == 0
-    _audit_clean()
 
 
 # ── Exactness: identity is the unrigged path, bit for bit ────────────────────
@@ -239,12 +234,10 @@ def test_flag_follows_transition(scene):
     assert articulation.transitions_of(bop)["left wing"][1] == "cruise"
     assert _off_identity(bop) == 1
     assert _flag(bop) == 1
-    _audit_clean()
     for _ in range(200):                         # settles at cruise
         step_articulation(bop, DT)
         assert _flag(bop) == 1
     assert not art_members.transitions(bop)
-    _audit_clean()
 
     bop.SetTarget(galaxy)                        # red: back to the NIF pose
     flags = []
@@ -257,7 +250,6 @@ def test_flag_follows_transition(scene):
     assert flags == [1] * first0 + [0] * (len(flags) - first0)
     assert all(p == part_pose.IDENTITY
                for p in art_members.poses(bop).values())
-    _audit_clean()
 
 
 def test_one_part_off_identity_is_enough(scene):
@@ -267,7 +259,6 @@ def test_one_part_off_identity_is_enough(scene):
     articulation.force_state_poses(
         bop, {"left wing01": right.pose_for("cruise")})
     assert _flag(bop) == 1
-    _audit_clean()
     step_articulation(bop, DT)              # red: left stays home
     assert art_members.poses(bop)["left wing"] == part_pose.IDENTITY
     assert _flag(bop) == 1
@@ -302,7 +293,6 @@ def test_flag_follows_the_force_writers(scene):
         for ship in (bop, galaxy):
             assert _flag(ship) == _off_identity(ship)
         assert max(_flag(bop), _flag(galaxy)) == want
-        _audit_clean()
 
 
 def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
@@ -326,6 +316,5 @@ def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
             step_articulation(galaxy, DT)
         assert not art_members.transitions(galaxy)
         assert _flag(galaxy) == 1
-        _audit_clean()
     finally:
         articulated_part.restore(saved)

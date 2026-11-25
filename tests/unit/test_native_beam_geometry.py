@@ -722,8 +722,6 @@ def test_deleting_the_hull_box_unsets_the_row(world):
     assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is None
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     del w.galaxy._shield_hull_box           # again: still None, no raise
     assert w.galaxy._shield_hull_box is None
 

@@ -278,23 +278,3 @@ def test_host_loop_pushes_the_viewed_set(monkeypatch):
     assert _h.frame_view_handle() == -1
 
 
-def test_the_audit_checks_the_row_frame():
-    """DAUNTLESS_NATIVE_AUDIT's mirror audit compares the row frame with
-    frames.frame_of: clean as pushed; a row written behind the door is a
-    failure, by field."""
-    ona1 = load_region("Ona", "Ona1")
-    try:
-        del nc.audit_failures()[:]
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
-        sys_id, ax, ay, az = _h.frame_of_set(_handle(ona1))
-        _h.combat_set_system_frame(_handle(ona1), sys_id + 1, (ax, ay, az))
-        nc.audit_mirror()
-        assert ("SetClass", "set_frame_sys") in nc.audit_failures()
-        _h.combat_set_system_frame(_handle(ona1), sys_id, (ax, ay, az + 1.0))
-        del nc.audit_failures()[:]
-        nc.audit_mirror()
-        assert nc.audit_failures() == [("SetClass", "set_frame_anchor")]
-    finally:
-        del nc.audit_failures()[:]
-        App.g_kSetManager.DeleteAllSets()

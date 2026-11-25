@@ -267,8 +267,6 @@ def _native_log(mp_factory, setup, script, ticks):
             setup(w)
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
-            nc.audit_mirror()
-            assert nc.audit_failures() == []
             banks = {w.label(b) for b in w.weapons("Galaxy", PHASER)}
             return w.log, nc.counts(), banks
         finally:

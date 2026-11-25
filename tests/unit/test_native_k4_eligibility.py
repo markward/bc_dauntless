@@ -537,21 +537,6 @@ def test_k4_player_without_row_is_refused_hull_only(pool):
     assert _reasons() == {"player": 1}
 
 
-def test_k4_audit_does_not_stand_down(pool):
-    """DAUNTLESS_NATIVE_AUDIT=1 no longer stands K4 down (Stage 3b §4.5):
-    the kernel decides, equal to the oracle."""
-    sets, _every = pool
-    pSet = sets["K4SysA1"]
-    player = _ship(pSet, "APlayer")
-    other = _ship(pSet, "AOther", at=(1.0, 0.0, 0.0))
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc.audit_enabled()
-    ships = [player, other]
-    got, want = _native(player, ships)
-    assert got == want
-    assert _reasons() == {}
-
-
 def test_frame_follows_the_reset_cache_door(pool, _anchors):
     """A region's anchor moved under the resolver reaches K4 through the
     door that re-pushes every set's frame (resolve.reset_cache; Stage 11+12

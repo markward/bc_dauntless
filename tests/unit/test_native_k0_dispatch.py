@@ -480,8 +480,6 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
             assert not _h.combat_k0_open()
             assert nc.counts()["k0_records"]["DONE"] == 1  # it ended
             assert _sm.get(bank, '_depleted') is True and _sm.get(bank, '_firing') is False
-            nc.audit_mirror()
-            assert nc.audit_failures() == []
             w.tick()
             assert nc.counts()["k0_records"]["DONE"] == 2
         finally:
@@ -637,19 +635,16 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
 
 def test_the_adopted_watchers_value_is_the_record():
     """The cannon's C-made watcher (ruling T10-2) keeps no `_value`: a write
-    lands in the record, and a shadow copy behind its back is caught by the
-    audit."""
+    lands in the record, and a shadow copy behind its back is no second
+    copy: the record keeps its value."""
     nc.configure({})
     cannon = ws.PulseWeapon("c")
     w = cannon.GetChargeWatcher()
     assert "_value" not in w.__dict__
     w._value = 0.125                        # a write lands in the row
     assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     w.__dict__["_value"] = 0.25             # a shadow copy, behind its back
-    nc.audit_mirror()
-    assert ("PulseWeapon", "_watch_value") in nc.audit_failures()
+    assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
 
 
 

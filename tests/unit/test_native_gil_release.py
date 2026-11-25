@@ -286,8 +286,6 @@ def test_a_throw_in_compute_reacquires_and_abandons(monkeypatch, site):
         for _ in range(60):
             fight.tick()
         assert nc.counts()["k1_records"] > records
-        nc.audit_mirror()
-        assert list(nc.audit_failures()) == []
         assert _h.combat_gil_probe_take()["thrown"] == 0
 
 

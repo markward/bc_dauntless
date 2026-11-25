@@ -213,8 +213,6 @@ def test_a_reregistered_ship_reads_its_slots_for_arriving_and_mount_order():
     assert _arriving(ship) == 1
     forget_row(ObjectClass())               # every other row pushed again
     assert _arriving(ship) == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_powered_consumers_is_a_whole_write():

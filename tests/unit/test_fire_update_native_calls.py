@@ -34,6 +34,7 @@ from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
 from engine.appc.ai import PreprocessingAI_Create
 from tests.helpers import fire_diff, rowless
+from tests.helpers import sub_members as _sm
 
 #: Steps of the seeded fire scene (0.2 s each), as the oracle tests run it.
 _STEPS = 40
@@ -455,8 +456,9 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
                                                              monkeypatch):
     """B11: an SDK callback the native Update makes (a UsingWeaponType
     hook) reads "stand-in"; a Python fallback gate our bodies call --
-    start-firing's old body, run here under the audit flag (prescan_audit):
-    its offline gate and its detect gate -- reads "engine". (TargetVisible's gate has no Python
+    start-firing's old body, run here for a system whose parent has no row
+    (prescan_gate_row): its offline gate and its detect gate -- reads
+    "engine". (TargetVisible's gate has no Python
     fallback since T20 slice 20k-c.) Outside every native body: None."""
     from engine.appc import sensor_detection as sd
     scene = one_fire()
@@ -477,7 +479,9 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
         lambda a, b: _CONTEXTS.append(("detect", _h.native_context()))
         or real_detect(a, b))
     del _CONTEXTS[:]
-    monkeypatch.setattr(nc, "_audit", True)
+    holder = ws.ShipSubsystem("Holder")
+    _sm.put(scene.w.galaxy.GetPhaserSystem(), _parent_subsystem=holder)
+    rowless.forget_row(holder)
     inst.bCallUsingWeaponTypeFunc = 1
     scene.update(3)                      # look, choose, fire the phasers
     assert ("hook", "stand-in") in _CONTEXTS, _CONTEXTS
@@ -485,7 +489,7 @@ def test_native_context_inside_update_callbacks_is_stand_in(one_fire,
     assert ("offline", "engine") in _CONTEXTS, _CONTEXTS
     assert {c for _w, c in _CONTEXTS} == {"stand-in", "engine"}, _CONTEXTS
     assert _h.native_context() is None
-    assert _fallbacks()["prescan_audit"] >= 1
+    assert _fallbacks()["prescan_gate_row"] >= 1
     del _CONTEXTS[:]
 
 

@@ -2,18 +2,17 @@
 (native combat phase 1a, Task 7; spec
 docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5).
 
-Each sweep loads a real SDK mission headless three times -- the Python
+Each sweep loads a real SDK mission headless twice -- the Python
 reference ("off": the frozen oracle answers every public sensor name, latch
-included; tests/helpers/oracle_sensor_detection.py ``stand_in``), native and native
-under the audit (``DAUNTLESS_NATIVE_AUDIT=1``) -- moves ships through it with
+included; tests/helpers/oracle_sensor_detection.py ``stand_in``) and native
+-- moves ships through it with
 public SDK calls only (``SetTranslateXYZ``, ``StartCloaking``,
 ``SetCondition``, ``RemoveObjectFromSet`` / ``AddObjectToSet``), and at every
 step records, for the moving ship against every other ship in its set, in
 both directions: can_detect, the lock-break latch, concealment_at,
 effective_sensor_range (floats by ``float.hex()``), in_reach, jammed,
-is_hidden_by_cloak and occlusion. The three traces must be equal with
-``==``; the audit must record nothing (per call, and the whole mirror every
-few steps); the native arm must have answered natively with no fallback.
+is_hidden_by_cloak and occlusion. The two traces must be equal with
+``==``; the native arm must have answered natively with no fallback.
 
 Determinism: no GameLoop tick (AI draws on the unseeded module ``random``);
 the game clock and module ``random`` reset before each load; the mirror is
@@ -54,14 +53,12 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 #: The arms, told apart by identity. PY ("off"): the Python reference;
-#: ON: native; AUDIT: native under the audit.
+#: ON: native.
 PY = {}
 ON = {}
-AUDIT = {"DAUNTLESS_NATIVE_AUDIT": "1"}
-ARMS = (("off", PY), ("on", ON), ("audit", AUDIT))
+ARMS = (("off", PY), ("on", ON))
 
 STEPS = 500
-MIRROR_AUDIT_EVERY = 25
 
 E3M2 = "Maelstrom.Episode3.E3M2.E3M2"
 E1M2 = "Maelstrom.Episode1.E1M2.E1M2"
@@ -88,7 +85,6 @@ def _hex(v) -> str:
 def _load(mp, mission, env):
     """A fresh load of `mission`, the mirror configured per `env` after it
     (and, for PY, the frozen oracle standing in for the public names)."""
-    mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     App.g_kTimerManager._time = 0.0
     random.seed(0)
@@ -97,7 +93,6 @@ def _load(mp, mission, env):
     step_memo.forget()
     nc.configure(env)
     assert nc._enabled
-    assert nc.audit_enabled() is (env is AUDIT)
     if env is PY:
         oracle.stand_in(mp)
 
@@ -154,37 +149,25 @@ def _tick_clock(player=None) -> None:
         sensor_contacts.tick(player, App.g_kUtopiaModule.GetGameTime())
 
 
-def _maybe_audit_mirror(step) -> None:
-    if nc.audit_enabled() and step % MIRROR_AUDIT_EVERY == 0:
-        nc.audit_mirror()
-
-
 def _run_arms(monkeypatch, scenario):
-    """(trace per arm, counts per arm); asserts all three traces are equal,
-    the audit is clean and the native arm really answered natively."""
+    """(trace per arm, counts per arm); asserts the traces are equal and
+    the native arm really answered natively."""
     traces, counts = {}, {}
-    failures = None
     for name, env in ARMS:
         with monkeypatch.context() as mp:
             traces[name] = scenario(mp, env)
-            if env is AUDIT:
-                nc.audit_mirror()
-                failures = list(nc.audit_failures())
             counts[name] = nc.counts()
     ref = traces["off"]
     assert len(ref) > 0
-    for name in ("on", "audit"):
+    for name in ("on",):
         trace = traces[name]
         assert len(trace) == len(ref), name
         for step, (row, ref_row) in enumerate(zip(trace, ref)):
             assert row == ref_row, "%s differs from the Python at step %d" % (
                 name, step)
-    assert failures == [], failures
     assert counts["off"]["native_calls"] == 0, counts
     assert counts["on"]["native_calls"] > 0, counts
     assert counts["on"]["fallbacks"] == 0, counts
-    assert counts["audit"]["native_calls"] > 0, counts
-    assert counts["audit"]["fallbacks"] == 0, counts
     print("native-can-detect counts:", counts)
     return ref, counts
 
@@ -242,7 +225,6 @@ def test_profile_band_sweep(monkeypatch, scene):
             player.SetTranslateXYZ(37.3, y, -12.9)
             _tick_clock(player)
             trace.append(_row(player, _others(player)))
-            _maybe_audit_mirror(step)
         return trace
 
     trace, _ = _run_arms(monkeypatch, scenario)
@@ -287,7 +269,6 @@ def test_metanebula_sweep(monkeypatch):
             player.SetTranslateXYZ(x, y, z)
             _tick_clock(player)
             trace.append(_row(player, _others(player)))
-            _maybe_audit_mirror(step)
         return trace
 
     trace, _ = _run_arms(monkeypatch, scenario)
@@ -329,7 +310,6 @@ def test_rock_field_sweep(monkeypatch):
                                        fz + t * dz + w * pz)
                 _tick_clock(player)
                 trace.append(_row(player, _others(player)))
-                _maybe_audit_mirror(step)
                 step += 1
         return trace
 
@@ -378,7 +358,6 @@ def test_cloak_bubble_sweep(monkeypatch):
             game_loop._update_ship_subsystems()
             trace.append(_row(tawsun, [chairo]) + (cloak.IsCloaked(),
                                                    cloak.IsCloaking()))
-            _maybe_audit_mirror(step[0])
             step[0] += 1
 
         at(10.0)

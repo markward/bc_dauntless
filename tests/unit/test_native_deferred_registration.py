@@ -79,7 +79,6 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
     env = dict(os.environ)
     env["DAUNTLESS_GAME_DIR"] = str(no_game)
     env["DAUNTLESS_DATA_DIR"] = str(tmp_path / "data")
-    env.pop("DAUNTLESS_NATIVE_AUDIT", None)
     code = textwrap.dedent("""
         import App
         import _dauntless_host as h
@@ -95,8 +94,6 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
         assert nc.row_object(hm) is menu and nc.row_object(hs) is null_set
         assert h.combat_dump(hm)["obj_id"] == menu.GetObjID()
         assert h.combat_dump(hm)["py_id"] == id(menu)
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
         print("PUSHED")
     """)
     out = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT,
@@ -122,7 +119,7 @@ def test_unconfigure_forgets_every_row():
     assert handle_of(sub) is not None
     sub.SetBaseSensorRange(321.5)
     nc._unconfigure()
-    assert not nc._enabled and not nc.audit_enabled()
+    assert not nc._enabled
     assert handle_of(sub) is None
     assert _rows_but_templates() == []
     assert _sm.get(sub, '_base_sensor_range') == 321.5      # its value, handed back
@@ -176,8 +173,6 @@ def test_pending_objects_get_rows_sets_first_with_refs_resolved():
         assert _dump(pset)["ships"] == [_slot(ship)]
         assert _dump(sensors)["_parent_ship"] == _slot(ship)
         assert _dump(ship)["_sensor_subsystem"] == _slot(sensors)
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
     finally:
         App.g_kSetManager.DeleteSet("deferred_rows")
 
@@ -265,8 +260,6 @@ def test_forget_row_round_trip():
         assert _dump(ship)["_containing_set"] == _slot(pset)
         assert _dump(pset)["ships"] == [_slot(ship)]
         assert _dump(ship)["_sensor_subsystem"] == nc.REF_UNREPRESENTABLE
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
     finally:
         App.g_kSetManager.DeleteSet("forget_row_trip")
 
@@ -295,8 +288,6 @@ def test_reset_keeps_the_profile_rows_live_sets_name():
     assert old >= 0
     nc.reset()
     nc.configure({})
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     resolve.reset_cache()
     nc.push_set_frame(second)                   # the replace
     new = _dump(second)["profile"]
@@ -359,5 +350,3 @@ def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
         row = _dump(s)
         assert row["_base_sensor_range"] == 100.0 + i
         assert row["_condition"] == 0.25 * (i + 1)
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()

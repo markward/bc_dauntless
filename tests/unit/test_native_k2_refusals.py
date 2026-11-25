@@ -457,16 +457,6 @@ def test_plain_dict_instances_run_natively(scene, nexts):
     assert _hull(target) < HULL
 
 
-def test_audit_does_not_stand_k2_down(scene, nexts):
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    shooter = scene.ship("Shooter", (0.0, 0.0, 0.0))
-    target = scene.ship("Target", (0.0, 100.0, 0.0), shields=0.0)
-    scene.fire(shooter, target)
-    scene.tick()
-    assert nexts == [_done()], nexts
-    assert _hull(target) < HULL
-
-
 class _K2Kinds:
     """The real module with combat_k2_kinds answering `kinds`."""
 

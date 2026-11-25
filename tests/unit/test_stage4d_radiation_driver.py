@@ -875,21 +875,12 @@ def test_the_radiation_column_evaluates_as_profile_evaluate(r):
 
 
 def test_the_profile_rows_carry_the_radiation_column(monkeypatch):
-    """_profile_rows pushes (distance, sensors, radiation) and the profile
-    audit compares all three."""
+    """_profile_rows pushes (distance, sensors, radiation)."""
     from engine.appc import native_combat
     _two_ship_world(monkeypatch, RadiationDriver, rad=0.75)
     ent = native_combat._profiles["Vesuvi"]
     row = _h.combat_dump(ent[1])
     assert row["rows"] == [(0.0, 0.0, 0.75)]
-    native_combat.audit_mirror()
-    assert not [f for f in native_combat.audit_failures()
-                if f[1] == "profile.rows"]
-    # A radiation value the row holds wrongly is an audit failure.
-    _h.combat_set_profile_rows(ent[1], [(0.0, 0.0, 0.5)], 0.0)
-    native_combat.audit_mirror()
-    assert [f for f in native_combat.audit_failures()
-            if f[1] == "profile.rows"]
 
 
 

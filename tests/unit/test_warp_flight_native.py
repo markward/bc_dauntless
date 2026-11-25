@@ -315,8 +315,6 @@ def test_a_handler_deletes_the_warping_ship_inside_its_end_post(handler):
     assert flight.ended_reason == "arrived"
     assert _pose(later) != l0
     nm.tick_all_ship_motion(DT)      # and the next stage runs clean
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_a_raising_handler_is_the_event_buss_and_the_walk_goes_on(handler):

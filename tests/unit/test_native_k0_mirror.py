@@ -109,10 +109,6 @@ def _assert_scalar(obj, field):
         assert got == want, (field, got, want)
 
 
-def _failures_for(name, field):
-    return [f for f in nc.audit_failures() if f == (name, field)]
-
-
 # ── The slot-list writers ────────────────────────────────────────────────────
 
 def _cool_both(tube, clock):
@@ -202,13 +198,7 @@ def test_watch_checks_follows_add_remove():
     watcher.RemoveRangeCheck(a)                 # already gone: no-op
     assert _dump(weapon)["_watch_checks"] == 1
     watcher.RemoveRangeCheck(b)
-    assert _dump(weapon)["_watch_checks"] == 0
-    nc.audit_mirror()
-    assert not _failures_for("PulseWeapon", "_watch_checks")
-    # A check added behind the watcher's back is caught by the audit.
-    watcher._checks[99] = (0.25, FloatRangeWatcher.FRW_BOTH, ev)
-    nc.audit_mirror()
-    assert _failures_for("PulseWeapon", "_watch_checks")
+    assert _dump(weapon)["_watch_checks"] == 0 == len(watcher._checks)
 
 
 def test_watcher_without_owner_unchanged():
@@ -233,16 +223,13 @@ def test_discharge_table_global(monkeypatch):
         assert float(g["PHASER_DISCHARGE_%d" % i]).hex() == float(v).hex()
     monkeypatch.setattr(ws, "PHASER_DISCHARGE_BY_POWER_LEVEL",
                         (0.5, -0.0, 2.0, 4.0))
-    nc._audit_globals()
-    assert ("globals", "PHASER_DISCHARGE_0") in nc.audit_failures()
-    assert ("globals", "PHASER_DISCHARGE_LEN") in nc.audit_failures()
-    nc.audit_failures().clear()
+    # Not pushed yet: the globals keep the table they had.
+    assert _h.combat_dump_globals()["PHASER_DISCHARGE_LEN"] == 3
     nc.push_globals()
     g = _h.combat_dump_globals()
     assert g["PHASER_DISCHARGE_LEN"] == 4
-    assert float(g["PHASER_DISCHARGE_1"]).hex() == (-0.0).hex()
-    nc._audit_globals()
-    assert not nc.audit_failures()
+    for i, v in enumerate((0.5, -0.0, 2.0)):      # the globals' 3 slots
+        assert float(g["PHASER_DISCHARGE_%d" % i]).hex() == float(v).hex()
     # A short table: the missing entries read 0.0, the length says so.
     monkeypatch.setattr(ws, "PHASER_DISCHARGE_BY_POWER_LEVEL", (0.75,))
     nc.push_globals()

@@ -334,8 +334,6 @@ def test_every_weapon_field_writes_through(arena):
     _assert_field(galaxy, "_velocity")
     assert _dump(galaxy)["_velocity"] == (1.5, -2.25, 0.125)
 
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_children_follow_add_child_subsystem(arena):
@@ -472,8 +470,6 @@ def test_posed_parts_flag_follows_force_pose(arena):
         assert _dump(galaxy)["has_posed_parts"] == 0
     finally:
         articulated_part.restore(saved)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_reclassify_repushes_the_flags(arena):
@@ -506,13 +502,13 @@ def test_weapon_fields_and_is_on_push(arena):
     _assert_field(phasers, "_is_on")
 
 
-def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
-    """The whole mirror, weapon fields included, equals the Python after 120
-    ticks of the busiest dev scene driven the host's way."""
+def test_combat_stress_holds_fire_natively(monkeypatch, tmp_path):
+    """120 ticks of the busiest dev scene driven the host's way: the
+    weapon records hold the fight's fire (its oracle was the deleted
+    mirror audit, T20 slice 20-A; the records read instead)."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "6")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -546,8 +542,6 @@ def test_audit_mirror_clean_on_combat_stress(monkeypatch, tmp_path):
         host_loop._advance_weapons(live, TICK_DELTA)
         host_loop._advance_combat(live, TICK_DELTA, player=player,
                                   push_render_data=False)
-        nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     assert any(_dump(s.GetPhaserSystem())["_fire_held"]
                for s in ships if s.GetPhaserSystem() is not None)
 
@@ -567,19 +561,17 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     assert art_members.leaf(ship) is None
 
 
-def test_pulse_cache_reset_is_lazy_and_audit_resolves_independently(
+def test_pulse_cache_reset_is_lazy_and_a_fresh_resolve_sees_the_module(
         arena, monkeypatch):
     vorcha = arena[1]
     cannon = vorcha.GetPulseWeaponSystem().GetWeapon(0)
     mod = importlib.import_module(cannon.GetProperty().GetModuleName())
     real = float(mod.GetLaunchSpeed())
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    # The module changes under a warm cache: the audit must see it.
+    assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
+    # The module changes under a warm cache: a fresh resolve sees it, the
+    # record keeps the cached value.
     monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
-    nc.audit_mirror()
-    assert ("PulseWeapon", "launch_speed") in nc.audit_failures()
-    nc.audit_failures().clear()
+    assert _pulse_record(cannon) != _hexed(_fresh_pulse(cannon))
     # A reset only clears and marks stale: nothing is re-resolved mid-teardown.
     from engine.appc import weapon_subsystems as ws
     ws._reset_projectile_module_cache()
@@ -587,8 +579,7 @@ def test_pulse_cache_reset_is_lazy_and_audit_resolves_independently(
     assert float(_dump(cannon)["launch_speed"]).hex() == real.hex()
     nc.refresh_stale_pulse_params()
     assert float(_dump(cannon)["launch_speed"]).hex() == (real + 1.0).hex()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
 
 
 def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
@@ -601,5 +592,109 @@ def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
     forget_row(ammo)
     assert handle_of(ammo) is None
     assert _dump(torps)["_ammo_by_slot"] == [0, nc.REF_UNREPRESENTABLE]
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+
+
+# ── The launch caches against a fresh resolve (T20 slice 20-A) ──────────────
+# What the deleted mirror audit still checked that was real: each record's
+# launch cache equals what Python's projectile resolve answers NOW (never
+# the cache the push read, which a stale row would agree with), and inside
+# THE P6 WINDOW (a cache reset between K1 sessions) the row keeps the
+# launch it had until the next K1 entry.
+
+def _fresh_pulse(cannon):
+    from engine.appc import weapon_subsystems as ws
+    return ws.resolve_pulse_module_params(ws.pulse_module_script(cannon))
+
+
+def _pulse_record(cannon):
+    row = _dump(cannon)
+    return (row["module_ok"], float(row["launch_speed"]).hex(),
+            float(row["lifetime"]).hex())
+
+
+def _hexed(params):
+    ok, speed, life = params
+    return (ok, float(speed).hex(), float(life).hex())
+
+
+def _fresh_tube(script):
+    from engine.appc import weapon_subsystems as ws
+    if not script:
+        return (ws.LAUNCH_UNRESOLVED, 0.0)
+    return ws.tube_launch_params(ws._resolve_projectile_module(script))
+
+
+def _k1_entry(ships):
+    """One K1 session over `ships` (a K1 entry: it re-reads a stale launch
+    cache first, native_combat._refresh_stale_launches)."""
+    from engine.appc import effect_queue as eq
+    from engine.core import step_memo
+    with eq.scope(), step_memo.combat_step():
+        nc.k1_pump(list(ships), 1.0 / 60.0)
+
+
+def test_pulse_record_equals_a_fresh_resolve_and_follows_the_module(
+        arena, monkeypatch):
+    from engine.appc import weapon_subsystems as ws
+    vorcha = arena[1]
+    cannons = [vorcha.GetPulseWeaponSystem().GetWeapon(i) for i in
+               range(vorcha.GetPulseWeaponSystem().GetNumChildSubsystems())]
+    assert cannons
+    for cannon in cannons:
+        assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
+        assert _pulse_record(cannon)[0] == 1
+    mod = importlib.import_module(cannons[0].GetProperty().GetModuleName())
+    real = float(mod.GetLaunchSpeed())
+    monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
+    # The module changed under a warm cache: the record is stale, a fresh
+    # resolve is not.
+    assert _pulse_record(cannons[0]) != _hexed(_fresh_pulse(cannons[0]))
+    ws._reset_projectile_module_cache()         # the stale bump
+    nc.refresh_stale_pulse_params()
+    for cannon in cannons:
+        assert _pulse_record(cannon) == _hexed(_fresh_pulse(cannon))
+        assert _pulse_record(cannon)[1] == (real + 1.0).hex()
+
+
+def _tube_records(galaxy):
+    torps = galaxy.GetTorpedoSystem()
+    prop = torps.GetProperty()
+    ammo = torps.GetAmmoType(0)
+    p, a = _dump(prop), _dump(ammo)
+    return (prop, ammo,
+            (p["slot0_launch_state"], float(p["slot0_launch_speed"]).hex()),
+            (a["ammo_launch_state"], float(a["ammo_launch_speed"]).hex()))
+
+
+def _hexed_tube(launch):
+    return (launch[0], float(launch[1]).hex())
+
+
+def test_tube_launch_records_equal_a_fresh_resolve_and_keep_the_p6_window(
+        arena, monkeypatch):
+    from engine.appc import weapon_subsystems as ws
+    galaxy = arena[0]
+    prop, ammo, slot0, launch = _tube_records(galaxy)
+    slot0_script = _h.property_torpedo_script(prop, 0)
+    ammo_script = ammo.GetTorpedoScript()
+    # One script for both records, so the one module edited below reaches
+    # both.
+    assert slot0_script and slot0_script == ammo_script
+    assert slot0 == _hexed_tube(_fresh_tube(slot0_script))
+    assert launch == _hexed_tube(_fresh_tube(ammo_script))
+    assert slot0[0] == launch[0] == ws.LAUNCH_CACHED
+    old = (slot0, launch)
+    mod = importlib.import_module(ammo_script)
+    real = float(mod.GetLaunchSpeed())
+    monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: real + 1.0)
+    # THE P6 WINDOW: the cache reset between sessions leaves every row with
+    # the launch it had, the module's new speed unread.
+    ws._reset_projectile_module_cache()
+    for _ in range(2):
+        assert _tube_records(galaxy)[2:] == old
+    # The next K1 entry re-reads it: each record equals a fresh resolve.
+    _k1_entry([galaxy])
+    _prop, _ammo, slot0, launch = _tube_records(galaxy)
+    assert launch == _hexed_tube(_fresh_tube(ammo_script))
+    assert slot0 == _hexed_tube(_fresh_tube(slot0_script))
+    assert launch[1] == slot0[1] == (real + 1.0).hex()

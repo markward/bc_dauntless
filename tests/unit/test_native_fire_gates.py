@@ -543,8 +543,6 @@ def test_tube_with_a_none_ammo_slot_is_not_gated(world):
         _sm.put(tube, _immediate_delay=0.0)
         _same(w, tube, 5.0, "None slot")
         assert tuple(_native(tube, 5.0)) == (True, False)
-        nc.audit_mirror()
-        assert nc.audit_failures() == []
     finally:
         _sm.put(parent, _ammo_by_slot=saved)
 

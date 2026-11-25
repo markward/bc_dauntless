@@ -55,7 +55,6 @@ def _needs_assets_and_hermetic_mods(monkeypatch, tmp_path):
 
 
 def test_no_kernel_hands_damage_back(monkeypatch):
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
     nc.reset()
     App.g_kTimerManager._time = 0.0

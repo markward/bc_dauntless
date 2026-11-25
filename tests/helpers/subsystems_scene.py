@@ -410,7 +410,6 @@ class Result(NamedTuple):
     events: dict
     skips: dict
     rigged: int
-    audit: list
 
 
 def run():
@@ -418,9 +417,6 @@ def run():
         world = _World(mp)
         try:
             log = world.run()
-            nc._failures.clear()
-            nc.audit_mirror()
-            audit = list(nc._failures)
         finally:
             world.close()
         assert world.seen == set(TRACKED), (
@@ -428,7 +424,7 @@ def run():
             % sorted(set(TRACKED) - world.seen))
         return Result(log, dict(world.handled), native_subsystems.counts(),
                       native_subsystems.event_counts(),
-                      native_subsystems.skip_counts(), world.rigged, audit)
+                      native_subsystems.skip_counts(), world.rigged)
 
 
 def canonical_rows(log):

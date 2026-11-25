@@ -398,14 +398,3 @@ def test_the_subsystem_resync_finds_the_queued_items(monkeypatch):
     assert sub in pushed
 
 
-# ── the audit still checks a pulse weapon's watcher count ─────────────────
-
-def test_the_audit_checks_a_pulse_weapons_watch_checks():
-    pw = PulseWeapon()
-    nc._failures.clear()
-    nc.audit_mirror()
-    assert not [f for f in nc.audit_failures() if f[1] == "_watch_checks"]
-    pw._charge_watcher._checks[99] = (0.5, 1, None)   # behind its methods
-    nc.audit_mirror()
-    assert ("PulseWeapon", "_watch_checks") in nc.audit_failures()
-    nc._failures.clear()

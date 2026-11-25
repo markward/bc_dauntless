@@ -332,10 +332,7 @@ class _K0Scene(k1d._Scene):
                     self.op(rng, mid_ops)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k0_open()
         self.counts = nc.counts()

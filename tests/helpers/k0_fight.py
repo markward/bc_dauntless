@@ -200,8 +200,6 @@ def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
                     w.tick(before=lambda w, t=t: script(w, t))
                 if native:
                     counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
                     assert not nc._h.combat_k0_open()
             finally:
                 w.close()

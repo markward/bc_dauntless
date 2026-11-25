@@ -147,10 +147,10 @@ def test_a_patched_method_is_not_honoured():
     _no_skips()
 
 
-def test_the_mirror_agrees_after_native_charges():
-    """The mirror audit (native_combat.audit_mirror) after native charges,
-    a crossing and SDK writes: every shield field and the watcher state
-    match their Python objects."""
+def test_the_records_hold_native_charges_and_sdk_writes():
+    """Native charges, a crossing and SDK writes land in the shield records
+    (their oracle was the deleted mirror audit, T20 slice 20-A; ruling
+    T20-1 D6: the record read instead)."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
         shields = ships[0].GetShields()
@@ -163,8 +163,10 @@ def test_the_mirror_agrees_after_native_charges():
         _tick(CHARGE_TICK + 5)
         ships[1].GetShields().SetShieldChargePerSecond(3, 1.5)
         _tick(40)
-        nc._failures.clear()
-        nc.audit_mirror()
-        bad = [f for f in nc.audit_failures()
-               if f[0] == "ShieldSubsystem"]
-    assert bad == []
+        charged = shields.GetCurShields(0)
+        rate = ships[1].GetShields().GetShieldChargePerSecond(3)
+        watched = shields.GetShieldWatcher(0).GetWatchedVariable()
+        want = charged / shields.GetMaxShields(0)
+    assert charged > shields.GetMaxShields(0) * 0.49
+    assert rate == 1.5
+    assert watched == want

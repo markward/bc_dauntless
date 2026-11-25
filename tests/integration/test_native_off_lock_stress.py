@@ -447,8 +447,6 @@ def _arm(monkeypatch, churn):
         scene.seconds = time.perf_counter() - t0
         scene.off_main_frees = (
             _h.combat_row_free_counts()["recorded_off_main"] - off_main_base)
-        nc.audit_mirror()
-        scene.audit = list(nc.audit_failures())
         assert _h.combat_k1_depth() == 0
         scene.counts = nc.counts()
         scene.effects = effect_queue.counts()
@@ -470,7 +468,6 @@ def _compare(ref, st):
     assert len(ref.events) == len(st.events)
     effect_split.compare(ref.queued, st.queued)
     compare_calls(ref.calls, st.calls)
-    assert ref.audit == [] and st.audit == [], (ref.audit, st.audit)
 
 
 def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):

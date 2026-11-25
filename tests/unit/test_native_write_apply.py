@@ -255,7 +255,5 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
             # Only the new step's own contacts were presented.
             assert sum(1 for c in w.calls if c[0] == "beam_contact") \
                 - contacts == nc.counts()["k2_batched_contacts"] > 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()

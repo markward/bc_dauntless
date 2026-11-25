@@ -492,16 +492,14 @@ def _game():
     App.g_kSetManager._sets.clear()
 
 
-def test_the_audit_is_clean_over_the_33_sdk_trees(_game):
-    """The mirror audit compares the fields Python still mirrors; the AI
-    node fields are owned since Stage 7c Task 3 (the row the only copy), so
-    the audit has nothing of theirs to compare and must stay clean while
-    the 33 SDK trees walk. Each root's handle is the ship's ai_root."""
+def test_the_33_sdk_trees_walk_with_their_node_fields_owned(_game):
+    """The AI node fields are owned since Stage 7c Task 3 (the row the only
+    copy): none lands in a node's dict while the 33 SDK trees walk. Each
+    root's handle is the ship's ai_root."""
     from engine.appc.time_slice import g_kAIManager
     from tests.helpers.motion_stage import step_motion
     from tests.helpers.sdk_ai_world import CASES
-    native_combat.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert native_combat.audit_enabled()
+    native_combat.configure({})
     g_kAIManager.clear()
     names = sorted(CASES)
     assert len(names) == 33
@@ -511,13 +509,10 @@ def test_the_audit_is_clean_over_the_33_sdk_trees(_game):
     for ship in ships:
         assert read(ship, "ai_root") == slot(ship.GetAI())
         assert "_ai" not in ship.__dict__  # owned-guard: the owned invariant
-    native_combat.audit_failures().clear()
     for i in range(60):
         ai_driver.tick_all_ai((i + 1) / 60.0)
         for s in ships + [target]:
             step_motion(s, 1.0 / 60.0)
-    native_combat.audit_mirror()
-    assert native_combat.audit_failures() == []
     nodes = [n for s in ships if s.GetAI() is not None
              for n in s.GetAI().GetAllAIsInTree()]
     # The record members (C runtime phase 2 Task 17; the kept instances,

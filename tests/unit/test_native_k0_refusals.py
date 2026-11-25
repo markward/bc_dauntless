@@ -150,24 +150,6 @@ def test_refusal_is_logged_once_per_reason(monkeypatch, capsys):
     assert _refusals() == {"unrepresentable": 4}, nc.counts()
 
 
-def test_audit_does_not_stand_k0_down(monkeypatch):
-    """An audit no longer stands K0 down (spec §4.5): K0 runs."""
-    with monkeypatch.context() as mp:
-        w = World(mp, False, "k0_audit_runs")
-        try:
-            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-            assert nc._enabled and nc.audit_enabled()
-            bank = w.weapons("Galaxy", PHASER)[0]
-            was = _half(bank)
-            done = nc.counts()["k0_records"]["DONE"]
-            nc.k0_weapons(list(w.order), DT)
-            assert nc.counts()["k0_records"]["DONE"] == done + 1
-            assert bank.GetChargeLevel() > was
-            assert nc.counts()["k0_steps"] > 0
-        finally:
-            w.close()
-
-
 def test_k0_session_returns_only_done():
     kinds = _h.combat_k0_kinds()
     assert "RUN_PYTHON" not in kinds, kinds

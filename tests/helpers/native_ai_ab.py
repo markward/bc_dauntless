@@ -331,8 +331,6 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
             _pack_last_tick(scene, packed)
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        nc.audit_mirror()
-        assert list(nc.audit_failures()) == []
         if count_subsystem_rng:
             rng_draws[1] = (_host.combat_ai_fire_rng_draws()
                             - native_draws_before)

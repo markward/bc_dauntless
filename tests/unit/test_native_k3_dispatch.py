@@ -22,8 +22,7 @@ native_combat.run_k3 applies its DONE) -- through the whole combat step
   the native one, Stage 3c §3.3) and its answer to incoming_ids.
 
 The native arm must also show that K3 really ran (its run count, no
-refusal) -- and its mirror (torpedo rows included) must still equal the
-Python at the end (audit_mirror). Scenarios whose arms legitimately differ
+refusal). Scenarios whose arms legitimately differ
 since Stage 3b (a refusal's outcome: the torpedo flies on, or a repeat is
 stepped once) run native only (_native_only).
 """
@@ -320,8 +319,6 @@ def _both(monkeypatch, script, ticks, ships=None, setup=None):
                     w.tick(before=lambda w, t=t: script(w, t))
                 if native:
                     counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
                     assert not _h.combat_k3_open()
             finally:
                 w.close()
@@ -675,20 +672,6 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
               if r[0] == "scan" and r[1] is not None
               for lbl, v in r[1] if v is not None and v != launch.get(lbl)}
     assert {"T1", "T2"} <= turned, turned
-    _k3_ran(counts)
-
-
-def test_audit_mode_runs_the_kernel(monkeypatch):
-    """DAUNTLESS_NATIVE_AUDIT=1 no longer stands K3 down (Stage 3b §4.5):
-    the kernel decides, equal to Python."""
-
-    def setup(w, mp):
-        if w.native:
-            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-            assert nc.audit_enabled()
-
-    _ref, _nat, counts = _both(monkeypatch, _volley, 30, setup=setup)
-    assert counts["k3_runs"] == 30, counts
     _k3_ran(counts)
 
 

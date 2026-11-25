@@ -347,7 +347,6 @@ class _Scene:
     per-tick record, the call log and the event log."""
 
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live: not the headless
         # mission's nominal 4 GU.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -897,8 +896,6 @@ class _Scene:
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k2_open()
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -934,7 +931,6 @@ def _compare(ref, nat):
         assert e["delivered"] > e["damage"], e
         assert e["skipped_gone"] == e["failed"] == 0, e
         assert arm.scopes.opened > 0, arm.scopes.opened
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k2_records", 0) == 0, ref.counts
     # The reference's damage was Python's: the native hit and DamageSystem
     # did nothing there (install_oracles makes their entries refuse).

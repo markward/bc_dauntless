@@ -341,7 +341,6 @@ def test_scene_feeds_torpedoes_a_disruptor_and_lights(torpedo_scene):
     assert bolt_pos not in light_pos
 
 
-
 # ── The native feed ─────────────────────────────────────────────────────────
 
 from engine.appc import native_combat as nc  # noqa: E402
@@ -719,7 +718,7 @@ KNOBS = {"TORPEDO_BRIGHTNESS": 0.7, "_TORPEDO_LIGHT_RADIUS_SCALE": 20.0,
 # feeds of the day handed exactly those frames back to Python. They now
 # answer every case natively: no frame differs, with the kernels, with their
 # frozen oracles (tests/helpers/oracle_k*.py: K0, K2, K3 and K4 run in
-# Python, the feeds stay native; Stage 3b, Task 5) and under the audit.
+# Python, the feeds stay native; Stage 3b, Task 5).
 
 NON_SHIP = range(10, 30)
 LATE_BUMP = 40
@@ -727,20 +726,15 @@ POSE_AT = 30
 BARE_FROM = 50
 EDGE_FRAMES = 60
 BOP, BOP_FIRER = "Enemy-4", "Friend-1"
-AUDIT_ENV = {"DAUNTLESS_NATIVE_AUDIT": "1"}
 
 
-def _edge_fixture(monkeypatch, host, env=None, oracles=False):
-    """The edge scene, configured by `env` (None: the default) and with the
-    kernels' oracles in place when `oracles`, BEFORE any of the scene's
-    projectiles exist or a shot is fired."""
+def _edge_fixture(monkeypatch, host, oracles=False):
+    """The edge scene, with the kernels' oracles in place when `oracles`,
+    BEFORE any of the scene's projectiles exist or a shot is fired."""
     _first_torpedo_id(monkeypatch)
     scene = _Scene(monkeypatch, host, ON)
     ts = None
     try:
-        if env is not None:
-            nc.configure(env)
-            assert nc.audit_enabled() is (env is AUDIT_ENV)
         if oracles:
             install_oracles(monkeypatch)
         ts = TorpedoScene(scene)
@@ -762,11 +756,6 @@ def edge_scene(monkeypatch, host):
 @pytest.fixture
 def edge_scene_oracles(monkeypatch, host):
     yield from _edge_fixture(monkeypatch, host, oracles=True)
-
-
-@pytest.fixture
-def edge_scene_audit(monkeypatch, host):
-    yield from _edge_fixture(monkeypatch, host, AUDIT_ENV)
 
 
 def _lit_at(system, target):
@@ -901,8 +890,4 @@ def test_feeds_draw_natively_with_the_kernels_oracles(edge_scene_oracles):
     assert nc.k2_phasers.__module__ == oracle_k2.__name__
     _check_edge_frames(edge_scene_oracles)
 
-
-def test_feeds_draw_natively_under_the_audit(edge_scene_audit):
-    assert nc.audit_enabled()
-    _check_edge_frames(edge_scene_audit)
 

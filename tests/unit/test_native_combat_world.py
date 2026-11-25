@@ -87,6 +87,42 @@ def test_set_ship_order_matches_contact_index():
     assert _dump(pSet)["ships"] == []
 
 
+def test_set_row_lists_equal_contact_index_after_add_remove_kill():
+    """A set's record ships and nebulae lists are exactly
+    contact_index.ships_in / nebulae_in (the order occlusion iterates) after
+    every membership change: add, remove, delete (the kill path) and a
+    row-less member (-2, keeping its place). What the deleted mirror
+    audit's set check compared (T20 slice 20-A)."""
+    nc.configure({})
+    pSet = _set("world_lists")
+
+    def check():
+        row = _dump(pSet)
+        assert row["ships"] == [nc._list_entry(o) for o in
+                                contact_index.ships_in(pSet)]
+        assert row["nebulae"] == [nc._list_entry(o) for o in
+                                  contact_index.nebulae_in(pSet)]
+        return row
+
+    a, b, c = (App.ShipClass_Create(n) for n in ("LA", "LB", "LC"))
+    n1 = App.MetaNebula_Create(0.1, 0.2, 0.3, 50.0, 0.4)
+    n2 = App.MetaNebula_Create(0.1, 0.2, 0.3, 50.0, 0.4)
+    for obj, name in ((a, "LA"), (n1, "N1"), (b, "LB"), (c, "LC"),
+                      (n2, "N2")):
+        pSet.AddObjectToSet(obj, name)
+        check()
+    assert check()["nebulae"] == _slots([n1, n2])
+    pSet.RemoveObjectFromSet("LA")
+    check()
+    pSet.RemoveObjectFromSet("N1")
+    assert check()["nebulae"] == _slots([n2])
+    pSet.AddObjectToSet(a, "LA")
+    pSet.DeleteObjectFromSet("LB")
+    assert check()["ships"] == _slots([c, a])
+    forget_row(c)
+    assert check()["ships"] == [nc.REF_UNREPRESENTABLE, _slot(a)]
+
+
 def test_containing_set_is_the_set_handle():
     """Sets register at SetClass init, so an object in a set names it."""
     nc.configure({})
@@ -334,9 +370,6 @@ def test_dials_push_on_step_and_reset(monkeypatch):
     assert _h.combat_dump_globals()["occ_enabled"] == 1
     _assert_globals_match_python()
 
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-
 
 def test_set_globals_rejects_unknown_keys():
     with pytest.raises(ValueError):
@@ -443,20 +476,5 @@ def test_deferred_registration_matches_incremental():
     on_world = _build_world("on")
     assert _normalised(off_world) == _normalised(on_world)
     _assert_globals_match_python()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
-def test_audit_flags_a_bypassed_set_write():
-    nc.configure({})
-    pSet = _set("world_audit")
-    ship = App.ShipClass_Create("Bypassed")
-    import _dauntless_host as _h
-    pSet.AddObjectToSet(ship, "Bypassed")
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    # The door writes the Set row itself (Stage 7d Task 3): a row written
-    # behind its back is what the audit must still see.
-    _h.combat_set_ids(_slot(pSet), nc._fid("ships"), [])
-    nc.audit_mirror()
-    assert ("SetClass", "ships") in nc.audit_failures()

@@ -213,10 +213,6 @@ def _pending_push(which):
     return setup
 
 
-def _audit(w, mp):
-    mp.setattr(nc, "_audit", True)
-
-
 def _rowless_parent(kind):
     def setup(w, mp):
         holder = ws.ShipSubsystem("Holder")
@@ -240,7 +236,6 @@ _FALLBACK_SCENES = {
     # the kernel's own guard covers a nested call. The native path's cover
     # is tests/unit/test_native_start_firing.py; a probe walk itself,
     # tests/unit/test_sensor_probes.py.)
-    "audit": (lambda kind: _audit, "prescan_audit"),
     "rowless_parent": (_rowless_parent, "prescan_gate_row"),
 }
 

@@ -323,6 +323,40 @@ def test_pulse_update_drives_charge_fraction_into_watcher():
     assert mgr.fired, "charge watcher did not fire on downward crossing"
 
 
+
+def test_pulse_record_watch_checks_follow_the_charge_watchers_checks():
+    """A pulse cannon's record `_watch_checks` is its adopted charge
+    watcher's check count (ruling T10-2), followed through the SDK's
+    Add/RemoveRangeCheck; the watcher's value is the record's, so after a
+    K0 step it keeps no `_value` of its own (what the deleted mirror audit
+    checked, T20 slice 20-A; 20-W moves `_checks` to C and re-points the
+    count read here)."""
+    pw = PulseWeapon("Pulse")
+    w = pw.GetChargeWatcher()
+
+    def count():
+        return _sm.get(pw, "_watch_checks")
+
+    assert count() == len(w._checks) == 0
+    first = w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW,
+                            _RecordingEvent())
+    assert count() == len(w._checks) == 1
+    second = w.AddRangeCheck(0.25, FloatRangeWatcher.FRW_ABOVE,
+                             _RecordingEvent())
+    assert count() == len(w._checks) == 2
+    w.RemoveRangeCheck(first)
+    assert count() == len(w._checks) == 1
+    w.RemoveRangeCheck(second)
+    assert count() == len(w._checks) == 0
+    w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _RecordingEvent())
+    _sm.put(pw, _max_charge=10.0)
+    _sm.put(pw, _recharge_rate=1.0)
+    pw.SetChargeLevel(2.0)
+    pw.UpdateCharge(0.5)                # the K0 step
+    assert w.GetWatchedVariable() > 0.2
+    assert count() == len(w._checks) == 1
+    assert "_value" not in w.__dict__
+
 # ── Integration: ConditionPowerBelow flips on a real drain ───────────────────
 
 def test_condition_power_below_flips_status_on_drain():

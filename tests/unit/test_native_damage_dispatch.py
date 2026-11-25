@@ -235,8 +235,6 @@ def test_a_refused_hit_changes_nothing_natively(monkeypatch):
     assert ship.GetHull().GetCondition() == 500.0
     eq.boundary()
     nc.push_mount_order(ship)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_no_hit_point_runs_the_reference():

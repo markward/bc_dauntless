@@ -257,27 +257,45 @@ def test_cloak_completion_and_forced_decloak():
     _no_skips()
 
 
-def test_the_mirror_agrees_after_native_repairs_and_cloaks():
-    """The audit: every field the two pieces wrote back -- the cloak's
-    clock and state, the bay's notified set, the items' conditions -- and
-    every queue change pushed is what the mirror holds."""
+def test_native_repairs_cloaks_and_a_reorder_land_in_the_records():
+    """What the two pieces wrote back -- the cloak's state, the items'
+    conditions -- and a queue reorder are the records' (their oracle was
+    the deleted mirror audit, T20 slice 20-A; ruling T20-1 D6: the records
+    read instead)."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
+        damaged, cloaks = [], []
         for ship in ships[1:]:
             subs = list(iter_subsystems(ship))[2:6]
             for sub in subs:
                 _damage(sub, 0.4)
+                damaged.append((sub, sub.GetCondition()))
             subs[0].SetCondition(0.0)
             cl = ship.GetCloakingSubsystem()
             if cl is not None:
                 cl.StartCloaking()
+                cloaks.append(cl)
         _tick(120)
-        ships[1].GetRepairSubsystem().HandleIncreasePriority(
-            _sm.get(ships[1].GetRepairSubsystem(), "_queue")[-1])
+        assert any(sub.GetCondition() > was for sub, was in damaged[1:]
+                   if sub is not damaged[0][0])
+        for cl in cloaks:
+            assert _sm.get(cl, "_cloak_state") != 0, cl
+        bay = ships[1].GetRepairSubsystem()
+        queue = _sm.get(bay, "_queue")
+        assert len(queue) >= 2, queue
+        # One whose toggle moves it: a waiting one (to the head), else the
+        # head, holding a team (to the tail).
+        waiting = [s for s in queue if not bay.IsBeingRepaired(s)]
+        moved = waiting[-1] if waiting else queue[0]
+        rest = tuple(s for s in queue if s is not moved)
+        # Stock's toggle: one holding a team demotes to the tail, a waiting
+        # one promotes to the head.
+        want = (rest + (moved,) if bay.IsBeingRepaired(moved)
+                else (moved,) + rest)
+        assert want != tuple(queue)
+        bay.HandleIncreasePriority(moved)
+        assert tuple(_sm.get(bay, "_queue")) == want
         _tick(5)
-        nc._failures.clear()
-        nc.audit_mirror()
-        assert nc._failures == []
 
 
 def test_every_queue_reordering_pushes_the_mirrored_order():

@@ -131,7 +131,6 @@ def _hermetic(monkeypatch, tmp_path):
 
 class _Scene:
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
@@ -316,10 +315,7 @@ class _Scene:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -338,7 +334,6 @@ def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
                 scene.close()
     ref, nat = runs
     compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
     assert ref.counts.get("k3_runs", 0) == 0, ref.counts
     assert ref.counts.get("k4_runs", 0) == 0, ref.counts
     # The reference's damage was Python's: the native chain did nothing

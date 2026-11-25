@@ -576,8 +576,6 @@ def test_odd_value_encodings():
         assert dump()["_angular_space"] == held, value
         assert obj_members.get(ship, "_angular_space") == held and \
             type(obj_members.get(ship, "_angular_space")) is int, value
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_nan_speed_flies_natively_with_pythons_bits():
@@ -627,14 +625,12 @@ def test_the_oracle_runs_the_stage_in_python(monkeypatch):
     assert native == python
 
 
-def test_audit_clean_with_native_motion(monkeypatch, tmp_path):
-    """120 GameLoop ticks of combat_stress under DAUNTLESS_NATIVE_AUDIT=1
-    (the mirror audited every tick): clean, the kernel flew the stage,
+def test_native_motion_flies_combat_stress(monkeypatch, tmp_path):
+    """120 GameLoop ticks of combat_stress: the kernel flew the stage,
     nothing went to Python and nothing was refused."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -647,10 +643,8 @@ def test_audit_clean_with_native_motion(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     loop = GameLoop()
-    assert nc.audit_enabled()
     for _ in range(120):
         loop.tick()
-    assert nc.audit_failures() == [], nc.audit_failures()
     counts = nm.counts()
     assert counts["native_calls"] >= 120, counts
     assert _no_row(counts) == NO_ROW, counts
@@ -683,12 +677,8 @@ def test_a_compute_raise_propagates_and_runs_nothing_more(_warp_handler):
     assert after[0] != before[0]        # A: flown in the first segment
     assert after[1] != before[1]        # W: its warp row flew (and arrived)
     assert after[2] == before[2]        # C: never run, natively or not
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     native_motion.tick_all_ship_motion(DT)
     assert [_state(s) for s in ships][2] != before[2]
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():

@@ -104,8 +104,6 @@ def test_py_id_matches_id():
     after = ShipClass()            # registered with it on
     for ship in (before, after):
         assert _h.combat_dump(handle_of(ship))["py_id"] == id(ship)
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 # ── Rows follow _active ──────────────────────────────────────────────────────
@@ -169,8 +167,6 @@ def test_dirty_table_reorders_and_keeps_rows(on, mutate):
             # Its parked record (C runtime phase 2 Task 11c), no dict copy.
             assert "_age" not in t.__dict__ and "_velocity" not in t.__dict__  # owned-guard: the record holds them
             assert _sm.get(t, "_velocity") is not None
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
@@ -216,8 +212,6 @@ def test_duplicate_in_active_leaves_the_table_dirty(on):
     assert nc._h.torpedo_table_is_dirty()
     assert _h.combat_torp_size() == 2
     assert "_k3_row" in t.__dict__ and "_k3_row" in a.__dict__
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     projectiles._active.remove(t)           # [a, t]: one copy left
     nc.torpedo_table_rebuild(projectiles._active)
     assert not nc._h.torpedo_table_is_dirty()
@@ -313,8 +307,6 @@ def test_sdk_setters_push(on, scene):
     _sm.put(t, _age=1.75)
     assert _row(t)["age"].hex() == (1.75).hex()
 
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def _guided(scene):
@@ -356,8 +348,6 @@ def test_update_all_pushes_age_and_velocity(on, scene):
     assert _vec(d["last_tvel"]) == _hex(v.x, v.y, v.z)
     assert d["mount_attributed"] == 1
     assert _vec(d["mount_offset"]) == _hex(0.5, 1.0, -0.25)
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_dropped_target_row_reads_unrepresentable(on, scene):
@@ -368,8 +358,6 @@ def test_dropped_target_row_reads_unrepresentable(on, scene):
     assert _row(t)["target"] == handle_of(target)
     forget_row(target)
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_an_owned_field_refuses_a_value_the_row_cannot_hold(on):
@@ -404,21 +392,14 @@ def test_no_baked_offset_field(on):
 
 # ── Audit ────────────────────────────────────────────────────────────────────
 
-def test_audit_compares_torpedo_rows(on):
+def test_a_stray_dict_value_is_no_second_copy(on):
     a, b = _fire(), _fire()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     # Every member is the record's only copy (C runtime phase 2 Task 11c:
     # the row IS the torpedo's record), so a stray dict value of a member's
     # name is no second copy to disagree with.
     a.__dict__["_age"] = 9.0  # owned-guard: a stray dict value nothing reads
     a.__dict__["_ttl"] = 9.0  # owned-guard: a stray dict value nothing reads
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     assert _sm.get(a, "_age") == 0.0 and _sm.get(a, "_ttl") == 60.0
-    list.append(projectiles._active, Torpedo())   # bypasses the hook
-    nc.audit_mirror()
-    assert ("Torpedo", "order") in nc.audit_failures()
 
 
 def test_lead_accel_k_global_pushed(on):
@@ -567,19 +548,15 @@ def test_a_visual_the_binding_cannot_cast_leaves_no_record(on):
     assert _row(t)["visual"] is None
 
 
-def test_audit_compares_the_visual_record(on):
+def test_a_visual_written_after_create_is_not_honoured(on):
     a = _make_photon()
     projectiles.register(a)
     b = _fire()                           # no model: the default record
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    before = _row(a)["visual"]
+    assert before is not None
     a._glow_size_a = 9.0                  # after Create: not honoured
-    nc.audit_mirror()
-    assert ("Torpedo", "visual") in nc.audit_failures()
-    nc.audit_failures().clear()
+    assert _row(a)["visual"] == before
     a._glow_size_a = 3.0
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     assert b.__dict__.get("_vis_native") == nc.DEFAULT_TORPEDO_VISUAL
 
 

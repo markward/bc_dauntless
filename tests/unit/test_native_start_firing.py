@@ -270,27 +270,21 @@ def test_unusual_attribute_reads_match(cls, fallback):
 
 def test_start_firing_writes_and_pushes_match():
     """The writes land as the Python descriptors' (the same rows and
-    `__dict__` side entries; an owned offset reads back a fresh point) and
-    nothing is left for the audit: the rows are not behind."""
+    `__dict__` side entries; an owned offset reads back a fresh point)."""
     def act(w, mp):
         ph = w.galaxy.GetPhaserSystem()
         ph.StartFiring(w.vorcha, TGPoint3(1.0, 2.0, 3.0))
         d = AttrView(ph)
         held = d["_held_offset"]
         first = (held.x, held.y, held.z, d["_held_target"] is w.vorcha)
-        nc.audit_mirror()
-        fails = list(nc.audit_failures())
         # A second call with the target already listed: no duplicate.
         ph.StartFiring(w.vorcha, None)
-        nc.audit_mirror()
-        return (first, _label(w, _writes(ph)), fails,
-                list(nc.audit_failures()))
+        return (first, _label(w, _writes(ph)))
     _, engine = _pair(_scene("nothing"), act)
-    first, writes, fails, fails2 = engine["outcome"][1]
+    first, writes = engine["outcome"][1]
     assert first == (("float", (1.0).hex()), ("float", (2.0).hex()),
                      ("float", (3.0).hex()), ("bool", True))
     assert writes[3] == [("str", "Vorcha")]
-    assert fails == [] and fails2 == []
 
 
 def test_start_firing_runs_the_real_session():
@@ -500,9 +494,9 @@ def test_a_patch_of_its_own_surface_is_not_seen(patch):
 def test_an_instance_patch_of_can_engage_is_not_seen(rows):
     """C runtime phase 2 Task 11 (programme spec §3.2): StartFiring's
     engageability gate calls the C `_can_engage` (method_table
-    resolve_fixed), with rows and on the fallback (the audit flag: the old
-    body, every gate by name; a row-less target no longer reaches this gate,
-    its detect gate refuses first): an instance patch of it is not called
+    resolve_fixed), with rows and on the fallback (a row-less system: the
+    old body, every gate by name; a row-less target no longer reaches this
+    gate, its detect gate refuses first): an instance patch of it is not called
     and the effects are the unpatched Python body's under the same scene."""
     def patched(seen):
         def setup(w, mp):
@@ -511,7 +505,7 @@ def test_an_instance_patch_of_can_engage_is_not_seen(rows):
                             lambda s, t: _outside_delivery(seen, "engage")
                             or False)
         return setup
-    setup = [] if rows else [lambda w, mp: mp.setattr(nc, "_audit", True)]
+    setup = [] if rows else [_rowless("system")]
     act = _fire_and_report(_PHASERS, _VORCHA)
     seen_py, seen_c = [], []
     fire_diff.run("oracle", _scene("nothing", *setup, patched(seen_py)), act)

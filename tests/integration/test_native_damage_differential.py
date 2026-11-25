@@ -203,7 +203,6 @@ class _World:
     """One arm: the world, the script, the per-step record."""
 
     def __init__(self, mp, env):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         nc.reset()
         eq.reset()
         subsystem_cascade.reset()
@@ -627,9 +626,6 @@ def _arm(monkeypatch, env):
         # The arm runs in developer mode, so a swallowed exception is
         # recorded here rather than vanishing.
         w.swallowed = dev_mode.swallowed_counts()
-        if w.native:
-            nc.audit_mirror()
-            w.audit = list(nc.audit_failures())
         w.damage_counts = dict(getattr(nc, "damage_counts",
                                        lambda: {})())
         App.g_kSetManager.DeleteSet(SET_NAME)
@@ -667,7 +663,6 @@ def test_native_damage_matches_python_for_every_non_kernel_caller(
     assert counts.get("conditions", 0) > 0, counts
     assert counts.get("damage_systems", 0) > 0, counts
     assert counts.get("fallbacks", 0) == 0, counts
-    assert nat.audit == []
     # The deaths' blasts ran to the end. A ship with no ShipProperty makes
     # the SDK's GetDeathExplosionSound raise, which the cascade swallows.
     for arm in (ref, nat):

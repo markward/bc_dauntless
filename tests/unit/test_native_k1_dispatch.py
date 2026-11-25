@@ -15,8 +15,7 @@ tests/fixtures/k1_dispatch/<module>__<test>.<platform>.json.gz, one file per
 test, one entry per arm-run call in call order). A platform with no
 recording skips, naming the missing file (as the goldens, R9). The native
 run must also show that K1 actually ran (its record count), that nothing
-failed to fire for want of the mirror (k1_no_fire all zero), and its mirror
-must still equal the Python at the end (audit_mirror).
+failed to fire for want of the mirror (k1_no_fire all zero).
 """
 from tests.helpers import sub_members as _sm
 from tests.helpers import hit_present_spy
@@ -359,8 +358,6 @@ def _both(monkeypatch, ships, script, ticks, player=None):
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
             counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             assert _h.combat_k1_depth() == 0
         finally:
             w.close()
@@ -1441,8 +1438,6 @@ def _launch_arms(monkeypatch, script, ticks, *, ships=_LAUNCH_SHIPS,
                     if inside is not None:
                         inside(w, t)
             counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             assert _h.combat_k1_depth() == 0
             assert _h.combat_effect_take() == []
         finally:
@@ -2018,7 +2013,7 @@ def _pose_ahead(w):
 def test_warp_engine_slot_write_pushes_arriving(monkeypatch):
     """Every writer of what `arriving` reads pushes it: a warp engine whose
     slide is under way, given to a ship (SetWarpEngineSubsystem), makes its
-    row's `arriving` 1 (FireDumb's hold), and the audit agrees."""
+    row's `arriving` 1 (FireDumb's hold)."""
     from engine.appc.subsystems import WarpEngineSubsystem
     nc.configure({})
     ship = App.ShipClass_Create("Arriver")
@@ -2033,7 +2028,5 @@ def test_warp_engine_slot_write_pushes_arriving(monkeypatch):
     assert _h.combat_dump(h)["arriving"] == 1
     warp._end_dewarp_drive()
     assert _h.combat_dump(h)["arriving"] == 0
-    nc.audit_mirror()
-    assert [f for f in nc.audit_failures() if f[1] == "arriving"] == []
 
 

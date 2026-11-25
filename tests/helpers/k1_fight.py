@@ -194,7 +194,6 @@ class _Scene:
         return self._fire_count("system_session")
 
     def __init__(self, mp, env, ships="8"):
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models, as live: a leaked headless flag from
         # another test gives every ship a nominal radius and changes the fight.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -624,8 +623,6 @@ class _Scene:
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
         self.counts = nc.counts()
         end = nc.damage_counts()
@@ -659,7 +656,6 @@ def _compare(ref, nat):
     assert len(ref.events) == len(nat.events)
     effect_split.compare(ref.queued, nat.queued)
     compare_calls(ref.calls, nat.calls)
-    assert nat.audit == [], nat.audit
     for arm in (ref, nat):
         assert arm.counts["k1_records"] > 0, arm.counts
         assert arm.counts["k1_logged"]["walk_start"] > 0, arm.counts
@@ -920,11 +916,7 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if scene.native:
-            nc.audit_mirror()
-            scene.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
-        else:
-            scene.audit = []
         scene.counts = nc.counts()
         end = nc.damage_counts()
         scene.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}

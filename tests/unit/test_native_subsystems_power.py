@@ -250,18 +250,26 @@ def test_an_instance_power_mode_reaches_the_native_step():
     _no_skips()
 
 
-def test_the_mirror_agrees_after_native_pumps():
-    """The audit: every power field the native piece wrote back is what the
-    mirror holds (no row keeps a write Python never got, or misses one)."""
+def test_native_pumps_and_a_battery_check_land_in_the_record():
+    """What the native piece wrote back is the plant's record, and a check
+    added to its battery watcher is counted there (their oracle was the
+    deleted mirror audit, T20 slice 20-A; ruling T20-1 D6: the record read
+    instead)."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
+        plant = ships[1].GetPowerSubsystem()
+        before = _sm.get(plant, "_main_battery_power")
         _tick(70)
-        ships[1].GetPowerSubsystem().GetMainBatteryWatcher().AddRangeCheck(
+        assert _sm.get(plant, "_main_battery_power") \
+            == plant.GetMainBatteryPower()
+        watcher = plant.GetMainBatteryWatcher()
+        watcher.AddRangeCheck(
             0.25, App.FloatRangeWatcher.FRW_BELOW, App.TGFloatEvent_Create())
+        assert len(watcher._checks) == 1
         _tick(5)
-        nc._failures.clear()
-        nc.audit_mirror()
-        assert nc._failures == []
+        assert watcher.GetWatchedVariable() == (
+            plant.GetMainBatteryPower() / plant.GetMainBatteryLimit())
+        del before
 
 
 def test_the_power_setters_write_the_record_themselves():

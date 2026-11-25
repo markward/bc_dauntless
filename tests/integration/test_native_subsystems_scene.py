@@ -58,11 +58,10 @@ def _clean():
 
 
 def test_combat_scene_runs_every_piece_natively():
-    log, handled, counts, events, skips, rigged, audit = run()
+    log, handled, counts, events, skips, rigged = run()
     assert counts["stages"] == TICKS, counts
     assert len(log) == TICKS
     assert skips == {}, skips
-    assert audit == [], audit
     # Every shield, power, cloak, repair and articulation piece ran
     # natively (articulation: each rigged ship every stage, no Python
     # tick_ship), and their SDK events were queued and delivered inside the
@@ -92,16 +91,6 @@ def test_combat_scene_runs_every_piece_natively():
                for e in evs), "no stage-posted event besides ours"
 
 
-def test_scene_audit_is_clean(monkeypatch):
-    """The scene under the audit: no skip, and every mirrored field the
-    Python objects still hold agrees with its row (the fields the stage
-    writes are owned by the rows, Stage 3a, so they leave the audit)."""
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
-    _log, _handled, _counts, _events, skips, _rigged, audit = run()
-    assert skips == {}, skips
-    assert audit == [], audit
-
-
 def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
     """A face never ramped holds None in Python; its first ramp must land as
     a float even when it is 0.0 (the native stage must not skip it as
@@ -127,9 +116,6 @@ def test_a_ship_whose_shields_start_at_zero_gets_float_ramps():
             for gen in gens:
                 assert all(isinstance(r, float) for r in _sm.get(gen, '_ramp_fraction')), \
                     _sm.get(gen, '_ramp_fraction')
-            nc._failures.clear()
-            nc.audit_mirror()
-            assert list(nc._failures) == [], nc._failures
         finally:
             world.close()
 

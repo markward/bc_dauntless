@@ -143,23 +143,17 @@ def test_failed_self_check_raises(monkeypatch):
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
         nc.configure({})
     assert not nc._enabled
-    assert not nc.audit_enabled()
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         nc.k0_weapons([], DT)           # no entry makes it live (7a)
-    with pytest.raises(RuntimeError, match="self-check.*dist3"):
-        nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert not nc.audit_enabled()
 
 
 def test_conftest_reset_keeps_the_mirror_live(monkeypatch):
     """At a test's start (the autouse reset just ran) the mirror is live and
     fire control native."""
     from tests.conftest import _reset_leakable_engine_globals
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     _reset_leakable_engine_globals()
     assert nc._enabled
     nc._require_live()
-    assert not nc.audit_enabled()
 
 
 def test_lock_latch_has_one_owner():

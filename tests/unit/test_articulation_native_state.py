@@ -178,32 +178,9 @@ def test_an_unencodable_rig_is_a_counted_refusal(bop):
         _stage(3)
         assert native_subsystems.articulation_refusals()["rig"] == 3
         assert _hex_native(bop)[0] == held
-        nc._failures.clear()
-        nc.audit_mirror()
-        assert nc.audit_failures() == []        # the mark is what is due
     finally:
         articulated_part.restore(snap)
     assert not _h.combat_rig_unrepresentable(LEAF)
-
-
-def test_the_audit_covers_detached_and_state(bop):
-    """The severed parts (Python's, pushed) and the state's mark. The rig
-    and the leaf are C's own since C runtime phase 2 Task 16 (the store
-    pushes its rigs, the leaf is the record's member): no Python copy to
-    audit them against."""
-    _stage(2)
-    h = handle_of(bop)
-    nc._failures.clear()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    _h.combat_set_art_detached(h, ["left wing"])
-    _h.combat_set_art_state_unrepresentable(h)
-    nc._failures.clear()
-    nc.audit_mirror()
-    failures = set(nc.audit_failures())
-    for want in (("ShipClass", "art_detached"), ("ShipClass", "art_state")):
-        assert want in failures, (want, failures)
-    nc._failures.clear()
 
 
 # ── Task 13: the pose state is owned by C++ (spec §6.3-6.4) ─────────────────

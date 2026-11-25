@@ -31,7 +31,6 @@ from tests.helpers.subsystem_stage import tick_subsystem
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 
-
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
@@ -322,17 +321,6 @@ def test_stale_handle_after_clear_unregisters_silently():
     nc.drain()                                  # the drain swallows it
 
 
-def test_configure_audit_values():
-    """configure() makes the mirror live and reads only the audit (there
-    is no switch since Stage 3b: tests/unit/test_switch_deleted.py)."""
-    nc.configure({})
-    assert nc._enabled and not nc.audit_enabled()
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc._enabled and nc.audit_enabled()
-    nc.configure({})
-    assert nc._enabled and not nc.audit_enabled()
-
-
 def test_game_loop_makes_the_mirror_live():
     from engine.core.loop import GameLoop
     nc._unconfigure()
@@ -356,53 +344,6 @@ def test_self_check_names_the_mismatch(monkeypatch):
     assert not nc._enabled
     reason = nc._self_check()
     assert reason is not None and "dist3" in reason
-
-
-def test_failed_self_check_leaves_the_audit_off(monkeypatch):
-    """DAUNTLESS_NATIVE_AUDIT=1 on an interpreter whose math.dist differs:
-    configure raises and the audit stays off -- else GameLoop.tick audits
-    never-pushed rows every tick and records every field as a failure."""
-    real = math.dist
-    monkeypatch.setattr(math, "dist",
-                        lambda a, b: math.nextafter(real(a, b), math.inf))
-    nc._unconfigure()
-    with pytest.raises(RuntimeError, match="self-check"):
-        nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert not nc._enabled
-    assert not nc.audit_enabled()
-
-
-def test_audit_mirror_flags_a_bypassed_write():
-    """A MIRRORED field (Python's dict copy pushed to the row) written
-    behind its descriptor. Since Stage 7b Task 4 a sensor's range is owned
-    (no dict copy to bypass), since 7c Task 2 a ship's `_stationary` and
-    since 7d Task 5 an object's `_containing_set` and since C runtime phase
-    2 Task 16 a ship's articulation leaf (its record member), so a ship's
-    severed parts (part_severance's `_parts_detached`, pushed into the row)
-    stand in, audited as `art_detached`."""
-    nc.configure({})
-    ship = App.ShipClass_Create()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    ship.__dict__["_parts_detached"] = {"bypassed part"}
-    nc.audit_mirror()
-    assert ("ShipClass", "art_detached") in nc.audit_failures()
-
-
-def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
-    """Under DAUNTLESS_NATIVE_AUDIT=1 every GameLoop.tick ends with
-    audit_mirror(); without the audit, it does not."""
-    from engine.core.loop import GameLoop
-    ship = App.ShipClass_Create()      # a pushed field: as the test above
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
-    loop = GameLoop()
-    ship.__dict__["_parts_detached"] = {"bypassed part"}
-    loop.tick()
-    assert nc.audit_failures() == []
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
-    loop = GameLoop()
-    loop.tick()
-    assert ("ShipClass", "art_detached") in nc.audit_failures()
 
 
 def test_unencodable_value_raises_and_keeps_the_row():
@@ -458,8 +399,6 @@ def test_unregistered_referent_is_unrepresentable_not_none():
     ship._sensor_subsystem = None
     assert _dump(ship)["_sensor_subsystem"] == -1
     ship._cloaking_subsystem = _FakeSensors()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_containing_set_is_the_set_or_unrepresentable():
@@ -598,12 +537,10 @@ def test_hidden_ref_field_raises_while_unconfigured_too():
 def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():
     """Torpedo is row-less by design (its own table mirrors it)."""
     from engine.appc.projectiles import Torpedo
-    for env in ({}, {"DAUNTLESS_NATIVE_AUDIT": "1"}):
-        nc.configure(env)
-        torp = Torpedo()
-        assert handle_of(torp) is None
-        assert nc.slot(torp) is None
-        nc.reset()
+    nc.configure({})
+    torp = Torpedo()
+    assert handle_of(torp) is None
+    assert nc.slot(torp) is None
 
 
 def test_forget_rows_drops_every_stale_handle_at_once():

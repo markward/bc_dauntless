@@ -357,9 +357,13 @@ def test_severed_parts_are_pushed(scene):
     assert _row(bop)["art_detached"] == []
 
 
-def test_the_mirror_audit_agrees_after_every_push(scene):
-    """The audit re-derives each field and global from Python: every push
-    above leaves it clean."""
+def test_every_push_lands_together_and_a_dropped_row_unsets_the_player(
+        scene):
+    """Every input pushed above, made together, lands in the record and
+    the globals; the player's row dropped (row-less), the player global
+    reads -1 and the dev override stays. (Its oracle was the deleted
+    mirror audit, T20 slice 20-A; ruling T20-1 D6: the record read
+    instead.)"""
     from engine.core.game import Game, _set_current_game
     bop, galaxy = scene
     bop.SetTarget(galaxy)
@@ -368,8 +372,12 @@ def test_the_mirror_audit_agrees_after_every_push(scene):
     _set_current_game(game)
     game.SetPlayer(bop)
     articulation.set_dev_override("cruise")
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    row = _row(bop)
+    assert row["has_target"] == 1
+    assert row["alert_level"] == App.ShipClass.YELLOW_ALERT
+    assert _globals()["player_handle"] == handle_of(bop)
+    assert _globals()["art_dev_override"] == STATES.index("cruise")
     forget_row(bop)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    assert _globals()["player_handle"] == -1
+    assert _globals()["art_dev_override"] == STATES.index("cruise")
+    assert _row(galaxy)["has_target"] == 0

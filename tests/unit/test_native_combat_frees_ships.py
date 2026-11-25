@@ -170,8 +170,6 @@ def test_a_ship_the_test_still_holds_stays_alive_and_readable(monkeypatch):
     after = (_xyz(vorcha.GetWorldLocation()), vorcha.GetHull().GetCondition(),
              _xyz(vorcha.GetVelocityTG()), vorcha.GetName())
     assert after == before
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
     del vorcha
     _collect()
     assert _alive(refs) == []

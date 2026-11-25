@@ -202,8 +202,6 @@ def test_k2_fields_write_through(arena):
         float(weapon_subsystems.BEAM_DWELL_FLUSH_S).hex()
     assert float(got["SHIELD_ELLIPSOID_AXIS_SCALE"]).hex() == \
         float(combat.SHIELD_ELLIPSOID_AXIS_SCALE).hex()
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_class_flags_for_non_ship_objects(arena):
@@ -244,8 +242,6 @@ def test_set_max_shields_pushes_has_shields(arena):
     assert _dump(fresh)["has_shields"] == 0
     fresh.SetMaxShields(0, 3.0)
     assert _dump(fresh)["has_shields"] == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_an_overridden_has_shields_does_not_move_the_row():
@@ -269,8 +265,6 @@ def test_an_overridden_has_shields_does_not_move_the_row():
     assert _dump(good)["has_shields"] == 1
     odd.SetMaxShields(0, 0.0)
     assert _dump(odd)["has_shields"] == 0
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_tracked_instances_version_bumps():
@@ -343,12 +337,12 @@ def test_session_ship_instances_is_tracked():
     assert isinstance(s.ship_instances, dict)
 
 
-def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
-    """120 ticks of the busiest dev scene, K2 fields included."""
+def test_combat_stress_writes_the_k2_fields(monkeypatch, tmp_path):
+    """120 ticks of the busiest dev scene: the phaser banks' K2 fields
+    moved in their records."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "6")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -382,8 +376,6 @@ def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
         host_loop._advance_weapons(live, TICK_DELTA)
         host_loop._advance_combat(live, TICK_DELTA, player=player,
                                   push_render_data=False)
-        nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     assert any(_dump(b)["_dwell"] != 0.0 or _dump(b)["_beam_on_countdown"] != 0.0
                for s in ships if s.GetPhaserSystem() is not None
                for b in (s.GetPhaserSystem().GetWeapon(i)

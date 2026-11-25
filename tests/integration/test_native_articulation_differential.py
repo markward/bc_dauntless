@@ -194,7 +194,6 @@ def test_articulation_bit_exact(monkeypatch):
         assert a == b, "tick %d differs:\n oracle %r\n native %r" % (
             tick, a, b)
     compare(ref.scene.rec, nat.scene.rec)
-    assert nat.scene.audit == [], nat.scene.audit
     # The oracle's own tick_ship ran in the reference, the native piece in
     # the native arm (no row-less ship; the engine has no Python step since
     # Stage 3e Task 11).

@@ -144,11 +144,6 @@ def _cruise(bop):
     assert nc._posed_flag(bop) == 1
 
 
-def _audit_clean():
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-
-
 def _wing_cannon(bop):
     """A subsystem whose mount resolves to a wing (non-vacuous slot)."""
     names = articulation.posed_part_names(bop)
@@ -203,7 +198,6 @@ def test_pose_table_matches_articulation_poses(scene):
         else:
             assert _row(bop)["part_poses"] == []
     assert seen_mid
-    _audit_clean()
 
 
 def test_unposed_ship_pushes_empty_table(scene):
@@ -214,7 +208,6 @@ def test_unposed_ship_pushes_empty_table(scene):
     articulation.force_pose(bop, None)
     assert nc._posed_flag(bop) == 0
     assert _row(bop)["part_poses"] == []
-    _audit_clean()
 
 
 def test_detached_bit_pushed_synchronously_on_sever(scene):
@@ -228,7 +221,6 @@ def test_detached_bit_pushed_synchronously_on_sever(scene):
     _assert_table_matches(bop)
     part_severance.reset_ship(bop)
     assert [e[3] for e in _row(bop)["part_poses"]] == [False, False]
-    _audit_clean()
 
 
 def test_deferred_registration_pushes_tables_and_mount_order():
@@ -270,7 +262,6 @@ def test_slot_matches_live_part(scene):
     imp = bop.GetImpulseEngineSubsystem()
     assert physical_parents.property_of(imp).GetPhysicalParent() == LEAF
     assert _row(imp)["part_slot"] == -1
-    _audit_clean()
 
 
 def test_unresolved_leaf_is_never_resolved(scene):
@@ -425,7 +416,6 @@ def test_slot_resolved_before_model_learned_reads_stale_after(
     row = _row(sub)
     assert (row["part_slot"], row["part_gen"]) == (
         names.index(other), _h.combat_part_gen())
-    _audit_clean()
 
 
 def test_property_rename_under_preview_reads_stale(scene, monkeypatch):
@@ -453,7 +443,6 @@ def test_property_rename_under_preview_reads_stale(scene, monkeypatch):
     row = _row(sub)
     assert (row["part_slot"], row["part_gen"]) == (
         _expected_slot(bop, sub), _h.combat_part_gen())
-    _audit_clean()
 
 
 def test_subsystem_moved_to_another_ship_reads_stale(scene):
@@ -492,7 +481,6 @@ def test_mount_order_matches_iter_subsystems(scene):
     galaxy.SetCloakingSubsystem(cloak)
     assert _row(galaxy)["mount_order"] == _handles(
         combat._iter_subsystems(galaxy))
-    _audit_clean()
 
 
 def test_new_subsystem_slot_is_stale_until_resolved(scene):
@@ -568,34 +556,6 @@ def test_before_configure_pushes_nothing(monkeypatch):
                 and n not in ("handle_of", "art_leaf")] == []
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
-
-
-def test_audit_mirror_compares_pose_table(scene):
-    bop, galaxy = scene
-    _cruise(bop)
-    nc.resolve_stale_part_slots([bop, galaxy])
-    _audit_clean()
-    h = handle_of(bop)
-    table = _row(bop)["part_poses"]
-    r, t, identity, det = table[0]
-    bad = [(tuple(r[:8]) + (r[8] + 1e-12,), t, identity, det)] + table[1:]
-    _h.combat_set_part_poses(h, bad)
-    nc.audit_mirror()
-    assert ("ShipClass", "part_poses") in nc.audit_failures()
-
-
-def test_audit_mirror_compares_slots_and_mount_order(scene):
-    bop, galaxy = scene
-    _cruise(bop)
-    nc.resolve_stale_part_slots([bop, galaxy])
-    sub, _names = _wing_cannon(bop)
-    sh = handle_of(sub)
-    _h.combat_set_part_slot(sh, -1, nc.part_gen())      # fresh, wrong
-    _h.combat_set_mount_order(handle_of(galaxy), [])
-    nc.audit_mirror()
-    failures = nc.audit_failures()
-    assert (type(sub).__name__, "part_slot") in failures
-    assert ("ShipClass", "mount_order") in failures
 
 
 # ── The pending set (phase 6 A3): resolve_stale_part_slots is O(1) when no

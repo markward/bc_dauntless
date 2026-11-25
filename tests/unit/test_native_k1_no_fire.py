@@ -109,8 +109,6 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         assert a.GetNumReady() == 1 and b.GetNumReady() == 1
         assert _sm.get(torps, '_force_update') is True               # not consumed
         assert c["k1_logged"]["tube_launch"] == 0
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
         # The control (checkpoint A sweep A8a): the tube back in step, the
         # same walk launches, and the spy sees the launch's registration,
         # so `spawned == []` above is a live answer.
@@ -144,8 +142,6 @@ def test_no_fire_after_shot_keeps_shot(monkeypatch):
         assert a.GetNumReady() == 0 and b.GetNumReady() == 1
         assert _sm.get(torps, '_last_weapon_idx') == 0
         assert _sm.get(torps, '_force_update') is True
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], nc.audit_failures()
     finally:
         w.close()
 

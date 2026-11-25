@@ -61,7 +61,6 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
             for h, o in nc.row_objects()
             if handle_of(o) == h
             and not any(o is x for x in objs)]
-    audit = nc._audit
     nc._unconfigure()
     # Registered unconfigured (deferred), then configured: every kept object
     # gets its handle before any row is pushed (a ref pushed before its
@@ -69,7 +68,6 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
     for kind, o in keep:
         nc.register(o, kind)
     nc._go_live()
-    nc._audit = audit
     # The AI nodes' records outlive the wipe (C runtime phase 2 Task 17:
     # native objects, not mirror rows), so their ship references name the
     # old Object rows: written again from their keeps, as each node's

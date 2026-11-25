@@ -28,8 +28,7 @@ step (host_loop._advance_combat), and compares after every tick:
 
 The native arm must also show that K2 really walked (its record count:
 one DONE a session since Stage 3b, no Python mid-kernel; what the mirror
-cannot represent is a counted refusal, counts()["k2_refusals"]), and its
-mirror must still equal the Python at the end (audit_mirror).
+cannot represent is a counted refusal, counts()["k2_refusals"]).
 """
 from tests.helpers import sub_members as _sm
 from tests.helpers import hit_present_spy
@@ -388,8 +387,6 @@ def _both(monkeypatch, ships, script, ticks, instances=None, setup=None):
                     w.tick(before=lambda w, t=t: script(w, t))
                 if native:
                     counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
                     assert not _h.combat_k2_open()
             finally:
                 w.close()
@@ -617,8 +614,6 @@ def _native_only(monkeypatch, ships, script, ticks, instances=None,
             for t in range(ticks):
                 w.tick(before=lambda w, t=t: script(w, t))
             counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
     return w, counts
@@ -773,27 +768,6 @@ def test_iids_sent_only_when_their_key_changes(monkeypatch):
             assert sent == [("begin", {}), ("begin", None)], sent
         finally:
             w.close()
-
-
-def test_audit_mode_runs_the_kernel(monkeypatch):
-    """With DAUNTLESS_NATIVE_AUDIT=1 the kernel still runs (Stage 3b §4.5:
-    the audit no longer stands K2 down; its can_detect is the kernel's own),
-    and the fight still matches."""
-
-    def setup(w, mp):
-        if w.native:
-            nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-            assert nc.audit_enabled()
-
-    def script(w, t):
-        if t == 0:
-            w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
-
-    ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 60,
-                              setup=setup)
-    assert _calls(ref, "beam_contact")
-    assert counts["k2_records"] == 60, counts
-    assert not _refusals(counts), counts
 
 
 def test_forced_part_pose_ship_runs_natively(monkeypatch):
@@ -2126,8 +2100,6 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
             assert raised == [1]
             assert not _h.combat_k2_open()
             assert _h.combat_k2_rests() == []
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_batched_contacts"]
             del log[:]
             w.tick()
@@ -2271,15 +2243,11 @@ def test_raise_in_the_drain_stops_it_then_the_fight_goes_on(monkeypatch):
             assert _h.combat_k2_rests() == []
             assert tried.count(raise_at) == 1
             assert nc.counts()["k2_present_python"] == 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             # ... and the fight goes on natively.
             before = nc.counts()["k2_records"]
             w.tick()
             assert nc.counts()["k2_records"] > before
             assert tried.count(raise_at + 1) > 0
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
 
@@ -2342,14 +2310,10 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
             assert Hooked.asked > 0
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_records"]
             w.tick()                                # the next tick runs
             assert nc.counts()["k2_records"] > before
             assert not _h.combat_k2_open()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
 

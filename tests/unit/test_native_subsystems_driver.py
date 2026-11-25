@@ -37,16 +37,13 @@ def _clean():
     articulated_part.reset()
 
 
-def _world(mp, audit=False):
+def _world(mp):
     mp.setenv("DAUNTLESS_COMBAT_SHIPS", "2")
     App.g_kTimerManager._time = 0.0
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    env = {}
-    if audit:
-        env["DAUNTLESS_NATIVE_AUDIT"] = "1"
-    nc.configure(env)
+    nc.configure({})
     # Every ship rigged: its native ARTICULATION piece steps it every tick,
     # and its parts swing (the after-walk render push runs) for the first
     # two seconds.
@@ -173,28 +170,22 @@ def test_a_dropped_row_skips_its_pieces(capsys):
             assert "persists" in line, line
 
 
-def test_a_skip_is_an_audit_failure():
-    """Under DAUNTLESS_NATIVE_AUDIT=1 every skip is an audit failure (ruling
-    R8-1): a generator with no row (forget_rows) reads unrepresentable from
-    its
-    ship (a REF skip) and from the plant's consumer list (the whole plant
-    is a CONSUMER skip), and the stage never calls a Python copy for
-    either."""
+def test_a_skip_is_counted():
+    """Every skip is counted (ruling R8-1): a generator with no row
+    (forget_rows) reads unrepresentable from its ship (a REF skip) and from
+    the plant's consumer list (the whole plant is a CONSUMER skip), and the
+    stage never calls a Python copy for either."""
     from engine.appc.ship_iter import iter_non_rock_ships
     with pytest.MonkeyPatch.context() as mp:
-        _world(mp, audit=True)
+        _world(mp)
         ship = list(iter_non_rock_ships())[1]
         gen = ship.GetShields()
         # The world's queued entries are skipped as gone (not pinned here).
         forget_row(gen, pending_ok=True)
-        nc._failures.clear()
         native_subsystems.reset_counts()
         game_loop._update_ship_subsystems()
-        failures = list(nc._failures)
         skips = native_subsystems.skip_counts()
     assert skips == {("SHIELD", "REF"): 1, ("POWER", "CONSUMER"): 1}, skips
-    assert ("subsystem stage", "skip SHIELD REF") in failures, failures
-    assert ("subsystem stage", "skip POWER CONSUMER") in failures, failures
 
 
 def test_the_entry_kinds_are_the_queues_stage_kinds():

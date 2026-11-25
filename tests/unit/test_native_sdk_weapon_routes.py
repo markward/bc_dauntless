@@ -142,8 +142,6 @@ def test_can_fire_is_native_and_clears_depleted(monkeypatch):
             _h.combat_k1_reset_counts()
             nat = k1._norm(_can_fire_sweep(w))
             counts = nc.counts()
-            nc.audit_mirror()
-            assert nc.audit_failures() == [], nc.audit_failures()
         finally:
             w.close()
     ref = k1._expect("rows", {"rows": nat})["rows"]

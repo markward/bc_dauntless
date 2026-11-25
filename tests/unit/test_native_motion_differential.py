@@ -314,8 +314,6 @@ def test_native_equals_python_on_random_scripted_ships():
         assert not any(counts["motion_refusals"].values()), (seed, counts)
         # One call a tick: nothing stopped the walk.
         assert counts["native_calls"] == TICKS, (seed, counts)
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], seed
         totals["native_calls"] += counts["native_calls"]
         totals["motion_warp_rows"] += counts["motion_warp_rows"]
         # Ship-ticks a turn goal owned the setpoint at the end of.
