@@ -25,6 +25,7 @@ from engine.appc.placement import Waypoint
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem
 from engine.core import stub_telemetry
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -49,7 +50,7 @@ def _ship(name="Ship", loc=(0.0, 0.0, 0.0), radius=20.0):
     s = ShipClass_Create(name)
     h = HullSubsystem("Hull")
     h.SetMaxCondition(1e9)
-    s._hull = h
+    ship_members.put(s, _hull=h)
     s.SetWorldLocation(TGPoint3(*loc))
     s.SetRadius(radius)
     return s

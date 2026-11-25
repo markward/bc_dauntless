@@ -31,6 +31,7 @@ import _dauntless_host as _h
 
 import App
 from engine.appc import native_combat as nc
+from tests.helpers import ship_members
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -229,7 +230,7 @@ def test_a_held_node_of_a_retired_ai_tree_keeps_answering():
     nid = leaf.GetID()
     h = _h.handle_of(leaf)
     ai_teardown.tear_down(ship)
-    assert getattr(ship, "_ai", None) is None
+    assert ship_members.get(ship, "_ai", None) is None
     del root
     gc.collect()
     nc.drain()

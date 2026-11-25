@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -980,8 +981,8 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         check(torps, _hexes3(manual))                         # Manual Aim
         galaxy.UseTargetOffsetTG(0)
         check(torps, _hexes3(held))                           # off again
-        galaxy._use_target_offset = True      # the flag, no manual offset
-        assert galaxy._manual_target_offset is None
+        ship_members.put(galaxy, _use_target_offset=True)      # the flag, no manual offset
+        assert ship_members.get(galaxy, "_manual_target_offset") is None
         check(torps, _hexes3(held))
 
         # A firing ship that is not a ShipClass: Python's probe found no

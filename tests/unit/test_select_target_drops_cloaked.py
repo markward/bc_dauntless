@@ -34,6 +34,7 @@ from engine.appc.subsystems import (
 )
 from tests.helpers.cloak_geometry import (
     inside_gu, outside_gu, sensorless_gu)
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -59,8 +60,8 @@ def _isolate():
 
 def _kitted_ship(x, y, z, cloak=False):
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
-    s._shield_subsystem = ShieldSubsystem("Shd")
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _shield_subsystem=ShieldSubsystem("Shd"))
     if cloak:
         s.SetCloakingSubsystem(CloakingSubsystem("Cloaking Device"))
     return s

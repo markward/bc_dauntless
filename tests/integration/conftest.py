@@ -9,6 +9,7 @@ import App
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.math import TGPoint3
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _setup_input_chain(ship):
@@ -110,7 +111,7 @@ def target_ship_at(combat_set, monkeypatch):
         tgt = ShipClass_Create("Target")
         hull = HullSubsystem("Hull")
         hull.SetMaxCondition(hull_max)
-        tgt._hull = hull
+        ship_members.put(tgt, _hull=hull)
         tgt.SetWorldLocation(TGPoint3(x, y, z))
         obj_members.set_containing_set(tgt, combat_set)
         obj_members.put(tgt, _radius=radius)
@@ -125,6 +126,6 @@ def target_ship_at(combat_set, monkeypatch):
             shields = ShieldSubsystem("Shields")
             for f in range(ShieldProperty.NUM_SHIELDS):
                 shields.SetMaxShields(f, shields_strength)
-            tgt._shield_subsystem = shields
+            ship_members.put(tgt, _shield_subsystem=shields)
         return tgt
     return make

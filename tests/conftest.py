@@ -1048,7 +1048,7 @@ def _reset_leakable_engine_globals():
     # record refuses to answer) counts as none.
     def _has_ai(o):
         try:
-            return _dauntless_host.ship_field(o, "_ai") is not None
+            return _dauntless_host.ship_members(o, "_ai") is not None
         except (RuntimeError, ValueError):
             return False
     had_ai_ship = any(

@@ -15,6 +15,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ship_members
 
 EMITTER = TGPoint3(0.0, 0.0, 0.0)
 AIM = TGPoint3(0.0, 1.0, 0.0)
@@ -81,8 +82,8 @@ def _shield(ship):
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 1000.0)
-    ship._hull = HullSubsystem("Hull")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("Hull"))
+    ship.GetHull().SetMaxCondition(1000.0)
     ship.SetShieldSubsystem(ss)
     ship._shield_hull_box = ((0.0, 0.0, 0.0), (4.0, 4.0, 4.0))
 

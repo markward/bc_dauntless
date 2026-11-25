@@ -20,6 +20,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers.hit_present_spy import present
+from tests.helpers import ship_members
 
 # HIT_PRESENT's hull visual is native (Stage 9+10 Task D5: hit_present.h
 # hull_impact_visual): the anchor is the instance's own world->body of the
@@ -56,8 +57,8 @@ def _clear(monkeypatch):
 
 def _ship():
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(10000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(10000.0)
     ss = ShieldSubsystem("Shield Generator")
     ss.TurnOff()                      # let damage reach the hull
     s.SetShieldSubsystem(ss)

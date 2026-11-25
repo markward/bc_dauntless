@@ -42,6 +42,7 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers import ship_members
 
 
 def forget_row(*objs, pending_ok: bool = False) -> None:
@@ -114,9 +115,9 @@ def ship_before_configure(name: str):
         sub = cls(label)
         sub.SetParentShip(ship)
         if isinstance(sub, ss.PoweredSubsystem) \
-                and sub not in ship._powered_consumers:
-            ship._powered_consumers = list(ship._powered_consumers) + [sub]
-        setattr(ship, attr, sub)
+                and sub not in ship_members.get(ship, "_powered_consumers"):
+            ship_members.put(ship, _powered_consumers=list(ship_members.get(ship, "_powered_consumers")) + [sub])
+        ship_members.put(ship, **{attr: sub})
         if attr == "_tractor_beam_system":
             sub.TurnOn()
     return ship

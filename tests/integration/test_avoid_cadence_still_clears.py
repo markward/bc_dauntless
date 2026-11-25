@@ -23,6 +23,7 @@ from engine.appc.subsystems import HullSubsystem
 from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ai_driver import tick_all_ai
 from engine.appc.objects import PhysicsObjectClass
+from tests.helpers import ship_members
 
 
 # [scans, scans that returned an override], counted at the shipped scan's
@@ -104,7 +105,7 @@ def _scene():
     charger = ShipClass_Create("Charger")
     h = HullSubsystem("Hull")
     h.SetMaxCondition(1e9)
-    charger._hull = h
+    ship_members.put(charger, _hull=h)
     charger.SetWorldLocation(TGPoint3(0, 260, 0))
     charger.SetRadius(20.0)
     pSet.AddObjectToSet(charger, "Charger")

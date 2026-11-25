@@ -15,6 +15,7 @@ from engine.appc.events import (
 )
 from engine.core import ids
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def test_a_weak_entry_leaves_the_registry_with_its_object():
@@ -123,7 +124,7 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
     # A real ship: tear_down reads and detaches its AI root through the
     # ship's C functions (C runtime phase 2 Task 13 fix round 1).
     ship = App.ShipClass_Create("Torn")
-    ship._ai = node            # the raw root write (no retire, no ET_AI_DONE)
+    ship_members.put(ship, _ai=node)            # the raw root write (no retire, no ET_AI_DONE)
     try:
         ai_teardown.tear_down(ship)
         assert ship.GetAI() is None

@@ -6,6 +6,7 @@ import math
 
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ship_members
 
 DEFAULT_HALF = (1.0, 3.0, 0.5)
 
@@ -18,7 +19,7 @@ def make_shielded_ship(name="Target", face_max=1.0e5, hull_max=1.0e6,
     ship = ShipClass_Create(name)
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):

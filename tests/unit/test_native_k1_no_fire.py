@@ -25,6 +25,7 @@ from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E4
 import math
 
 import pytest
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -333,7 +334,7 @@ def test_walk_offset_value_stamped_natively(monkeypatch):
         first = offs[0]
         assert all(xyz(o) == xyz(first) for o in offs)  # one value
         assert isinstance(first, TGPoint3)
-        assert first is not galaxy._manual_target_offset
+        assert first is not ship_members.get(galaxy, "_manual_target_offset")
         assert first is not offs[1]                     # fresh reads
         assert xyz(first) == xyz(pick)
         assert not hasattr(type(g), "_live_held_offset")

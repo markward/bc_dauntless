@@ -268,8 +268,8 @@ _register(("_mode", "_engage_state", "_was_firing", "_next_emitter_index"),
 _register(("_target_list", "_fire_held", "_force_update", "_last_weapon_idx",
            "_last_group_fired", "_group_fire_mode", "_held_target",
            "_held_offset", "_single_fire"), _sub)
-# Weapons. `_target` is ShipClass's too (Task 13); `_target_offset` a
-# torpedo's too: their attributes.
+# Weapons. `_target` is ShipClass's too (Task 13: wrapped in the ships
+# section below); `_target_offset` a torpedo's too: their attributes.
 _register(("_target", "_target_offset", "_fire_timer", "_depleted",
            "_cooldown_remaining", "_beam_on_countdown", "_dwell", "_firing"),
           _sub)
@@ -314,13 +314,31 @@ for _n in ("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
 # `chunk_row`): wrapped onto the ship motion entry below.
 
 # ── Tasks 13-14: ships ───────────────────────────────────────────────────────
+def _ship(name, then=None):
+    """`name` from a ShipClass's native record (C runtime phase 2 Task 13;
+    the test-only raw read by name, tests/helpers/ship_members.py: T20 slice
+    20-S deleted the attribute bridge), else `then(obj)` (an attribute read
+    by default)."""
+    then = then or _attr(name)
+
+    def entry(obj):
+        from tests.helpers import ship_members
+        if ship_members.is_ship_member(obj, name):
+            return ship_members.get(obj, name)
+        return then(obj)
+    entry.__name__ = "ship" + name
+    return entry
+
+
 _register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
-           "_powered_consumers"))
-# The weapon slots of a ship with no native record (oracle_k0's walk of a
-# test's forget_row'd ship, whose C getters refuse: ruling T14-1): the
-# bridge's owned descriptors, a test-only read until Task 20 (ruling T13-1).
+           "_powered_consumers"), _ship)
+# The weapon slots, also of a ship with no native record (oracle_k0's walk
+# of a test's forget_row'd ship, whose C getters refuse: ruling T14-1): the
+# record's raw read.
 _register(("_phaser_system", "_pulse_weapon_system", "_tractor_beam_system",
-           "_torpedo_system"))
+           "_torpedo_system"), _ship)
+# `_target`: a ship's record's; a weapon's its own record member (Task 11).
+REGISTRY["_target"] = _ship("_target", REGISTRY["_target"])
 # Ship motion (Task 14).
 _register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
            "_speed_setpoint", "_target_angular_velocity_setpoint",

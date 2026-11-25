@@ -203,7 +203,7 @@ def _drive_hull(ship, fraction):
     """Set the hull's condition and deliver the watcher crossing (queued
     for the tick boundary, engine/appc/effect_queue.py)."""
     from engine.appc import effect_queue
-    ship._hull.SetCondition(ship._hull.GetMaxCondition() * fraction)
+    ship.GetHull().SetCondition(ship.GetHull().GetMaxCondition() * fraction)
     effect_queue.boundary()
 
 
@@ -226,7 +226,7 @@ def test_a_child_also_watched_from_outside_is_kept_and_still_works(
         b.SetAI(holder)
     inst = child._instance
     assert inst is not None
-    checks = [(a._hull.GetConditionWatcher(), rid)
+    checks = [(a.GetHull().GetConditionWatcher(), rid)
               for rid in inst.dWatchInfo.values()]
     assert checks
     del inst
@@ -291,7 +291,7 @@ def test_a_partial_graft_keeps_a_kept_nodes_children_and_releases_the_rest(
     ship.SetAI(old)
     child_a = weakref.ref(_child_of(cond_a))
     child_b = _child_of(cond_b)
-    watcher = ship._hull.GetConditionWatcher()
+    watcher = ship.GetHull().GetConditionWatcher()
     (rid_a,) = child_a()._instance.dWatchInfo.values()
     (rid_b,) = child_b._instance.dWatchInfo.values()
     new = ai.PriorityListAI_Create(ship, "New")

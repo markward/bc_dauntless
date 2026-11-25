@@ -14,6 +14,7 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -34,8 +35,8 @@ def _kitted_ship(x, y, z):
     unconditional pShip.GetShields().GetShieldPercentage() lookup doesn't
     NPE on Phase-1 ships that don't auto-populate subsystems."""
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
-    s._shield_subsystem = ShieldSubsystem("Shd")
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _shield_subsystem=ShieldSubsystem("Shd"))
     return s
 
 
@@ -128,6 +129,6 @@ def test_damage_event_accumulates_via_broadcast_handler():
     App.g_kEventManager.AddEvent(evt)
 
     # Damage gets recorded — expressed as fraction of hull max.
-    expected = 150.0 / ours._hull.GetMaxCondition()
+    expected = 150.0 / ours.GetHull().GetMaxCondition()
     assert b.GetObjID() in inst.dDamageReceived
     assert abs(inst.dDamageReceived[b.GetObjID()] - expected) < 1e-9

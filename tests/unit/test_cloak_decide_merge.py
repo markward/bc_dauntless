@@ -14,6 +14,7 @@ from engine.appc import native_combat as nc
 from engine.appc import native_render_feed as nrf
 from engine.appc.ships import ShipClass
 from tests.helpers import fake_instances
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +30,7 @@ def _unanswerable():
     """A ship whose cloak slot the mirror cannot represent, so the kernel
     hands it back to Python."""
     s = ShipClass()
-    s._cloaking_subsystem = object()
+    ship_members.put(s, _cloaking_subsystem=object())
     return s
 
 

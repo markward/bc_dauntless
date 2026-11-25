@@ -35,6 +35,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc import projectiles
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 NULL_ID = App.NULL_ID
@@ -58,8 +59,8 @@ def _clear_active_torps():
 
 def _ship(x=0.0, y=0.0, z=0.0):
     s = ShipClass()
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
     s.SetWorldLocation(TGPoint3(x, y, z))
     _space.AddObjectToSet(s, f"Ship{id(s)}")
     return s

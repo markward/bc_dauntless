@@ -17,12 +17,11 @@ plants what the clause must find, so no clause is vacuous while it waits.
     4  no ENGINE method-table entry                          20-L
     5  native_combat holds only the survivor set             20-Z
     6  begin_death / spawn_components call nothing by name   20-R2 / 20-R1
-    7  no bridge for a retired ship attribute                20-S
+    7  no bridge for a retired ship attribute                green (20-S)
 """
 import ast
 import collections
 import importlib
-import importlib.util
 import re
 import sys
 import types
@@ -583,13 +582,9 @@ def test_the_site_scan_names_functions_as_the_clause_does(lookup_sites):
 # ── Clause 7: no bridge for a retired ship attribute ────────────────────────
 
 def _retired_ship_names():
-    """The 22 retired ship attribute names: tests/helpers/ship_members.py's
-    NAMES once slice 20-S has made it, the bridge's own list until then."""
-    if importlib.util.find_spec("tests.helpers.ship_members") is not None:
-        from tests.helpers import ship_members
-        return tuple(ship_members.NAMES)
-    from engine.appc import ships
-    return tuple(ships.ROW_BACKED_FIELDS)
+    """The 22 retired ship attribute names (tests/helpers/ship_members.py)."""
+    from tests.helpers import ship_members
+    return tuple(ship_members.NAMES)
 
 
 def _ship_attribute_offenders(ship, names):
@@ -608,7 +603,6 @@ def _ship_attribute_offenders(ship, names):
     return out
 
 
-@_slice("20-S")
 def test_no_retired_ship_attribute_on_a_stock_ship():
     """Clause 7: a stock ship built as the SDK builds one has no bridge for
     a retired attribute name and nothing wrote one into its `__dict__`."""
@@ -633,3 +627,99 @@ def test_the_ship_attribute_check_sees_a_bridge_and_a_dead_write():
     assert _ship_attribute_offenders(ship, ("_hull", "_ai", "_target")) == [
         "Base._hull is a class attribute (property)",
         "_ai is in the ship's __dict__"]
+
+
+#: (file, source of the node) -> why an engine hit of a retired name is no
+#: ship field (the retired tests/unit/test_ship_owned_fields_engine_guard.py's
+#: list, carried with its scan; its two native_combat.py `weapon._target`
+#: rows were already gone from the engine, and a gone row now fails).
+ENGINE_SHIP_NAME_ALLOWED = {
+    ("engine/appc/weapon_tactical_commands.py",
+     "weapon_config._torpedo_system"):
+        "a module function of weapon_config, not a field",
+}
+
+
+class _ShipNameScan(ast.NodeVisitor):
+    """An attribute access of a retired ship name, or a getattr / setattr /
+    delattr / hasattr of it, anywhere but a non-ship class's own
+    `self.<name>` (a weapon's `_target`, a data bag's `_ai`)."""
+
+    def __init__(self, names, ship_classes):
+        self.names, self.ship_classes = names, ship_classes
+        self.cls = []
+        self.hits = []
+
+    def visit_ClassDef(self, node):
+        self.cls.append(node.name)
+        self.generic_visit(node)
+        self.cls.pop()
+
+    def _own_self(self, node):
+        return (isinstance(node.value, ast.Name)
+                and node.value.id in ("self", "cls")
+                and self.cls and self.cls[-1] not in self.ship_classes)
+
+    def visit_Attribute(self, node):
+        if node.attr in self.names and not self._own_self(node):
+            self.hits.append(node)
+        self.generic_visit(node)
+
+    def visit_Call(self, node):
+        f = node.func
+        if (isinstance(f, ast.Name)
+                and f.id in ("getattr", "setattr", "delattr", "hasattr")
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in self.names):
+            self.hits.append(node)
+        self.generic_visit(node)
+
+
+def _ship_class_names():
+    """The engine's ShipClass and its subclasses, by name."""
+    from engine.appc.ships import ShipClass
+    names, todo = set(), [ShipClass]
+    while todo:
+        c = todo.pop()
+        names.add(c.__name__)
+        todo.extend(c.__subclasses__())
+    return names
+
+
+def test_no_engine_module_names_a_retired_ship_attribute():
+    """Clause 7, the engine half: no module under engine/ reads or writes a
+    retired ship name (an attribute access, or a getattr / setattr /
+    delattr / hasattr of it) on anything but a non-ship class's own `self`.
+    With the bridge gone such a read raises and such a write is a dead
+    `__dict__` entry nothing reads."""
+    names = set(_retired_ship_names())
+    ship_classes = _ship_class_names()
+    bad = []
+    for path in sorted(ENGINE_DIR.rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        scan = _ShipNameScan(names, ship_classes)
+        scan.visit(ast.parse(path.read_text(encoding="utf-8")))
+        for node in scan.hits:
+            src = ast.unparse(node)
+            if (rel, src) not in ENGINE_SHIP_NAME_ALLOWED:
+                bad.append("%s:%d %s" % (rel, node.lineno, src))
+    assert not bad, bad
+
+
+def test_the_engine_ship_name_scan_sees_a_planted_read():
+    """The scan is not vacuous: a ship read, a getattr and a setattr of the
+    names are each found; a non-ship class's own field is not; and every
+    allowed row is still a hit in its file (a gone row is stale)."""
+    src = ("def f(ship):\n    ship._hull\n    getattr(ship, '_ai', None)\n"
+           "    setattr(ship, '_target', None)\n"
+           "class Weapon:\n    def g(self):\n        return self._target\n")
+    scan = _ShipNameScan(set(_retired_ship_names()), _ship_class_names())
+    scan.visit(ast.parse(src))
+    assert [ast.unparse(n) for n in scan.hits] == [
+        "ship._hull", "getattr(ship, '_ai', None)",
+        "setattr(ship, '_target', None)"]
+    for rel, want in ENGINE_SHIP_NAME_ALLOWED:
+        scan = _ShipNameScan(set(_retired_ship_names()), _ship_class_names())
+        scan.visit(ast.parse((ROOT / rel).read_text(encoding="utf-8")))
+        assert want in [ast.unparse(n) for n in scan.hits], (rel, want)

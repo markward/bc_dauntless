@@ -8,6 +8,7 @@ from engine.appc import ship_death
 from engine.appc.ai import ConditionScript_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -25,7 +26,7 @@ def _isolate():
 
 def _scene():
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Bart")
     cond = ConditionScript_Create("Conditions.ConditionExists", "ConditionExists", "Bart")
     cond.SetActive()

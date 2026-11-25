@@ -10,23 +10,6 @@ import engine.dev_mode as dev_mode
 import _dauntless_host as _h
 
 
-class _ShipField:
-    """A row-backed ship field, read and written on the ship's native record
-    by C (TEST-ONLY bridge; see ShipClass's class body)."""
-    __slots__ = ("_name",)
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        return _h.ship_field(obj, self._name)
-
-    def __set__(self, obj, value) -> None:
-        _h.ship_field_set(obj, self._name, value)
-
-
 class ShipClass(DamageableObject):
     WG_INVALID = 0
     WG_PRIMARY = 1
@@ -115,34 +98,10 @@ class ShipClass(DamageableObject):
     # authority for the fields, their encodings and what a write carries
     # with it (a slot's mount-order push, the warp slot's arriving push,
     # has_target, has_ai, the keep of a referent the mirror cannot name).
-    # These attributes are the TEST-ONLY bridge
-    # (ruling T13-1; Task 20 deletes them): a pass-through to the same
-    # record (_dauntless_host.ship_field / ship_field_set: a raw read or
-    # write, no attach, no event, refused off the main thread). No engine
-    # module reads or writes them (tests/unit/test_ship_owned_fields_engine_
-    # guard.py).
-    _sensor_subsystem = _ShipField()
-    _impulse_engine_subsystem = _ShipField()
-    _warp_engine_subsystem = _ShipField()
-    _torpedo_system = _ShipField()
-    _phaser_system = _ShipField()
-    _pulse_weapon_system = _ShipField()
-    _tractor_beam_system = _ShipField()
-    _shield_subsystem = _ShipField()
-    _power_subsystem = _ShipField()
-    _repair_subsystem = _ShipField()
-    _cloaking_subsystem = _ShipField()
-    _hull = _ShipField()
-    _powered_consumers = _ShipField()
-    _target = _ShipField()
-    _target_subsystem = _ShipField()
-    _use_target_offset = _ShipField()
-    _manual_target_offset = _ShipField()
-    _hurtable = _ShipField()
-    _invincible = _ShipField()
-    _stationary = _ShipField()
-    _alert_level = _ShipField()
-    _ai = _ShipField()
+    # No attribute: tests read and write the state by name through
+    # tests/helpers/ship_members.py (the test-only raw read and write; T20
+    # slice 20-S deleted the attribute bridge, tests/unit/test_p2_exit.py
+    # clause 7).
 
     def __init__(self):
         super().__init__()
@@ -372,20 +331,6 @@ class ShipClass(DamageableObject):
 
 # The table's getters for ShipClass, from the moment the class exists (Stage 4a).
 _c_getters.install(ShipClass)
-
-#: ShipClass's row-backed state, whose App methods are C (ships_native.h; C
-#: runtime phase 2 Task 13): the names of the test-only bridge (_ShipField),
-#: which tests/unit/test_ship_owned_fields_engine_guard.py keeps out of
-#: engine/.
-ROW_BACKED_FIELDS = (
-    "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
-    "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
-    "_tractor_beam_system", "_shield_subsystem", "_power_subsystem",
-    "_repair_subsystem", "_cloaking_subsystem", "_hull", "_powered_consumers",
-    "_target", "_target_subsystem", "_use_target_offset",
-    "_manual_target_offset", "_hurtable", "_invincible", "_stationary",
-    "_alert_level", "_ai")
-
 
 # SetupProperties' pass-2 ammo resolver is C (C runtime phase 2 Task 13;
 # native/src/host/ships_native.cc resolve_torpedo_ammo): its callers and

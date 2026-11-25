@@ -10,6 +10,7 @@ import pytest
 from engine.appc import articulation, part_pose, part_severance as ps
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 
 LEAF = "birdofprey"
@@ -46,7 +47,7 @@ class _Ship(ArtShip):
 
     def __init__(self, hull=4000.0, subs=()):
         super().__init__()
-        self._hull = _Hull(hull)
+        ship_members.put(self, _hull=_Hull(hull))
         self._subs = list(subs)
         art_members.set_leaf(self, LEAF)      # pre-cached: no SDK import in tests
         art_members.put(self, poses={})
@@ -182,7 +183,7 @@ def test_a_ship_without_a_hull_never_severs():
     """A hull-less object would give max_hull 0; a 0 limit must NOT read as
     'already exceeded', or every prop would shed parts on its first scratch."""
     ship = _Ship()
-    ship._hull = None
+    ship_members.put(ship, _hull=None)
     ship.GetHull = lambda: None
     assert _wing_hit(ship, 100000.0) is None
 

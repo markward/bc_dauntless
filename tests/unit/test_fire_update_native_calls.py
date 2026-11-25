@@ -23,6 +23,7 @@ owned fields, latch rows, events in order, counters, both RNG streams).
 import sys
 
 import pytest
+from tests.helpers import ship_members
 
 _h = pytest.importorskip("_dauntless_host")
 
@@ -690,7 +691,7 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
         them.SetHull(HullSubsystem("Hull"))
         them.SetTranslateXYZ(0.0, 40.0, 0.0)
         pset.AddObjectToSet(them, "Them")
-        them._shield_subsystem = Shield("Shield")
+        ship_members.put(them, _shield_subsystem=Shield("Shield"))
         group = ObjectGroup()
         group.AddName("Them")
         node = PreprocessingAI_Create(ours, "Select")

@@ -17,6 +17,7 @@ import sys
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -83,9 +84,9 @@ def world():
     w.warbird = _ship("Warbird1", "warbird", at=(0.0, 600.0, 0.0))
     for ship in (w.galaxy, w.vorcha, w.warbird):
         w.set.AddObjectToSet(ship, ship.GetName())
-    w.phasers = list(_sm.get(w.galaxy._phaser_system, '_children'))
-    w.vorcha_banks = list(_sm.get(w.vorcha._phaser_system, '_children'))
-    w.warbird_banks = list(_sm.get(w.warbird._phaser_system, '_children'))
+    w.phasers = list(_sm.get(w.galaxy.GetPhaserSystem(), '_children'))
+    w.vorcha_banks = list(_sm.get(w.vorcha.GetPhaserSystem(), '_children'))
+    w.warbird_banks = list(_sm.get(w.warbird.GetPhaserSystem(), '_children'))
     assert w.phasers and w.vorcha_banks and w.warbird_banks
     try:
         yield w
@@ -290,7 +291,7 @@ def _aim_case(rng, w, ship, target, sub_pool):
     else:
         ship.SetTargetSubsystem(rng.choice(sub_pool))
         ship.set_manual_target_offset(_rand_vec(rng, 8.0))
-        ship._use_target_offset = False      # stored but not in use
+        ship_members.put(ship, _use_target_offset=False)      # stored but not in use
     target.SetScale(rng.choice((1.0, 3.0, rng.uniform(0.0, 6.0))))
     return mode
 
@@ -300,7 +301,7 @@ def test_aim_point_matches(world):
     w, rng = world, random.Random(SEED + 3)
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
-        pool = list(_sm.get(target._phaser_system, '_children'))
+        pool = list(_sm.get(target.GetPhaserSystem(), '_children'))
         _aim_case(rng, w, w.galaxy, target, pool)
         want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
@@ -316,8 +317,8 @@ def test_lock_on_other_ship_aim_matches(world):
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
         other = w.warbird if target is w.vorcha else w.vorcha
-        pool = list(_sm.get(other._phaser_system, '_children')) + list(
-            _sm.get(w.galaxy._phaser_system, '_children'))
+        pool = list(_sm.get(other.GetPhaserSystem(), '_children')) + list(
+            _sm.get(w.galaxy.GetPhaserSystem(), '_children'))
         _place(rng, w.galaxy)
         _place(rng, target)
         _place(rng, other)
@@ -351,7 +352,7 @@ def test_manual_aim_point_matches(world):
         target.SetScale(rng.choice((1.0, 3.0, 0.0, -2.0, rng.uniform(0.0, 6.0))))
         w.galaxy.set_manual_target_offset(_rand_vec(rng, 12.0))
         w.galaxy.SetTargetSubsystem(rng.choice(
-            [None] + list(_sm.get(target._phaser_system, '_children'))))
+            [None] + list(_sm.get(target.GetPhaserSystem(), '_children'))))
         want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(target), False)
@@ -580,7 +581,7 @@ def test_shields_block_matches(world, monkeypatch):
 
 def test_shields_block_no_shield_subsystem(world):
     w = world
-    w.galaxy._shield_subsystem = None
+    ship_members.put(w.galaxy, _shield_subsystem=None)
     assert combat.shields_block(w.galaxy) is False
     assert _h.combat_test_shields_block(_slot(w.galaxy), False, -1) is False
 

@@ -23,6 +23,7 @@ from engine.appc.ships import ShipClass
 
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -118,7 +119,7 @@ def test_the_truth_fields_read_as_bool(monkeypatch):
     ai_fields.set(seq, "_interruptable", 1)
     ai_fields.set(seq, "_skip_dormant", 1)
     ship.SetAI(seq)
-    ship._use_target_offset = 1
+    ship_members.put(ship, _use_target_offset=1)
     row = _snapshot_of(ship, monkeypatch)
     state = _node_state(row, seq)
     assert state["_interruptable"] is True
@@ -430,16 +431,20 @@ def test_the_int_fields_keep_their_raw_type(monkeypatch):
     # Owned since Stage 7c Task 2 (an OwnedScalar(int)): True is stored, and
     # read, as int(True), so the recorded engine writes (SetStationary's
     # int()) read as they always did.
-    ship._stationary = True
+    ship_members.put(ship, _stationary=True)
     fields = _snapshot_of(ship, monkeypatch)["fields"]
     assert fields["_stationary"] == ("int", 1) == awv._norm(1)
-    assert fields["_alert_level"] == awv._norm(ship._alert_level)
+    assert fields["_alert_level"] == awv._norm(ship_members.get(ship, "_alert_level"))
 
     # The recorder keeps a read's raw type: a bool read still shows as a
-    # bool (the descriptor swapped for a plain class attribute True, for
-    # this snapshot only).
+    # bool (the record's raw read answering True, for this snapshot only;
+    # the record itself stores an int).
+    raw = ship_members.get
     with monkeypatch.context() as mp:
-        mp.setattr(ShipClass, "_stationary", True)
+        mp.setattr(awv.ship_members, "get",
+                   lambda obj, name, *d: True if (
+                       obj is ship and name == "_stationary")
+                   else raw(obj, name, *d))
         fields = _snapshot_of(ship, mp)["fields"]
     assert fields["_stationary"] is True              # not 1: a bool shows
 

@@ -15,6 +15,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 from engine.appc.planet import Planet_Create
 from engine.core.loop import GameLoop
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -44,9 +45,9 @@ def _ship_and_planet(distance):
     App.g_kSetManager._sets["S"] = pSet
 
     ship = ShipClass(); ship.SetName("Player")
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     pSet.AddObjectToSet(ship, "Player")
 
     haven = Planet_Create(200.0, "colony.nif")

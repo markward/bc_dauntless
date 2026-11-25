@@ -20,6 +20,7 @@ from tests.helpers import native_render_feeds
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import ship_members
 
 # Tractors are native only (fire control native only, M4), as is the feed.
 pytestmark = pytest.mark.usefixtures("native_combat_on")
@@ -65,7 +66,7 @@ def _ship_with_tractor():
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
     _sm.put(parent, _parent_ship=ship)
-    ship._tractor_beam_system = parent
+    ship_members.put(ship, _tractor_beam_system=parent)
     parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship, parent
 

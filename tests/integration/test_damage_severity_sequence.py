@@ -20,6 +20,7 @@ from engine.appc.hit_feedback import Severity
 from engine.appc.math import TGPoint3
 from engine.appc import effect_queue
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 
 # ── fixtures ───────────────────────────────────────────────────────────────
@@ -67,11 +68,11 @@ class _Sensors:
 class _Ship(ArtShip):
     def __init__(self, hull, shields, sensors):
         super().__init__()
-        self._hull = hull
+        ship_members.put(self, _hull=hull)
         self._shields = shields
         self._sensors = sensors
         self._loc = TGPoint3(0.0, 0.0, 0.0)
-    def GetHull(self): return self._hull
+    def GetHull(self): return ship_members.get(self, "_hull")
     def GetShields(self): return self._shields
     def GetWorldLocation(self): return self._loc
     def GetSubsystems(self):

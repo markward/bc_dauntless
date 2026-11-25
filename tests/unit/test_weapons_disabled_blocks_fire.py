@@ -10,6 +10,7 @@ from engine.appc.subsystems import (
 import App
 import pytest
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 # One set for shooter and target: the interim cross-set weapon guard
 # (system-frames Plan 2 Ruling 5) puts a setless target out of phaser range.
@@ -135,7 +136,7 @@ def test_weapon_system_base_startfiring_gates_on_offline():
     _sm.put(child, _condition=10.0)
     _sm.put(child, _disabled_percentage=0.25)
     sys_.AddChildSubsystem(child)
-    ship.SetPulseWeaponSystem(sys_) if hasattr(ship, "SetPulseWeaponSystem") else setattr(ship, "_pulse_weapon_system", sys_)
+    ship.SetPulseWeaponSystem(sys_) if hasattr(ship, "SetPulseWeaponSystem") else ship_members.put(ship, _pulse_weapon_system=sys_)
 
     assert sys_.IsDisabled() == 1
     # StartFiring should be a no-op.

@@ -49,6 +49,7 @@ from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_fields
 from tests.helpers import glue_observers
+from tests.helpers import ship_members
 
 
 def slot(o) -> int:
@@ -526,8 +527,8 @@ def _ship_in_set():
     pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Ours")
     return ship
 

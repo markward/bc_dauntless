@@ -1,6 +1,7 @@
 import pytest
 import App
 from engine.appc.sets import SetClass_Create
+from tests.helpers import ship_members
 
 
 def _obj_at(x, y, z):
@@ -84,7 +85,7 @@ def _ship(pset, name, x, y, z, hull=1000.0, shield=500.0, sensor=2000.0,
     ship = App.ShipClass_Create(name)
     h = HullSubsystem("Hull")
     h.SetMaxCondition(hull)
-    ship._hull = h
+    ship_members.put(ship, _hull=h)
     sh = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         sh.SetMaxShields(f, max(shield, 1.0))

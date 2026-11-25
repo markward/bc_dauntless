@@ -23,6 +23,7 @@ import random
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -153,9 +154,9 @@ class Scene:
         ship = ShipClass_Create(name)
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
-        ship._hull = HullSubsystem("Hull")
-        ship._hull.SetMaxCondition(hull)
-        ship._hull.SetCondition(hull)
+        ship_members.put(ship, _hull=HullSubsystem("Hull"))
+        ship.GetHull().SetMaxCondition(hull)
+        ship.GetHull().SetCondition(hull)
         ss = ShieldSubsystem("Shield Generator")
         for f in range(ShieldSubsystem.NUM_SHIELDS):
             ss.SetMaxShields(f, shield)
@@ -196,7 +197,7 @@ class Scene:
         events = list(_events)
         totals = []
         for s in self.ships:
-            hull = getattr(s, "_hull", None)
+            hull = ship_members.get(s, "_hull", None)
             row = [s.GetName(),
                    None if hull is None else float(hull.GetCondition()).hex()]
             shields = s.GetShields() if isinstance(s.GetShields(),

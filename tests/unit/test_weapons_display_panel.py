@@ -20,6 +20,7 @@ from engine.appc.subsystems import (
 )
 from engine.appc.weapon_subsystems import TorpedoAmmoType
 from engine.ui.weapons_display_panel import WeaponsDisplayPanel
+from tests.helpers import ship_members
 
 
 def _player_ship():
@@ -37,13 +38,13 @@ def _player_ship():
         _sm.put(tube, _max_ready=100)
         _sm.put(tube, _num_ready=100)
         torps.AddChildSubsystem(tube)
-    ship._torpedo_system = torps
+    ship_members.put(ship, _torpedo_system=torps)
     # Phasers.
     phasers = PhaserSystem("Phasers")
     phasers.TurnOn()
     _sm.put(phasers, _parent_ship=ship)
     phasers.AddChildSubsystem(PhaserBank("Bank 0"))
-    ship._phaser_system = phasers
+    ship_members.put(ship, _phaser_system=phasers)
     return ship
 
 

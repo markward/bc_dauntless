@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from engine.appc.weapon_subsystems import TorpedoAmmoType
+from tests.helpers import ship_members
 
 
 def _system_with_two_types():
@@ -262,7 +263,7 @@ def _firing_system_with_reserve(max_torpedoes):
     tgt = ShipClass_Create("Tgt")       # a real ship: the mirror names it
     tgt.SetTranslateXYZ(0.0, 100.0, 0.0)
     _sm.put(ship, _target=tgt)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
 
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
@@ -270,7 +271,7 @@ def _firing_system_with_reserve(max_torpedoes):
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
     _sm.put(parent, _parent_ship=ship)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     parent.AddAmmoType(TorpedoAmmoType(
         "Photon", power_cost=20.0, max_torpedoes=max_torpedoes, script="Tactical.Projectiles.PhotonTorpedo"))
 
@@ -334,7 +335,7 @@ def test_fire_uses_selected_ammo_slot():
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent.SetProperty(parent_prop)
     _sm.put(parent, _parent_ship=ship)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     parent.SetCurrentAmmoSlot(1)  # Quantum, cost 30
 
     tube = TorpedoTube("Forward Torpedo 1")

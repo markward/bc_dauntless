@@ -22,6 +22,7 @@ import math
 import sys
 
 import App
+from tests.helpers import ship_members
 
 
 def retire_previous_side():
@@ -116,15 +117,15 @@ def _equipped_ship(x, y):
         WarpEngineSubsystem)
     ship = ShipClass()
     ship.SetTranslateXYZ(x, y, 0)
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._hull.SetCritical(1)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship.GetHull().SetCritical(1)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0)
     ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5)
     ies.SetMaxAngularAccel(0.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
     sensors = SensorSubsystem("Sensors")
     sensors.SetMaxCondition(100.0)
     sensors.SetCondition(100.0)
@@ -137,11 +138,11 @@ def _equipped_ship(x, y):
     ship.SetShieldSubsystem(shields)
     ship._phaser = PhaserSystem("P")
     _sm.put(ship._phaser, _parent_ship=ship)
-    ship._torpedo_system = TorpedoSystem("T")
-    _sm.put(ship._torpedo_system, _parent_ship=ship)
-    _sm.put(ship._torpedo_system, _ammo_by_slot={
+    ship_members.put(ship, _torpedo_system=TorpedoSystem("T"))
+    _sm.put(ship.GetTorpedoSystem(), _parent_ship=ship)
+    _sm.put(ship.GetTorpedoSystem(), _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0)})
-    ship._warp_engine_subsystem = WarpEngineSubsystem("WES")
+    ship_members.put(ship, _warp_engine_subsystem=WarpEngineSubsystem("WES"))
     return ship
 
 
@@ -169,8 +170,8 @@ def world(target_y=400.0, torpedo=False, n_ships=1):
         ships.append(ship)
     target = ShipClass()
     target.SetTranslateXYZ(0, target_y, 0)
-    target._hull = HullSubsystem("H")
-    target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H"))
+    target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, "Target")
     wp = App.Waypoint_Create("WP1", "S", None)
     wp.SetTranslateXYZ(1500.0, 300.0, 0.0)

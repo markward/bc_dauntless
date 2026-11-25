@@ -19,6 +19,7 @@ from engine.appc.ai import ArtificialIntelligence, PreprocessingAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _PreprocessorWithFocus:
@@ -84,15 +85,15 @@ def test_got_focus_side_effects_visible_to_contained_ai():
 
         def GotFocus(self):
             # Mirror sdk/.../AI/Preprocessors.py:2049-2052.
-            self.ship._alert_level = ShipClass.RED_ALERT
+            ship_members.put(self.ship, _alert_level=ShipClass.RED_ALERT)
 
         def Update(self, dEndTime):
             return PreprocessingAI.PS_NORMAL
 
     ship = ShipClass()
-    ship._alert_level = ShipClass.GREEN_ALERT    # ships spawn RED (bible §13 N2)
+    ship_members.put(ship, _alert_level=ShipClass.GREEN_ALERT)    # ships spawn RED (bible §13 N2)
     inst = AlertLevelLike(ship)
     pp = PreprocessingAI(ship, "PP")
     pp.SetPreprocessingMethod(inst, "Update")
     tick_ai(pp, game_time=0.0)
-    assert ship._alert_level == ShipClass.RED_ALERT
+    assert ship_members.get(ship, "_alert_level") == ShipClass.RED_ALERT

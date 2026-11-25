@@ -15,6 +15,7 @@ from engine.appc import combat
 from engine.appc.objects import DamageableObject
 from engine.appc.planet import Planet
 from engine.core.ids import TGObject
+from tests.helpers import ship_members
 
 
 class _Bare(TGObject):
@@ -54,7 +55,7 @@ def test_a_non_subsystem_in_a_ship_subsystem_slot_has_no_mount(monkeypatch):
     from engine.appc import part_severance
     ship = App.ShipClass_Create("WrongKind")
     other = App.ShipClass_Create("AnObject")
-    ship._sensor_subsystem = other              # an object, not a subsystem
+    ship_members.put(ship, _sensor_subsystem=other)              # an object, not a subsystem
     subs = [s for s, _m in part_severance._mounted_subsystems(ship)]
     assert other not in subs
 

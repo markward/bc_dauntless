@@ -38,6 +38,7 @@ from engine.rocks import density, far_tier
 from engine.systems import region_hooks
 from tests.helpers import fire_diff, fire_glue_oracle, oracle_bodies, rowless
 from tests.helpers.native_push import setitem_pushed
+from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -267,7 +268,7 @@ def _scene(name, sets, mp):
     if name == "cloaked_target":
         cloak = CloakingSubsystem("Cloak")
         _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
-        v._cloaking_subsystem = cloak
+        ship_members.put(v, _cloaking_subsystem=cloak)
         _push_tiles([])
         return [v, w.galaxy], True
     if name == "dial_min":

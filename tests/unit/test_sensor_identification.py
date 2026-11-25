@@ -26,6 +26,7 @@ from tests.helpers.sensor_time import settle_identification
 from tests.helpers.native_push import setattr_pushed
 import pytest  # noqa: E402
 from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+from tests.helpers import ship_members
 
 # Every sensor query here is answered by the native kernel
 # (tests/helpers/sensor_refusals.py); a test whose subject is a query it
@@ -303,7 +304,7 @@ def test_no_sensor_subsystem_is_noop():
     _subscribe()
     s = SetClass()
     player = ShipClass_Create("Galaxy")
-    player._sensor_subsystem = None   # force the no-sensor path
+    ship_members.put(player, _sensor_subsystem=None)   # force the no-sensor path
     s.AddObjectToSet(player, "player")
     game = Game()
     game.SetPlayer(player)

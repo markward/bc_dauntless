@@ -30,6 +30,7 @@ from engine.appc.properties import (
     PulseWeaponProperty, WeaponSystemProperty, PowerProperty,
 )
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -50,7 +51,7 @@ def _pulse_weapon(*, module_name=_MODULE, with_power_property=False,
     parent_prop = WeaponSystemProperty("Pulse")
     parent.SetProperty(parent_prop)
     _sm.put(parent, _parent_ship=ship)
-    ship._pulse_weapon_system = parent
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     cannon = PulseWeapon("Port Cannon")
     prop = PulseWeaponProperty("Port Cannon")

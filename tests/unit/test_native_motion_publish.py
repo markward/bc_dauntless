@@ -8,6 +8,7 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -191,7 +192,7 @@ def test_a_non_tgpoint3_velocity_row_is_skipped():
     longer write one (the owned field's setter raises TypeError, Stage 3c),
     so the state is set in the row directly."""
     pSet, a, b = _scene()
-    b._stationary = True        # immobile: motion passes it over untouched
+    ship_members.put(b, _stationary=True)        # immobile: motion passes it over untouched
     _h.combat_set_i(handle_of(b), nc._fid("_velocity_state"), 2)
     native_motion.tick_all_ship_motion(DT)
     _, buf = _published()

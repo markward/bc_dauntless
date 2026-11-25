@@ -24,6 +24,7 @@ from engine.appc import ai_native, c_getters, subsystem_types
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShipSubsystem
 from engine.appc.weapon_subsystems import PhaserSystem
+from tests.helpers import ship_members
 
 _h = pytest.importorskip("_dauntless_host")
 
@@ -50,7 +51,7 @@ def _armed(name):
     hull.SetMaxCondition(1000.0)
     s.SetHull(hull)
     for slot in _WEAPON_SLOTS:
-        getattr(s, slot).SetMaxCondition(400.0)
+        ship_members.get(s, slot).SetMaxCondition(400.0)
     sen = s.GetSensorSubsystem()
     sen.SetMaxCondition(100.0)
     sen.SetBaseSensorRange(2000.0)
@@ -112,7 +113,7 @@ def test_the_iterator_is_a_snapshot_taken_at_start():
     it = ship.StartGetSubsystemMatch(App.CT_PHASER_SYSTEM)
     first = ship.GetNextSubsystemMatch(it)
     assert isinstance(first, PhaserSystem)
-    ship._phaser_system = None
+    ship_members.put(ship, _phaser_system=None)
     assert ship.GetNextSubsystemMatch(it) is None
     # a snapshot of the slots: a later Start sees the change
     again = ship.StartGetSubsystemMatch(App.CT_PHASER_SYSTEM)
@@ -121,7 +122,7 @@ def test_the_iterator_is_a_snapshot_taken_at_start():
 
 def test_a_python_iterator_still_works_and_a_non_iterator_raises():
     ship = ShipClass_Create("Test")
-    sub = ship._hull
+    sub = ship.GetHull()
     assert ship.GetNextSubsystemMatch(iter([sub])) is sub
     with pytest.raises(TypeError):
         ship.GetNextSubsystemMatch(5)
@@ -134,12 +135,12 @@ def _old_start(self, match_type=None):
     if match_type is None:
         return iter(())
     candidates = [
-        self._sensor_subsystem, self._impulse_engine_subsystem,
-        self._warp_engine_subsystem, self._torpedo_system,
-        self._phaser_system, self._pulse_weapon_system,
-        self._tractor_beam_system, self._shield_subsystem,
-        self._power_subsystem, self._repair_subsystem,
-        self._cloaking_subsystem, self._hull,
+        self.GetSensorSubsystem(), self.GetImpulseEngineSubsystem(),
+        self.GetWarpEngineSubsystem(), self.GetTorpedoSystem(),
+        self.GetPhaserSystem(), self.GetPulseWeaponSystem(),
+        self.GetTractorBeamSystem(), self.GetShieldSubsystem(),
+        self.GetPowerSubsystem(), self.GetRepairSubsystem(),
+        self.GetCloakingSubsystem(), self.GetHull(),
     ]
     target_class = subsystem_types.subsystem_class_for_ct(match_type)
     if target_class is None:
@@ -176,7 +177,7 @@ def test_the_filter_resolves_through_the_held_function_for_non_ints():
     ship = ShipClass_Create("Test")
     ship.SetHull(HullSubsystem("Hull"))
     assert _drain(ship, ship.StartGetSubsystemMatch(App.HullProperty)) == \
-        [ship._hull]
+        [ship.GetHull()]
     assert _drain(ship, ship.StartGetSubsystemMatch(True)) == []
 
 
@@ -219,8 +220,8 @@ def test_a_subclass_overriding_combined_condition_is_not_seen_by_the_rating():
 
     pSet, ours, them, inst = _pair()
     stock = inst.GetTargetRating(them)
-    them._hull = Half("Hull")
-    them._hull.SetMaxCondition(1000.0)
+    ship_members.put(them, _hull=Half("Hull"))
+    them.GetHull().SetMaxCondition(1000.0)
     r = inst.GetTargetRating(them)
     assert r.hex() == stock.hex()
     assert pp.SelectTarget.GetTargetRating(inst, them) != stock

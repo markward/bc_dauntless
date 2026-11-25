@@ -16,6 +16,7 @@ from engine.appc.subsystems import (
 )
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 @pytest.fixture
@@ -50,20 +51,20 @@ def test_fed_attack_create_ai_drives_combat(game_context):
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     # PlainAI bodies (Intercept, TorpedoRun) need impulse-engine + ammo.
-    ours._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ours._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ship_members.put(ours, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ours.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     # ConditionSystemDisabled.CheckRootState defaults bState=1 with an
     # empty watchlist — give the ship a sensor subsystem so the
     # NoSensorsEvasive branch doesn't latch ACTIVE.
-    ours._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(ours, _sensor_subsystem=SensorSubsystem("Sensors"))
     ours._phaser = PhaserSystem("P"); _sm.put(ours._phaser, _parent_ship=ours)
-    ours._torpedo_system = TorpedoSystem("T"); _sm.put(ours._torpedo_system, _parent_ship=ours)
-    _sm.put(ours._torpedo_system, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
+    ship_members.put(ours, _torpedo_system=TorpedoSystem("T")); _sm.put(ours.GetTorpedoSystem(), _parent_ship=ours)
+    _sm.put(ours.GetTorpedoSystem(), _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     pSet.AddObjectToSet(ours, "Attacker")
     target = ShipClass(); target.SetTranslateXYZ(0, 500, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, "Target")
 
     import AI.Compound.FedAttack as fed_attack

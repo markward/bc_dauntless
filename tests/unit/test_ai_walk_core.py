@@ -41,6 +41,7 @@ from engine.appc.ai import (ArtificialIntelligence, ConditionalAI, PlainAI,
                             SequenceAI, TGCondition)
 from engine.appc.ai_driver import tick_ai
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DONE = ai_driver.US_DONE
@@ -552,7 +553,7 @@ def _rostered(monkeypatch, *names, sleep=0, then=None, interval=1.0):
 
 
 def _runs(ship):
-    return ship._ai._script_instance.runs
+    return ship_members.get(ship, "_ai")._script_instance.runs
 
 
 def _row(node):
@@ -649,7 +650,7 @@ def test_a_non_node_ai_slot_asks_get_ai_then_raises_on_walk(monkeypatch):
     """R11 -2 (an AI with no AiNode row): the roster asks GetAI through the
     bridge (`get_ai`), then the walk raises R3's TypeError (P7)."""
     (ship,) = _rostered(monkeypatch, "A")
-    ship._ai = _Duck()
+    ship_members.put(ship, _ai=_Duck())
     assert _row(ship)["ai_root"] == -2
     d0 = _h.aitree_bridge_counts()
     with pytest.raises(TypeError, match="_Duck"):
@@ -662,7 +663,7 @@ def test_a_done_root_goes_to_the_root_done_op(monkeypatch):
     are C, on the rows (Stage 9+10 Task B4), then one op (`root_done`):
     ClearAI."""
     (ship,) = _rostered(monkeypatch, "A")
-    root = ship._ai
+    root = ship_members.get(ship, "_ai")
     ai_fields.set(root, "_status", ai_driver.US_DONE)
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)
@@ -802,7 +803,7 @@ def test_get_ai_rebinds_the_roster_ai_after_its_call(monkeypatch):
     a.SetAI(_LoggedRoot(log))
     b = ShipClass()
     b.SetName("B")
-    b._ai = _Duck()                         # ai_root -2
+    ship_members.put(b, _ai=_Duck())                         # ai_root -2
     # The roster calls ShipClass's C GetAI (Ruling OVR-1 slice 3e) and C
     # ClearAI (slice 4g), never an instance attribute: the TEST-ONLY
     # App-call observer stands in for B's GetAI at the call, answering None

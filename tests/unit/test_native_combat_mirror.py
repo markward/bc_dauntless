@@ -425,7 +425,7 @@ def test_wrong_kind_referent_is_unrepresentable():
     nc.configure({})
     ship = App.ShipClass_Create("WrongKind")
     other = App.ShipClass_Create("AnObject")
-    ship._sensor_subsystem = other              # an Object, not a Subsystem
+    ship_members.put(ship, _sensor_subsystem=other)  # an Object, not a Subsystem
     assert _dump(ship)["_sensor_subsystem"] == -2
 
 

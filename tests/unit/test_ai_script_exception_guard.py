@@ -9,6 +9,7 @@ from engine.appc.ai import PlainAI_Create, PreprocessingAI_Create, ArtificialInt
 from engine.appc.ai_driver import tick_ai, tick_all_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 class _Boom:
@@ -25,7 +26,7 @@ class _BoomPreprocessor:
 
 
 def _ship(pSet, name):
-    s = ShipClass(); s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    s = ShipClass(); ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(s, name)
     return s
 

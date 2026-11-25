@@ -430,6 +430,7 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
 # only on Mark's recorded ruling (tests/helpers/render_golden.py).
 
 from tests.helpers import render_golden  # noqa: E402
+from tests.helpers import ship_members
 
 
 def golden_beam_frame(ships, ship_instances):
@@ -487,7 +488,7 @@ def test_beam_scene_matches_the_golden(beam_scene):
                         _sm.get(bank, '_target') in bs.ship_instances:
                     seen["shields_up_hit" if combat.shields_block(_sm.get(bank, '_target'))
                          else "shields_down_hit"] += 1
-            lock = getattr(ship, "_target_subsystem", None)
+            lock = ship_members.get(ship, "_target_subsystem", None)
             if (POSE_FROM <= scene.tick < POSE_TO and lock is not None
                     and lock.GetParentShip() is scene.ship(POSED)):
                 seen["posed_lock"] += 1

@@ -122,19 +122,19 @@ def test_sdk_script_walks_identically(name):
 # -- awake scenes: the trees actually working ---------------------------------
 
 def _blind(ours):
-    ours._sensor_subsystem.SetCondition(10.0)
+    ours.GetSensorSubsystem().SetCondition(10.0)
 
 
 def _repair_sensors(ours):
-    ours._sensor_subsystem.SetCondition(100.0)
+    ours.GetSensorSubsystem().SetCondition(100.0)
 
 
 def _cripple(ours):
-    ours._hull.SetCondition(50.0)
+    ours.GetHull().SetCondition(50.0)
 
 
 def _repair_hull(ours):
-    ours._hull.SetCondition(1000.0)
+    ours.GetHull().SetCondition(1000.0)
 
 
 def _move_target(y):

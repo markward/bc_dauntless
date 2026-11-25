@@ -35,6 +35,7 @@ from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem)
 from engine.core import game
 from tests.helpers import nebula_radiation_oracle as oracle
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 
@@ -178,7 +179,7 @@ class _World:
             ship = ShipClass_Create("S%d" % i)
             hull = HullSubsystem("Hull")
             hull.SetMaxCondition(10000.0)
-            ship._hull = hull
+            ship_members.put(ship, _hull=hull)
             sh = ShieldSubsystem("Shield Generator")
             for f in range(ShieldSubsystem.NUM_SHIELDS):
                 sh.SetMaxShields(f, 5000.0)

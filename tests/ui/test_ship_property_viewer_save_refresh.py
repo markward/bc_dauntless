@@ -15,6 +15,7 @@ import pytest
 
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -61,11 +62,11 @@ class _FakeShip(ArtShip):
 
     def __init__(self):
         super().__init__()
-        self._hull = _FakeSubsystem()
+        ship_members.put(self, _hull=_FakeSubsystem())
         self._sensors = _FakeSubsystem()
 
     def GetHull(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetSensorSubsystem(self):
         return self._sensors
@@ -112,9 +113,9 @@ def test_save_invokes_on_saved_with_effective_specs(spv_panel_factory):
     # onto the wrong subsystem would slip past the loose `any(...)` check
     # above but not this: the EDITED sub must carry the new emitter, and the
     # UN-edited sub must not.
-    assert id(ship._hull) in specs
-    assert len(specs[id(ship._hull)]) == 1
-    assert specs[id(ship._hull)][0]["kind"] == "point"
+    assert id(ship_members.get(ship, "_hull")) in specs
+    assert len(specs[id(ship_members.get(ship, "_hull"))]) == 1
+    assert specs[id(ship_members.get(ship, "_hull"))][0]["kind"] == "point"
     assert not specs.get(id(ship._sensors))
 
 
@@ -164,7 +165,7 @@ def test_save_hands_on_regions_saved_the_added_light_volume(spv_regions_factory)
     s, regions = calls[0]
     assert s is ship
     # Descriptor 0 walks 1:1 to ship._hull (GetHull first).
-    assert [r["shape"] for r in regions[id(ship._hull)]] == ["Box"]
+    assert [r["shape"] for r in regions[id(ship_members.get(ship, "_hull"))]] == ["Box"]
     assert regions[id(ship._sensors)] == [], "an un-edited sub with no region"
 
 

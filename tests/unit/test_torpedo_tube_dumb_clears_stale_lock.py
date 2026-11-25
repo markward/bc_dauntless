@@ -15,6 +15,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 def _Target():
@@ -31,7 +32,7 @@ def _galaxy_tube_with_photon_script(num_ready=2, max_ready=2):
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")

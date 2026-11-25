@@ -7,9 +7,13 @@ event was posted, no registry joined, no contact mark made. The members are
 native now and no attribute holds them: ``put`` is that raw write (the
 record's, ``_dauntless_host.object_set_members``), ``get`` that read
 (``object_members``). Production code calls the App methods; only tests use
-these.
+these. A ship's row-backed state (``_hull``, ``_target``, ...) is
+tests/helpers/ship_members.py's (T20 slice 20-S): ``put`` / ``get`` hand it
+there.
 """
 import _dauntless_host as _h
+
+from tests.helpers import ship_members
 
 
 _FLAG_ATTRS = {"delete_me": "_delete_me", "targetable": "_targetable",
@@ -47,6 +51,10 @@ def put(obj, **members) -> None:
         return
     native = {}
     for k, v in members.items():
+        if ship_members.is_ship_member(obj, k):
+            # A ship's row-backed state (T20 slice 20-S: ship_members).
+            ship_members.put(obj, **{k: v})
+            continue
         attr = _FLAG_ATTRS.get(k, k)
         if _torpedo(obj, attr):
             _h.torpedo_set_members(obj, **{attr: v})
@@ -65,6 +73,8 @@ def get(obj, name):
     """`obj`'s record member `name`, typed as the deleted attribute read: a
     point member as a fresh TGPoint3, an unset point or frame as
     AttributeError (the deleted descriptor's absent read)."""
+    if ship_members.is_ship_member(obj, name):
+        return ship_members.get(obj, name)
     attr = _FLAG_ATTRS.get(name, name)
     if _subsystem(obj):
         from tests.helpers import sub_members

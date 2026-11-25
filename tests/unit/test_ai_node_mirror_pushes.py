@@ -30,6 +30,7 @@ from engine.appc.ai import (BuilderAI, ConditionalAI, PlainAI,
                             SequenceAI, TGCondition)
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def slot(o) -> int:
@@ -420,7 +421,7 @@ def test_set_ai_and_clear_ai_write_ai_root_and_has_ai():
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)
     ship.SetAI(a)
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (slot(a), 1)
-    ship._ai = object()
+    ship_members.put(ship, _ai=object())
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-2, 1)
     ship.ClearAI()
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)

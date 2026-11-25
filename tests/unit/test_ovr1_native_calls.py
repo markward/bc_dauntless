@@ -61,6 +61,7 @@ from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import RepairSubsystem, SensorSubsystem
 from tests.helpers import event_posts, swallow_observer
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -610,7 +611,7 @@ def test_the_roster_reads_a_ships_c_get_ai_for_a_rowless_slot(monkeypatch):
     ship = ShipClass()
     ship.SetName("Rowless")
     roster_sets(monkeypatch, [("OvrRowless", [ship])])
-    ship._ai = _NotANode()
+    ship_members.put(ship, _ai=_NotANode())
     ship.GetAI = lambda: None
     assert ship.GetAI() is None                      # a Python caller
     with pytest.raises(TypeError, match="_NotANode"):

@@ -33,6 +33,7 @@ import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 from tests.helpers.rowless import forget_row
+from tests.helpers import ship_members
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -160,12 +161,12 @@ def test_pending_objects_get_rows_sets_first_with_refs_resolved():
     ship.SetName("Deferred Warbird")
     sensors = SensorSubsystem("Sensors")
     sensors.SetParentShip(ship)
-    ship._sensor_subsystem = sensors
+    ship_members.put(ship, _sensor_subsystem=sensors)
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "deferred_rows")
     try:
         pset.AddObjectToSet(ship, "Deferred Warbird")
-        assert ship._sensor_subsystem is sensors
+        assert ship.GetSensorSubsystem() is sensors
         for o in (ship, pset, sensors):
             assert handle_of(o) is None
         nc.configure({})

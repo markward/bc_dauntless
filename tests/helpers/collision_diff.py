@@ -25,6 +25,7 @@ import App
 
 from engine.appc import collision_state, collisions, native_collisions
 from engine.appc.math import TGPoint3
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 SEED = 20261112
@@ -684,7 +685,7 @@ def _v_ask(rng, mp):
     a = _v_ship(s, "A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
     b = _v_ship(s, "B", (3.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
     duck = _v_ship(s, "Duck", (0.0, 20.0, 0.0), radius=2.0)
-    duck._shield_subsystem = _VDuckShields()
+    ship_members.put(duck, _shield_subsystem=_VDuckShields())
     rock = _v_rock(s, "Rock", (2.4, 20.0, 0.0), (-3.0, 0.0, 0.0))
     c = _v_ship(s, "C", (0.0, 40.0, 0.0), (0.0, 2.0, 0.0))
     d = _v_ship(s, "D", (0.0, 43.1, 0.0), (0.0, -2.0, 0.0))
@@ -695,7 +696,7 @@ def _v_ask(rng, mp):
 def _v_far_rock(rng, mp):
     s = _v_set()
     duck = _v_ship(s, "Duck", (0.0, 0.0, 0.0), radius=2.0)
-    duck._shield_subsystem = _VDuckShields()
+    ship_members.put(duck, _shield_subsystem=_VDuckShields())
     rock = _v_rock(s, "Rock", (0.0, 30.0, 0.0), (0.0, -1.0, 0.0))
     a = _v_ship(s, "A", (0.0, 60.0, 0.0), (2.0, 0.0, 0.0))
     b = _v_ship(s, "B", (3.1, 60.0, 0.0), (-2.0, 0.0, 0.0))

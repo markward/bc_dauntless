@@ -26,6 +26,7 @@ from engine.appc.properties import (
     WeaponSystemProperty, PowerProperty,
 )
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 def _wire_galaxy_like_torp(ship, *, with_power_property=True,
@@ -38,7 +39,7 @@ def _wire_galaxy_like_torp(ship, *, with_power_property=True,
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     _sm.put(parent, _parent_ship=ship)
     # Stamp an ammo type so the (now-removed) per-fire gate had a cost to read.
     from engine.appc.subsystems import TorpedoAmmoType
@@ -150,7 +151,7 @@ def test_fire_without_power_subsystem_bypasses_gate():
     _active.clear()
     ship = ShipClass_Create("Test")
     tube = _wire_galaxy_like_torp(ship, with_power_property=False)
-    ship._power_subsystem = None
+    ship_members.put(ship, _power_subsystem=None)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     assert len(_active) == 1

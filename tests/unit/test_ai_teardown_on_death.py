@@ -9,6 +9,7 @@ from engine.appc.ai import PlainAI_Create
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 class _Leaf:
@@ -21,7 +22,7 @@ class _Leaf:
 def test_marking_a_ship_dead_dispatches_lost_focus_and_detaches_the_tree():
     App.g_kSetManager._sets.clear(); ship_death.reset()
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Doomed")
     leaf = _Leaf()
     plain = PlainAI_Create(ship, "Leaf"); plain.SetScriptInstance(leaf)
@@ -52,7 +53,7 @@ def test_a_dying_ships_condition_timers_stop_at_death_not_at_gc():
     from engine.appc.ai import ConditionalAI_Create, ConditionScript_Create
     App.g_kSetManager._sets.clear(); ship_death.reset()
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
-    ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship = ShipClass(); ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Doomed")
     cond = ConditionScript_Create("Conditions.ConditionTimer", "ConditionTimer", 15.0)
     timer_id = cond._instance.pTimer.GetObjID()

@@ -28,6 +28,7 @@ from engine.appc import combat
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ship_members
 
 
 SQRT3 = math.sqrt(3.0)
@@ -37,8 +38,8 @@ def _ship(half=(232.0, 322.0, 70.0), centre=(0.0, 0.0, 0.0), at=(0.0, 0.0, 0.0))
     """A ship with a cached hull box, as host_loop._cache_shield_hull_box
     leaves it at spawn (world units at GetScale() == 1)."""
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(1000.0)
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 1000.0)

@@ -37,6 +37,7 @@ from engine.appc.ships import ShipClass
 from engine.ui import ai_inspector_model
 from tests.helpers.rowless import forget_row
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DONE = ArtificialIntelligence.US_DONE
@@ -357,10 +358,10 @@ def test_the_root_writes_ai_root_and_has_ai():
     assert ship.GetAI() is a
     assert (_dump(ship)["ai_root"], _dump(ship)["has_ai"]) == (_row(a), 1)
     plain = _Plain()
-    ship._ai = plain                        # -2: kept, GetAI resolves it
+    ship_members.put(ship, _ai=plain)                        # -2: kept, GetAI resolves it
     assert ship.GetAI() is plain
     assert (_dump(ship)["ai_root"], _dump(ship)["has_ai"]) == (-2, 1)
-    ship._ai = None
+    ship_members.put(ship, _ai=None)
     assert ship.GetAI() is None
     assert (_dump(ship)["ai_root"], _dump(ship)["has_ai"]) == (-1, 0)
 

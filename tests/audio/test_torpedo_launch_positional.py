@@ -27,6 +27,7 @@ import os
 import struct
 
 import pytest
+from tests.helpers import ship_members
 
 os.environ.setdefault("OPEN_STBC_AUDIO", "0")
 _dauntless_host = pytest.importorskip("_dauntless_host")
@@ -73,7 +74,7 @@ def _tube_on_ship_away_from_origin():
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
     _sm.put(parent, _parent_ship=ship)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     tube = TorpedoTube("Forward Torpedo 1")
     _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube

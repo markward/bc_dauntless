@@ -28,6 +28,7 @@ import App
 
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -853,7 +854,7 @@ def _done_scene(mp):
     bare_root = _ai().SequenceAI_Create(None, "BareRoot")
     bare_root.SetLoopCount(1)
     bare_root.AddAI(_leaf(None, "BareLeaf", done_after=2))
-    bare._ai = bare_root
+    ship_members.put(bare, _ai=bare_root)
     return _scene_of(mp, [done, handed, bare])
 
 
@@ -1068,7 +1069,7 @@ def test_sleeping_ship_costs_no_python(monkeypatch):
     a, a_leaf = _counting_ship("SleepA", 0.5)
     b, b_leaf = _counting_ship("SleepB", 0.5)
     rock = RockClass_Create(1.0, name="Rock")
-    rock._ai = PlainAI()                        # has_ai 1: only is_rock skips
+    ship_members.put(rock, _ai=PlainAI())                        # has_ai 1: only is_rock skips
     roster_sets(monkeypatch, [("S1", [a, rock]), ("S2", [b])])
     drv.tick_all_ai(1 / 60.0)                   # walked once: stamped
     assert (a_leaf.n, b_leaf.n) == (1, 1)

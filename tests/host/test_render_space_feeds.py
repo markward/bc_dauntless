@@ -31,6 +31,7 @@ from engine.core.native_transform_buffer import NativeTransformBuffer
 from engine.systems import frames
 from tests.helpers.mapped_regions import load_region
 from tests.helpers import host_frame_source
+from tests.helpers import ship_members
 
 FAR = 450000.0
 P = (FAR, 0.0, 0.0)              # the player, set-local == view
@@ -174,7 +175,7 @@ def _arm(gunner, target):
         sys_ = sys_cls(name + "s")
         sys_.SetProperty(WeaponSystemProperty(name + "s"))
         _sm.put(sys_, _parent_ship=gunner)
-        setattr(gunner, attr, sys_)
+        ship_members.put(gunner, **{attr: sys_})
         sys_.AddChildSubsystem(bank)
 
 

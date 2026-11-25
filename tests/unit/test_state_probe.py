@@ -298,6 +298,13 @@ def _old_read(obj, name):
         return _torp_old_read(obj, name)
     except AttributeError:
         pass
+    from tests.helpers import ship_members
+    if ship_members.is_ship_member(obj, name):
+        # A ship's row-backed state (C runtime phase 2 Task 13): the old
+        # code's `ship.<name>` read the record through the test-only bridge
+        # (T20 slice 20-S deleted it), the same C read as ship_members.
+        import _dauntless_host as _h
+        return _h.ship_members(obj, name)
     if name in RECORD_READS:
         from engine.appc.objects import ObjectClass
         if isinstance(obj, ObjectClass) and not (

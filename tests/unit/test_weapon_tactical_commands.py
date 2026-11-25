@@ -30,6 +30,7 @@ from engine.appc.windows import TacticalControlWindow
 from engine.appc import weapon_config
 from engine.appc import weapon_tactical_commands as wtc
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 # ── Construction helpers (mirror tests/unit/test_weapon_config.py) ───────────
@@ -56,7 +57,7 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
         _sm.put(tube, _max_ready=ready_per_tube)
         _sm.put(tube, _num_ready=ready_per_tube)
         parent.AddChildSubsystem(tube)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     return parent
 
 
@@ -66,7 +67,7 @@ def _attach_phasers(ship, *, banks=2):
     _sm.put(parent, _parent_ship=ship)
     for i in range(banks):
         parent.AddChildSubsystem(PhaserBank(f"Bank {i}"))
-    ship._phaser_system = parent
+    ship_members.put(ship, _phaser_system=parent)
     return parent
 
 
@@ -81,14 +82,14 @@ def _attach_tractor(ship):
     _sm.put(em, _min_firing_charge=1.0)
     _sm.put(em, _charge_level=10.0)
     parent.AddChildSubsystem(em)
-    ship._tractor_beam_system = parent
+    ship_members.put(ship, _tractor_beam_system=parent)
     return parent
 
 
 def _attach_cloak(ship):
     cloak = CloakingSubsystem("Cloak")
     cloak.TurnOn()
-    ship._cloaking_subsystem = cloak
+    ship_members.put(ship, _cloaking_subsystem=cloak)
     return cloak
 
 
@@ -391,6 +392,6 @@ def test_removing_subsystem_ungates_command():
     assert _find_button(menu, "Cloak") is not None
 
     # Cloak subsystem removed (e.g. destroyed / swapped hull).
-    ship._cloaking_subsystem = None
+    ship_members.put(ship, _cloaking_subsystem=None)
     wtc.sync(ship)
     assert _find_button(menu, "Cloak") is None

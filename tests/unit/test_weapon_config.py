@@ -27,6 +27,7 @@ from engine.appc.weapon_subsystems import TorpedoAmmoType
 from engine.appc import weapon_config
 import App
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 # One set for every ship here: the interim cross-set weapon guard
 # (system-frames Plan 2 Ruling 5) puts a setless target out of range, which
@@ -64,7 +65,7 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
         _sm.put(tube, _max_ready=ready_per_tube)
         _sm.put(tube, _num_ready=ready_per_tube)
         parent.AddChildSubsystem(tube)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     return parent
 
 
@@ -85,7 +86,7 @@ def _attach_phasers(ship, *, banks=2):
     _sm.put(parent, _parent_ship=ship)
     for i in range(banks):
         parent.AddChildSubsystem(PhaserBank(f"Bank {i}"))
-    ship._phaser_system = parent
+    ship_members.put(ship, _phaser_system=parent)
     return parent
 
 
@@ -100,14 +101,14 @@ def _attach_tractor(ship):
     _sm.put(em, _min_firing_charge=1.0)
     _sm.put(em, _charge_level=10.0)
     parent.AddChildSubsystem(em)
-    ship._tractor_beam_system = parent
+    ship_members.put(ship, _tractor_beam_system=parent)
     return parent
 
 
 def _attach_cloak(ship):
     cloak = CloakingSubsystem("Cloak")
     cloak.TurnOn()
-    ship._cloaking_subsystem = cloak
+    ship_members.put(ship, _cloaking_subsystem=cloak)
     return cloak
 
 
@@ -237,7 +238,7 @@ def test_phaser_system_with_zero_banks_not_present():
     ship = _bare_ship()
     p = PhaserSystem("Phasers")
     p.TurnOn()
-    ship._phaser_system = p
+    ship_members.put(ship, _phaser_system=p)
     cfg = weapon_config.read_weapon_config(ship)
     assert cfg["has_phasers"] is False
 

@@ -34,6 +34,7 @@ from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     WarpEngineSubsystem, _DewarpDrive)
 from tests.helpers.rowless import forget_row
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 SLOTS = (
     "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
@@ -46,8 +47,8 @@ RECORD_SCALARS = ("_radius", "_scale", "_hidden", "_mass", "_static",
                   "_splash_damage", "_splash_damage_radius")
 #: name -> (declaring class, kind). The slots and the consumer list are
 #: the ship's native record since C runtime phase 2 Task 13 (ships_native.h;
-#: the test-only pass-through ships._ShipField, ruling T13-1); the hull box
-#: stays owned.
+#: tests read them by name through tests/helpers/ship_members.py); the hull
+#: box stays owned.
 KINDS = dict(
     {n: (ShipClass, "C") for n in SLOTS},
     _powered_consumers=(ShipClass, "C"),
@@ -107,12 +108,16 @@ def side_effects(monkeypatch):
 # ── the declarations ──────────────────────────────────────────────────────
 
 def test_the_14_ship_fields_are_owned_kinds_and_the_family_scalars_native():
-    from engine.appc import ships
     assert len(KINDS) == 14
     for name, (owner, kind) in KINDS.items():
+        if kind == "C":
+            # The native record's: no class attribute (T20 slice 20-S
+            # deleted the test-only bridge).
+            assert name in ship_members.NAMES, name
+            assert all(name not in vars(c) for c in owner.__mro__), name
+            continue
         d = vars(owner)[name]
-        want = ships._ShipField if kind == "C" else kind
-        assert type(d) is want, (name, type(d))
+        assert type(d) is kind, (name, type(d))
     for name in RECORD_SCALARS:
         for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
             assert name not in vars(cls), name
@@ -130,7 +135,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     assert handle_of(ship) is not None
     hit = set(KINDS) & set(ship.__dict__)
     assert not hit, sorted(hit)
-    assert ship.GetHull() is ship._hull
+    assert ship.GetHull() is ship.GetHull()
     assert ship._shield_hull_box == ((0.0, 0.0, 0.0), (1.0, 2.0, 3.0))
 
 
@@ -146,7 +151,7 @@ def test_a_mount_slot_reads_exactly_as_an_owned_ref():
         assert getattr(m, name) is getattr(r, name), name
     assert _h._descr_get_is_c(m)
     ship = App.ShipClass_Create()
-    assert ship.GetCloakingSubsystem() is ship._cloaking_subsystem is None
+    assert ship.GetCloakingSubsystem() is ship.GetCloakingSubsystem() is None
     assert ship.IsCloaked() == 0
 
 def test_a_slot_identity_change_pushes_the_mount_order_once(side_effects):
@@ -172,13 +177,13 @@ def test_a_slot_written_off_main_is_refused(side_effects):
 
     def write():
         try:
-            ship._hull = hull
+            ship_members.put(ship, _hull=hull)
         except RuntimeError as e:
             err.append(e)
     _off_main(write)
     nc.drain()
     assert len(err) == 1 and "main thread only" in str(err[0])
-    assert side_effects == [] and ship._hull is None
+    assert side_effects == [] and ship.GetHull() is None
 
 
 def test_the_warp_slot_pushes_arriving(side_effects):
@@ -217,33 +222,33 @@ def test_a_reregistered_ship_reads_its_slots_for_arriving_and_mount_order():
 
 def test_powered_consumers_is_a_whole_write():
     ship = App.ShipClass_Create()
-    before = ship._powered_consumers
+    before = ship_members.get(ship, "_powered_consumers")
     assert type(before) is tuple
     extra = SensorSubsystem("Extra")
     ship.AddPoweredConsumer(extra)
-    assert ship._powered_consumers == before + (extra,)
+    assert ship_members.get(ship, "_powered_consumers") == before + (extra,)
     ids = _h.combat_get_ids(_row(ship), nc._fid("_powered_consumers"))
     assert ids[-1] == _row(extra)
     ship.AddPoweredConsumer(extra)          # already listed: unchanged
-    assert ship._powered_consumers == before + (extra,)
+    assert ship_members.get(ship, "_powered_consumers") == before + (extra,)
 
 
 def test_an_off_main_consumer_write_is_refused():
     """The consumer list is the ship's native record (Task 13): an off-main
     write refuses, nothing queued."""
     ship = App.ShipClass_Create()
-    before = tuple(ship._powered_consumers)
+    before = tuple(ship_members.get(ship, "_powered_consumers"))
     a = SensorSubsystem("A")
     err = []
 
     def write():
         try:
-            ship._powered_consumers = list(ship._powered_consumers) + [a]
+            ship_members.put(ship, _powered_consumers=list(ship_members.get(ship, "_powered_consumers")) + [a])
         except RuntimeError as e:
             err.append(e)
     _off_main(write)
     nc.drain()
-    assert len(err) == 1 and tuple(ship._powered_consumers) == before
+    assert len(err) == 1 and tuple(ship_members.get(ship, "_powered_consumers")) == before
 
 
 def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
@@ -251,7 +256,7 @@ def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
     subsystem's record is written on the main thread only (C runtime phase 2
     Task 9), so off it the attach raises before the list is touched."""
     ship = App.ShipClass_Create()
-    before = tuple(ship._powered_consumers)
+    before = tuple(ship_members.get(ship, "_powered_consumers"))
     a = SensorSubsystem("A")
     err = []
 
@@ -263,7 +268,7 @@ def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
     _off_main(write)
     nc.drain()
     assert err and "main thread only" in str(err[0])
-    assert tuple(ship._powered_consumers) == before
+    assert tuple(ship_members.get(ship, "_powered_consumers")) == before
     assert a.GetParentShip() is None
 
 
@@ -397,8 +402,8 @@ def test_the_subsystem_resync_finds_the_ships_subsystems(monkeypatch):
     monkeypatch.setattr(nc, "_push_all",
                         lambda o, h, owned=True: pushed.append(o))
     native_subsystems._resync([_row(ship)])
-    want = [ship._shield_subsystem, ship._power_subsystem,
-            ship._repair_subsystem] + list(ship._powered_consumers)
+    want = [ship.GetShieldSubsystem(), ship.GetPowerSubsystem(),
+            ship.GetRepairSubsystem()] + list(ship_members.get(ship, "_powered_consumers"))
     want = [s for s in want if s is not None]
     assert want
     for sub in want:

@@ -117,6 +117,7 @@ from tests.helpers.k3_fight import (  # noqa: E402
     capture_native_shield_hits, compare_calls, contact_row, presented,
     spy_hits, spy_presentation, spy_rest_contacts)
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import ship_members
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
@@ -324,7 +325,7 @@ class _Tally:
             self.bump("manual_on")
         else:
             self.bump("manual_off")
-            lock = getattr(ship, "_target_subsystem", None)
+            lock = ship_members.get(ship, "_target_subsystem", None)
             if lock is not None and lock.GetParentShip() is not target:
                 self.bump("lock_other_ship")
         if _sm.get(bank, '_arc_width_lo') > _sm.get(bank, '_arc_width_hi'):

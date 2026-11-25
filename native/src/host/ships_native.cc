@@ -979,7 +979,10 @@ void unpark_refs_body(PyObject* o, std::int64_t oh) {
 
 }  // namespace
 
-// ── The test-only bridge's pass-through (ruling T13-1) ─────────────────────
+// ── The test-only read and write (ruling T13-1; T20 slice 20-S) ───────────
+// ship_members / ship_set_members: a row-backed ship field by its old
+// attribute name, the raw read and write tests/helpers/ship_members.py
+// makes (the deleted ships._ShipField bridge's). Production never calls them.
 
 namespace {
 
@@ -996,12 +999,12 @@ PyObject* unknown_field(PyObject* name) {
 
 PyObject* field_get(PyObject* ship, PyObject* name) {
     const int i = field_slot(name);
-    if (i >= 0) return slot_value(ship, static_cast<Slot>(i), "ship_field");
-    if (name == n.consumers) return consumers_read(ship, "ship_field");
+    if (i >= 0) return slot_value(ship, static_cast<Slot>(i), "ship_members");
+    if (name == n.consumers) return consumers_read(ship, "ship_members");
     if (name == n.target) return get_target(ship, nullptr);
     if (name == n.target_subsystem) return get_target_subsystem(ship, nullptr);
     if (name == n.ai) return get_ai(ship, nullptr);
-    const Row* r = rrow(ship, "ship_field");
+    const Row* r = rrow(ship, "ship_members");
     if (r == nullptr) return nullptr;
     if (name == n.use_offset) return PyBool_FromLong(r->_use_target_offset != 0);
     if (name == n.manual_offset) {
@@ -1016,12 +1019,12 @@ PyObject* field_get(PyObject* ship, PyObject* name) {
     return unknown_field(name);
 }
 
+// The caller (py_set_members) has refused off the main thread first.
 int field_set(PyObject* ship, PyObject* name, PyObject* v) {
-    if (objects::main_only(ship, "ship_field") < 0) return -1;
     const int i = field_slot(name);
-    if (i >= 0) return slot_write(ship, static_cast<Slot>(i), v, "ship_field");
-    if (name == n.consumers) return consumers_write(ship, v, "ship_field");
-    if (name == n.ai) return ai_write(ship, v, "ship_field");
+    if (i >= 0) return slot_write(ship, static_cast<Slot>(i), v, "ship_set_members");
+    if (name == n.consumers) return consumers_write(ship, v, "ship_set_members");
+    if (name == n.ai) return ai_write(ship, v, "ship_set_members");
     if (name == n.target_subsystem) {
         Ref r(set_target_subsystem(ship, v));
         return r ? 0 : -1;
@@ -1030,8 +1033,8 @@ int field_set(PyObject* ship, PyObject* name, PyObject* v) {
         const int truth = PyObject_IsTrue(v);
         if (truth < 0) return -1;
         const std::int64_t h = enc_ref(ship, v, cb::Kind::Object);
-        if (!ref_live(h, cb::Kind::Object)) return stale_referent(ship, "ship_field", h);
-        Row* r = wrow(ship, "ship_field");
+        if (!ref_live(h, cb::Kind::Object)) return stale_referent(ship, "ship_set_members", h);
+        Row* r = wrow(ship, "ship_set_members");
         if (r == nullptr) return -1;
         r->ship_target = h;
         r->has_target = truth;
@@ -1052,7 +1055,7 @@ int field_set(PyObject* ship, PyObject* name, PyObject* v) {
                 as_float(pz.get(), &z) < 0)
                 return -1;
         }
-        Row* r = wrow(ship, "ship_field");
+        Row* r = wrow(ship, "ship_set_members");
         if (r == nullptr) return -1;
         r->manual_offset_set = is_point != 0;
         r->_manual_target_offset = cb::Vec3{x, y, z};
@@ -1070,7 +1073,7 @@ int field_set(PyObject* ship, PyObject* name, PyObject* v) {
     } else {
         return unknown_field(name), -1;
     }
-    Row* r = wrow(ship, "ship_field");
+    Row* r = wrow(ship, "ship_set_members");
     if (r == nullptr) return -1;
     if (name == n.use_offset) r->_use_target_offset = truth;
     else if (name == n.hurtable) r->_hurtable = truth;
@@ -1081,9 +1084,9 @@ int field_set(PyObject* ship, PyObject* name, PyObject* v) {
     return 0;
 }
 
-PyObject* py_field(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+PyObject* py_members(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2 || !PyUnicode_Check(args[1])) {
-        PyErr_SetString(PyExc_TypeError, "ship_field(ship, name)");
+        PyErr_SetString(PyExc_TypeError, "ship_members(ship, name)");
         return nullptr;
     }
     PyObject* name = args[1];
@@ -1094,17 +1097,24 @@ PyObject* py_field(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return r;
 }
 
-PyObject* py_field_set(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 3 || !PyUnicode_Check(args[1])) {
-        PyErr_SetString(PyExc_TypeError, "ship_field_set(ship, name, value)");
+// ship_set_members(ship, **members): each member's raw write, in keyword
+// order; off the main thread refused first, before any argument is read.
+PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                         PyObject* kwnames) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "ship_set_members(ship, **members)");
         return nullptr;
     }
-    PyObject* name = args[1];
-    Py_INCREF(name);
-    PyUnicode_InternInPlace(&name);
-    const int rc = field_set(args[0], name, args[2]);
-    Py_DECREF(name);
-    if (rc < 0) return nullptr;
+    if (objects::main_only(args[0], "ship_set_members") < 0) return nullptr;
+    const Py_ssize_t nk = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nk; ++k) {
+        PyObject* name = PyTuple_GET_ITEM(kwnames, k);
+        Py_INCREF(name);
+        PyUnicode_InternInPlace(&name);
+        const int rc = field_set(args[0], name, args[nargs + k]);
+        Py_DECREF(name);
+        if (rc < 0) return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -1142,14 +1152,12 @@ PyObject* py_refresh_refs(PyObject*, PyObject* o) {
 PyMethodDef kFieldMethods[] = {
     {"ship_refresh_refs", cxx_errors::meth<&py_refresh_refs>(), METH_O,
      "ship_refresh_refs(obj): the ship's row references from their keeps (the push)."},
-    {"ship_field", cxx_errors::meth<&py_field>(),
-     METH_FASTCALL,
-     "ship_field(ship, name): a row-backed ship field from the native record (TEST-ONLY "
-     "bridge, ships.py _ShipField; Task 20 deletes it)."},
-    {"ship_field_set",
-     cxx_errors::meth<&py_field_set>(), METH_FASTCALL,
-     "ship_field_set(ship, name, value): its raw write (no attach, no event; off the main "
-     "thread refused) (TEST-ONLY bridge)."},
+    {"ship_members", cxx_errors::meth<&py_members>(), METH_FASTCALL,
+     "ship_members(ship, name): a row-backed ship field by its old attribute name, the "
+     "record's raw read (TEST ONLY: tests/helpers/ship_members.py)."},
+    {"ship_set_members", cxx_errors::meth<&py_set_members>(), METH_FASTCALL | METH_KEYWORDS,
+     "ship_set_members(ship, **members): their raw writes (no attach, no event; off the "
+     "main thread refused) (TEST ONLY: tests/helpers/ship_members.py)."},
     {nullptr, nullptr, 0, nullptr},
 };
 

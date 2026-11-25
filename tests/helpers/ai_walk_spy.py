@@ -29,6 +29,7 @@ import sys
 import weakref
 
 from engine.appc import ai_driver
+from tests.helpers import ship_members
 
 #: The engine roster's forwarder, as defined at import (a patch of
 #: ``ai_driver.tick_all_ai`` that calls the original still runs this code).
@@ -54,7 +55,7 @@ def _observe(node):
         if s is None:
             _WATCHED.remove(ref)
             continue
-        if getattr(s, "_ai", None) is not node:     # owned (Stage 7c)
+        if ship_members.get(s, "_ai", None) is not node:     # owned (Stage 7c)
             continue
         wrapper = s.__dict__.get("GetAI")
         for token in list(getattr(wrapper, "_ai_walk_spy_tokens", ())):

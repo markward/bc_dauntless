@@ -21,6 +21,7 @@ from engine.appc.subsystems import PSM_BACKUP_ONLY
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import ship_members
 
 SHIPS = 3               # the player and two combat ships
 _PLANT = ("_available_power", "_main_battery_power", "_backup_battery_power",
@@ -70,7 +71,7 @@ def _state(ships):
         rows.append([_hex(getattr(plant, n)) for n in _PLANT]
                     + [_hex(plant._main_battery_watcher._value),
                        _hex(plant._backup_battery_watcher._value)])
-        for c in ship._powered_consumers:
+        for c in ship_members.get(ship, "_powered_consumers"):
             rows.append([type(c).__name__]
                         + [_hex(getattr(c, n)) for n in _CONSUMER]
                         + [_hex(_sm.get(c, '_backup_reserve', None))])

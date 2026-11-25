@@ -31,6 +31,7 @@ from engine.appc.subsystems import (
 )
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 # ── PhaserBank: table, not property ──────────────────────────────────────────
@@ -98,7 +99,7 @@ def _bop_cannon():
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
     _sm.put(parent, _parent_ship=ship)
-    ship._pulse_weapon_system = parent
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     cannon = PulseWeapon("Port Cannon")
     prop = PulseWeaponProperty("Port Cannon")

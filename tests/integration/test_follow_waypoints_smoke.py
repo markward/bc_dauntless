@@ -8,6 +8,7 @@ import App
 from engine.appc.ai import PlainAI_Create, ArtificialIntelligence
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 
 _VALID_STATUS = (
@@ -33,10 +34,10 @@ def _isolate():
 def test_follow_waypoints_update_returns_valid_status():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass(); ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
-    ours._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ours._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ours = ShipClass(); ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ours, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ours.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     pSet.AddObjectToSet(ours, "Ours")
     # FollowWaypoints reads a Waypoint placeable by name. The minimal
     # stand-in is to point at an Object (any non-None resolution) in the
@@ -44,7 +45,7 @@ def test_follow_waypoints_update_returns_valid_status():
     # waypoints. If a real Waypoint instance is required, the engine
     # gap surfaces here and lands as a separate feat() commit.
     other = ShipClass(); other.SetTranslateXYZ(0, 100, 0)
-    other._hull = HullSubsystem("H"); other._hull.SetMaxCondition(1000.0)
+    ship_members.put(other, _hull=HullSubsystem("H")); other.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(other, "WP1")
 
     plain = PlainAI_Create(ours, "TestAI")
@@ -72,17 +73,17 @@ def test_follow_waypoints_turns_to_offset_waypoint():
 
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass(); ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
+    ours = ShipClass(); ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0); ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5); ies.SetMaxAngularAccel(0.3)
-    ours._impulse_engine_subsystem = ies
+    ship_members.put(ours, _impulse_engine_subsystem=ies)
     pSet.AddObjectToSet(ours, "Ours")
 
     # Waypoint 90° off the +Y nose (dead abeam to starboard).
     other = ShipClass(); other.SetTranslateXYZ(4000.0, 0.0, 0.0)
-    other._hull = HullSubsystem("H"); other._hull.SetMaxCondition(1000.0)
+    ship_members.put(other, _hull=HullSubsystem("H")); other.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(other, "WP1")
 
     plain = PlainAI_Create(ours, "TestAI")
@@ -122,12 +123,12 @@ def test_follow_waypoints_turns_to_offset_real_waypoint():
 
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass(); ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
+    ours = ShipClass(); ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0); ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5); ies.SetMaxAngularAccel(0.3)
-    ours._impulse_engine_subsystem = ies
+    ship_members.put(ours, _impulse_engine_subsystem=ies)
     pSet.AddObjectToSet(ours, "Ours")
 
     # Real Waypoint placement, 90 deg off the +Y nose (dead abeam to starboard).
@@ -183,12 +184,12 @@ def test_follow_waypoints_advances_past_reached_waypoint_via_chain():
 
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
-    ours = ShipClass(); ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
+    ours = ShipClass(); ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0); ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5); ies.SetMaxAngularAccel(0.3)
-    ours._impulse_engine_subsystem = ies
+    ship_members.put(ours, _impulse_engine_subsystem=ies)
     pSet.AddObjectToSet(ours, "Ours")
 
     # w1: dead ahead and close, so the ship reaches it quickly.

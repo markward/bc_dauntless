@@ -21,6 +21,7 @@ from engine.appc.subsystems import (
 )
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.core.loop import GameLoop, TICK_DELTA
+from tests.helpers import ship_members
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ def _isolate():
 def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     s = ShipClass()
     s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0)
     # Galaxy-class IES values: max accel ~10 GU/s², angular limits modest.
@@ -63,8 +64,8 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     ies.SetMaxAccel(10.0)
     ies.SetMaxAngularVelocity(0.5)
     ies.SetMaxAngularAccel(2.0)
-    s._impulse_engine_subsystem = ies
-    s._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(s, _impulse_engine_subsystem=ies)
+    ship_members.put(s, _sensor_subsystem=SensorSubsystem("Sensors"))
 
     phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=s)
     bank = PhaserBank("PB0"); bank._parent = phaser
@@ -74,19 +75,19 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     _sm.put(bank, _recharge_rate=50.0)
     _sm.put(bank, _normal_discharge_rate=25.0)
     phaser._child_subsystems = [bank]
-    s._phaser_system = phaser
+    ship_members.put(s, _phaser_system=phaser)
 
     torp = TorpedoSystem("T"); _sm.put(torp, _parent_ship=s)
     _sm.put(torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
-    s._torpedo_system = torp
-    s._pulse_weapon_system = PulseWeaponSystem("PW")
-    _sm.put(s._pulse_weapon_system, _parent_ship=s)
+    ship_members.put(s, _torpedo_system=torp)
+    ship_members.put(s, _pulse_weapon_system=PulseWeaponSystem("PW"))
+    _sm.put(s.GetPulseWeaponSystem(), _parent_ship=s)
 
     shield = ShieldSubsystem("Shields")
     for face in range(6):
         shield.SetMaxShields(face, 100.0)
         shield.SetCurShields(face, 100.0)
-    s._shield_subsystem = shield
+    ship_members.put(s, _shield_subsystem=shield)
 
     pSet.AddObjectToSet(s, name)
     return s

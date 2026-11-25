@@ -18,6 +18,7 @@ import types
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -106,10 +107,10 @@ def _ship_expect(ship):
     out["_angular_space"] = 1 if sp is None else int(sp)
     # Owned (Stage 7b Task 3 / 7c Task 2): read through the descriptors.
     out["_static"] = 1 if obj_members.get(ship, "_static") else 0
-    out["_stationary"] = int(ship._stationary)     # an int since 7c
+    out["_stationary"] = int(ship_members.get(ship, "_stationary"))     # an int since 7c
     out["_insystem_warp_transit"] = (
         0 if _h.warp_flight_of(ship) is None else 1)
-    ies = ship._impulse_engine_subsystem
+    ies = ship.GetImpulseEngineSubsystem()
     out["_impulse_engine_subsystem"] = -1 if ies is None else _slot(ies)
     return out
 

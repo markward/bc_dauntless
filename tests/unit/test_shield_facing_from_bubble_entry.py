@@ -30,6 +30,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 FRONT, REAR, TOP, BOTTOM, LEFT, RIGHT = 0, 1, 2, 3, 4, 5
 
@@ -49,7 +50,7 @@ def _galaxy_with_powered_shields(face_max=1000.0):
     ship = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(20000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):

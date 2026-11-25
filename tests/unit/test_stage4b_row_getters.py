@@ -40,6 +40,7 @@ from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 _GETTERS = tuple(oracle.ROW_GETTERS)
 _NAN = float("nan")
@@ -438,7 +439,7 @@ def _cloak(ship, state):
         # setters refuse (C runtime phase 2 Task 13, ruling T14-1): the
         # attach written as the bridge's owned descriptor holds it.
         c.SetParentShip(ship)
-        ship._cloaking_subsystem = c
+        ship_members.put(ship, _cloaking_subsystem=c)
     else:
         ship.SetCloakingSubsystem(c)
     _sm.put(c, _cloak_state=state)
@@ -454,7 +455,7 @@ def test_is_cloaked_in_every_mode(mode, monkeypatch):
             s = _ship()
             _cloak(s, state)
             ships.append(s)
-        return ships + [s._cloaking_subsystem for s in ships[1:]]
+        return ships + [s.GetCloakingSubsystem() for s in ships[1:]]
     objs = _build(mode, monkeypatch, make)
     ships, cloaks = objs[:5], objs[5:]
     for o, w in zip(ships, [0, 0, 0, 1, 0]):

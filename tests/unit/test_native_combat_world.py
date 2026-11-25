@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import contact_index  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import ship_members
 
 ZERO = (0.0, 0.0, 0.0)
 
@@ -432,9 +433,9 @@ def _normalised(world):
                       # the other slots, named in mount_order
                       "_impulse_engine_subsystem", "_warp_engine_subsystem",
                       "_power_subsystem", "_repair_subsystem"):
-            # Through the descriptor: the slots are owned by the ship's row
-            # since Stage 7b Task 3, never in its __dict__.
-            sub = getattr(o, field)
+            # The slots are the ship's record's (Stage 7b Task 3, C runtime
+            # phase 2 Task 13): the test-only raw read by name.
+            sub = ship_members.get(o, field)
             if sub is not None:
                 world[n + field] = sub
     names = {_slot(o): n for n, o in world.items()}

@@ -31,6 +31,7 @@ import pytest
 import App
 from engine.appc.subsystems import TorpedoSystem
 from engine.appc.weapon_subsystems import TorpedoAmmoType
+from tests.helpers import ship_members
 
 
 @pytest.fixture
@@ -58,7 +59,7 @@ def _two_type_ship():
         ammo.SetAvailable(50)
         system.AddAmmoType(ammo)
     _sm.put(system, _parent_ship=ship)
-    ship._torpedo_system = system
+    ship_members.put(ship, _torpedo_system=system)
     return ship, system
 
 
@@ -131,7 +132,7 @@ def test_unselectable_cycle_posts_nothing(captured):
     ammo.SetAvailable(50)
     system.AddAmmoType(ammo)
     _sm.put(system, _parent_ship=ship)
-    ship._torpedo_system = system
+    ship_members.put(ship, _torpedo_system=system)
     App.Game_SetCurrentPlayer(ship)
 
     system.CycleAmmoType()

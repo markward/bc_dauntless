@@ -16,6 +16,7 @@ import random
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -105,9 +106,9 @@ def _ship(aset, name, at, shielded=False):
     ship = ShipClass_Create(name)
     ship.SetTranslateXYZ(*at)
     ship.SetRadius(5.0)
-    ship._hull = HullSubsystem("Hull")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._hull.SetCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("Hull"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship.GetHull().SetCondition(1000.0)
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 1000.0)

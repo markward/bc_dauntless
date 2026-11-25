@@ -36,6 +36,7 @@ from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.native_render_feeds import beam_dict, f32
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
 from tests.helpers.rowless import forget_row
+from tests.helpers import ship_members
 
 pytestmark = pytest.mark.usefixtures("native_combat_on")
 
@@ -95,9 +96,9 @@ def scene(viewed, monkeypatch):
         ship = ShipClass_Create(name)
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
-        ship._hull = HullSubsystem("Hull")
-        ship._hull.SetMaxCondition(HULL)
-        ship._hull.SetCondition(HULL)
+        ship_members.put(ship, _hull=HullSubsystem("Hull"))
+        ship.GetHull().SetMaxCondition(HULL)
+        ship.GetHull().SetCondition(HULL)
         ss = ShieldSubsystem("Shield Generator")
         for f in range(ShieldSubsystem.NUM_SHIELDS):
             ss.SetMaxShields(f, SHIELD)

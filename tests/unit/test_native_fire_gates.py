@@ -90,13 +90,13 @@ def world(monkeypatch):
     w.vorcha = _ship("Vorcha1", "vorcha")
     for ship in (w.galaxy, w.vorcha):
         w.set.AddObjectToSet(ship, ship.GetName())
-    w.phasers = list(_sm.get(w.galaxy._phaser_system, '_children'))
-    w.tubes = list(_sm.get(w.galaxy._torpedo_system, '_children'))
-    w.tractors = list(_sm.get(w.galaxy._tractor_beam_system, '_children'))
-    w.cannons = list(_sm.get(w.vorcha._pulse_weapon_system, '_children'))
+    w.phasers = list(_sm.get(w.galaxy.GetPhaserSystem(), '_children'))
+    w.tubes = list(_sm.get(w.galaxy.GetTorpedoSystem(), '_children'))
+    w.tractors = list(_sm.get(w.galaxy.GetTractorBeamSystem(), '_children'))
+    w.cannons = list(_sm.get(w.vorcha.GetPulseWeaponSystem(), '_children'))
     assert w.phasers and w.tubes and w.tractors and w.cannons
-    w.systems = [w.galaxy._phaser_system, w.galaxy._torpedo_system,
-                 w.galaxy._tractor_beam_system, w.vorcha._pulse_weapon_system]
+    w.systems = [w.galaxy.GetPhaserSystem(), w.galaxy.GetTorpedoSystem(),
+                 w.galaxy.GetTractorBeamSystem(), w.vorcha.GetPulseWeaponSystem()]
     try:
         yield w
     finally:
@@ -589,7 +589,7 @@ def test_stub_is_dead_ship_falls_back(world):
 def test_unsupported_kinds_and_stale_handles_throw(world):
     w = world
     with pytest.raises(ValueError):
-        _native(w.galaxy._phaser_system, 1.0)         # a system, not a leaf
+        _native(w.galaxy.GetPhaserSystem(), 1.0)         # a system, not a leaf
     with pytest.raises(ValueError):
         _h.combat_test_can_fire(_slot(w.galaxy), 1.0)  # an Object
     with pytest.raises(ValueError):
@@ -629,7 +629,7 @@ def test_weapon_system_offline_matches(world):
 
 def test_weapon_system_offline_aggregate_rules(world):
     w = world
-    syst = w.galaxy._phaser_system
+    syst = w.galaxy.GetPhaserSystem()
     ship = w.galaxy
     _v = False
     obj_members.put(ship, _dead=_v)

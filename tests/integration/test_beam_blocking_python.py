@@ -22,6 +22,7 @@ from engine.appc.subsystems import HullSubsystem, PhaserBank, PhaserSystem
 from tests.helpers.beams import prime_lit_banks
 from tests.helpers import oracle_k2
 from tests.helpers.k1_fight import install_oracles
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 HULL = 1000.0
@@ -79,9 +80,9 @@ def scene(monkeypatch):
         ship = ShipClass_Create(name)
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
-        ship._hull = HullSubsystem("Hull")
-        ship._hull.SetMaxCondition(HULL)
-        ship._hull.SetCondition(HULL)
+        ship_members.put(ship, _hull=HullSubsystem("Hull"))
+        ship.GetHull().SetMaxCondition(HULL)
+        ship.GetHull().SetCondition(HULL)
         s.set.AddObjectToSet(ship, name)
         if instance:
             s.instances[ship] = len(s.instances) + 1
@@ -116,7 +117,7 @@ def scene(monkeypatch):
         host_loop._combat_tick_boundary()
 
     s.step = step
-    s.hull = lambda ship: ship._hull.GetCondition()
+    s.hull = lambda ship: ship.GetHull().GetCondition()
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_WEAPON_HIT, s.set, __name__ + "._on_hit")
     try:
@@ -177,7 +178,7 @@ def test_dead_blocker_stops_blocking_same_step(scene, monkeypatch):
             ship.SetDead()
 
     monkeypatch.setattr(combat, "apply_hit", kill_on_hit)
-    scene.blocker._hull.SetCondition(1.0)
+    scene.blocker.GetHull().SetCondition(1.0)
     scene.fire()
     assert scene.sys.GetWeapon(0).IsFiring() and scene.sys.GetWeapon(1).IsFiring()
     scene.step()

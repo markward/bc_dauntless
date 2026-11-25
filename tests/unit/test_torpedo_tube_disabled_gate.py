@@ -11,6 +11,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 def _wire_loaded_tube(ship):
@@ -19,7 +20,7 @@ def _wire_loaded_tube(ship):
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     _sm.put(parent, _parent_ship=ship)
     from engine.appc.subsystems import TorpedoAmmoType
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))

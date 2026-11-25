@@ -11,6 +11,7 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -31,8 +32,8 @@ def _kitted_ship(x, y, z):
     shield percentages off every ShipClass target) doesn't NPE. Mirrors
     the rating-test pattern in test_select_target_rating._make_target_ship_at."""
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
-    s._shield_subsystem = ShieldSubsystem("Shd")
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _shield_subsystem=ShieldSubsystem("Shd"))
     return s
 
 

@@ -96,6 +96,7 @@ import hashlib
 from tests.helpers import contract_vectors as cv
 from tests.helpers import event_posts
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 FORMAT = 1
 DT = 0.25
@@ -155,7 +156,7 @@ def locks(w) -> list:
     out = []
     for label, ship in w.by_label.items():
         t = ship.GetTarget() if hasattr(ship, "GetTarget") else None
-        sub = getattr(ship, "_target_subsystem", None)
+        sub = ship_members.get(ship, "_target_subsystem", None)
         if t is not None or sub is not None:
             out.append([label, w.label(t), None if sub is None else
                         sub.GetName()])

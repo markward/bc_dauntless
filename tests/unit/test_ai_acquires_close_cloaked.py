@@ -36,6 +36,7 @@ from engine.appc.subsystems import (
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
 from tests.helpers.native_push import setattr_pushed
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 
@@ -59,9 +60,9 @@ def _kitted_ship(x, y, z, cloak=False, sensor_range=None):
     authored range rather than the sensor-less `sensorless_range_gu` dial."""
     s = ShipClass()
     s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
-    s._shield_subsystem = ShieldSubsystem("Shd")
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _shield_subsystem=ShieldSubsystem("Shd"))
     if cloak:
         s.SetCloakingSubsystem(CloakingSubsystem("Cloaking Device"))
     if sensor_range is not None:

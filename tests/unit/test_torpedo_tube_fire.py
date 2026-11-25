@@ -4,6 +4,7 @@ _last_fire_time, auto-stops _firing.  Gated on (parent on AND _num_ready > 0).
 from tests.helpers import sub_members as _sm
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import TorpedoTube, TorpedoSystem
+from tests.helpers import ship_members
 
 
 def _loaded_tube(num_ready=1, max_ready=1):
@@ -127,7 +128,7 @@ def _galaxy_tube_with_photon_script():
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     # Wire parent_ship back-reference so _climb_to_ship works.
     _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
@@ -161,7 +162,7 @@ def _sovereign_tube_photon_and_quantum():
     parent.AddAmmoType(TorpedoAmmoType(
         "Quantum", launch_speed=22.0, power_cost=30.0, max_torpedoes=60,
         script="Tactical.Projectiles.QuantumTorpedo"))
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
@@ -256,7 +257,7 @@ def test_fire_stamps_target_lock_but_launch_ignores_its_position():
     tgt = ShipClass_Create("Tgt")       # a real ship: the mirror names it
     tgt.SetTranslateXYZ(50.0, 200.0, 0.0)
     _sm.put(ship, _target=tgt)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         assert tube.Fire(target=_sm.get(ship, '_target'), offset=None) is True
     torp = _active[-1]

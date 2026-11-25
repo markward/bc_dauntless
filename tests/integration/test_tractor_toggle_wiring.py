@@ -17,6 +17,7 @@ from unittest.mock import patch
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import ship_members
 
 
 # One set for every ship in this file: the interim cross-set weapon guard
@@ -66,7 +67,7 @@ def _player_with_tractor(with_tractor=True):
         parent.SetProperty(WeaponSystemProperty("Tractors"))
         parent.SetSingleFire(1)
         _sm.put(parent, _parent_ship=ship)
-        ship._tractor_beam_system = parent
+        ship_members.put(ship, _tractor_beam_system=parent)
         parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship
 

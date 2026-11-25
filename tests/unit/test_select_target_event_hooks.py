@@ -11,6 +11,7 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -27,7 +28,7 @@ def _isolate():
 
 def _ship(pSet, name, y=0.0):
     s = ShipClass(); s.SetTranslateXYZ(0, y, 0)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(s, name)
     return s
 

@@ -15,6 +15,7 @@ import math as _math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
+from tests.helpers import ship_members
 
 
 def LiveTarget(x, y, z):
@@ -42,7 +43,7 @@ def system_with_tubes(num_tubes, *, target=None, rot=None):
     if rot is not None:
         ship.SetMatrixRotation(rot)
     _sm.put(ship, _target=target)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
 
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
@@ -50,7 +51,7 @@ def system_with_tubes(num_tubes, *, target=None, rot=None):
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(prop)
     _sm.put(parent, _parent_ship=ship)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
 
     for i in range(num_tubes):
         tube = TorpedoTube("Torpedo %d" % i)
@@ -126,5 +127,5 @@ def arm(system, ship=None, script="Tactical.Projectiles.PhotonTorpedo"):
         prop.SetTorpedoScript(0, script)
         system.SetProperty(prop)
     _sm.put(system, _parent_ship=ship)
-    ship._torpedo_system = system
+    ship_members.put(ship, _torpedo_system=system)
     return ship

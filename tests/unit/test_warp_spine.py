@@ -2,6 +2,7 @@ from tests.helpers import sub_members as _sm
 import App
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
+from tests.helpers import ship_members
 
 
 def _make_set(name, with_player_start=True):
@@ -125,7 +126,7 @@ def test_warp_silences_looping_weapon_sfx():
     player.SetName("player")
     src.AddObjectToSet(player, "player")
     bank = _Bank()
-    player._phaser_system = _WSys([bank])
+    ship_members.put(player, _phaser_system=_WSys([bank]))
 
     mod = types.ModuleType("FakeSys.DestW")
     mod.Initialize = lambda: _make_set("DestW")

@@ -30,6 +30,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.rowless import forget_row
+from tests.helpers import ship_members
 
 #: name -> the owned kind it is declared as.
 KINDS = {
@@ -38,8 +39,8 @@ KINDS = {
 }
 #: The control fields whose App methods are C since C runtime phase 2 Task
 #: 13 (ships_native.h): the ship's native record (row, else parked), read
-#: and written by tests through the test-only pass-through (ships.
-#: _ShipField; ruling T13-1, Task 20 deletes it).
+#: and written by tests by name through tests/helpers/ship_members.py
+#: (the test-only raw read and write; ruling T13-1).
 C_FIELDS = ("_target_subsystem", "_use_target_offset",
             "_manual_target_offset", "_stationary", "_target", "_alert_level")
 
@@ -124,13 +125,15 @@ def _refused(o, name, bad):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_fields_are_owned_kinds_or_the_c_pass_through():
-    from engine.appc import ships
+def test_the_fields_are_owned_kinds_or_the_native_record():
     d = vars(ShipClass)
     for name, kind in KINDS.items():
         assert type(d[name]) is kind, (name, type(d[name]))
     for name in C_FIELDS:
-        assert type(d[name]) is ships._ShipField, name
+        # The native record's: no class attribute (T20 slice 20-S deleted
+        # the test-only bridge).
+        assert name in ship_members.NAMES, name
+        assert all(name not in vars(c) for c in ShipClass.__mro__), name
 
 
 def test_no_owned_name_in_the_dict_while_the_row_lives():
@@ -144,7 +147,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     ship.SetStationary(1)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     _no_owned_name_in_dict(ship)
-    ship._target = _Plain()                 # a -2 referent: kept, not named
+    ship_members.put(ship, _target=_Plain())                 # a -2 referent: kept, not named
     _no_owned_name_in_dict(ship)
 
 
@@ -164,22 +167,22 @@ def test_target_subsystem_reads_back_and_is_the_row_ref():
 
 def test_manual_target_offset_and_its_use_flag_read_back():
     ship = _ship()
-    assert ship._use_target_offset is False
-    assert ship._manual_target_offset is None
+    assert ship_members.get(ship, "_use_target_offset") is False
+    assert ship_members.get(ship, "_manual_target_offset") is None
     ship.set_manual_target_offset(TGPoint3(1.5, -2.0, 3.25))
-    assert ship._use_target_offset is True
+    assert ship_members.get(ship, "_use_target_offset") is True
     assert ship.is_using_target_offset() is True
     got = ship.GetTargetOffsetTG()
     assert (got.x, got.y, got.z) == (1.5, -2.0, 3.25)
-    m = ship._manual_target_offset
+    m = ship_members.get(ship, "_manual_target_offset")
     assert type(m) is TGPoint3 and (m.x, m.y, m.z) == (1.5, -2.0, 3.25)
-    assert ship._manual_target_offset is not m      # a fresh point per read
+    assert ship_members.get(ship, "_manual_target_offset") is not m      # a fresh point per read
     row = _dump(ship)
     assert row["_use_target_offset"] == 1
     assert _hex(row["_manual_target_offset"]) == _hex((1.5, -2.0, 3.25))
     ship.UseTargetOffsetTG(0)
-    assert ship._use_target_offset is False
-    assert ship._manual_target_offset is None
+    assert ship_members.get(ship, "_use_target_offset") is False
+    assert ship_members.get(ship, "_manual_target_offset") is None
     assert _dump(ship)["_use_target_offset"] == 0
 
 
@@ -214,7 +217,7 @@ def test_a_registered_target_writes_ship_target_and_has_target():
     assert row["ship_target"] == _row(target)
     assert row["has_target"] == 1
     assert ship.GetTarget() is target
-    assert ship._target is target
+    assert ship_members.get(ship, "_target") is target
 
 
 def test_none_writes_minus_one_and_zero_and_drops_the_keep():
@@ -273,8 +276,8 @@ def test_a_target_change_clears_the_manual_offset():
     ship, target = _ship(), _ship("Target")
     ship.set_manual_target_offset(TGPoint3(1.0, 1.0, 1.0))
     ship.SetTarget(target)
-    assert ship._manual_target_offset is None
-    assert ship._use_target_offset is False
+    assert ship_members.get(ship, "_manual_target_offset") is None
+    assert ship_members.get(ship, "_use_target_offset") is False
 
 
 def test_set_target_tells_the_set_index_once_per_change():
@@ -304,10 +307,10 @@ def test_a_target_with_no_truth_value_is_refused():
         def __bool__(self):
             raise ValueError("no truth")
     ship, target = _ship(), _ship("Target")
-    ship._target = target
+    ship_members.put(ship, _target=target)
     with pytest.raises(ValueError, match="no truth"):
-        ship._target = Bad()        # the truth is taken first: nothing written
-    assert ship._target is target
+        ship_members.put(ship, _target=Bad())        # the truth is taken first: nothing written
+    assert ship_members.get(ship, "_target") is target
     assert _dump(ship)["ship_target"] == _row(target)
     assert _dump(ship)["has_target"] == 1
 
@@ -374,24 +377,24 @@ def test_a_turn_goal_the_row_cannot_hold_is_refused(i):
     ("_alert_level", "x", ValueError), ("_alert_level", None, TypeError),
 ])
 def test_an_int_field_refuses_what_int_refuses(name, bad, err):
-    """The record's int64 through the test bridge's raw pass-through:
+    """The record's int64 through the test-only raw write (ship_members):
     int()'s error, or OverflowError past it; nothing written. (The App
     setters refuse an int past int64 with the deleted descriptor's counted
     TypeError: test_stage3e_setter_validation's SDK_CASES.)"""
     ship = _ship()
-    was, row = getattr(ship, name), _dump(ship)
+    was, row = ship_members.get(ship, name), _dump(ship)
     with pytest.raises(err):
-        setattr(ship, name, bad)
-    assert getattr(ship, name) == was
+        ship_members.put(ship, **{name: bad})
+    assert ship_members.get(ship, name) == was
     assert repr(_dump(ship)) == repr(row)
 
 
 def test_the_use_flag_holds_any_truth_as_a_bool():
     ship = _ship()
-    ship._use_target_offset = [0]
-    assert ship._use_target_offset is True
-    ship._use_target_offset = ""
-    assert ship._use_target_offset is False
+    ship_members.put(ship, _use_target_offset=[0])
+    assert ship_members.get(ship, "_use_target_offset") is True
+    ship_members.put(ship, _use_target_offset="")
+    assert ship_members.get(ship, "_use_target_offset") is False
 
 
 def test_an_offset_whose_components_float_refuses_is_refused():
@@ -401,8 +404,8 @@ def test_an_offset_whose_components_float_refuses_is_refused():
     bad.x = "not a number"
     row = _dump(ship)
     with pytest.raises(ValueError):
-        ship._manual_target_offset = bad
-    m = ship._manual_target_offset
+        ship_members.put(ship, _manual_target_offset=bad)
+    m = ship_members.get(ship, "_manual_target_offset")
     assert (m.x, m.y, m.z) == (1.0, 2.0, 3.0)
     assert repr(_dump(ship)) == repr(row)    # nothing written (A4, m17)
 
@@ -526,11 +529,11 @@ def test_hand_back_and_re_registration_round_trip():
     ship.set_manual_target_offset(TGPoint3(4.0, 5.0, 6.0))
 
     def values():
-        return (ship._target, ship._target_subsystem,
+        return (ship_members.get(ship, "_target"), ship_members.get(ship, "_target_subsystem"),
                 repr(ship._speed_setpoint), repr(ship._turn_goal),
-                ship._stationary,
-                ship._alert_level, repr(ship._manual_target_offset),
-                ship._use_target_offset)
+                ship_members.get(ship, "_stationary"),
+                ship_members.get(ship, "_alert_level"), repr(ship_members.get(ship, "_manual_target_offset")),
+                ship_members.get(ship, "_use_target_offset"))
     before = values()
     forget_row(ship)
     d = ship.__dict__
@@ -583,12 +586,12 @@ def test_an_off_main_write_is_queued_with_its_value():
     # The C fields refuse off the main thread, nothing queued (Task 13).
     err = []
     t = threading.Thread(target=lambda: err.append(
-        pytest.raises(RuntimeError, setattr, ship, "_target", target)))
+        pytest.raises(RuntimeError, ship_members.put, ship, _target=target)))
     t.start()
     t.join()
     assert len(err) == 1 and "main thread only" in str(err[0].value)
     nc.drain()
-    assert ship._target is None and _dump(ship)["has_target"] == 0
+    assert ship_members.get(ship, "_target") is None and _dump(ship)["has_target"] == 0
 
 
 def test_an_off_main_read_sees_its_own_queued_write():

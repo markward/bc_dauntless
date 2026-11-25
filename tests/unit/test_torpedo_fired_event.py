@@ -33,6 +33,7 @@ from engine.appc.projectiles import Torpedo
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import PulseWeapon, TorpedoSystem, TorpedoTube
 from tests.helpers import oracle_k0
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +72,7 @@ def _armed_tube() -> TorpedoTube:
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     _sm.put(ship, _target=None)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
@@ -79,7 +80,7 @@ def _armed_tube() -> TorpedoTube:
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     system.SetProperty(prop)
     _sm.put(system, _parent_ship=ship)
-    ship._torpedo_system = system
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
     _sm.put(tube, _reload_delay=40.0)
@@ -155,7 +156,7 @@ def test_pulse_weapons_do_not_post_torpedo_fired(clock, captured):
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     _sm.put(ship, _target=None)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
 
     system = PulseWeaponSystem("Pulse")
     system.TurnOn()

@@ -18,6 +18,7 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, PhaserSystem, TorpedoSystem, TorpedoAmmoType
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -35,7 +36,7 @@ def _isolate():
 def _kitted_target():
     """Target with a hull subsystem so it can absorb damage."""
     target = ShipClass(); target.SetTranslateXYZ(0, 100, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     return target
 
 
@@ -47,7 +48,7 @@ def _kitted_attacker_with_weapons():
     on !IsOn().
     """
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=ours); phaser.TurnOn()
     torp   = TorpedoSystem("T"); _sm.put(torp, _parent_ship=ours);   torp.TurnOn()
     # FireScript.GetWeaponInfo reads GetCurrentAmmoType().GetLaunchSpeed();

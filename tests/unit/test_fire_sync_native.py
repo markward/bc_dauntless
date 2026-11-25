@@ -42,6 +42,7 @@ from engine.rocks import density, far_tier
 from tests.helpers import fire_diff, fire_glue_oracle, rowless
 from tests.helpers.attr_view import AttrView
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -144,7 +145,7 @@ def _cloak(ship):
     cloak = ship.GetCloakingSubsystem()
     if cloak is None:
         cloak = CloakingSubsystem("Cloak")
-        ship._cloaking_subsystem = cloak
+        ship_members.put(ship, _cloaking_subsystem=cloak)
     _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
 
 

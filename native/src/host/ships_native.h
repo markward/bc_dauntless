@@ -34,12 +34,12 @@
 //   (a handle can go stale while the ship has no row), unpark and the push's
 //   ship_refresh_refs re-derive each handle from its keep (a ShipClass
 //   instance's only: another Object row's fields are left alone). Never an
-//   attribute (ruling T14-1). object_init("ship") writes their defaults. The
-//   class attributes of those names (ships._ShipField) are a TEST-ONLY
-//   pass-through to the same record (ship_field / ship_field_set: raw, no
-//   attach, no event, refused off the main thread) that Task 20 deletes; no
-//   engine module touches them (tests/unit/test_ship_owned_fields_engine_
-//   guard.py). The engine's native readers call slot_of / get_ai /
+//   attribute (ruling T14-1). object_init("ship") writes their defaults.
+//   No class attribute of those names exists (T20 slice 20-S deleted the
+//   test-only ships._ShipField bridge; tests/unit/test_p2_exit.py clause 7):
+//   a test reads and writes them by name through ship_members /
+//   ship_set_members (raw, no attach, no event, refused off the main thread;
+//   tests/helpers/ship_members.py). The engine's native readers call slot_of / get_ai /
 //   get_target (subsystem_match, death_walk, damage_queues, travel_native,
 //   the firesync glue, IsCloaked).
 //
@@ -51,8 +51,8 @@
 //   setter_refusals() (the deleted OwnedScalar(int)); SetTarget's referent
 //   with no truth value is TypeError, counted under `_target` (the deleted
 //   OwnedTargetRef); SetHurtable / SetInvincible / UseTargetOffsetTG raise
-//   bool()'s / int()'s own error, as their bodies did. The test bridge's
-//   pass-through (ship_field_set) stays raw: int()'s error, OverflowError.
+//   bool()'s / int()'s own error, as their bodies did. The test-only write
+//   (ship_set_members) stays raw: int()'s error, OverflowError.
 //
 //   NATIVE CALLS (THE RULE, method_table.h). A method of another App object
 //   (a subsystem's SetMaxCondition, a property's GetMass, the cloak's

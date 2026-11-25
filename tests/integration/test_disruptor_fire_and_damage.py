@@ -34,6 +34,7 @@ from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.host_loop import _advance_combat, _advance_weapons
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import register_spy  # noqa: E402
+from tests.helpers import ship_members
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -76,7 +77,7 @@ def _build_ship(num_cannons=1):
     parent.SetProperty(WeaponSystemProperty("Disruptor Cannons"))
     parent.SetSingleFire(0)
     _sm.put(parent, _parent_ship=ship)
-    ship._pulse_weapon_system = parent
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     for i in range(num_cannons):
         parent.AddChildSubsystem(_make_cannon("Cannon %d" % i))
@@ -88,7 +89,7 @@ def _build_target(at_y=40.0, hull_max=100000.0, radius=20.0):
     tgt = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    tgt._hull = hull
+    ship_members.put(tgt, _hull=hull)
     tgt.SetWorldLocation(TGPoint3(0.0, at_y, 0.0))
     obj_members.put(tgt, _radius=radius)
     return tgt
@@ -105,7 +106,7 @@ def test_held_disruptor_fire_damages_target_through_apply_hit(rostered):
     rostered(ship, target)
     ship.SetTarget(target)
 
-    hull_before = target._hull.GetCondition()
+    hull_before = target.GetHull().GetCondition()
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         parent.StartFiring(target, "hit")
@@ -114,7 +115,7 @@ def test_held_disruptor_fire_damages_target_through_apply_hit(rostered):
             _advance_weapons([ship, target], 0.05)
             _advance_combat([ship, target], dt=0.05, ship_instances=None)
 
-    hull_after = target._hull.GetCondition()
+    hull_after = target.GetHull().GetCondition()
     assert hull_after < hull_before, (
         "disruptor bolt should damage target hull; "
         "before=%s after=%s" % (hull_before, hull_after)

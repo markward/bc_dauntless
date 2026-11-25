@@ -30,6 +30,7 @@ from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, WarpEngineSubsystem,
 )
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _Leaf:
@@ -59,11 +60,11 @@ def _ship(name="Ours"):
     pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
-    ship._warp_engine_subsystem = WarpEngineSubsystem("WES")
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
+    ship_members.put(ship, _warp_engine_subsystem=WarpEngineSubsystem("WES"))
     pSet.AddObjectToSet(ship, name)
     return ship, pSet
 

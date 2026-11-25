@@ -112,6 +112,7 @@ from collections.abc import Sequence
 import pytest
 
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 #: A field that does not exist (no attribute, no dict key). Not a str, so
 #: no real field value can collide with it; a one-item tuple, which no
@@ -846,7 +847,7 @@ def _attr(obj, name):
         pass
     except AttributeError:
         return _ABSENT
-    v = getattr(obj, name, _ABSENT)
+    v = ship_members.get(obj, name, _ABSENT)
     if v is not _ABSENT and v is getattr(type(obj), name, _ABSENT) and (
             hasattr(type(v), "__set__")):
         return _ABSENT

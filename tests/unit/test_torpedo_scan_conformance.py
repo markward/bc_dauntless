@@ -24,6 +24,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc.transform_store import NativeTransformStore
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -155,8 +156,8 @@ def space():
 
 def _ship(space, x, y, z, vel=(0.0, 0.0, 0.0)):
     s = ShipClass()
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
     s.SetWorldLocation(TGPoint3(x, y, z))
     s.SetVelocity(TGPoint3(*vel))
     space.AddObjectToSet(s, "Ship%d" % id(s))

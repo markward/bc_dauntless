@@ -22,6 +22,7 @@ from engine.appc.objects import DamageableObject
 from engine.appc.subsystems import ShieldSubsystem
 from tests.helpers.viewed_set import release_viewed_set
 from tests.helpers import event_posts
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -229,7 +230,7 @@ def _ducked(on):
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(1000.0)
     ship.SetHull(hull)
-    ship._shield_subsystem = _DuckShields(on)
+    ship_members.put(ship, _shield_subsystem=_DuckShields(on))
     return ship, hull
 
 

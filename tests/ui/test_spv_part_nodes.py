@@ -25,6 +25,7 @@ from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 UNRIGGED_LEAF = "spvnodetest"
 RIGGED_LEAF = "birdofprey"
@@ -77,7 +78,7 @@ class _FakeSubsystem:
 class _FakeShip(ArtShip):
     def __init__(self):
         super().__init__()
-        self._hull = _FakeSubsystem()
+        ship_members.put(self, _hull=_FakeSubsystem())
 
     def GetHull(self):
         return self._hull

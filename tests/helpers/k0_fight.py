@@ -34,6 +34,7 @@ from engine.core import step_memo
 from tests.helpers import event_posts
 from tests.helpers.attr_view import AttrView
 from tests.helpers import game_clock
+from tests.helpers import ship_members
 
 DT = 1.0 / 60.0
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
@@ -134,10 +135,10 @@ class World:
 
     def weapons(self, ship_name, group_index):
         """The weapons of one group (0 phaser, 1 pulse, 2 tractor, 3
-        torpedo), read from the ship's own attributes."""
-        # Read through the descriptors: the slots are owned by the ship's
-        # row since Stage 7b Task 3, never in its __dict__.
-        g = getattr(self.ships[ship_name],
+        torpedo), read from the ship's record slots."""
+        # The slots are the ship's native record's (Stage 7b Task 3, C
+        # runtime phase 2 Task 13): the test-only raw read by name.
+        g = ship_members.get(self.ships[ship_name],
                     ("_phaser_system", "_pulse_weapon_system",
                      "_tractor_beam_system", "_torpedo_system")[group_index])
         return [g.GetWeapon(i) for i in range(g.GetNumWeapons())]

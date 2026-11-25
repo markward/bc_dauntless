@@ -40,6 +40,7 @@ import sys
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -332,7 +333,7 @@ class World:
         for s in self.order:
             # The slot itself: a ship with no row refuses its C getter
             # (C runtime phase 2 Task 13); the recorder reads either way.
-            g = s._phaser_system
+            g = ship_members.get(s, "_phaser_system")
             if g is None:
                 continue
             d = AttrView(g)
@@ -344,7 +345,7 @@ class World:
         for s in self.order:
             # The slot itself (a ship with no row refuses its C getter).
             row.append((self.label(s),
-                        _hx(float(s._hull.GetCondition()))))
+                        _hx(float(s.GetHull().GetCondition()))))
         self.log.append(row)
 
     def tick(self, before=None):

@@ -7,6 +7,7 @@ import App
 from engine.appc.ai import ConditionScript_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -27,7 +28,7 @@ def _set(name):
 
 
 def _ship():
-    s = ShipClass(); s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    s = ShipClass(); ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     return s
 
 

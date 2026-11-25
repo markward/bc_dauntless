@@ -18,11 +18,17 @@ doors' write) on a Torpedo are ``_dauntless_host.torpedo_set_members`` /
 ``_available``, ``_max_torpedoes``) are its record's
 (native/src/host/ammo_native.h): ``ammo_set_members`` / ``ammo_member``.
 
+A ship's row-backed state (``_target``, ``_hull``, ...) is
+tests/helpers/ship_members.py's (T20 slice 20-S): ``put`` / ``get`` hand it
+there.
+
 Any other object (a UI widget's ``_children``, a test double) keeps the
 attribute, as before, and so does a weapon member the record does not hold
 (Task 11: the weapon parts and kinds answer for their own classes only).
 """
 import _dauntless_host as _h
+
+from tests.helpers import ship_members
 
 _NAMES = None
 _TORP_NAMES = None
@@ -65,7 +71,10 @@ def put(obj, **members) -> None:
     ``_children=[a, b]``, ...), no side effect."""
     native = {}
     for k, v in members.items():
-        if k in _CHUNK_FIELDS and isinstance(obj, _h.DebrisChunkBase):
+        if ship_members.is_ship_member(obj, k):
+            # A ship's row-backed state (T20 slice 20-S: ship_members).
+            ship_members.put(obj, **{k: v})
+        elif k in _CHUNK_FIELDS and isinstance(obj, _h.DebrisChunkBase):
             # A debris chunk's record (Task 12, debris_chunks.h chunk_set).
             v = v if k == "_containing_set" or v is None else (v.x, v.y, v.z)
             _h.chunk_set(obj, _CHUNK_FIELDS[k], v)
@@ -86,6 +95,8 @@ def get(obj, name, *default):
     point as a fresh TGPoint3, a face list or `_children` as a tuple, a
     reference as its object (None for none); ``getattr(obj, name[,
     default])`` for anything else."""
+    if ship_members.is_ship_member(obj, name):
+        return ship_members.get(obj, name)
     if _torpedo(obj, name):
         return _h.torpedo_member(obj, name)
     if _ammo(obj, name):

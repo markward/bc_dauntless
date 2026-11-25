@@ -23,6 +23,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
+from tests.helpers import ship_members
 
 
 MISSING = "Tactical.Projectiles.ZZ_NotShippedAsSource"
@@ -52,7 +53,7 @@ def _armed_tube(script) -> TorpedoTube:
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     _sm.put(ship, _target=None)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
@@ -60,7 +61,7 @@ def _armed_tube(script) -> TorpedoTube:
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
     _sm.put(system, _parent_ship=ship)
-    ship._torpedo_system = system
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
     _sm.put(tube, _reload_delay=40.0)

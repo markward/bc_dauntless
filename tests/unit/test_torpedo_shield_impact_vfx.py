@@ -25,6 +25,7 @@ from tests.helpers.one_set import share_one_set
 # them. Values from native model_aabb (see damage.h shield_face, the face rule).
 from engine.host_loop import BC_MODEL_SCALE
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 GALAXY_HALF = tuple(v * BC_MODEL_SCALE for v in (232.064, 322.166, 70.4982))
 SQRT3 = math.sqrt(3.0)
@@ -39,8 +40,8 @@ def _clear_registry():
 
 def _target():
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(20000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(20000.0)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 8000.0)
     for f in (1, 2, 3, 4, 5):

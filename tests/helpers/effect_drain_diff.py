@@ -57,6 +57,7 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import ship_members
 
 FORMAT = 1
 
@@ -271,7 +272,7 @@ def do(w, op):
         held = [ship, ship.GetHull()] + [
             getattr(ship, g)() for g in ("GetShieldSubsystem",
                                          "GetSensorSubsystem")]
-        held += [getattr(ship, a, None) for a in (
+        held += [ship_members.get(ship, a, None) for a in (
             "_phaser", "_torpedo_system", "_impulse_engine_subsystem",
             "_warp_engine_subsystem")]
         for o in held:

@@ -26,6 +26,7 @@ from engine.appc.subsystems import subsystem_world_position
 import App
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 STAR_CANNON = (1.008, 0.450, -0.670)   # BoP starboard wingtip, rest pose
 
@@ -53,7 +54,7 @@ class _Ship(ArtShip):
 
     def __init__(self, subs, wings_up=True):
         super().__init__()
-        self._hull = subs[0]
+        ship_members.put(self, _hull=subs[0])
         self._subs = list(subs)
         art_members.set_leaf(self, "birdofprey")
         from engine.appc import part_pose
@@ -64,7 +65,7 @@ class _Ship(ArtShip):
         })
         self.damaged = []
 
-    def GetHull(self):          return self._hull
+    def GetHull(self):          return ship_members.get(self, "_hull")
     def GetSubsystems(self):    return list(self._subs)
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetWorldRotation(self): return TGMatrix3()

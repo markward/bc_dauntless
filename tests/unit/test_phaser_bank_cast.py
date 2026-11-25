@@ -17,6 +17,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc.weapon_subsystems import PhaserSystem, PhaserBank, TorpedoSystem
 import pytest
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -61,7 +62,7 @@ def _ship_with_forward_bank(pSet, name, x, y, z):
     """
     from engine.appc.properties import PhaserProperty
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     phasers = PhaserSystem("P")
     bank = PhaserBank("Fwd"); _sm.put(bank, _parent_ship=s)
     prop = PhaserProperty("Fwd")
@@ -82,7 +83,7 @@ def test_condition_in_phaser_firing_arc_reads_false_out_of_arc():
     App.g_kSetManager._sets["S"] = pSet
     enemy, bank = _ship_with_forward_bank(pSet, "Enemy", 0, 0, 0)
     ours = ShipClass(); ours.SetTranslateXYZ(0, -2000, 0)   # dead astern of Enemy
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ours, "Ours")
     # Precondition: the real bank says the point astern is NOT hittable.
     assert bank.CanHit(ours.GetWorldLocation()) == 0

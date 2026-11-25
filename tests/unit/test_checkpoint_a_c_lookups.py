@@ -30,6 +30,7 @@ from engine.appc.projectiles import Torpedo
 from tests.helpers import event_posts
 from tests.helpers import k0_fight
 from tests.helpers.p2_weapon_scenes import DUEL
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -105,8 +106,8 @@ def _ship_in_a_set(monkeypatch, name):
     pset.SetName("A8a")
     monkeypatch.setitem(App.g_kSetManager._sets, "A8a", pset)
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     pset.AddObjectToSet(ship, name)
     return pset, ship
 

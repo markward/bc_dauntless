@@ -11,6 +11,7 @@ from engine.appc.events import TGEventHandlerObject
 from engine.appc.radiation import RadiationDriver
 from engine.core import game
 from engine.systems.profile import Sample
+from tests.helpers import ship_members
 
 
 class _Faces:
@@ -360,7 +361,7 @@ def _ship_at_origin(pset, shields_on=True):
     ship = App.ShipClass_Create("P")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(1000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     sh = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         sh.SetMaxShields(f, 500.0)

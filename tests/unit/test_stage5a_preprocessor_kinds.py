@@ -36,6 +36,7 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.core import frame_profiler
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 PS_DONE = App.PreprocessingAI.PS_DONE
 PS_NORMAL = App.PreprocessingAI.PS_NORMAL
@@ -533,8 +534,8 @@ def _kinds_scene(profile=False, shadow=False):
         for i, name in enumerate(("A", "B", "C")):
             ship = ShipClass()
             ship.SetName(name)
-            ship._hull = HullSubsystem("H")
-            ship._hull.SetMaxCondition(1000.0)
+            ship_members.put(ship, _hull=HullSubsystem("H"))
+            ship.GetHull().SetMaxCondition(1000.0)
             ship.SetTranslateXYZ(2.0 * i, 0.5 * i, 0.0)
             leaf = PlainAI_Create(ship, name + "-leaf")
             ai_fields.set(leaf, "_script_instance", _Child())

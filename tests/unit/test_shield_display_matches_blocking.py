@@ -33,13 +33,14 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.ui.ship_display_panel import _shields_tuple
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _ship(name="NPC", face_max=1000.0):
     ship = ShipClass_Create(name)
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(2000.0)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     ss.SetDisabledPercentage(0.25)

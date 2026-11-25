@@ -30,6 +30,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ShipSubsystem, WarpEngineSubsystem)
 from engine.appc.weapon_subsystems import (  # noqa: E402
     PhaserSystem, TorpedoAmmoType)
+from tests.helpers import ship_members  # noqa: E402
 
 
 class _NoTruth:
@@ -216,7 +217,7 @@ def test_total_encoders_accept_every_value(factory, name, value, row):
     obj = factory()
     _maybe_forget(row)
     h = handle_of(obj)
-    setattr(obj, name, value)
+    ship_members.put(obj, **{name: value})
     assert handle_of(obj) == h
 
 

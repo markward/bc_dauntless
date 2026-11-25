@@ -23,6 +23,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import TorpedoTube
+from tests.helpers import ship_members
 
 
 def _find_torpedo_tube(ship):
@@ -67,7 +68,7 @@ def test_launcher_drf_overrides_payload_drf_on_spawn(galaxy_red):
     target = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100000.0)
-    target._hull = hull
+    ship_members.put(target, _hull=hull)
     target.SetWorldLocation(TGPoint3(0, 200, 0))
     _sm.put(ship, _target=target)
 
@@ -109,7 +110,7 @@ def test_payload_drf_used_when_launcher_drf_is_zero(galaxy_red):
     target = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100000.0)
-    target._hull = hull
+    ship_members.put(target, _hull=hull)
     target.SetWorldLocation(TGPoint3(0, 200, 0))
     _sm.put(ship, _target=target)
 

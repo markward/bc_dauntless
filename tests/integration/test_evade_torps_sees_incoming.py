@@ -20,6 +20,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 from engine.appc import projectiles
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _reset():
@@ -39,9 +40,9 @@ def _build_ship():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     pSet.AddObjectToSet(ship, "Ours")
     return ship

@@ -1,0 +1,67 @@
+"""A ShipClass's row-backed state for a test (C runtime phase 2 T20 slice
+20-S, Rulings AUD-5, T13-1; native/src/host/ships_native.h).
+
+The ship's twelve subsystem slots, its powered-consumer list, its target,
+target subsystem, target-offset flag and manual offset, its hurtable /
+invincible / stationary flags, its alert level and its AI root are its
+native record's (C runtime phase 2 Task 13). Until T20 a test reached them
+through 22 class attributes of these names (ships._ShipField, a test-only
+bridge); they are deleted, and a write to an old name would make a plain
+instance attribute nothing reads. ``put`` is the bridge's raw write
+(``_dauntless_host.ship_set_members``: no attach, no event, refused off the
+main thread), ``get`` its raw read (``ship_members``), each by the deleted
+attribute's name. A test that asserts behaviour calls the App methods
+(GetHull, SetTarget, ...); production code never uses these.
+
+Any other object (a weapon's ``_target``, a test double's ``_hull``) keeps
+the attribute, as tests/helpers/sub_members.py does.
+"""
+
+#: The deleted attributes, in the bridge's order (tests/unit/test_p2_exit.py
+#: clause 7 reads them; tests/unit/test_owned_field_guard_cxx.py lists their
+#: C++ literals).
+NAMES = (
+    "_sensor_subsystem", "_impulse_engine_subsystem", "_warp_engine_subsystem",
+    "_torpedo_system", "_phaser_system", "_pulse_weapon_system",
+    "_tractor_beam_system", "_shield_subsystem", "_power_subsystem",
+    "_repair_subsystem", "_cloaking_subsystem", "_hull", "_powered_consumers",
+    "_target", "_target_subsystem", "_use_target_offset",
+    "_manual_target_offset", "_hurtable", "_invincible", "_stationary",
+    "_alert_level", "_ai")
+
+_NAMES = frozenset(NAMES)
+
+
+def names() -> frozenset:
+    """Every name the record answers."""
+    return _NAMES
+
+
+def is_ship_member(obj, name) -> bool:
+    """Whether `name` is `obj`'s record member: a ShipClass's of NAMES."""
+    if name not in _NAMES:
+        return False
+    from engine.appc.ships import ShipClass
+    return isinstance(obj, ShipClass)
+
+
+def put(obj, **members) -> None:
+    """Raw writes of `obj`'s record members (``_hull=h``, ``_ai=None``,
+    ...), in order, no side effect; another object's attributes."""
+    for k, v in members.items():
+        if is_ship_member(obj, k):
+            # (Imported at use: a pytest plugin module imports this one
+            # before conftest makes the host extension importable.)
+            import _dauntless_host as _h
+            _h.ship_set_members(obj, **{k: v})
+        else:
+            setattr(obj, k, v)
+
+
+def get(obj, name, *default):
+    """`obj`'s record member `name` as the deleted attribute read it;
+    ``getattr(obj, name[, default])`` for anything else."""
+    if is_ship_member(obj, name):
+        import _dauntless_host as _h
+        return _h.ship_members(obj, name)
+    return getattr(obj, name, *default)

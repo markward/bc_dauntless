@@ -25,6 +25,7 @@ from unittest.mock import patch
 import App  # noqa: F401  (installs the SDK import finder via conftest)
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import ship_members
 
 
 # One set for every ship in this file: the interim cross-set weapon guard
@@ -81,7 +82,7 @@ def _source_with_tractor(mass=100.0):
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
     _sm.put(parent, _parent_ship=ship)
-    ship._tractor_beam_system = parent
+    ship_members.put(ship, _tractor_beam_system=parent)
     parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship, parent
 

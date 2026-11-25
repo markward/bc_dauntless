@@ -27,6 +27,7 @@ from engine.appc.weapon_subsystems import PhaserSystem, TorpedoSystem, TorpedoAm
 from engine.core.game import Game, Episode, Mission, _set_current_game
 from tests.helpers.motion_stage import step_motion
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_DONE = ArtificialIntelligence.US_DONE
 
@@ -59,16 +60,16 @@ def _isolate():
 def _build_ship(name, y):
     ship = ShipClass()
     ship.SetTranslateXYZ(0, y, 0)
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
-    ship._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
+    ship_members.put(ship, _sensor_subsystem=SensorSubsystem("Sensors"))
     ship._phaser = PhaserSystem("P")
     _sm.put(ship._phaser, _parent_ship=ship)
-    ship._torpedo_system = TorpedoSystem("T")
-    _sm.put(ship._torpedo_system, _parent_ship=ship)
-    _sm.put(ship._torpedo_system, _ammo_by_slot={
+    ship_members.put(ship, _torpedo_system=TorpedoSystem("T"))
+    _sm.put(ship.GetTorpedoSystem(), _parent_ship=ship)
+    _sm.put(ship.GetTorpedoSystem(), _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0)
     })
     return ship

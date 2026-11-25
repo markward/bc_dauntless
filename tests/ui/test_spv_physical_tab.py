@@ -21,6 +21,7 @@ from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 _LEAF = "spvphysicaltest"
 
@@ -81,7 +82,7 @@ class _Sub:
 class _Ship(ArtShip):
     def __init__(self, lights=()):
         super().__init__()
-        self._hull = _Sub()
+        ship_members.put(self, _hull=_Sub())
         art_members.set_leaf(self, _LEAF)
         art_members.put(self, poses={})
         self._pset = TGModelPropertySet()
@@ -89,10 +90,10 @@ class _Ship(ArtShip):
             self._pset.AddToSet("Scene Root", p)
 
     def GetHull(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetSensorSubsystem(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetWorldLocation(self):
         return TGPoint3(0.0, 0.0, 0.0)

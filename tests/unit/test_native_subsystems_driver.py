@@ -24,6 +24,7 @@ from engine.appc import articulated_part
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers.rig_all_ships import rig_all_ships
 from tests.helpers.rowless import forget_row
+from tests.helpers import ship_members
 
 TICKS = 40      # past the first shield charge (tick 30 or 31)
 
@@ -106,8 +107,8 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
 
         def detach(ship):
             if ship is ships[0]:
-                victim._cloaking_subsystem = None
-                victim._repair_subsystem = None
+                ship_members.put(victim, _cloaking_subsystem=None)
+                ship_members.put(victim, _repair_subsystem=None)
         _after_walk_hook(mp, detach)
         game_loop._update_ship_subsystems()
         during = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))

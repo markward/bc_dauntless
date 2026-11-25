@@ -92,10 +92,10 @@ def world():
         w.set.AddObjectToSet(ship, ship.GetName())
     w.other_set.AddObjectToSet(w.far, w.far.GetName())
     w.setless = _ship("Setless1", "warbird")
-    w.phasers = list(_sm.get(w.galaxy._phaser_system, '_children'))
-    w.tubes = list(_sm.get(w.galaxy._torpedo_system, '_children'))
-    w.tractors = list(_sm.get(w.galaxy._tractor_beam_system, '_children'))
-    w.cannons = list(_sm.get(w.vorcha._pulse_weapon_system, '_children'))
+    w.phasers = list(_sm.get(w.galaxy.GetPhaserSystem(), '_children'))
+    w.tubes = list(_sm.get(w.galaxy.GetTorpedoSystem(), '_children'))
+    w.tractors = list(_sm.get(w.galaxy.GetTractorBeamSystem(), '_children'))
+    w.cannons = list(_sm.get(w.vorcha.GetPulseWeaponSystem(), '_children'))
     assert w.phasers and w.tubes and w.cannons
     try:
         yield w
@@ -436,7 +436,7 @@ def test_torpedo_aim_point_matches(world):
         if i % 4 == 0:
             _sm.put(tube, _target_offset=None)
         elif i % 4 == 1:                    # a subsystem mount of the target
-            hull = rng.choice(list(_sm.get(w.warbird._phaser_system, '_children')))
+            hull = rng.choice(list(_sm.get(w.warbird.GetPhaserSystem(), '_children')))
             _sm.put(tube, _target_offset=hull.GetPosition())
         else:
             _sm.put(tube, _target_offset=_rand_vec(rng, 4.0))
@@ -457,7 +457,7 @@ def test_target_offset_world_matches(world):
         _place(rng, w.warbird)
         w.warbird.SetScale(rng.choice((1.0, 3.0, rng.uniform(0.0, 6.0))))
         if i % 3 == 0:
-            sub = rng.choice(list(_sm.get(w.warbird._phaser_system, '_children')))
+            sub = rng.choice(list(_sm.get(w.warbird.GetPhaserSystem(), '_children')))
             offset = sub.GetPosition()
         else:
             offset = _rand_vec(rng, 5.0)

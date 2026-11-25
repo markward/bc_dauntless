@@ -33,6 +33,7 @@ from engine.appc.ai import (ArtificialIntelligence, PlainAI, PreprocessingAI,
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE, US_DORMANT
 from engine.core import ids as core_ids
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 TICK = 1.0 / 60.0
@@ -44,7 +45,7 @@ def _Ship(ai):
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     ship.SetName("S")
-    ship._ai = ai
+    ship_members.put(ship, _ai=ai)
     return ship
 
 

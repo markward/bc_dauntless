@@ -15,6 +15,7 @@ from engine.appc.properties import PulseWeaponProperty, ShieldProperty
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc.weapon_subsystems import PulseWeaponSystem, PulseWeapon
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -41,7 +42,7 @@ def test_condition_pulse_ready_sees_a_charged_forward_cannon():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass()
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
 
     system = PulseWeaponSystem("Pulse")
     prop = PulseWeaponProperty("Cannon")

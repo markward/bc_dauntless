@@ -18,6 +18,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import PulseWeapon, PulseWeaponSystem
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -77,7 +78,7 @@ def _build(single_fire):
     parent.SetProperty(parent_prop)
     parent.SetSingleFire(single_fire)
     _sm.put(parent, _parent_ship=ship)
-    ship._pulse_weapon_system = parent
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     parent.AddChildSubsystem(_make_cannon("Port Cannon"))
     parent.AddChildSubsystem(_make_cannon("Star Cannon"))

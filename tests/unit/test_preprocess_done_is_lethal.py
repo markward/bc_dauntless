@@ -21,6 +21,7 @@ from engine.appc.ai import (
 from engine.appc.ai_driver import tick_ai
 from engine.appc import ai_optimized
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _Child:
@@ -242,14 +243,14 @@ def _wire_ship_with_fire_script(target_name="Target"):
 
     ours = ShipClass()
     ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H")
-    ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H"))
+    ours.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ours, "Ours")
 
     target = ShipClass()
     target.SetTranslateXYZ(0, 100, 0)
-    target._hull = HullSubsystem("H")
-    target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H"))
+    target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, target_name)
 
     node = PreprocessingAI_Create(ours, "FireScript")

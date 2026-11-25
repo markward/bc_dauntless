@@ -21,6 +21,7 @@ from unittest.mock import patch
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import PhaserBank, PhaserSystem, PowerSubsystem
 from engine.appc.properties import PowerProperty
+from tests.helpers import ship_members
 
 
 def _wire_phaser_bank(ship, *, with_power_property=True,
@@ -29,7 +30,7 @@ def _wire_phaser_bank(ship, *, with_power_property=True,
     bank starts mid-charge so UpdateCharge has headroom to refill."""
     system = PhaserSystem("Phasers")
     system.TurnOn()
-    ship._phaser_system = system
+    ship_members.put(ship, _phaser_system=system)
     _sm.put(system, _parent_ship=ship)
     bank = PhaserBank("DorsalPhaser1")
     _sm.put(bank, _max_charge=5.0)
@@ -113,7 +114,7 @@ def test_recharge_without_power_property_still_works():
 def test_recharge_no_power_subsystem_bypasses_gate():
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, with_power_property=False)
-    ship._power_subsystem = None
+    ship_members.put(ship, _power_subsystem=None)
     before = _sm.get(bank, '_charge_level')
     bank.UpdateCharge(1.0)
     assert _sm.get(bank, '_charge_level') > before

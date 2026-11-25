@@ -30,6 +30,7 @@ from engine.appc.ai import ArtificialIntelligence, PlainAI
 from engine.appc.ai_driver import tick_ai, tick_all_ai
 from tests.helpers.ai_rows import roster_sets
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_ACTIVE = ai_driver.US_ACTIVE
 
@@ -117,11 +118,11 @@ def test_the_roster_drops_the_state_when_it_returns(monkeypatch):
     log = []
 
     def detach(ai):
-        ship._ai = None                           # leaves the tree
+        ship_members.put(ship, _ai=None)                           # leaves the tree
 
     ship = ShipClass()
     ship.SetName("S")
-    ship._ai = _Probe("P", log, detach)
+    ship_members.put(ship, _ai=_Probe("P", log, detach))
     roster_sets(monkeypatch, [("S", [ship])])
     tick_all_ai(game_time=1.0 / 60.0)
     assert log == ["P"], "the roster returned with the walk state held"

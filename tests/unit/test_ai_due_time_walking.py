@@ -27,6 +27,7 @@ from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
 from engine.appc.ships import ShipClass
 from tests.helpers.rowless import forget_row
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 class _Ship(ShipClass):
@@ -36,7 +37,7 @@ class _Ship(ShipClass):
     def __init__(self, name, ai):
         super().__init__()
         self.SetName(name)
-        self._ai = ai
+        ship_members.put(self, _ai=ai)
 
 
 class _Node(ArtificialIntelligence):
@@ -256,9 +257,9 @@ def test_has_ai_is_pushed_when_the_mirror_goes_live():
     # SetAI / ClearAI refuse a ship with no native record (C runtime phase 2
     # Task 13, ruling T14-1): the root is written through the bridge's owned
     # descriptor, whose deferred push this pins (Task 20 deletes both).
-    lost._ai = PlainAI()
-    got._ai = PlainAI()
-    lost._ai = None
+    ship_members.put(lost, _ai=PlainAI())
+    ship_members.put(got, _ai=PlainAI())
+    ship_members.put(lost, _ai=None)
     assert handle_of(got) is None and handle_of(lost) is None
     native_combat.configure({})
     assert (_has_ai(got), _has_ai(lost)) == (1, 0)

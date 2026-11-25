@@ -9,6 +9,7 @@ from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
 from tests.helpers.beams import prime_lit_banks
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _target_with_shields(at_y=50.0, hull_max=10000.0, shields_strength=5000.0):
@@ -22,11 +23,11 @@ def _target_with_shields(at_y=50.0, hull_max=10000.0, shields_strength=5000.0):
     tgt = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    tgt._hull = hull
+    ship_members.put(tgt, _hull=hull)
     shields = ShieldSubsystem("Shields")
     for f in range(ShieldProperty.NUM_SHIELDS):
         shields.SetMaxShields(f, shields_strength)
-    tgt._shield_subsystem = shields
+    ship_members.put(tgt, _shield_subsystem=shields)
     obj_members.put(tgt, _radius=20.0)
     tgt.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return tgt

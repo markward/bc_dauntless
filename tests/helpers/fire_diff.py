@@ -43,6 +43,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import CloakingSubsystem, ShipSubsystem
 from tests.helpers import fire_glue_oracle, game_clock, start_firing_oracle
 from tests.helpers.attr_view import AttrView
+from tests.helpers import ship_members
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -257,13 +258,13 @@ def _dead(w, mp):
 def _cloaked(w, mp):
     cloak = CloakingSubsystem("Cloak")
     _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
-    w.firer._cloaking_subsystem = cloak
+    ship_members.put(w.firer, _cloaking_subsystem=cloak)
 
 
 def _decloaking(w, mp):
     cloak = CloakingSubsystem("Cloak")
     _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_DECLOAKING)
-    w.firer._cloaking_subsystem = cloak
+    ship_members.put(w.firer, _cloaking_subsystem=cloak)
 
 
 def _dewarping(w, mp):
@@ -792,7 +793,7 @@ def fire_scene(seed):
         cloak = w.vorcha.GetCloakingSubsystem()
         if cloak is None:
             cloak = CloakingSubsystem("Cloak")
-            w.vorcha._cloaking_subsystem = cloak
+            ship_members.put(w.vorcha, _cloaking_subsystem=cloak)
         w.cloak = cloak
         w.step_rng = random.Random(seed * 104729 + 3)
         return w

@@ -24,6 +24,7 @@ from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -40,14 +41,14 @@ def _isolate():
 
 def _ship_at_origin(pSet):
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0)
     ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5)
     ies.SetMaxAngularAccel(0.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
     pSet.AddObjectToSet(ship, "Ours")
     return ship
 

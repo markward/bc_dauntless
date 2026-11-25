@@ -26,6 +26,7 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -304,7 +305,7 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
         _sm.put(bank, _length=0.0)
         mount = bank.GetWorldLocation()
         v.SetTranslateXYZ(mount.x, mount.y, mount.z)
-        v._shield_subsystem = Shields()
+        ship_members.put(v, _shield_subsystem=Shields())
         w.point_blank = bank
 
     ref, nat = _both(monkeypatch, iids={"Vorcha": instance}, setup=setup,

@@ -27,6 +27,7 @@ from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 LEAF = "birdofprey"
 # The starboard wingtip disruptor cannon, as hardpoint_overrides authors it.
@@ -70,14 +71,14 @@ class _Ship(ArtShip):
             p.GetName(): p.pose_for(state)
             for p in articulation.rig_for(LEAF)
         })
-        self._hull = _Sub("Hull", (0.0, 0.0, 0.0))
+        ship_members.put(self, _hull=_Sub("Hull", (0.0, 0.0, 0.0)))
         self._cannon = _Sub("Starboard Disruptor", CANNON_BODY)
         # A SECOND mount on the SAME wing, so the selected-vs-unselected
         # comparison has something to compare against.
         self._tube = _Sub("Starboard Torpedo", CANNON_NEIGHBOUR)
 
     def GetHull(self):
-        return self._hull
+        return ship_members.get(self, "_hull")
 
     def GetTorpedoSystem(self):
         return self._tube

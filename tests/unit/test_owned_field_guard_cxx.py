@@ -14,11 +14,13 @@ one fails until it is read and listed: either it reads the row (or the
 descriptor), or it is the name of something else that collides. Headers
 (native/src/host/*.h) are scanned too (review N2).
 
-A ShipClass's row-backed names (ships.ROW_BACKED_FIELDS: the slots, the
-consumers, the target and lock, the AI root, the flags) are no owned names
-since C runtime phase 2 Task 13, but the same trap holds for them: a
-`PyObject_GetAttr(ship, "_hull")` reads the test-only bridge, and nothing
-once Task 20 deletes it. SHIP_ALLOWED lists their literals the same way.
+A ShipClass's row-backed names (tests/helpers/ship_members.py NAMES: the
+slots, the consumers, the target and lock, the AI root, the flags) are no
+owned names since C runtime phase 2 Task 13, but the same trap holds for
+them, worse: no class attribute of those names exists since T20 slice 20-S,
+so a `PyObject_GetAttr(ship, "_hull")` raises, or reads a dead instance
+dict entry a stray write left. SHIP_ALLOWED lists their literals the same
+way.
 
 Literals are found by a small C++ lexer: comments are skipped; ordinary,
 raw and character literals are told apart. Blind spots: a name built at run
@@ -26,7 +28,7 @@ time (concatenation, a format), and every other directory."""
 from collections import Counter
 from pathlib import Path
 
-from engine.appc.ships import ROW_BACKED_FIELDS
+from tests.helpers.ship_members import NAMES as ROW_BACKED_FIELDS
 from tests.unit.test_owned_field_guard import OWNED_NAMES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -36,9 +38,10 @@ _KEY = "FieldRef: the C getters' replica (getters_owned.cc) of the descriptor"
 
 #: C runtime phase 2 Task 13 (ships_native.h): the ship's row-backed state.
 _SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
-              "itself; the literal names the descriptor's dict copy it pops "
-              "and its `<name>_keep` (the deleted Owned* write's side "
-              "effects) or the AttributeError of a missing Python-object slot")
+              "itself; the literal is the test-only ship_members name it "
+              "matches, the dict key of its `<name>_keep` (the deleted Owned* "
+              "write's side effects) or the AttributeError of a missing "
+              "Python-object slot")
 
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {

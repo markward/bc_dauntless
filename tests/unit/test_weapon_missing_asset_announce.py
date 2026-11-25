@@ -23,6 +23,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (
     PulseWeapon, PulseWeaponSystem, TorpedoSystem, TorpedoTube,
 )
+from tests.helpers import ship_members
 
 MISSING_PULSE = "Tactical.Projectiles._DauntlessNoSuchPulse"
 MISSING_TORPEDO = "Tactical.Projectiles._DauntlessNoSuchTorpedo"
@@ -53,7 +54,7 @@ def _pulse_cannon(module_name):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
     _sm.put(parent, _parent_ship=ship)
-    ship._pulse_weapon_system = parent
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     cannon = PulseWeapon("Port Cannon")
     prop = PulseWeaponProperty("Port Cannon")
@@ -95,7 +96,7 @@ def _armed_tube(script):
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     _sm.put(ship, _target=None)
-    ship._target_subsystem = None
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
@@ -103,7 +104,7 @@ def _armed_tube(script):
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
     _sm.put(system, _parent_ship=ship)
-    ship._torpedo_system = system
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
     _sm.put(tube, _reload_delay=40.0)

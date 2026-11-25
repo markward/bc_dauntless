@@ -22,6 +22,7 @@ import App
 from engine.appc.ai import PreprocessingAI_Create, PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -31,8 +32,8 @@ def _reset_app_state():
 
 def _kitted_ship(name):
     s = ShipClass()
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
     s.SetName(name)
     return s
 

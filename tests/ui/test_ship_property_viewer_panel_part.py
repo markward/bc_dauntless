@@ -19,6 +19,7 @@ from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip
+from tests.helpers import ship_members
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -66,7 +67,7 @@ class _FakeSubsystem:
 class _FakeShip(ArtShip):
     def __init__(self):
         super().__init__()
-        self._hull = _FakeSubsystem()
+        ship_members.put(self, _hull=_FakeSubsystem())
         self._sensors = _FakeSubsystem()
 
     def GetHull(self):

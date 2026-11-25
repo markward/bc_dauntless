@@ -12,6 +12,7 @@ from engine.appc.events import TGEvent_Create
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass_Create, ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -52,7 +53,7 @@ def _make_target_ship_at(name, x, y, z, *, hull_max=10000.0):
     t = ShipClass()
     t.SetTranslateXYZ(x, y, z)
     hull = HullSubsystem("Hull"); hull.SetMaxCondition(hull_max)
-    t._hull = hull
+    ship_members.put(t, _hull=hull)
     # SDK GetTargetRating blindly calls pShip.GetShields().GetShieldPercentage();
     # give every target a default (full) shield so the call doesn't NPE.
     # Tests that care about shield deltas overwrite this.
@@ -61,7 +62,7 @@ def _make_target_ship_at(name, x, y, z, *, hull_max=10000.0):
     for _f in range(_SP.NUM_SHIELDS):
         ss.SetMaxShields(_f, 100.0)
         ss.SetCurrentShields(_f, 100.0)
-    t._shield_subsystem = ss
+    ship_members.put(t, _shield_subsystem=ss)
     pSet.AddObjectToSet(t, name)
     return t
 
@@ -111,7 +112,7 @@ def test_target_with_lower_shields_rates_higher_under_default_weights():
         for f in range(ShieldProperty.NUM_SHIELDS):
             ss.SetMaxShields(f, 100.0)
             ss.SetCurrentShields(f, 100.0 * frac)
-        ship._shield_subsystem = ss
+        ship_members.put(ship, _shield_subsystem=ss)
 
     inst, _ = _make_select_target(ours, "Full", "Low")
     assert inst.GetTargetRating(low) > inst.GetTargetRating(full)
@@ -123,7 +124,7 @@ def test_damage_dealt_to_us_boosts_target_rating():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("OursHull"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("OursHull")); ours.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ours, "Ours")
     aggro = _make_target_ship_at("Aggro", 0, 100, 0)
     peaceful = _make_target_ship_at("Peaceful", 0, 100, 0)

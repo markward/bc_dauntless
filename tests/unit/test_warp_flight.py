@@ -27,6 +27,7 @@ from _dauntless_host import warp_flight_of
 from engine.systems import resolve
 from tests.helpers.warp_planner_native import (
     HEADING_DASH_GUPS, Obstacle, clearance_gu, comfort_gu)
+from tests.helpers import ship_members
 
 WarpFlight = _h.WarpFlight
 
@@ -81,7 +82,7 @@ def _make_ship(xyz=(0.0, 0.0, 0.0), pSet=None, name="ship") -> ShipClass:
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
-    s._impulse_engine_subsystem = ies
+    ship_members.put(s, _impulse_engine_subsystem=ies)
     return s
 
 

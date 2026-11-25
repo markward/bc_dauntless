@@ -15,6 +15,7 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc.weapon_subsystems import PhaserSystem, WeaponSystem, TorpedoSystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -50,7 +51,7 @@ def test_starbase_attack_starts_firing_at_its_target():
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     base = ShipClass()
-    base._hull = HullSubsystem("H"); base._hull.SetMaxCondition(1000.0)
+    ship_members.put(base, _hull=HullSubsystem("H")); base.GetHull().SetMaxCondition(1000.0)
     phasers = PhaserSystem("P")
     # ⚠️ Task-2 fixture correction: `base._phaser = phasers` is a DEAD
     # attribute on ShipClass. GetPhaserSystem() reads `_phaser_system`,
@@ -61,7 +62,7 @@ def test_starbase_attack_starts_firing_at_its_target():
     base.SetPhaserSystem(phasers)
     pSet.AddObjectToSet(base, "Base")
     enemy = ShipClass(); enemy.SetTranslateXYZ(0, 400, 0)
-    enemy._hull = HullSubsystem("H"); enemy._hull.SetMaxCondition(1000.0)
+    ship_members.put(enemy, _hull=HullSubsystem("H")); enemy.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(enemy, "Enemy")
 
     calls = []

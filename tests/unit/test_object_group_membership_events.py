@@ -10,6 +10,7 @@ import _dauntless_host as _h
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -42,7 +43,7 @@ def _subscribe(group):
 
 
 def _ship():
-    s = ShipClass(); s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
+    s = ShipClass(); ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
     return s
 
 

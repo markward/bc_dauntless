@@ -22,6 +22,7 @@ from _dauntless_host import warp_flight_of
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 
@@ -32,7 +33,7 @@ def _make_ship(x: float, y: float, z: float) -> ShipClass:
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
-    s._impulse_engine_subsystem = ies
+    ship_members.put(s, _impulse_engine_subsystem=ies)
     return s
 
 

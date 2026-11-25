@@ -37,6 +37,7 @@ from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -81,7 +82,7 @@ def _armed(name):
     hull.SetMaxCondition(1000.0)
     s.SetHull(hull)
     for slot in _WEAPON_SLOTS:
-        getattr(s, slot).SetMaxCondition(400.0)
+        ship_members.get(s, slot).SetMaxCondition(400.0)
     # Working sensors, so the sensor gate (when installed) sees the scene.
     sen = s.GetSensorSubsystem()
     sen.SetMaxCondition(100.0)
@@ -148,11 +149,11 @@ class _Scene:
         # station: hull and shields only.
         for s in self.ships[8:]:
             for slot in _WEAPON_SLOTS:
-                setattr(s, slot, None)
+                ship_members.put(s, **{slot: None})
         # Shields absent: the SDK's GetShields().GetShieldPercentage()
         # raises AttributeError on None, and so must the native call.
         self.shieldless = _armed("Shieldless")
-        self.shieldless._shield_subsystem = None
+        ship_members.put(self.shieldless, _shield_subsystem=None)
         self.pSet.AddObjectToSet(self.shieldless, "Shieldless")
         self.planet = Planet_Create(170.0, "")
         self.pSet.AddObjectToSet(self.planet, "Planet")
@@ -196,7 +197,7 @@ class _Scene:
             hull.SetCondition(rng.choice((1000.0, rng.uniform(0.0, 1000.0),
                                           0.0)))
             for slot in _WEAPON_SLOTS:
-                w = getattr(s, slot)
+                w = ship_members.get(s, slot)
                 if w is not None:
                     w.SetCondition(rng.choice((400.0, rng.uniform(0.0, 400.0))))
             sh = s.GetShields()
@@ -204,7 +205,7 @@ class _Scene:
                 mode = rng.random()
                 if mode < 0.15:                      # max 0: 1.0
                     sh = ShieldSubsystem("Shield Generator")
-                    s._shield_subsystem = sh
+                    ship_members.put(s, _shield_subsystem=sh)
                 else:
                     for f in range(6):
                         sh.SetMaxShields(f, 100.0)
@@ -300,7 +301,7 @@ def test_every_factor_moves_the_native_rating():
         lambda: ours.SetAngleAxisRotation(1.0, TGPoint3(0.0, 0.0, 1.0)),
         lambda: setattr(inst, "sCurrentTarget", "Them"),      # is target
         lambda: them.GetShields().SetCurrentShields(0, 10.0),  # shields
-        lambda: them._phaser_system.SetCondition(100.0),       # weapons
+        lambda: them.GetPhaserSystem().SetCondition(100.0),       # weapons
         lambda: them.GetHull().SetCondition(300.0),            # hull
         lambda: inst.dDamageReceived.__setitem__(them.GetObjID(), 0.25),
         lambda: info.__setitem__("Them", {"Priority": 2.0}),   # priority
@@ -606,7 +607,7 @@ def test_a_shield_class_overriding_getshieldpercentage_is_not_seen():
 
     pSet, ours, them, inst = _pair()
     stock = inst.GetTargetRating(them)
-    them._shield_subsystem = Fixed("Shield")
+    ship_members.put(them, _shield_subsystem=Fixed("Shield"))
     r = inst.GetTargetRating(them)
     assert r.hex() == stock.hex()
     assert _sdk(inst, them) != r                    # 0.125 vs 1.0
