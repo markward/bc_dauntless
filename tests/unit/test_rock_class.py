@@ -67,10 +67,13 @@ def test_other_genus_stays_ship():
 def test_setup_properties_twice_is_idempotent():
     from engine.rocks.rock import is_rock
     rock = _make(App.GENUS_ASTEROID)
-    rock._rock_family = "icy"
+    from tests.helpers import rock_members
+    rock_members.set_family(rock, "icy")
+    rock_members.set_generation(rock, 1)
     rock.SetupProperties()
     assert is_rock(rock)
-    assert rock._rock_family == "icy"      # BECOME must not reset state
+    # BECOME must not reset state
+    assert (rock_members.family(rock), rock_members.generation(rock)) == ("icy", 1)
 
 
 def test_rock_passes_sdk_casts():

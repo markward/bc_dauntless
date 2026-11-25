@@ -6,6 +6,7 @@ from engine.appc import effect_queue
 from engine.appc.math import TGPoint3
 from tests.unit.test_rock_class import _make
 from tests.helpers import event_posts
+from tests.helpers import rock_members
 
 
 @pytest.fixture(autouse=True)
@@ -203,7 +204,7 @@ def test_big_rock_spawns_named_major_pieces_without_death_script():
         piece = pSet.GetObject(piece_name)
         assert piece is not None and is_rock(piece)
         assert piece.GetDeathScript() is None
-        assert piece._rock_generation == 1
+        assert rock_members.generation(piece) == 1
         # Parent velocity carried: what remains is the separation kick alone
         # (identity rotation, so the kick is exactly offset * speed).
         v = piece.GetVelocityTG()
@@ -250,7 +251,7 @@ def test_free_cloud_and_vfx_are_queued(monkeypatch):
     rock.SetRadius(1.6)                  # 1 major + 2 chunks (see _big_rock)
     rock.SetTranslateXYZ(3.0, 4.0, 5.0)
     rock.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
-    rock._rock_family = "icy"
+    rock_members.set_family(rock, "icy")
     pSet = _in_set(rock, "Asteroid 5b")
     death.begin(rock)
     [spec] = _free_clouds()
@@ -743,7 +744,7 @@ def test_generation_one_rock_breaks_into_chunks_and_dust_only():
     from engine.rocks import breakup, death
     rock = _make(App.GENUS_ASTEROID)
     rock.SetRadius(4.0)
-    rock._rock_generation = 1
+    rock_members.set_generation(rock, 1)
     pSet = _in_set(rock, "Asteroid 5b-1")
     death.begin(rock)
     assert pSet.GetObject("Asteroid 5b-1-1") is None
@@ -900,7 +901,7 @@ def test_destroying_a_generation_one_remnant_creates_no_target():
     pSet = _in_set(rock, "Asteroid 5b")
     death.begin(rock)
     large = pSet.GetObject("Asteroid 5b - Remnant")
-    assert large.IsTargetable() and large._rock_generation == 1
+    assert large.IsTargetable() and rock_members.generation(large) == 1
     before = {id(x) for x in iter_rocks()}
     death.begin(large)
     new = [x for x in iter_rocks() if id(x) not in before]

@@ -68,7 +68,8 @@ def test_death_vfx_spec_becomes_flash_dust_and_light(monkeypatch):
     monkeypatch.setattr(explosion_lights, "register_at",
                         lambda *a, **k: lights.append((a, k)))
     pSet = object()
-    death._vfx_specs.append(death.DeathVfxSpec((1.0, 2.0, 3.0), 4.0, pSet))
+    import _dauntless_host as _h
+    _h.rock_death_test_push_vfx(death.DeathVfxSpec((1.0, 2.0, 3.0), 4.0, pSet))
     vfx.pump()
     assert len(spawned) == 1
     (pos,), kw = spawned[0]

@@ -17,9 +17,10 @@ from dataclasses import dataclass
 import _dauntless_host as _h
 
 kRockDeathLife = 0.5
-# Cap on the render-side VFX queue. The host drains it every frame; headless
-# nothing does, so a long run of rock deaths would grow it for ever. Past
-# the cap the OLDEST entries go (a stale burst matters least).
+# Cap on the render-side VFX queue (THE DEATH VFX RING, rocks_native.h; read
+# at each push). The host drains it every frame; headless nothing does, so a
+# long run of rock deaths would grow it for ever. Past the cap the OLDEST
+# entries go (a stale burst matters least).
 kMaxQueuedSpecs = 256
 
 # The dying rocks are native (native App layer Stage 9+10 Task C2; spec
@@ -30,11 +31,12 @@ kMaxQueuedSpecs = 256
 # docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §6.2 C3;
 # native/src/host/rock_ghosts.h): a C table of {a, b, time_left}, appended
 # by _ghost(), walked first by advance().
-_vfx_specs: list = []
 
 
 @dataclass(frozen=True)
 class DeathVfxSpec:
+    """One queued death VFX: built by the C break-up through this name (read
+    at the call) and pushed onto THE DEATH VFX RING (rocks_native.h)."""
     loc: tuple
     radius_gu: float
     pSet: object
@@ -78,15 +80,6 @@ debris_specs = _h.rock_debris_specs
 #: free minor cloud (minors.register_free_cloud).
 
 
-def _enqueue(queue: list, items: list) -> None:
-    """Append to a render-side queue, dropping the oldest past
-    kMaxQueuedSpecs."""
-    queue.extend(items)
-    over = len(queue) - kMaxQueuedSpecs
-    if over > 0:
-        del queue[:over]
-
-
 #: THE GHOSTING (native/src/host/rock_ghosts.h; T20 slice 20-R3a): mask
 #: every pair in `objs` (EnableCollisionsWith both ways, raise-safe per
 #: pair), then ghost each (the native table): unmasked by the walk once its
@@ -108,14 +101,13 @@ def advance(dt: float) -> None:
     _h.rock_death_advance(dt)
 
 
-def drain_death_vfx() -> list:
-    out = list(_vfx_specs)
-    _vfx_specs.clear()
-    return out
+#: THE DEATH VFX RING (native/src/host/rocks_native.h; T20 slice 20-R3b):
+#: every queued DeathVfxSpec, oldest first, the ring emptied.
+drain_death_vfx = _h.rock_death_drain_vfx
 
 
 def reset() -> None:
-    _h.rock_death_reset()       # the dying table and the set-less warning
+    # The dying table, the set-less warning and THE DEATH VFX RING.
+    _h.rock_death_reset()
     _h.ghosts_clear()
-    _vfx_specs.clear()
 

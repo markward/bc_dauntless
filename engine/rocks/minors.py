@@ -23,6 +23,8 @@ import zlib
 from dataclasses import dataclass, field
 from typing import Optional
 
+import _dauntless_host as _h
+
 from engine.rocks import minor_dials as md
 
 _ZERO = (0.0, 0.0, 0.0)
@@ -167,7 +169,7 @@ def halo_spec(rock, iid) -> Optional[CloudSpec]:
     return CloudSpec(
         key=_halo_key(_set_name(frames.containing_set(rock)), name), anchor="instance", instance=iid,
         point=_ZERO, velocity=_ZERO, t0=0.0,
-        family=_family_index(rock.__dict__.get("_rock_family", "silicate")),
+        family=_family_index(_h.rock_family(rock)),
         seed=zlib.crc32(("halo:" + name).encode("utf-8")),
         orbit_rate=float(md.get("halo_orbit_rate")),
         **_halo_numbers(radius))

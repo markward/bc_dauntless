@@ -5,8 +5,11 @@ copied verbatim from 6342547f9), the specification the C bodies
 are diffed against (tests/unit/test_rock_breakup_native.py). Never imported
 by engine/.
 
-What it reads off engine.rocks.death (the queue, its cap, the dataclass,
-the C plan / debris / strip names) is imported from there.
+What it reads off engine.rocks.death (the dataclass, the C plan / debris /
+strip names) is imported from there. Since 20-R3b the rock's family and
+generation are its record's (rocks_native.h THE ROCK MEMBERS) and the VFX
+queue is the C ring (THE DEATH VFX RING): the oracle's reads and writes of
+them go through their bindings, the logic unchanged.
 """
 import _dauntless_host as _h
 
@@ -14,7 +17,7 @@ import engine.dev_mode as dev_mode
 from engine.appc.math import TGPoint3
 from engine.rocks import breakup, stats
 from engine.rocks.death import (  # noqa: F401 (the names it reads)
-    DeathVfxSpec, _enqueue, _strip_inward, _vfx_specs, debris_specs)
+    DeathVfxSpec, _strip_inward, debris_specs)
 
 
 def _is_immovable(obj) -> bool:
@@ -77,10 +80,10 @@ def _break_up(rock, pSet, name, killer=None) -> None:
     hull = rock.GetHull()
     parent_max = float(hull.GetMaxCondition()) if hull is not None else stats.size_hull(radius)
     parent_mass = float(rock.GetMass())
-    family = rock.__dict__.get("_rock_family", "silicate")
-    parent_gen = int(rock.__dict__.get("_rock_generation", 0))
+    family = _h.rock_family(rock)
+    parent_gen = int(_h.rock_generation(rock))
     gen = parent_gen + 1
-    _enqueue(_vfx_specs, [DeathVfxSpec((loc.x, loc.y, loc.z), radius, pSet)])
+    _h.rock_death_test_push_vfx(DeathVfxSpec((loc.x, loc.y, loc.z), radius, pSet))
     major_i = 0
     pieces = []
     plan = breakup.plan(name, radius, generation=parent_gen)
@@ -116,7 +119,7 @@ def _break_up(rock, pSet, name, killer=None) -> None:
                 kind="fragment",
                 hull=stats.piece_hull(parent_max, p.v_ratio),
                 mass=stats.piece_mass(parent_mass, p.v_ratio))
-            piece._rock_generation = gen
+            _h.rock_test_set_generation(piece, gen)
             for getter, setter in (("IsTargetable", "SetTargetable"),
                                    ("IsScannable", "SetScannable"),
                                    ("IsHailable", "SetHailable")):

@@ -16,12 +16,24 @@
 //     MAIN-THREAD RULE; a row's write bumps the mirror's epoch), the set
 //     index's flag (index_set_rock, a C call), proximity_cache.bump().
 //   BECOME (the deleted RockClass._become_rock, run on every rock-making):
-//     `_model_override` None, `_rock_family` "silicate" (instance-dict
-//     setdefaults: a re-run keeps them), the spin's frame (object_init
-//     "rock": DIRECTION_WORLD_SPACE unless one was set), `_rock_generation`
-//     0, the AI root detached (ships_native.h detach_ai: no retirement, no
-//     ET_AI_DONE), every shield face's max and current zeroed (GetShields()
-//     None: no faces).
+//     `_model_override` None (an instance-dict setdefault: a re-run keeps
+//     it), the spin's frame (object_init "rock": DIRECTION_WORLD_SPACE
+//     unless one was set), the AI root detached (ships_native.h detach_ai:
+//     no retirement, no ET_AI_DONE), every shield face's max and current
+//     zeroed (GetShields() None: no faces). The deleted `_rock_family`
+//     "silicate" / `_rock_generation` 0 setdefaults are THE ROCK MEMBERS'
+//     defaults: nothing is written, so a re-run keeps them.
+//   THE ROCK MEMBERS (T20 slice 20-R3b; the deleted `_rock_family` /
+//     `_rock_generation` instance-dict state): the Object record's
+//     members.rock_family (a str's UTF-8, "silicate" until written) and
+//     members.rock_generation (0 until written), on its row or its parked
+//     record (copy_family carries them). rock_family(obj) /
+//     rock_generation(obj) read them; rock_set_family(obj, family)
+//     (RockClass_Create's write) and the TEST-ONLY
+//     rock_test_set_generation(obj, gen) write them, THE MAIN-THREAD RULE
+//     first; an object that is no ObjectClass by its REAL type is
+//     TypeError, as a family that is no str. The break-up reads the rock's
+//     and writes each major piece's generation (the parent's + 1) directly.
 //   MAYBE BECOME (the deleted maybe_become_rock, from SetupProperties): a
 //     rock already becomes again (1); a ship whose type is not exactly
 //     ShipClass never does (0); a GetGenus() that raises an Exception is 0
@@ -50,7 +62,7 @@
 //     gravel from a private generator seeded crc32("<name>#gravel"), the
 //     minor dials read at use (minor_dials.get), sorted largest first
 //     (stable), sliced to max_debris_per_death as Python slices. The inward
-//     strip (death._strip_inward) is shared with rocks.death._break_up.
+//     strip (death._strip_inward) is shared with THE BREAK-UP (below).
 //     libm's sin and cos are called apart (Darwin's fused sincos differs in
 //     the last bit). The constants' home is here (_h.ROCK_BREAKUP).
 //
@@ -111,6 +123,24 @@ int log_set_ai_ignored(PyObject* rock);
 int begin(PyObject* rock, PyObject* killer);
 void reset_setless_warning();
 
+// THE MAIN-THREAD RULE for a rock-death writer outside this file
+// (countdown_walks.cc's rock_death_reset): 0 on the main thread, else -1
+// with RuntimeError "<entry>: off the main thread ...; nothing was written".
+int refuse_off_main(const char* entry);
+
+// THE DEATH VFX RING (the deleted rocks.death._vfx_specs / _enqueue /
+// drain_death_vfx; T20 slice 20-R3b): the render-side queue of death VFX
+// specs, oldest first, strong references. The break-up pushes the spec it
+// builds through engine.rocks.death.DeathVfxSpec (a Python dataclass, read
+// at the call); each push appends, then reads engine.rocks.death.
+// kMaxQueuedSpecs (at use) and drops the oldest past it (`del
+// queue[:len - cap]`). rock_death_drain_vfx (engine.rocks.death.
+// drain_death_vfx) answers them and empties the ring; the TEST-ONLY
+// rock_death_test_push_vfx(spec) pushes as the break-up does;
+// rock_death_reset empties it (clear_death_vfx, the references dropped
+// after the ring is emptied). Every entry checks the thread first.
+void clear_death_vfx();
+
 // THE BREAK-UP CALL (T20 slices 20-R0, 20-R3a): the rock death's break-up
 // and the break-up's ghosting as their callers make them. Each asks its
 // TEST-ONLY observer first (THE ROCK-DEATH OBSERVERS:
@@ -132,8 +162,8 @@ void reset_setless_warning();
 // killer centre"). The rock's GetWorldLocation / GetWorldRotation /
 // GetVelocityTG, its effective radius (GetBaseRadius, else the hull's
 // GetRadius, x GetScale), the hull's GetMaxCondition (no hull:
-// stats.size_hull), GetMass, `_rock_family` / `_rock_generation` from its
-// dict; the death VFX (death.DeathVfxSpec through death._enqueue); the plan
+// stats.size_hull), GetMass, its family and generation (THE ROCK MEMBERS);
+// the death VFX (death.DeathVfxSpec pushed onto THE DEATH VFX RING); the plan
 // (the C plan, or the TEST-ONLY rock_death_set_plan_observer fn(name,
 // radius, generation, body)); per piece d = R . offset, at = loc + d x
 // radius x 0.5, vel = v + d x breakup.kSeparationSpeedGU (read at use),
@@ -142,7 +172,8 @@ void reset_setless_warning();
 // "<name>-<i>"), skipped and logged "rock piece name collision" when the
 // set holds it, engine.rocks.rock.RockClass_Create (a Python callee read
 // at the call) with the piece hull and mass (stats.piece_hull / piece_mass
-// in C), `_rock_generation`, the IsTargetable / IsScannable / IsHailable
+// in C), its generation (the parent's + 1, THE ROCK MEMBERS), the
+// IsTargetable / IsScannable / IsHailable
 // copies, SetTargetable(0) unless the remnant's BUILT radius reaches
 // breakup.kTargetableMinRadiusGU, SetTranslateXYZ, SetMatrixRotation,
 // _publish_velocity, SetAngularVelocity, pSet.AddObjectToSet. Then the

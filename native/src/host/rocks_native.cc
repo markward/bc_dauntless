@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -27,6 +28,7 @@ namespace dauntless::host::rocks {
 namespace {
 
 namespace mt = dauntless::host::method_table;
+namespace cb = dauntless::combat;
 
 class Ref {
 public:
@@ -85,16 +87,14 @@ int dict_setdefault(PyObject* self, const char* key, PyObject* value) {
 // BECOME (the deleted RockClass._become_rock).
 int become(PyObject* ship) {
     if (dict_setdefault(ship, "_model_override", Py_None) < 0) return -1;
-    Ref silicate(PyUnicode_FromString("silicate"));
-    if (dict_setdefault(ship, "_rock_family", silicate.get()) < 0) return -1;
+    // (The family and generation are the record's members, their defaults
+    // the deleted setdefaults' "silicate" / 0: THE ROCK MEMBERS, no write.)
     Ref kind(PyUnicode_FromString("rock"));
     // object_init(ship, "rock"), its C body (objects_native.h; checkpoint A
     // sweep A8c-3, H8: a patch of the binding is not called).
     if (!kind ||
         cxx_errors::call_direct([&] { return objects::object_init(ship, kind.get()); }) < 0)
         return -1;
-    Ref zero(PyLong_FromLong(0));
-    if (dict_setdefault(ship, "_rock_generation", zero.get()) < 0) return -1;
     if (ships::detach_ai(ship) < 0) return -1;
     Ref shields(ncall(ship, "GetShields", {}));
     if (!shields) return -1;
@@ -888,12 +888,112 @@ int effective_radius(PyObject* rock, double* out) {
     return 0;
 }
 
-// `obj.__dict__.get(key, dflt)`: NEW.
-PyObject* dict_get_or(PyObject* obj, const char* key, PyObject* dflt) {
-    Ref d(PyObject_GenericGetDict(obj, nullptr));
-    if (!d) return nullptr;
-    PyObject* v = PyDict_GetItemString(d.get(), key);  // borrowed
-    return Py_NewRef(v != nullptr ? v : dflt);
+// ── THE ROCK MEMBERS (T20 slice 20-R3b; rocks_native.h) ────────────────────
+
+// `o`'s record for a reader, an ObjectClass by its REAL type: nullptr with
+// TypeError for any other object (`what` leads the message), ValueError
+// for a stale handle. No Python is run.
+const cb::ObjectRow* member_reader(PyObject* o, const char* what) {
+    if (objects::is_object_class(o) != 1) {
+        PyErr_Format(PyExc_TypeError, "%s: a rock member is an ObjectClass's, not %.200s", what,
+                     Py_TYPE(o)->tp_name);
+        return nullptr;
+    }
+    return objects::member_record_read(o);
+}
+
+// The family as a str: NEW, or nullptr.
+PyObject* family_of(PyObject* o, const char* what) {
+    const cb::ObjectRow* r = member_reader(o, what);
+    if (r == nullptr) return nullptr;
+    const std::string& f = r->members.rock_family;
+    return PyUnicode_FromStringAndSize(f.data(), static_cast<Py_ssize_t>(f.size()));
+}
+
+// The generation: 0, or -1 with the error.
+int generation_of(PyObject* o, const char* what, std::int64_t* out) {
+    const cb::ObjectRow* r = member_reader(o, what);
+    if (r == nullptr) return -1;
+    *out = r->members.rock_generation;
+    return 0;
+}
+
+// `o`'s record for a writer: THE MAIN-THREAD RULE first (RuntimeError
+// "<what>: ..."), then an ObjectClass by its REAL type (TypeError). No
+// Python is run between the fetch and the caller's write.
+cb::ObjectRow* member_writer(PyObject* o, const char* what) {
+    if (main_first(what) < 0) return nullptr;
+    if (objects::is_object_class(o) != 1) {
+        PyErr_Format(PyExc_TypeError, "%s: a rock member is an ObjectClass's, not %.200s", what,
+                     Py_TYPE(o)->tp_name);
+        return nullptr;
+    }
+    return objects::member_record(o, what);
+}
+
+int write_generation(PyObject* o, std::int64_t gen, const char* what) {
+    cb::ObjectRow* r = member_writer(o, what);
+    if (r == nullptr) return -1;
+    r->members.rock_generation = gen;
+    return 0;
+}
+
+// ── THE DEATH VFX RING (T20 slice 20-R3b; rocks_native.h) ──────────────────
+
+// The queued specs, oldest first: strong references.
+std::deque<PyObject*> g_vfx;
+
+// Drops every reference in `gone` (taken out of the ring first: a dealloc
+// may run Python that pushes or drains again).
+void release_all(std::vector<PyObject*>& gone) {
+    for (PyObject* p : gone) Py_DECREF(p);
+    gone.clear();
+}
+
+// The deleted death._enqueue(death._vfx_specs, [spec]): appended, then
+// past death.kMaxQueuedSpecs (read at each push) the oldest dropped. The
+// caller has checked the thread. 0, or -1 with the error (the spec stays
+// queued when the cap cannot be read, as the deleted extend-then-trim).
+int vfx_push(PyObject* spec) {
+    try {
+        g_vfx.push_back(Py_NewRef(spec));
+    } catch (const std::bad_alloc&) {
+        Py_DECREF(spec);
+        PyErr_NoMemory();
+        return -1;
+    }
+    Ref cap_o(mod_attr("engine.rocks.death", "kMaxQueuedSpecs"));
+    if (!cap_o) return -1;
+    const Py_ssize_t cap = PyNumber_AsSsize_t(cap_o.get(), PyExc_OverflowError);
+    if (cap == -1 && PyErr_Occurred()) return -1;
+    const Py_ssize_t size = static_cast<Py_ssize_t>(g_vfx.size());
+    // `del queue[:over]` for over = len - cap > 0: at most the whole queue.
+    const Py_ssize_t over = cap >= size ? 0 : (cap <= 0 ? size : size - cap);
+    if (over <= 0) return 0;
+    std::vector<PyObject*> gone;
+    try {
+        gone.reserve(static_cast<std::size_t>(over));
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    for (Py_ssize_t i = 0; i < over; ++i) {
+        gone.push_back(g_vfx.front());
+        g_vfx.pop_front();
+    }
+    release_all(gone);
+    return 0;
+}
+
+// Every queued spec, oldest first, the ring emptied: a NEW list, or
+// nullptr (the ring untouched).
+PyObject* vfx_drain() {
+    PyObject* out = PyList_New(static_cast<Py_ssize_t>(g_vfx.size()));
+    if (out == nullptr) return nullptr;
+    Py_ssize_t i = 0;
+    for (PyObject* p : g_vfx) PyList_SET_ITEM(out, i++, p);  // the ring's references
+    g_vfx.clear();
+    return out;
 }
 
 // `<module>.<name>` as a float, read at each use.
@@ -943,29 +1043,24 @@ int break_up_body(PyObject* rock, PyObject* pset, PyObject* name, PyObject* kill
     double parent_mass;
     Ref mass_o(rock_call(rock, "GetMass", {}));
     if (!mass_o || to_double(mass_o.get(), &parent_mass) < 0) return -1;
-    Ref silicate(PyUnicode_FromString("silicate"));
-    Ref family(silicate ? dict_get_or(rock, "_rock_family", silicate.get()) : nullptr);
-    Ref zero(PyLong_FromLong(0));
-    Ref gen_raw(zero && family ? dict_get_or(rock, "_rock_generation", zero.get()) : nullptr);
-    Ref parent_gen(gen_raw ? PyNumber_Long(gen_raw.get()) : nullptr);
-    Ref one(PyLong_FromLong(1));
-    Ref gen(parent_gen && one ? PyNumber_Add(parent_gen.get(), one.get()) : nullptr);
-    Ref radius_o(gen ? PyFloat_FromDouble(radius) : nullptr);
+    // The rock's family and generation (THE ROCK MEMBERS: its record's).
+    Ref family(family_of(rock, "rock death break-up"));
+    if (!family) return -1;
+    std::int64_t parent_gen_v = 0;
+    if (generation_of(rock, "rock death break-up", &parent_gen_v) < 0) return -1;
+    const std::int64_t gen = parent_gen_v + 1;
+    Ref parent_gen(PyLong_FromLongLong(parent_gen_v));
+    Ref zero(parent_gen ? PyLong_FromLong(0) : nullptr);
+    Ref radius_o(zero ? PyFloat_FromDouble(radius) : nullptr);
     if (!radius_o) return -1;
-    // The death VFX (render-side), queued.
+    // The death VFX (render-side): death.DeathVfxSpec (read at the call)
+    // pushed onto THE DEATH VFX RING.
     {
         Ref loc_t(tuple3(loc));
         Ref spec_cls(loc_t ? mod_attr("engine.rocks.death", "DeathVfxSpec") : nullptr);
         PyObject* a[] = {loc_t.get(), radius_o.get(), pset};
         Ref spec(spec_cls ? PyObject_Vectorcall(spec_cls.get(), a, 3, nullptr) : nullptr);
-        Ref items(spec ? PyList_New(1) : nullptr);
-        if (!items) return -1;
-        PyList_SET_ITEM(items.get(), 0, spec.release());
-        Ref queue(mod_attr("engine.rocks.death", "_vfx_specs"));
-        Ref enqueue(queue ? mod_attr("engine.rocks.death", "_enqueue") : nullptr);
-        PyObject* q[] = {queue.get(), items.get()};
-        Ref r(enqueue ? PyObject_Vectorcall(enqueue.get(), q, 2, nullptr) : nullptr);
-        if (!r) return -1;
+        if (!spec || vfx_push(spec.get()) < 0) return -1;
     }
     long major_i = 0;
     Ref pieces(PyList_New(0));
@@ -1063,7 +1158,7 @@ int break_up_body(PyObject* rock, PyObject* pset, PyObject* name, PyObject* kill
             piece.reset(args ? PyObject_Call(create.get(), args.get(), kw.get()) : nullptr);
             if (!piece) return -1;
         }
-        if (PyObject_SetAttrString(piece.get(), "_rock_generation", gen.get()) < 0) return -1;
+        if (write_generation(piece.get(), gen, "rock death break-up") < 0) return -1;
         for (auto [getter, setter] : {std::pair<const char*, const char*>{"IsTargetable",
                                                                           "SetTargetable"},
                                       {"IsScannable", "SetScannable"},
@@ -1256,6 +1351,65 @@ PyObject* py_ghost(PyObject*, PyObject* objs) {
     Py_RETURN_NONE;
 }
 
+// ── THE ROCK MEMBERS' and THE DEATH VFX RING's bindings (T20 slice 20-R3b) ──
+
+PyObject* py_rock_family(PyObject*, PyObject* o) { return family_of(o, "rock_family"); }
+
+PyObject* py_rock_generation(PyObject*, PyObject* o) {
+    std::int64_t g = 0;
+    if (generation_of(o, "rock_generation", &g) < 0) return nullptr;
+    return PyLong_FromLongLong(g);
+}
+
+PyObject* py_rock_set_family(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_first("rock_set_family") < 0) return nullptr;  // AB-2: the thread first
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "rock_set_family(obj, family)");
+        return nullptr;
+    }
+    if (!PyUnicode_Check(args[1])) {
+        PyErr_Format(PyExc_TypeError, "rock_set_family: a family is a str, not %.200s",
+                     Py_TYPE(args[1])->tp_name);
+        return nullptr;
+    }
+    Py_ssize_t n = 0;
+    const char* p = PyUnicode_AsUTF8AndSize(args[1], &n);
+    if (p == nullptr) return nullptr;
+    std::string value;
+    try {
+        value.assign(p, static_cast<std::size_t>(n));
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+    cb::ObjectRow* r = member_writer(args[0], "rock_set_family");
+    if (r == nullptr) return nullptr;
+    r->members.rock_family.swap(value);
+    Py_RETURN_NONE;
+}
+
+PyObject* py_rock_test_set_generation(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_first("rock_test_set_generation") < 0) return nullptr;  // the thread first
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "rock_test_set_generation(obj, generation)");
+        return nullptr;
+    }
+    const long long g = PyLong_AsLongLong(args[1]);
+    if (g == -1 && PyErr_Occurred()) return nullptr;
+    if (write_generation(args[0], g, "rock_test_set_generation") < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_test_push_vfx(PyObject*, PyObject* spec) {
+    if (main_first("rock_death_test_push_vfx") < 0) return nullptr;
+    if (vfx_push(spec) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_drain_vfx(PyObject*, PyObject*) {
+    if (main_first("rock_death_drain_vfx") < 0) return nullptr;
+    return vfx_drain();
+}
+
 PyMethodDef kDefs[] = {
     {"rock_breakup_plan",
      cxx_errors::meth<&py_plan>(),
@@ -1310,6 +1464,26 @@ PyMethodDef kDefs[] = {
     {"rock_death_ghost", cxx_errors::meth<&py_ghost>(), METH_O,
      "rock_death_ghost(objs): the break-up's ghosting as its caller makes it "
      "(rocks_native.h THE BREAK-UP CALL)."},
+    {"rock_family", cxx_errors::meth<&py_rock_family>(), METH_O,
+     "rock_family(obj): obj's rock family, its record's (rocks_native.h THE ROCK MEMBERS; "
+     "\"silicate\" until written)."},
+    {"rock_set_family", cxx_errors::meth<&py_rock_set_family>(), METH_FASTCALL,
+     "rock_set_family(obj, family): writes obj's rock family (rocks_native.h THE ROCK "
+     "MEMBERS); RockClass_Create's write."},
+    {"rock_generation", cxx_errors::meth<&py_rock_generation>(), METH_O,
+     "rock_generation(obj): obj's break-up generation, its record's (rocks_native.h THE ROCK "
+     "MEMBERS; 0 until written)."},
+    {"rock_test_set_generation", cxx_errors::meth<&py_rock_test_set_generation>(),
+     METH_FASTCALL,
+     "TEST-ONLY: rock_test_set_generation(obj, generation): writes obj's break-up generation "
+     "(rocks_native.h THE ROCK MEMBERS; tests/helpers/rock_members.py)."},
+    {"rock_death_drain_vfx", cxx_errors::meth<&py_drain_vfx>(), METH_NOARGS,
+     "rock_death_drain_vfx(): every queued death VFX spec, oldest first, the ring emptied "
+     "(rocks_native.h THE DEATH VFX RING). engine.rocks.death.drain_death_vfx is this "
+     "function."},
+    {"rock_death_test_push_vfx", cxx_errors::meth<&py_test_push_vfx>(), METH_O,
+     "TEST-ONLY: rock_death_test_push_vfx(spec): spec pushed onto THE DEATH VFX RING as the "
+     "break-up pushes (the cap read at the push); rock_death_reset empties it."},
     {"_test_set_rock",
      cxx_errors::meth<&py_test_set_rock>(),
      METH_FASTCALL,
@@ -1426,6 +1600,14 @@ int begin(PyObject* rock, PyObject* killer) {
 }
 
 void reset_setless_warning() { g_warned_setless = false; }
+
+int refuse_off_main(const char* entry) { return main_first(entry); }
+
+void clear_death_vfx() {
+    std::vector<PyObject*> gone(g_vfx.begin(), g_vfx.end());
+    g_vfx.clear();
+    release_all(gone);
+}
 
 int call_break_up(PyObject* rock, PyObject* pset, PyObject* name, PyObject* killer) {
     if (main_first("rock death break-up") < 0) return -1;

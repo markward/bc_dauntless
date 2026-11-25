@@ -38,7 +38,8 @@ kSmallMaxDraws = _K["kSmallMaxDraws"]
 kTinySmallRadiusMinFrac = _K["kTinySmallRadiusMinFrac"]
 kTinySmallRadiusMaxFrac = _K["kTinySmallRadiusMaxFrac"]
 # Tuned after live test 2026-10-01 (unbounded generations read as a lagging
-# cascade): a rock whose _rock_generation is already >= kMaxMajorGeneration
+# cascade): a rock whose generation (its record's, rocks_native.h THE ROCK
+# MEMBERS) is already >= kMaxMajorGeneration
 # breaks into chunks and dust only -- its would-be majors become chunks.
 # The old per-death chunk cap retired with rock chunks: debris minors are
 # capped by minor_dials max_debris_per_death instead.
@@ -82,6 +83,6 @@ class PieceSpec:
 #: tests/helpers/oracle_rocks.py): `plan(parent_name, parent_radius_gu,
 #: generation=0)` -> [PieceSpec], seeded by crc32(parent_name) in a private
 #: C generator (CPython's random.Random for that seed). `generation` is the
-#: PARENT's _rock_generation (0 for a mission rock). Plan order: the remnant
+#: PARENT's generation (its record's; 0 for a mission rock). Plan order: the remnant
 #: first, then the small rocks.
 plan = _h.rock_breakup_plan

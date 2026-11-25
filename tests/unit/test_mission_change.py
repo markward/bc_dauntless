@@ -355,7 +355,7 @@ def test_a_mission_change_clears_dying_rocks_and_queued_breakup_specs():
     import _dauntless_host as _h
     _h.rock_death_begin(rock, 0.5)
     assert death.entries() != []
-    death._vfx_specs.append(object())
+    _h.rock_death_test_push_vfx(object())
     assert mission_change.change(mission="_t.New") is True
     assert death.entries() == []
     assert death.drain_death_vfx() == []

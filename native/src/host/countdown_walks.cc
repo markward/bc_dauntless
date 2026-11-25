@@ -269,11 +269,15 @@ void install(py::module_& m) {
     m.def(
         "rock_death_reset",
         [] {
+            // The thread first (the VFX ring is a std container): nothing
+            // is emptied off the main thread.
+            if (rocks::refuse_off_main("rock_death_reset") < 0) throw py::error_already_set();
             cw::rock_reset(rocks());
             rocks::reset_setless_warning();
+            rocks::clear_death_vfx();
         },
-        "Empty the rock death table (and re-arm the C rock death's set-less warning: "
-        "rocks_native.h THE ROCK DEATH).");
+        "Empty the rock death table, re-arm the C rock death's set-less warning (rocks_native.h "
+        "THE ROCK DEATH) and empty THE DEATH VFX RING. Main thread only, checked first.");
     m.def(
         "rock_death_entries",
         [] {

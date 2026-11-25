@@ -14,7 +14,8 @@ def test_rock_class_create_derives_stats_from_size():
     assert r.GetHull().IsCritical()
     assert abs(r.GetMass() - 3200.0) < 1e-6
     assert shields_block(r) is False
-    assert r._rock_family == "icy"
+    from tests.helpers import rock_members
+    assert rock_members.family(r) == "icy"
 
 
 def test_rock_class_create_explicit_hull_and_mass_win():
@@ -116,7 +117,8 @@ def test_catalogue_index_forces_that_model():
     want = catalogue.load()[i]
     rk = rockmod.RockClass_Create(4.37, name="Field Rock 0001", kind="major", catalogue_index=i)
     assert rk._model_override[0] == str(want.lod_paths[0])
-    assert rk._rock_family == want.family
+    from tests.helpers import rock_members
+    assert rock_members.family(rk) == want.family
 
 
 def test_exact_radius_scales_the_quantised_model():

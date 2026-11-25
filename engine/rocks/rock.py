@@ -123,7 +123,7 @@ def RockClass_Create(radius_gu, *, family="silicate", seed="", name="",
     unless the caller passes them, model from the rock catalogue.
 
     catalogue_index: int or None. If set, use catalogue.load()[catalogue_index]
-        as the model (its family becomes _rock_family), bypassing catalogue.pick.
+        as the model (its family becomes the rock's family), bypassing catalogue.pick.
         Out of range falls back to the normal pick.
     exact_radius: bool. If True, the model still loads at r_q = stats.quantise_radius(radius_gu)
         (shared models), and the rock is given SetScale(radius_gu / r_q), so
@@ -145,7 +145,7 @@ def RockClass_Create(radius_gu, *, family="silicate", seed="", name="",
     ship.SetMass(stats.size_mass(radius_gu) if mass is None else float(mass))
     _install_ship_property(ship)
     rock, fam = _catalogue_model(seed or name, kind, family, index=catalogue_index)
-    ship._rock_family = fam
+    _h.rock_set_family(ship, fam)      # THE ROCK MEMBERS (rocks_native.h)
     ship._model_override = (
         (str(rock.lod_paths[0]), _render_load_scale(r_q, rock))
         if rock is not None else None)

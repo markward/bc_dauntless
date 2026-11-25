@@ -75,6 +75,10 @@ ALLOWLIST = {
     # Per-object / per-record / per-instance writers: the state dies with
     # its object (or the per-test mirror reset).
     "_test_set_rock": "per object",
+    # T20 slice 20-R3b (rocks_native.h THE ROCK MEMBERS, THE DEATH VFX RING):
+    # tests/unit/test_rock_vfx_ring_native.py proves the reset empties it.
+    "rock_test_set_generation": "per object (a record member)",
+    "rock_death_test_push_vfx": "state rock_death_reset clears (death.reset)",
     "explosion_lights_test_set_age": "per record (explosion_lights.reset)",
     "render_feed_test_set_severed": "per instance",
     # Counters production also advances (their tests restore them).

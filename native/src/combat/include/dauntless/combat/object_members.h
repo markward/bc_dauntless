@@ -64,6 +64,13 @@ struct ObjectMembers {
     std::int64_t net_player_id = -1;
     bool docked = false;
     bool destroy_broken_systems = true;
+
+    // ── ShipClass: a rock's catalogue family and break-up generation (T20
+    // slice 20-R3b; native/src/host/rocks_native.h THE ROCK MEMBERS): the
+    // deleted `_rock_family` / `_rock_generation` instance-dict state,
+    // their defaults the deleted readers' ("silicate", 0).
+    std::string rock_family = "silicate";
+    std::int64_t rock_generation = 0;
 };
 
 }  // namespace dauntless::combat

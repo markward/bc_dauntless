@@ -13,6 +13,7 @@ import App
 from engine.appc import collision_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers import rock_breakup_oracle as oracle
+from tests.helpers import rock_members
 from tests.helpers import swallow_observer
 from tests.unit.test_rock_class import _make
 
@@ -80,7 +81,7 @@ def _trace(monkeypatch, break_up, scene):
         swallow_observer.intercept(
             mp, lambda ctx, e: rows.append(("swallow", ctx, type(e).__name__)))
         free0 = len(minors._pending_free)
-        vfx0 = len(death._vfx_specs)
+        death.drain_death_vfx()
         rock, pSet, name, killer = scene()
         before = {id(o) for o in pSet.GetObjectList()}
         break_up(rock, pSet, name, killer)
@@ -93,8 +94,8 @@ def _trace(monkeypatch, break_up, scene):
                      _h3(p.GetVelocityTG()), _h3(p.GetAngularVelocityTG()),
                      p.GetWorldRotation().as_tuple(),
                      p.IsTargetable(), p.IsScannable(), p.IsHailable(),
-                     p.__dict__.get("_rock_generation"),
-                     p.__dict__.get("_rock_family"),
+                     rock_members.generation(p), rock_members.family(p),
+                     "_rock_generation" in vars(p), "_rock_family" in vars(p),
                      p.GetMass().hex(), p.GetHull().GetMaxCondition().hex()))
     everyone = [rock] + made + ([killer] if killer is not None else [])
     ids = {o.GetObjID(): labels.get(id(o), "?") for o in everyone}
@@ -109,7 +110,7 @@ def _trace(monkeypatch, break_up, scene):
         rows.append(("cloud", s.rock_name, s.pSet is pSet, _hex(s.p0),
                      _hex(s.velocity), s.t0.hex(), s.family,
                      _hex(s.halo_radius_gu), [_hex(d) for d in s.debris]))
-    for v in death._vfx_specs[vfx0:]:
+    for v in death.drain_death_vfx():
         rows.append(("vfx", _hex(v.loc), v.radius_gu.hex(), v.pSet is pSet))
     return rows
 
@@ -163,8 +164,8 @@ def _name_taken():
 
 def _generation_one():
     rock, pSet = _rock(radius=3.0)
-    rock._rock_generation = 1
-    rock._rock_family = "carbonaceous"
+    rock_members.set_generation(rock, 1)
+    rock_members.set_family(rock, "carbonaceous")
     return rock, pSet, rock.GetName(), None
 
 
@@ -282,7 +283,8 @@ def test_break_up_refuses_off_main(monkeypatch):
     from engine.rocks import death, minors
     from tests.unit.test_ab2_task12_offmain import _off_main
     rock, pSet = _rock(radius=4.0, name="Off Rock")
-    vfx, clouds = len(death._vfx_specs), len(minors._pending_free)
+    clouds = len(minors._pending_free)
+    assert death.drain_death_vfx() == []
     with _off_main(monkeypatch):
         for call, entry in (
                 (lambda: _h.rock_death_break_up(rock, pSet, "Off Rock", None),
@@ -299,7 +301,7 @@ def test_break_up_refuses_off_main(monkeypatch):
             assert "main thread" in str(e.value)
     assert pSet.GetObject("Off Rock - Remnant") is None
     assert _h.ghosts_entries() == []
-    assert (len(death._vfx_specs), len(minors._pending_free)) == (vfx, clouds)
+    assert (death.drain_death_vfx(), len(minors._pending_free)) == ([], clouds)
 
 
 def test_a_piece_factory_that_moves_the_rock_row_lands_every_read(monkeypatch):
