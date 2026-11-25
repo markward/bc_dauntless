@@ -505,10 +505,8 @@ EXTENSION(RepairSubsystem, _clear_repair_queue, "ours: the repair queue's engine
 
 // ── WarpEngineSubsystem (C runtime phase 2 Task 15 fix round 1) ─────────────
 // The state over the engine's kind record (SubsystemWarp): travel_native.h.
-// TransitionToState and the dewarp slide stay Python (subsystems.py: the
-// slide's begin calls the weapons' StopFiring and push_arriving);
-// SetPlacement stays Python for its OwnedRef write's `_placement_keep`
-// liveness copy, which no native record holds.
+// The placement, TransitionToState and the dewarp slide are C too (T20 slice
+// 20-WE): the placement's referent is kept in `_placement_keep`.
 METHOD(WarpEngineSubsystem, GetWarpState, travel::we_get_warp_state, METH_NOARGS)
 DOC(WarpEngineSubsystem, GetWarpState, "The WES_* state (WES_NOT_WARPING 0).")
 METHOD(WarpEngineSubsystem, SetWarpState, travel::we_set_warp_state, METH_O)
@@ -518,6 +516,24 @@ METHOD(WarpEngineSubsystem, IsWarping, travel::we_is_warping, METH_NOARGS)
 DOC(WarpEngineSubsystem, IsWarping,
     "True for every state other than WES_NOT_WARPING, the test BC's own scripts make (WarpSequence.py:638, HelmMenuHandlers.py:2465).")
 EXTENSION(WarpEngineSubsystem, IsWarping, "ours: the engine's `state != WES_NOT_WARPING` read (warp_state, the radiation driver's stock identity), where the deleted Python method sat")
+METHOD(WarpEngineSubsystem, SetPlacement, travel::we_set_placement, METH_O)
+DOC(WarpEngineSubsystem, SetPlacement, "The PlacementObject this ship arrives at (warp-in spec 6.1); None clears it.")
+METHOD(WarpEngineSubsystem, GetPlacement, travel::we_get_placement, METH_NOARGS)
+DOC(WarpEngineSubsystem, GetPlacement, "The placement, or None.")
+METHOD(WarpEngineSubsystem, GetWarpExitLocation, travel::we_get_warp_exit_location, METH_NOARGS)
+DOC(WarpEngineSubsystem, GetWarpExitLocation,
+    "Where an arriving ship starts its slide: the placement's location pulled back along its forward by slide_radii x the ship's radius; with no placement, the ship's location.")
+METHOD(WarpEngineSubsystem, GetWarpExitRotation, travel::we_get_warp_exit_rotation, METH_NOARGS)
+DOC(WarpEngineSubsystem, GetWarpExitRotation, "The placement's rotation; with no placement, the ship's.")
+METHOD(WarpEngineSubsystem, TransitionToState, travel::we_transition_to_state, METH_O)
+DOC(WarpEngineSubsystem, TransitionToState,
+    "Enter a state the engine runs to completion: a DEWARP_* state lands on WES_NOT_WARPING after the effect time (2.0 s when unset); DEWARP_INITIATED with a placement starts the warp-in slide.")
+METHOD(WarpEngineSubsystem, is_dewarp_driving, travel::we_is_dewarp_driving, METH_NOARGS)
+DOC(WarpEngineSubsystem, is_dewarp_driving, "True while the warp-in slide is under way.")
+EXTENSION(WarpEngineSubsystem, is_dewarp_driving, "ours: the slide's presence, where the deleted Python method sat")
+METHOD(WarpEngineSubsystem, _end_dewarp_drive, travel::we_end_dewarp_drive, METH_NOARGS)
+DOC(WarpEngineSubsystem, _end_dewarp_drive, "End the warp-in slide: no slide, no placement, the ship's arriving flag re-read.")
+EXTENSION(WarpEngineSubsystem, _end_dewarp_drive, "ours: the slide's end (the shuttle service's direct end), where the deleted Python method sat")
 
 // ── CloakingSubsystem ───────────────────────────────────────────────────────
 METHOD(CloakingSubsystem, IsCloaked, subsystems::cl_is_cloaked, METH_NOARGS)

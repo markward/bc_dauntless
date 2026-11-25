@@ -301,24 +301,12 @@ def test_a_refused_register_frees_the_transform_slot():
     assert store.live_count() == before
 
 
-def test_a_class_hiding_a_mirrored_ref_raises_at_register():
-    """A ref still mirrored by an owned descriptor (WarpEngineSubsystem.
-    _placement, an OwnedRef). ShipClass's refs (`_target_subsystem`, ...)
-    are its native record's since C runtime phase 2 Task 13, their App
-    methods C over the record: a class defining one of those names hides
-    nothing the mirror reads."""
-    from engine.appc.subsystems import WarpEngineSubsystem
-
-    class HidesSet(WarpEngineSubsystem):
-        @property
-        def _placement(self):
-            return self.__dict__.get("_cs")
-
-        @_placement.setter
-        def _placement(self, value):
-            self.__dict__["_cs"] = value
-    with pytest.raises(TypeError, match="_placement"):
-        HidesSet("Warp")
+# (The ref-hiding case -- a WarpEngineSubsystem subclass with a `_placement`
+# property refused at register -- left with T20 slice 20-WE: no engine
+# OwnedRef is left to hide; the placement is the warp engine's kind record's
+# member and a subclass's property of that name is never read (tests/unit/
+# test_warp_engine_native.py test_a_subclass_placement_property_is_never_
+# called).)
 
 
 def test_a_ship_class_defining_a_record_field_name_registers():

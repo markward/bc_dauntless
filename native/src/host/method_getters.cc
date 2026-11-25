@@ -500,20 +500,11 @@ PyObject* test_echo_arg(PyObject* self, PyObject* arg) {
 // PyMethodDef, never the function address).
 PyObject* test_shared(PyObject* self, PyObject* /*unused*/) { return Py_NewRef(self); }
 
-// Test entry (tests/unit/test_owned_ref_replica.py): `self.<field>` through
-// the owned-read family. (The point and opt-tuple kinds' entries over
-// ShipClass's drift, body rate and acceleration left with T20 slice 20-M2:
-// those are the ship's native record's members, no descriptor to replicate.)
-// kRef (Stage 7b Task 1; tests/unit/test_owned_ref_replica.py): over
-// WarpEngineSubsystem's `_placement`, the one engine OwnedRef left (the
-// weapon system's `_held_target` it read is the weapon record's member since
-// C runtime phase 2 Task 11, and ShipClass's `_target_subsystem` the ship's
-// record since Task 13).
-FieldRef g_test_owned_ref{"engine.appc.subsystems", "WarpEngineSubsystem", "_placement",
-                          FieldKind::kRef};
-PyObject* test_owned_ref(PyObject* self, PyObject*) {
-    return owned_ref_object(g_test_owned_ref, self);
-}
+// (The owned-read family's test entries left with T20 slices 20-M2 -- the
+// point and opt-tuple kinds over ShipClass's drift, body rate and
+// acceleration -- and 20-WE -- the kRef kind over WarpEngineSubsystem's
+// `_placement`, the last engine OwnedRef: each is its native record's member,
+// no descriptor to replicate.)
 
 
 struct Fixed {
@@ -530,7 +521,6 @@ const Fixed kTestFixed[] = {
     {"_test_shared_a", cxx_errors::meth<&test_shared>(), METH_NOARGS},
     {"_test_shared_b", cxx_errors::meth<&test_shared>(), METH_NOARGS},
     // The owned-read family's one entry left (tests only).
-    {"_test_owned_ref", cxx_errors::meth<&test_owned_ref>(), METH_NOARGS},
 };
 
 // The fixed function `id` names: a test entry, else a method table entry

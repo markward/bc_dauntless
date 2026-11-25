@@ -9,7 +9,7 @@ Covered here:
     IsDisabled / IsDestroyed / GetConditionPercentage / GetMaxCondition.
   * m1 (task-13-rereview): ai_teardown.tear_down's GetAI,
     native_subsystems._resync's four slot getters and
-    native_combat._arriving_flag's GetWarpEngineSubsystem read the ship's
+    the arriving flag's GetWarpEngineSubsystem read the ship's
     C getters, never an override.
   * GetObjID: every native reader reads the one C function
     (object_ids.h obj_id: an App object's `_obj_id`, the SLOT getter's
@@ -169,7 +169,10 @@ def test_the_resync_finds_the_slots_whatever_the_getters_say(monkeypatch):
 
 
 def test_the_arriving_flag_reads_the_warp_engine_slot():
-    from engine.appc.subsystems import _DewarpDrive
+    """The arriving flag (C since T20 slice 20-WE, travel_native.h
+    arriving_flag) reads the ship's warp SLOT, never an override of
+    GetWarpEngineSubsystem: pushed, the ship row's flag is 1."""
+    from tests.helpers import sub_members
 
     class _NoWarp(ShipClass):
         def GetWarpEngineSubsystem(self):
@@ -178,10 +181,11 @@ def test_the_arriving_flag_reads_the_warp_engine_slot():
     ship = _NoWarp()
     warp = WarpEngineSubsystem("Warp")
     ship.SetWarpEngineSubsystem(warp)
-    warp._dewarp_drive = _DewarpDrive(TGPoint3(0.0, 0.0, 0.0),
-                                      TGPoint3(1.0, 0.0, 0.0),
-                                      TGMatrix3().MakeIdentity())
-    assert nc._arriving_flag(ship) == 1
+    sub_members.put(warp, _dewarp_drive=(0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+                    + tuple(TGMatrix3().MakeIdentity().as_tuple()) + (0.0,))
+    nc.push_arriving(ship)
+    assert _h.combat_dump(_h.handle_of(ship))["arriving"] == 1
+    assert _h.warp_arriving_flag(ship) == 1
     assert ship.GetWarpEngineSubsystem() is None
 
 

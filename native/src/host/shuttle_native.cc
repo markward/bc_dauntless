@@ -1196,8 +1196,8 @@ constexpr int kDocked = 1, kUndocking = 2, kDeparting = 3, kWarpingOut = 4, kToD
 
 // Interned names and strings the legs use (shuttle_native.h, S7b).
 struct LegNames {
-    PyObject *GetWarpEngineSubsystem, *GetWarpSequence, *IsPlaying, *Abort, *is_dewarp_driving,
-        *_end_dewarp_drive, *GetAllSets, *RemoveObjectFromSet, *ClearAI, *SetAI, *GetAI,
+    PyObject *GetWarpEngineSubsystem, *GetWarpSequence, *IsPlaying, *Abort, *GetAllSets,
+        *RemoveObjectFromSet, *ClearAI, *SetAI, *GetAI,
         *EnableCollisionsWith, *AddPythonFuncHandlerForInstance, *SetInterruptable,
         *SetPreprocessingMethod, *SetContainedAI, *SetScriptModule, *GetScriptInstance,
         *SetTargetObjectName, *SetInterceptDistance, *SetInSystemWarpDistance,
@@ -1288,11 +1288,15 @@ int stop_warp(PyObject* ship) {
         if (playing < 0) return -1;
         if (playing && call_void(seq.get(), L.Abort) < 0) return -1;
     }
-    Ref driving(call_attr(sub.get(), L.is_dewarp_driving));   // a Python method
+    // The engine's C methods (T20 slice 20-WE; option A: never a patch).
+    Ref driving(travel::we_is_dewarp_driving(sub.get(), nullptr));
     if (!driving) return -1;
     t = PyObject_IsTrue(driving.get());
     if (t < 0) return -1;
-    if (t && call_attr_void(sub.get(), L._end_dewarp_drive, {}) < 0) return -1;
+    if (t) {
+        Ref ended(travel::we_end_dewarp_drive(sub.get(), nullptr));
+        if (!ended) return -1;
+    }
     return travel_call([&] { travel::warp_end_flythrough(ship); });
 }
 
@@ -3693,8 +3697,6 @@ int install(PyObject* module) {
         {&L.GetWarpSequence, "GetWarpSequence"},
         {&L.IsPlaying, "IsPlaying"},
         {&L.Abort, "Abort"},
-        {&L.is_dewarp_driving, "is_dewarp_driving"},
-        {&L._end_dewarp_drive, "_end_dewarp_drive"},
         {&L.GetAllSets, "GetAllSets"},
         {&L.RemoveObjectFromSet, "RemoveObjectFromSet"},
         {&L.ClearAI, "ClearAI"},

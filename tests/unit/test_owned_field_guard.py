@@ -65,9 +65,8 @@ OWNED_NAMES = frozenset({
     # members since C runtime phase 2 Task 16 (nebula_sensor.h).
     # Stage 4d Task 4: a drifter's scripted spin and its frame -- native
     # record members since Task 8.
-    # Stage 4d Task 5: a warp engine's state, transition, slide and
-    # placement (subsystems.py WarpEngineSubsystem).
-    "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
+    # (Stage 4d Task 5's warp engine state, transition, slide and placement:
+    # its kind record's members since T20 slice 20-WE.)
     # Stage 7b Task 2: a subsystem's geometry, beam visuals and structure
     # (B1 + B2) are native record members since Task 9 (the weapons'
     # `_damage_radius_factor` too; its last owned copy, the torpedo's, left
@@ -193,14 +192,14 @@ def test_no_dict_access_to_an_owned_field():
 
 
 def test_the_scan_catches_each_shape():
-    for snippet in ('o.__dict__["_warp_state"]',
-                    'o.__dict__.get("_transition_remaining")',
-                    'o.__dict__.pop("_dewarp_drive", 0)',
-                    '"_placement" in o.__dict__',
+    for snippet in ('o.__dict__["POWER_MODE"]',
+                    'o.__dict__.get("DRAWS_DIRECT_FROM_MAIN")',
+                    'o.__dict__.pop("_seed", 0)',
+                    '"CLOAK_RESERVE_DRAIN_PER_SECOND" in o.__dict__',
                     'n.__dict__["_fbm"]',
                     'n.__dict__.get("_spheres")',
                     '"_damage" in n.__dict__'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
     assert not violations(
-        'o.__dict__["_warp_state"]  # owned-guard: test')
+        'o.__dict__["POWER_MODE"]  # owned-guard: test')

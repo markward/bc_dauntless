@@ -27,6 +27,11 @@
 #include "objects_native.h"
 #include "ship_motion_native.h"
 #include "store_offmain.h"     // require_main
+#include "subsystems_native_fns.h"
+#include "subsystems_native.h"
+#include "refusals.h"
+#include "dev_log.h"
+#include "callout.h"
 
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/motion_step.h"
@@ -1832,12 +1837,10 @@ void install_dash(py::module_& m) {
 // (methods/subsystem.def) over the engine's kind record (SubsystemWarp,
 // Task 9); the ship-level facade (engine.appc.warp_state) and the
 // flythrough registry are these module functions; warp._align_duration and
-// _parts_warp_time are C. WarpEngineSubsystem's TransitionToState and the
-// dewarp slide's start stay Python (subsystems.py: the slide's begin, which
-// TransitionToState reaches only for WES_DEWARP_INITIATED, calls the
-// weapons' StopFiring and push_arriving). SetPlacement stays Python for
-// another reason: its OwnedRef write keeps the PlacementObject alive in the
-// instance's `_placement_keep` (a liveness copy no native record holds).
+// _parts_warp_time are C. So, since T20 slice 20-WE, are its placement,
+// TransitionToState, the dewarp slide's begin and end and the ship row's
+// arriving flag (below, "WarpEngineSubsystem's placement, transition and
+// slide").
 
 namespace {
 
@@ -2104,6 +2107,431 @@ PyObject* we_is_warping(PyObject* self, PyObject*) {
     return PyBool_FromLong(s->warp()._warp_state != kWesNotWarping);
 }
 
+// ── WarpEngineSubsystem's placement, transition and slide (T20 slice 20-WE) ──
+// The deleted Python bodies (subsystems.py), statement for statement, over
+// the engine's kind record (SubsystemWarp: `_warp_state`,
+// `_transition_remaining`, `_dewarp_drive`, `_placement`): the record, its
+// row or its parked copy (subsystems_native_fns.h rrec / wrec; ruling
+// T13-2: a row-less engine answers from its parked record). Every write
+// checks THE MAIN-THREAD RULE first (AB-2; the descriptors queued an
+// off-main write: no engine thread calls these). App methods are called as
+// native code calls them (method_table::call_native, option A); the warp-in
+// dial and the radius seeder are by-name callouts (non-moving Python, CC-4).
+
+namespace {
+
+namespace sb = dauntless::host::subsystems;
+
+constexpr std::int64_t kWesDewarpInitiated = 5, kWesDewarpBeginning = 6,
+                       kWesDewarpEnding = 7;
+// WarpEngineSubsystem.DEFAULT_DEWARP_SECONDS (a class constant: option A,
+// a subclass's own value is not read).
+constexpr double kDefaultDewarpSeconds = 2.0;
+
+struct PyRef {
+    PyObject* p = nullptr;
+    PyRef() = default;
+    explicit PyRef(PyObject* o) : p(o) {}
+    PyRef(const PyRef&) = delete;
+    PyRef& operator=(const PyRef&) = delete;
+    ~PyRef() { Py_XDECREF(p); }
+    void reset(PyObject* o) {
+        Py_XDECREF(p);
+        p = o;
+    }
+    PyObject* get() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+};
+
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (method_table::call_native:
+// the C function, the attribute only where no App class declares `name`).
+// NEW, or nullptr.
+PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    PyObject* pyname = PyUnicode_InternFromString(name);
+    if (pyname == nullptr) return nullptr;
+    std::vector<PyObject*> v(args);
+    PyObject* r = method_table::call_native(obj, name, pyname, v.data(),
+                                            static_cast<Py_ssize_t>(v.size()));
+    Py_DECREF(pyname);
+    return r;
+}
+
+// The deleted `except Exception as _e: dev_mode.log_swallowed(what, _e)`:
+// an Exception is logged (dev_log.h) and cleared, 0; anything else stays
+// set, -1.
+int swallow_logged(const char* what) {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t, *v, *tb;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    if (tb != nullptr) PyException_SetTraceback(v, tb);
+    PyRef et(t), ev(v), etb(tb);
+    PyObject* saved = PyErr_GetHandledException();
+    PyErr_SetHandledException(ev.get());
+    PyRef w(PyUnicode_FromString(what));
+    const int rc = w ? dev_log::log_swallowed(w.get(), ev.get()) : -1;
+    PyErr_SetHandledException(saved);
+    Py_XDECREF(saved);
+    return rc;
+}
+
+// float(v) of what the deleted OwnedOptFloat took (an int or a float, never
+// a str), else its refusal (counted). 0, or -1.
+int remaining_value(PyObject* v, double* out) {
+    if (PyUnicode_Check(v) || PyBytes_Check(v) || !(PyLong_Check(v) || PyFloat_Check(v)))
+        return refusals::cannot_hold("_transition_remaining", v, "needs None or a number");
+    const double d = PyFloat_AsDouble(v);
+    if (d == -1.0 && PyErr_Occurred()) {
+        PyObject *t, *e, *tb;
+        PyErr_Fetch(&t, &e, &tb);
+        PyRef why(e != nullptr ? PyObject_Str(e) : nullptr);
+        Py_XDECREF(t);
+        Py_XDECREF(e);
+        Py_XDECREF(tb);
+        if (!why) return -1;
+        return refusals::cannot_hold("_transition_remaining", v, PyUnicode_AsUTF8(why.get()));
+    }
+    *out = d;
+    return 0;
+}
+
+// The engine's kind record for a write of `method` (THE MAIN-THREAD RULE
+// is checked by wrec too), or nullptr with the error.
+sb::Warp* warp_for_write(PyObject* self, const char* method, bool* row) {
+    sb::Row* r = sb::wrec(self, method, row);
+    return r == nullptr ? nullptr : sb::part_mut<sb::Warp>(*r, method);
+}
+
+// _stop_ship_weapons(ship): every weapon system already firing when the
+// slide starts is stopped (the fire gate blocks only NEW fire). Per getter,
+// in this order, its own swallow (the deleted try / except Exception, which
+// logged): `fn = getattr(ship, getter, None); system = fn() if callable(fn)
+// else None` (the C function when the ship's class installed one), then
+// `system.StopFiring()` when the system's class resolves one (option A: the
+// C function, called as native code calls it; `implements`' test is the
+// fixed entry). 0, or -1 for an error that is no Exception.
+int stop_ship_weapons(PyObject* ship) {
+    static const char* const kWhat = "dewarp weapons stop";
+    for (const char* getter :
+         {"GetPhaserSystem", "GetPulseWeaponSystem", "GetTorpedoSystem", "GetTractorBeamSystem"}) {
+        PyRef system;
+        if (method_table::resolve_fixed(ship, getter) != nullptr) {
+            system.reset(ncall(ship, getter, {}));
+        } else {
+            PyRef fn(PyObject_GetAttrString(ship, getter));
+            if (!fn) {
+                if (!PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                    if (swallow_logged(kWhat) < 0) return -1;
+                    continue;
+                }
+                PyErr_Clear();
+                continue;
+            }
+            if (!PyCallable_Check(fn.get())) continue;
+            system.reset(PyObject_CallNoArgs(fn.get()));
+        }
+        if (!system) {
+            if (swallow_logged(kWhat) < 0) return -1;
+            continue;
+        }
+        if (system.get() == Py_None) continue;
+        if (method_table::resolve_fixed(system.get(), "StopFiring") == nullptr) continue;
+        PyRef r(ncall(system.get(), "StopFiring", {}));
+        if (!r && swallow_logged(kWhat) < 0) return -1;
+    }
+    return 0;
+}
+
+}  // namespace
+
+// _arriving_flag(ship): warp_state.is_arriving's read for the ship row's
+// `arriving` flag (Weapon.FireDumb's warp-in hold): a ShipClass by its REAL
+// type whose warp slot (the record's, ships::slot_of: never a patched
+// getter) holds a warp engine with a slide. 1 / 0, or -1 with the error.
+int arriving_flag(PyObject* ship) {
+    if (ship == nullptr || !is_ship(py::handle(ship))) return 0;
+    PyRef sub(ships::slot_of(ship, 2));
+    if (!sub) return -1;
+    const cb::SubsystemRow* r = sb::record_of(sub.get());
+    return r != nullptr && r->kind() == cb::SubsystemKind::Warp && !r->warp()._dewarp_drive.empty()
+               ? 1
+               : 0;
+}
+
+// native_combat.push_arriving(ship): the ship row's `arriving` flag
+// re-read (the slide began or ended). None: nothing, on any thread. THE
+// MAIN-THREAD RULE (refused off it, nothing queued: AB-2), then what is no
+// ObjectClass raises RuntimeError; an ObjectClass with no row: nothing.
+// 0, or -1 with the error.
+int push_arriving(PyObject* ship) {
+    if (ship == Py_None) return 0;
+    const int on = store_offmain::on_main_thread();
+    if (on < 0) return -1;
+    if (on == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "native_combat.push_arriving: a ship's arriving flag is written on the "
+                        "main thread only; nothing was written");
+        return -1;
+    }
+    if (objects::is_object_class(ship) != 1) {
+        PyErr_Format(PyExc_RuntimeError, "native_combat.push_arriving: %.200s is no ObjectClass",
+                     Py_TYPE(ship)->tp_name);
+        return -1;
+    }
+    if (native_base::handle_of(ship, cb::Kind::Object) < 0) return 0;
+    const int flag = arriving_flag(ship);
+    if (flag < 0) return -1;
+    // Fetched after the read (CPA-66).
+    const std::int64_t h = native_base::handle_of(ship, cb::Kind::Object);
+    if (h < 0) return 0;
+    try {
+        cb::refuse_during_compute("native_combat.push_arriving");
+        cb::mirror().set_i(h, cb::Field::arriving, flag);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    return 0;
+}
+
+// WarpEngineSubsystem.SetPlacement(placement): the PlacementObject this ship
+// arrives at (warp-in spec 6.1).
+PyObject* we_set_placement(PyObject* self, PyObject* placement) {
+    if (sb::we_write_placement(self, "SetPlacement", placement) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// WarpEngineSubsystem.GetPlacement(): the placement, None for none.
+PyObject* we_get_placement(PyObject* self, PyObject*) { return sb::we_placement(self); }
+
+// WarpEngineSubsystem.GetWarpExitLocation(): where an arriving ship starts
+// its slide: the placement's location pulled back along the placement's
+// forward (GetCol(1)) by slide_radii x the ship's warp-in radius; with no
+// placement, the ship's location. Python's float arithmetic on the
+// objects, as the deleted body (`loc.x - fwd.x * d` per component).
+PyObject* we_get_warp_exit_location(PyObject* self, PyObject*) {
+    PyRef ship(sb::get_parent_ship(self, nullptr));
+    if (!ship) return nullptr;
+    PyRef placement(sb::we_placement(self));
+    if (!placement) return nullptr;
+    if (placement.get() == Py_None) return ncall(ship.get(), "GetWorldLocation", {});
+    PyRef loc(ncall(placement.get(), "GetWorldLocation", {}));
+    if (!loc) return nullptr;
+    PyRef rot(ncall(placement.get(), "GetWorldRotation", {}));
+    if (!rot) return nullptr;
+    PyRef fwd(PyObject_CallMethod(rot.get(), "GetCol", "i", 1));
+    if (!fwd) return nullptr;
+    PyRef key(PyUnicode_FromString("slide_radii"));
+    if (!key) return nullptr;
+    PyRef dial(callout::call_mod("engine.appc.warp_in_dials", "get", {key.get()}));
+    if (!dial) return nullptr;
+    PyRef radius(callout::call_mod("engine.appc.warp_state", "warp_in_radius", {ship.get()}));
+    if (!radius) return nullptr;
+    PyRef d(PyNumber_Multiply(dial.get(), radius.get()));
+    if (!d) return nullptr;
+    double out[3];
+    const char* axes[3] = {"x", "y", "z"};
+    for (int i = 0; i < 3; ++i) {
+        PyRef l(PyObject_GetAttrString(loc.get(), axes[i]));
+        if (!l) return nullptr;
+        PyRef f(PyObject_GetAttrString(fwd.get(), axes[i]));
+        if (!f) return nullptr;
+        PyRef fd(PyNumber_Multiply(f.get(), d.get()));
+        if (!fd) return nullptr;
+        PyRef c(PyNumber_Subtract(l.get(), fd.get()));
+        if (!c) return nullptr;
+        out[i] = PyFloat_AsDouble(c.get());
+        if (out[i] == -1.0 && PyErr_Occurred()) return nullptr;
+    }
+    return make_point_nothrow(out[0], out[1], out[2]);
+}
+
+// WarpEngineSubsystem.GetWarpExitRotation(): the placement's rotation; with
+// none, the ship's.
+PyObject* we_get_warp_exit_rotation(PyObject* self, PyObject*) {
+    PyRef placement(sb::we_placement(self));
+    if (!placement) return nullptr;
+    if (placement.get() == Py_None) {
+        PyRef ship(sb::get_parent_ship(self, nullptr));
+        if (!ship) return nullptr;
+        return ncall(ship.get(), "GetWorldRotation", {});
+    }
+    return ncall(placement.get(), "GetWorldRotation", {});
+}
+
+namespace {
+
+// _begin_dewarp_drive: the slide from the exit point onto the placement,
+// then the arriving push, the hold and the weapons' stop, in the deleted
+// body's order. 0, or -1.
+int begin_dewarp_drive(PyObject* self) {
+    PyRef ship(sb::get_parent_ship(self, nullptr));
+    if (!ship) return -1;
+    if (ship.get() == Py_None) return 0;
+    PyRef placement(sb::we_placement(self));
+    if (!placement) return -1;
+    // `_DewarpDrive(self.GetWarpExitLocation(), placement.GetWorldLocation(),
+    // placement.GetWorldRotation())`: the exit point (its dial and radius
+    // callouts) first.
+    PyRef start(we_get_warp_exit_location(self, nullptr));
+    if (!start) return -1;
+    PyRef end(ncall(placement.get(), "GetWorldLocation", {}));
+    if (!end) return -1;
+    PyRef rot(ncall(placement.get(), "GetWorldRotation", {}));
+    if (!rot) return -1;
+    // The encode: (a.x, a.y, a.z, b.x, b.y, b.z) + rotation.as_tuple() +
+    // (elapsed 0.0,), each a number.
+    std::vector<double> drive;
+    drive.reserve(16);
+    for (PyObject* pt : {start.get(), end.get()}) {
+        for (const char* axis : {"x", "y", "z"}) {
+            PyRef v(PyObject_GetAttrString(pt, axis));
+            if (!v) return -1;
+            const double x = PyFloat_AsDouble(v.get());
+            if (x == -1.0 && PyErr_Occurred()) return -1;
+            drive.push_back(x);
+        }
+    }
+    PyRef tup(PyObject_CallMethod(rot.get(), "as_tuple", nullptr));
+    if (!tup) return -1;
+    PyRef seq(PySequence_Fast(tup.get(), "as_tuple() is no sequence"));
+    if (!seq) return -1;
+    if (PySequence_Fast_GET_SIZE(seq.get()) != 9) {
+        PyErr_SetString(PyExc_TypeError, "_dewarp_drive needs None or 16 numbers");
+        return -1;
+    }
+    for (Py_ssize_t k = 0; k < 9; ++k) {
+        const double x = PyFloat_AsDouble(PySequence_Fast_GET_ITEM(seq.get(), k));
+        if (x == -1.0 && PyErr_Occurred()) return -1;
+        drive.push_back(x);
+    }
+    drive.push_back(0.0);
+    {
+        bool row;
+        sb::Warp* w = warp_for_write(self, "TransitionToState", &row);
+        if (w == nullptr) return -1;
+        w->_dewarp_drive = drive;
+        sb::wrote(row);
+    }
+    // K1 reads the slide (FireDumb's hold) from the ship's row.
+    if (push_arriving(ship.get()) < 0) return -1;
+    // _hold_ship(ship, self._dewarp_drive.start): the slide read back.
+    const sb::Row* r = sb::rrec(self);
+    if (r == nullptr) return -1;
+    const std::vector<double> d = r->warp()._dewarp_drive;
+    if (d.size() != 16) {
+        PyErr_SetString(PyExc_RuntimeError, "TransitionToState: the slide is gone");
+        return -1;
+    }
+    PyRef pos(make_point_nothrow(d[0], d[1], d[2]));
+    if (!pos) return -1;
+    PyRef held(ncall(ship.get(), "SetTranslate", {pos.get()}));
+    if (!held) return -1;
+    PyRef m(make_matrix(&d[6]));
+    if (!m) return -1;
+    held.reset(ncall(ship.get(), "SetMatrixRotation", {m.get()}));
+    if (!held) return -1;
+    PyRef zero(make_point_nothrow(0.0, 0.0, 0.0));
+    if (!zero) return -1;
+    held.reset(ncall(ship.get(), "_publish_velocity", {zero.get()}));
+    if (!held) return -1;
+    held.reset(ncall(ship.get(), "SetAngularVelocity", {zero.get()}));
+    if (!held) return -1;
+    // The speed record and the body rate, zeroed (T20 slice 20-M1).
+    if (ship_motion::hold(ship.get()) < 0) return -1;
+    return stop_ship_weapons(ship.get());
+}
+
+}  // namespace
+
+// WarpEngineSubsystem.TransitionToState(state): SDK
+// `WarpEngineSubsystem_TransitionToState` (App.py:6747): enter a state the
+// ENGINE then runs to completion (a DEWARP_* state lands on
+// WES_NOT_WARPING by itself: the SDK's NPC warp-in never clears it).
+PyObject* we_transition_to_state(PyObject* self, PyObject* state) {
+    static const char* const kWhat = "TransitionToState";
+    if (sb::shared::main_only(self, kWhat) < 0) return nullptr;
+    // `self._warp_state = int(state)`: int()'s own error, then the deleted
+    // OwnedScalar(int)'s int64 check.
+    PyRef i(PyNumber_Long(state));
+    if (!i) return nullptr;
+    int overflow = 0;
+    const long long st = PyLong_AsLongLongAndOverflow(i.get(), &overflow);
+    if (st == -1 && PyErr_Occurred()) return nullptr;
+    if (overflow != 0) {
+        refusals::cannot_hold("_warp_state", i.get(), "does not fit the int64 row");
+        return nullptr;
+    }
+    {
+        bool row;
+        sb::Warp* w = warp_for_write(self, kWhat, &row);
+        if (w == nullptr) return nullptr;
+        w->_warp_state = st;
+        sb::wrote(row);
+    }
+    std::vector<double> remaining;
+    if (st == kWesDewarpInitiated || st == kWesDewarpBeginning || st == kWesDewarpEnding) {
+        // `t = self.GetWarpEffectTime()` (a Python method over a plain
+        // attribute: the attribute, called), `t if t > 0.0 else 2.0`.
+        PyRef t(ncall(self, "GetWarpEffectTime", {}));
+        if (!t) return nullptr;
+        PyRef zero(PyFloat_FromDouble(0.0));
+        if (!zero) return nullptr;
+        const int gt = PyObject_RichCompareBool(t.get(), zero.get(), Py_GT);
+        if (gt < 0) return nullptr;
+        double v = kDefaultDewarpSeconds;
+        if (gt && remaining_value(t.get(), &v) < 0) return nullptr;
+        remaining.push_back(v);
+    }
+    {
+        // Fetched again: the effect time's call may have run Python (CPA-66).
+        bool row;
+        sb::Warp* w = warp_for_write(self, kWhat, &row);
+        if (w == nullptr) return nullptr;
+        w->_transition_remaining = std::move(remaining);
+        w->_transition_remaining_set = 1;
+        sb::wrote(row);
+    }
+    // The warp-in slide (spec 6.1): only DEWARP_INITIATED starts it, and
+    // only with a placement and no slide under way.
+    const sb::Row* r = sb::rrec(self);
+    if (r == nullptr) return nullptr;
+    if (r->warp()._warp_state != kWesDewarpInitiated || !r->warp()._dewarp_drive.empty())
+        Py_RETURN_NONE;
+    PyRef placement(sb::we_placement(self));
+    if (!placement) return nullptr;
+    if (placement.get() == Py_None) Py_RETURN_NONE;
+    if (begin_dewarp_drive(self) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// WarpEngineSubsystem.is_dewarp_driving(): a slide is under way.
+PyObject* we_is_dewarp_driving(PyObject* self, PyObject*) {
+    const sb::Row* r = sb::rrec(self);
+    if (r == nullptr) return nullptr;
+    return PyBool_FromLong(r->kind() == cb::SubsystemKind::Warp && !r->warp()._dewarp_drive.empty());
+}
+
+// WarpEngineSubsystem._end_dewarp_drive(): `self._dewarp_drive = None;
+// self._placement = None` (the handle; the keep stays, as the native step's
+// end: the placement lives on until the next write), then the parent's
+// arriving flag.
+PyObject* we_end_dewarp_drive(PyObject* self, PyObject*) {
+    static const char* const kWhat = "_end_dewarp_drive";
+    {
+        bool row;
+        sb::Warp* w = warp_for_write(self, kWhat, &row);
+        if (w == nullptr) return nullptr;
+        w->_dewarp_drive.clear();
+        w->_placement = -1;
+        sb::wrote(row);
+    }
+    PyRef ship(sb::get_parent_ship(self, nullptr));
+    if (!ship) return nullptr;
+    if (push_arriving(ship.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 void install(py::module_& m) {
     m.attr("WARP_DASH_TRIP_S") = wp::kDashTripS;
     m.attr("WARP_DASH_MIN_GUPS") = wp::kDashMinGups;
@@ -2355,6 +2783,21 @@ void install(py::module_& m) {
         "(TEST ONLY).");
     install_dash(m);
     install_warp_state(m);
+    m.def("warp_push_arriving",
+          [](py::object ship) {
+              if (push_arriving(ship.ptr()) < 0) throw py::error_already_set();
+          },
+          py::arg("ship"),
+          "native_combat.push_arriving: the ship row's `arriving` flag re-read (its warp "
+          "engine's slide began or ended); None: nothing. Main thread only.");
+    m.def("warp_arriving_flag",
+          [](py::object ship) {
+              const int f = arriving_flag(ship.ptr());
+              if (f < 0) throw py::error_already_set();
+              return f;
+          },
+          py::arg("ship"),
+          "1 while the ShipClass's warp slot holds a warp engine with a slide, else 0.");
 }
 
 }  // namespace dauntless::host::travel

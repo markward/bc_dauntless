@@ -568,8 +568,10 @@ def test_get_velocity_rejects_what_the_body_rejected(args, kwargs):
 # of each owned descriptor's __get__ -- left with T20 slice 20-M2: those are
 # the ship's native record's members, no descriptor and no replica. Their
 # reads, kind by kind, unset and unrepresentable, with and without a row, are
-# tests/unit/test_ship_members.py's; the one replica left, kRef, is
-# tests/unit/test_owned_ref_replica.py's.)
+# tests/unit/test_ship_members.py's. The last replica, kRef over the warp
+# engine's `_placement`, left with T20 slice 20-WE: tests/unit/
+# test_warp_engine_native.py and test_subsystems_native.py's parked warp
+# engines cover the placement read.)
 
 def test_a_huge_cloak_constant_never_equals_an_int64_state():
     s = _ship()

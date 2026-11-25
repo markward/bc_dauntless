@@ -2425,8 +2425,9 @@ class OwnedOptTuple(_OwnedValue):
 
 class OwnedOptView(OwnedOptTuple):
     """None, or an `n`-tuple of floats the row OWNS, read back as a FRESH
-    view object (native App layer Stage 4d Task 5; our design):
-    WarpEngineSubsystem._dewarp_drive, a `_DewarpDrive` (n=16). A write
+    view object (native App layer Stage 4d Task 5; our design): it was
+    WarpEngineSubsystem._dewarp_drive's (n=16), the engine's kind record's
+    member since T20 slice 20-WE; no engine user is left (20-G1). A write
     takes None or an object `encode` turns into n numbers (anything else
     raises TypeError at the setter, with or without a row, and changes
     nothing); a read is None or `view(tuple)`, with or without a row (the
@@ -2457,8 +2458,9 @@ class OwnedOptView(OwnedOptTuple):
 
 class OwnedOptFloat(OwnedOptTuple):
     """None, a float, or ABSENT, the row OWNS (native App layer Stage 4d
-    Task 5; our design): WarpEngineSubsystem._transition_remaining, which
-    the native warp-state step writes. The row is a FloatList ([] None,
+    Task 5; our design): it was WarpEngineSubsystem._transition_remaining's
+    (the engine's kind record's member since T20 slice 20-WE; no engine
+    user is left, 20-G1). The row is a FloatList ([] None,
     [value]) with a presence flag `<key>_set` beside it that any write of
     the field sets (mirror.cc derive_after_floats, so a native write is a
     write). Never written (or ``del``-ed), a read raises AttributeError as
@@ -3416,7 +3418,7 @@ def _push_pending(rows) -> None:
         if _h.handle_of(obj) == h and isinstance(obj, ShipClass):
             push_mount_order(obj)
             if _h.handle_of(obj) == h:
-                push_arriving(obj)
+                _h.warp_push_arriving(obj)
 
 
 _torpedo_class = [None]
@@ -3778,8 +3780,8 @@ def _main_or_queue(label, replay=None):
     The entry is held by the first argument, weakly (a collected object's
     push is skipped), or by _NO_OBJECT for a push with none. A None first
     argument is not queued: the push runs as called, so it must not write
-    for None (push_arriving's None is a no-op; every other decorated push
-    is never given None). A queued push that meets a stale handle at the
+    for None (no decorated push is given None; push_arriving, whose None
+    was a no-op, is C since T20 slice 20-WE). A queued push that meets a stale handle at the
     drain is logged once there, as every queued push (drain)."""
     def wrap(fn):
         run = fn if replay is None else replay
@@ -4104,7 +4106,7 @@ def _flags(obj, h) -> dict:
             # items and the native hit all answer for a ShipClass only.
             "is_ship_class": int(isinstance(obj, ShipClass)),
             # Weapon.FireDumb's warp-in hold (K1's native dumb fire).
-            "arriving": _arriving_flag(obj),
+            "arriving": _h.warp_arriving_flag(obj),
             # The native radiation driver's and warp-state step's warp
             # engine lookup and the native defensive-cloak controller's
             # getters read the record, whatever the class overrides
@@ -4901,31 +4903,12 @@ def _refresh_stale_launches() -> None:
             push_pulse_params(obj)
 
 
-def _arriving_flag(ship) -> int:
-    """warp_state.is_arriving(ship) (Weapon.FireDumb's warp-in hold), read
-    from the instance dicts: safe while the ship is still being built."""
-    from engine.appc import ships
-    from engine.appc.subsystems import WarpEngineSubsystem
-    if not isinstance(ship, ships.ShipClass):
-        return 0
-    # The slot's C getter (ships_native.h; C runtime phase 2 Task 13 fix
-    # round 1: never the bridge's owned descriptor; Ruling OVR-1: ShipClass's
-    # own, captured at import, never an override). The slide is owned by
-    # the sub's row (Stage 4d Task 5): read through its descriptor.
-    sub = ships._C_GET_WARP_ENGINE_SUBSYSTEM(ship)
-    return int(isinstance(sub, WarpEngineSubsystem)
-               and getattr(sub, "_dewarp_drive", None) is not None)
-
-
-@_main_or_queue("push_arriving")
-def push_arriving(ship) -> None:
-    """The ship's warp-in slide began or ended
-    (WarpEngineSubsystem._begin_dewarp_drive / _end_dewarp_drive)."""
-    if ship is not None:
-        h = _h.handle_of(ship)
-        if h is not None and (h >> _KIND_SHIFT) == _kind("Object"):
-            _call(ship, _h.combat_set_i, h, _fid("arriving"),
-                  _arriving_flag(ship))
+# The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold) is C since
+# T20 slice 20-WE (native/src/host/travel_native.h push_arriving /
+# arriving_flag): the read is the ship's warp slot's record, the write THE
+# MAIN-THREAD RULE first (refused off it, nothing queued). This name stays as
+# the alias ships_native.cc's slot write calls by name (20-I3 repoints it).
+push_arriving = _h.warp_push_arriving
 
 
 def refresh_stale_pulse_params() -> None:

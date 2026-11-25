@@ -86,6 +86,11 @@ int install(PyObject* module);
 // error.
 int no_thrust(PyObject* ship, bool drop_vector);
 
+// motion_hold(ship) for a native caller (the warp-in slide's begin,
+// travel_native.cc; T20 slice 20-WE): the speed record and the body rate
+// zeroed, THE MAIN-THREAD RULE first. 0, or -1 with the error.
+int hold(PyObject* ship);
+
 // `ship._speed_setpoint = None; ship._target_angular_velocity_setpoint =
 // None` for a native caller (the dash's take of the conn: C runtime phase 2
 // Task 15), in the rows' encodings with the descriptors' side effect (the

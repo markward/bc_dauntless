@@ -289,7 +289,8 @@ def _ship_scene():
 # (function name = the label it queues under, its args from the scene)
 _PUSHES = [
     ("push_mount_order", lambda s: (s[0],)),
-    ("push_arriving", lambda s: (s[0],)),
+    # (push_arriving left with T20 slice 20-WE: it is C and refuses off the
+    # main thread, test_push_arriving_is_refused_off_the_main_thread.)
     ("push_set_members", lambda s: (s[3],)),
     ("push_set_frame", lambda s: (s[3],)),
     # push_property is gone (C runtime phase 2 Task 7): a property
@@ -342,6 +343,29 @@ def test_each_listed_push_queues_off_the_main_thread(monkeypatch, name,
         assert _seq([c for c in _writes(rec.calls)
                      if c[1] != "combat_unregister"]) == main
         assert nc.pending_pushes() == []
+    finally:
+        App.g_kSetManager.DeleteSet("stage3e_offmain_set")
+
+
+def test_push_arriving_is_refused_off_the_main_thread():
+    """T20 slice 20-WE: push_arriving is C (travel_native.h); off the main
+    thread it raises RuntimeError and queues nothing (the deleted Python
+    push queued); the row's flag is unchanged until a main-thread push."""
+    from engine.appc.subsystems import WarpEngineSubsystem
+    scene = _ship_scene()
+    ship = scene[0]
+    try:
+        warp = WarpEngineSubsystem("Queued warp")
+        ship.SetWarpEngineSubsystem(warp)
+        _sm.put(warp, _dewarp_drive=(0.0,) * 6 + (
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) + (0.0,))
+        nc.drain()
+        out = _on_thread(lambda: nc.push_arriving(ship))
+        assert type(out.get("error")) is RuntimeError, out
+        assert nc.pending_pushes() == []
+        assert _h.combat_dump(_slot(ship))["arriving"] == 0
+        nc.push_arriving(ship)
+        assert _h.combat_dump(_slot(ship))["arriving"] == 1
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 

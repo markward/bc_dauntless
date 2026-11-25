@@ -558,64 +558,14 @@ class ImpulseEngineSubsystem(PoweredSubsystem):
 _c_getters.install(ImpulseEngineSubsystem)
 
 
-class _DewarpDrive:
-    """One warp-in slide: exit point -> placement, held at `rotation`, and
-    the game time it has run (`elapsed`). A VALUE (native App layer Stage
-    4d Task 5; our design): WarpEngineSubsystem._dewarp_drive's row holds
-    its 16 doubles (start, end, the rotation's nine entries row-major,
-    elapsed) and every read is a fresh, read-only _DewarpDrive of them
-    (fresh TGPoint3 / TGMatrix3 inside: editing one changes nothing). The
-    native warp-state step advances `elapsed` in the row."""
-    __slots__ = ("start", "end", "rotation", "elapsed")
-
-    def __init__(self, start, end, rotation, elapsed=0.0):
-        object.__setattr__(self, "start", start)
-        object.__setattr__(self, "end", end)
-        object.__setattr__(self, "rotation", rotation)
-        object.__setattr__(self, "elapsed", elapsed)
-
-    def __setattr__(self, name, value):
-        raise AttributeError("a _DewarpDrive is read-only: write the "
-                             "subsystem's _dewarp_drive whole")
-
-    @staticmethod
-    def encode(drive) -> tuple:
-        """Its 16 numbers, the row's layout (OwnedOptView's encode)."""
-        a, b = drive.start, drive.end
-        return ((a.x, a.y, a.z, b.x, b.y, b.z)
-                + tuple(drive.rotation.as_tuple()) + (drive.elapsed,))
-
-    @classmethod
-    def view(cls, t) -> "_DewarpDrive":
-        """A fresh read-only slide of the row's 16 floats."""
-        rot = TGMatrix3()
-        rot.set_from_tuple(t[6:15])
-        return cls(TGPoint3(t[0], t[1], t[2]), TGPoint3(t[3], t[4], t[5]),
-                   rot, t[15])
-
-
 class WarpEngineSubsystem(PoweredSubsystem):
     # Warp-state constants from sdk/.../App.py:6700-6707.
     # SDK consumers: WarpSequence.py, mission scripts checking warp transitions.
-    # The collision step's twin of warp_state.is_ship_warping reads it.
-    # OWNED by the row with the transition, the slide and the placement
-    # (native App layer Stage 4d Task 5, spec 2026-11-16 section 2.5; our
-    # design): the native warp-state step (warp_in_step.h) writes them, no
-    # write-back. `_warp_state` an int; `_transition_remaining` None, a
-    # float or absent (OwnedOptFloat); `_dewarp_drive` None or a fresh
-    # read-only _DewarpDrive per read (OwnedOptView); `_placement` the
-    # PlacementObject (an Object ref; unset reads None). The warp_active
-    # roster admits a ship whose warp engine has a slide or a transition.
-    _warp_state = native_combat.OwnedScalar(int)
-    _transition_remaining = native_combat.OwnedOptFloat()
-    _dewarp_drive = native_combat.OwnedOptView(16, _DewarpDrive.encode,
-                                               _DewarpDrive.view)
-    # An OwnedRef keeps the PlacementObject a Python write gave it alive in
-    # `_placement_keep` (liveness only, never read). The native warp-state
-    # step's end clears the row (-1) but not that copy: the placement lives
-    # on until the next Python write of _placement or the subsystem's end
-    # (bounded; native_combat.OwnedRef).
-    _placement = native_combat.OwnedRef("Object")
+    # The engine's state, its pending transition, the warp-in slide and the
+    # placement are its native kind record's (SubsystemWarp; T20 slice
+    # 20-WE): the C methods below (methods/subsystem.def,
+    # native/src/host/travel_native.h) and the native warp-state step
+    # (warp_in_step.h) read and write them; no attribute holds them.
 
     WES_NOT_WARPING       = 0
     WES_WARP_INITIATED    = 1
@@ -653,45 +603,14 @@ class WarpEngineSubsystem(PoweredSubsystem):
         # ImpulseEngineSubsystem -- see the comment there (SDK engines-off
         # gates false-positive on the weapons default). The rest of the warp
         # engine's state is travel's (Task 15).
+        # The state (WES_NOT_WARPING), no pending transition and no slide:
+        # the record's defaults, written by subsystem_init (T20 slice 20-WE).
         _host_mod.subsystem_init(self, _INIT_WARP)
         self._warp_sequence = None
         self._warp_effect_time = 0.0
-        self._warp_state = self.WES_NOT_WARPING
-        # Seconds left on an engine-driven dewarp transition; None when no
-        # transition is pending. See TransitionToState / tick_transition.
-        self._transition_remaining = None
-        # Active warp-in slide, or None. See _begin_dewarp_drive.
-        self._dewarp_drive = None
 
-    def SetPlacement(self, placement) -> None:
-        """The PlacementObject this ship arrives at (warp-in spec 6.1)."""
-        self._placement = placement
-
-    def GetPlacement(self):
-        # Unset reads None (the row's -1; with no row the attribute is
-        # absent until SetPlacement).
-        return getattr(self, "_placement", None)
-
-    def GetWarpExitLocation(self):
-        """Where an arriving ship starts its slide: the placement's location,
-        pulled back along the placement's forward (GetCol(1)) by
-        slide_radii x the ship's radius. With no placement, the ship itself."""
-        from engine.appc import warp_in_dials, warp_state
-        ship = self.GetParentShip()
-        placement = self.GetPlacement()
-        if placement is None:
-            return ship.GetWorldLocation()
-        loc = placement.GetWorldLocation()
-        fwd = placement.GetWorldRotation().GetCol(1)
-        d = warp_in_dials.get("slide_radii") * warp_state.warp_in_radius(ship)
-        from engine.appc.math import TGPoint3
-        return TGPoint3(loc.x - fwd.x * d, loc.y - fwd.y * d, loc.z - fwd.z * d)
-
-    def GetWarpExitRotation(self):
-        placement = self.GetPlacement()
-        if placement is None:
-            return self.GetParentShip().GetWorldRotation()
-        return placement.GetWorldRotation()
+    # SetPlacement / GetPlacement / GetWarpExitLocation / GetWarpExitRotation
+    # are C (T20 slice 20-WE; methods/subsystem.def).
 
     def GetWarpSequence(self):
         return self._warp_sequence
@@ -719,83 +638,16 @@ class WarpEngineSubsystem(PoweredSubsystem):
 
     # GetWarpState / SetWarpState / IsWarping are C method descriptors (C
     # runtime phase 2 Task 15 fix round 1; methods/subsystem.def,
-    # native/src/host/travel_native.h) over the engine's kind record.
-
-    def TransitionToState(self, state) -> None:
-        """SDK `WarpEngineSubsystem_TransitionToState` (App.py:6747): enter a
-        state that the ENGINE then runs to completion. The SDK's NPC warp-in
-        (Actions/EffectScriptActions.py:225-226) sets WES_WARPING and then
-        transitions to WES_DEWARP_INITIATED, and never touches the state
-        again — so a dewarp transition must land back on WES_NOT_WARPING by
-        itself, or the ship stays 'warping' for the rest of the mission."""
-        self._warp_state = int(state)
-        if self._warp_state in self.DEWARP_STATES:
-            t = self.GetWarpEffectTime()
-            self._transition_remaining = t if t > 0.0 else self.DEFAULT_DEWARP_SECONDS
-        else:
-            self._transition_remaining = None
-        # Warp-in slide (spec 6.1): only DEWARP_INITIATED starts it, and only
-        # with a placement. The SDK sequence's later SetWarpStage calls
-        # (DEWARP_ENDING at +1.5 s, NOT_WARPING at +3.0 s) leave it alone.
-        if (self._warp_state == self.WES_DEWARP_INITIATED
-                and self._dewarp_drive is None
-                and self.GetPlacement() is not None):
-            self._begin_dewarp_drive()
-
-    # -- Warp-in dewarp drive (warp-in spec 6.1) ----------------------------
-    #
-    # While driving, the ship's position is lerped (smoothstep) from its warp
-    # exit point onto the placement over DEWARP_DRIVE_SECONDS of game time,
-    # velocity and spin held at zero and heading held at the placement's. Its
-    # motion integrator skips it (warp_state.is_arriving) and its weapons are
-    # held silent (weapon_subsystems._dewarp_blocks_fire). Our rule, not
-    # recovered BC behaviour: the reference is silent on the slide.
-
-    def is_dewarp_driving(self) -> bool:
-        return self._dewarp_drive is not None
-
-    def _begin_dewarp_drive(self) -> None:
-        ship = self.GetParentShip()
-        if ship is None:
-            return
-        placement = self.GetPlacement()
-        self._dewarp_drive = _DewarpDrive(
-            self.GetWarpExitLocation(), placement.GetWorldLocation(),
-            placement.GetWorldRotation())
-        # K1 reads the slide (FireDumb's hold) from the ship's row.
-        native_combat.push_arriving(ship)
-        self._hold_ship(ship, self._dewarp_drive.start)
-        self._stop_ship_weapons(ship)
-
-    def _hold_ship(self, ship, pos) -> None:
-        ship.SetTranslate(pos)
-        ship.SetMatrixRotation(self._dewarp_drive.rotation)
-        zero = TGPoint3(0.0, 0.0, 0.0)
-        ship._publish_velocity(zero)
-        ship.SetAngularVelocity(zero)
-        # The speed record and the body rate, zeroed (T20 slice 20-M1).
-        _host_mod.motion_hold(ship)
-
-    @staticmethod
-    def _stop_ship_weapons(ship) -> None:
-        """Stop every weapon system already firing when the slide starts --
-        the fire gate only blocks NEW fire, and the fire control walk keeps
-        firing a latched target (same reasoning as the cloak's weapon stop, subsystem_deliveries.h).
-        StopFiring on the system clears the latch and stops each bank."""
-        for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
-                       "GetTorpedoSystem", "GetTractorBeamSystem"):
-            try:
-                fn = getattr(ship, getter, None)
-                system = fn() if callable(fn) else None
-                if system is not None and implements(system, "StopFiring"):
-                    system.StopFiring()
-            except Exception as _e:
-                dev_mode.log_swallowed("dewarp weapons stop", _e)
-
-    def _end_dewarp_drive(self) -> None:
-        self._dewarp_drive = None
-        self._placement = None
-        native_combat.push_arriving(self.GetParentShip())
+    # native/src/host/travel_native.h) over the engine's kind record; so,
+    # since T20 slice 20-WE, are TransitionToState (the SDK's NPC warp-in,
+    # Actions/EffectScriptActions.py:225-226, transitions to
+    # WES_DEWARP_INITIATED and never touches the state again: a dewarp
+    # transition lands back on WES_NOT_WARPING by itself), the warp-in slide's
+    # begin inside it (warp-in spec 6.1: the ship lerped from its exit point
+    # onto the placement over DEWARP_DRIVE_SECONDS of game time, velocity
+    # and spin held at zero, heading held at the placement's, the motion
+    # integrator skipping it and its weapons held silent; our rule, not
+    # recovered BC behaviour), is_dewarp_driving and _end_dewarp_drive.
 
     def step_dewarp_drive(self, dt: float) -> None:
         """Advance the warp-in slide by `dt` seconds of game time; on landing

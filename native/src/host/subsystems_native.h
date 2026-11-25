@@ -85,6 +85,15 @@ void unpark(PyObject* o, std::int64_t h) noexcept;
 // nullptr: `o` is no ShipSubsystem, or has neither. No error set.
 const dauntless::combat::SubsystemRow* record_of(PyObject* o);
 
+// A warp engine's placement (T20 slice 20-WE; the kind record's
+// `_placement`, an Object reference kept in `_placement_keep`): the read
+// (a row handle's live shadow, None for -1 or a collected referent, the
+// keep for -2), NEW or nullptr; the write `sub._placement = value` (THE
+// MAIN-THREAD RULE first naming `method`; a stale referent ValueError,
+// nothing written; the handle, then the keep), 0 or -1. No side effect.
+PyObject* we_placement(PyObject* sub);
+int we_write_placement(PyObject* sub, const char* method, PyObject* value);
+
 // `o` is a ShipSubsystem / a CloakingSubsystem (a type check against the
 // installed class): 1, 0.
 int is_subsystem(PyObject* o);

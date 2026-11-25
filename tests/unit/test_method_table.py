@@ -417,8 +417,11 @@ ENGINE = {
 #: surface, no EXTENSION) (subsystem 199); T20 slice 20-M2: ShipClass's
 #: GetAngularVelocity / GetAngularVelocityTG (BC surface, no EXTENSION; the
 #: PhysicsObjectClass rows stay) (ship 101) and the EXTENSION writer
-#: ShipClass._set_shield_hull_box (decision M2-1) (ship 102).
-ADDED = {"property": 233, "object": 104, "subsystem": 199, "weapon": 169,
+#: ShipClass._set_shield_hull_box (decision M2-1) (ship 102); T20 slice
+#: 20-WE: WarpEngineSubsystem's SetPlacement, GetPlacement,
+#: GetWarpExitLocation, GetWarpExitRotation, TransitionToState (BC surface)
+#: and the EXTENSIONs is_dewarp_driving and _end_dewarp_drive (subsystem 206).
+ADDED = {"property": 233, "object": 104, "subsystem": 206, "weapon": 169,
          "ai": 80, "articulation": 12, "ship": 102, "projectile": 16}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -491,8 +494,11 @@ EXTENSIONS = {
     *{("RepairSubsystem", n) for n in (
         "GetMaxRepairPoints", "GetNumRepairTeams", "HandleIncreasePriority",
         "_repair_queue", "_clear_repair_queue",)},
-    # C runtime phase 2 Task 15 fix round 1: the warp engine's state read.
+    # C runtime phase 2 Task 15 fix round 1: the warp engine's state read;
+    # T20 slice 20-WE: the slide's presence and its end.
     ("WarpEngineSubsystem", "IsWarping"),
+    ("WarpEngineSubsystem", "is_dewarp_driving"),
+    ("WarpEngineSubsystem", "_end_dewarp_drive"),
     *{("SensorSubsystem", n) for n in (
         "GetMaxProbes", "SetBaseSensorRange", "SetMaxProbes",)},
     # C runtime phase 2 Task 19: the known set, the probe walk and the

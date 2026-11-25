@@ -1274,10 +1274,21 @@ int init_kind(PyObject* self, long kind) {
             ie._max_angular_accel = 0.0;
             break;
         }
-        case kInitWarp:
+        case kInitWarp: {
+            r->powered_mut()._is_on = 1;
+            r->powered_mut()._power_percentage_wanted = 1.0;
+            // The deleted __init__'s `_warp_state = WES_NOT_WARPING`,
+            // `_transition_remaining = None` (a write: present) and
+            // `_dewarp_drive = None` (T20 slice 20-WE).
+            Warp& w = r->warp_mut();
+            w._warp_state = 0;
+            w._transition_remaining.clear();
+            w._transition_remaining_set = 1;
+            w._dewarp_drive.clear();
+            break;
+        }
         case kInitRepair:
             r->powered_mut()._is_on = 1;
-            if (kind == kInitWarp) r->powered_mut()._power_percentage_wanted = 1.0;
             break;
         case kInitShield: {
             r->powered_mut()._is_on = 1;
@@ -1706,6 +1717,10 @@ void park(PyObject* o, std::int64_t h) noexcept {
     p._parent_ship = parked_ref(p._parent_ship);
     p._parent_subsystem = parked_ref(p._parent_subsystem);
     for (std::int64_t& c : p._children) c = cb::kRefUnrepresentable;
+    // A warp engine's placement (T20 slice 20-WE): parked as every
+    // reference (its `_placement_keep` answers; unpark re-derives it).
+    if (p.kind() == cb::SubsystemKind::Warp)
+        p.warp_mut()._placement = parked_ref(p.warp()._placement);
     // A weapon's references (C runtime phase 2 Task 11): parked, each live
     // referent is -2 and kept in the instance dict (`_target_keep`,
     // `_held_target_keep`, the target list's and slot table's side
@@ -1755,6 +1770,9 @@ void rederive_refs(PyObject* o, Row* row) noexcept {
     row->_parent_ship = unparked_ref(o, row->_parent_ship, n.parent_ship_keep, cb::Kind::Object);
     row->_parent_subsystem =
         unparked_ref(o, row->_parent_subsystem, n.parent_subsystem_keep, cb::Kind::Subsystem);
+    if (row->kind() == cb::SubsystemKind::Warp)
+        row->warp_mut()._placement =
+            unparked_ref(o, row->warp()._placement, n.placement_keep, cb::Kind::Object);
     PyObject** dp = _PyObject_GetDictPtr(o);
     PyObject* d = dp != nullptr ? *dp : nullptr;
     PyObject* keep = nullptr;
@@ -5386,6 +5404,12 @@ int install(PyObject* module) {
     }
     Py_DECREF(mod_name);
     return 0;
+}
+
+PyObject* we_placement(PyObject* sub) { return placement_read(sub); }
+
+int we_write_placement(PyObject* sub, const char* method, PyObject* value) {
+    return placement_write(sub, method, value);
 }
 
 namespace shared {

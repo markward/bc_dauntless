@@ -1818,4 +1818,11 @@ int install(PyObject* module) {
     return 0;
 }
 
+int hold(PyObject* ship) {
+    PyObject* r = py_motion_hold(nullptr, ship);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
 }  // namespace dauntless::host::ship_motion

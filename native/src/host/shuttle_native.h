@@ -125,8 +125,8 @@
 // UndockFromStarbase.CreateAI by name. _stop_warp's isinstance gates
 // (warp_state.WarpEngineSubsystem, warp.WarpSequence, read at the call) are
 // REAL type tests (X3: an object whose __class__ claims the class is not
-// one); sub.is_dewarp_driving() / sub._end_dewarp_drive() are Python
-// methods (by attribute); warp_state.end_flythrough / is_ship_warping /
+// one); sub.is_dewarp_driving() / sub._end_dewarp_drive() are the warp
+// engine's C functions (T20 slice 20-WE); warp_state.end_flythrough / is_ship_warping /
 // is_arriving are their C bodies (travel_native.h), whose C++ errors become
 // the Python error at the call. A roster entry that is not a record is
 // TypeError (only records are ever added).

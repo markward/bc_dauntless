@@ -334,7 +334,7 @@ def test_no_python_body_runs_per_ship(monkeypatch):
     never called, and the slide still advances."""
     s, sub, p = _slide()
     calls = []
-    for name in ("step_dewarp_drive", "tick_transition", "_hold_ship",
+    for name in ("step_dewarp_drive", "tick_transition",
                  "_end_dewarp_drive"):
         monkeypatch.setattr(W, name,
                             lambda self, *a, _n=name: calls.append(_n))
@@ -350,15 +350,11 @@ def test_no_python_body_runs_per_ship(monkeypatch):
     assert hasattr(_h, "combat_warp_states_step")
 
 
-def test_the_warp_fields_are_owned_by_the_row():
+def test_the_warp_fields_are_the_record_s():
     """`_warp_state`, `_transition_remaining`, `_dewarp_drive` and
-    `_placement` live in the subsystem's row only (no __dict__ copy); the
-    4c presence facts are gone."""
-    from engine.appc import native_combat as nc
-    desc = W.__dict__["_warp_state"]  # owned-guard: the class's descriptor
-    assert isinstance(desc, nc.OwnedScalar)
-    for name in ("_transition_remaining", "_dewarp_drive", "_placement"):
-        assert isinstance(W.__dict__[name], nc.OwnedField), name
+    `_placement` are the engine's kind record's (T20 slice 20-WE: no
+    descriptor, no __dict__ copy); the record read equals the row; the 4c
+    presence facts are gone."""
     s, sub, p = _slide()
     d = vars(sub)
     for name in ("_warp_state", "_transition_remaining", "_dewarp_drive",
@@ -372,6 +368,11 @@ def test_the_warp_fields_are_owned_by_the_row():
     assert row["_dewarp_drive"][3:6] == [100.0, 0.0, 0.0]
     assert row["_dewarp_drive"][15] == 0.0
     assert row["_placement"] == handle_of(p)
+    assert _sm.get(sub, "_warp_state") == row["_warp_state"]
+    assert [_sm.get(sub, "_transition_remaining")] \
+        == row["_transition_remaining"]
+    assert list(_sm.get(sub, "_dewarp_drive")) == row["_dewarp_drive"]
+    assert _sm.get(sub, "_placement") is p
 
 
 def test_the_slide_reads_as_a_fresh_read_only_view():
@@ -423,20 +424,6 @@ def test_the_hold_makes_the_spin_frame_present():
     warp_state.tick_warp_states(DT)
     assert obj_members.get(s, "_angular_space") == 1
     assert _dump(s)["_angular_space_set"] == 1
-
-
-def test_transition_remaining_keeps_its_absent_state():
-    """`_transition_remaining` is None, a float or ABSENT, as the plain
-    attribute was: a `del` makes a read raise AttributeError until the
-    next write."""
-    sub = W("Warp")
-    assert sub._transition_remaining is None
-    del sub._transition_remaining
-    assert not hasattr(sub, "_transition_remaining")
-    sub._transition_remaining = 1.5
-    assert sub._transition_remaining == 1.5
-    sub._transition_remaining = None
-    assert sub._transition_remaining is None
 
 
 def test_the_roster_admits_on_the_owned_rows():
@@ -528,7 +515,7 @@ def test_set_warp_state_zero_mid_transition_cancels_it():
 
 # ── Review Focus 4: R5, a type overriding a replaced method ─────────────────
 
-_SUB_METHODS = ("step_dewarp_drive", "tick_transition", "_hold_ship",
+_SUB_METHODS = ("step_dewarp_drive", "tick_transition",
                 "_end_dewarp_drive", "GetParentShip", "_climb_to_ship")
 _SUB_CONSTANTS = ("DEWARP_DRIVE_SECONDS", "_LAND_EPSILON", "WES_NOT_WARPING")
 # The hold writes the velocity the way the Python hold does, through the

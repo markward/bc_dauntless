@@ -49,6 +49,27 @@ PyObject* stop_in_system_warp(PyObject* self, PyObject*);
 PyObject* we_get_warp_state(PyObject* self, PyObject*);
 PyObject* we_set_warp_state(PyObject* self, PyObject* state);
 PyObject* we_is_warping(PyObject* self, PyObject*);
+// Its placement, transition and slide (T20 slice 20-WE; the deleted Python
+// bodies over the kind record, its row or its parked copy; every write THE
+// MAIN-THREAD RULE first): SetPlacement / GetPlacement,
+// GetWarpExitLocation / GetWarpExitRotation, TransitionToState (the slide's
+// begin inside: the exit point, the arriving push, the hold, the weapons'
+// stop), is_dewarp_driving and _end_dewarp_drive.
+PyObject* we_set_placement(PyObject* self, PyObject* placement);
+PyObject* we_get_placement(PyObject* self, PyObject*);
+PyObject* we_get_warp_exit_location(PyObject* self, PyObject*);
+PyObject* we_get_warp_exit_rotation(PyObject* self, PyObject*);
+PyObject* we_transition_to_state(PyObject* self, PyObject* state);
+PyObject* we_is_dewarp_driving(PyObject* self, PyObject*);
+PyObject* we_end_dewarp_drive(PyObject* self, PyObject*);
+// The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold):
+// arriving_flag(ship) 1 / 0 (a ShipClass by type whose warp slot holds a
+// warp engine with a slide), -1 with an error; push_arriving(ship) writes
+// it (None: nothing; off the main thread RuntimeError, nothing queued; no
+// ObjectClass RuntimeError; no row: nothing), 0 or -1. Bound as
+// warp_arriving_flag / warp_push_arriving (native_combat.push_arriving).
+int arriving_flag(PyObject* ship);
+int push_arriving(PyObject* ship);
 
 // ShipClass._end_in_system_warp(reason): the flight's end, announced
 // (ET_IN_SYSTEM_WARP False: a callout), at most once; nothing without a
