@@ -8,7 +8,9 @@
 
 #include <Python.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,10 +20,14 @@
 #include "callout.h"
 #include "dauntless/combat/beam_feed.h"
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/torpedo_feed.h"
 #include "kernel_drivers.h"
 #include "kernel_session.h"
 #include "native_base.h"
+#include "particle_records.h"
 #include "store_offmain.h"
+#include "torpedoes_native.h"
+#include "vfx_bindings.h"
 
 namespace dauntless::host::render_feeds {
 
@@ -36,6 +42,7 @@ namespace ks = dauntless::host::kernel_session;
 using ks::borrow;
 using ks::call;
 using ks::call_global;
+using ks::global;
 using ks::Host;
 using ks::own;
 using ks::Ref;
@@ -65,16 +72,14 @@ void put(PyObject* d, const char* k, PyObject* v) {
 // ── THE TALLIES (render_feeds.h) ───────────────────────────────────────────
 
 struct Tally {
-    const char* feed;                 // "beam feed": its log lines' feed
     std::int64_t native = 0;          // frames built natively
     std::vector<std::string> names;   // the reasons, in order
     std::vector<std::int64_t> counts;
     std::size_t fixed = 0;            // the reasons a reset zeroes
 };
 
-Tally make_tally(const char* feed, std::vector<std::string> names) {
+Tally make_tally(std::vector<std::string> names) {
     Tally t;
-    t.feed = feed;
     t.fixed = names.size();
     t.counts.assign(names.size(), 0);
     t.names = std::move(names);
@@ -87,10 +92,34 @@ Tally& beam() {
         for (int i = 0; i < static_cast<int>(cb::BeamSkip::kCount); ++i)
             names.emplace_back(cb::beam_skip_name(static_cast<cb::BeamSkip>(i)));
         names.emplace_back("view_row");
-        return new Tally(make_tally("beam feed", std::move(names)));
+        return new Tally(make_tally(std::move(names)));
     }();  // never destroyed (no teardown order)
     return *t;
 }
+
+Tally& torp() {
+    static Tally* t = [] {
+        std::vector<std::string> names;
+        for (int i = 0; i < static_cast<int>(cb::TorpedoSkip::kCount); ++i)
+            names.emplace_back(cb::torpedo_skip_name(static_cast<cb::TorpedoSkip>(i)));
+        names.emplace_back("duplicate");
+        names.emplace_back("view_row");
+        return new Tally(make_tally(std::move(names)));
+    }();
+    return *t;
+}
+
+Tally& vfx() {
+    static Tally* t = new Tally(make_tally(
+        {"hit_vfx_set_row", "hit_vfx_frames", "shockwaves_set_row", "shockwaves_frames",
+         "warp_in_set_row", "warp_in_frames", "explosion_set_row", "explosion_frames",
+         "particles_set_row", "particles_frames", "particles_iid", "view_row"}));
+    return *t;
+}
+
+constexpr const char* kBeamFeed = "beam feed";
+constexpr const char* kTorpedoFeed = "torpedo feed";
+constexpr const char* kVfxFeed = "vfx feed";
 
 // One reason's `n` added (`table[why] = table.get(why, 0) + n`); no Python
 // runs between the lookup and the store.
@@ -106,13 +135,26 @@ void add(Tally& t, const std::string& why, std::int64_t n) {
 }
 
 // _count_skips' line for one reason: native_combat._log_once((feed, why),
-// text), by name.
+// text), by name. A VFX entry's "frames" skip is worded as what it is since
+// the frames moved onto the Set rows (Stage 11+12 Task A3): an entry in a
+// set outside the set manager, or whose frame is unresolved.
 void log_skip(Host& h, const char* feed, PyObject* why) {
     Ref key = own(Py_BuildValue("(sO)", feed, why));
-    Ref msg = own(PyUnicode_FromFormat(
-        "%s: an item the mirror cannot answer was skipped (%S); the rest of the frame is "
-        "drawn",
-        feed, why));
+    Ref suffix = own(PyUnicode_FromString("_frames"));
+    const Py_ssize_t frames =
+        std::strcmp(feed, kVfxFeed) == 0 ? PyUnicode_Tailmatch(why, suffix.p, 0, PY_SSIZE_T_MAX, 1)
+                                         : 0;
+    if (frames < 0) throw py::error_already_set();
+    Ref msg = own(frames == 1
+                      ? PyUnicode_FromFormat(
+                            "%s: an entry in a set outside the set manager, or whose frame is "
+                            "unresolved (frames.frame_of raised at its door), was skipped (%S); "
+                            "the rest of the frame is drawn",
+                            feed, why)
+                      : PyUnicode_FromFormat(
+                            "%s: an item the mirror cannot answer was skipped (%S); the rest of "
+                            "the frame is drawn",
+                            feed, why));
     call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
 }
 
@@ -163,9 +205,10 @@ void reset(Tally& t) {
 }
 
 py::list names_of(const Tally& t) {
-    const std::vector<std::string> names = t.names;
+    const std::vector<std::string> names(t.names.begin(),
+                                         t.names.begin() + static_cast<std::ptrdiff_t>(t.fixed));
     py::list out;
-    for (std::size_t i = 0; i < names.size() && i < t.fixed; ++i) out.append(py::str(names[i]));
+    for (const std::string& n : names) out.append(py::str(n));
     return out;
 }
 
@@ -267,7 +310,7 @@ PyObject* beam_feed(PyObject* ships_in, PyObject* si, PyObject* planet_instances
     kd::count_part_resolve(kd::ResolveSite::BeamFeed);
     call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships.p});
     own(co::module("engine.core.step_memo"));
-    View view = view_of(h, &beam(), "beam feed");
+    View view = view_of(h, &beam(), kBeamFeed);
     bool plain = false;
     if (si != Py_None) {
         Ref tracked = own(co::mod_attr("engine.core.tracked_instances", "TrackedInstances"));
@@ -319,12 +362,172 @@ PyObject* beam_feed(PyObject* ships_in, PyObject* si, PyObject* planet_instances
         kd::iids_unsend(kd::kIidsBeam);
     else
         kd::iids_commit(kd::kIidsBeam);
-    if (truth(skipped.p)) count_skips(h, &beam(), "beam feed", skipped.p);
+    if (truth(skipped.p)) count_skips(h, &beam(), kBeamFeed, skipped.p);
     ++beam().native;
     Py_RETURN_TRUE;
 }
 
+// ── THE VFX FEED (vfx_feed) ────────────────────────────────────────────────
+
+// _vfx_ctx(skips): {"view": the viewed set's handle, "origin":
+// frames.render_origin()}, a view with no Set row counted into `t` (none:
+// logged only).
+Ref vfx_ctx(Host& h, Tally* t) {
+    View view = view_of(h, t, kVfxFeed);
+    Ref d = own(PyDict_New());
+    Ref vh = int_of(view.handle);
+    put(d.p, "view", vh.p);
+    Ref origin = own(co::call_mod("engine.systems.frames", "render_origin", {}));
+    put(d.p, "origin", origin.p);
+    return d;
+}
+
+PyObject* vfx_feed() {
+    dauntless::host::store_offmain::require_main("combat_vfx_feed_frame");
+    Host& h = ks::host();
+    if (!ready(h)) Py_RETURN_FALSE;
+    Ref ctx = vfx_ctx(h, &vfx());
+    py::dict cd = py::reinterpret_borrow<py::dict>(ctx.p);
+    {
+        py::dict skipped = ks::kernel([&] { return dauntless::host::vfx::push_feeds(cd); });
+        if (truth(skipped.ptr())) count_skips(h, &vfx(), kVfxFeed, skipped.ptr());
+    }
+    {
+        py::dict skipped =
+            ks::kernel([&] { return dauntless::host::particles::push_feed(cd); });
+        if (truth(skipped.ptr())) count_skips(h, &vfx(), kVfxFeed, skipped.ptr());
+    }
+    ++vfx().native;
+    Py_RETURN_TRUE;
+}
+
+// ── THE TORPEDO FEED (torpedo_feed) ────────────────────────────────────────
+
+// combat_torpedo_feed(ctx), or the armed "torpedo.feed" fn.
+Ref torpedo_build(PyObject* ctx) {
+    if (Ref f = kd::armed(kd::Hook::TorpedoFeed); f.p != nullptr) return call(f.p, {ctx});
+    py::tuple r = ks::kernel([&] {
+        return dauntless::host::kbind::torpedo_feed(py::reinterpret_borrow<py::dict>(ctx));
+    });
+    return Ref(r.release().ptr());
+}
+
+// set_dynamic_lights_budgeted(emitters, caps), or the armed
+// "torpedo.lights" fn.
+void lights_budgeted(PyObject* emitters, PyObject* caps) {
+    if (Ref f = kd::armed(kd::Hook::TorpedoLights); f.p != nullptr) {
+        call(f.p, {emitters, caps});
+        return;
+    }
+    if (!PyList_Check(emitters)) {
+        PyErr_SetString(PyExc_TypeError,
+                        "set_dynamic_lights_budgeted(): incompatible function arguments "
+                        "(emitters must be a list)");
+        throw py::error_already_set();
+    }
+    ks::kernel([&] {
+        dauntless::host::kbind::set_dynamic_lights_budgeted(
+            py::reinterpret_borrow<py::list>(emitters), py::reinterpret_borrow<py::tuple>(caps));
+    });
+}
+
+PyObject* torpedo_feed(PyObject* /*ship_instances*/, PyObject* ship_emitters, PyObject* player) {
+    dauntless::host::store_offmain::require_main("combat_torpedo_feed_frame");
+    Host& h = ks::host();
+    if (!ready(h)) Py_RETURN_FALSE;
+    {
+        // `_k3_proj is None and "engine.appc.projectiles" not in
+        // sys.modules`: imported (the registry's list).
+        Ref k3_proj = global(h.nc_d, nm("_k3_proj"));
+        if (k3_proj.p == Py_None) {
+            PyObject* modules = PySys_GetObject("modules");  // borrowed
+            if (modules == nullptr) {
+                PyErr_SetString(PyExc_RuntimeError, "lost sys.modules");
+                throw py::error_already_set();
+            }
+            const int in = PySequence_Contains(modules, nm("engine.appc.projectiles"));
+            if (in < 0) throw py::error_already_set();
+            if (in == 0) own(co::module("engine.appc.projectiles"));
+        }
+    }
+    // The table made current for the frame (C): (expected rows, repeats,
+    // redirty).
+    Ref prep = own(dauntless::host::torpedoes::reg::py_table_feed_prepare(nullptr, nullptr));
+    Ref expected = borrow(PyTuple_GET_ITEM(prep.p, 0));
+    Ref repeats = borrow(PyTuple_GET_ITEM(prep.p, 1));
+    const bool redirty = truth(PyTuple_GET_ITEM(prep.p, 2));
+    prep = Ref();
+    View view = view_of(h, &torp(), kTorpedoFeed);
+    Ref eye = own(co::mod_attr("engine.host_loop", "_last_camera_eye"));
+    Ref r = ks::with_finally(
+        [&] {
+            Ref ctx = own(PyDict_New());
+            Ref vh = int_of(view.handle);
+            put(ctx.p, "view", vh.p);
+            Ref origin = own(co::call_mod("engine.systems.frames", "render_origin", {}));
+            put(ctx.p, "origin", origin.p);
+            Ref brightness = own(co::mod_attr("engine.host_loop", "TORPEDO_BRIGHTNESS"));
+            put(ctx.p, "brightness", brightness.p);
+            Ref radius = own(co::mod_attr("engine.host_loop", "_TORPEDO_LIGHT_RADIUS_SCALE"));
+            put(ctx.p, "light_radius_scale", radius.p);
+            Ref intensity = own(co::mod_attr("engine.host_loop", "_TORPEDO_LIGHT_INTENSITY"));
+            put(ctx.p, "light_intensity", intensity.p);
+            Ref fade = own(co::mod_attr("engine.host_loop", "DYN_LIGHT_FADE_START_GU"));
+            put(ctx.p, "fade_start", fade.p);
+            Ref cull = own(co::mod_attr("engine.host_loop", "DYN_LIGHT_CULL_GU"));
+            put(ctx.p, "cull", cull.p);
+            Ref eye_t = eye.p == Py_None ? borrow(Py_None) : own(PySequence_Tuple(eye.p));
+            put(ctx.p, "eye", eye_t.p);
+            put(ctx.p, "expected_rows", expected.p);
+            return torpedo_build(ctx.p);
+        },
+        [&] {
+            if (redirty)   // K3 still sees the repeat
+                own(dauntless::host::torpedoes::reg::py_table_mark_dirty(nullptr, nullptr));
+        });
+    Ref parts = own(PySequence_Fast(r.p, "cannot unpack non-iterable object"));
+    if (PySequence_Fast_GET_SIZE(parts.p) != 3) {
+        PyErr_SetString(PyExc_ValueError,
+                        "combat_torpedo_feed: (n_torpedoes, n_torpedo_lights, skips)");
+        throw py::error_already_set();
+    }
+    Ref skipped = borrow(PySequence_Fast_GET_ITEM(parts.p, 2));
+    parts = Ref();
+    if (truth(repeats.p) && view.handle != kRefNone) {
+        // dict(skipped, duplicate=repeats)
+        Ref d = own(PyDict_New());
+        if (PyDict_Update(d.p, skipped.p) < 0) throw py::error_already_set();
+        put(d.p, "duplicate", repeats.p);
+        skipped = std::move(d);
+    }
+    if (truth(skipped.p)) count_skips(h, &torp(), kTorpedoFeed, skipped.p);
+    {
+        py::dict lights_skipped =
+            ks::kernel([] { return dauntless::host::vfx::take_explosion_skips(); });
+        if (truth(lights_skipped.ptr()))
+            count_skips(h, &vfx(), kVfxFeed, lights_skipped.ptr());
+    }
+    // The emitter lights: the native render feed's item E (Python, by name).
+    Ref emitters = own(co::call_mod("engine.appc.native_render_feed", "emitter_lights",
+                                    {ship_emitters, player}));
+    Ref cap = own(co::mod_attr("engine.host_loop", "_LIGHT_CAP"));
+    Ref expl = own(co::mod_attr("engine.host_loop", "_LIGHT_BUDGET_EXPLOSIONS"));
+    Ref torps = own(co::mod_attr("engine.host_loop", "_LIGHT_BUDGET_TORPEDOES"));
+    Ref emit = own(co::mod_attr("engine.host_loop", "_LIGHT_BUDGET_EMITTERS"));
+    Ref caps = own(PyTuple_Pack(4, cap.p, expl.p, torps.p, emit.p));
+    lights_budgeted(emitters.p, caps.p);
+    ++torp().native;
+    Py_RETURN_TRUE;
+}
+
 }  // namespace
+
+py::dict debug_ctx() {
+    Host& h = ks::host();
+    ks::require_configured(h);
+    Ref ctx = vfx_ctx(h, nullptr);
+    return py::reinterpret_steal<py::dict>(ctx.release());
+}
 
 void install(py::module_& m) {
     m.def("combat_beam_feed_frame",
@@ -348,6 +551,51 @@ void install(py::module_& m) {
     m.def("combat_beam_skip_names", [] { return names_of(beam()); },
           "The beam feed's skip reasons, in order: the binding's (beam_feed.h BeamSkip), then "
           "\"view_row\" (native_combat._BEAM_SKIPS).");
+    m.def("combat_torpedo_feed_frame",
+          [](py::handle si, py::handle ship_emitters, py::handle player) {
+              return py::reinterpret_steal<py::object>(
+                  torpedo_feed(si.ptr(), ship_emitters.ptr(), player.ptr()));
+          },
+          py::arg("ship_instances"), py::arg("ship_emitters"), py::arg("player"),
+          "native_combat.torpedo_feed (its alias): this frame's torpedo descriptors and "
+          "dynamic lights, built natively and pushed: True; False only when host_io has no "
+          "native module. native/src/host/render_feeds.h, THE TORPEDO FEED.");
+    m.def("combat_torpedo_feed_counts", [] { return counts_of(torp()); },
+          "native_combat.torpedo_feed_counts (its alias): {\"native\": frames built "
+          "natively, \"skips\": {reason: torpedoes skipped}} since the last reset.");
+    m.def("combat_torpedo_feed_reset_counts",
+          [] {
+              dauntless::host::store_offmain::require_main("combat_torpedo_feed_reset_counts");
+              reset(torp());
+          },
+          "native_combat.reset_torpedo_feed_counts (its alias): the torpedo feed's tally "
+          "zeroed.");
+    m.def("combat_torpedo_skip_names", [] { return names_of(torp()); },
+          "The torpedo feed's skip reasons, in order: the binding's (torpedo_feed.h "
+          "TorpedoSkip), then \"duplicate\" and \"view_row\" (native_combat._TORP_SKIPS).");
+    m.def("combat_vfx_feed_frame", [] { return py::reinterpret_steal<py::object>(vfx_feed()); },
+          "native_combat.vfx_feed (its alias): this frame's hit-VFX, shockwave, warp-in flash "
+          "and particle-emitter feeds, built natively and pushed: True; False only when "
+          "host_io has no native module. native/src/host/render_feeds.h, THE VFX FEED.");
+    m.def("combat_vfx_feed_counts", [] { return counts_of(vfx()); },
+          "native_combat.vfx_feed_counts (its alias): {\"native\": frames pushed, "
+          "\"skips\": {reason: entries skipped}} since the last reset.");
+    m.def("combat_vfx_feed_reset_counts",
+          [] {
+              dauntless::host::store_offmain::require_main("combat_vfx_feed_reset_counts");
+              reset(vfx());
+              ks::kernel([] { return dauntless::host::vfx::take_explosion_skips(); });
+          },
+          "native_combat.reset_vfx_feed_counts (its alias): the VFX feeds' tally zeroed and "
+          "the explosion lights' pending skips taken.");
+    m.def("test_feed_ctx",
+          [] {
+              Host& h = ks::host();
+              Ref ctx = vfx_ctx(h, nullptr);
+              return py::reinterpret_steal<py::dict>(ctx.release());
+          },
+          "TEST-ONLY: the feeds' frame context {\"view\", \"origin\"} as the VFX feed "
+          "builds it now (a view with no Set row logged, not counted).");
 }
 
 }  // namespace dauntless::host::render_feeds

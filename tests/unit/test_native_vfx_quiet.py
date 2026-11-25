@@ -88,7 +88,7 @@ def _full_tables():
 
 def test_a_frame_of_the_vfx_tables_runs_no_python():
     _full_tables()
-    ctx = native_combat._vfx_ctx({})    # built outside the probe
+    ctx = _h.test_feed_ctx()    # built outside the probe
 
     def frame():
         for _ in range(3):

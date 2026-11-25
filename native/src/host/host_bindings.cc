@@ -16592,6 +16592,140 @@ py::tuple beam_feed(py::handle ships, const py::dict& ctx) {
                           g_tractor_beams.size(), skipped);
 }
 
+// The native per-frame torpedo feed (the binding combat_torpedo_feed; its
+// ctx at the binding).
+py::tuple torpedo_feed(const py::dict& ctx) {
+    g_torpedo_lights_ready = false;
+    dauntless::host::frames_rows::sync_manager();
+    cb::TorpedoFeedCtx c;
+    c.view = ctx["view"].cast<std::int64_t>();
+    c.origin = ctx["origin"].cast<std::array<double, 3>>();
+    c.brightness = ctx["brightness"].cast<double>();
+    c.light_radius_scale =
+        ctx["light_radius_scale"].cast<double>();
+    c.light_intensity = ctx["light_intensity"].cast<double>();
+    c.fade_start = ctx["fade_start"].cast<double>();
+    c.cull = ctx["cull"].cast<double>();
+    const py::object eye = ctx["eye"];
+    if (!eye.is_none())
+        c.eye = eye.cast<std::array<double, 3>>();
+    c.expected_rows = ctx["expected_rows"].cast<std::int64_t>();
+    std::vector<cb::TorpedoOut> torps;
+    std::vector<cb::TorpedoLightOut> lights;
+    cb::TorpedoSkips skips{};
+    cb::build_torpedo_feed(cb::mirror(), c, torps, lights,
+                           skips);
+    // set_torpedoes' / set_dynamic_lights' conversions: every
+    // double through float (pybind's float caster), the ints
+    // (range-checked by the feed) and bool as they are.
+    auto f = [](double x) { return static_cast<float>(x); };
+    auto v3 = [&](const cb::Vec3& a) {
+        return glm::vec3(f(a[0]), f(a[1]), f(a[2]));
+    };
+    auto v4 = [&](const std::array<double, 4>& a) {
+        return glm::vec4(f(a[0]), f(a[1]), f(a[2]), f(a[3]));
+    };
+    std::vector<renderer::TorpedoDescriptor> out;
+    out.reserve(torps.size());
+    for (const cb::TorpedoOut& o : torps) {
+        const cb::TorpedoVisual& v = *o.visual;
+        renderer::TorpedoDescriptor t;
+        t.world_pos = v3(o.position);
+        t.core_texture = v.core_texture;
+        t.core_color = v4(o.core_color);
+        t.core_size_a = f(v.core_size_a);
+        t.core_size_b = f(v.core_size_b);
+        t.glow_texture = v.glow_texture;
+        t.glow_color = v4(o.glow_color);
+        t.glow_size_a = f(v.glow_size_a);
+        t.glow_size_b = f(v.glow_size_b);
+        t.glow_size_c = f(v.glow_size_c);
+        t.flares_texture = v.flares_texture;
+        t.flares_color = v4(o.flares_color);
+        t.num_flares = static_cast<int>(v.num_flares);
+        t.flares_size_a = f(v.flares_size_a);
+        t.flares_size_b = f(v.flares_size_b);
+        t.age = f(o.age);
+        t.id = static_cast<int>(v.id);
+        t.is_disruptor = v.is_disruptor;
+        t.forward = v3(o.forward);
+        t.shell_color = v4(v.shell_color);
+        t.bolt_core_color = v4(v.bolt_core_color);
+        t.bolt_length = f(v.bolt_length);
+        t.bolt_width = f(v.bolt_width);
+        out.push_back(std::move(t));
+    }
+    std::vector<renderer::DynamicLightDescriptor> lout;
+    lout.reserve(lights.size());
+    for (const cb::TorpedoLightOut& o : lights) {
+        renderer::DynamicLightDescriptor l;
+        l.pos_a = v3(o.position);
+        l.pos_b = l.pos_a;  // a point light
+        l.color = glm::vec3(f(o.color[0]), f(o.color[1]),
+                            f(o.color[2]));
+        l.radius = f(o.radius);
+        l.intensity = f(o.intensity);
+        lout.push_back(l);
+    }
+    // The explosion lights, from the native table in the
+    // same frame space (vfx_bindings.h), for the blend.
+    dauntless::host::vfx::explosion_light_descriptors(
+        c.view, c.origin, g_explosion_lights_pending);
+    g_torpedoes = std::move(out);
+    g_torpedo_lights_pending = std::move(lout);
+    g_torpedo_lights_ready = true;
+    py::dict skipped;
+    for (std::size_t i = 0; i < skips.size(); ++i)
+        if (skips[i] != 0)
+            skipped[cb::torpedo_skip_name(
+                static_cast<cb::TorpedoSkip>(i))] = skips[i];
+    return py::make_tuple(g_torpedoes.size(),
+                          g_torpedo_lights_pending.size(),
+                          skipped);
+}
+
+// The per-category light budget + set_dynamic_lights (the binding
+// set_dynamic_lights_budgeted; its contract at the binding).
+std::size_t set_dynamic_lights_budgeted(const py::list& emitters, const py::tuple& caps) {
+    if (!g_torpedo_lights_ready)
+        throw py::value_error(
+            "set_dynamic_lights_budgeted: no torpedo feed "
+            "pending (combat_torpedo_feed first)");
+    g_torpedo_lights_ready = false;
+    const auto c = caps.cast<std::tuple<std::int64_t,
+        std::int64_t, std::int64_t, std::int64_t>>();
+    const cb::LightBudget b{std::get<0>(c), std::get<1>(c),
+                            std::get<2>(c), std::get<3>(c)};
+    const std::vector<cb::LightPick> picks = cb::budget_lights(
+        g_explosion_lights_pending.size(),
+        g_torpedo_lights_pending.size(), emitters.size(), b);
+    const std::size_t n = std::min(
+        picks.size(), static_cast<std::size_t>(
+                          renderer::kMaxDynamicLightsPerFrame));
+    auto parse = [](const py::list& l, std::size_t i) {
+        py::handle h = l[i];
+        if (!py::isinstance<py::dict>(h))
+            throw py::type_error(
+                "set_dynamic_lights_budgeted: a light is not a "
+                "dict");
+        return dynamic_light_from_dict(
+            py::reinterpret_borrow<py::dict>(h));
+    };
+    std::vector<renderer::DynamicLightDescriptor> out;
+    out.reserve(n);
+    for (std::size_t k = 0; k < n; ++k) {
+        const cb::LightPick& p = picks[k];
+        if (p.group == 0)
+            out.push_back(g_explosion_lights_pending[p.index]);
+        else if (p.group == 1)
+            out.push_back(g_torpedo_lights_pending[p.index]);
+        else
+            out.push_back(parse(emitters, p.index));
+    }
+    g_dynamic_lights = std::move(out);
+    return g_dynamic_lights.size();
+}
+
 }  // namespace dauntless::host::kbind
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -26674,96 +26808,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // are assigned once the whole feed is built. The table never makes
         // it raise: a torpedo it cannot answer is skipped and counted
         // (torpedo_feed.h, TorpedoSkip).
-        m.def("combat_torpedo_feed",
-              [](const py::dict& ctx) {
-                  g_torpedo_lights_ready = false;
-                  dauntless::host::frames_rows::sync_manager();
-                  cb::TorpedoFeedCtx c;
-                  c.view = ctx["view"].cast<std::int64_t>();
-                  c.origin = ctx["origin"].cast<std::array<double, 3>>();
-                  c.brightness = ctx["brightness"].cast<double>();
-                  c.light_radius_scale =
-                      ctx["light_radius_scale"].cast<double>();
-                  c.light_intensity = ctx["light_intensity"].cast<double>();
-                  c.fade_start = ctx["fade_start"].cast<double>();
-                  c.cull = ctx["cull"].cast<double>();
-                  const py::object eye = ctx["eye"];
-                  if (!eye.is_none())
-                      c.eye = eye.cast<std::array<double, 3>>();
-                  c.expected_rows = ctx["expected_rows"].cast<std::int64_t>();
-                  std::vector<cb::TorpedoOut> torps;
-                  std::vector<cb::TorpedoLightOut> lights;
-                  cb::TorpedoSkips skips{};
-                  cb::build_torpedo_feed(cb::mirror(), c, torps, lights,
-                                         skips);
-                  // set_torpedoes' / set_dynamic_lights' conversions: every
-                  // double through float (pybind's float caster), the ints
-                  // (range-checked by the feed) and bool as they are.
-                  auto f = [](double x) { return static_cast<float>(x); };
-                  auto v3 = [&](const cb::Vec3& a) {
-                      return glm::vec3(f(a[0]), f(a[1]), f(a[2]));
-                  };
-                  auto v4 = [&](const std::array<double, 4>& a) {
-                      return glm::vec4(f(a[0]), f(a[1]), f(a[2]), f(a[3]));
-                  };
-                  std::vector<renderer::TorpedoDescriptor> out;
-                  out.reserve(torps.size());
-                  for (const cb::TorpedoOut& o : torps) {
-                      const cb::TorpedoVisual& v = *o.visual;
-                      renderer::TorpedoDescriptor t;
-                      t.world_pos = v3(o.position);
-                      t.core_texture = v.core_texture;
-                      t.core_color = v4(o.core_color);
-                      t.core_size_a = f(v.core_size_a);
-                      t.core_size_b = f(v.core_size_b);
-                      t.glow_texture = v.glow_texture;
-                      t.glow_color = v4(o.glow_color);
-                      t.glow_size_a = f(v.glow_size_a);
-                      t.glow_size_b = f(v.glow_size_b);
-                      t.glow_size_c = f(v.glow_size_c);
-                      t.flares_texture = v.flares_texture;
-                      t.flares_color = v4(o.flares_color);
-                      t.num_flares = static_cast<int>(v.num_flares);
-                      t.flares_size_a = f(v.flares_size_a);
-                      t.flares_size_b = f(v.flares_size_b);
-                      t.age = f(o.age);
-                      t.id = static_cast<int>(v.id);
-                      t.is_disruptor = v.is_disruptor;
-                      t.forward = v3(o.forward);
-                      t.shell_color = v4(v.shell_color);
-                      t.bolt_core_color = v4(v.bolt_core_color);
-                      t.bolt_length = f(v.bolt_length);
-                      t.bolt_width = f(v.bolt_width);
-                      out.push_back(std::move(t));
-                  }
-                  std::vector<renderer::DynamicLightDescriptor> lout;
-                  lout.reserve(lights.size());
-                  for (const cb::TorpedoLightOut& o : lights) {
-                      renderer::DynamicLightDescriptor l;
-                      l.pos_a = v3(o.position);
-                      l.pos_b = l.pos_a;  // a point light
-                      l.color = glm::vec3(f(o.color[0]), f(o.color[1]),
-                                          f(o.color[2]));
-                      l.radius = f(o.radius);
-                      l.intensity = f(o.intensity);
-                      lout.push_back(l);
-                  }
-                  // The explosion lights, from the native table in the
-                  // same frame space (vfx_bindings.h), for the blend.
-                  dauntless::host::vfx::explosion_light_descriptors(
-                      c.view, c.origin, g_explosion_lights_pending);
-                  g_torpedoes = std::move(out);
-                  g_torpedo_lights_pending = std::move(lout);
-                  g_torpedo_lights_ready = true;
-                  py::dict skipped;
-                  for (std::size_t i = 0; i < skips.size(); ++i)
-                      if (skips[i] != 0)
-                          skipped[cb::torpedo_skip_name(
-                              static_cast<cb::TorpedoSkip>(i))] = skips[i];
-                  return py::make_tuple(g_torpedoes.size(),
-                                        g_torpedo_lights_pending.size(),
-                                        skipped);
-              },
+        m.def("combat_torpedo_feed", &dauntless::host::kbind::torpedo_feed,
               py::arg("ctx"),
               "Build this frame's torpedo descriptors (into the render feed) "
               "and torpedo lights from the torpedo table, and the explosion "
@@ -27794,46 +27839,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // in blend order (as set_dynamic_lights parses the blended list),
         // clamped to kMaxDynamicLightsPerFrame; g_dynamic_lights is assigned
         // only once all are. ValueError when no feed is pending.
-        m.def("set_dynamic_lights_budgeted",
-              [](const py::list& emitters, const py::tuple& caps) {
-                  if (!g_torpedo_lights_ready)
-                      throw py::value_error(
-                          "set_dynamic_lights_budgeted: no torpedo feed "
-                          "pending (combat_torpedo_feed first)");
-                  g_torpedo_lights_ready = false;
-                  const auto c = caps.cast<std::tuple<std::int64_t,
-                      std::int64_t, std::int64_t, std::int64_t>>();
-                  const cb::LightBudget b{std::get<0>(c), std::get<1>(c),
-                                          std::get<2>(c), std::get<3>(c)};
-                  const std::vector<cb::LightPick> picks = cb::budget_lights(
-                      g_explosion_lights_pending.size(),
-                      g_torpedo_lights_pending.size(), emitters.size(), b);
-                  const std::size_t n = std::min(
-                      picks.size(), static_cast<std::size_t>(
-                                        renderer::kMaxDynamicLightsPerFrame));
-                  auto parse = [](const py::list& l, std::size_t i) {
-                      py::handle h = l[i];
-                      if (!py::isinstance<py::dict>(h))
-                          throw py::type_error(
-                              "set_dynamic_lights_budgeted: a light is not a "
-                              "dict");
-                      return dynamic_light_from_dict(
-                          py::reinterpret_borrow<py::dict>(h));
-                  };
-                  std::vector<renderer::DynamicLightDescriptor> out;
-                  out.reserve(n);
-                  for (std::size_t k = 0; k < n; ++k) {
-                      const cb::LightPick& p = picks[k];
-                      if (p.group == 0)
-                          out.push_back(g_explosion_lights_pending[p.index]);
-                      else if (p.group == 1)
-                          out.push_back(g_torpedo_lights_pending[p.index]);
-                      else
-                          out.push_back(parse(emitters, p.index));
-                  }
-                  g_dynamic_lights = std::move(out);
-                  return g_dynamic_lights.size();
-              },
+        m.def("set_dynamic_lights_budgeted", &dauntless::host::kbind::set_dynamic_lights_budgeted,
               py::arg("emitters"), py::arg("caps"),
               "Blend the emitter light dicts with the pending native "
               "explosion and torpedo lights under the per-category budget, "

@@ -819,7 +819,7 @@ def test_the_particle_feed_refuses_off_main(monkeypatch):
             c.AttachEffect(pset.GetEffectRoot())
             P.EffectAction_Create(c).Start()
         start()
-        ctx = nc._vfx_ctx({})
+        ctx = _h.test_feed_ctx()
         _h.particles_feed(ctx)
         assert len(_h.particle_emitters_debug()) == 1
         start()                                       # a second emitter

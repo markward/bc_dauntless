@@ -32,6 +32,13 @@ def test_the_engine_names_are_the_native_drivers():
     assert nc.beam_feed_counts is _h.combat_beam_feed_counts
     assert nc.reset_beam_feed_counts is _h.combat_beam_feed_reset_counts
     assert nc._BEAM_SKIPS == tuple(_h.combat_beam_skip_names())
+    assert nc.torpedo_feed is _h.combat_torpedo_feed_frame
+    assert nc.torpedo_feed_counts is _h.combat_torpedo_feed_counts
+    assert nc.reset_torpedo_feed_counts is _h.combat_torpedo_feed_reset_counts
+    assert nc._TORP_SKIPS == tuple(_h.combat_torpedo_skip_names())
+    assert nc.vfx_feed is _h.combat_vfx_feed_frame
+    assert nc.vfx_feed_counts is _h.combat_vfx_feed_counts
+    assert nc.reset_vfx_feed_counts is _h.combat_vfx_feed_reset_counts
     for gone in ("run_k2", "_run_k2", "_K2PhaserContext", "_K2Walk",
                  "_k2_player_handle", "_k2_send_present_constants",
                  "_k2_present_constants", "_kdmg_ctx", "_K2_ROLES",
@@ -39,7 +46,10 @@ def test_the_engine_names_are_the_native_drivers():
                  "_K0_REFUSAL_TEXT", "_k0_log_refusals",
                  "_K2Context", "_k2_iids", "_iids_table", "_tracked_instances",
                  "_tracked_cls", "beam_feed_native", "_beam_skips",
-                 "_beam_step_memo"):
+                 "_beam_step_memo", "_feed_ready", "_view_handle",
+                 "_count_skips", "_vfx_ctx", "vfx_feeds_debug",
+                 "particles_feed_debug", "_VFX_SKIPS", "_vfx_skips",
+                 "_torp_skips", "torpedo_feed_native", "vfx_feed_native"):
         assert not hasattr(nc, gone), gone
 
 
@@ -92,11 +102,19 @@ OFF_MAIN = [
     ("combat_beam_feed_frame", lambda: _h.combat_beam_feed_frame([], None)),
     ("combat_beam_feed_reset_counts",
      lambda: _h.combat_beam_feed_reset_counts()),
+    ("combat_torpedo_feed_frame",
+     lambda: _h.combat_torpedo_feed_frame(None, {}, None)),
+    ("combat_torpedo_feed_reset_counts",
+     lambda: _h.combat_torpedo_feed_reset_counts()),
+    ("combat_vfx_feed_frame", lambda: _h.combat_vfx_feed_frame()),
+    ("combat_vfx_feed_reset_counts",
+     lambda: _h.combat_vfx_feed_reset_counts()),
 ]
 
 
 def _feed_counts():
-    return nc.beam_feed_counts()
+    return (nc.beam_feed_counts(), nc.torpedo_feed_counts(),
+            nc.vfx_feed_counts())
 
 
 def _count_a_skip():
@@ -106,6 +124,8 @@ def _count_a_skip():
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(frames, "viewing_set", object)
         assert nc.beam_feed([], None) is True
+        assert nc.torpedo_feed(None, {}, None) is True
+        assert nc.vfx_feed() is True
 
 
 @pytest.mark.parametrize("door, call", OFF_MAIN, ids=[d for d, _c in OFF_MAIN])
@@ -210,7 +230,7 @@ def test_k0_reads_the_weapons_clock_once_by_name(monkeypatch):
 @pytest.mark.skipif(sys.version_info >= (3, 12),
                     reason="3.12+ runs a collection at the eval breaker, "
                            "never inside an allocation")
-@pytest.mark.parametrize("feed", ["beam"])
+@pytest.mark.parametrize("feed", ["beam", "torpedo", "vfx"])
 def test_a_feed_tally_read_is_the_record_before_any_python_runs(feed):
     """CPA-66: a feed's counts read copies its tally before it allocates; a
     collection's callback that resets the tally meanwhile does not reach
@@ -282,3 +302,27 @@ def test_a_feed_door_checks_the_thread_before_configure(door, call):
             call()
     finally:
         _h.test_set_main_ident(None)
+
+
+def test_the_debug_readers_take_this_frames_view_and_count_nothing(
+        monkeypatch, capsys):
+    """vfx_feeds_debug() / particles_feed_debug() with no ctx read this
+    frame's view as the VFX feed does (render_feeds.h debug_ctx): a view
+    with no Set row is logged once as the VFX feed's, never counted; and,
+    as the Python readers' _require_live did, they need configure()."""
+    from engine.systems import frames
+    monkeypatch.setattr(frames, "viewing_set", object)
+    monkeypatch.setattr(nc, "_logged_once", set())
+    nc.reset_vfx_feed_counts()
+    assert _h.test_feed_ctx()["view"] == -1
+    assert _h.vfx_feeds_debug()[0] == []
+    assert _h.particles_feed_debug() == []
+    assert not any(nc.vfx_feed_counts()["skips"].values())
+    assert ("vfx feed", "view_row") in nc._logged_once
+    assert capsys.readouterr().err.count(
+        "vfx feed: an item the mirror cannot answer was skipped "
+        "(view_row)") == 1
+    nc._unconfigure()
+    for read in (_h.vfx_feeds_debug, _h.particles_feed_debug):
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            read()

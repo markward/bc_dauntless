@@ -355,8 +355,8 @@ def test_render_feeds_exclude_ona_and_starbase_when_xientrades4_viewed(
         explosion_lights.register(sentinels[name], size_gu=10.0, count=1,
                                   spacing_s=1.0, life_s=100.0)
     explosion_lights.advance(1.0 / 60.0)
-    from engine.appc import native_combat
-    exp_out = native_combat.vfx_feeds_debug()[4]
+    import _dauntless_host as _h
+    exp_out = _h.vfx_feeds_debug()[4]
     assert len(exp_out) == 1, "an explosion light from Ona/Starbase12 leaked in"
 
     # -- lens flares.

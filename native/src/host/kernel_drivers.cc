@@ -49,6 +49,7 @@ using ks::lookup_attr;
 using ks::own;
 using ks::Ref;
 using ks::truth;
+using ks::with_finally;
 
 constexpr std::int64_t kRefNone = -1;
 
@@ -95,7 +96,8 @@ std::int64_t object_slot(PyObject* obj) {
 constexpr const char* kHookNames[] = {"k2.after_part_resolve", "k2.applier_resolver",
                                       "k2.begin",             "k2.next",
                                       "k2.drain",             "k2.abandon",
-                                      "k0.next",              "beam.feed"};
+                                      "k0.next",              "beam.feed",
+                                      "torpedo.feed",         "torpedo.lights"};
 static_assert(sizeof(kHookNames) / sizeof(kHookNames[0]) == static_cast<size_t>(Hook::kCount));
 
 PyObject* g_hooks[static_cast<int>(Hook::kCount)] = {};
@@ -601,42 +603,6 @@ void compute_taken(Host& h, int k) {
         Ref ms = own(PyFloat_FromDouble(t.ms));
         Ref n = int_of(t.calls);
         call_global(h.nc_d, nm("_compute_record"), {kk.p, where.p, ms.p, n.p});
-    }
-}
-
-// Run `finally_` after `body` whether it raised or not, a raise in
-// `finally_` chained to the body's (Python's try / finally).
-template <class Finally>
-[[noreturn]] void finally_then_rethrow(Finally& finally_) {
-    py::error_already_set err = ks::caught();
-    try {
-        finally_();
-    } catch (py::error_already_set& x) {
-        ks::chain(x, err);
-        throw;
-    }
-    throw err;
-}
-
-template <class Body, class Finally>
-auto with_finally(Body&& body, Finally&& finally_) -> decltype(body()) {
-    using R = decltype(body());
-    if constexpr (std::is_void_v<R>) {
-        try {
-            body();
-        } catch (...) {
-            finally_then_rethrow(finally_);
-        }
-        finally_();
-    } else {
-        std::optional<R> r;
-        try {
-            r.emplace(body());
-        } catch (...) {
-            finally_then_rethrow(finally_);
-        }
-        finally_();
-        return std::move(*r);
     }
 }
 

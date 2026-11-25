@@ -42,16 +42,48 @@
 // exception re-raised; then the key committed (UNSENT for a plain
 // mapping); the skips counted; one frame counted native.
 //
+// THE TORPEDO FEED, combat_torpedo_feed_frame(ship_instances,
+// ship_emitters, player) -> bool (`ship_instances` unread, as the Python
+// did not read it), in this order: ready (False: return False);
+// engine.appc.projectiles imported while native_combat._k3_proj is None
+// and it is not in sys.modules; torpedo_table_feed_prepare() (expected
+// rows, repeats, redirty); the view; host_loop._last_camera_eye read; then
+// inside a try whose `finally` marks the table dirty when `redirty`: the
+// context dict in the Python literal's order ("view", "origin" =
+// frames.render_origin(), host_loop's TORPEDO_BRIGHTNESS,
+// _TORPEDO_LIGHT_RADIUS_SCALE, _TORPEDO_LIGHT_INTENSITY,
+// DYN_LIGHT_FADE_START_GU, DYN_LIGHT_CULL_GU read by name now, "eye" None
+// or tuple(eye), "expected_rows") and combat_torpedo_feed(ctx) (or the
+// hook "torpedo.feed"); the repeats counted "duplicate" only when a Set is
+// viewed; the skips counted; vfx_take_explosion_skips() counted into the
+// VFX feeds' tally; engine.appc.native_render_feed.emitter_lights(
+// ship_emitters, player), by name; then set_dynamic_lights_budgeted(
+// emitters, (host_loop's _LIGHT_CAP, _LIGHT_BUDGET_EXPLOSIONS,
+// _LIGHT_BUDGET_TORPEDOES, _LIGHT_BUDGET_EMITTERS, read now)) (or the
+// hook "torpedo.lights"); one frame counted native.
+//
+// THE VFX FEED, combat_vfx_feed_frame() -> bool: ready (False: return
+// False); the frame context {"view", "origin"} (the view, counted, then
+// frames.render_origin()); vfx_feed(ctx), its skips counted; then
+// particles_feed(ctx), its skips counted; one frame counted native.
+//
 // THE TALLIES: per feed, the frames built natively and the items skipped
 // by reason since the last reset (every reason, zeros included, in the
 // binding's order then the feed's own: beam_feed.h BeamSkip, then
-// "view_row"); a reason the list lacks is appended (the Python dict's
-// `table.get(why, 0) + n`).
+// "view_row"; torpedo_feed.h TorpedoSkip, then "duplicate", "view_row";
+// the VFX feeds' twelve); a reason the list lacks is appended (the Python
+// dict's `table.get(why, 0) + n`). A VFX "_frames" reason's line says what
+// it is (an entry in a set outside the set manager, or whose frame is
+// unresolved).
 //
-// Bindings (install): combat_beam_feed_frame, combat_beam_feed_counts()
-// ({"native": n, "skips": {reason: n}}), combat_beam_feed_reset_counts(),
-// combat_beam_skip_names() (the reasons, in order). Main thread, GIL held;
-// every writer checks the main thread first.
+// Bindings (install): combat_{beam,torpedo,vfx}_feed_frame,
+// combat_{beam,torpedo,vfx}_feed_counts() ({"native": n, "skips": {reason:
+// n}}), combat_{beam,torpedo,vfx}_feed_reset_counts() (the VFX one also
+// takes the explosion lights' pending skips), combat_{beam,torpedo}_skip_
+// names() (the reasons, in order); TEST ONLY: test_feed_ctx() (the frame
+// context as the VFX feed builds it, a view with no Set row logged, not
+// counted). Main thread, GIL held; every writer checks the main thread
+// first.
 #pragma once
 
 #include <pybind11/pybind11.h>
@@ -59,5 +91,12 @@
 namespace dauntless::host::render_feeds {
 
 void install(pybind11::module_& m);
+
+// The feeds' frame context {"view", "origin"} for this frame's view, as the
+// VFX feed reads it, for the TEST-ONLY debug readers (vfx_feeds_debug(),
+// particles_feed_debug() with no ctx): configure() first (native_combat.
+// _require_live's RuntimeError); a view with no Set row logged once, not
+// counted.
+pybind11::dict debug_ctx();
 
 }  // namespace dauntless::host::render_feeds

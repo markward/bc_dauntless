@@ -46,9 +46,10 @@
 //   particles_feed(ctx)           push this frame's emitter list into the
 //                                 renderer (vfx_bindings.h's ctx); {skip
 //                                 reason: n}
-//   particles_feed_debug(ctx)     TEST-ONLY: the list as host_loop's deleted
-//                                 _build_particle_render_data returned it,
-//                                 in doubles
+//   particles_feed_debug(ctx=None) TEST-ONLY: the list as host_loop's
+//                                 deleted _build_particle_render_data
+//                                 returned it, in doubles; no ctx: this
+//                                 frame's view (render_feeds.h debug_ctx)
 //   particles_set_of(c)           the set a controller's world-space emit
 //                                 position is local to (particles.py's
 //                                 _controller_set), or None
@@ -123,5 +124,9 @@ PyObject* effective_stop_age(PyObject* self, PyObject*);
 // The renderer's per-frame emitter list the feed fills (host_bindings.cc
 // owns it; frame() reads it).
 std::vector<renderer::ParticleEmitterDescriptor>& sink_particle_emitters();
+
+// particles_feed(ctx)'s body for a native caller (the VFX feed,
+// render_feeds.h): THE MAIN-THREAD RULE first; {skip reason: n}.
+pybind11::dict push_feed(const pybind11::dict& ctx);
 
 }  // namespace dauntless::host::particles

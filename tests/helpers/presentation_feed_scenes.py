@@ -84,17 +84,17 @@ def tables(w) -> list:
 
 def feeds(w) -> list:
     """The feeds: the native builders' output in doubles (Task D2:
-    native_combat.vfx_feeds_debug, the four builders host_loop deleted)
-    and the particle descriptors (Task D3: native_combat.
+    _dauntless_host.vfx_feeds_debug, the four builders host_loop deleted)
+    and the particle descriptors (Task D3: _dauntless_host.
     particles_feed_debug, host_loop's deleted _build_particle_render_data;
     each emitter's render instance is its row's, which ``w.instances``
-    owns)."""
-    from engine.appc import native_combat
-    parts = native_combat.particles_feed_debug()
+    owns), for this frame's view (no ctx: the feeds' own, render_feeds.h)."""
+    import _dauntless_host as _h
+    parts = _h.particles_feed_debug()
     for d in parts:
         d.pop("seed", None)
         d["instance_id"] = w.iid(d["instance_id"])
-    shocks, warps, params, hits, lights = native_combat.vfx_feeds_debug()
+    shocks, warps, params, hits, lights = _h.vfx_feeds_debug()
     for d in hits:
         d["instance_id"] = w.iid(d["instance_id"])
     return cv.canon([cv.norm(shocks),

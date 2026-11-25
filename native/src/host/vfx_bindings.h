@@ -24,8 +24,10 @@
 //   vfx_take_explosion_skips()  {skip reason: n} the explosion-light builds
 //                          (combat_torpedo_feed's) counted since the last
 //                          take, zeroed
-//   vfx_feeds_debug(ctx)   TEST-ONLY: the four feeds as the deleted
-//                          builders' dicts, in doubles (the R10 observer)
+//   vfx_feeds_debug(ctx=None) TEST-ONLY: the four feeds as the deleted
+//                          builders' dicts, in doubles (the R10 observer);
+//                          no ctx: this frame's view (render_feeds.h
+//                          debug_ctx)
 //   hit_vfx_debug / shockwaves_debug / warp_in_flashes_debug: the lists the
 //                          renderer holds, as pushed (floats widened)
 //
@@ -59,9 +61,15 @@ void explosion_light_descriptors(
     std::int64_t view, const std::array<double, 3>& origin,
     std::vector<renderer::DynamicLightDescriptor>& out);
 
-// A feed's ctx dict ({"view", "origin"}: native_combat._vfx_ctx)
+// A feed's ctx dict ({"view", "origin"}: render_feeds.h THE FEED CONTEXT)
 // as the C context; shared with the particle feed (particle_records.h).
 FeedCtx feed_ctx(const pybind11::dict& ctx);
+
+// The bindings' bodies a native caller calls directly (the VFX and torpedo
+// feeds, render_feeds.h): vfx_feed(ctx) -> {skip reason: n};
+// vfx_take_explosion_skips() -> {skip reason: n}, then zeroed.
+pybind11::dict push_feeds(const pybind11::dict& ctx);
+pybind11::dict take_explosion_skips();
 
 // The renderer's per-frame lists the feeds fill (host_bindings.cc owns
 // them; frame() reads them).

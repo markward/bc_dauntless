@@ -61,6 +61,7 @@ import App
 
 from tests.helpers import contract_vectors as cv
 from tests.helpers import art_members
+from tests.helpers import driver_hooks
 
 FORMAT = 1
 DT = 1.0 / 60.0
@@ -461,18 +462,20 @@ def observe_feeds(w, mp):
                       w.enc(out)])
     mp.setattr(nrf, "_feed_record", record)
 
-    def spy(name, shape):
-        real = getattr(h, name)
-
+    def spy(point, name, shape):
+        # The torpedo feed is native (render_feeds.h): it calls the
+        # binding's C body, so the spy is interposed at the feed's hook
+        # point and calls the binding itself.
         def wrapper(*args):
-            out = real(*args)
+            out = getattr(h, name)(*args)
             w.log.append(["feed", name, shape(args), w.enc(out)])
             return out
-        mp.setattr(h, name, wrapper)
+        driver_hooks.hook(mp, point, wrapper)
 
     # What the frame's lights push (the emitter lights item E built, in
     # torpedo_feed), and the caps.
-    spy("set_dynamic_lights_budgeted", lambda a: [w.enc(a[0]), w.enc(a[1])])
+    spy("torpedo.lights", "set_dynamic_lights_budgeted",
+        lambda a: [w.enc(a[0]), w.enc(a[1])])
 
 
 def _note_handles(w):

@@ -40,13 +40,24 @@ def _calls_named(tree, name):
 
 
 def _light_feed_calls():
-    """The `set_dynamic_lights_budgeted` calls in native_combat.torpedo_feed
-    (the frame's one dynamic-light push)."""
-    tree = ast.parse(_NATIVE_COMBAT.read_text(encoding="utf-8"))
-    feed = [n for n in ast.walk(tree)
-            if isinstance(n, ast.FunctionDef) and n.name == "torpedo_feed"]
-    assert len(feed) == 1, "native_combat has no single torpedo_feed"
-    return _calls_named(feed[0], "set_dynamic_lights_budgeted")
+    """The `set_dynamic_lights_budgeted` calls one frame of
+    native_combat.torpedo_feed makes (the frame's one dynamic-light push),
+    each as its arguments. The feed is native (native/src/host/
+    render_feeds.h, THE TORPEDO FEED): its push is observed at the feed's
+    "torpedo.lights" hook point, the spy calling the binding itself."""
+    import pytest
+    import _dauntless_host as _h
+    from engine.appc import native_combat
+    from tests.helpers import driver_hooks
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return _h.set_dynamic_lights_budgeted(*args)
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.lights", spy)
+        assert native_combat.torpedo_feed(None, {}, None) is True
+    return calls
 
 
 def _dying_in_view(x, *, size_gu=11.0, life_s=3.0):
@@ -96,10 +107,15 @@ def test_explosion_lights_are_concatenated_into_set_dynamic_lights():
     longer takes a Python explosion list."""
     src = _HOST_BINDINGS.read_text(encoding="utf-8")
     assert src.count("vfx::explosion_light_descriptors(") == 1
-    assert "budget_lights(\n                      g_explosion_lights_pending.size()" \
-        in src
-    for call in _light_feed_calls():
-        assert len(call.args) == 2, ast.unparse(call)
+    assert re.search(r"budget_lights\(\s*g_explosion_lights_pending\.size\(\)",
+                     src)
+    calls = _light_feed_calls()
+    assert len(calls) == 1, calls
+    for args in calls:
+        # (emitters, caps): the emitter feed's dicts and the four caps, no
+        # explosion list (the native table's group is the binding's own).
+        assert len(args) == 2, args
+        assert type(args[0]) is list and len(args[1]) == 4, args
 
 
 def test_explosion_lights_are_advanced_and_reset():

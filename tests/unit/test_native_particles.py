@@ -217,7 +217,7 @@ def _scene(iids):
 
 def test_a_frame_of_the_particles_runs_no_python(iids):
     _scene(iids)
-    ctx = native_combat._vfx_ctx({})    # built outside the probe
+    ctx = _h.test_feed_ctx()    # built outside the probe
 
     def frame():
         for _ in range(3):
@@ -230,7 +230,7 @@ def test_a_frame_of_the_particles_runs_no_python(iids):
 
 def test_the_feed_attaches_through_the_row_and_anchors_wreck_sites(iids):
     pSet, shown, wreck, inst, cs = _scene(iids)
-    d = native_combat.particles_feed_debug()
+    d = _h.particles_feed_debug()
     assert len(d) == 4
     iid = inst[shown]
     assert (d[0]["instance_id"].index, d[0]["instance_id"].generation) == \
@@ -245,7 +245,7 @@ def test_the_feed_attaches_through_the_row_and_anchors_wreck_sites(iids):
     assert d[0]["size_keys"] == [(0.0, 1.5)]
     # Unrealised: the row's instance is gone, so the wreck site.
     inst.pop(shown)
-    d = native_combat.particles_feed_debug()
+    d = _h.particles_feed_debug()
     assert d[0]["instance_id"] is None and d[0]["emit_pos"] == (1.0, 2.0, 3.0)
 
 
@@ -264,10 +264,10 @@ def test_the_wreck_site_reads_the_store_not_a_python_get_world_location():
     c = _controller()
     c.SetEmitFromObject(ship)
     P.register(c)
-    ctx = native_combat._vfx_ctx({})
+    ctx = _h.test_feed_ctx()
     assert _python_frames(lambda: _h.particles_feed(ctx)) == []
     assert called == []
-    (d,) = native_combat.particles_feed_debug()
+    (d,) = _h.particles_feed_debug()
     assert d["emit_pos"] == (7.0, 8.0, 9.0)
 
 
@@ -312,7 +312,7 @@ def test_an_emitter_from_an_object_with_no_row_keeps_its_emit_position():
     c.SetEmitPositionAndDirection((2.0, 3.0, 4.0), None)
     c.AttachEffect(pSet.GetEffectRoot())
     P.register(c)
-    (d,) = native_combat.particles_feed_debug()
+    (d,) = _h.particles_feed_debug()
     assert d["instance_id"] is None and d["emit_pos"] == (2.0, 3.0, 4.0)
     assert d["emit_dir"] == (0.0, -1.0, 0.0)
     assert c._emit_from is fake
@@ -385,9 +385,9 @@ def test_a_subsystem_emit_from_emits_from_its_ship_at_its_mount(iids, which):
     action.Start()
     c = action.GetController()
     assert c._emit_from is ship
-    ctx = native_combat._vfx_ctx({})
+    ctx = _h.test_feed_ctx()
     assert _python_frames(lambda: _h.particles_feed(ctx)) == []
-    (d,) = native_combat.particles_feed_debug()
+    (d,) = _h.particles_feed_debug()
     iid = inst[ship]
     assert (d["instance_id"].index, d["instance_id"].generation) == \
         (iid.index, iid.generation)
@@ -405,16 +405,16 @@ def test_an_emitter_from_an_object_node_follows_its_owner():
     c.SetEmitFromObject(owner.GetNode())
     c.SetEmitPositionAndDirection(TGPoint3(0.5, 0.25, 0.0), None)
     P.register(c)
-    (d,) = native_combat.particles_feed_debug()
+    (d,) = _h.particles_feed_debug()
     assert d["instance_id"] is None and d["emit_pos"] == (4.0, 5.0, 6.0)
     owner.SetTranslateXYZ(7.0, 8.0, 9.0)
-    (d,) = native_combat.particles_feed_debug()
+    (d,) = _h.particles_feed_debug()
     assert d["emit_pos"] == (7.0, 8.0, 9.0)        # follows, read each frame
     c.AttachEffect(pSet.GetEffectRoot())           # a set once the owner goes
     h = native_combat.slot(owner)
     native_combat._take_back_rows([h])
     assert _h.combat_row_object(h) is None
-    (d,) = native_combat.particles_feed_debug()
+    (d,) = _h.particles_feed_debug()
     assert d["emit_pos"] == (0.5, 0.25, 0.0)
 
 

@@ -11,6 +11,7 @@ more.
 
 Packing and each feed's field order: tests/helpers/native_render_feeds.py.
 """
+from tests.helpers import driver_hooks
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -361,10 +362,9 @@ def _native_feed(scene, spied=None):
     _h.set_torpedoes([SENTINEL_T])
     _h.set_dynamic_lights([SENTINEL_L, SENTINEL_L])
     returned = {"feed": [], "lights": []}
-    feed, budgeted = _h.combat_torpedo_feed, _h.set_dynamic_lights_budgeted
 
     def feed_spy(*a, **k):
-        r = feed(*a, **k)
+        r = _h.combat_torpedo_feed(*a, **k)
         returned["feed"].append(r)
         return r
 
@@ -372,19 +372,18 @@ def _native_feed(scene, spied=None):
         # The explosion group is the native table's (Stage 9+10 D2), built
         # by combat_torpedo_feed: its size is the explosion feed's, read
         # back in the same frame (nothing moves between the two calls).
-        r = budgeted(emitters, caps)
+        r = _h.set_dynamic_lights_budgeted(emitters, caps)
         returned["lights"].append(r)
-        returned["groups"] = (len(nc.vfx_feeds_debug()[4]), len(emitters))
+        returned["groups"] = (len(_h.vfx_feeds_debug()[4]), len(emitters))
         return r
 
-    _h.combat_torpedo_feed = feed_spy
-    _h.set_dynamic_lights_budgeted = budgeted_spy
-    try:
+    # The feed is native (render_feeds.h): it calls the two bindings' C
+    # bodies, so the spies are interposed at its hook points.
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.feed", feed_spy)
+        driver_hooks.hook(mp, "torpedo.lights", budgeted_spy)
         ok = nc.torpedo_feed(scene.ship_instances, scene.ship_emitters,
                              scene.player)
-    finally:
-        _h.combat_torpedo_feed = feed
-        _h.set_dynamic_lights_budgeted = budgeted
     torps, lights = _torps(), _lights()
     if ok:
         # (n_torpedoes, n_torpedo_lights, {skip reason: count}).
@@ -557,6 +556,142 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
     finally:
         _h.set_torpedoes([])
         _h.set_dynamic_lights([])
+
+
+# ── The native driver's statement order (CC-5; render_feeds.h THE TORPEDO
+# FEED)
+
+def test_the_callouts_run_in_the_python_order(torpedo_scene, monkeypatch):
+    """Each by-name callout of the torpedo feed, in torpedo_feed's order:
+    the view, the camera eye (read BEFORE the context), the render origin,
+    the host_loop knobs (read after it, at call), the binding, the emitter
+    lights, then the budgeted push."""
+    from engine import host_loop
+    from engine.appc import native_render_feed
+    from engine.systems import frames
+    ts = torpedo_scene
+    log, inside = [], [False]
+    monkeypatch.setattr(host_loop, "_last_camera_eye", (1.0, 2.0, 3.0))
+    monkeypatch.setattr(host_loop, "TORPEDO_BRIGHTNESS", 0.25)
+    real_view, real_origin = frames.viewing_set, frames.render_origin
+
+    def view():
+        if not inside[0]:
+            log.append("viewing_set")
+        return real_view()
+
+    def origin():
+        if not inside[0]:
+            log.append("render_origin")
+            # Read after this: the knobs. Read before it: the eye.
+            host_loop._last_camera_eye = (9.0, 9.0, 9.0)
+            host_loop.TORPEDO_BRIGHTNESS = 0.5
+        return real_origin()
+    monkeypatch.setattr(frames, "viewing_set", view)
+    monkeypatch.setattr(frames, "render_origin", origin)
+    real_emitters = native_render_feed.emitter_lights
+
+    def emitters(*a):
+        log.append("emitter_lights")
+        inside[0] = True
+        try:
+            return real_emitters(*a)
+        finally:
+            inside[0] = False
+    monkeypatch.setattr(native_render_feed, "emitter_lights", emitters)
+    sent = []
+
+    def feed(ctx):
+        log.append("feed")
+        sent.append(dict(ctx))
+        return _h.combat_torpedo_feed(ctx)
+
+    def lights(*a):
+        log.append("lights")
+        return _h.set_dynamic_lights_budgeted(*a)
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.feed", feed)
+        driver_hooks.hook(mp, "torpedo.lights", lights)
+        assert nc.torpedo_feed(ts.ship_instances, ts.ship_emitters,
+                               ts.player) is True
+    assert log == ["viewing_set", "render_origin", "feed", "emitter_lights",
+                   "lights"], log
+    (ctx,) = sent
+    assert ctx["eye"] == (1.0, 2.0, 3.0)
+    assert ctx["brightness"] == 0.5
+
+
+def test_a_raise_in_the_binding_still_leaves_the_table_dirty(
+        torpedo_scene, monkeypatch):
+    """The redirty sits in a `finally`: a plain `_active` list (the feed
+    rebuilds the table for its own read) and combat_torpedo_feed raising --
+    the table is left dirty for K3 all the same, the error propagates, and
+    no frame counts."""
+    from engine.appc import projectiles
+    monkeypatch.setattr(projectiles, "_active", list(projectiles._active))
+    nc.reset_torpedo_feed_counts()
+
+    def boom(ctx):
+        assert not _h.torpedo_table_is_dirty(), "premise: rebuilt for the read"
+        raise RuntimeError("boom")
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.feed", boom)
+        with pytest.raises(RuntimeError, match="boom"):
+            nc.torpedo_feed(torpedo_scene.ship_instances, {}, None)
+    assert _h.torpedo_table_is_dirty()
+    assert nc.torpedo_feed_counts()["native"] == 0
+
+
+def test_a_repeat_is_counted_only_while_a_set_is_viewed(torpedo_scene,
+                                                         monkeypatch):
+    """A torpedo listed twice is one row for the frame; its repeat is
+    counted "duplicate" only when the frame has a viewed Set (with none,
+    nothing is drawn and nothing is counted but the frame)."""
+    from engine.appc import projectiles
+    from engine.systems import frames
+    ts = torpedo_scene
+    t = projectiles._active[0]
+    projectiles._active.append(t)
+    try:
+        nc.reset_torpedo_feed_counts()
+        assert nc.torpedo_feed(ts.ship_instances, {}, None) is True
+        assert nc.torpedo_feed_counts()["skips"]["duplicate"] == 1
+        assert _h.torpedo_table_is_dirty()     # K3 still sees the repeat
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(frames, "viewing_set", lambda: None)
+            assert nc.torpedo_feed(ts.ship_instances, {}, None) is True
+        assert nc.torpedo_feed_counts() == {
+            "native": 2,
+            "skips": dict(dict.fromkeys(nc._TORP_SKIPS, 0), duplicate=1)}
+    finally:
+        projectiles._active.remove(t)
+
+
+# ── The VFX feed's order (CC-5; render_feeds.h THE VFX FEED) ────────────────
+
+def test_the_vfx_feed_reads_the_view_then_the_origin(monkeypatch):
+    """vfx_feed's frame context: the view read (and its "view_row" counted)
+    before the render origin, each by name; one frame counted."""
+    from engine.systems import frames
+    log = []
+    real_origin = frames.render_origin
+
+    def view():
+        log.append("viewing_set")
+        return object()                 # a viewed set with no Set row
+
+    def origin():
+        log.append("render_origin")
+        assert nc.vfx_feed_counts()["skips"]["view_row"] == 1
+        return real_origin()
+    monkeypatch.setattr(frames, "viewing_set", view)
+    monkeypatch.setattr(frames, "render_origin", origin)
+    nc.reset_vfx_feed_counts()
+    assert nc.vfx_feed() is True
+    assert log == ["viewing_set", "render_origin"], log
+    counts = nc.vfx_feed_counts()
+    assert counts == {"native": 1, "skips": dict(
+        dict.fromkeys(counts["skips"], 0), view_row=1)}
 
 
 # ── Render goldens (phase 6 follow-up 4) ────────────────────────────────────

@@ -102,11 +102,13 @@
 //     "k2.applier_resolver" calls fn() and installs its result as the
 //     applier context's second slot (the resolver) in place of None;
 //   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon", "k0.next",
-//     and the render feeds' "beam.feed" (render_feeds.h) -- the driver
-//     calls fn with the binding's own arguments INSTEAD of the binding's C
-//     body (combat_k2_begin(handles, dt, now, use_memo, drift, ctx);
-//     combat_k2_next(); combat_k2_drain(); combat_k2_abandon();
-//     combat_k0_next(); combat_beam_feed(ships, ctx)) and
+//     and the render feeds' "beam.feed", "torpedo.feed", "torpedo.lights"
+//     (render_feeds.h) -- the driver calls fn with the binding's own
+//     arguments INSTEAD of the binding's C body (combat_k2_begin(handles,
+//     dt, now, use_memo, drift, ctx); combat_k2_next(); combat_k2_drain();
+//     combat_k2_abandon(); combat_k0_next(); combat_beam_feed(ships, ctx);
+//     combat_torpedo_feed(ctx); set_dynamic_lights_budgeted(emitters,
+//     caps)) and
 //     reads fn's return as it reads the binding's: a test's spy calls the
 //     real binding itself. (These replace the tests' patches of the
 //     bindings on _dauntless_host, which the native driver never reads.)
@@ -128,6 +130,7 @@
 
 #include <Python.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -164,6 +167,11 @@ pybind11::tuple tractor_force_step(const std::optional<std::vector<std::int64_t>
                                    double dt);
 // combat_beam_feed(ships, ctx): (n_phasers, n_tractors, {skip reason: n}).
 pybind11::tuple beam_feed(pybind11::handle ships, const pybind11::dict& ctx);
+// combat_torpedo_feed(ctx): (n_torpedoes, n_torpedo_lights, {skip reason:
+// n}); set_dynamic_lights_budgeted(emitters, caps): the feed's length.
+pybind11::tuple torpedo_feed(const pybind11::dict& ctx);
+std::size_t set_dynamic_lights_budgeted(const pybind11::list& emitters,
+                                        const pybind11::tuple& caps);
 
 }  // namespace dauntless::host::kbind
 
@@ -175,7 +183,9 @@ void install(pybind11::module_& m);
 
 // THE DRIVER HOOKS' points (their names: kernel_drivers.cc kHookNames, in
 // this order). "beam.feed" interposes combat_beam_feed(ships, ctx) in the
-// beam feed (render_feeds.h).
+// beam feed, "torpedo.feed" combat_torpedo_feed(ctx) and "torpedo.lights"
+// set_dynamic_lights_budgeted(emitters, caps) in the torpedo feed
+// (render_feeds.h).
 enum class Hook : int {
     K2AfterPartResolve,
     K2ApplierResolver,
@@ -185,6 +195,8 @@ enum class Hook : int {
     K2Abandon,
     K0Next,
     BeamFeed,
+    TorpedoFeed,
+    TorpedoLights,
     kCount
 };
 

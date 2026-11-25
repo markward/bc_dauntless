@@ -18,6 +18,7 @@ plants what the clause must find, so no clause is vacuous while it waits.
     5  native_combat holds only the survivor set             20-Z
     6  begin_death / spawn_components call nothing by name   20-R2 / 20-R1
     7  no bridge for a retired ship attribute                green (20-S)
+    8  no `_K*Context` class in native_combat                20-I2b
 """
 import ast
 import collections
@@ -764,3 +765,43 @@ def test_the_engine_ship_name_scan_sees_a_planted_read():
         scan = _ShipNameScan(set(_retired_ship_names()), _ship_class_names())
         scan.visit(ast.parse((ROOT / rel).read_text(encoding="utf-8")))
         assert want in [ast.unparse(n) for n in scan.hits], (rel, want)
+
+
+# ── Clause 8: no kernel context class in native_combat ──────────────────────
+#
+# Ruling T20-6 I1-1 (20-I1 = port): the kernels' per-step contexts are C
+# (K2's and the beam feed's since 20-I1a / 20-I1b); a `_K<n>...Context`
+# class left in native_combat is a driver still building its context in
+# Python. _K3Context goes with K3's driver (20-I2b).
+
+_KERNEL_CONTEXT_CLASS = re.compile(r"^_K\w*Context$")
+
+
+def _kernel_context_classes(source):
+    """Every class whose name is `_K...Context`, at any depth, by name."""
+    return sorted(node.name for node in ast.walk(ast.parse(source))
+                  if isinstance(node, ast.ClassDef)
+                  and _KERNEL_CONTEXT_CLASS.match(node.name))
+
+
+@_slice("20-I2b")
+def test_no_kernel_context_class_in_native_combat():
+    """Clause 8: native_combat defines no `_K*Context` class."""
+    source = (ENGINE_DIR / "appc" / "native_combat.py").read_text(
+        encoding="utf-8")
+    found = _kernel_context_classes(source)
+    assert not found, found
+
+
+def test_the_context_scan_sees_each_planted_shape():
+    """The scan is not vacuous: a top-level, a nested and a subclassing
+    context class are found; a public name, a non-Context class and a
+    function named like one are not."""
+    src = ("class _K2Context:\n    pass\n"
+           "class _K3Context(_K2Context):\n    pass\n"
+           "def f():\n    class _K9PhaserContext:\n        pass\n"
+           "class K2Context:\n    pass\n"
+           "class _K2Walk:\n    pass\n"
+           "def _K4Context():\n    pass\n")
+    assert _kernel_context_classes(src) == [
+        "_K2Context", "_K3Context", "_K9PhaserContext"]

@@ -12,7 +12,7 @@ import pytest
 import App
 import _dauntless_host as _h
 import engine.host_loop as host_loop
-from engine.appc import native_combat, warp_in_dials, warp_in_flash
+from engine.appc import warp_in_dials, warp_in_flash
 from engine.appc.sets import SetClass_Create
 from engine.systems import frames
 
@@ -37,7 +37,7 @@ def _set(name):
 
 
 def _flashes():
-    return native_combat.vfx_feeds_debug()[1]
+    return _h.vfx_feeds_debug()[1]
 
 
 def test_feed_skips_flashes_outside_viewed_set():
@@ -81,7 +81,7 @@ def test_params_are_the_warp_in_dials():
     warp_in_dials._dials["core_radii"] = 2.5
     warp_in_dials._dials["tint_g"] = 0.5
     warp_in_dials._push()
-    p = native_combat.vfx_feeds_debug()[2]
+    p = _h.vfx_feeds_debug()[2]
     assert p == _h.warp_in_flash_params() == {
         "core_radii": 2.5,
         "streak_radii": warp_in_dials.DEFAULTS["streak_radii"],

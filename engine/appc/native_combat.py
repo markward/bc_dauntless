@@ -558,8 +558,8 @@ def _self_check_passed_for(key) -> bool:
 def _require_live() -> None:
     """A native entry's one check (our design; Stage 7a spec §2.4): the
     kernels (k0_weapons, k2_phasers, step_scan, k4_update, run_k3, the
-    tractor force, the SDK weapon routes), the beam and torpedo feeds
-    (_feed_ready), the four damage entries and the subsystem, motion
+    tractor force, the SDK weapon routes), the four damage entries and the
+    subsystem, motion
     publish, nebula and radiation steps. Raises RuntimeError before
     configure(): configure() runs in setup_sdk, before the first load, so
     nothing makes the mirror live lazily and nothing runs a Python copy
@@ -3609,244 +3609,53 @@ reset_beam_feed_counts = _h.combat_beam_feed_reset_counts
 _BEAM_SKIPS = tuple(_h.combat_beam_skip_names())
 
 
-def _feed_ready():
-    """The host_loop module the feeds read their knobs from, or None when
-    host_io has no native module (nothing to draw into). Imports host_loop
-    if it is not yet. Raises before configure() (_require_live)."""
-    _require_live()
-    from engine import host_loop as hl
-    from engine import host_io as hio
-    if hio._h is None:
-        return None
-    return hl
-
-
-def _view_handle(fr, skips, feed):
-    """(the viewed set, its Set handle), -1 for none; a viewed set with no
-    Set row is -1 too (nothing drawn), counted once as "view_row"."""
-    view = fr.viewing_set()
-    if view is None:
-        return view, -1
-    vh = _slot_of(view)
-    if type(vh) is not int or (vh >> _KIND_SHIFT) != _kind("Set"):
-        _count_skips(skips, {"view_row": 1}, feed)
-        return view, -1
-    return view, vh
-
-
-def _count_skips(table, got, feed) -> None:
-    """Add one frame's {reason: n} into `table`, each reason's first
-    occurrence logged once. A VFX entry's "frames" skip is worded as what it
-    is since the frames moved onto the Set rows (Stage 11+12 Task A3): an
-    entry in a set outside the set manager (which the deleted table, built
-    from the manager's sets, never held) or whose frame is unresolved
-    (frames.frame_of raised at the set's door)."""
-    for why, n in got.items():
-        table[why] = table.get(why, 0) + n
-        if feed == "vfx feed" and why.endswith("_frames"):
-            _log_once((feed, why),
-                      "%s: an entry in a set outside the set manager, or "
-                      "whose frame is unresolved (frames.frame_of raised at "
-                      "its door), was skipped (%s); the rest of the frame "
-                      "is drawn" % (feed, why))
-            continue
-        _log_once((feed, why),
-                  "%s: an item the mirror cannot answer was skipped (%s); "
-                  "the rest of the frame is drawn" % (feed, why))
-
-
 # ── The torpedo render feed (phase 6 follow-up 1b) ──────────────────────────
 #
 # native/src/combat/include/dauntless/combat/torpedo_feed.h is the contract.
 # host_loop._push_combat_render_data calls torpedo_feed once a frame: the
 # torpedo descriptors and the torpedo lights built from the K3 torpedo table
-# and each row's visual record (Torpedo.__init__'s default, replaced at
-# Create*Model), the lights blended with the Python explosion and emitter
-# lights under the per-category budget (set_dynamic_lights_budgeted;
-# torpedo_feed.h budget_lights). There is no Python copy of either feed and
-# no stand-down (phase 6 follow-up 4): the table follows the mirror, so the
-# audit draws natively; the only early
-# return is host_io with no native module. A dirty table is rebuilt first,
-# as K3 rebuilds it; a `projectiles._active` replaced by a plain list (no
-# hooks keep the table in step) is rebuilt every frame and left dirty for
-# K3; a torpedo listed twice gets one row for
-# the frame (its repeats skipped, "duplicate") and the table is left dirty
-# for K3. A torpedo the table cannot answer is skipped, counted by reason
-# (torpedo_feed_counts, on the frame profiler's report line) and its reason
-# logged once; every other torpedo is drawn.
-
-torpedo_feed_native = 0
-# The binding's reasons (torpedo_feed.h, TorpedoSkip, in its order), then
-# "duplicate" (a repeat of a torpedo listed twice) and "view_row" (the viewed
-# set has no Set row: nothing is drawn that frame).
-_TORP_SKIPS = ("rows", "unrepresentable", "no_visual", "transform",
-               "containing_set", "frames", "c_int", "error", "duplicate",
-               "view_row")
-_torp_skips = dict.fromkeys(_TORP_SKIPS, 0)
-
-
-def reset_torpedo_feed_counts() -> None:
-    global torpedo_feed_native
-    torpedo_feed_native = 0
-    for k in _TORP_SKIPS:
-        _torp_skips[k] = 0
-
-
-def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
-    """This frame's torpedo descriptors and dynamic lights, built natively
-    and pushed: True. False only when host_io has no native module (nothing
-    is pushed). The explosion lights are the native explosion-light
-    table's, built in the same call (vfx_bindings.h; an explosion the Set
-    rows' frames cannot answer is skipped, counted in vfx_feed_counts as
-    "explosion_set_row" / "explosion_frames"); the emitter lights the
-    native render feed's
-    (`ship_instances`, `ship_emitters`, `player` are theirs)."""
-    global torpedo_feed_native
-    hl = _feed_ready()
-    if hl is None:
-        return False
-    if _k3_proj is None and "engine.appc.projectiles" not in sys.modules:
-        from engine.appc import projectiles  # noqa: F401  (the registry's list)
-    # The table made current for the frame (C): a plain `_active` list (no
-    # hooks keep the rows in step) is rebuilt and left dirty for K3; a
-    # repeat gets one row (its repeats skipped) and the table is left dirty.
-    expected, repeats, redirty = _h.torpedo_table_feed_prepare()
-    fr = _frames()
-    view, vh = _view_handle(fr, _torp_skips, "torpedo feed")
-    eye = hl._last_camera_eye
-    try:
-        _n_t, _n_l, skipped = _h.combat_torpedo_feed({
-            "view": vh,
-            "origin": fr.render_origin(),
-            "brightness": hl.TORPEDO_BRIGHTNESS,
-            "light_radius_scale": hl._TORPEDO_LIGHT_RADIUS_SCALE,
-            "light_intensity": hl._TORPEDO_LIGHT_INTENSITY,
-            "fade_start": hl.DYN_LIGHT_FADE_START_GU,
-            "cull": hl.DYN_LIGHT_CULL_GU,
-            "eye": None if eye is None else tuple(eye),
-            "expected_rows": expected,
-        })
-    finally:
-        if redirty:
-            torpedo_table_mark_dirty()  # K3 still sees the repeat
-    if repeats and vh != -1:
-        skipped = dict(skipped, duplicate=repeats)
-    if skipped:
-        _count_skips(_torp_skips, skipped, "torpedo feed")
-    lights_skipped = _h.vfx_take_explosion_skips()
-    if lights_skipped:
-        _count_skips(_vfx_skips, lights_skipped, "vfx feed")
-    # The torpedo descriptors are pushed; the lights blend with the
-    # explosion lights (native, built above) and the emitter lights (the
-    # native render feed's item E, native_render_feed.emitter_lights: per
-    # ship, its Python body the fallback). An error in those is today's,
-    # raised as set_dynamic_lights raises it.
-    from engine.appc import native_render_feed
-    # Item E iterates the render roster (Stage 11+12 Task D1): the session
-    # map, whatever `ship_instances` was handed here.
-    emitters = native_render_feed.emitter_lights(ship_emitters, player)
-    _h.set_dynamic_lights_budgeted(
-        emitters,
-        (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,
-         hl._LIGHT_BUDGET_TORPEDOES, hl._LIGHT_BUDGET_EMITTERS))
-    torpedo_feed_native += 1
-    return True
-
-
-def torpedo_feed_counts() -> dict:
-    """Since the last reset(): {"native": frames built natively,
-    "skips": {reason: torpedoes skipped}} (every reason, zeros included)."""
-    return {"native": torpedo_feed_native, "skips": dict(_torp_skips)}
+# and each row's visual record, the lights blended with the native explosion
+# lights and the emitter lights (native_render_feed.emitter_lights, Python,
+# called by name) under the per-category budget (set_dynamic_lights_budgeted;
+# torpedo_feed.h budget_lights). There is no Python copy and no stand-down;
+# the only early return is host_io with no native module. A dirty table is
+# rebuilt first, as K3 rebuilds it; a `projectiles._active` replaced by a
+# plain list is rebuilt every frame and left dirty for K3; a torpedo listed
+# twice gets one row for the frame (its repeats skipped, "duplicate") and
+# the table is left dirty for K3. A torpedo the table cannot answer is
+# skipped, counted by reason (torpedo_feed_counts, on the frame profiler's
+# report line) and its reason logged once. The explosion lights' skips are
+# the VFX feeds' tally's. The driver is ONE native call since T20 slice
+# 20-I1b (native/src/host/render_feeds.h, THE TORPEDO FEED); the names stay
+# bound here (CC-1).
+torpedo_feed = _h.combat_torpedo_feed_frame
+torpedo_feed_counts = _h.combat_torpedo_feed_counts
+reset_torpedo_feed_counts = _h.combat_torpedo_feed_reset_counts
+#: The torpedo feed's skip reasons, in order: the binding's (torpedo_feed.h,
+#: TorpedoSkip), then "duplicate" (a repeat of a torpedo listed twice) and
+#: "view_row" (the viewed set has no Set row: nothing is drawn that frame).
+_TORP_SKIPS = tuple(_h.combat_torpedo_skip_names())
 
 
 # ── The VFX feeds (native App layer Stage 9+10 Task D2) ─────────────────────
 #
 # native/src/host/vfx_bindings.h is the contract. The hit VFX, the
 # shockwaves and the warp-in flashes (and the "warp in" dial look) are built
-# natively from the native VFX tables and pushed into the renderer's lists:
-# host_loop's _build_shockwave / _warp_in_flash / _hit_vfx render-data
-# builders and _warp_in_flash_params are deleted, with no Python copy. An
-# entry the Set rows' frames cannot answer (a set with no Set row; a set
-# outside the set manager, which the deleted table never held; a set whose
-# frame is unresolved: Stage 11+12 Task A3) is skipped and counted
-# (vfx_feed_counts), its reason logged once; every other entry is drawn. A
-# "frames" skip is not always a difference from Python: frames.py dropped
-# an entry in a set outside the view's frame too, and placed one only when
-# both sets were mapped regions of one system (D2 review Low-1). The
-# explosion lights are
-# built by torpedo_feed's binding (they blend with its lights) and their
+# natively from the native VFX tables and pushed into the renderer's lists,
+# with no Python copy. An entry the Set rows' frames cannot answer (a set
+# with no Set row; a set outside the set manager; a set whose frame is
+# unresolved: Stage 11+12 Task A3) is skipped and counted (vfx_feed_counts),
+# its reason logged once; every other entry is drawn. The explosion lights
+# are built by torpedo_feed's binding (they blend with its lights) and their
 # skips counted here too. The particle emitters (Task D3,
-# native/src/host/particle_records.h) are pushed by the same call, from the
-# native particle registry, with the same frame context: host_loop's
-# _build_particle_render_data is deleted. An emitter attaches through its
-# row's render instance; an emitter the Set rows' frames cannot place is
-# skipped and counted ("particles_set_row" / "particles_frames"), as is one
-# whose object's session-map value is not an InstanceId ("particles_iid").
-
-vfx_feed_native = 0
-_VFX_SKIPS = ("hit_vfx_set_row", "hit_vfx_frames", "shockwaves_set_row",
-              "shockwaves_frames", "warp_in_set_row", "warp_in_frames",
-              "explosion_set_row", "explosion_frames", "particles_set_row",
-              "particles_frames", "particles_iid", "view_row")
-_vfx_skips = dict.fromkeys(_VFX_SKIPS, 0)
-
-
-def reset_vfx_feed_counts() -> None:
-    global vfx_feed_native
-    vfx_feed_native = 0
-    for k in _VFX_SKIPS:
-        _vfx_skips[k] = 0
-    _h.vfx_take_explosion_skips()
-
-
-def _vfx_ctx(skips):
-    """The feeds' frame context: the viewed set's handle (-1 none) and the
-    render origin (the frames are the Set rows')."""
-    fr = _frames()
-    _view, vh = _view_handle(fr, skips, "vfx feed")
-    return {"view": vh, "origin": fr.render_origin()}
-
-
-def vfx_feed() -> bool:
-    """This frame's hit-VFX, shockwave, warp-in flash and particle-emitter
-    feeds, built natively from the VFX tables and the particle registry and
-    pushed: True. False only when host_io has no native module (nothing is
-    pushed)."""
-    global vfx_feed_native
-    if _feed_ready() is None:
-        return False
-    ctx = _vfx_ctx(_vfx_skips)
-    skipped = _h.vfx_feed(ctx)
-    if skipped:
-        _count_skips(_vfx_skips, skipped, "vfx feed")
-    skipped = _h.particles_feed(ctx)
-    if skipped:
-        _count_skips(_vfx_skips, skipped, "vfx feed")
-    vfx_feed_native += 1
-    return True
-
-
-def vfx_feeds_debug() -> tuple:
-    """TEST-ONLY: (shockwaves, warp_in_flashes, warp_in_params, hit_vfx,
-    explosion_lights) as host_loop's deleted builders returned them, in
-    doubles, for this frame's view (the R10 observer)."""
-    _require_live()
-    return _h.vfx_feeds_debug(_vfx_ctx({}))
-
-
-def particles_feed_debug() -> list:
-    """TEST-ONLY: the particle emitters as host_loop's deleted
-    _build_particle_render_data returned them (one dict per emitter, world
-    positions in render space), in doubles, for this frame's view (the R10
-    observer)."""
-    _require_live()
-    return _h.particles_feed_debug(_vfx_ctx({}))
-
-
-def vfx_feed_counts() -> dict:
-    """Since the last reset(): {"native": frames pushed, "skips": {reason:
-    entries skipped}} (every reason, zeros included)."""
-    return {"native": vfx_feed_native, "skips": dict(_vfx_skips)}
+# native/src/host/particle_records.h) are pushed by the same call, with the
+# same frame context. The driver is ONE native call since T20 slice 20-I1b
+# (native/src/host/render_feeds.h, THE VFX FEED); the names stay bound here
+# (CC-1). The TEST-ONLY readers of both are _h.vfx_feeds_debug() and
+# _h.particles_feed_debug() (no ctx: this frame's view).
+vfx_feed = _h.combat_vfx_feed_frame
+vfx_feed_counts = _h.combat_vfx_feed_counts
+reset_vfx_feed_counts = _h.combat_vfx_feed_reset_counts
 
 
 # ── The per-step scan (phase 3: shared by K4 and K3) ────────────────────────

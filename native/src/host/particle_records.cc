@@ -20,6 +20,8 @@
 #endif
 
 #include "particle_records.h"
+
+#include "render_feeds.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 
 #include <cstdint>
@@ -1259,6 +1261,9 @@ PyObject* effective_stop_age(PyObject* self, PyObject*) {
     return PyFloat_FromDouble(particles::effective_stop_age(me.s()));
 }
 
+// particles_feed(ctx)'s body for a native caller (particle_records.h).
+py::dict push_feed(const py::dict& ctx) { return feed(ctx); }
+
 void install(py::module_& m) {
     intern_names();
     PyTypeObject* type = record_type();
@@ -1342,13 +1347,17 @@ void install(py::module_& m) {
     m.def("particles_feed", &feed, py::arg("ctx"),
           "Push this frame's particle emitters into the renderer (vfx_bindings.h's "
           "ctx); {skip reason: n}.");
-    m.def("particles_feed_debug", [](const py::dict& ctx) {
-        const vfx::FeedCtx c = vfx::feed_ctx(ctx);
+    m.def("particles_feed_debug", [](py::object ctx) {
+        // No ctx: this frame's view, as the feeds read it (render_feeds.h
+        // debug_ctx: configure() first).
+        const vfx::FeedCtx c = vfx::feed_ctx(
+            ctx.is_none() ? render_feeds::debug_ctx() : ctx.cast<py::dict>());
         Skips skips;
         return desc_list(owned(build(&c, skips)));
-    }, py::arg("ctx"),
+    }, py::arg("ctx") = py::none(),
        "TEST-ONLY: the feed's descriptors as host_loop's deleted "
-       "_build_particle_render_data returned them, in doubles.");
+       "_build_particle_render_data returned them, in doubles, for `ctx` "
+       "(none: this frame's view).");
     m.def("particles_set_of", [](py::handle c) -> py::object {
         PyObject* rec = record_of(c.ptr());
         if (rec == nullptr) throw py::error_already_set();

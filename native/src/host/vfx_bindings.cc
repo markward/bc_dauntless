@@ -13,6 +13,8 @@
 
 #include "vfx_bindings.h"
 
+#include "render_feeds.h"
+
 #include <Python.h>
 
 #include <string>
@@ -538,6 +540,17 @@ void explosion_light_descriptors(
     }
 }
 
+// ── The bodies a native caller calls directly (vfx_bindings.h) ─────────────
+
+py::dict push_feeds(const py::dict& ctx) { return feed(ctx); }
+
+py::dict take_explosion_skips() {
+    py::dict d;
+    add_skips(d, "explosion", st().explosion_skips);
+    st().explosion_skips = FeedSkips{};
+    return d;
+}
+
 void install(py::module_& m) {
     // Hit VFX.
     m.def("hit_vfx_spawn",
@@ -708,19 +721,23 @@ void install(py::module_& m) {
           py::arg("lateral_gain"));
 
     // The feeds.
-    m.def("vfx_feed", &feed, py::arg("ctx"),
+    m.def("vfx_feed", &push_feeds, py::arg("ctx"),
           "Push this frame's hit-VFX, shockwave and warp-in flash feeds and "
           "the dial look into the renderer; {skip reason: n}.");
-    m.def("vfx_take_explosion_skips", [] {
-        py::dict d;
-        add_skips(d, "explosion", st().explosion_skips);
-        st().explosion_skips = FeedSkips{};
-        return d;
-    }, "{skip reason: n}: the explosion lights the torpedo feed's builds "
-       "skipped since the last take (then zeroed).");
-    m.def("vfx_feeds_debug", &feeds_debug, py::arg("ctx"),
+    m.def("vfx_take_explosion_skips", &take_explosion_skips,
+          "{skip reason: n}: the explosion lights the torpedo feed's builds "
+          "skipped since the last take (then zeroed).");
+    m.def("vfx_feeds_debug",
+          [](py::object ctx) {
+              // No ctx: this frame's view, as the feeds read it
+              // (render_feeds.h debug_ctx: configure() first).
+              return feeds_debug(ctx.is_none() ? render_feeds::debug_ctx()
+                                               : ctx.cast<py::dict>());
+          },
+          py::arg("ctx") = py::none(),
           "TEST-ONLY: (shockwaves, warp_in_flashes, warp_in_params, hit_vfx, "
-          "explosion_lights) as the deleted builders' dicts, in doubles.");
+          "explosion_lights) as the deleted builders' dicts, in doubles, for "
+          "`ctx` (none: this frame's view).");
     m.def("hit_vfx_debug", [] {
         py::list out;
         for (const renderer::HitVfxDescriptor& v : sink_hit_vfx())

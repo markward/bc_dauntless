@@ -5,7 +5,9 @@
 // (host_bindings.cc, namespace k1session; Stage 5b Task 2) first, the K2,
 // K0 and tractor drivers (kernel_drivers.h) after it. Moved out of
 // k1session unchanged ("never a new per-file copy"):
-//   * the error plumbing: rethrow_as_python, caught, chain, kernel;
+//   * the error plumbing: rethrow_as_python, caught, chain, kernel,
+//     with_finally (Python's try / finally; kernel_drivers.cc's, shared
+//     with the render feeds in T20 slice 20-I1b);
 //   * Host: native_combat's, step_memo's and weapon_subsystems' globals and
 //     the interned names the bodies read in place;
 //   * the entry's pieces (_k1_entry): require_configured (native_combat.
@@ -28,6 +30,9 @@
 
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
+#include <type_traits>
+#include <utility>
 
 #include <pybind11/pybind11.h>
 
@@ -68,6 +73,44 @@ auto kernel(F&& f) -> decltype(f()) {
         return f();
     } catch (...) {
         rethrow_as_python();
+    }
+}
+
+// Run `finally_` after `body` whether it raised or not, a raise in
+// `finally_` chained to the body's (Python's try / finally). Moved here
+// from kernel_drivers.cc unchanged (T20 slice 20-I1b: the render feeds
+// share it).
+template <class Finally>
+[[noreturn]] void finally_then_rethrow(Finally& finally_) {
+    py::error_already_set err = caught();
+    try {
+        finally_();
+    } catch (py::error_already_set& x) {
+        chain(x, err);
+        throw;
+    }
+    throw err;
+}
+
+template <class Body, class Finally>
+auto with_finally(Body&& body, Finally&& finally_) -> decltype(body()) {
+    using R = decltype(body());
+    if constexpr (std::is_void_v<R>) {
+        try {
+            body();
+        } catch (...) {
+            finally_then_rethrow(finally_);
+        }
+        finally_();
+    } else {
+        std::optional<R> r;
+        try {
+            r.emplace(body());
+        } catch (...) {
+            finally_then_rethrow(finally_);
+        }
+        finally_();
+        return std::move(*r);
     }
 }
 
