@@ -63,8 +63,7 @@ next stage (spec §2.3, our design; BC queues its events too).
 
 A piece the mirror cannot run is SKIPPED (subsystem_step.h THE SKIPS): each
 (piece, reason) is logged once (``_log_once``, as fire control's no-fire is)
-and counted natively (``skip_counts()``), and under DAUNTLESS_NATIVE_AUDIT=1
-each is an audit failure. The goldens hold every count at 0. A script that
+and counted natively (``skip_counts()``). The goldens hold every count at 0. A script that
 patches the methods a piece stands in for is NOT honoured (spec §3 "Mods and
 patches (Part A)": BC's per-tick update was internal C++ that ignored such
 patches); neither is a class overriding the repair chain -- that item is a
@@ -341,10 +340,9 @@ def _art_refused(refused, handles) -> None:
 
 
 def _skipped(session, handles) -> None:
-    """The session's skips (the stage's skip codes): each (piece, reason) logged once,
-    and, under the audit, recorded as a failure (subsystem_step.h THE
-    SKIPS; the native counts are skip_counts())."""
-    audit = native_combat.audit_enabled()
+    """The session's skips (the stage's skip codes): each (piece, reason)
+    logged once (subsystem_step.h THE SKIPS; the native counts are
+    skip_counts())."""
     for pos, piece, why, _sub in _h.combat_subsys_skips(session):
         pname = _PIECE_NAMES.get(piece, piece)
         wname = _SKIP_NAMES.get(why, why)
@@ -356,9 +354,6 @@ def _skipped(session, handles) -> None:
                                    else type(ship).__name__,
                                    _SKIP_TEXT.get(wname, wname), wname))
         native_combat._log_once(("subsystems-skip", pname, wname), line)
-        if audit:
-            native_combat._failures.append(
-                ("subsystem stage", "skip %s %s" % (pname, wname)))
 
 
 def _resync(handles) -> None:

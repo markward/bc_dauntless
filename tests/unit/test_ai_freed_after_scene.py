@@ -5,7 +5,7 @@ docs/superpowers/specs/2026-11-15-native-app-stage4c-fixes-design.md §3).
 The one-process regression for the 4a order failure:
 test_stage4a_getter_differential's motion_branches scene found a live
 engine.appc.ai node whenever test_native_motion_driver (this scene: its
-test_audit_clean_with_native_motion) or test_native_k3_differential ran
+test_native_motion_flies_combat_stress) or test_native_k3_differential ran
 first in the same process. Two things held the old QuickBattleRegion set,
 and through it its ships and their AI trees:
 

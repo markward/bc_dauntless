@@ -45,7 +45,7 @@ _KINDS = {
 _FALLBACK_KEYS = frozenset({
     "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row",
-    "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
+    "prescan_sets", "prescan_kind", "prescan_gate_row",
     "hidden_target_row", "hidden_frame_row",
     "hidden_view", "hidden_belt_miss", "hidden_source_stale",
     # Task 2's carry (B13): the K1 session's target-list read made in

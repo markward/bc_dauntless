@@ -128,15 +128,6 @@ class GameLoop:
         with _prof.scope("gl.subsystems"):
             _update_ship_subsystems()
 
-        # DAUNTLESS_NATIVE_AUDIT=1: every mirror row against its Python
-        # object, once a tick, so a write that bypassed a NativeField is
-        # caught where it happened (engine/appc/native_combat.py).
-        if native_combat.audit_enabled():
-            # After a drain: an off-main push queued since the last one is
-            # not a bypass, and would read as Python != mirror.
-            native_combat.drain()
-            native_combat.audit_mirror()
-
         # The tick boundary when no host drives this loop: the held damage
         # effects are delivered, the death check among them (native damage
         # M2, M5; engine/appc/effect_queue.py).

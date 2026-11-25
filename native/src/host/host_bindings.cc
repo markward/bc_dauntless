@@ -8928,7 +8928,7 @@ namespace firefb {
 
 enum class Key : int {
     prescan_pending, prescan_system_row, prescan_ship_row,
-    prescan_target_row, prescan_audit, prescan_sets,
+    prescan_target_row, prescan_sets,
     prescan_kind, prescan_gate_row, hidden_target_row,
     hidden_frame_row, hidden_view, hidden_belt_miss, hidden_source_stale,
     session_target_list, kCount
@@ -8937,7 +8937,7 @@ enum class Key : int {
 constexpr const char* kNames[] = {
     "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row",
-    "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
+    "prescan_sets", "prescan_kind", "prescan_gate_row",
     "hidden_target_row", "hidden_frame_row",
     "hidden_view", "hidden_belt_miss", "hidden_source_stale",
     "session_target_list"};
@@ -9929,8 +9929,7 @@ PyMethodDef entry_def = {
 //     system's live Subsystem row of a weapon-
 //     system kind, its class reading attributes generically; its climbed
 //     ship's live, damageable, placed Object row; a non-None target's live,
-//     placed Object row;
-//     native_combat._audit exactly False; for a phaser system both
+//     placed Object row; for a phaser system both
 //     containing sets answerable; and the gates without side effects
 //     answered from the rows -- offline (weapon_system_offline), cloak
 //     (cloak_blocks_fire), dewarp (the ship row's `arriving`) and the
@@ -9999,7 +9998,7 @@ struct Host {
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_GetAvailable;
-    PyObject *s_pending_pushes, *s_audit;
+    PyObject* s_pending_pushes;
     PyObject *s_getattribute;
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
     PyObject *zero, *one, *float_zero;
@@ -10030,7 +10029,6 @@ Host& host() {
         p->s_GetCurrentAmmoType = intern("GetCurrentAmmoType");
         p->s_GetAvailable = intern("GetAvailable");
         p->s_pending_pushes = intern("_pending_pushes");
-        p->s_audit = intern("_audit");
         p->s_getattribute = intern("__getattribute__");
         p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
         if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
@@ -10226,10 +10224,6 @@ std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, 
         r.target = row_of(h, target, cb::Kind::Object);
         to = r.target < 0 ? nullptr : m.object(r.target);
         if (to == nullptr || !xform_ok(m, *to)) return Key::prescan_target_row;
-    }
-    {
-        Ref audit = global(h.nc_d, h.s_audit);
-        if (audit.p != Py_False) return Key::prescan_audit;
     }
     // The range gate runs after can_detect (which writes its latch and
     // memo): everything it reads must answer now. _same_set reads both
@@ -15124,8 +15118,8 @@ int read(PyObject* obj, PyObject** out, std::int64_t* row) {
 //
 // FALLBACKS (B13), each counted in firefb by name:
 //   hidden_target_row   the target is not a live, positioned Object row in a
-//                       set the mirror names, or native combat is off or
-//                       audited: the whole sensor_media.subsystems_hidden;
+//                       set the mirror names, or native combat is off:
+//                       the whole sensor_media.subsystems_hidden;
 //   hidden_view         frames.viewing_set()'s inputs are not of an exact
 //                       shape (the set manager, its rendered name, the
 //                       current game's player, a set's background model);
@@ -15167,7 +15161,7 @@ struct Host {
     PyObject *nc_d, *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
-    PyObject *s_audit, *s_profiles;
+    PyObject* s_profiles;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
@@ -15200,7 +15194,6 @@ Host& host() {
         p->DiscSource = cls("engine.rocks.density", "DiscSource");
         p->UNSET = need(PyDict_GetItemString(p->ft_d, "_UNSET"));
         Py_INCREF(p->UNSET);
-        p->s_audit = intern("_audit");
         p->s_profiles = intern("_profiles");
         p->s_subsystems_hidden = intern("subsystems_hidden");
         p->s_tiles = intern("_tiles");
@@ -15636,11 +15629,9 @@ struct Target {
     std::int64_t pset_row = -1;
 };
 
-// The target answers natively (else hidden_target_row): not audited
-// (is_hidden_by_cloak / concealment_at take the kernel), a live,
+// The target answers natively (else hidden_target_row): a live,
 // positioned Object row, a containing set the mirror names.
 bool target_ok(Host& h, PyObject* obj, Target* t) {
-    if (glob(h.nc_d, h.s_audit) != Py_False) return false;
     if (!is_sub(obj, h.ObjectClass)) return false;
     t->row = row_of(obj, cb::Kind::Object);
     const cb::Mirror& m = cb::mirror();
@@ -15794,7 +15785,7 @@ bool at_least(PyObject* x, double threshold) {
 // medium_unknown's concealment step: sensor_detection.concealment_at(obj)
 // inside `except Exception: log_swallowed(...); 0.0`; then `>= threshold`.
 // The C entry's body for the target's row (sensor_queries.h: the drift
-// clock, the kernel, counted there; a refusal is 0.0), audited or not: the
+// clock, the kernel, counted there; a refusal is 0.0): the
 // name `concealment_at` is bound to that entry and is never looked up here.
 // (The body's own off-main refusal cannot arrive here: subsystems_hidden,
 // the only caller, checks the thread first.)
@@ -22941,7 +22932,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "SelectTarget.GetTargetRating for a stock instance, reading App from "
           "`app` (the SDK function's __globals__[\"App\"]): the float rating, "
           "the SDK's -1 with no ship, or a str reason (\"surface\" / "
-          "\"no_mirror\" / \"audit\") when the caller must run the SDK body "
+          "\"no_mirror\") when the caller must run the SDK body "
           "instead.");
     // ── The stock verdict's memo (the `stockmemo` namespace above) ───────
     for (PyMethodDef& def : stockmemo::kDefs) {

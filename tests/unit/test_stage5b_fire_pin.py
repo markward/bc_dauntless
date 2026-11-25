@@ -266,7 +266,7 @@ if not _MEMOS_LIVE:
 B13_COUNTERS = frozenset({
     "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row",
-    "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
+    "prescan_sets", "prescan_kind", "prescan_gate_row",
     "session_target_list",
     "hidden_view", "hidden_target_row", "hidden_frame_row",
     "hidden_source_stale", "hidden_belt_miss",

@@ -26,9 +26,7 @@ slots; listed by
 reads stay plain instance-dict reads -- pushes each write into the row at
 once. A write to one that does not go through ``__set__`` (a direct
 ``obj.__dict__[...] =``) is NOT seen: such a site calls ``push_field``
-itself, and ``audit_mirror`` exists to catch a missed one (its per-field
-loop now compares ``_containing_set``; the watcher slots have their own
-audits). An owned container reads an immutable fresh value, so an
+itself. An owned container reads an immutable fresh value, so an
 in-place edit raises instead of being lost (Stage 7b spec §5.4).
 A subclass that HIDES a mirrored attribute behind its own property is caught
 per class at registration (``_hidden_fields``): Torpedo (its
@@ -84,8 +82,6 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
   (their frozen oracles are tests/helpers/oracle_k*.py).
-  ``DAUNTLESS_NATIVE_AUDIT=1`` audits the mirror fields that still have a
-  Python copy; it stands no kernel down.
 """
 import collections
 import functools
@@ -123,8 +119,6 @@ import _dauntless_host as _h
 # The mirror is live: configure() found every binding and the self-check
 # passed. Every kernel is native exactly then (_require_live).
 _enabled = False
-_audit = False
-_failures: list = []
 # The sensor queries (sensor_detection, sensor_occlusion) the kernel answered
 # and the ones it refused are counted in C (native/src/host/sensor_queries.h):
 # counts() reads them as "native_calls" / "fallbacks", reset() zeroes them.
@@ -507,30 +501,24 @@ def _forget_available() -> None:
 
 
 def configure(environ: Mapping[str, str] = os.environ) -> None:
-    """Make the mirror live (_go_live) and read the audit from `environ`
-    (module docstring). Raises RuntimeError when the bindings are missing or
-    stale (naming every missing one) or the self-check fails (naming what
-    differed): no kernel has another copy to fall back to (M2, M10). The
-    audit does not excuse it.
+    """Make the mirror live (_go_live). Raises RuntimeError when the
+    bindings are missing or stale (naming every missing one) or the
+    self-check fails (naming what differed): no kernel has another copy to
+    fall back to (M2, M10). `environ` reads nothing since the mirror audit
+    went (T20 slice 20-A); 20-Z removes the parameter with its callers.
 
     Every call pushes the mirror's own state again (the globals, which carry
     the player and the articulation override, every rig and the part
     generation): a test's combat_clear empties them, and a repeat push of
     what the mirror holds changes nothing (Stage 7a §2.3; our design)."""
-    global _audit
-    audit = environ.get("DAUNTLESS_NATIVE_AUDIT") == "1"
-    # The audit is on only once every row is pushed: auditing rows that
-    # were never pushed would record every field of every row, every tick.
-    _audit = False
     _go_live()
-    _audit = audit
 
 
 def _go_live() -> None:
     """The mirror live: every binding present, the self-check passed, every
     object registered before it given its row (_register_pending), and the
     mirror's own state pushed. Raises RuntimeError otherwise (configure's
-    message), changing nothing. Leaves the audit alone: configure()'s.
+    message), changing nothing.
 
     Going live is all or nothing (Task 2 review M2; our design): a raise
     part-way (a registration, a push) takes back every row it made
@@ -648,21 +636,16 @@ def _require_live() -> None:
             "live")
 
 
-def audit_enabled() -> bool:
-    return _audit
-
-
 def _unconfigure() -> None:
     """Tests only: back to the state before the first configure(), so a test
     can reach configure()'s failure paths and the deferred registration
     (Stage 7a §2.3). Every row is forgotten first (forget_rows, then the
     mirror cleared): an object has a row only while the mirror is live."""
-    global _enabled, _audit
+    global _enabled
     forget_rows()
     if available():
         _h.combat_clear()
     _enabled = False
-    _audit = False
 
 
 def reset() -> None:
@@ -670,14 +653,11 @@ def reset() -> None:
     in the engine calls it). The mirror stays live and every row with it
     (Stage 7a §2.3): only `_unconfigure` (tests) goes back before
     configure()."""
-    global _audit
     if hasattr(_h, "aitree_roster_no_row"):
         from engine.appc import ai_driver
         ai_driver.reset_roster_refusals()
-    _audit = False
     for k in _k1_no_fire_py:
         _k1_no_fire_py[k] = 0
-    _failures.clear()
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     _owned_arm_failures["arm_refused"] = 0
@@ -895,7 +875,7 @@ def counts() -> dict:
     included; _dauntless_host.fire_fallback_counts): every hand-back of a
     native fire body to the Python it stands for -- StartFiring's prescan
     (prescan_pending, _system_row, _ship_row, _target_row,
-    _audit, _sets, _kind, _gate_row: the rows could not answer
+    _sets, _kind, _gate_row: the rows could not answer
     every gate, so the old body called them by name), the K1 session's
     target-list read made in Python (session_target_list) and
     subsystems_hidden's (hidden_*). In stock play
@@ -1230,26 +1210,6 @@ class NativeField:
         else:
             fn = _h.combat_set_i
         _call(obj, fn, h, _fid(self._key), v)
-
-    def _matches(self, value, mirrored) -> bool:
-        try:
-            v = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            return False
-        if self._type is float:
-            return v.hex() == float(mirrored).hex()
-        if self._type is set:
-            return sorted(set(v)) == mirrored
-        if self._type is OFFSET:
-            if mirrored is None:
-                return v == []
-            return _hexes(v) == _hexes(mirrored)
-        return v == mirrored
-
-
-def _hexes(values) -> tuple:
-    return tuple(float(x).hex() for x in values)
-
 
 
 #: An armed scalar's Python type in the C read (OwnedDescr's `_c_sub`), by
@@ -1658,9 +1618,6 @@ class _OwnedAggregate(OwnedField):
 
     def _read_view(self, h):
         return self._read(h)
-
-    def audit(self, value, row) -> bool:
-        return True     # the row is the only copy: nothing to compare
 
 
 class OwnedFloatList(_OwnedAggregate):
@@ -3288,9 +3245,6 @@ class NativeRefField(NativeField):
         # the stale one was dropped).
         _h.combat_set_ref(h, _fid(self._key), self._ref(value))
 
-    def _matches(self, value, mirrored) -> bool:
-        return self._ref(value) == mirrored
-
 
 def _handle_of(value, target: str) -> int:
     """`value`'s row handle if it is a registered row of kind `target`, else
@@ -3759,8 +3713,7 @@ def forget_rows() -> None:
 # drain() applies them, frees first, each in recorded order. Drain points:
 # the start of each kernel session (no-op while one is open: a nested
 # session's start never frees under its parent), host_loop's tick boundary,
-# the GameLoop's own end-of-tick, a paused frame (host_loop.run), the
-# per-tick mirror audit (DAUNTLESS_NATIVE_AUDIT, GameLoop.tick), both
+# the GameLoop's own end-of-tick, a paused frame (host_loop.run), both
 # mission swaps and reset(). forget_rows() (run BEFORE a test's combat_clear
 # rebuilds the mirror) applies no pending row free or push, only the
 # transform-slot frees.
@@ -5884,324 +5837,6 @@ def torpedo_visual_changed(t) -> None:
     except Exception:
         pass            # unreadable: no record; the push below clears the row's
     _h.torpedo_row_push_visual(t)
-
-
-def _audit_torpedoes() -> None:
-    """Every torpedo row against its Python object, and (when the table is
-    not dirty) the row order against `_active`."""
-    proj = sys.modules.get("engine.appc.projectiles")
-    if proj is None:
-        return
-    torps, seen = [], set()
-    for t in proj._active:
-        if isinstance(t, proj.Torpedo) and id(t) not in seen:
-            seen.add(id(t))
-            torps.append(t)
-    if not _h.torpedo_table_is_dirty() and list(_h.combat_torp_handles()) != [
-            t.__dict__.get("_k3_row") for t in torps]:
-        _failures.append(("Torpedo", "order"))
-    for t in torps:
-        h = t.__dict__.get("_k3_row")
-        if h is None:
-            continue
-        try:
-            row = _h.combat_torp_dump(h)
-        except ValueError:
-            _failures.append(("Torpedo", "row"))
-            continue
-        # Every member is the row's only copy (torpedoes_native.h): only
-        # the visual record has a Python source to compare.
-        if not _torp_visual_matches(t, row["visual"]):
-            _failures.append(("Torpedo", "visual"))
-
-
-# The 21-tuple's keys, in combat_torp_set_visual order (combat_torp_dump's
-# "visual" dict).
-_TORP_VISUAL_KEYS = (
-    "core_texture", "glow_texture", "flares_texture", "core_color",
-    "glow_color", "flares_color", "shell_color", "bolt_core_color",
-    "core_size_a", "core_size_b", "glow_size_a", "glow_size_b", "glow_size_c",
-    "num_flares", "flares_size_a", "flares_size_b", "id", "is_disruptor",
-    "bolt_length", "bolt_width", "light_base")
-
-
-def _torp_visual_matches(t, got) -> bool:
-    """The row's visual record against the torpedo re-read now. No cached
-    record (no model, or one that could not be read): the row holds none.
-    A cached one the binding could not take (an int past int64): none
-    either. Else every field equal, floats by hex -- so a visual changed
-    after Create*Model shows here: the feed reads the record, not the
-    torpedo (spec Part A)."""
-    if "_vis_native" not in t.__dict__:
-        return got is None
-    try:
-        v = _torp_visual_record(t)
-        v = v[:16] + (int(t._id),) + v[16:]
-    except Exception:
-        return False
-    if got is None:
-        return not all(-2 ** 63 <= v[i] < 2 ** 63 for i in (13, 16))
-
-    def same(a, b):
-        if isinstance(a, tuple):
-            return len(a) == len(b) and all(map(same, a, b))
-        if type(a) is float or type(b) is float:
-            return float(a).hex() == float(b).hex()
-        return a == b
-
-    return all(same(w, got[k]) for k, w in zip(_TORP_VISUAL_KEYS, v))
-
-
-# ── Audit ────────────────────────────────────────────────────────────────────
-
-def audit_mirror() -> None:
-    """Compare every live row with its Python object; each disagreeing field
-    appends (type name, field) to the failures."""
-    for h, obj in row_objects():
-        d = obj.__dict__
-        if _h.handle_of(obj) != h:
-            continue
-        try:
-            row = _h.combat_dump(h)
-        except ValueError:
-            continue
-        name = type(obj).__name__
-        expected = dict(_flags(obj, h))
-        # A property template's record has no Python copy (C runtime phase 2
-        # Task 7: its C setters write it): only its slot-0 launch, a cache
-        # of Python's projectile resolve, is checked (below).
-        if ((h >> _KIND_SHIFT) == _kind("Subsystem")
-                and expected["weapon_kind"] == 6):
-            # Resolved afresh, NOT from the cache the push used: a stale cache
-            # would otherwise agree with the stale row.
-            from engine.appc import weapon_subsystems as ws
-            ok, speed, life = ws.resolve_pulse_module_params(
-                ws.pulse_module_script(obj))
-            expected.update(module_ok=ok, launch_speed=speed, lifetime=life)
-        if (h >> _KIND_SHIFT) == _kind("Property") and not _pulse_stale \
-                and _is_weapon_system_property(obj):
-            # As an ammo type's (below); not inside THE P6 WINDOW, where the
-            # row keeps the launch it had until the next K1 entry (M8.3).
-            from engine.appc import weapon_subsystems as ws
-            script = _h.property_torpedo_script(obj, 0)
-            if not script:
-                state, speed = ws.LAUNCH_UNRESOLVED, 0.0
-            elif script in ws._tube_launch_cache:
-                state, speed = ws.tube_launch_params(
-                    ws._projectile_modules.get(script))
-            else:
-                state, speed = ws.LAUNCH_UNCACHED, 0.0
-            expected.update(slot0_launch_state=state,
-                            slot0_launch_speed=float(speed))
-        if (h >> _KIND_SHIFT) == _kind("Ammo") and not _pulse_stale:
-            # Resolved afresh from the module the cache entry was read from
-            # (a stale cache entry would otherwise agree with a stale row).
-            # Not inside THE P6 WINDOW (the property's note above).
-            from engine.appc import weapon_subsystems as ws
-            script = d.get("_script")
-            if not script:
-                state, speed = ws.LAUNCH_UNRESOLVED, 0.0
-            elif script in ws._tube_launch_cache:
-                state, speed = ws.tube_launch_params(
-                    ws._projectile_modules.get(script))
-            else:
-                state, speed = ws.LAUNCH_UNCACHED, 0.0
-            expected.update(ammo_launch_state=state,
-                            ammo_launch_speed=float(speed))
-        if (h >> _KIND_SHIFT) == _kind("Object") and row["py_id"] != id(obj):
-            _failures.append((name, "py_id"))
-        for field, v in expected.items():
-            got = row[field]
-            if isinstance(v, float):
-                ok = v.hex() == float(got).hex()
-            else:
-                ok = v == got
-            if not ok:
-                _failures.append((name, field))
-        for attr, field in _fields_of(type(obj)):
-            if isinstance(field, OwnedField):
-                continue        # the row is the only copy (Stage 3a)
-            if attr not in d:
-                continue
-            value = d[attr]
-            audit = getattr(field, "audit", None)   # a field of several rows
-            if audit is not None:
-                ok = audit(value, row)
-            else:
-                ok = field._matches(value, row[field._dump_key])
-            if not ok:
-                _failures.append((name, attr))
-        if (h >> _KIND_SHIFT) == _kind("Set"):
-            _audit_set(obj, row, name)
-        elif (h >> _KIND_SHIFT) == _kind("Object"):
-            if expected.get("is_ship_class"):
-                _audit_posed(obj, row, name, expected["has_posed_parts"])
-            _audit_art(obj, h, row, name)
-        elif (h >> _KIND_SHIFT) == _kind("Subsystem"):
-            _audit_slot(obj, row, name)
-            # A pulse weapon: `_watch_checks` is owned since Stage 7b (never
-            # in the dict), its mirrored charge watcher slot is.
-            if "_charge_watcher" in d:
-                _audit_watch_checks(obj, row, name)
-    _audit_torpedoes()
-    _audit_globals()
-    # The rigs are the rig store's own pushes (C runtime phase 2 Task 16:
-    # articulation_native.h THE RIG STORE): no Python copy to compare.
-    if _h.combat_part_gen() != _part_gen:
-        _failures.append(("globals", "part_gen"))
-
-
-def _audit_art(obj, h, row, name) -> None:
-    """Articulation's per-ship inputs and state (Stage 3c Tasks 11-13): the
-    severed parts, and the state. The leaf and the state are the record's
-    members (C runtime phase 2 Task 16: no Python copy to compare), so only
-    the state's unrepresentable mark is checked: no write can set it."""
-    d = obj.__dict__
-    try:
-        detached = sorted({str(n) for n in (d.get("_parts_detached") or ())})
-    except TypeError:
-        detached = []
-    if row["art_detached"] != detached:
-        _failures.append((name, "art_detached"))
-    if _h.combat_art_state(h)[2]:
-        _failures.append((name, "art_state"))
-
-
-def _pose_rows(entries) -> list:
-    return [(_hexes(r), _hexes(t), bool(i), bool(d))
-            for r, t, i, d in entries]
-
-
-def _audit_posed(ship, row, name, flag) -> None:
-    """The pose table (MAP R10, from when the Python tick_ship ran: one
-    that raised mid-loop left its in-place writes unpushed; the table is
-    still compared against the pose state) and the mount order."""
-    try:
-        want = (_pose_table(ship, _pose_names(ship)) if flag else [])
-    except (TypeError, ValueError, OverflowError, IndexError):
-        _failures.append((name, "part_poses"))
-    else:
-        if _pose_rows(want) != _pose_rows(row["part_poses"]):
-            _failures.append((name, "part_poses"))
-    if row["mount_order"] != _mount_order(ship):
-        _failures.append((name, "mount_order"))
-
-
-def _audit_slot(sub, row, name) -> None:
-    """A slot stamped with the current generation must name the part Python
-    resolves now, as an index into the owning ship's current table. A stale
-    stamp is never read, and neither is any slot of a ship whose table is
-    empty (has_posed_parts 0)."""
-    if row["part_gen"] != _part_gen:
-        return
-    ship = sub._climb_to_ship() if hasattr(type(sub), "_climb_to_ship") \
-        else None
-    if ship is None or _slot_of(ship) is None or not _posed_flag(ship):
-        return
-    leaf = _leaf_known(ship)
-    if leaf is None or _part_slot(leaf, _pose_names(ship), sub) \
-            != row["part_slot"]:
-        _failures.append((name, "part_slot"))
-
-
-def _audit_watch_checks(weapon, row, name) -> None:
-    """A pulse weapon's `_watch_checks` is its adopted charge watcher's
-    check count (ruling T10-2: written by the watcher's Add/RemoveRangeCheck
-    in C): the row must hold the count the watcher has NOW, so a check added
-    or removed behind the watcher's methods is caught. The watcher's value
-    is the row's `_watch_value`, so it must keep no `_value` of its own: one
-    there is a shadow copy no read of the row sees."""
-    watcher = weapon.__dict__.get("_charge_watcher")
-    checks = getattr(watcher, "_checks", None)
-    if not isinstance(checks, dict) or row["_watch_checks"] != len(checks):
-        _failures.append((name, "_watch_checks"))
-    if "_value" in getattr(watcher, "__dict__", {}):
-        _failures.append((name, "_watch_value"))
-
-
-def _audit_set(pSet, row, name) -> None:
-    from engine.appc import contact_index
-    ships = [_list_entry(o) for o in contact_index.ships_in(pSet)]
-    nebulae = [_list_entry(o) for o in contact_index.nebulae_in(pSet)]
-    if row["ships"] != ships:
-        _failures.append((name, "ships"))
-    if row["nebulae"] != nebulae:
-        _failures.append((name, "nebulae"))
-    found = _resolve_frame(pSet)
-    if found is None or found is _UNRESOLVABLE:
-        want = (REF_NONE if found is None else REF_UNREPRESENTABLE, 0,
-                _ZERO, _ZERO)
-    else:
-        system, prof, anchor, star = found
-        ent = _profiles.get(system)
-        ph = ent[1] if ent is not None and ent[0] is prof else None
-        want = (ph, 1, anchor, star)
-        if ph is not None:
-            try:
-                prow = _h.combat_dump(ph)
-                rows, full = _profile_rows(prof)
-            except (TypeError, ValueError, OverflowError):
-                prow = None
-            if prow is None or (
-                    [_hexes(r) for r in prow["rows"]]
-                    != [_hexes(r) for r in rows]
-                    or float(prow["full_concealment"]).hex()
-                    != full.hex()):
-                _failures.append((name, "profile.rows"))
-    # The frames table on the row (Stage 11+12 Task A3): frame_of again.
-    try:
-        f = _frames().frame_of(pSet)
-    except Exception:  # noqa: BLE001 - the door wrote it unresolved
-        want_frame = (FRAME_UNRESOLVED, _ZERO)
-    else:
-        want_frame = ((_h.frame_system_id(f.key[1]),
-                       tuple(float(c) for c in f.anchor_gu))
-                      if f.key[0] == "system" else (FRAME_OWN, _ZERO))
-    if row["set_frame_sys"] != want_frame[0]:
-        _failures.append((name, "set_frame_sys"))
-    if _hexes(row["set_frame_anchor"]) != _hexes(want_frame[1]):
-        _failures.append((name, "set_frame_anchor"))
-    import App
-    from engine.appc import sets as _sets
-    _sets.current_manager_sync()
-    member = any(s is pSet for s in App.g_kSetManager._sets.values())
-    if row["set_in_manager"] != int(member):
-        _failures.append((name, "set_in_manager"))
-    got = (row["profile"], row["mapped"], row["anchor"], row["star"])
-    if got[:2] != want[:2]:
-        _failures.append((name, "profile"))
-    if _hexes(got[2]) != _hexes(want[2]):
-        _failures.append((name, "anchor"))
-    if _hexes(got[3]) != _hexes(want[3]):
-        _failures.append((name, "star"))
-
-
-def _audit_globals() -> None:
-    got = _h.combat_dump_globals()
-    for key, v in _globals().items():
-        g = got[key]
-        ok = (v.hex() == float(g).hex()) if isinstance(v, float) else v == g
-        if not ok:
-            _failures.append(("globals", key))
-
-
-def audit_failures() -> list:
-    return _failures
-
-
-def _describe(obj) -> str:
-    get_id = getattr(type(obj), "GetObjID", None)
-    tag = get_id(obj) if get_id is not None else id(obj)
-    return "%s#%s" % (type(obj).__name__, tag)
-
-
-def record_call_failure(fn_name, observer, target, python_answer,
-                        native_answer) -> None:
-    """Under audit, a dispatched call whose native answer differs from the
-    Python's: (fn_name, observer, target, python, native). The objects are
-    named, never held."""
-    _failures.append((fn_name, _describe(observer), _describe(target),
-                      python_answer, native_answer))
 
 
 # ── Dispatch (engine/appc/sensor_detection.py, sensor_occlusion.py) ──────────

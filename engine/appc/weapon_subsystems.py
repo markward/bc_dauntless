@@ -390,7 +390,7 @@ def pulse_module(script):
 
 
 def resolve_pulse_module_params(script) -> tuple:
-    """pulse_module_params without the cache (the audit's independent answer)."""
+    """pulse_module_params without the cache: a fresh resolve."""
     return _resolve_pulse_module(script)[1]
 
 
