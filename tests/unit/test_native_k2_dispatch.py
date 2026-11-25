@@ -1348,8 +1348,7 @@ def _aim_galaxy_at_a_rowless(mp, w, cls):
     with mp.context() as m:
         m.setattr(nc, "register", lambda *a, **k: None)
         ghost = cls()
-    assert handle_of(ghost) is None
-    assert type(ghost) not in nc._k2_seen_set
+    assert handle_of(ghost) is None     # never seen: no row, no class flags
     system = w.ships["Galaxy"].GetPhaserSystem()
     for i in range(system.GetNumWeapons()):
         _sm.put(system.GetWeapon(i), _target=ghost)
@@ -1458,24 +1457,37 @@ def test_a_host_bindings_test_double_is_not_honoured(monkeypatch):
 
 
 def test_forget_rows_forgets_the_seen_classes():
-    """The conftest's mirror wipe (forget_rows, then combat_clear: an owned
-    field's value is read back from its row first) forgets the
-    classes seen before it: with no row left, none has been seen (a test's
-    class, here, must not outlive its test in _k2_seen)."""
+    """The conftest's mirror wipe (forget_rows, then combat_clear) leaves
+    nothing holding a class it had a row of: a test's class, here, does not
+    outlive its test. (Registration once kept every class with a row in a
+    list, `_k2_seen`; it went with T20 slice 20-E, and nothing else may
+    take its place.)"""
+    import gc
+    import weakref
+    from engine.appc import ship_lifecycle
     from engine.appc.ships import ShipClass
+    from engine.core import ids
 
     class _TestOnlyShip(ShipClass):
         def GetWorldRotation(self):     # a stood-in name, from a test
             return ShipClass.GetWorldRotation(self)
 
     nc.configure({})
-    _TestOnlyShip()
-    assert _TestOnlyShip in nc._k2_seen
-    assert _TestOnlyShip in nc._k2_seen_set
+    ship = _TestOnlyShip()
+    assert handle_of(ship) is not None      # the class had a row
+    ref = weakref.ref(_TestOnlyShip)
+    for h, o in nc.row_objects():
+        if getattr(o, "GetParentShip", lambda: None)() is ship:
+            ids.unregister(o.GetObjID())
+    ids.unregister(ship.GetObjID())
+    ship_lifecycle.forget(ship)
+    del ship, o
     nc.forget_rows()
     _h.combat_clear()
-    assert _TestOnlyShip not in nc._k2_seen
-    assert _TestOnlyShip not in nc._k2_seen_set
+    nc.configure({})
+    del _TestOnlyShip
+    gc.collect()
+    assert ref() is None
 
 
 # ── Posed parts (native-combat posed parts, Task 4) ─────────────────────────

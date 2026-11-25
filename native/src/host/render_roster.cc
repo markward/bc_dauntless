@@ -12,6 +12,7 @@
 
 #include <pybind11/stl.h>
 
+#include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/render_feed.h"
 #include "hide_mask.h"
@@ -150,6 +151,17 @@ EntryRef find_key(PyObject* key) {
 }
 
 const std::list<EntryRef>& entries() { return st().order; }
+
+int rehandle(PyObject* key, std::int64_t handle) {
+    try {
+        door_check("render_roster_rehandle");
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    if (Entry* e = find(key)) e->handle = handle;
+    return 0;
+}
 
 void find_by_value(PyObject* v, std::vector<Entry*>& out) {
     out.clear();
@@ -296,11 +308,11 @@ void install(py::module_& m) {
     m.def(
         "render_roster_rehandle",
         [](const py::object& key, std::int64_t handle) {
-            door_check("render_roster_rehandle");
-            if (Entry* e = find(key.ptr())) e->handle = handle;
+            if (rehandle(key.ptr(), handle) < 0) throw py::error_already_set();
         },
         py::arg("key"), py::arg("handle"),
-        "`key` was given an Object row (native_combat._register_row).");
+        "`key` was given an Object row (registration: row_register.cc calls "
+        "the body, render_roster.h rehandle).");
     m.def(
         "render_roster_reset",
         [] {

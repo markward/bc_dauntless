@@ -66,6 +66,17 @@ call of native_combat's), and EVERY registered row is bound with ONE
 handle reads (``handle_of``, formerly instance-dict reads the recorder
 never saw) are left out. The sequence WITHOUT the bind calls is the one
 recorded before (its digests unchanged).
+
+T20 slice 20-E made registration ONE C call (``native_combat.register`` is
+``_dauntless_host.native_register``, native/src/host/row_register.h), so a
+row's ``combat_register``, ``combat_row_bind``, ``set_index_set_handle``
+and (an Object's) ``render_roster_rehandle`` are no longer calls through
+``native_combat._h``: C makes them. The recorder logs each registration
+that made a row as ONE ``native_register`` entry (a spy on the name the
+constructors call, at the registration's start). No digest was recorded
+again: with each entry put back as the calls the deleted Python made
+(``_registration_as_python``), the sequence is the one pinned before, call
+for call, and every digest below is asserted on that form.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import collections
@@ -157,6 +168,11 @@ def _normalise(calls):
             continue
         if name == "combat_register":
             out.append((name, kinds[args[0]], handle(result)))
+            continue
+        if name == "native_register":
+            # T20 slice 20-E: one registration that made a row (the spy's
+            # entry): its kind, the object's type name, its row.
+            out.append((name, args[1], value(args[0]), obj(args[0])))
             continue
         if name == "ai_node_init":
             # Stage 9+10 Task A3: an AI node's whole row in one call.
@@ -281,6 +297,26 @@ def _arriving_as_python(seq):
     return out
 
 
+def _registration_as_python(seq):
+    """`seq` as the deleted Python registration made it (T20 slice 20-E):
+    each `native_register` entry the host calls `_register_row` made at
+    that place, in its order -- the row, its bind, the set index's handle
+    and, for an Object, the render roster's. The 20-E evidence: nothing but
+    WHO makes these four calls changed."""
+    out = []
+    for c in seq:
+        if c[0] != "native_register":
+            out.append(c)
+            continue
+        _name, kind, type_name, h = c
+        out.append(("combat_register", kind, h))
+        out.append(("combat_row_bind", h, type_name, None))
+        out.append(("set_index_set_handle", type_name, h, None))
+        if kind == "Object":
+            out.append(("render_roster_rehandle", type_name, h, None))
+    return out
+
+
 def _sha(seq) -> str:
     """The sha256 of a normalised sequence's repr."""
     return hashlib.sha256(repr(seq).encode()).hexdigest()
@@ -293,6 +329,21 @@ def _build_fed_attack(monkeypatch):
     monkeypatch.setattr(nc, "_h", rec)
     # The row init is engine.appc.ai's call (Stage 9+10 Task A3).
     monkeypatch.setattr(ai, "_h", rec)
+    # Registration is C (T20 slice 20-E): its host calls never pass through
+    # `nc._h`. Each one that makes a row is logged as one entry, where it
+    # starts (the constructors call `native_combat.register` by name).
+    real_register = nc.register
+
+    def register(obj, kind):
+        entry = ("native_register", (obj, kind), None)
+        rowless = handle_of(obj) is None
+        rec.calls.append(entry)
+        try:
+            return real_register(obj, kind)
+        finally:
+            if not (rowless and handle_of(obj) is not None):
+                rec.calls.remove(entry)         # it made no row
+    monkeypatch.setattr(nc, "register", register)
     gc.collect()
     gc.disable()        # no finaliser of an older object runs in the window
     try:
@@ -308,6 +359,7 @@ def _build_fed_attack(monkeypatch):
     rec.calls.clear()
     monkeypatch.setattr(nc, "_h", rec._real)
     monkeypatch.setattr(ai, "_h", rec._real)
+    monkeypatch.setattr(nc, "register", real_register)
     nc._forget_available()
     return builder, seq
 
@@ -330,6 +382,17 @@ def test_fed_attack_construction_makes_no_ai_host_call(monkeypatch):
     number: one registration and bind per Object row."""
     builder, seq = _build_fed_attack(monkeypatch)
     try:
+        # T20 slice 20-E: registration's four host calls are C's own now --
+        # none passes through `_h` -- and each registration is one entry.
+        made = collections.Counter(c[0] for c in seq)
+        assert not set(made) & {"combat_register", "combat_row_bind",
+                                "set_index_set_handle",
+                                "render_roster_rehandle"}, made
+        assert [c[1] for c in seq if c[0] == "native_register"] == \
+            ["Object"] * EXPECTED_COUNTS["combat_register"]
+        # Everything below reads the sequence with those calls put back as
+        # the deleted Python made them: the pinned one, call for call.
+        seq = _registration_as_python(seq)
         names = collections.Counter(c[0] for c in seq)
         assert not set(names) & _AI_CALLS, sorted(set(names) & _AI_CALLS)
         objects = sum(1 for c in seq if c[:2] == ("combat_register", "Object"))

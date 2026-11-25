@@ -378,20 +378,48 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     the refusal used was a class hiding a mirrored field behind a property;
     that check went with the descriptors, decision G1-5.)"""
     from engine.appc.nebula import MetaNebula
+    from engine.appc.objects import ObjectClass
     store = _store()
+    # An Object row made and freed: its index is the next one the mirror
+    # hands out, so a row the refused registration took would be seen.
+    probe = ObjectClass()
+    index = handle_of(probe) & 0xFFFFFFFF
+    _forget_id(probe)
+    del probe
     gc.collect()
     nc.drain()
     before = store.live_count()
     with _spied() as log:
-        # native_combat.register sees another thread; the C init runs on
-        # this one, so the object gets as far as its transform slot.
-        monkeypatch.setattr(nc, "_is_main_thread", lambda: False)
-        with pytest.raises(RuntimeError, match="off the main thread"):
+        # Registration (C) sees another thread: THE main-thread test is
+        # told no thread is the main one for exactly the constructor's
+        # register call. The C init before it runs as on the main thread,
+        # so the object gets as far as its transform slot.
+        from tests.helpers import main_thread
+        real = nc.register
+
+        def register(obj, kind):
+            main_thread.set_ident(-1)
+            try:
+                return real(obj, kind)
+            finally:
+                main_thread.restore()
+        monkeypatch.setattr(nc, "register", register)
+        with pytest.raises(RuntimeError,
+                           match=r"native_combat\.register\(MetaNebula, 'Object'\) "
+                                 r"off the main thread"):
             MetaNebula()
         monkeypatch.undo()
+        # No row was made (registration is C: its row would not pass
+        # through the spy): the next Object row still gets the probe's
+        # index, before any drain could hand a taken one back.
+        after = ObjectClass()
+        assert handle_of(after) & 0xFFFFFFFF == index
+        _forget_id(after)
+        h_after = handle_of(after)
+        del after
         gc.collect()
         nc.drain()
-    assert log == []                        # no row was made
+    assert [e[:2] for e in log] == [("combat_unregister", h_after)]
     assert store.live_count() == before
 
 

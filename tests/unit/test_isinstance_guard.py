@@ -188,6 +188,12 @@ ALLOW = {
      's.ptr(), set_cls.ptr()'):
         (1, "frames.py's isinstance(s, SetClass), a Python class: the set's row is by "
             "frames_rows::handle_of, which answers 'no row'"),
+    (_H + "row_register.cc", "push_pending", "PyObject_IsInstance",
+     'obj.ptr(), ship_class.ptr()'):
+        (1, "configure()'s second pass, the deleted _push_pending's isinstance(obj, "
+            "ShipClass): it only chooses whether native_combat.push_mount_order (Python, "
+            "by name) and travel::push_arriving (which checks the real type itself) are "
+            "called; no record is read here"),
     (_H + "ships_native.cc", "attach_subsystem", "PyObject_IsInstance",
      's, powered.get()'):
         (1, "_attach_subsystem: a PoweredSubsystem joins the consumers list"),

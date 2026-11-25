@@ -67,6 +67,7 @@ set(HOST_BINDINGS_SOURCES
     instance_id_type.cc
     store_offmain.cc
     offmain_queue.cc
+    row_register.cc
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc
@@ -292,6 +293,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     rocks_native.cc
     promotion_native.cc
     shuttle_native.cc
+    row_register.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

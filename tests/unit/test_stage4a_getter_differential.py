@@ -493,8 +493,8 @@ _WINDOW_PROBE = """
     menu = characters._NULL_MENU
     assert (h.handle_of(menu) is not None) == %r, sorted(menu.__dict__)
     if h.handle_of(menu) is None:
-        ent = native_combat._pending_rows.get(id(menu))
-        assert ent is not None and ent[0]() is menu, ent
+        ent = [k for o, k in h.test_pending_rows() if o is menu]
+        assert ent == ["Object"], ent
         native_combat.configure()
     row = h.combat_dump(h.handle_of(menu))
     assert row["obj_id"] == menu.__dict__["_obj_id"], (row["obj_id"], menu.__dict__)

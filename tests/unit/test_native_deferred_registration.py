@@ -206,7 +206,7 @@ def test_a_collected_pending_object_gets_no_row():
     ids.unregister(sub.GetObjID())
     del sub
     gc.collect()
-    assert not nc._pending_rows
+    assert _h.test_pending_rows() == []
     nc.configure({})
     assert _rows_but_templates() == []
 
@@ -322,11 +322,23 @@ def _assert_no_unpushed_row(objs):
         assert handle_of(o) is None, o
 
 
-@pytest.mark.parametrize("fn_name,after", [("_register_row", 1),
-                                           ("_push_all", 1)],
+def _fail_second_registration(monkeypatch):
+    """The second pending object's registration raises between its row and
+    the bind (the C fault point; the registration is C, so no Python name
+    is there to patch)."""
+    _h.cxx_set_fault("register.after_row", "boom", None, 1)
+    return pytest.raises(RuntimeError, match="^boom$")
+
+
+def _fail_second_push(monkeypatch):
+    _fail_once(monkeypatch, "_push_all", 1)
+    return pytest.raises(_Boom)
+
+
+@pytest.mark.parametrize("arm", [_fail_second_registration, _fail_second_push],
                          ids=["registration", "push"])
 def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
-        monkeypatch, fn_name, after):
+        monkeypatch, arm):
     """M2: a raise half-way through the first configure() (an object's
     registration, or one's push) leaves the mirror unconfigured with every
     pending object row-less and still pending; the next configure()
@@ -337,17 +349,215 @@ def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
     for i, s in enumerate(subs):
         s.SetBaseSensorRange(100.0 + i)
         _sm.put(s, _condition=0.25 * (i + 1))          # owned: the dict, no row
-    _fail_once(monkeypatch, fn_name, after)
-    with pytest.raises(_Boom):
+    rows = _h.combat_row_objects()
+    with arm(monkeypatch):
         nc.configure({})
+    _h.cxx_set_fault(None)
     assert not nc._enabled
     _assert_no_unpushed_row(subs)
+    assert _h.combat_row_objects() == rows          # every row taken back
+    assert [o for o, _k in _h.test_pending_rows() if o in subs] == subs
     for i, s in enumerate(subs):
         assert _sm.get(s, '_condition') == 0.25 * (i + 1)   # the dict, unchanged
     monkeypatch.undo()
     nc.configure({})
-    assert nc._enabled and not nc._pending_rows
+    assert nc._enabled and _h.test_pending_rows() == []
     for i, s in enumerate(subs):
         row = _dump(s)
         assert row["_base_sensor_range"] == 100.0 + i
         assert row["_condition"] == 0.25 * (i + 1)
+
+
+def test_a_registration_that_fails_at_the_bind_frees_its_row():
+    """The row is made, then the bind fails (the fault point between them):
+    no object owns the row, so its free is recorded and the next drain
+    frees it -- never at once, the free list's order decides later handles
+    -- and the object is left row-less."""
+    from engine.appc.subsystems import SensorSubsystem
+    nc.configure({})
+    gc.collect()
+    nc.drain()
+    probe = SensorSubsystem("Probe")
+    h_probe = handle_of(probe)
+    _h.combat_dump(h_probe)
+    _h.cxx_set_fault("register.after_row", "no bind")
+    try:
+        with pytest.raises(RuntimeError, match="^no bind$"):
+            SensorSubsystem("Unbound")
+    finally:
+        _h.cxx_set_fault(None)
+    gc.collect()
+    frees = [f[0] for f in nc.pending_frees() if f[0] is not None]
+    assert len(frees) == 1
+    lost = frees[0]
+    assert lost != h_probe and (lost >> nc._KIND_SHIFT) == nc._kind("Subsystem")
+    _h.combat_dump(lost)                # still a row: freed at the drain
+    assert _h.combat_row_object(lost) is None
+    nc.drain()
+    with pytest.raises(ValueError):
+        _h.combat_dump(lost)
+    # The freed index is the next one handed out.
+    again = SensorSubsystem("Again")
+    mask = (1 << 32) - 1
+    assert handle_of(again) & mask == lost & mask
+
+
+# ── THE PENDING LIST and the C registration's order (row_register.h; T20
+# slice 20-E) ───────────────────────────────────────────────────────────────
+
+def _waiting(objs):
+    """[(index in objs, kind)] for the pending entries that are `objs`',
+    in pending order."""
+    return [(i, k) for o, k in _h.test_pending_rows()
+            for i, x in enumerate(objs) if x is o]
+
+
+def test_a_pending_object_keeps_its_place_and_its_first_kind():
+    from engine.appc.sets import SetClass_Create
+    from engine.appc.subsystems import SensorSubsystem
+    nc._unconfigure()
+    objs = [SensorSubsystem("First"), SetClass_Create(), SensorSubsystem("Third")]
+    assert _waiting(objs) == [(0, "Subsystem"), (1, "Set"), (2, "Subsystem")]
+    nc.register(objs[0], "Subsystem")       # again: where it was
+    nc.register(objs[1], "Object")          # again, another kind: the first
+    assert _waiting(objs) == [(0, "Subsystem"), (1, "Set"), (2, "Subsystem")]
+    nc.configure({})
+    assert _h.test_pending_rows() == []
+    kinds = [handle_of(o) >> nc._KIND_SHIFT for o in objs]
+    assert kinds == [nc._kind("Subsystem"), nc._kind("Set"), nc._kind("Subsystem")]
+
+
+def test_configure_pushes_the_sets_first_and_keeps_each_groups_order(monkeypatch):
+    """The rows are made in pending order; the pushes run Sets first (a
+    set's frame row exists before an object names its set), each group in
+    the order it was built."""
+    from engine.appc.objects import PhysicsObjectClass
+    from engine.appc.sets import SetClass_Create
+    from engine.appc.subsystems import SensorSubsystem
+    from engine.appc.weapon_subsystems import TorpedoAmmoType
+    nc._unconfigure()
+    objs = [TorpedoAmmoType("Photon"), SetClass_Create(), SensorSubsystem("S"),
+            SetClass_Create(), PhysicsObjectClass()]
+    pushed = []
+    real = nc._push_all
+
+    def push_all(obj, h):
+        pushed.extend(i for i, x in enumerate(objs) if x is obj)
+        return real(obj, h)
+    monkeypatch.setattr(nc, "_push_all", push_all)
+    nc.configure({})
+    assert pushed == [1, 3, 0, 2, 4]
+    made = [o for _h2, o in nc.row_objects() if any(o is x for x in objs)]
+    assert all(a is b for a, b in zip(made, objs)) and len(made) == len(objs)
+
+
+def test_a_pending_object_dying_while_the_rows_are_made_is_skipped(monkeypatch):
+    """The walk reads its own copy of the list: an entry whose object dies
+    while an earlier row is being made (here, in the posed-part callout,
+    with a collection) is passed over, and nothing reads a dropped entry."""
+    from engine.appc.objects import PhysicsObjectClass
+    from engine.core import ids
+    nc._unconfigure()
+    first, doomed, last = (PhysicsObjectClass() for _ in range(3))
+    held = {"doomed": doomed}
+    del doomed
+    seen = []
+    real = nc._part_registered
+
+    def part_registered(obj, h):
+        seen.append(obj)
+        victim = held.pop("doomed", None)
+        if victim is not None:
+            ids.unregister(victim.GetObjID())
+            del victim
+            gc.collect()
+        return real(obj, h)
+    monkeypatch.setattr(nc, "_part_registered", part_registered)
+    nc.configure({})
+    assert seen == [first, last]
+    assert handle_of(first) is not None and handle_of(last) is not None
+    assert _h.test_pending_rows() == []
+
+
+def test_a_pending_objects_entry_goes_when_it_dies():
+    """The entry holds its object weakly and leaves with it (the weak
+    reference's callback): nothing of it is kept until the next configure().
+    Seen through the entry's own reference to its kind."""
+    from engine.appc.subsystems import SensorSubsystem
+    from engine.core import ids
+    nc._unconfigure()
+    kind = "".join(["Sub", "system"])       # this test's own str object
+    count = sys.getrefcount(kind)
+    sub = SensorSubsystem("Short lived")    # pending under the literal
+    _h.combat_pending_clear()
+    nc.register(sub, kind)
+    assert sys.getrefcount(kind) == count + 1
+    assert _waiting([sub]) == [(0, "Subsystem")]
+    ids.unregister(sub.GetObjID())
+    del sub
+    gc.collect()
+    assert sys.getrefcount(kind) == count
+    assert _h.test_pending_rows() == []
+
+
+def test_a_pending_object_that_got_a_row_meanwhile_is_passed_over(monkeypatch):
+    """configure() makes a row only for a pending object that has none: one
+    that got its row while it waited keeps that row."""
+    from engine.appc.subsystems import SensorSubsystem
+    nc._unconfigure()
+    early, late = SensorSubsystem("Early"), SensorSubsystem("Late")
+    with monkeypatch.context() as m:
+        m.setattr(nc, "_enabled", True)
+        nc.register(early, "Subsystem")         # live for this one call
+    h = handle_of(early)
+    assert h is not None and _waiting([early, late]) == [(0, "Subsystem"),
+                                                         (1, "Subsystem")]
+    nc.configure({})
+    assert handle_of(early) == h
+    assert handle_of(late) is not None and handle_of(late) != h
+    assert _h.test_pending_rows() == []
+
+
+def test_registration_refuses_off_the_main_thread_before_anything_else():
+    """THE MAIN-THREAD RULE is the first check: an object that already has
+    a row, and a "Subsystem" asked for something that is none, are refused
+    for the thread, not answered."""
+    from engine.appc.objects import PhysicsObjectClass
+    from tests.helpers import main_thread
+    nc.configure({})
+    rowed = PhysicsObjectClass()
+    assert handle_of(rowed) is not None
+    main_thread.set_ident(-1)
+    try:
+        with pytest.raises(RuntimeError) as e:
+            nc.register(rowed, "Object")
+        assert str(e.value) == (
+            "native_combat.register(PhysicsObjectClass, 'Object') off the main "
+            "thread: mirror objects are built on the main thread")
+        with pytest.raises(RuntimeError, match="off the main thread"):
+            nc.register(rowed, "Subsystem")
+        for door, args in (("combat_register_pending", ()),
+                           ("combat_push_pending", ([],)),
+                           ("combat_pending_clear", ())):
+            with pytest.raises(RuntimeError, match=door + ": off the main thread"):
+                getattr(_h, door)(*args)
+    finally:
+        main_thread.restore()
+    nc.register(rowed, "Object")            # the main thread: nothing to do
+    with pytest.raises(TypeError, match="PhysicsObjectClass is not a ShipSubsystem"):
+        nc.register(PhysicsObjectClass.__new__(PhysicsObjectClass), "Subsystem")
+
+
+def test_an_unknown_kind_is_a_key_error_and_makes_no_row():
+    nc.configure({})
+    rows = _h.combat_row_objects()
+    frees = _h.combat_pending_free_count()
+
+    class _Plain(_h.NativeBase):
+        pass
+    obj = _Plain()
+    with pytest.raises(KeyError, match="Nope"):
+        nc.register(obj, "Nope")
+    assert handle_of(obj) is None
+    assert _h.combat_row_objects() == rows
+    assert _h.combat_pending_free_count() == frees

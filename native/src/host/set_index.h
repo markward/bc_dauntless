@@ -25,6 +25,10 @@
 //                                   the object with that GetObjID(), or -1
 //                                   (ships_native.cc; the deleted
 //                                   set_index.on_target_changed)
+//   set_handle(obj, handle)         set_index_set_handle: registration gave
+//                                   obj a row (row_register.cc): its handle,
+//                                   for the rosters (a no-op when no set
+//                                   holds obj)
 //
 // 0 (a new reference for class_objects and members), or -1 (nullptr) with the Python
 // error the binding raised (a C++ exception translated as pybind's
@@ -39,5 +43,6 @@ int set_delete_me(PyObject* obj, bool flag);
 PyObject* class_objects(PyObject* set, PyObject* cls);
 PyObject* members(PyObject* set);
 int set_target(PyObject* ship, long long target_id);
+int set_handle(PyObject* obj, long long handle);
 
 }  // namespace dauntless::host::set_index

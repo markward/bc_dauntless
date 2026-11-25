@@ -545,6 +545,18 @@ def test_deletion_is_marked_noticed_then_forgotten_in_order():
 from tests.helpers import row_growth
 
 
+def _row_unpushed(obj, kind="Object"):
+    """`obj`'s row made and bound (its unpark runs) with nothing pushed
+    after it: registration (C, native/src/host/row_register.h) ends by
+    calling `native_combat._push_all` by name, stood down here."""
+    real = native_combat._push_all
+    native_combat._push_all = lambda o, h: None
+    try:
+        native_combat.register(obj, kind)
+    finally:
+        native_combat._push_all = real
+
+
 def _moving(value, o):
     return row_growth.Mover(value, _h.handle_of(o), DamageableObject)
 
@@ -743,7 +755,7 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
     del side
     # The row made and bound (unpark runs) with nothing pushed after it:
     # register()'s _push_all would re-derive the set handle on its own.
-    native_combat._register_row(ship, "Object")
+    _row_unpushed(ship)
     assert mover.moved and state["now"] != state["held"]
     assert _h.combat_dump(_h.handle_of(ship))["_containing_set"] == \
         _h.handle_of(pset)
@@ -782,7 +794,7 @@ def test_unpark_writes_the_moved_row_after_the_targets_truth_test():
     peer = DamageableObject()
     state["mover"] = row_growth.Mover(0, _h.handle_of(peer), DamageableObject)
     state["armed"] = True
-    native_combat._register_row(ship, "Object")
+    _row_unpushed(ship)
     assert state["mover"].moved and state["now"] != state["held"]
     row = _h.combat_dump(_h.handle_of(ship))
     assert row["has_target"] == 0
@@ -831,7 +843,7 @@ def test_unpark_reads_the_dict_the_ship_has_after_the_targets_truth_test():
     ship, target = _parked_ship_with_target(_bool)
     sub = ShipSubsystem("Aimed")
     state["armed"] = True
-    native_combat._register_row(ship, "Object")
+    _row_unpushed(ship)
     assert "old" in state and ship.__dict__ is not state["old"]
     row = _h.combat_dump(_h.handle_of(ship))
     assert row["ship_target"] == -1 and row["has_target"] == 0
@@ -851,7 +863,7 @@ def test_a_failed_truth_test_leaves_no_error_and_reads_no_target():
 
     ship, target = _parked_ship_with_target(_bool)
     state["armed"] = True
-    native_combat._register_row(ship, "Object")
+    _row_unpushed(ship)
     row = _h.combat_dump(_h.handle_of(ship))
     assert row["has_target"] == 0
     assert row["ship_target"] == _h.handle_of(target)
@@ -877,7 +889,7 @@ def test_a_park_inside_the_unparks_truth_test_keeps_its_record():
     assert _h.handle_of(ship) is None
     state["armed"] = True
     try:
-        native_combat._register_row(ship, "Object")
+        _row_unpushed(ship)
     except (ValueError, RuntimeError, KeyError):
         pass          # the registration's own later steps met the lost row
     assert state["h"] is not None and _h.handle_of(ship) is None

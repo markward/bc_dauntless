@@ -263,9 +263,21 @@ def test_plain_watchers_and_none_are_accepted():
 # is a construction off the main thread, and it must leak nothing.
 
 def _off_main_register(monkeypatch):
-    """native_combat.register sees another thread (the C init still runs
-    on this one, so the object gets as far as its transform slot)."""
-    monkeypatch.setattr(nc, "_is_main_thread", lambda: False)
+    """Registration sees another thread: THE main-thread test (C) is told
+    no thread is the main one for exactly the constructor's register call
+    (the C init before it runs as on the main thread, so the object gets
+    as far as its transform slot; the constructor's clean-up after it runs
+    on the main thread again)."""
+    from tests.helpers import main_thread
+    real = nc.register
+
+    def register(obj, kind):
+        main_thread.set_ident(-1)
+        try:
+            return real(obj, kind)
+        finally:
+            main_thread.restore()
+    monkeypatch.setattr(nc, "register", register)
 
 
 def test_a_refused_register_frees_the_transform_slot(monkeypatch):

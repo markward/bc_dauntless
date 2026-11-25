@@ -66,6 +66,7 @@
 #include "presentation_rng.h"
 #include "game_rng.h"
 #include "offmain_queue.h"
+#include "row_register.h"
 #include "store_offmain.h"
 #include "frames_rows.h"
 #include "vfx_bindings.h"
@@ -8882,6 +8883,16 @@ int set_target(PyObject* ship, long long target_id) {
     try {
         ::si::host().ix.set_target(::si::key_of(py::handle(ship)),
                                    static_cast<std::int64_t>(target_id));
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+int set_handle(PyObject* obj, long long handle) {
+    try {
+        ::si::host().ix.set_handle(::si::key_of(py::handle(obj)),
+                                   static_cast<std::int64_t>(handle));
         return 0;
     } catch (...) {
         cxx_errors::set_from_current();
@@ -22242,6 +22253,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return -1;
         });
     dauntless::host::offmain_queue::install(m);
+    // ROW REGISTRATION and THE PENDING LIST (row_register.h).
+    dauntless::host::row_register::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -22738,8 +22751,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               si::host().ix.set_handle(si::key_of(obj), handle);
           },
           py::arg("obj"), py::arg("handle"),
-          "native_combat.register gave obj a row: its handle, for the "
-          "rosters (a no-op when no set holds obj).");
+          "Registration gave obj a row (row_register.cc calls the body, "
+          "set_index.h set_handle): its handle, for the rosters (a no-op "
+          "when no set holds obj).");
     m.def("set_index_clear_handles",
           [] { si::host().ix.clear_handles(); },
           "native_combat.forget_rows: every object's handle back to -1.");

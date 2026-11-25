@@ -129,7 +129,7 @@ _k2_present_sent = [None]
 # combat_write_apply.h), one untracked, callback-less weak reference a row
 # (owns nothing; CPython clears it, before any finaliser in a cyclic
 # collection: ruling T5-1), made at registration with the object's handle
-# (_register_row: combat_row_bind). It replaced `_registry` (a WeakValueDictionary: a
+# (native/src/host/row_register.h: its bind). It replaced `_registry` (a WeakValueDictionary: a
 # KeyedRef a row) and aitree's own row table (AI rows' second weakref). Read
 # through row_object(h) / row_objects() here, `_h.combat_row_object` on a
 # hot path, its C++ inline natively. A freed row's entry is emptied by the
@@ -173,6 +173,9 @@ _push_codes: dict = {}
 #: than this module (a stale build: configure raises, naming it).
 _REQUIRED_BINDINGS = (
     "combat_register", "handle_of", "combat_push_scalar", "combat_set_applier",
+    # ROW REGISTRATION and THE PENDING LIST (row_register.h; T20 slice 20-E).
+    "native_register", "combat_register_pending", "combat_push_pending",
+    "combat_pending_clear",
     "combat_set_floats", "combat_get_scalar",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
@@ -457,7 +460,7 @@ def configure(environ: Mapping[str, str] = os.environ) -> None:
 
 def _go_live() -> None:
     """The mirror live: every binding present, the self-check passed, every
-    object registered before it given its row (_register_pending), and the
+    object registered before it given its row (combat_register_pending), and the
     mirror's own state pushed. Raises RuntimeError otherwise (configure's
     message), changing nothing.
 
@@ -494,14 +497,14 @@ def _go_live() -> None:
     # references registers (and pushes) at once, and the global pushes run.
     _enabled = True
     try:
-        rows = _register_pending()
+        rows = _h.combat_register_pending()
         _push_mirror_state()
-        _push_pending(rows)
+        _h.combat_push_pending(rows)
     except BaseException:
         _enabled = False
         _take_back_rows([h for h, _ in row_objects() if h not in before])
         raise
-    _pending_rows.clear()
+    _h.combat_pending_clear()
 
 
 def _push_mirror_state() -> None:
@@ -1030,161 +1033,21 @@ art_transitions = _h.art_transitions
 
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
-def register(obj, kind: str) -> None:
-    """Give `obj` a mirror row of `kind` ("Object", "Subsystem", "Property",
-    "Set", "Ammo", "AiNode", "Condition"; Profile rows are owned by this
-    module, one per system map). An "AiNode" / "Condition" row (Stage 5c,
-    spec R1/R3: every ArtificialIntelligence and TGCondition, as the first
-    statement of its constructor) takes none of the Object-only steps
-    (the posed-part registration, K2's seen classes). Every row is entered
-    in THE ROW OBJECT TABLE (row_object; the AI walk reads the same table,
-    spec R4), and its handle set on the object's native base
-    (combat_row_bind; native/src/host/native_base.h): an ObjectClass's
-    base already owns its transform slot from construction.
-
-    Live mirror: the row is made and pushed at once. Before the first
-    configure() (`import App` builds two objects; a test's `_unconfigure`)
-    the object gets NO row: it is recorded, weakly (`_pending_rows`), and
-    configure() gives it one (_register_pending; D1, Stage 7a §2.2, our
-    design). So an object carries a handle only while its row is pushed, and
-    no reader needs to know whether the mirror is live. The class checks
-    below raise at registration either way.
-
-    Off the main thread it raises RuntimeError and gives no row (Stage 3e
-    spec §2.5; our design): mirror objects are built on the main thread.
-    Queueing it would leave a row-less window; a row table
-    growing under a released compute's row references is what THE COMPUTE
-    TRIPWIRE (mirror.h compute_depth) throws for natively."""
-    if not available():
-        return
-    if not _is_main_thread():
-        raise RuntimeError(
-            "native_combat.register(%s, %r) off the main thread: mirror "
-            "objects are built on the main thread"
-            % (type(obj).__name__, kind))
-    d = obj.__dict__
-    if _h.handle_of(obj) is not None:
-        return
-    cls = type(obj)
-    if _is_torpedo_class(cls):
-        return      # row-less by design: the torpedo table mirrors it
-    if kind == "Subsystem" and not isinstance(obj, _ship_subsystem_class()):
-        raise TypeError(
-            "%s is not a ShipSubsystem: only a ShipSubsystem gets a "
-            "Subsystem row (the native chain has no other class's rules)"
-            % cls.__name__)
-    if _enabled is not True:
-        _defer(obj, kind)
-        return
-    _push_all(obj, _register_row(obj, kind))
-
-
-def _register_row(obj, kind: str) -> int:
-    """`obj`'s row of `kind`, made and entered everywhere a handle is
-    looked up; nothing pushed. Returns the handle. The handle is set on the
-    object first (combat_row_bind: its native base and the row object
-    table, together), so a raise below still frees the row with the
-    object."""
-    d = obj.__dict__
-    cls = type(obj)
-    if kind == "Object":
-        xi, xg = d.get("_xform", (-1, -1))
-        h = _h.combat_register(_kind(kind), xi, xg, obj.GetObjID(), id(obj))
-    else:
-        h = _h.combat_register(_kind(kind))
-    try:
-        _h.combat_row_bind(h, obj)
-    except BaseException:
-        defer_free(h)           # no object owns the row: freed at the drain
-        raise
-    # The native rosters read the handle from the set index (Stage 3e Task
-    # 7): a no-op unless obj joined a set before it had a row (a deferred
-    # registration, _register_pending; a re-registration after
-    # forget_rows).
-    _h.set_index_set_handle(obj, h)
-    if kind != "AiNode" and kind != "Condition":
-        if kind == "Object":
-            # And the render roster (Stage 11+12 Task D1, render_roster.h
-            # ROWS): a no-op unless obj is a key of the session map already
-            # (the same two cases).
-            _h.render_roster_rehandle(obj, h)
-            _part_registered(obj, h)
-        if cls not in _k2_seen_set:
-            _k2_seen_set.add(cls)
-            _k2_seen.append(cls)
-    return h
-
-
-# Objects registered before the first configure() (D1, Stage 7a §2.2): id ->
-# (weakref to the object, its kind), in registration order. Weak: an object
-# collected before configure() gets no row. Emptied once configure() has
-# made and pushed every row (a failed one leaves it as it was), and by
-# forget_rows (every object row-less from there).
-_pending_rows: dict = {}
-
-def _defer(obj, kind: str) -> None:
-    key = id(obj)
-    ent = _pending_rows.get(key)
-    if ent is not None:
-        if ent[0]() is obj:
-            return
-        del _pending_rows[key]      # a dead object's id, reused: re-ordered
-
-    def gone(ref, key=key):
-        cur = _pending_rows.get(key)
-        if cur is not None and cur[0] is ref:
-            del _pending_rows[key]
-
-    _pending_rows[key] = (weakref.ref(obj, gone), kind)
-
-
-def _register_pending() -> list:
-    """configure(): a row for every object recorded before it, in
-    registration order, nothing pushed yet (every handle exists before any
-    push: a reference to an object recorded later resolves), each bound to
-    its object's native base. (An AI node's or condition's id entries are
-    never deferred: its C __init__ makes its record first, C runtime phase
-    2 Task 17.) A failed go-live takes the rows back (_take_back_rows) and
-    keeps the list for the next. Returns [(handle, object)] for
-    _push_pending."""
-    rows = []
-    for ref, kind in list(_pending_rows.values()):
-        obj = ref()
-        if obj is not None and _h.handle_of(obj) is None:
-            rows.append((_register_row(obj, kind), obj))
-    return rows
-
-
-def _push_pending(rows) -> None:
-    """Push the rows _register_pending made: Sets first, so their frames'
-    profile rows exist; then each ship's mount order and `arriving` flag.
-    Both are derived from fields other rows own (the ship's slots, since
-    Stage 7b Task 3, and the warp engine's slide, Stage 4d), which a row
-    holds only from its own push: so they are pushed once every row is."""
-    set_kind = _kind("Set")
-    rows = sorted(rows, key=lambda row: (row[0] >> _KIND_SHIFT) != set_kind)
-    for h, obj in rows:
-        if _h.handle_of(obj) == h:
-            _push_all(obj, h)
-    from engine.appc.ships import ShipClass
-    for h, obj in rows:
-        if _h.handle_of(obj) == h and isinstance(obj, ShipClass):
-            push_mount_order(obj)
-            if _h.handle_of(obj) == h:
-                _h.warp_push_arriving(obj)
-
-
-_torpedo_class = [None]
-
-
-def _is_torpedo_class(cls) -> bool:
-    """projectiles.Torpedo (or a subclass): the one class that is row-less
-    by design (spec §3; our design)."""
-    torp = _torpedo_class[0]
-    if torp is None:
-        from engine.appc.projectiles import Torpedo
-        torp = _torpedo_class[0] = Torpedo
-    return issubclass(cls, torp)
+#: `register(obj, kind)`: give `obj` a mirror row of `kind` ("Object",
+#: "Subsystem", "Property", "Set", "Ammo", "AiNode", "Condition"; Profile
+#: rows are owned by this module, one per system map). It IS the C function
+#: `_dauntless_host.native_register` (native/src/host/row_register.h, THE
+#: ORDER there; T20 slice 20-E): the four engine constructors call it by
+#: this name, at the statement that decides the row's handle.
+#:
+#: Live mirror: the row is made and pushed at once (`_push_all`, read by
+#: name at the call). Before the first configure() (`import App` builds two
+#: objects; a test's `_unconfigure`) the object gets NO row: it is recorded,
+#: weakly (THE PENDING LIST, in C), and configure() gives it one (_go_live).
+#: So an object carries a handle only while its row is pushed. Off the main
+#: thread it raises RuntimeError and gives no row (Stage 3e spec §2.5):
+#: mirror objects are built on the main thread.
+register = _h.native_register
 
 
 def forget_rows() -> None:
@@ -1200,10 +1063,7 @@ def forget_rows() -> None:
     here: the only way an engine object is (Stage 3e deleted _drop).
     Each object's handle goes back to -1 (combat_rows_clear: its native
     base); an Object keeps its transform slot, which still frees with it
-    (the store is not cleared).
-
-    The classes K2 has seen go too: with no row left, none has been seen
-    (its class flags are pushed with the next row of it)."""
+    (the store is not cleared)."""
     # The torpedo table FIRST (Stage 7b Task 5): its owned refs
     # (`_target_ship`, `_mount_key`'s) are read back through the row object
     # table, which combat_rows_clear empties below.
@@ -1219,7 +1079,7 @@ def forget_rows() -> None:
     # left for it to name, and every live object's handle goes back to -1
     # (its native base: row-less from here, so its death frees no row).
     _h.combat_rows_clear()
-    _pending_rows.clear()           # row-less from here too
+    _h.combat_pending_clear()       # row-less from here too
     # The Profile rows go with the clear too: no set row is left to name
     # one, and the next set push registers its system's row afresh.
     _profiles.clear()
@@ -1230,8 +1090,6 @@ def forget_rows() -> None:
     _part_pending.clear()
     _part_leafed.clear()
     bump_part_gen()     # the cleared mirror's generation is back at 1
-    _k2_seen.clear()
-    _k2_seen_set.clear()
     _k4_marked.clear()      # no row it marked is left (Stage 9+10 A1)
     # Every handle changes (the K2 iids cache is keyed on the map and its
     # version only): the kernels' iids tables, which combat_clear empties,
@@ -2604,10 +2462,6 @@ def reclassify(ship) -> None:
     from engine.appc import set_index
     set_index.on_reclassified(ship)
     proximity_cache.bump()
-    cls = type(ship)
-    if cls not in _k2_seen_set:
-        _k2_seen_set.add(cls)
-        _k2_seen.append(cls)
     h = _h.handle_of(ship)
     if h is not None:
         _push_extras(ship, h)
@@ -3851,11 +3705,6 @@ _K2_ROLES = (
 
 # The host_io module the K2 driver reads (k2_snapshot_stock).
 _k2_host_io = None
-# Classes with a row, in first-registration order (register, reclassify):
-# the classes whose flags the mirror holds (representability: a row of a
-# class not in _k2_seen_set has stale class flags).
-_k2_seen: list = []
-_k2_seen_set: set = set()
 # [weakref.ref(ship_instances), its version, the iids table built on them].
 # WEAK (our design, Stage 4c fixes §2): the map is keyed by ships, and held
 # here it kept a dropped scene's ships alive until reset() or forget_rows.
@@ -5482,8 +5331,8 @@ _dmg_ship_subsystem = [None]
 
 
 def _ship_subsystem_class():
-    """subsystems.ShipSubsystem, imported once (register's Subsystem-row
-    check and the DamageSystem entry's isinstance)."""
+    """subsystems.ShipSubsystem, imported once (the DamageSystem entry's
+    isinstance)."""
     cls = _dmg_ship_subsystem[0]
     if cls is None:
         from engine.appc.subsystems import ShipSubsystem

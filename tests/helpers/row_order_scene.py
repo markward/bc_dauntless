@@ -213,8 +213,7 @@ def main():
 
 def _pending(nc, h):
     """[(object, kind)] waiting for a row, in order."""
-    return [(ref(), kind) for ref, kind in nc._pending_rows.values()
-            if ref() is not None]
+    return h.test_pending_rows()
 
 
 if __name__ == "__main__":

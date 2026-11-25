@@ -136,6 +136,11 @@ const std::list<EntryRef>& entries();
 // The entry of key `key` (identity, as the map's), null for none (the
 // scene reconcile's `session.ship_instances.get(ship)`, Task D3).
 EntryRef find_key(PyObject* key);
+// `key` was given an Object row (registration, row_register.cc; the
+// render_roster_rehandle door's body): its entry's handle, a no-op unless
+// `key` is in the roster. 0, or -1 with the door's error (off the main
+// thread, or during a released compute).
+int rehandle(PyObject* key, std::int64_t handle);
 // The entries whose value is `v` (map order not kept): an InstanceId by its
 // code, any other value by Python == (a raised comparison is cleared and
 // reads unequal). Empty for none.

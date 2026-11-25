@@ -407,8 +407,15 @@ def test_the_torpedo_stays_rowless_by_design():
     # (Its `_radius` property left with C runtime phase 2 Task 11c: the
     # radius is its ObjectClass record's, SetRadius a C method.)
     assert "_radius" not in vars(Torpedo)
-    assert nc._is_torpedo_class(Torpedo)
-    assert handle_of(Torpedo()) is None
+    t = Torpedo()
+    assert handle_of(t) is None
+    # Registration refuses it by class, asked again by hand too: no row,
+    # and nothing waits for one.
+    rows = _h.combat_row_objects()
+    nc.register(t, "Object")
+    assert handle_of(t) is None
+    assert _h.combat_row_objects() == rows
+    assert [o for o, _k in _h.test_pending_rows() if o is t] == []
 
 
 # ── readers that went through the dict ────────────────────────────────────
