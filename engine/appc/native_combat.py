@@ -26,9 +26,9 @@ Rows live exactly as long as their Python object (C runtime phase 2 Task
 5): every App object derives ``_dauntless_host.NativeBase``
 (native/src/host/native_base.h), whose instance struct carries the row
 handle (``_h.handle_of(obj)``; None: no row) and an ObjectClass's transform
-slot. ``register`` in ``__init__`` makes the row and binds it
-(``combat_row_bind``: the handle and the row object table's entry
-together). When the object dies its dealloc records the free in a native
+slot. ``register`` in ``__init__`` -- the C ``native_register``,
+native/src/host/row_register.h -- makes the row and binds it (the handle
+and the row object table's entry together). When the object dies its dealloc records the free in a native
 list, running no Python, and the next drain point frees it (``drain``: no
 row is freed while a kernel computes). A row's handle finds its object
 again through ONE native table for every kind (``row_object`` /

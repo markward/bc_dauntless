@@ -213,7 +213,7 @@ bool is_offline_after_condition(const Mirror& m, const SubsystemRow& sub) {
         sub_ref(m, sub._parent_subsystem, "_parent_subsystem");
     if (parent && parent->_radiation_out) return true;
     // implements(sub, "GetParentShip"): every ShipSubsystem's (and every
-    // Subsystem row is one, native_combat.register).
+    // Subsystem row is one: registration's TypeError, row_register.h).
     return _out_of_action(m, GetParentShip(m, sub));
 }
 

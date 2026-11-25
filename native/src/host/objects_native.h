@@ -19,8 +19,8 @@
 //   never a patched or overridden Python method (programme spec §3.2).
 //
 //   THE PARKED RECORD (our design). An object has an Object row only while
-//   the mirror is live (native_combat.register: built before configure() it
-//   waits; a test's forget_rows / a taken-back row leaves it row-less). Its
+//   the mirror is live (registration, row_register.h: built before
+//   configure() it waits; a test's forget_rows / a taken-back row leaves it row-less). Its
 //   family members then live in the same struct parked on its native base
 //   (native_base::Object::parked): drop_handle moves them out of the row
 //   (park), bind moves them into the new row (unpark), so there is exactly

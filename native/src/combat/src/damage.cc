@@ -391,7 +391,7 @@ void undo_damage(Mirror& m, const std::vector<DamageUndo>& undo, size_t from) {
 
 // The conditions host_bindings' per-tick clean scan (dmg_clean_one) used to
 // check, minus its instance-dict probes. A mirror row exists only while its
-// object is registered (native_combat.register), so a live row also
+// object is registered (native/src/host/row_register.h), so a live row also
 // answers the scan's registry lookup.
 bool dmg_target_representable(const Mirror& m, int64_t ship) {
     // object() answers nullptr for a freed handle or one of another kind.

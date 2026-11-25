@@ -17,9 +17,9 @@
 //   (methods/weapon.def, TorpedoAmmoType).
 //
 //   THE PARKED AMMO RECORD (as Task 8's for an ObjectClass). An ammo type
-//   has an Ammo row only while the mirror is live (native_combat.register:
-//   built before configure() it waits; a test's forget_rows leaves it
-//   row-less). Its record then lives in the same struct parked on its
+//   has an Ammo row only while the mirror is live (registration,
+//   row_register.h: built before configure() it waits; a test's forget_rows
+//   leaves it row-less). Its record then lives in the same struct parked on its
 //   native base (native_base::Object::ammo_parked): ammo_init makes it,
 //   `park` moves a row's values out of it (drop_handle, before the row is
 //   freed), `unpark` moves them into a new row (bind), so there is exactly

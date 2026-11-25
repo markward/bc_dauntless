@@ -29,7 +29,7 @@
 // (a test's forget_rows) reads row-less (`live_handle` -1: the generation
 // in the handle no longer names a live Object row, so a row reused by
 // another object never answers for this one); a key that registers later
-// (native_combat._register_row, render_roster_rehandle) is found in place.
+// (registration, row_register.cc: rehandle below) is found in place.
 // A row-less entry is counted (`render_roster_unrowed`) and every feed item
 // refuses it (no_row), as the deleted per-item splits did.
 //

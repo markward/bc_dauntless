@@ -3031,7 +3031,8 @@ void kind_cache_clear() {
 // From an AiNode or Condition row's handle back to its Python object, for
 // the bridge code. Since Stage 7e Task 3 it is THE ROW OBJECT TABLE
 // (combat_write_apply.h), the one native handle -> object weak table every
-// row kind shares, filled at registration (native_combat._register_row): an
+// row kind shares, filled at registration (row_register.cc; an AI record's
+// own C __init__, ai_native_objects.cc): an
 // AI row costs one weakref, not two. Weak, not the row's py_id: a row whose
 // object died waits for the drain (spec R3), and the mirror cannot tell. A
 // live row whose referent is gone is a bug (RuntimeError); a stale handle,

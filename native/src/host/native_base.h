@@ -42,9 +42,8 @@
 // nothing beyond its object (the census,
 // tests/unit/test_native_row_cost_census.py).
 //
-// THE HANDLE CHANGES ONLY HERE: bind (registration: native_combat.
-// _register_row, ai_native_objects.cc's AI records) sets it with the table
-// entry;
+// THE HANDLE CHANGES ONLY HERE: bind (registration: row_register.cc's
+// row, ai_native_objects.cc's AI records) sets it with the table entry;
 // a row taken back (combat_row_forget: native_combat._take_back_rows) and
 // a test's forget_rows (combat_rows_clear) set it back to -1 while the
 // object lives, so its later death records nothing for a row that is

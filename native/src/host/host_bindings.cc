@@ -7039,8 +7039,8 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
 //    whose warp engine's mirror row has a slide or a transition pending,
 //    read from the MIRROR when the member is tested (warp_pending);
 //  - each row's handle is the index's (pushed at the door from the handle
-//    the object carries (native_base.h), by
-//    native_combat.register and cleared by forget_rows; Stage 3e Task 7),
+//    the object carries (native_base.h), by registration
+//    (row_register.cc) and cleared by forget_rows; Stage 3e Task 7),
 //    read when the row is scanned.
 // An object that left every set since its set was reached keeps the flags
 // and handle it had then (our design: Python's generator would still list

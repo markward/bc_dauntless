@@ -44,7 +44,8 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   `flagged_identifiers`; Stage 4c Task 6). A write of ``_delete_me`` that
   bypasses SetDeleteMe on an object a set holds is not seen.
 - **Handles.** Each object's mirror handle (`_h.handle_of`, -1 for none), passed
-  at the door, pushed by `native_combat.register` and cleared by
+  at the door, pushed by registration (`native_combat.register`, the C
+  `native_register`: native/src/host/row_register.h) and cleared by
   `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
   rosters carry it instead of the object.
 
@@ -174,7 +175,7 @@ def _handle(obj) -> int:
     base carries (``_h.handle_of``), else -1 (native App layer Stage 3e
     Task 7; our design). Read once, here at the door; one per
     object (an object under two identifiers is one handle). A row made later
-    is pushed by native_combat.register (set_index_set_handle);
+    is pushed by registration (row_register.h: the set index's handle);
     native_combat.forget_rows clears them all."""
     h = _h.handle_of(obj)
     return -1 if h is None else h
