@@ -66,7 +66,7 @@ struct Names {
         *condition_watcher, *combined_watcher, *shield_watchers, *main_battery_watcher,
         *backup_battery_watcher, *queue_keep, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
         *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
-        *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
+        *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
         *IsDisabled, *IsDestroyed, *placement_keep;
 } n{};
 
@@ -222,20 +222,24 @@ int bump_part_gen() {
     return 0;
 }
 
-// native_combat._children_gen += 1 (the deleted OwnedRefList's bump on every
-// write of `_children`: native_render_feed's glow re-check). 0, or -1.
+// THE CHILDREN GENERATION (C runtime phase 2 Task 20 slice 20-G1, decision
+// G1-2; before, native_combat._children_gen, bumped by attribute): one more
+// on every write of a `_children` member. native_render_feed's glow item
+// checks a controller's regions again when it has moved
+// (`_dauntless_host.children_gen()`, handed to render_feed_glow_update). A
+// cache key: it only grows, no reset returns it to a value already seen.
+// Written on the main thread only (every `_children` writer has passed its
+// main-thread check). 0.
+std::uint64_t g_children_gen = 0;
+
 int bump_children_gen() {
-    PyObject* nc = PyImport_ImportModule("engine.appc.native_combat");
-    if (nc == nullptr) return -1;
-    PyObject* g = PyObject_GetAttr(nc, n.children_gen);
-    PyObject* one = g ? PyLong_FromLong(1) : nullptr;
-    PyObject* s = one ? PyNumber_Add(g, one) : nullptr;
-    const int rc = s ? PyObject_SetAttr(nc, n.children_gen, s) : -1;
-    Py_XDECREF(s);
-    Py_XDECREF(one);
-    Py_XDECREF(g);
-    Py_DECREF(nc);
-    return rc;
+    ++g_children_gen;
+    return 0;
+}
+
+// children_gen(): THE CHILDREN GENERATION.
+PyObject* py_children_gen(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(g_children_gen);
 }
 
 // ── Children ────────────────────────────────────────────────────────────────
@@ -5239,6 +5243,9 @@ PyMethodDef kDefs[] = {
      "(THE SUBSYSTEM WALK)."},
     {"subsystem_member", cxx_errors::meth<&py_member>(),
      METH_FASTCALL, "subsystem_member(sub, name): one member (TEST ONLY)."},
+    {"children_gen", cxx_errors::meth<&py_children_gen>(), METH_NOARGS,
+     "children_gen(): how many `_children` writes there have been (the glow "
+     "item's re-check key; it only grows)."},
     {"subsystem_member_names", cxx_errors::meth<&py_member_names>(), METH_NOARGS,
      "subsystem_member_names(): the member names (TEST ONLY)."},
     {"subsystem_members", cxx_errors::meth<&py_members>(), METH_O,
@@ -5280,7 +5287,6 @@ int install(PyObject* module) {
         {&n.CLOAK_CLOAKING, "CLOAK_CLOAKING"},
         {&n.CLOAK_CLOAKED, "CLOAK_CLOAKED"},
         {&n.CLOAK_DECLOAKING, "CLOAK_DECLOAKING"},
-        {&n.children_gen, "_children_gen"},
         {&n.IsCloaked, "IsCloaked"},
         {&n.GetConditionPercentage, "GetConditionPercentage"},
         {&n.GetMaxCondition, "GetMaxCondition"},

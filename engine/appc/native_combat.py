@@ -362,6 +362,9 @@ _REQUIRED_BINDINGS = (
     # Owned refs and offsets (Stage 3b Task 7).
     "combat_get_ref", "combat_get_offset",
     "combat_get_vec", "combat_get_spheres", "combat_ids_contains",
+    # The C counters (T20 slice 20-G1): the setter refusals and the
+    # children generation.
+    "setter_refusals", "setter_refusals_clear", "children_gen",
     # Articulation's inputs, pushed by value (Stage 3c Task 11).
     "combat_set_rig", "combat_get_rig", "combat_set_player",
     "combat_set_art_dev_override", "combat_set_art_leaf",
@@ -661,7 +664,7 @@ def reset() -> None:
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     _owned_arm_failures["arm_refused"] = 0
-    _setter_refusals.clear()
+    _h.setter_refusals_clear()
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
     _forget_part_caches()
@@ -1051,16 +1054,10 @@ def _call(obj, fn, *args) -> None:
 
 
 # Every value a setter refused (Stage 7b, spec 2026-11-18 §5.2, the Q4
-# ruling): field name -> count since the last reset(). Stock reads 0.
-_setter_refusals: dict = {}
-
-
-def setter_refusals() -> dict:
-    """{field name: refusals} since the last reset(): each a value a
-    setter raised TypeError for because the row cannot hold it
-    (`_cannot_hold`; spec 2026-11-18 §5.2). A fresh dict; stock reads
-    empty."""
-    return dict(_setter_refusals)
+# ruling): {member name: count} since the last reset(), a fresh dict; stock
+# reads empty. The counter is C state since T20 slice 20-G1 (native/src/host/
+# refusals.h THE COUNTER): the C setters count there, and this is its read.
+setter_refusals = _h.setter_refusals
 
 
 def _cannot_hold(field, value, e, count: bool = True) -> TypeError:
@@ -1073,7 +1070,7 @@ def _cannot_hold(field, value, e, count: bool = True) -> TypeError:
     refused anything, so it is not a setter refusal."""
     name = getattr(field, "_name", "?")
     if count:
-        _setter_refusals[name] = _setter_refusals.get(name, 0) + 1
+        _h._setter_refusals_count(name)
     return TypeError("%s cannot hold %r: %s"
                      % (name, type(value).__name__, e))
 

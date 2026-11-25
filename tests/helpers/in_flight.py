@@ -37,6 +37,9 @@ IN_FLIGHT_RESETS = (
     # armed BEFORE a scene build that calls clear_in_flight is lost: arm a
     # recorder or an observer after the build.
     ("tests.helpers.in_flight", "clear_test_seams"),
+    # The setter refusal counter (C state since T20 slice 20-G1, refusals.h
+    # THE COUNTER): a refusal one test counts is no later test's.
+    ("_dauntless_host", "setter_refusals_clear"),
     ("engine.appc.ship_death", "reset"),
     # The per-ship breakup throttle, its pending and awaiting ships, the
     # split guard and the part labels (C-held since C runtime phase 2 Task

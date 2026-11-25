@@ -336,9 +336,10 @@ def _glow_regions(ctrl):
 
 
 def _glow_check(ctrl, cgen) -> int:
-    """`ctrl`'s regions checked (registration, or native_combat.
-    _children_gen moved since its last check): 0 the mirror can step them
-    (`_native_regs`, `_native_cgen` set), 1 it cannot (`_native_reg`
+    """`ctrl`'s regions checked (registration, or the children generation,
+    `_dauntless_host.children_gen()`, moved since its last check): 0 the
+    mirror can step them (`_native_regs`, `_native_cgen` set), 1 it cannot
+    (`_native_reg`
     False: the Python path until a new controller), 2 a region's subsystem
     (or its parent system) has no row (`_native_reg` None: checked again
     next frame; the ship is refused, dropped_ref)."""
@@ -373,7 +374,7 @@ def glow(controllers, player, now, player_throttle, player_warp):
     forced = dev_light_preview.forced_glow_state() is not None
     return native_combat._h.render_feed_glow_update(
         controllers, player, now, player_throttle, player_warp, forced,
-        native_combat._children_gen, _glow_check, _op_log, _feed_record)
+        native_combat._h.children_gen(), _glow_check, _op_log, _feed_record)
 
 
 # ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────

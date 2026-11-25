@@ -25,6 +25,7 @@
 #include "set_members.h"
 #include "set_iteration.h"
 #include "owned_descr.h"
+#include "refusals.h"
 #include "getters_internal.h"  // str_keys_only (cset::read)
 #include "native_context.h"
 #include "timer_bindings.h"
@@ -22987,6 +22988,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::weapons::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::watcher::install(m.ptr()) < 0) throw py::error_already_set();
+    // The setter refusal counter (refusals.h THE COUNTER; T20 slice 20-G1).
+    if (dauntless::host::refusals::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::torpedoes::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::ammo::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)
@@ -27568,8 +27571,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // controller, or Python -> native (a fresh state, counted once);
         // its regions are checked again (`check(ctrl, cgen)`, native_
         // render_feed._glow_check: 0 ok, 1 Python, 2 a region with no row:
-        // refused dropped_ref) then and whenever native_combat.
-        // _children_gen moved (`cgen`). `player_throttle` / `player_warp`
+        // refused dropped_ref) then and whenever the children generation
+        // (subsystems_native.cc, children_gen()) moved (`cgen`). `player_throttle` / `player_warp`
         // as before (spec §6 call 5). Each op goes to the renderer here and
         // to `log`. Returns [(ship, iid, ctrl)]: the controllers whose
         // ShipGlowController.update the caller must run (after a

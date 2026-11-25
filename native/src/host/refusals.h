@@ -1,13 +1,18 @@
 // native/src/host/refusals.h
 //
-// THE SETTER REFUSAL: a value a native setter's row cannot hold raises the
-// deleted native_combat._cannot_hold's TypeError and is counted in
-// native_combat.setter_refusals() under the field's name (checkpoint A
-// sweep 13r-m8; our design). ONE copy, header-only: ships_native.cc,
-// ai_native_objects.cc and ship_motion_native.cc's setpoint (R-t14-4) all
-// call it. The count is the one place a later task moves into C (T20,
-// 17-m5): today it is `native_combat._setter_refusals[name] += 1`, read at
-// every call through callout.h (never held).
+// THE SETTER REFUSAL: a value a native setter's record cannot hold raises
+// TypeError "<name> cannot hold '<type>': <why>" and is counted under the
+// member's name (checkpoint A sweep 13r-m8; our design). ONE copy:
+// ships_native.cc, ai_native_objects.cc, ship_motion_native.cc's setpoint
+// (R-t14-4), the subsystem, object and watcher records all call it.
+//
+// THE COUNTER is C state (C runtime phase 2 Task 20 slice 20-G1, decision
+// G1-1; refusals.cc): {member name: refusals since the last clear}, in
+// first-refusal order. `_dauntless_host.setter_refusals()` reads it as a
+// fresh dict (native_combat.setter_refusals is that binding);
+// `setter_refusals_clear()` empties it (native_combat.reset() and the
+// per-test reset). Written on the main thread only: every setter that
+// refuses has passed its main-thread check first.
 //
 // The text is the deleted Python's, `"%s cannot hold %r: %s" % (name,
 // type(value).__name__, why)`: the type's __name__ QUOTED, as %r printed
@@ -16,39 +21,16 @@
 
 #include <Python.h>
 
-#include "callout.h"
-
 namespace dauntless::host::refusals {
 
-// native_combat._setter_refusals[name] += 1. Best effort: a failure to count
-// is dropped (no error is left set); any error set on entry is kept.
-inline void count(PyObject* name) {
-    PyObject *t, *v, *tb;
-    PyErr_Fetch(&t, &v, &tb);
-    PyObject* counts = callout::mod_attr("engine.appc.native_combat", "_setter_refusals");
-    if (counts != nullptr && PyDict_Check(counts)) {
-        PyObject* was = PyDict_GetItemWithError(counts, name);
-        const long long c = was != nullptr ? PyLong_AsLongLong(was) : 0;
-        PyObject* now = PyErr_Occurred() ? nullptr : PyLong_FromLongLong(c + 1);
-        if (now != nullptr) {
-            PyDict_SetItem(counts, name, now);
-            Py_DECREF(now);
-        }
-    }
-    Py_XDECREF(counts);
-    PyErr_Clear();
-    PyErr_Restore(t, v, tb);
-}
+// One more refusal under `name`. Best effort: a failure to count (a name
+// that is no str, no memory) is dropped; any error set on entry is kept and
+// none is left set.
+void count(PyObject* name);
+void count(const char* name);
 
-inline void count(const char* name) {
-    PyObject* key = PyUnicode_FromString(name);
-    if (key == nullptr) {
-        PyErr_Clear();
-        return;
-    }
-    count(key);
-    Py_DECREF(key);
-}
+// The bindings (setter_refusals, setter_refusals_clear). 0, or -1.
+int install(PyObject* module);
 
 // The refusal: counted under `name`, then TypeError "<name> cannot hold
 // '<type>': <why>". -1.

@@ -527,7 +527,8 @@ class ShipGlowController:
         # docstring): registered?, its region list.
         self._native_reg = None
         self._native_regs = None
-        # native_combat._children_gen at the last class check.
+        # The children generation (_dauntless_host.children_gen()) at the
+        # last class check.
         self._native_cgen = None
         self._registered = set()  # id() of every subsystem already walked
         # Impulse ease (start at t0 -> target), evaluated in closed form by

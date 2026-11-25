@@ -45,6 +45,7 @@ set(HOST_BINDINGS_SOURCES
     object_ids.cc
     set_members.cc
     owned_descr.cc
+    refusals.cc
     tick_queues.cc
     proximity_pass.cc
     ai_native_objects.cc

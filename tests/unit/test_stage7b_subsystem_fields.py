@@ -9,7 +9,7 @@ Still pinned here: no member sits in the instance dict while the row
 lives; a row-less subsystem keeps its values; a malformed property colour
 keeps the default; SetProperty bumps the part-map generation for the
 property and the position (§6.2); an added child is a whole write that
-bumps `_children_gen`; and GetNumChildSubsystems / GetChildSubsystem equal
+bumps the children generation; and GetNumChildSubsystems / GetChildSubsystem equal
 their deleted Python bodies (in range, out of range, by name, row-less).
 Boots nothing."""
 from tests.helpers import sub_members as _sm
@@ -188,11 +188,11 @@ def test_another_point_bumps_nothing(name):
 
 def test_an_added_child_is_a_whole_write_and_bumps_children_gen():
     parent, a, b = ShipSubsystem("P"), ShipSubsystem("A"), ShipSubsystem("B")
-    g = nc._children_gen
+    g = _h.children_gen()
     parent.AddChildSubsystem(a)
-    assert nc._children_gen == g + 1
+    assert _h.children_gen() == g + 1
     parent.AddChildSubsystem(b)
-    assert nc._children_gen == g + 2
+    assert _h.children_gen() == g + 2
     assert _sm.get(parent, '_children') == (a, b)
     h = handle_of(parent)
     fid = nc._fid("_children")
