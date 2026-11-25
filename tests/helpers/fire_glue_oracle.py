@@ -266,8 +266,9 @@ def medium_unknown(obj, *, concealment=None) -> bool:
     ``sensor_detection.concealment_at(obj)`` — never an approximation, a
     cached value from a previous frame, or a value sampled for a different
     object. Pass it only when the caller has already taken that density
-    sample this frame for its own reasons (``perception.perceived_by`` is the
-    one caller that does, handing the SAME sample it gives ``can_detect``);
+    sample this frame for its own reasons (``perception.perceived_by``, in C,
+    is the one caller that does, handing the SAME sample it gives
+    ``can_detect``; it calls ``subsystems_hidden`` here BY NAME at each call);
     when None (every other caller) it is sampled here, so the default
     behaviour is unchanged. This mirrors the ``dist_sq_gu``/``concealment``
     hand-off precedent on ``sensor_detection.can_detect`` — concealment is a
