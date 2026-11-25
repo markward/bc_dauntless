@@ -7,6 +7,7 @@ from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for, share_one_set
+from tests.helpers.art_ship import art_ship
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import _guide, update_all
@@ -140,8 +141,12 @@ def test_torpedo_skips_dead_ship():
 
 
 def test_homing_torpedo_steers_toward_target():
-    src = _FakeShip(-100, 0, 0)
-    target = _FakeShip(0, 100, 0, radius=1.0)
+    # Real ships: the guidance asks the C sensor query whether the FIRING
+    # ship detects the target, and C answers for real objects only (a double
+    # is never detected, so the torpedo would fly its last-seen cache: none).
+    src = art_ship(loc=(-100.0, 0.0, 0.0), name="HomingSrc")
+    target = art_ship(loc=(0.0, 100.0, 0.0), name="HomingTarget")
+    share_one_set(src, target)                 # the torpedo joins at register
     t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
     _sm.put(t, _target_ship=target)
     _sm.put(t, _guidance_lifetime=10.0)
@@ -163,8 +168,12 @@ def test_dumbfire_velocity_unchanged():
 
 
 def test_homing_past_guidance_lifetime_stops_steering():
-    src = _FakeShip(-100, 0, 0)
-    target = _FakeShip(0, 100, 0)
+    # Real ships, so the firing ship DOES detect the target and only the
+    # spent guidance lifetime keeps the torpedo straight (a double is never
+    # detected: the test would pass for the wrong reason).
+    src = art_ship(loc=(-100.0, 0.0, 0.0), name="SpentSrc")
+    target = art_ship(loc=(0.0, 100.0, 0.0), name="SpentTarget")
+    share_one_set(src, target)                 # the torpedo joins at register
     t = _torp_at(0, 0, 0, 10, 0, 0, age=5.0, src=src)
     _sm.put(t, _target_ship=target)
     _sm.put(t, _guidance_lifetime=3.0)
