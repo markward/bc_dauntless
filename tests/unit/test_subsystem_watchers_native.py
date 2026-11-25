@@ -246,7 +246,9 @@ def test_the_push_holds_a_watcher_a_direction_compare_replaces(monkeypatch):
 def test_the_encode_reads_a_snapshot_of_the_checks(monkeypatch):
     """A direction compare that removes the very check being encoded (and
     so re-encodes, nested) cannot corrupt the walk: the encode reads a copy
-    of the checks, and the next push encodes what is registered then."""
+    of the checks. The outer push writes last, so the record holds what IT
+    read -- both checks, the count first -- and the next push encodes what
+    is registered then."""
     gen = ShieldSubsystem("Shields")
     w = gen.__dict__["_shield_watchers"][2]
     below = _Below(lambda: w.RemoveRangeCheck(first))
@@ -256,6 +258,8 @@ def test_the_encode_reads_a_snapshot_of_the_checks(monkeypatch):
     below.armed = True
     w.RemoveRangeCheck(99)                 # no such check: a re-encode only
     assert below.done
+    # The first (outer) encode's own record: its snapshot's two checks.
+    assert _row(gen)["shield_watch_checks"][2:7] == [2.0, 0.5, 2.0, 0.25, 1.0]
     assert list(watcher_members.get(w)["checks"]) == [second]
     w.RemoveRangeCheck(99)
     assert _row(gen)["shield_watch_checks"][2:5] == [1.0, 0.25, 1.0]
