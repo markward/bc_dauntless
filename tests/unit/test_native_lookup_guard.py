@@ -1081,8 +1081,8 @@ ALLOW = {
     (_HB + "breakup_native.cc", "breakup::severed_mask"): (("instance_severed_parts",), _FACADE),
     (_HB + "breakup_native.cc", "breakup::max_hull"): (("GetHull",), _PROBE),
     (_HB + "breakup_native.cc", "breakup::install"): (
-        ("breakup_after_wear", "severance_record_hit"),
-        "python callee: A2's TEST-ONLY seam bodies -- the observer is handed the host's own "
+        ("breakup_after_wear", "severance_record_hit", "chunk_spawn_from_parent"),
+        "python callee: A2's and 20-R0's TEST-ONLY seam bodies -- the observer is handed the host's own "
         "function (plan L4, a2-a8-plan OD-2)"),
     # collision_stops.cc
     (_HB + "collision_stops.cc", "collision_stops::forget"): (

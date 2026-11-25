@@ -877,17 +877,22 @@ def test_chunk_writers_refuse_off_main_outside_a_compute(monkeypatch, name):
 def test_chunk_spawn_refuses_off_main(monkeypatch):
     from engine.appc import debris_chunk as dc
     from tests.helpers.viewed_set import release_viewed_set, viewed_set
-    from tests.unit.test_debris_chunk import _Parent
+    from tests.unit.test_debris_chunk import _parent
     _h.chunks_clear(True)
     try:
         viewed_set()                                  # sets are main-only
-        iid, parent = _h.create_instance(0), _Parent()
+        iid, parent = _h.create_instance(0), _parent()
+        before = _h.rng_state()
         with _off_main(monkeypatch):
-            with pytest.raises(RuntimeError, match="chunk_spawn.*main thread"):
+            # The thread first (T20 slice 20-R1): refused before the parent
+            # is read or the tumble drawn.
+            with pytest.raises(RuntimeError,
+                               match="debris_chunk.spawn.*main thread"):
                 dc.spawn(iid, parent, 200, (2.0, 0.0, 0.0), 0.5,
                          parent_mass=120.0, parent_occupied_cells=1000)
         assert _h.chunks_live() == []
         assert dc.live() == []
+        assert _h.rng_state() == before               # nothing drawn
         _chunk()                                      # main: it runs
         assert len(_h.chunks_live()) == 1
     finally:

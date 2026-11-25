@@ -123,6 +123,33 @@ bool is_chunk(PyObject* o);
 // `_cset`, and its handle in the record). 0, or -1 with the error.
 int set_containing_set(PyObject* chunk, PyObject* s);
 
+// THE SPAWN FROM A PARENT (the deleted debris_chunk.spawn; T20 slice 20-R1;
+// the binding chunk_spawn_from_parent is debris_chunk.spawn): the body of a
+// chunk the native side has already instanced (`iid`), from its parent.
+// The thread first (RuntimeError off the main thread, nothing drawn), then
+// the compute refusal; a parent that is no ObjectClass (by its REAL type,
+// objects_native.h is_object_class) is refused (TypeError) before anything
+// is read. Then, in the deleted Python's order: the parent's
+// GetWorldLocation, GetWorldRotation and GetVelocity (their C functions,
+// method_table.h resolve_fixed: an override is never asked); the centroid
+// (body frame, float()ed) rotated into world (TGPoint3.MultMatrixLeft's
+// sums, -ffp-contract=off), the piece's centre = the parent's + it; the
+// push along it (zero below 1e-6) x debris_chunk.kChunkSeparationSpeed
+// added to the parent's velocity; THREE uniforms(-1, 1) from the C game
+// stream (game_rng.h), x then y then z, normalised (a zero length reads 1)
+// x debris_chunk.kChunkTumbleRate; the mass max(1.0, parent_mass x cells /
+// total) (0 when `total` is falsy); the next chunk ObjID (a C counter from
+// 0x7C000000, never reset; the first is 0x7C000001); GetScale; the
+// DebrisChunk (debris_chunk.DebrisChunk read at the call, made without its
+// Python __init__: `iid` into its dict, then chunk_spawn's record, render
+// scale engine.host_loop.BC_MODEL_SCALE x scale); the parent's GetObjID as
+// the chunk's one disabled id (collision_state.set_disabled_ids' store);
+// the parent's GetContainingSet as the chunk's set. NEW chunk, or nullptr
+// with the error (no C++ exception leaves it).
+PyObject* spawn_from_parent(PyObject* iid, PyObject* origin_ship, PyObject* cells,
+                            PyObject* centroid_gu, PyObject* radius_gu, PyObject* parent_mass,
+                            PyObject* total) noexcept;
+
 // ── For the collision step's roster (Stage 11+12 Task C1) ─────────────────
 // The live chunks in their live order (oldest first): (key, chunk), the
 // chunk BORROWED from the table, exactly the entries chunks_live() lists

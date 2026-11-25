@@ -545,7 +545,6 @@ def _defines(path, signature):
     return signature in (ROOT / path).read_text(encoding="utf-8")
 
 
-@_slice("20-R1")
 def test_spawn_components_holds_no_by_name_call(lookup_sites):
     """Clause 6, the chunk spawn: breakup's spawn_components holds no
     by-name call of its own (the debris chunk spawn is C)."""

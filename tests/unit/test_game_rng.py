@@ -240,37 +240,16 @@ def test_death_cascade_rolls_draw_the_c_stream():
     _moves_c_not_module(lambda: death_cascade.plan(10.0))
 
 
-class _Parent:
-    """The surface debris_chunk.spawn reads off its parent."""
-
-    def GetWorldLocation(self):
-        from engine.appc.math import TGPoint3
-        return TGPoint3(10.0, 0.0, 0.0)
-
-    def GetWorldRotation(self):
-        from engine.appc.math import TGMatrix3
-        return TGMatrix3()
-
-    def GetVelocity(self):
-        from engine.appc.math import TGPoint3
-        return TGPoint3(1.0, 0.0, 0.0)
-
-    def GetContainingSet(self):
-        from tests.helpers.viewed_set import viewed_set
-        return viewed_set()
-
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetRadius(self): return 3.0
-    def GetObjID(self): return 4242
-
-
 def test_debris_spin_draws_the_c_stream():
     from engine.appc import debris_chunk
+    from tests.helpers.chunk_parent import chunk_parent
     from tests.helpers.viewed_set import release_viewed_set
+    # A real parent (debris_chunk.spawn is C and refuses a double: T20
+    # slice 20-R1, OD-R9).
+    parent = chunk_parent()
 
     def draw():
-        c = debris_chunk.spawn(_h.create_instance(0), _Parent(), 5,
+        c = debris_chunk.spawn(_h.create_instance(0), parent, 5,
                                (0.5, 0.0, 0.0), 0.3, 100.0, 50)
         w = _h.chunk_row(c)[3]
         _h.chunks_clear(True)

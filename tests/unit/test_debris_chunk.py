@@ -47,21 +47,13 @@ def _tick(dt, seen=None):
         _h.chunks_set_render_observer(None)
 
 
-class _Parent:
-    def __init__(self):
-        self._loc = TGPoint3(10.0, 0.0, 0.0)
-        self._rot = TGMatrix3()
-        self._vel = TGPoint3(1.0, 0.0, 0.0)
-
-    def GetWorldLocation(self): return self._loc
-    # In the viewed set: a chunk's transform is pushed only in the viewed frame.
-    def GetContainingSet(self): return viewed_set()
-    def GetWorldRotation(self): return self._rot
-    def GetVelocity(self): return self._vel
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetRadius(self): return 3.0
-    def GetObjID(self): return 4242
+def _parent(rot=None, pset=None):
+    """A real parent (debris_chunk.spawn is C and refuses a double: T20
+    slice 20-R1, OD-R9): at (10, 0, 0) moving +x at 1 GU/s, mass 120,
+    radius 3, in the viewed set (a chunk's transform is pushed only in the
+    viewed frame)."""
+    from tests.helpers.chunk_parent import chunk_parent
+    return chunk_parent(rot=rot, pset=pset)
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +65,7 @@ def _clean():
 
 
 def _spawn(dc, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5):
-    return dc.spawn(_h.create_instance(0), _Parent(), cells, centroid, radius,
+    return dc.spawn(_h.create_instance(0), _parent(), cells, centroid, radius,
                     parent_mass=120.0, parent_occupied_cells=1000)
 
 
@@ -271,8 +263,9 @@ def test_tick_collisions_runs_end_to_end_with_a_live_chunk():
 
 def test_spawn_rotates_the_centroid_into_world():
     from engine.appc import debris_chunk as dc
-    parent = _Parent()
-    parent._rot.MakeRotation(math.pi / 2, TGPoint3(0.0, 0.0, 1.0))   # yaw 90deg
+    rot = TGMatrix3()
+    rot.MakeRotation(math.pi / 2, TGPoint3(0.0, 0.0, 1.0))   # yaw 90deg
+    parent = _parent(rot=rot)
     c = dc.spawn(7, parent, 200, (2.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     loc = c.GetWorldLocation()
@@ -350,16 +343,19 @@ def test_mask_clears_once_the_chunk_is_clear_of_the_parent():
 
 def test_mask_clears_when_the_parent_is_gone():
     # The parent is held by weakref (a chunk outlives its parent by design).
-    # A plain fake here, not a ShipClass: the ObjID registry
-    # (engine/core/ids.py) pins every real object, so one can never be
+    # A real ship in no set (debris_chunk.spawn refuses a double: T20 slice
+    # 20-R1, OD-R9), its id released from the ObjID registry
+    # (engine/core/ids.py pins every registered object) so it can be
     # collected inside a test.
     import gc
     from engine.appc import debris_chunk as dc, collisions
-    parent = _Parent()
+    from engine.core import ids
+    parent = _parent(pset=False)
     c = dc.spawn(_h.create_instance(0), parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     assert c.__dict__["_origin_ref"]() is parent            # weakref, dereferenced
     assert parent.GetObjID() in collision_state.disabled_ids(c)
+    ids.unregister(parent.GetObjID())
     del parent
     gc.collect()
     assert c.__dict__["_origin_ref"]() is None

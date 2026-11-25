@@ -33,10 +33,14 @@
 #include "store_offmain.h"
 #include "sys_module.h"
 #include "walk_support.h"
+#include "game_rng.h"
+#include "objects_native.h"
+#include "object_ids.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
 namespace ws = dauntless::host::walk_support;
+namespace mt = dauntless::host::method_table;
 
 namespace dauntless::host::debris_chunks {
 
@@ -438,14 +442,11 @@ V3 xyz(const py::handle& v) {
     return {ws::as_float(s[0]), ws::as_float(s[1]), ws::as_float(s[2])};
 }
 
-std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
-                   std::int64_t cells, double mass, double radius, double scale,
-                   py::handle centroid, py::handle loc,
-                   const std::array<double, 9>& rot9, py::handle vel,
-                   py::handle angular, std::int64_t obj_id, py::handle set,
-                   double render_scale) {
-    store_offmain::require_main("chunk_spawn");  // AB-2: before the compute check
-    cb::refuse_during_compute("chunk_spawn");
+// The record registered and the chunk made live (chunk_spawn's body, past
+// its argument conversion). `r` holds the converted values but the parent
+// key, the iid and the cells.
+std::int64_t spawn_record(py::handle chunk, py::handle iid, py::handle origin_ship,
+                          std::int64_t cells, cb::ChunkRow r, py::handle set) {
     Chunk* c = as_chunk(chunk.ptr());
     if (c == nullptr) throw py::type_error("chunk_spawn: not a DebrisChunk");
     if (c->key >= 0) throw py::value_error("chunk_spawn: the chunk is already live");
@@ -453,20 +454,7 @@ std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
     PyObject* ref = PyWeakref_NewRef(origin_ship.ptr(), nullptr);
     if (ref == nullptr) throw py::error_already_set();
     const py::object refo = py::reinterpret_steal<py::object>(ref);
-    cb::ChunkRow r;
-    r.loc = xyz(loc);
-    for (int i = 0; i < 9; ++i) r.rot[i] = rot9[i];
-    r.vel = xyz(vel);
-    r.ang_set = !angular.is_none();
-    if (r.ang_set) r.ang = xyz(angular);
-    r.mass = mass;
-    r.radius = radius;
-    r.scale = scale;
-    r.obj_id = obj_id;
     r.set = frames_rows::handle_of(set);
-    r.centroid_set = !centroid.is_none();
-    if (r.centroid_set) r.centroid = xyz(centroid);
-    r.render_scale = render_scale;
     if (py::isinstance<scenegraph::InstanceId>(iid)) {
         const auto id = iid.cast<scenegraph::InstanceId>();
         r.has_iid = true;
@@ -488,7 +476,173 @@ std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
     return key;
 }
 
+std::int64_t spawn(py::handle chunk, py::handle iid, py::handle origin_ship,
+                   std::int64_t cells, double mass, double radius, double scale,
+                   py::handle centroid, py::handle loc,
+                   const std::array<double, 9>& rot9, py::handle vel,
+                   py::handle angular, std::int64_t obj_id, py::handle set,
+                   double render_scale) {
+    store_offmain::require_main("chunk_spawn");  // AB-2: before the compute check
+    cb::refuse_during_compute("chunk_spawn");
+    cb::ChunkRow r;
+    r.loc = xyz(loc);
+    for (int i = 0; i < 9; ++i) r.rot[i] = rot9[i];
+    r.vel = xyz(vel);
+    r.ang_set = !angular.is_none();
+    if (r.ang_set) r.ang = xyz(angular);
+    r.mass = mass;
+    r.radius = radius;
+    r.scale = scale;
+    r.obj_id = obj_id;
+    r.centroid_set = !centroid.is_none();
+    if (r.centroid_set) r.centroid = xyz(centroid);
+    r.render_scale = render_scale;
+    return spawn_record(chunk, iid, origin_ship, cells, r, set);
+}
+
 py::object v3(const V3& v) { return py::make_tuple(v[0], v[1], v[2]); }
+
+// ── THE SPAWN FROM A PARENT (debris_chunks.h; T20 slice 20-R1) ─────────────
+
+// The chunk ObjIDs, 0x7C000000 + n: far above any SDK ObjID band. A process
+// counter, never reset (the deleted module global never was).
+std::int64_t g_next_obj_id = 0x7C000000;
+
+// `parent.<name>()` as native code calls it: its C function (THE RULE,
+// method_table.h; the parent is an ObjectClass, so an App class declares
+// every name read here). NEW.
+py::object parent_call(PyObject* parent, const char* name) {
+    const mt::Entry* e = mt::resolve_fixed(parent, name);
+    if (e == nullptr)
+        throw py::type_error(std::string("debris_chunk.spawn: no C ") + name + " on the parent");
+    PyObject* r = mt::call_fixed0(*e, parent);
+    if (r == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(r);
+}
+
+// float(o): NEW float's value.
+double py_float(py::handle o) {
+    PyObject* f = PyNumber_Float(o.ptr());
+    if (f == nullptr) throw py::error_already_set();
+    const double v = PyFloat_AS_DOUBLE(f);
+    Py_DECREF(f);
+    return v;
+}
+
+// A TGPoint3's x, y, z.
+V3 point_of(const py::object& p) {
+    return {ws::as_float(p.attr("x")), ws::as_float(p.attr("y")), ws::as_float(p.attr("z"))};
+}
+
+// A TGMatrix3's nine floats, row-major (as_tuple's order).
+Mat3 matrix_of(const py::object& m) {
+    static const char* const kNames[] = {"m00", "m01", "m02", "m10", "m11",
+                                         "m12", "m20", "m21", "m22"};
+    Mat3 out{};
+    for (int i = 0; i < 9; ++i) out[i] = ws::as_float(m.attr(kNames[i]));
+    return out;
+}
+
+// The deleted debris_chunk.spawn, statement for statement (debris_chunks.h
+// THE SPAWN FROM A PARENT). NEW chunk.
+py::object spawn_from_parent_body(PyObject* iid, PyObject* origin, PyObject* cells_in,
+                                  PyObject* centroid_gu, PyObject* radius_gu,
+                                  PyObject* parent_mass, PyObject* total) {
+    store_offmain::require_main("debris_chunk.spawn");  // AB-2: the thread first
+    cb::refuse_during_compute("debris_chunk.spawn");
+    if (dauntless::host::objects::is_object_class(origin) != 1)
+        throw py::type_error(std::string("debris_chunk.spawn: the parent must be an "
+                                         "ObjectClass, not ") +
+                             Py_TYPE(origin)->tp_name);
+    const V3 ploc = point_of(parent_call(origin, "GetWorldLocation"));
+    const Mat3 rot = matrix_of(parent_call(origin, "GetWorldRotation"));
+    const V3 pv = point_of(parent_call(origin, "GetVelocity"));
+    // centroid = TGPoint3(*centroid_gu).
+    const py::tuple ct = py::reinterpret_steal<py::tuple>(PySequence_Tuple(centroid_gu));
+    if (!ct) throw py::error_already_set();
+    if (ct.size() > 3)
+        throw py::type_error("debris_chunk.spawn: centroid_gu has more than 3 items");
+    V3 centroid{0.0, 0.0, 0.0};
+    for (std::size_t i = 0; i < ct.size(); ++i) centroid[i] = py_float(ct[i]);
+    // world_c = R . centroid (TGPoint3.MultMatrixLeft).
+    const V3 wc{rot[0] * centroid[0] + rot[1] * centroid[1] + rot[2] * centroid[2],
+                rot[3] * centroid[0] + rot[4] * centroid[1] + rot[5] * centroid[2],
+                rot[6] * centroid[0] + rot[7] * centroid[1] + rot[8] * centroid[2]};
+    const V3 loc{ploc[0] + wc[0], ploc[1] + wc[1], ploc[2] + wc[2]};
+    const double n = std::sqrt(wc[0] * wc[0] + wc[1] * wc[1] + wc[2] * wc[2]);
+    const V3 push = n > 1e-6 ? V3{wc[0] / n, wc[1] / n, wc[2] / n} : V3{0.0, 0.0, 0.0};
+    const py::object mod = sys_module("engine.appc.debris_chunk");
+    const double sep = ws::as_float(mod.attr("kChunkSeparationSpeed"));
+    const V3 vel{pv[0] + push[0] * sep, pv[1] + push[1] * sep, pv[2] + push[2] * sep};
+    // The tumble axis: three uniforms from the C game stream, x then y then z.
+    auto& stream = dauntless::rng::game_stream();
+    const double axx = stream.uniform(-1.0, 1.0);
+    const double axy = stream.uniform(-1.0, 1.0);
+    const double axz = stream.uniform(-1.0, 1.0);
+    double an = std::sqrt(axx * axx + axy * axy + axz * axz);
+    if (an == 0.0) an = 1.0;  // `math.sqrt(...) or 1.0`
+    const double rate = ws::as_float(mod.attr("kChunkTumbleRate"));
+    const V3 angular{axx / an * rate, axy / an * rate, axz / an * rate};
+    const int has_total = PyObject_IsTrue(total);
+    if (has_total < 0) throw py::error_already_set();
+    const double frac = has_total ? py_float(cells_in) / py_float(total) : 0.0;
+    const double raw_mass = py_float(parent_mass) * frac;
+    const double mass = raw_mass > 1.0 ? raw_mass : 1.0;  // max(1.0, raw_mass)
+    const std::int64_t obj_id = ++g_next_obj_id;
+    // DebrisChunk(...): the shadow class, read at the call (a Python
+    // class; its __init__ is the Python constructor's, bypassed here: the
+    // same dict and record are made directly).
+    const double scale = py_float(parent_call(origin, "GetScale"));
+    const py::object cls = mod.attr("DebrisChunk");
+    if (!PyType_Check(cls.ptr()) ||
+        !PyType_IsSubtype(reinterpret_cast<PyTypeObject*>(cls.ptr()), &g_type))
+        throw py::type_error("debris_chunk.DebrisChunk is not a DebrisChunkBase type");
+    PyTypeObject* t = reinterpret_cast<PyTypeObject*>(cls.ptr());
+    const py::tuple no_args;
+    PyObject* raw = t->tp_new(t, no_args.ptr(), nullptr);
+    if (raw == nullptr) throw py::error_already_set();
+    const py::object chunk = py::reinterpret_steal<py::object>(raw);
+    dict_set(chunk.ptr(), g_n.iid, iid);  // self.iid = iid
+    // int(component_cells), float(radius) (the constructor's conversions).
+    PyObject* cells_long = PyNumber_Long(cells_in);
+    if (cells_long == nullptr) throw py::error_already_set();
+    const long long cells = PyLong_AsLongLong(cells_long);
+    Py_DECREF(cells_long);
+    if (cells == -1 && PyErr_Occurred()) throw py::error_already_set();
+    const double radius = py_float(radius_gu);
+    const double bc_model_scale = ws::as_float(sys_module("engine.host_loop").attr("BC_MODEL_SCALE"));
+    cb::ChunkRow r;
+    r.loc = loc;
+    for (int i = 0; i < 9; ++i) r.rot[i] = rot[i];
+    r.vel = vel;
+    r.ang_set = true;
+    r.ang = angular;
+    r.mass = mass;
+    r.radius = radius;
+    r.scale = scale;
+    r.obj_id = obj_id;
+    r.centroid_set = true;
+    r.centroid = centroid;
+    r.render_scale = bc_model_scale * scale;
+    const std::int64_t key =
+        spawn_record(chunk, py::handle(iid), py::handle(origin), cells, r, py::none());
+    // collision_state.set_disabled_ids(chunk, frozenset((GetObjID(),))).
+    // GetObjID: the ONE C read (object_ids.h obj_id).
+    PyObject* id_obj = dauntless::host::object_ids::obj_id(origin);
+    if (id_obj == nullptr) throw py::error_already_set();
+    PyObject* id_raw = PyNumber_Long(id_obj);
+    Py_DECREF(id_obj);
+    if (id_raw == nullptr) throw py::error_already_set();
+    const long long parent_id = PyLong_AsLongLong(id_raw);
+    Py_DECREF(id_raw);
+    if (parent_id == -1 && PyErr_Occurred()) throw py::error_already_set();
+    cb::refuse_during_compute("combat_coll_set_disabled");
+    cb::collision_store().state(cb::kCollChunk, key).disabled = {parent_id};
+    // _h.chunk_set(chunk, "set", GetContainingSet()).
+    const py::object pset = parent_call(origin, "GetContainingSet");
+    if (set_containing_set(chunk.ptr(), pset.ptr()) < 0) throw py::error_already_set();
+    return chunk;
+}
 
 }  // namespace
 
@@ -527,6 +681,20 @@ int set_containing_set(PyObject* chunk, PyObject* s) {
 }
 
 const cb::ChunkRow* record_of(PyObject* chunk) { return row_of(chunk); }
+
+PyObject* spawn_from_parent(PyObject* iid, PyObject* origin_ship, PyObject* cells,
+                            PyObject* centroid_gu, PyObject* radius_gu, PyObject* parent_mass,
+                            PyObject* total) noexcept {
+    try {
+        return spawn_from_parent_body(iid, origin_ship, cells, centroid_gu, radius_gu,
+                                      parent_mass, total)
+            .release()
+            .ptr();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
 
 // ── For the collision step's roster (Stage 11+12 Task C1) ──────────────────
 
@@ -761,6 +929,18 @@ void install(py::module_& m) {
           "Register a debris chunk's record (debris_chunks.h) and make it "
           "live, the newest: its key. `centroid` / `angular` may be None; "
           "an `iid` that is no InstanceId draws nothing.");
+    m.def("chunk_spawn_from_parent",
+          [](py::handle iid, py::handle origin_ship, py::handle cells, py::handle centroid_gu,
+             py::handle radius_gu, py::handle parent_mass, py::handle parent_occupied_cells) {
+              return spawn_from_parent_body(iid.ptr(), origin_ship.ptr(), cells.ptr(),
+                                            centroid_gu.ptr(), radius_gu.ptr(),
+                                            parent_mass.ptr(), parent_occupied_cells.ptr());
+          },
+          py::arg("iid"), py::arg("origin_ship"), py::arg("cells"), py::arg("centroid_gu"),
+          py::arg("radius_gu"), py::arg("parent_mass"), py::arg("parent_occupied_cells"),
+          "debris_chunk.spawn (debris_chunks.h THE SPAWN FROM A PARENT): the body of a "
+          "chunk the native side has already instanced, from its parent (an ObjectClass; "
+          "TypeError for any other); main thread only.");
     m.def("chunk_key",
           [](py::handle chunk) -> py::object {
               const Chunk* c = as_chunk(chunk.ptr());

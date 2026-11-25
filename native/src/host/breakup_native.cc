@@ -7,6 +7,7 @@
 
 #include "breakup_native.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
+#include "debris_chunks.h"
 #include "rocks_native.h"
 
 #include "articulation_native.h"
@@ -88,6 +89,7 @@ PyObject* g_record_hit_body = nullptr;
 // The split's chunk-spawn observer (TEST-ONLY; T20 slice 20-R0): null in
 // production; tests/helpers/chunk_spawn.py.
 PyObject* g_chunk_spawn_observer = nullptr;
+PyObject* g_chunk_spawn_body = nullptr;  // chunk_spawn_from_parent, held from install
 
 // `module.fn(*args)`, NEW, fn read at each call (callout.h).
 using callout::call_mod;
@@ -484,10 +486,9 @@ int spawn_components(PyObject* ship, PyObject* iid, PyObject* comps, PyObject* p
             Ref rad_raw(t ? item_of(c, "radius_gu") : nullptr);
             Ref rad(rad_raw ? PyNumber_Float(rad_raw.get()) : nullptr);
             if (!rad) return -1;
-            // The body: debris_chunk.spawn, by name at each call (until
-            // 20-R1). The chunk-spawn observer (TEST-ONLY) stands in first.
-            Ref spawn(callout::mod_attr("engine.appc.debris_chunk", "spawn"));
-            if (!spawn) return -1;
+            // The body: the C spawn (debris_chunks.h THE SPAWN FROM A
+            // PARENT; T20 slice 20-R1), called directly. The chunk-spawn
+            // observer (TEST-ONLY) stands in first, handed the binding.
             PyObject* a[] = {ci.get(), ship, cells.get(), t.get(), rad.get(), parent_mass, total};
             Ref chunk;
             if (g_chunk_spawn_observer != nullptr) {
@@ -495,10 +496,11 @@ int spawn_components(PyObject* ship, PyObject* iid, PyObject* comps, PyObject* p
                 Ref tuple(PyTuple_New(7));
                 if (!tuple) return -1;
                 for (Py_ssize_t k = 0; k < 7; ++k) PyTuple_SET_ITEM(tuple.get(), k, Py_NewRef(a[k]));
-                chunk.reset(PyObject_CallFunctionObjArgs(fn.get(), tuple.get(), spawn.get(),
-                                                         nullptr));
+                chunk.reset(PyObject_CallFunctionObjArgs(fn.get(), tuple.get(),
+                                                         g_chunk_spawn_body, nullptr));
             } else {
-                chunk.reset(PyObject_Vectorcall(spawn.get(), a, 7, nullptr));
+                chunk.reset(debris_chunks::spawn_from_parent(a[0], a[1], a[2], a[3], a[4], a[5],
+                                                             a[6]));
             }
             return chunk ? PyList_Append(spawned, chunk.get()) : -1;
         };
@@ -1345,7 +1347,8 @@ int install(PyObject* module) {
     Py_DECREF(mod_name);
     for (auto [body, name] : {std::pair<PyObject**, const char*>{&g_after_wear_body,
                                                                 "breakup_after_wear"},
-                              {&g_record_hit_body, "severance_record_hit"}}) {
+                              {&g_record_hit_body, "severance_record_hit"},
+                              {&g_chunk_spawn_body, "chunk_spawn_from_parent"}}) {
         Py_CLEAR(*body);
         if ((*body = PyObject_GetAttrString(module, name)) == nullptr) return -1;
     }

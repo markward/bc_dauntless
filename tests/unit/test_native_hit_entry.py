@@ -17,10 +17,10 @@ import App
 import _dauntless_host as _h
 
 from engine.appc import combat, effect_queue as eq, native_combat as nc
-from engine.appc.math import TGPoint3, TGMatrix3
+from engine.appc.math import TGPoint3
 from engine.appc.objects import DamageableObject
 from engine.appc.subsystems import ShieldSubsystem
-from tests.helpers.viewed_set import release_viewed_set, viewed_set
+from tests.helpers.viewed_set import release_viewed_set
 from tests.helpers import event_posts
 
 
@@ -44,20 +44,13 @@ def _weapon_hits(fired):
     return [e for e in fired if e.GetEventType() == App.ET_WEAPON_HIT]
 
 
-class _Parent:
-    def GetWorldLocation(self): return TGPoint3(10.0, 0.0, 0.0)
-    def GetContainingSet(self): return viewed_set()
-    def GetWorldRotation(self): return TGMatrix3()
-    def GetVelocity(self): return TGPoint3(0.0, 0.0, 0.0)
-    def GetMass(self): return 120.0
-    def GetScale(self): return 1.0
-    def GetRadius(self): return 3.0
-    def GetObjID(self): return 4242
-
-
 def _chunk():
+    # A real parent (debris_chunk.spawn is C and refuses a double: T20
+    # slice 20-R1, OD-R9), at rest at (10, 0, 0) in the viewed set.
     from engine.appc import debris_chunk as dc
-    return dc.spawn(_h.create_instance(0), _Parent(), 200, (2.0, 0.0, 0.0),
+    from tests.helpers.chunk_parent import chunk_parent
+    return dc.spawn(_h.create_instance(0), chunk_parent(vel=(0.0, 0.0, 0.0)),
+                    200, (2.0, 0.0, 0.0),
                     0.5, parent_mass=120.0, parent_occupied_cells=1000)
 
 

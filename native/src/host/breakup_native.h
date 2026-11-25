@@ -103,7 +103,9 @@ PyObject* record_hit(PyObject* ship, PyObject* iid, PyObject* point, PyObject* a
 // `breakup_set_chunk_spawn_observer(fn=None)`; tests/helpers/chunk_spawn.py)
 // is asked by spawn_components itself at each chunk it spawns: fn(args,
 // body) INSTEAD, args = (iid, ship, cells, centroid, radius_gu, parent_mass,
-// total), body = the spawn (debris_chunk.spawn read by name until 20-R1),
+// total), body = the binding chunk_spawn_from_parent (held from install;
+// without an observer the C body debris_chunks::spawn_from_parent is
+// called directly: a patch of debris_chunk.spawn is never called),
 // the observer's result the chunk the split returns; its error is the
 // spawn's (swallowed as "debris_chunk.spawn", the orphan instance
 // destroyed).
