@@ -1,0 +1,245 @@
+// native/src/host/offmain_queue.cc
+//
+// THE OFF-MAIN QUEUE: see offmain_queue.h.
+#include "offmain_queue.h"
+
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <stdexcept>
+
+#include "gil_guard.h"
+#include "store_offmain.h"  // THE main-thread test
+
+namespace py = pybind11;
+
+namespace dauntless::host::offmain_queue {
+
+namespace {
+
+struct Record {
+    std::uint64_t id;
+    Kind kind;
+    PyObject* ref;    // owned: a weak reference to the owner
+    PyObject* fn;     // owned, Call only
+    PyObject* arg;    // owned, Call only
+    PyObject* label;  // owned str
+};
+
+std::deque<Record>& queue() {
+    static auto* q = new std::deque<Record>();
+    return *q;
+}
+
+std::uint64_t g_next_id = 1;
+std::array<Apply, 2> g_apply{nullptr, nullptr};
+
+constexpr const char* kLabels[] = {"push_set_members", "obj_id_findable"};
+constexpr const char* kSites[] = {"offmain_queue.set_contacts",
+                                  "offmain_queue.findable"};
+
+void release(Record& r) {
+    Py_XDECREF(r.ref);
+    Py_XDECREF(r.fn);
+    Py_XDECREF(r.arg);
+    Py_XDECREF(r.label);
+}
+
+// Append a record; the references are taken (new ones made). 0 or -1.
+int append(Kind kind, PyObject* owner, PyObject* fn, PyObject* arg, PyObject* label) {
+    DAUNTLESS_REQUIRE_GIL("offmain_queue::append");
+    PyObject* ref = PyWeakref_NewRef(owner, nullptr);
+    if (ref == nullptr) return -1;
+    queue().push_back(Record{g_next_id++, kind, ref, Py_XNewRef(fn), Py_XNewRef(arg),
+                             Py_NewRef(label)});
+    return 0;
+}
+
+// The record with `id` leaves the queue (the front, unless a nested drain
+// or a clear took it already).
+void take_out(std::uint64_t id) {
+    auto& q = queue();
+    for (auto it = q.begin(); it != q.end(); ++it) {
+        if (it->id != id) continue;
+        Record r = *it;
+        q.erase(it);
+        release(r);  // may run Python (a finalizer): the queue is consistent
+        return;
+    }
+}
+
+// `fn.__qualname__`, else repr(fn): a NEW str, or nullptr.
+PyObject* site_of(const Record& r) {
+    if (r.kind != Kind::Call) return PyUnicode_FromString(kSites[static_cast<int>(r.kind)]);
+    PyObject* name = PyObject_GetAttrString(r.fn, "__qualname__");
+    if (name != nullptr) return name;
+    PyErr_Clear();
+    return PyObject_Repr(r.fn);
+}
+
+// Apply one record to its live owner: 0, or -1 with a Python error.
+int apply(const Record& r, PyObject* owner) {
+    if (r.kind == Kind::Call) {
+        PyObject* args[2] = {owner, r.arg};
+        PyObject* out = PyObject_Vectorcall(r.fn, args, 2, nullptr);
+        if (out == nullptr) return -1;
+        Py_DECREF(out);
+        return 0;
+    }
+    const Apply f = g_apply[static_cast<std::size_t>(r.kind)];
+    if (f == nullptr) {
+        PyErr_SetString(PyExc_SystemError, "offmain_queue: a kind with no applier");
+        return -1;
+    }
+    return f(owner);
+}
+
+// The drain: the records present at entry, oldest first, each applied
+// BEFORE it leaves. The number applied, or -1 with a Python error.
+Py_ssize_t drain(PyObject* on_error) {
+    DAUNTLESS_REQUIRE_GIL("offmain_queue::drain");
+    auto& q = queue();
+    const std::size_t n = q.size();
+    Py_ssize_t applied = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (q.empty()) break;
+        // A copy holding its own references: the apply may run Python,
+        // which may drain or clear the queue (never a reference into it
+        // across such a call).
+        Record r = q.front();
+        Py_INCREF(r.ref);
+        Py_XINCREF(r.fn);
+        Py_XINCREF(r.arg);
+        Py_INCREF(r.label);
+        PyObject* owner = PyWeakref_GetObject(r.ref);  // borrowed; None: gone
+        int rc = 0;
+        if (owner == nullptr) {
+            rc = -1;
+        } else if (owner != Py_None) {
+            Py_INCREF(owner);
+            rc = apply(r, owner);
+            // The owner's last reference may go here, running a finalizer:
+            // any error it sees must not be the apply's.
+            PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
+            if (rc < 0) PyErr_Fetch(&t, &v, &tb);
+            Py_DECREF(owner);
+            if (rc < 0) PyErr_Restore(t, v, tb);
+            if (rc == 0) ++applied;
+        }
+        if (rc < 0 && PyErr_ExceptionMatches(PyExc_Exception)) {
+            // Reported, and the drain carries on (the queued push's own
+            // rule: it ran inside a __del__, where Python reports and
+            // carries on).
+            PyObject *t, *v, *tb;
+            PyErr_Fetch(&t, &v, &tb);
+            PyErr_NormalizeException(&t, &v, &tb);
+            if (tb != nullptr) PyException_SetTraceback(v, tb);
+            PyObject* site = site_of(r);
+            PyObject* out = nullptr;
+            if (site != nullptr) {
+                PyObject* args[3] = {site, r.label, v};
+                out = PyObject_Vectorcall(on_error, args, 3, nullptr);
+                Py_DECREF(site);
+            }
+            Py_XDECREF(t);
+            Py_XDECREF(v);
+            Py_XDECREF(tb);
+            rc = out == nullptr ? -1 : 0;
+            Py_XDECREF(out);
+        }
+        PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
+        if (rc < 0) PyErr_Fetch(&t, &v, &tb);
+        take_out(r.id);
+        release(r);
+        if (rc < 0) {
+            PyErr_Restore(t, v, tb);
+            return -1;
+        }
+    }
+    return applied;
+}
+
+void clear() {
+    DAUNTLESS_REQUIRE_GIL("offmain_queue::clear");
+    auto& q = queue();
+    while (!q.empty()) {
+        Record r = q.front();
+        q.pop_front();
+        release(r);
+    }
+}
+
+py::list pending() {
+    py::list out;
+    // No Python runs between two reads of the queue but the list's own
+    // allocations; index by position and re-check the size each time.
+    for (std::size_t i = 0; i < queue().size(); ++i) {
+        PyObject* ref = queue()[i].ref;
+        PyObject* label = queue()[i].label;
+        Py_INCREF(ref);
+        Py_INCREF(label);
+        PyObject* owner = PyWeakref_GetObject(ref);  // borrowed
+        py::object o = py::reinterpret_borrow<py::object>(owner);
+        out.append(py::make_tuple(o, py::reinterpret_steal<py::object>(label)));
+        Py_DECREF(ref);
+    }
+    return out;
+}
+
+void defer_call(py::handle owner, py::handle fn, py::handle arg, py::handle label) {
+    if (!PyUnicode_Check(label.ptr()))
+        throw py::type_error("offmain_defer_call(owner, fn, arg, label: str)");
+    if (append(Kind::Call, owner.ptr(), fn.ptr(), arg.ptr(), label.ptr()) < 0)
+        throw py::error_already_set();
+}
+
+}  // namespace
+
+void set_apply(Kind kind, Apply apply) {
+    g_apply.at(static_cast<std::size_t>(kind)) = apply;
+}
+
+int push(Kind kind, PyObject* owner) {
+    PyObject* label = PyUnicode_FromString(kLabels[static_cast<int>(kind)]);
+    if (label == nullptr) return -1;
+    const int rc = append(kind, owner, nullptr, nullptr, label);
+    Py_DECREF(label);
+    return rc;
+}
+
+bool nonempty() { return !queue().empty(); }
+
+void install(py::module_& m) {
+    m.def("offmain_pending", &pending,
+          "The off-main queue's records, in recorded order: (owner, or None "
+          "once it was collected, label) (offmain_queue.h).");
+    m.def("offmain_queue_size", []() { return queue().size(); },
+          "The off-main queue's records awaiting the drain.");
+    m.def("offmain_queue_drain",
+          [](py::handle on_error) {
+              store_offmain::require_main("offmain_queue_drain");
+              const Py_ssize_t n = drain(on_error.ptr());
+              if (n < 0) throw py::error_already_set();
+              return n;
+          },
+          "Apply the off-main queue in recorded order (main thread; "
+          "native_combat.drain): the records applied. A record whose apply "
+          "raises an Exception calls on_error(site, label, exception) and "
+          "the drain carries on.");
+    m.def("offmain_queue_clear", &clear,
+          "Drop the off-main queue's records unapplied (forget_rows; tests).");
+    m.def("offmain_defer_call", &defer_call,
+          "Record fn(owner, arg) for the main thread's drain, the owner held "
+          "weakly (a collected owner's call is skipped).");
+    m.def("set_index_defer_contacts",
+          [](py::handle set) {
+              if (push(Kind::SetContacts, set.ptr()) < 0) throw py::error_already_set();
+          },
+          "Record the Set row's contact ids for the main thread's drain (an "
+          "off-main door or hide wrote none: set_index's DEFERRED).");
+    m.def("test_offmain_enqueue", &defer_call,
+          "TEST ONLY: a Call record fn(owner, arg) under `label`, from any "
+          "thread (the damage entries' kind).");
+}
+
+}  // namespace dauntless::host::offmain_queue

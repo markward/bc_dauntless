@@ -7,9 +7,10 @@ can make an object lose its row.
   ValueError at the push; the object keeps its handle. Before 3e the
   push dropped the row.
 - `register` off the main thread raises RuntimeError and gives no row.
-- Every mirror push the spec lists, called off the main thread, is queued:
-  it writes nothing on the thread, and at the drain the main thread makes
-  exactly the binding calls a main-thread call makes.
+- Every mirror push the spec lists, called off the main thread, is REFUSED
+  (T20 slice 20-F1; until then it was queued): RuntimeError, nothing
+  written. The writes with a real off-main caller are native records
+  (tests/unit/test_offmain_queue.py).
 """
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -282,7 +283,8 @@ _PUSHES = [
     # (push_arriving left with T20 slice 20-WE: it is C and refuses off the
     # main thread, test_push_arriving_is_refused_off_the_main_thread.)
     ("push_set_members", lambda s: (s[3],)),
-    ("push_set_frame", lambda s: (s[3],)),
+    # (push_set_frame is not here: a mod thread's AddSet reaches it, so it
+    # is queued, test_push_set_frame_is_queued_off_the_main_thread.)
     # push_property is gone (C runtime phase 2 Task 7): a property
     # template's C setters write its record at the call (properties_native.h).
     # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
@@ -304,8 +306,12 @@ _PUSHES = [
 
 
 @pytest.mark.parametrize("name,args", _PUSHES, ids=[p[0] for p in _PUSHES])
-def test_each_listed_push_queues_off_the_main_thread(monkeypatch, name,
-                                                      args):
+def test_each_listed_push_is_refused_off_the_main_thread(monkeypatch, name,
+                                                         args):
+    """T20 slice 20-F1 (Ruling T20-3 F-5): none of these has a real
+    off-main caller (its C callers refuse first), so called off the main
+    thread it raises RuntimeError before anything is written or queued.
+    (Until 20-F1 each was queued and re-run at the drain.)"""
     monkeypatch.setattr(nc, "_pulse_params", lambda _b: (0, 0.0, 0.0))
     scene = _ship_scene()
     try:
@@ -314,22 +320,57 @@ def test_each_listed_push_queues_off_the_main_thread(monkeypatch, name,
         nc.drain()
         rec = _Recorder(_h)
         monkeypatch.setattr(nc, "_h", rec)
-        # The reference: the same call on the main thread.
+        # The reference: the same call on the main thread writes.
         fn(*args(scene))
         main = _seq(_writes(rec.calls))
         assert main, "%s wrote nothing on the main thread" % name
         rec.calls.clear()
         out = _on_thread(lambda: fn(*args(scene)))
+        assert type(out.get("error")) is RuntimeError, out
+        assert "off the main thread" in str(out["error"]), out
+        assert name in str(out["error"]), out
+        # The check is FIRST: not one binding was called on the thread.
+        assert rec.calls == [], "%s reached the bindings on the thread" % name
+        assert _h.offmain_pending() == []
+        nc.drain()
+        assert [c for c in _writes(rec.calls)
+                if c[1] != "combat_unregister"] == []
+    finally:
+        App.g_kSetManager.DeleteSet("stage3e_offmain_set")
+
+
+def test_push_set_frame_is_queued_off_the_main_thread(monkeypatch):
+    """The one listed push with a real off-main caller (SetManager.AddSet
+    renames the set: ruling AB-2's mod-thread call): off the main thread it
+    writes nothing there, and at the drain the main thread makes exactly
+    the binding calls a main-thread call makes."""
+    scene = _ship_scene()
+    pSet = scene[3]
+    try:
+        gc.collect()
+        nc.drain()
+        rec = _Recorder(_h)
+        monkeypatch.setattr(nc, "_h", rec)
+        nc.push_set_frame(pSet)
+        main = _seq(_writes(rec.calls))
+        assert main, "push_set_frame wrote nothing on the main thread"
+        rec.calls.clear()
+        out = _on_thread(lambda: nc.push_set_frame(pSet))
         assert "error" not in out, out
-        assert _writes(rec.calls) == [], "%s wrote on the thread" % name
-        assert [label for _o, label in nc.pending_pushes()] == [name]
+        # The thread's one binding call recorded the write; it wrote none.
+        assert [c[1] for c in rec.calls] == ["offmain_defer_call"]
+        rec.calls.clear()
+        assert _h.offmain_pending() == [(pSet, "push_set_frame")]
         nc.drain()
         assert all(c[0] == _MAIN for c in rec.calls)
-        # The drain applies pending frees first (an earlier test's garbage,
-        # collected meanwhile): no listed push unregisters a row itself.
         assert _seq([c for c in _writes(rec.calls)
                      if c[1] != "combat_unregister"]) == main
         assert nc.pending_pushes() == []
+        # The real caller: a rename on another thread.
+        out = _on_thread(lambda: pSet.SetName("stage3e_offmain_set"))
+        assert "error" not in out, out
+        assert nc.pending_pushes() == [(pSet, "push_set_frame")]
+        nc.drain()
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
@@ -357,31 +398,32 @@ def test_push_arriving_is_refused_off_the_main_thread():
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
 
-def test_a_queued_push_reads_the_state_at_the_drain(monkeypatch):
-    """The drain re-runs the push, so it writes what the object holds THEN:
-    a set member added after the thread's call is in the pushed list."""
+def test_a_deferred_set_row_reads_the_state_at_the_drain(monkeypatch):
+    """The one set write with a real off-main caller (a door or hide on a
+    mod's thread: set_index's DEFERRED) is a native record, and the drain
+    writes what the set holds THEN: a member added after the thread's call
+    is in the written list."""
+    from engine.appc import set_index
     scene = _ship_scene()
     pSet = scene[3]
     try:
-        _on_thread(lambda: nc.push_set_members(pSet))
+        out = _on_thread(lambda: set_index._follow(pSet, set_index.DEFERRED))
+        assert "error" not in out, out
+        assert [label for o, label in _h.offmain_pending() if o is pSet] == [
+            "push_set_members"]
         late = App.ShipClass_Create("Late")
         pSet.AddObjectToSet(late, "Late")
         nc.drain()
         assert _slot(late) in _h.combat_dump(_slot(pSet))["ships"]
+        assert _h.offmain_pending() == []
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
 
-def test_the_gil_release_checklist_names_no_unqueued_push():
-    """THE GIL RELEASE checklist (host_bindings.cc) ticks only what is
-    queued; register is guarded now, not an open item."""
-    import pathlib
-    src = (pathlib.Path(__file__).resolve().parents[2]
-           / "native/src/host/host_bindings.cc").read_text()
-    start = src.index("// THE GIL RELEASE")
-    block = src[start:src.index("enum class ComputeSite")]
-    assert "_main_or_queue" in block
-    assert "[ ] register" not in block
+# (test_the_gil_release_checklist_names_no_unqueued_push left with T20 slice
+# 20-F1: it read host_bindings.cc's checklist comment for a decorator's
+# name. The behaviour is pinned above (every listed push refuses off the
+# main thread) and in tests/unit/test_offmain_queue.py.)
 
 
 # ── The torpedo table's writers (review I2) ──────────────────────────────────

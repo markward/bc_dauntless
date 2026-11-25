@@ -65,21 +65,21 @@ def _object():
 
 
 def _queued_ship(name):
-    """A ship with a row: the object the queue tests push for. The push is
-    a production one that is QUEUED off the main thread and re-run at the
-    drain, `native_combat.push_mount_order` (a `_main_or_queue` push). (The
-    carrier was an owned descriptor's write until T20 slice 20-G1 deleted
-    the descriptors: no member write queues any more -- each C setter
-    refuses off the main thread -- so the queue's own behaviour is pinned
-    on a push that still queues, until T20 slice 20-F ports the queue.)"""
+    """A ship with a row: the object the queue tests write for. The write
+    is a production one that is QUEUED off the main thread and replayed at
+    the drain: SetCollisionsOn (collision_state, a real off-main caller's;
+    Ruling T20-3 F-5). (The carrier was an owned descriptor's write until
+    T20 slice 20-G1, then `push_mount_order` until 20-F1 made every push
+    with no real off-main caller refuse there.)"""
     import App
     ship = App.ShipClass_Create(name)
     assert handle_of(ship) is not None
     return ship
 
 
-def _queue_mount_order(ship):
-    _in_thread(lambda: nc.push_mount_order(ship))
+def _queue_collisions_off(ship):
+    from engine.appc import collision_state
+    _in_thread(lambda: collision_state.set_collisions_on(ship, 0))
 
 
 def _forget(obj):
@@ -104,10 +104,10 @@ class _Spy:
                 self._log.append(("free", h))
                 return fn(h)
             return unregister
-        if name == "combat_set_mount_order":
-            def push(h, order):
-                self._log.append(("push", h))
-                return fn(h, order)
+        if name == "combat_coll_set_on":
+            def push(kind, key, on):
+                self._log.append(("push", key))
+                return fn(kind, key, on)
             return push
         return fn
 
@@ -216,57 +216,64 @@ def test_the_transform_slot_is_freed_with_its_row():
 # ── Off-main pushes are queued; main-thread pushes are direct (Focus 2) ─────
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
-    """A push made off the main thread writes nothing there: it is queued,
-    and the next drain re-runs it on the main thread, in recorded order."""
+    """A queued write made off the main thread writes nothing there: it is
+    recorded, and the next drain replays it on the main thread, in recorded
+    order."""
+    from engine.appc import collision_state
     nc.configure({})
     a, b = _queued_ship("Queued A"), _queued_ship("Queued B")
-    ha, hb = handle_of(a), handle_of(b)
+    c = _queued_ship("Direct C")
+    ha, hb, hc = handle_of(a), handle_of(b), handle_of(c)
     log = []
     real = nc._h
     nc._h = _Spy(log)
     try:
-        _queue_mount_order(b)
-        _queue_mount_order(a)
+        _queue_collisions_off(b)
+        _queue_collisions_off(a)
         assert log == []                            # not yet
-        assert [(o is b or o is a, n) for o, n in nc.pending_pushes()] == [
-            (True, "push_mount_order"), (True, "push_mount_order")]
-        assert [o for o, _n in nc.pending_pushes()] == [b, a]
-        nc.push_mount_order(a)                      # main thread: direct
-        assert log == [("push", ha)]
+        assert nc.pending_pushes() == [
+            (b, "SetCollisionsOn"), (a, "SetCollisionsOn")]
+        collision_state.set_collisions_on(c, 0)     # main thread: direct
+        assert log == [("push", hc)]
         del log[:]
         nc.drain()
     finally:
         nc._h = real
     assert log == [("push", hb), ("push", ha)]
     assert nc.pending_pushes() == []
+    assert not collision_state.collisions_on(a)
+    assert not collision_state.collisions_on(b)
 
 
-def test_a_queued_push_applies_the_current_value():
-    """The MIRRORED rule: a main-thread write after a queued off-main one
-    must not be undone by the drain, because a mirrored push re-reads what
-    the object holds at the drain (`_main_or_queue`). Every mirrored
-    descriptor field is owned by now, and a property template's typed
-    values are written by its C setters at the call (C runtime phase 2 Task
-    7: no push to queue), so this pins it on the one mirrored push left on
-    a template: its slot-0 launch (push_slot0_launch, the SDK projectile
-    resolve SetTorpedoScript(0, ...) calls out to; called off the main
-    thread here, as a cache re-read made there would). The owned rule is
-    the next test's. A template's own setters refuse off the main thread
-    (Task 7 fix round 1: tests/unit/test_properties_native.py), so nothing
-    of theirs queues."""
+def test_an_off_main_push_with_no_real_caller_is_refused():
+    """T20 slice 20-F1 (Ruling T20-3 F-5): a mirror push with no real
+    off-main caller is REFUSED there -- RuntimeError, nothing written or
+    queued -- so the main thread's value stands. (Until 20-F1 it was queued
+    and re-read at the drain; pinned on a template's slot-0 launch,
+    push_slot0_launch.) A template's own setters refuse off the main thread
+    too (Task 7 fix round 1: tests/unit/test_properties_native.py)."""
     from engine.appc.properties import TorpedoSystemProperty
     nc.configure({})
     prop = TorpedoSystemProperty("Torpedoes")
     h = handle_of(prop)
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
-    _in_thread(lambda: nc.push_slot0_launch(prop))
-    assert [(o is prop, n) for o, n in nc.pending_pushes()] == [
-        (True, "push_slot0_launch")]
+    before = _h.combat_dump(h)["slot0_launch_speed"]
+    errs = []
+
+    def push():
+        try:
+            nc.push_slot0_launch(prop)
+        except RuntimeError as e:
+            errs.append(str(e))
+    _in_thread(push)
+    assert len(errs) == 1 and "push_slot0_launch" in errs[0]
+    assert "off the main thread" in errs[0]
+    assert nc.pending_pushes() == []
+    assert _h.combat_dump(h)["slot0_launch_speed"] == before
     prop.SetTorpedoScript(0, "Tactical.Projectiles.KlingonTorpedo")  # direct
     direct = _h.combat_dump(h)["slot0_launch_speed"]
     nc.drain()
     assert _h.combat_dump(h)["slot0_launch_speed"] == direct
-    assert nc.pending_pushes() == []
     # A typed value off the main thread is refused, nothing written or queued.
     errs = []
 
@@ -315,11 +322,20 @@ def test_an_off_main_condition_watch_write_is_refused():
 def test_a_queued_push_for_a_collected_object_is_skipped():
     nc.configure({})
     obj = _object()
-    _in_thread(lambda: _sm.put(obj, _radius=3.5))
+    _queue_collisions_off(obj)                      # a real queued record
+    assert nc.pending_pushes() == [(obj, "SetCollisionsOn")]
     _forget(obj)
     del obj
     gc.collect()
-    nc.drain()                                      # must not raise
+    assert nc.pending_pushes() == [(None, "SetCollisionsOn")]
+    log = []
+    real = nc._h
+    nc._h = _Spy(log)
+    try:
+        nc.drain()                                  # must not raise
+    finally:
+        nc._h = real
+    assert [e for e in log if e[0] == "push"] == []     # skipped, not run
     assert nc.pending_pushes() == []
 
 
@@ -367,7 +383,7 @@ def test_frees_drain_before_pushes():
     live = _queued_ship("Live")
     gone = _object()
     lh, gh = handle_of(live), handle_of(gone)
-    _queue_mount_order(live)                         # recorded first
+    _queue_collisions_off(live)                      # recorded first
     _forget(gone)
     del gone
     gc.collect()
@@ -545,16 +561,16 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
-    nc._queue_push(obj, boom, 1, "boom")
-    nc._queue_push(obj, lambda o, arg: applied.append((o, arg)), 3, "ok")
-    nc._queue_push(obj, boom, 2, "boom")
+    _h.test_offmain_enqueue(obj, boom, 1, "boom")
+    _h.test_offmain_enqueue(obj, lambda o, arg: applied.append((o, arg)), 3, "ok")
+    _h.test_offmain_enqueue(obj, boom, 2, "boom")
     nc.drain()
     assert applied == [(obj, 3)]            # the push between them landed
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err
     assert "boom" in err and "RuntimeError" in err
-    nc._queue_push(obj, boom, 3, "boom")             # the same site again
+    _h.test_offmain_enqueue(obj, boom, 3, "boom")             # the same site again
     nc.drain()
     assert "[native-combat]" not in capsys.readouterr().err
 

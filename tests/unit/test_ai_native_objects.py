@@ -382,7 +382,7 @@ def test_an_off_main_slot_write_is_refused_first_every_time():
         assert len(msgs) == 3, name
         assert all("main thread" in m and name in m for m in msgs), msgs
     assert _slot_state(cec, cond, node, builder) == before
-    assert not nc._pending_pushes
+    assert nc.pending_pushes() == []
     # The main-thread control: each lands.
     for name, w in writes.items():
         w()

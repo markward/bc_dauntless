@@ -210,7 +210,7 @@ def _pending_push(which):
         obj = {"ship": w.firer, "target": w.target}.get(which)
         if obj is None:
             obj = _system(w, which)
-        nc._queue_push(obj, lambda o, arg: None, None, "fire_diff_test")
+        _h.test_offmain_enqueue(obj, lambda o, arg: None, None, "fire_diff_test")
     return setup
 
 

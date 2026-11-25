@@ -1122,6 +1122,12 @@ const std::vector<Box>* part_boxes(const std::string& leaf, PyObject* iid, int* 
         // foreign id), kept when nonzero.
         const std::uint64_t handle = real_iid ? mesh_queries::instance_model(id) : 0;
         if (handle != 0) {
+            // A learned leaf is a write (the table, the part generation):
+            // the main thread's, the check FIRST (T20 slice 20-F1).
+            if (main_only_door("part_boxes") < 0) {
+                *err = -1;
+                return nullptr;
+            }
             LeafGeom& w = (*g_geom)[leaf];
             w.model_set = true;
             w.model = handle;
@@ -1147,6 +1153,10 @@ const std::vector<Box>* part_boxes(const std::string& leaf, PyObject* iid, int* 
         if (!dup) boxes.push_back(Box{b.name, V3{b.lo[0], b.lo[1], b.lo[2]}, V3{b.hi[0], b.hi[1], b.hi[2]}});
     }
     if (boxes.empty()) return nullptr;   // do not cache an empty derivation
+    if (main_only_door("part_boxes") < 0) {
+        *err = -1;
+        return nullptr;
+    }
     LeafGeom& w = (*g_geom)[leaf];
     w.boxes_set = true;
     w.boxes = std::move(boxes);

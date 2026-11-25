@@ -16,17 +16,17 @@ with the same seeds:
   with __del__ methods and weakref finalizers and collects it (cyclic GC on
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
-  cyclic "pushers" whose __del__ makes a mirror push that is QUEUED off the
-  main thread: `native_combat.push_set_frame` of a bystander set (made in
-  both arms, in no set manager, holding nothing) and `push_globals`, the
-  queue's two paths (a push held by its object, a push with none). Both are
-  idempotent, from whichever thread collects the pusher. (Until T20 slice
-  20-G1 the pushers wrote owned DESCRIPTOR fields, whose off-main write
-  queued; the descriptors are deleted and every record member's C writer
-  refuses off the main thread -- the family pushers below -- so the queue
-  is exercised by the pushes that still queue, until T20 slice 20-F ports
-  it.) A pusher whose push raises is recorded (`failed`) and fails the
-  test: a __del__ swallows its error.
+  cyclic "pushers" whose __del__ makes a write that is QUEUED off the
+  main thread (THE OFF-MAIN QUEUE, native/src/host/offmain_queue.h):
+  SetCollisionsOn and EnableCollisionsWith (collision_state) of a bystander
+  object (made in both arms, in no set), two of the writes with a real
+  off-main caller (Ruling T20-3 F-5). Both are idempotent, from whichever
+  thread collects the pusher. (Until T20 slice 20-G1 the pushers wrote
+  owned DESCRIPTOR fields; then `push_set_frame` / `push_globals`, until
+  20-F1 made every push with no real off-main caller REFUSE there. Every
+  record member's C writer refuses off the main thread too: the family
+  pushers below.) A pusher whose write raises is recorded (`failed`) and
+  fails the test: a __del__ swallows its error.
   The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
   holds the tick's first compute call until the thread has stepped: it
@@ -75,6 +75,7 @@ except ImportError:
     _h = None
 
 from engine import host_loop
+from engine.appc import collision_state
 from engine.appc import combat
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
@@ -108,10 +109,15 @@ WAIT_S = 60.0           # the main loop's wait for a batch, at most
 SWITCH_S = 1e-4         # the stressed arm's switch interval
 SPARES = 2              # spare Object rows dropped as garbage each tick
 RATE_EVERY = 25         # a rate write every this many ticks (I1)
-# The pushers' pushes, one per queue path: a push held by its object (the
-# bystander set's frame) and one with no object (the globals). Both are
-# production `_main_or_queue` pushes, idempotent here.
-PUSHER_FIELDS = ("push_set_frame", "push_globals")
+# The pushers' writes: the bystander object's collision flag and its pair
+# with one peer id. Both are production queued writes (collision_state's
+# `_main_or_queue`: a real off-main caller's), idempotent here.
+PUSHER_FIELDS = ("SetCollisionsOn", "EnableCollisionsWith")
+# The replay the drain runs for each (what the drain spy sees), and the
+# peer id of the bystander's pair (no object's).
+PUSHER_REPLAYS = {"_set_on_at_drain": "SetCollisionsOn",
+                  "_set_with_at_drain": "EnableCollisionsWith"}
+PUSHER_PEER_ID = 987654321
 # The family pushers' C setters (refused off the main thread), and the hull
 # box the player carries in both arms (the third setter's value).
 FAMILY_METHODS = ("SetRadius", "SetScale", "_set_shield_hull_box")
@@ -152,10 +158,11 @@ class _Node:
 
 
 class _Pusher:
-    """Cyclic garbage whose __del__ makes a mirror push from the collecting
-    thread: the bystander set's frame, or the globals. Off the main thread
-    the push is queued (native_combat._main_or_queue) and the drain re-runs
-    it; on the main thread it runs at once. An error is recorded, never
+    """Cyclic garbage whose __del__ makes a queued write from the collecting
+    thread: the bystander object's collision flag, or its pair with one
+    peer id. Off the main thread the write is queued
+    (native_combat._main_or_queue) and the drain replays it; on the main
+    thread it runs at once. An error is recorded, never
     lost in the __del__ (a pusher of a deleted field died silently once:
     T20 slice 20-M1's review)."""
 
@@ -167,10 +174,11 @@ class _Pusher:
     def __del__(self):
         c = self.churn
         try:
-            if self.field == "push_set_frame":
-                nc.push_set_frame(c.bystander)
+            if self.field == "SetCollisionsOn":
+                collision_state.set_collisions_on(c.bystander, 1)
             else:
-                nc.push_globals()
+                collision_state.set_collision_with(
+                    c.bystander, PUSHER_PEER_ID, 1)
         except BaseException as e:
             c.failed.append((c.tick, self.field, repr(e)))
             return
@@ -222,7 +230,7 @@ class _Churn(threading.Thread):
     def __init__(self, ship, bystander):
         super().__init__(name="off-lock-churn", daemon=True)
         self.ship = ship
-        # The pushers' bystander set (its frame is the object-held push).
+        # The pushers' bystander object (its collision state is the write).
         self.bystander = bystander
         assert bystander is not None and handle_of(bystander) is not None
         self.go = threading.Event()
@@ -273,8 +281,8 @@ class _Churn(threading.Thread):
 
     def batch(self):
         step = _h.combat_gil_probe_step
-        # Two pushes nothing in the player's fight depends on: the
-        # bystander set's frame and the globals, the two queue paths.
+        # Two writes nothing in the player's fight depends on: the
+        # bystander object's collision flag and one pair of its.
         # (Every FIELD these pushers once wrote is a native record member
         # now, refused off the main thread: the family pushers' contract.)
         fields = PUSHER_FIELDS
@@ -338,25 +346,24 @@ def _arm(monkeypatch, churn):
         for s in scene.ships:
             s.SetRadius(RADIUS)
         scene.player._set_shield_hull_box(HULL_BOX)
-        # The pushers' bystander set, made in both arms (in no set manager,
-        # holding nothing: it takes no part in the fight).
-        scene.bystander = App.SetClass_Create()
+        # The pushers' bystander object, made in both arms (in no set: it
+        # takes no part in the fight).
+        scene.bystander = ObjectClass()
         assert handle_of(scene.bystander) is not None
         # The drains' applications of the pushers' queued pushes, in order.
         # An off-main `_main_or_queue` push is queued as native_combat.
         # _run_queued (looked up when queued: the spy is what the entry
-        # holds) with the push's own body, and re-run by the drain on the
-        # main thread. Only the pushers' two pushes are recorded: the
-        # bystander set's frame, and the globals (which nothing else in
-        # this fight pushes: the reference arm records none).
+        # holds) with the write's replay, and run by the drain on the
+        # main thread. Only the pushers' two writes are recorded: the
+        # bystander object's (which nothing else in this fight writes: the
+        # reference arm records none).
         scene.drained = []
         run_queued = nc._run_queued
 
         def run_queued_spy(obj, arg, _orig=run_queued):
-            name = arg[0].__name__
-            if threading.get_ident() == _MAIN and (
-                    name == "push_globals"
-                    or (name == "push_set_frame" and obj is scene.bystander)):
+            name = PUSHER_REPLAYS.get(arg[0].__name__)
+            if (threading.get_ident() == _MAIN and name is not None
+                    and obj is scene.bystander):
                 scene.drained.append((scene.tick, name))
             return _orig(obj, arg)
         mp.setattr(nc, "_run_queued", run_queued_spy)

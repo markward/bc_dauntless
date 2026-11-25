@@ -6,8 +6,9 @@ docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
 A door whose contact view changed writes the set's `ships` / `nebulae` ids
 itself (si::write_contacts): no `native_combat.push_set_members` round trip
 on the main thread, and `native_combat._members` is gone. Off the main
-thread the door writes no mirror row and returns DEFERRED; sets.py then
-calls `push_set_members`, which queues exactly one push for the drain.
+thread the door writes no mirror row and returns DEFERRED; set_index then
+records exactly one native write for the drain (offmain_queue.h
+SetContacts, label "push_set_members"; T20 slice 20-F1).
 
 The ids are the old `_members` output: each distinct live ship (nebula), in
 first-entry order, as its Object handle, or -2 (REF_UNREPRESENTABLE) for an
@@ -127,6 +128,7 @@ def test_a_main_thread_door_writes_the_row_with_no_python_round_trip(
         step()
         assert _row(pSet) == _expected(pSet), i
     assert calls == []
+    assert _h.offmain_pending() == []           # and nothing was deferred
 
 
 def test_the_written_ids_equal_the_old_members_output():

@@ -66,6 +66,7 @@ set(HOST_BINDINGS_SOURCES
     hit_present.cc
     instance_id_type.cc
     store_offmain.cc
+    offmain_queue.cc
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc

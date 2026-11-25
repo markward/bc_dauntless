@@ -7,6 +7,12 @@
 #include "debris_chunks.h"
 #include "method_table.h"
 #include "native_base.h"
+#include "offmain_queue.h"
+#include "store_offmain.h"  // THE main-thread test
+
+#include <stdexcept>
+
+#include "dauntless/combat/mirror.h"
 
 #include <cstdint>
 #include <vector>
@@ -18,7 +24,6 @@ namespace {
 std::int64_t g_next = 1;        // THE COUNTER: the next id handed out
 PyObject* g_strong = nullptr;   // THE STRONG TABLE: dict id -> object
 PyObject* g_weak = nullptr;     // THE WEAK TABLE: dict id -> weakref
-PyObject* g_hook = nullptr;     // THE FINDABLE HOOK, or nullptr
 PyObject* s_obj_id = nullptr;
 PyObject* s_dict = nullptr;
 PyObject* s_children = nullptr;
@@ -80,13 +85,48 @@ PyObject* weak_entry(PyObject* obj, PyObject* key) {
     return ref;
 }
 
-int call_hook(PyObject* obj, bool findable) {
-    if (g_hook == nullptr) return 0;
-    PyObject* args[2] = {obj, findable ? Py_True : Py_False};
-    PyObject* r = PyObject_Vectorcall(g_hook, args, 2, nullptr);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
+// THE FINDABLE WRITE (object_ids.h): whether `obj`'s id resolves to it NOW,
+// written to its row. Nothing for an object with no row handle; a stale or
+// non-Object handle raises the mirror's ValueError, as every row write
+// does. 0, or -1 with the error. Main thread.
+int write_findable(PyObject* obj) {
+    namespace cb = dauntless::combat;
+    if (native_base::handle_of(obj) < 0) return 0;
+    PyObject* id = obj_id(obj);  // as native code calls it; may run Python
+    if (id == nullptr) return -1;
+    PyObject* found = get_object_by_id(id);
+    Py_DECREF(id);
+    if (found == nullptr) return -1;
+    const bool findable = found == obj;
+    Py_DECREF(found);
+    // The handle read AFTER the calls above (they may run Python).
+    const std::int64_t h = native_base::handle_of(obj);
+    if (h < 0) return 0;
+    try {
+        cb::mirror().set_obj_id_findable(h, findable);
+    } catch (const std::invalid_argument& e) {
+        PyErr_SetString(PyExc_ValueError, e.what());
+        return -1;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return -1;
+    }
     return 0;
+}
+
+// `obj` left (unregister) or rejoined (register) the strong table: its
+// Object row's obj_id lookup follows (the deleted native_combat
+// `_obj_id_findable`, the hook this file called). The thread FIRST after
+// the row test: off the main thread (a finalizer run there) the write is
+// recorded for the main thread's drain (offmain_queue.h Findable), which
+// re-reads the registry then. 0, or -1 with the error.
+int findable_changed(PyObject* obj) {
+    namespace cb = dauntless::combat;
+    if (native_base::handle_of(obj, cb::Kind::Object) < 0) return 0;
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main == 0) return offmain_queue::push(offmain_queue::Kind::Findable, obj);
+    return write_findable(obj);
 }
 
 PyObject* dict_values(PyObject* d) {
@@ -155,14 +195,14 @@ PyObject* py_unregister(PyObject*, PyObject* obj_id) {
     Py_RETURN_NONE;
 }
 
-// register(obj): `_registry[obj.GetObjID()] = obj`, then the hook.
+// register(obj): `_registry[obj.GetObjID()] = obj`, then THE FINDABLE WRITE.
 PyObject* py_register(PyObject*, PyObject* obj) {
     if (ensure() < 0) return nullptr;
     PyObject* id = obj_id(obj);  // as native code calls it
     if (id == nullptr) return nullptr;
     const int rc = PyDict_SetItem(g_strong, id, obj);
     Py_DECREF(id);
-    if (rc < 0 || call_hook(obj, true) < 0) return nullptr;
+    if (rc < 0 || findable_changed(obj) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -279,11 +319,6 @@ PyObject* py_hold_tree_weakly(PyObject*, PyObject* roots) {
     Py_DECREF(seen);
     Py_DECREF(stack);
     if (rc < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
-PyObject* py_set_hook(PyObject*, PyObject* fn) {
-    Py_XSETREF(g_hook, fn == Py_None ? nullptr : Py_NewRef(fn));
     Py_RETURN_NONE;
 }
 
@@ -428,9 +463,6 @@ PyMethodDef kDefs[] = {
     {"ids_hold_tree_weakly", cxx_errors::meth<&py_hold_tree_weakly>(), METH_O,
      "ids_hold_tree_weakly(roots): a deleted UI subtree held weakly "
      "(ids.hold_tree_weakly)."},
-    {"ids_set_findable_hook", cxx_errors::meth<&py_set_hook>(), METH_O,
-     "ids_set_findable_hook(fn | None): (obj, findable) on a strong entry's "
-     "exit or return (native_combat._obj_id_findable)."},
     {"ids_strong_get", cxx_errors::meth<&py_strong_get>(), METH_O,
      "ids_strong_get(id): the strongly held object, or None."},
     {"ids_strong_objects", cxx_errors::meth<&py_strong_objects>(), METH_NOARGS,
@@ -440,7 +472,7 @@ PyMethodDef kDefs[] = {
     {"ids_strong_ids", cxx_errors::meth<&py_strong_ids>(), METH_NOARGS, "ids_strong_ids(): its ids, in order."},
     {"ids_strong_count", cxx_errors::meth<&py_strong_count>(), METH_NOARGS, "ids_strong_count(): its size."},
     {"ids_strong_pop", cxx_errors::meth<&py_strong_pop>(), METH_O,
-     "ids_strong_pop(id): TEST ONLY: the raw pop (no hook), the object or None."},
+     "ids_strong_pop(id): TEST ONLY: the raw pop (no findable write), the object or None."},
     {"ids_strong_clear", cxx_errors::meth<&py_strong_clear>(), METH_NOARGS,
      "ids_strong_clear(): TEST ONLY: the strong table emptied (the per-test reset)."},
     {"ids_weak_ids", cxx_errors::meth<&py_weak_ids>(), METH_NOARGS, "ids_weak_ids(): the weak table's ids."},
@@ -515,7 +547,7 @@ int unregister(PyObject* obj_id) {
         rc = ai_ids::forget_obj_id(obj_id);
     }
     Py_DECREF(weak);
-    if (rc == 0 && obj != Py_None) rc = call_hook(obj, false);
+    if (rc == 0 && obj != Py_None) rc = findable_changed(obj);
     Py_DECREF(obj);
     return rc;
 }
@@ -547,6 +579,7 @@ PyMethodDef g_release_at_exit = {"_ids_release_at_exit", cxx_errors::meth<&relea
 
 int install(PyObject* module) {
     if (ensure() < 0) return -1;
+    offmain_queue::set_apply(offmain_queue::Kind::Findable, &write_findable);
     if (PyModule_AddFunctions(module, kDefs) < 0) return -1;
     PyObject* at_exit = PyCFunction_NewEx(&g_release_at_exit, nullptr, nullptr);
     if (at_exit == nullptr) return -1;

@@ -20,10 +20,18 @@
 //                     object is freed (a C callback, the deleted
 //                     `_weak_entry`'s `_gone`), and get_object_by_id pops a
 //                     dead one it finds.
-//   THE FINDABLE HOOK (obj, findable) when a strongly held object leaves
-//                     (unregister) or rejoins (register) the strong table:
-//                     native_combat's `_obj_id_findable`
-//                     (ids_set_findable_hook; the deleted `_findable_hook`).
+//   THE FINDABLE WRITE when a strongly held object leaves (unregister) or
+//                     rejoins (register) the strong table, its Object row's
+//                     obj_id lookup follows: whether its id resolves to it
+//                     NOW is written to the row (native can_detect finds a
+//                     probe by obj_id in the mirror, where a collected
+//                     object's row waits for the drain). On the main
+//                     thread at once; off it (a finalizer run on another
+//                     thread) recorded for the main thread's drain, which
+//                     reads the registry then (offmain_queue.h Findable;
+//                     T20 slice 20-F1, Ruling T20-3 F-5). In C since
+//                     20-F1: the deleted native_combat `_obj_id_findable`
+//                     and the `ids_set_findable_hook` that installed it.
 //
 // AT INTERPRETER EXIT (an atexit hook, so the interpreter is still alive)
 // both tables are emptied, so what only they hold dies there, `__del__`
@@ -34,7 +42,9 @@
 // the native object-id map's (ai_ids.h), which get_object_by_id and
 // unregister fall back to, as the deleted bodies did.
 //
-// Main thread, GIL held. Every Python-visible function is in
+// GIL held; the tables' doors are the main thread's, and an id may leave
+// from a finalizer on another thread (THE FINDABLE WRITE's rule). Every
+// Python-visible function is in
 // `_dauntless_host` under the `ids_` prefix; engine/core/ids.py binds the
 // engine's names to them.
 #pragma once

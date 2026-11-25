@@ -66,6 +66,10 @@ IN_FLIGHT_RESETS = (
     # Task A2, store_offmain.h): a write or free another thread queued and
     # no drain applied would land on a later test's (recycled) slot.
     ("_dauntless_host", "transform_offmain_clear"),
+    # THE OFF-MAIN QUEUE (offmain_queue.h; T20 slice 20-F1): a record
+    # another thread made and no drain applied would be applied in a later
+    # test (or arm), to its rebuilt mirror.
+    ("_dauntless_host", "offmain_queue_clear"),
     # The proximity pass's pair table (Stage 11+12 Task B3,
     # proximity_pass.h): it holds the last build's sets, checks and watched
     # objects; left held, a finished arm's (or test's) objects stay alive

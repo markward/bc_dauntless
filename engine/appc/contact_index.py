@@ -36,8 +36,8 @@ spec 2026-11-18 section 2.3), in the view's order at that moment (occlusion
 iterates it). A change of ORDER alone, with every member still visible,
 writes no row, so the row can keep an old order (the stale-order family:
 spec section 10, follow-up for Mark). Off the main thread it writes
-nothing and native_combat.push_set_members queues the write for the
-drain.
+nothing and the write is recorded natively for the main thread's drain
+(set_index._defer; offmain_queue.h SetContacts).
 
 This view's correctness rests on one fact: SetClass.AddObjectToSet /
 RemoveObjectFromSet / DeleteObjectFromSet (engine/appc/sets.py) are the ONLY

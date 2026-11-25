@@ -68,7 +68,6 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
   (their frozen oracles are tests/helpers/oracle_k*.py).
 """
-import collections
 import functools
 import importlib
 import math
@@ -378,6 +377,10 @@ _REQUIRED_BINDINGS = (
     # store_offmain.h), applied first by drain().
     "transform_offmain_drain", "transform_offmain_pending",
     "transform_offmain_clear",
+    # THE MAIN THREAD'S IDENT and THE OFF-MAIN QUEUE (T20 slice 20-F1).
+    "is_main_thread", "offmain_queue_size", "offmain_queue_drain",
+    "offmain_queue_clear", "offmain_pending", "offmain_defer_call",
+    "set_index_defer_contacts",
     # The other off-main deferrals drain() settles (Track A+B fix round 1,
     # ruling AB-2): the Set rows' membership (frames_rows.h) and an
     # off-main proximity retrigger (proximity_pass.h).
@@ -1256,11 +1259,22 @@ def forget_rows() -> None:
 #   same list, so recorded order is kept across both.
 #   (A live object never loses its row: Stage 3e deleted _drop, the one
 #   exception that freed at once.)
-# - PUSHES made on a thread other than the main one (a weakref callback or
-#   an SDK __del__ that ran there: ConditionPulseReady's RemoveRangeCheck pushes
-#   `_watch_checks`) are queued. Main-thread pushes keep their direct path.
-#   A queued push re-pushes what the object holds AT THE DRAIN, never the
-#   value it recorded: a main-thread write in between must not be undone.
+# - WRITES made on a thread other than the main one (T20 slice 20-F1,
+#   Ruling T20-3 F-5; ruling AB-2: queued when a real off-main caller
+#   exists, refused otherwise). The four with a real caller are recorded in
+#   THE OFF-MAIN QUEUE (native/src/host/offmain_queue.h) and applied here:
+#   the Set row's contact ids an off-main door or hide left unwritten
+#   (set_index._defer), an id leaving the id registry in a finalizer
+#   (object_ids.h THE FINDABLE WRITE), SetCollisionsOn / EnableCollisionsWith
+#   (collision_state, _main_or_queue), the set's frame (push_set_frame: a
+#   mod thread's AddSet renames the set) and the damage entries queued
+#   whole (_dmg_defer). A queued write lands what the object holds AT THE DRAIN,
+#   or is dropped when a later main-thread write superseded it: a
+#   main-thread write in between must not be undone. EVERY OTHER mirror
+#   push here REFUSES off the main thread (_main_only, and the explicit
+#   checks in bump_part_gen, _leaf_learned, push_player and
+#   push_art_detached): RuntimeError, the check first, nothing written or
+#   counted. Their C callers refuse first, so this guards direct callers.
 #
 # drain() applies them, frees first, each in recorded order. Drain points:
 # the start of each kernel session (no-op while one is open: a nested
@@ -1279,12 +1293,9 @@ def forget_rows() -> None:
 # session is still open there (a leaked session: K1 nests, so the next begin
 # does not throw).
 #
-# The push list is a deque (append and popleft are atomic under the GIL on
-# any thread); the free list is native, touched only with the GIL held. The
-# Python a drain runs may record more of either.
+# The queue and the free list are native, touched only with the GIL held.
+# The Python a drain runs may record more of either.
 
-# (weakref to the object, re-push function, its argument, label)
-_pending_pushes: collections.deque = collections.deque()
 # More pending frees than this is logged once (a stalled drain).
 PENDING_FREES_WARN = 10_000
 # The keys _log_once has logged (reset() forgets them).
@@ -1370,64 +1381,73 @@ def _warn_pending_frees(count=None) -> None:
         pass
 
 
-def _queue_push(obj, fn, arg, label) -> None:
-    """A push `fn(obj, arg)` made off the main thread, for the drain."""
-    _pending_pushes.append((weakref.ref(obj), fn, arg, label))
+def _refuse_off_main(site: str) -> None:
+    """THE REFUSAL of a mirror push with no real off-main caller: the first
+    statement of each (before a handle is read or a counter moves)."""
+    if not _is_main_thread():
+        raise RuntimeError(
+            "%s: off the main thread (the main thread only); nothing was "
+            "written" % site)
 
 
-class _NoObject:
-    """The weakly referenceable owner of a queued push that takes no object
-    (push_globals)."""
-
-
-_NO_OBJECT = _NoObject()
+def _main_only(label):
+    """Decorator for a module-level mirror push with no real off-main
+    caller (T20 slice 20-F1, Ruling T20-3 F-5; our design): off the main
+    thread it raises RuntimeError before anything is read or written, where
+    a released compute may be reading the rows. Its C callers refuse first;
+    this guards a direct Python caller."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def push(*args):
+            _refuse_off_main(label)
+            return fn(*args)
+        return push
+    return wrap
 
 
 def _main_or_queue(label, replay=None):
-    """Decorator for a module-level mirror push (Stage 3e spec §2.6; our
-    design): called on the main thread it runs; called off it (a finalizer
-    or an SDK __del__ that ran on another thread) it is queued for the
-    drain and writes nothing on the other thread, where a released compute
-    may be reading the rows. The drain runs, on the main thread, `replay`
-    if given, else the push itself, with the queued call's arguments.
-
-    Every decorated push reads the state it writes from its objects when it
-    runs (its other arguments only name WHAT to push: a field, a which), so
-    re-running it at the drain writes what they hold THEN -- the row state
-    a main-thread call at the drain makes, never an older value over a
-    newer main-thread write. A push whose arguments carry state or order
-    (the torpedo table's append/remove) has a `replay` that reads it at
-    the drain instead.
-
-    The entry is held by the first argument, weakly (a collected object's
-    push is skipped), or by _NO_OBJECT for a push with none. A None first
-    argument is not queued: the push runs as called, so it must not write
-    for None (no decorated push is given None; push_arriving, whose None
-    was a no-op, is C since T20 slice 20-WE). A queued push that meets a stale handle at the
-    drain is logged once there, as every queued push (drain)."""
+    """Decorator for a write with a REAL off-main caller whose body is
+    still Python (collision_state's SetCollisionsOn / EnableCollisionsWith,
+    SDK calls a mod's own thread can make, ruling C-2; push_set_frame,
+    which a mod thread's SetManager.AddSet reaches through SetName): called
+    on the main thread it runs; called off it, it writes nothing there and
+    `replay(obj, *rest)` -- the write itself when no replay is given -- is
+    recorded in THE OFF-MAIN QUEUE under `label`, held by `obj` weakly (a
+    collected object's call is skipped), for the main thread's drain. A
+    write whose arguments carry state has a replay with the supersede rule
+    (never an older value over a newer main-thread write); one that reads
+    what it writes from its object needs none (re-run, it writes what the
+    object holds THEN). A None `obj` is not queued: the call runs as made.
+    A replay that raises at the drain is logged once there (drain)."""
     def wrap(fn):
-        run = fn if replay is None else replay
+        nonlocal replay
+        if replay is None:
+            replay = fn
 
         @functools.wraps(fn)
-        def push(*args):
-            if not _is_main_thread():
-                if not args:
-                    _queue_push(_NO_OBJECT, _run_queued, (run, None), label)
-                    return None
-                if args[0] is not None:
-                    _queue_push(args[0], _run_queued, (run, args[1:]), label)
-                    return None
-            return fn(*args)
+        def push(obj, *rest):
+            if obj is not None and not _is_main_thread():
+                _h.offmain_defer_call(obj, _run_queued, (replay, rest), label)
+                return None
+            return fn(obj, *rest)
         return push
     return wrap
 
 
 def _run_queued(obj, arg) -> None:
     fn, rest = arg
-    if rest is None:
-        fn()
-    else:
-        fn(obj, *rest)
+    fn(obj, *rest)
+
+
+def _queued_push_raised(site_name, label, e) -> None:
+    """The drain's report of a queued record whose apply raised: one line
+    and the traceback, once per site."""
+    site = (site_name, label)
+    if site not in _logged_once:
+        _log_once(site, "a queued push (%s, %s) raised at the "
+                  "drain: %r; the drain carries on"
+                  % (site_name, label, e))
+        traceback.print_exception(e, file=sys.stderr)
 
 
 def _session_open() -> bool:
@@ -1512,7 +1532,7 @@ def drain(boundary: bool = False) -> None:
     _h.transform_offmain_drain()
     _h.set_index_offmain_drain()
     _h.proximity_offmain_drain()
-    if not (_pending_pushes or _h.combat_pending_free_count()):
+    if not (_h.offmain_queue_size() or _h.combat_pending_free_count()):
         return
     if _session_open():
         if boundary:
@@ -1523,7 +1543,6 @@ def drain(boundary: bool = False) -> None:
                       % (_h.combat_k0_open(), _h.combat_k1_depth(),
                          _h.combat_k2_open(), _h.combat_k3_open()))
         return
-    pushes = _pending_pushes
     while True:
         frees = _h.combat_take_frees()
         if not frees:
@@ -1531,38 +1550,16 @@ def drain(boundary: bool = False) -> None:
         if len(frees) > PENDING_FREES_WARN:
             _warn_pending_frees(len(frees))
         _apply_batch(frees, True)
-    for _ in range(len(pushes)):
-        # Only the main thread pops; workers append at the right. The
-        # entry leaves the queue after it ran (a nested drain may have
-        # taken it already: the `remove` below).
-        entry = pushes[0]
-        ref, fn, arg, label = entry
-        obj = ref()
-        try:
-            if obj is not None:
-                fn(obj, arg)
-        except Exception as e:
-            site = (getattr(fn, "__qualname__", repr(fn)), label)
-            if site not in _logged_once:
-                _log_once(site, "a queued push (%s, %s) raised at the "
-                          "drain: %r; the drain carries on"
-                          % (site[0], label, e))
-                traceback.print_exception(e, file=sys.stderr)
-        finally:
-            if pushes and pushes[0] is entry:
-                pushes.popleft()
-            else:                   # a nested drain took it already
-                try:
-                    pushes.remove(entry)
-                except ValueError:
-                    pass
+    # THE OFF-MAIN QUEUE, in recorded order: each record applied before it
+    # leaves, only this thread taking one out (offmain_queue.h).
+    _h.offmain_queue_drain(_queued_push_raised)
 
 
 def _discard_pending_rows() -> None:
     """forget_rows: the mirror was rebuilt (combat_clear), so no pending row
     free or push may reach it. Transform-slot frees still apply: the store
     was not cleared."""
-    _pending_pushes.clear()
+    _h.offmain_queue_clear()
     while True:
         frees = _h.combat_take_frees()
         if not frees:
@@ -1579,7 +1576,7 @@ def pending_frees() -> list:
 def pending_pushes() -> list:
     """(object or None if collected, label) per queued push, in recorded
     order."""
-    return [(ref(), label) for ref, _fn, _arg, label in _pending_pushes]
+    return _h.offmain_pending()
 
 
 def unregister_handle(h: int) -> None:
@@ -1588,33 +1585,9 @@ def unregister_handle(h: int) -> None:
     defer_free(h)
 
 
-def _obj_id_findable(obj, _findable) -> None:
-    """engine.core.ids' hook: `obj` left (or rejoined) the id registry.
-    Python's probe walk (SensorSubsystem.probes) skips an id that does not
-    resolve; native can_detect's finds its probes by obj_id in the mirror,
-    where a collected object's row waits for the drain. So the row's obj_id
-    lookup follows the registry. Queued off the main thread, like a push."""
-    h = _h.handle_of(obj)
-    if h is None or not available() or (h >> _KIND_SHIFT) != _kind("Object"):
-        return
-    if not _is_main_thread():
-        _queue_push(obj, _push_obj_id_findable, None, "obj_id_findable")
-        return
-    _push_obj_id_findable(obj, None)
-
-
-def _push_obj_id_findable(obj, _arg) -> None:
-    """Whether `obj`'s id resolves to it now, pushed to its row. A stale
-    handle raises the binding's ValueError, like every other push (Stage
-    3e; only a test's combat_clear without forget_rows makes one)."""
-    h = _h.handle_of(obj)
-    if h is None:
-        return
-    _h.combat_set_obj_id_findable(
-        h, _ids.get_object_by_id(obj.GetObjID()) is obj)
-
-
-_h.ids_set_findable_hook(_obj_id_findable)   # object_ids.h THE FINDABLE HOOK
+# (An id leaving or rejoining the id registry writes its Object row's
+# obj_id lookup natively: object_ids.h THE FINDABLE WRITE, T20 slice 20-F1.
+# The deleted _obj_id_findable hook was here.)
 
 
 #: Subsystem.weapon_kind by class, in isinstance order (a bank is not a
@@ -1792,7 +1765,7 @@ def _power_kind(cls) -> int:
     return k
 
 
-@_main_or_queue("push_posed_parts")
+@_main_only("push_posed_parts")
 def push_posed_parts(ship) -> None:
     """Re-push the ship's has_posed_parts flag (`_posed_flag`) and its pose
     table (`_push_pose_table`), read from its pose state: a Python write of
@@ -1896,23 +1869,9 @@ def bump_part_gen() -> None:
     boundary). Counted before the first configure() too -- nothing is
     pushed then, and configure() pushes the generation."""
     global _part_gen, _part_epoch
+    _refuse_off_main("bump_part_gen")
     _part_gen += 1
     _part_epoch += 1
-    if _enabled is True:
-        if not _is_main_thread():         # the generation as it stands at the drain
-            _queue_push(_PART_GEN, _push_part_gen, None, "part_gen")
-            return
-        _h.combat_set_part_gen(_part_gen)
-
-
-class _PartGen:
-    """The weakly referenceable owner of a queued part-generation push."""
-
-
-_PART_GEN = _PartGen()
-
-
-def _push_part_gen(_owner, _arg) -> None:
     if _enabled is True:
         _h.combat_set_part_gen(_part_gen)
 
@@ -1970,6 +1929,7 @@ def _art_leaf_written(obj) -> None:
     bookkeeping -- its row pending (THE PENDING SET), since a ship whose
     leaf was unknown was never resolved, and its pose table re-pushed in
     posed_part_names order (_leaf_learned)."""
+    _refuse_off_main("_art_leaf_written")
     _part_mark(obj)
     _leaf_learned(obj)
 
@@ -1981,6 +1941,7 @@ def _leaf_learned(obj) -> None:
     by the same push) and an emitter registration index at once. Waiting
     for the next step boundary's resolve_part_slots left a window in which
     a collision read the wrong part's pose (our design)."""
+    _refuse_off_main("_leaf_learned")
     if _leaf_known(obj) is None:
         return
     h = _h.handle_of(obj)
@@ -1988,9 +1949,6 @@ def _leaf_learned(obj) -> None:
         return
     from engine.appc.ships import ShipClass
     if not isinstance(obj, ShipClass):  # _push_extras' is_ship_class rule
-        return
-    if not _is_main_thread():
-        _queue_push(obj, _repush_leaf_table, None, "part_leaf")
         return
     _repush_leaf_table(obj, None)
 
@@ -2148,7 +2106,7 @@ def _part_slot(leaf, names, sub):
     return names.index(name)
 
 
-@_main_or_queue("resolve_part_slots")
+@_main_only("resolve_part_slots")
 def resolve_part_slots(ship) -> None:
     """Resolve and push the part slot of every subsystem of `ship`, stamped
     with the current generation, with the pose table built from the SAME
@@ -2261,7 +2219,7 @@ def _mount_order(ship) -> list:
     return out
 
 
-@_main_or_queue("push_mount_order")
+@_main_only("push_mount_order")
 def push_mount_order(ship) -> None:
     """Push the ship's mount order: a subsystem slot of the ship was written
     (OwnedMountRef) or a subsystem gained a child
@@ -2277,7 +2235,7 @@ def push_mount_order(ship) -> None:
     bump_part_gen()
 
 
-@_main_or_queue("push_pulse_params")
+@_main_only("push_pulse_params")
 def push_pulse_params(bank) -> None:
     """A pulse weapon's projectile module, resolved by Python (ruling P6):
     module_ok, launch_speed and lifetime, cached per script in
@@ -2358,7 +2316,7 @@ def _ammo_module(ammo, state):
     return ws._projectile_modules.get(ammo.__dict__.get("_script"))
 
 
-@_main_or_queue("push_ammo_launch")
+@_main_only("push_ammo_launch")
 def push_ammo_launch(ammo) -> None:
     """Push the ammo type's launch (_ammo_launch) at its creation, a new
     script, a cache re-read: its script's launch is cached first
@@ -2401,7 +2359,7 @@ def _push_slot0_rows_of(script) -> None:
             _push_slot0_row(obj)
 
 
-@_main_or_queue("_push_ammo_row")
+@_main_only("_push_ammo_row")
 def _push_ammo_row(ammo) -> None:
     """Push the ammo type's launch as cached now, resolving nothing."""
     h = _h.handle_of(ammo)
@@ -2441,7 +2399,7 @@ def _slot0_launch(prop) -> tuple:
     return (state, speed, mod)
 
 
-@_main_or_queue("push_slot0_launch")
+@_main_only("push_slot0_launch")
 def push_slot0_launch(prop) -> None:
     """Resolve a weapon system property's slot-0 launch (_slot0_launch) and
     write it into the template's record, its script's launch cached first
@@ -2455,7 +2413,7 @@ def push_slot0_launch(prop) -> None:
     _push_slot0_row(prop)
 
 
-@_main_or_queue("_push_slot0_row")
+@_main_only("_push_slot0_row")
 def _push_slot0_row(prop) -> None:
     """Write the property's slot-0 launch as cached now, resolving nothing."""
     h = _h.handle_of(prop)
@@ -2637,7 +2595,7 @@ def _push_all(obj, h) -> None:
         push_pulse_params(obj)
 
 
-@_main_or_queue("reclassify")
+@_main_only("reclassify")
 def reclassify(ship) -> None:
     """`ship.__class__` changed: re-push its class flags, and re-file it in
     the set index's class buckets. No engine caller since rock-ness became
@@ -2668,7 +2626,7 @@ def _list_entry(obj) -> int:
     return t
 
 
-@_main_or_queue("push_set_members")
+@_main_only("push_set_members")
 def push_set_members(pSet) -> None:
     """Write the set's ordered ship and nebula lists, exactly
     contact_index.ships_in / nebulae_in as `_list_entry` ids, natively
@@ -2811,7 +2769,13 @@ def push_set_frame(pSet) -> None:
     _push_row_frame) and the RESOLVED profile frame. Called whenever an
     input of frames.frame_of changes: SetClass.SetName,
     region_hooks.mark_mapped, a Set's registration, and resolve.reset_cache
-    (repush_set_frames)."""
+    (repush_set_frames).
+
+    QUEUED off the main thread, not refused (T20 slice 20-F1): it has a
+    real off-main caller -- SetManager.AddSet, which ruling AB-2 names as a
+    mod thread's call, renames the set (SetName) and so lands here
+    (tests/unit/test_stage1112_offmain_writers.py). The drain re-runs it,
+    writing the frame the set's name resolves to then."""
     h = _slot_of(pSet)
     if h is None:
         return
@@ -2978,7 +2942,7 @@ def clear_field() -> None:
         _h.combat_field_clear()
 
 
-@_main_or_queue("push_globals")
+@_main_only("push_globals")
 def push_globals() -> None:
     """Push every dial, flag and constant. Called by each writer of a dial
     (sensor_dials, dev_nebula_dials, sensor_occlusion) and by configure().
@@ -3007,14 +2971,6 @@ def push_globals() -> None:
 # The warp flag is mirrored already (_warp_engine_subsystem / _warp_state).
 
 
-class _ArtOwner:
-    """The weakly referenceable owner of a queued global articulation push
-    (the player) made off the main thread."""
-
-
-_ART = _ArtOwner()
-
-
 def _current_player():
     """The current game's player, the one the native articulation step's
     player rule reads (as the deleted Python ``_is_player`` did; frozen in
@@ -3041,27 +2997,19 @@ def _player_handle() -> int:
 def push_player() -> None:
     """The current game's player changed (Game.SetPlayer on it, a switch
     of the current game) or its row registered: push its handle."""
+    _refuse_off_main("push_player")
     if _enabled is not True:
         return
-    if not _is_main_thread():
-        _queue_push(_ART, _push_player_queued, None, "player")
-        return
     _h.combat_set_player(_player_handle())
-
-
-def _push_player_queued(_owner, _arg) -> None:
-    push_player()
 
 
 def push_art_detached(ship) -> None:
     """`ship`'s severed part names (part_severance: `_parts_detached`,
     None or a set of names) into its Object row: sever and reset_ship call
     this after each change."""
+    _refuse_off_main("push_art_detached")
     h = _h.handle_of(ship)
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-        return
-    if not _is_main_thread():
-        _queue_push(ship, _push_art_detached_queued, None, "art_detached")
         return
     names = ship.__dict__.get("_parts_detached") or ()
     try:
@@ -3069,10 +3017,6 @@ def push_art_detached(ship) -> None:
     except TypeError:
         names = []
     _call(ship, _h.combat_set_art_detached, h, names)
-
-
-def _push_art_detached_queued(ship, _arg) -> None:
-    push_art_detached(ship)
 
 
 # ── The articulation step's state (Stage 3c Tasks 12-13; mirror.h
@@ -5325,7 +5269,7 @@ def _dmg_defer(obj, replay, arg) -> bool:
     (keyed on `obj`, so a call aimed at a collected object is dropped),
     count it `off_main`; True, so the caller does not run its Python body
     on this thread."""
-    _queue_push(obj, replay, arg, "dmg")
+    _h.offmain_defer_call(obj, replay, arg, "dmg")
     _dmg_python["off_main"] += 1
     return True
 

@@ -65,6 +65,7 @@
 #include "ai_ids.h"
 #include "presentation_rng.h"
 #include "game_rng.h"
+#include "offmain_queue.h"
 #include "store_offmain.h"
 #include "frames_rows.h"
 #include "vfx_bindings.h"
@@ -4561,27 +4562,24 @@ private:
 // state only. The checklist, one line per mirror mutator Python can reach
 // (native_combat; our design unless marked), each kept off a released
 // compute:
-//   [x] owned/native field, point and watcher pushes (OwnedScalar,
-//       NativeField, the owned aggregates' set_at, the
-//       torpedo fields -- the owned _OwnedTorp ones --,
-//       the watchers' writes (a subsystem's watchers are its native
-//       record's since C runtime phase 2 Task 10 fix round 1, the pulse
-//       charge watcher's since Task 11, ruling T10-2: their writes refuse
-//       off the main thread), obj_id_findable, bump_part_gen, and the articulation
-//       inputs push_player, push_art_detached): made off the main thread they
-//       are queued for the drain ("Deferred frees and off-main pushes");
-//   [x] the module-level pushes (push_mount_order, push_arriving,
-//       push_set_members, push_set_frame,
-//       push_field, reclassify, push_posed_parts, push_pulse_params,
-//       resolve_part_slots, push_globals, push_ammo_launch,
-//       _push_ammo_row, push_slot0_launch, _push_slot0_row,
-//       push_torpedo_field, torpedo_row_add, torpedo_row_drop): each is
-//       @_main_or_queue, so an off-main call writes nothing there and the
-//       drain re-runs it (or its replay: push_torpedo_field re-reads
-//       its value, the torpedo table's add / drop mark it
-//       dirty for a rebuild), reading the state it writes at the drain
-//       (Stage 3e spec §2.6; before 3e they wrote on the calling thread);
-//   [x] a queued push that meets a stale handle at the drain is logged
+//   [x] the record members' and watchers' writes (the C setters): each
+//       checks the main thread first and refuses off it;
+//   [x] the module-level pushes with no real off-main caller
+//       (push_mount_order, push_set_members, reclassify,
+//       push_posed_parts, push_pulse_params, resolve_part_slots,
+//       push_globals, push_ammo_launch, _push_ammo_row, push_slot0_launch,
+//       _push_slot0_row: native_combat._main_only; bump_part_gen,
+//       _leaf_learned, push_player, push_art_detached: an explicit check):
+//       off the main thread each REFUSES, RuntimeError, the check first,
+//       nothing written (T20 slice 20-F1, Ruling T20-3 F-5; ruling AB-2.
+//       Stage 3e queued them); push_arriving is C and refuses too;
+//   [x] the writes with a REAL off-main caller are recorded in THE
+//       OFF-MAIN QUEUE (offmain_queue.h) and applied by the main thread's
+//       drain: the Set row's contact ids (an off-main door or hide), the
+//       id registry's findable write (a finalizer), SetCollisionsOn /
+//       EnableCollisionsWith, the set's frame (push_set_frame: a mod
+//       thread's AddSet renames the set) and the damage entries below;
+//   [x] a queued record that meets a stale handle at the drain is logged
 //       once there and the drain carries on (drain()), not raised: the
 //       thread that made it is gone;
 //   [x] row frees (finalizers): deferred to the drain;
@@ -4598,7 +4596,7 @@ private:
 //       released, whoever calls them;
 //   [x] the frames table on the Set row (Stage 11+12 Task A3,
 //       frames_rows.h): combat_set_system_frame is push_set_frame's write
-//       (@_main_or_queue, above); the viewed-set scalar (frame_view_set)
+//       (queued off the main thread, above); the viewed-set scalar (frame_view_set)
 //       is pushed by host_loop on the main thread, between stages;
 //   [x] the Set rows' set-manager membership (set_in_manager; Track A+B
 //       fix round 1, ruling AB-2): set_index_set_order, every
@@ -4607,7 +4605,7 @@ private:
 //       compute reads it) and DEFERS the rows' write to the main thread's
 //       next settle (set_index_offmain_drain in native_combat.drain(), or
 //       the next main-thread push); set_index_member_push is
-//       push_set_frame's (@_main_or_queue);
+//       push_set_frame's (queued off the main thread);
 //   [x] the step scan (step_scan.h, read by released K3/K4):
 //       combat_step_roster, combat_step_scan and combat_step_reset are
 //       host-only bindings the engine calls on the main thread, so off it
@@ -9214,7 +9212,7 @@ struct Host {
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
     PyObject *s_enabled;
-    PyObject *s_pending_pushes, *s_drain, *s_pulse_stale, *s_pulse_modules;
+    PyObject *s_drain, *s_pulse_stale, *s_pulse_modules;
     PyObject *s_refresh_stale_launches, *s_part_swept;
     PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
     PyObject *s_App, *s_g_kUtopiaModule;
@@ -9247,7 +9245,6 @@ Host& host() {
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
-        p->s_pending_pushes = intern("_pending_pushes");
         p->s_drain = intern("drain");
         p->s_pulse_stale = intern("_pulse_stale");
         p->s_pulse_modules = intern("_pulse_modules");
@@ -9367,11 +9364,6 @@ void require_configured(Host& h) {
     throw py::error_already_set();
 }
 
-bool deque_nonempty(Host& h, PyObject* name) {
-    Ref q = global(h.nc_d, name);
-    return truth(q.p);
-}
-
 // Whether _refresh_stale_launches() has anything to do.
 bool launches_stale(Host& h) {
     Ref stale = global(h.nc_d, h.s_pulse_stale);
@@ -9471,7 +9463,8 @@ double drift_now(Host&) {
 template <class ShipsOf>
 Clocks entry(Host& h, ShipsOf&& ships_of) {
     require_configured(h);
-    if (dauntless::host::native_base::any_pending_free() || deque_nonempty(h, h.s_pending_pushes))
+    if (dauntless::host::native_base::any_pending_free() ||
+        dauntless::host::offmain_queue::nonempty())
         call_global(h.nc_d, h.s_drain, {});
     if (launches_stale(h)) call_global(h.nc_d, h.s_refresh_stale_launches, {});
     if (parts_stale(h)) {
@@ -9975,7 +9968,6 @@ struct Host {
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_GetAvailable;
-    PyObject* s_pending_pushes;
     PyObject *s_getattribute;
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
     PyObject *zero, *one, *float_zero;
@@ -10005,7 +9997,6 @@ Host& host() {
         p->s_GetParentShip = intern("GetParentShip");
         p->s_GetCurrentAmmoType = intern("GetCurrentAmmoType");
         p->s_GetAvailable = intern("GetAvailable");
-        p->s_pending_pushes = intern("_pending_pushes");
         p->s_getattribute = intern("__getattribute__");
         p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
         if (p->object_getattribute == nullptr) throw std::logic_error("object has no __getattribute__");
@@ -10179,8 +10170,7 @@ std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, 
         // gates' own native can_detect never drained them either (spec
         // §7.2, "B2 amended"; stock play queues no push: every write is the main
         // thread's).
-        Ref pushes = global(h.nc_d, h.s_pending_pushes);
-        if (truth(pushes.p)) return Key::prescan_pending;
+        if (dauntless::host::offmain_queue::nonempty()) return Key::prescan_pending;
     }
     const cb::Mirror& m = cb::mirror();
     r.sys = row_of(h, sys, cb::Kind::Subsystem);
@@ -22224,6 +22214,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("index"), py::arg("generation"), py::arg("rot9"),
           "Off the main thread: queued for native_combat.drain().");
     so::install(m);
+    // THE OFF-MAIN QUEUE (offmain_queue.h): the Set row's deferred contact
+    // ids are the set index's write.
+    dauntless::host::offmain_queue::set_apply(
+        dauntless::host::offmain_queue::Kind::SetContacts, [](PyObject* set) -> int {
+            try {
+                si::write_contacts(si::host(), py::handle(set));
+                return 0;
+            } catch (py::error_already_set& e) {
+                e.restore();
+            } catch (const std::invalid_argument& e) {
+                // The mirror's stale-handle refusal: combat_set_ids' ValueError.
+                PyErr_SetString(PyExc_ValueError, e.what());
+            } catch (const std::exception& e) {
+                PyErr_SetString(PyExc_RuntimeError, e.what());
+            }
+            return -1;
+        });
+    dauntless::host::offmain_queue::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
