@@ -64,6 +64,17 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = ROOT / "native" / "src" / "host"
 
 
+#: The functions whose dict parameter IS a module's globals (a module
+#: attribute read by name): (file, qualified name). NARROW by design -- a
+#: generic "a dict parameter is a module" rule misreads other dict readers
+#: (ai_mutators, aitree; T20 slice 20-I1a review X I-1). pyhelp::global reads
+#: `name` out of a module's __dict__ (the K1 session and the kernel drivers
+#: read native_combat's globals through it, and call_global through it).
+GLOBALS_READERS = frozenset({
+    ("native/src/host/pyhelp.h", "pyhelp::global"),
+})
+
+
 @dataclass(frozen=True)
 class H:
     """A lookup helper's signature: the argument index of the receiver
@@ -388,6 +399,11 @@ class Source:
         self.aliases = {a: b.split("::")[-1] for a, b in
                         re.findall(r"\bnamespace\s+(\w+)\s*=\s*([\w:]+)\s*;", self.st)}
         self.includes = re.findall(r'^[ \t]*#[ \t]*include[ \t]*"(?:host/)?([\w.]+)"', raw, re.M)
+        # `using ns::fn;` declarations: fn -> its qualifier (T20 slice 20-I1a
+        # fix round 1: kernel_drivers.cc names pyhelp::global and
+        # kernel_session::call_global through them).
+        self.usings = {f: q for q, f in
+                       re.findall(r"\busing\s+((?:\w+::)*\w+)::(\w+)\s*;", self.st)}
         self.problems: list[str] = []
 
     @classmethod
@@ -1218,6 +1234,15 @@ class _Scanner:
         _fn, _inner, outer = src.where(pos)
         q = (qualified or "").replace(" ", "").rstrip(":")
         vis = [s.rel for s in self.visible(src)]
+        if not q and fname not in src.fn_names():
+            # A name the file has no function of, brought in by `using
+            # ns::fn;` (the file's own, else a header's it includes, which
+            # may itself re-export: kernel_session.h's `using
+            # pyhelp::global;`): the qualified lookup of each in turn.
+            for qq in self._using_chain(src, fname):
+                got = self.helper_for(src, fname, pos, qq + "::")
+                if got is not None:
+                    return got
         if q:
             parts = q.split("::")
             parts[0] = src.aliases.get(parts[0], parts[0])
@@ -1254,6 +1279,16 @@ class _Scanner:
             if len(same) == 1:
                 return same[0]
         return None
+
+    def _using_chain(self, src: Source, fname: str) -> list:
+        """The qualifiers `using` declarations give `fname` in `src`, then in
+        the headers it includes, in that order."""
+        out = []
+        for v in [src] + [x for x in self.visible(src) if x is not src]:
+            q = v.usings.get(fname)
+            if q is not None and q not in out:
+                out.append(q)
+        return out
 
     @staticmethod
     def _nearest(cands, src, pos):
@@ -1411,8 +1446,15 @@ class _Scanner:
             if mo is not None and mo[0] == "sysmodules" and name_hit:
                 # `sys.modules.get(name)`: an import of the parameter.
                 sig["mod"], sig["name"] = sig["name"], None
-            elif mo is None:
+            elif mo is None and (src.rel, inner.qual) not in GLOBALS_READERS:
                 return None, None  # a dict read, not a module's
+            elif mo is None:
+                # A module-globals reader: the dict is a module's __dict__
+                # the guard cannot name (fireupd::ao_global's shape), never
+                # a receiver object.
+                sig.pop("obj", None)
+                sig["module"] = "?"
+                return (src.rel, inner.qual), sig
         if name_hit and not mod_hit:
             if r.modlit is not None:
                 sig["module"] = r.modlit

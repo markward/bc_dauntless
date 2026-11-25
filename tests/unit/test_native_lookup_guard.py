@@ -810,9 +810,11 @@ HELPERS = {
     (_HB + "host_bindings.cc", "proxnear::call_planet"): H(name=0),
     (_HB + "host_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
+    (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
     (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
     (_HB + "kernel_drivers.cc", "kernel_drivers::call_mod"): H(mod=0, name=1),
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
+    (_HB + "pyhelp.h", "pyhelp::global"): H(name=1, module='?'),
     (_HB + "pyhelp.h", "pyhelp::lookup_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::call1"): H(obj=0, name=1),
@@ -1592,6 +1594,40 @@ def test_the_parser_still_finds_the_lookups(tree_scan):
     for what, (got, floor) in floors.items():
         assert got >= floor, ("the parser found %d %s (floor %d): the parser broke, not the "
                               "code" % (got, what, floor))
+
+
+# The kernel session's and drivers' by-name callouts (T20 slice 20-I1a fix
+# round 1, review X I-1): each reads native_combat by name through
+# pyhelp::global / kernel_session::call_global, a module-globals reader
+# (cpp_lookups.GLOBALS_READERS) the scanner derives as a helper, reached
+# through `using` declarations. A file move or a lost derivation that drops
+# them fails here, not silently.
+_KERNEL_SITE_FLOORS = {
+    "native/src/host/kernel_drivers.cc": (52, 14),
+    "native/src/host/kernel_session.cc": (33, 15),
+    "native/src/host/kernel_session.h": (3, 3),
+}
+
+
+def test_the_kernel_globals_readers_are_derived_helpers(tree_scan):
+    for key in (("native/src/host/pyhelp.h", "pyhelp::global"),
+                ("native/src/host/kernel_session.cc", "kernel_session::call_global")):
+        assert key in tree_scan.helpers, key
+        assert tree_scan.helpers[key] == H(name=1, module="?"), tree_scan.helpers[key]
+
+
+def test_the_kernel_sessions_and_drivers_sites_are_judged(tree_scan):
+    """Floors (all sites; the call_global / global ones) per file, each
+    caller site's name resolved (a helper's own lookup of its parameter is
+    the helper's)."""
+    for path, (all_floor, globals_floor) in _KERNEL_SITE_FLOORS.items():
+        sites = [s for s in tree_scan.sites if s.path == path]
+        via_globals = [s for s in sites if s.via in ("call_global", "global")]
+        assert len(sites) >= all_floor, (path, len(sites))
+        assert len(via_globals) >= globals_floor, (path, len(via_globals))
+        assert all(s.name is not None for s in via_globals if not s.param), [
+            (s.line, s.function) for s in via_globals
+            if s.name is None and not s.param]
 
 
 _TABLES = ("HELPERS", "ALLOW", "TRANSITIONAL", "TRANSITIONAL_UNFLAGGED", "UNRESOLVED_ALLOW",

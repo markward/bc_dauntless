@@ -9213,7 +9213,10 @@ Ref body(Host& h, PyObject* sys) {
     set_applier(prev.p);
     if (fresh != 0) {
         Ref names = k1_no_fire_names(fresh);
-        call_global(h.nc_d, h.s_k1_log_kernel_no_fires, {names.p});
+        // The callee's name interned here (the source guard resolves it in
+        // this file; Host's are kernel_session.cc's).
+        static PyObject* const n_log = pyhelp::intern("_k1_log_kernel_no_fires");
+        call_global(h.nc_d, n_log, {names.p});
     }
     return own(PyLong_FromLongLong(result));
 }
@@ -9250,7 +9253,8 @@ void system(PyObject* sys, double dt) {
     require_configured(h);
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
-        call_global(h.nc_d, h.s_k1_no_fire, {h.why_no_row, h.msg_no_row});
+        static PyObject* const n_no_fire = pyhelp::intern("_k1_no_fire");
+        call_global(h.nc_d, n_no_fire, {h.why_no_row, h.msg_no_row});
         return;
     }
     // _k1_entry(_k1_system_ships(system)): the target list read first.
@@ -9274,7 +9278,8 @@ void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     require_configured(h);    // a loud failure before configure()
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
-        call_global(h.nc_d, h.s_k1_no_fire, {h.why_tractor_row, h.msg_tractor_row});
+        static PyObject* const n_no_fire = pyhelp::intern("_k1_no_fire");
+        call_global(h.nc_d, n_no_fire, {h.why_tractor_row, h.msg_tractor_row});
         return;
     }
     // _k1_entry(_k1_system_ships(system)): the target list read first.

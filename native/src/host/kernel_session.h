@@ -151,11 +151,16 @@ double drift_now(Host&);
 template <class ShipsOf>
 Clocks entry(Host& h, ShipsOf&& ships_of) {
     require_configured(h);
-    if (drain_due()) call_global(h.nc_d, h.s_drain, {});
-    if (launches_stale(h)) call_global(h.nc_d, h.s_refresh_stale_launches, {});
+    // The callees' names interned here, each once (a literal the source
+    // guard resolves in this file; Host's are kernel_session.cc's).
+    static PyObject* const n_drain = pyhelp::intern("drain");
+    static PyObject* const n_refresh = pyhelp::intern("_refresh_stale_launches");
+    static PyObject* const n_resolve = pyhelp::intern("resolve_stale_part_slots");
+    if (drain_due()) call_global(h.nc_d, n_drain, {});
+    if (launches_stale(h)) call_global(h.nc_d, n_refresh, {});
     if (parts_stale(h)) {
         Ref ships = ships_of();
-        call_global(h.nc_d, h.s_resolve_stale_part_slots, {ships.p});
+        call_global(h.nc_d, n_resolve, {ships.p});
     }
     Clocks c;
     c.now = weapons_now(h);
