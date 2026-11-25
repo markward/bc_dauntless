@@ -642,10 +642,6 @@ ENGINE_SHIP_NAME_ALLOWED = {
      "getattr(player_control, '_current_speed', 0.0)"):
         "the helm controller's own speed (host_loop._PlayerControl), not a "
         "ship's: the panel's readout under manual flight",
-    ("engine/appc/combat.py", "getattr(ship, '_shield_hull_box', None)"):
-        "_hull_box_for's read of what is NO ShipClass (the branch above it "
-        "sends a ship to _dauntless_host.ship_shield_hull_box by type): a "
-        "camera or collision target's own attribute, never a ship's",
 }
 
 

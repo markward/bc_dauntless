@@ -9,9 +9,13 @@ tests/helpers/ship_members.py over `_dauntless_host.ship_members` /
 no event), refused off the main thread. Pins: the bindings answer and
 write the record; an off-main write refuses, first, with nothing written or
 queued; `put` on a ShipClass really writes (a no-op `put` would let a test
-that writes then asserts on behaviour pass vacuously); another object keeps
-its attribute; a referent the mirror cannot name is kept and answered.
+that writes then asserts on behaviour pass vacuously); `put` refuses what is
+no ShipClass and a name the record does not answer; a referent the mirror
+cannot name is kept and answered; a tuple member's read is the record as it
+was before any Python ran (CPA-66).
 """
+import gc
+import sys
 import threading
 
 import pytest
@@ -139,15 +143,30 @@ def test_put_writes_a_ship_and_leaves_no_attribute():
     assert "_hull" not in vars(ship) and "_stationary" not in vars(ship)
 
 
-def test_another_object_keeps_its_attribute():
+def test_put_refuses_what_is_no_ship_and_writes_nothing():
+    """`put` writes a ShipClass's record and nothing else: an attribute of a
+    record member's name on a double would read as a record write and is
+    none (the camera doubles' `_shield_hull_box`, T20 slice 20-M2 fix 1).
+    `get` still reads another object's attribute."""
     class Duck:
         pass
 
     duck = Duck()
-    ship_members.put(duck, _hull="h", _target="t")
-    assert vars(duck) == {"_hull": "h", "_target": "t"}
+    with pytest.raises(TypeError, match="no ShipClass"):
+        ship_members.put(duck, _hull="h")
+    with pytest.raises(TypeError, match="no ShipClass"):
+        ship_members.put(HullSubsystem("Hull"), POWER_MODE=1)
+    assert vars(duck) == {}
+    duck._hull = "h"
     assert ship_members.get(duck, "_hull") == "h"
     assert ship_members.get(duck, "_ai", "absent") == "absent"
+
+
+def test_put_of_an_unknown_name_on_a_ship_raises_and_leaves_no_attribute():
+    ship = ShipClass_Create("Probe")
+    with pytest.raises(AttributeError, match="no row-backed ship field"):
+        ship_members.put(ship, _not_a_member=1)
+    assert "_not_a_member" not in vars(ship)
 
 
 def test_a_referent_the_mirror_cannot_name_is_kept_and_answered():
@@ -525,3 +544,49 @@ def test_what_is_no_object_class_has_no_motion_record():
             _h.ship_members(hull, name)
         with pytest.raises(TypeError, match="no native record"):
             _h.ship_set_members(hull, **{name: None})
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+@pytest.mark.parametrize("name,was,now", [
+    ("_motion_vel", (1.0, 2.0, 3.0, 4.0), (9.0, 8.0, 7.0, 6.0)),
+    ("_acceleration", (1.0, 2.0, 3.0), (9.0, 8.0, 7.0)),
+])
+def test_a_tuple_member_read_is_the_record_before_any_python_runs(
+        name, was, now):
+    """CPA-66: the read copies the record's floats before it allocates the
+    tuple it answers. On 3.11 that allocation (no free-list tuple left) runs
+    a collection, whose callbacks and finalizers are Python: one that writes
+    the member meanwhile must not leak into the answer, which is the record
+    as it was when the read began."""
+    ship = ShipClass_Create("Probe")
+    ship_members.put(ship, **{name: was})
+    ran = []
+
+    def write_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            _h.ship_set_members(ship, **{name: now})
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        # Every free-list tuple of this size taken: the read's tuple is a
+        # fresh GC allocation, which collects (threshold 1, enabled).
+        hold = [tuple([float(i)] * len(was)) for i in range(5000)]
+        gc.callbacks.append(write_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.ship_members(ship, name)
+    finally:
+        gc.disable()
+        if write_meanwhile in gc.callbacks:
+            gc.callbacks.remove(write_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+    del hold
+    assert ran == ["start"]
+    assert got == was
+    assert ship_members.get(ship, name) == now

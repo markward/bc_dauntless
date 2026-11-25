@@ -195,20 +195,17 @@ def _hull_box_for(ship):
 
     A ship's box is its native record's member (T20 slice 20-M2: the
     realize step writes it through ``ShipClass._set_shield_hull_box``),
-    read by type: an instance attribute of the old name on a ship is not
-    consulted. Anything else (a planet, a camera target that is no ship)
-    has no such member and answers its own attribute, if it carries one.
+    read by its REAL type: an instance attribute of the old name on a ship
+    is not consulted. Anything else (a planet, a sun, an object that only
+    claims ShipClass through ``__class__``) has no hull box: ``None``.
 
     Returns ``None`` for anything malformed or degenerate so the caller
     degrades to the raw-axis rule instead of raising inside a combat tick.
-    ``_``-prefixed names raise ``AttributeError`` on the ``TGObject`` stub
-    path (see ``engine/core/ids.py``), so ``getattr(..., None)`` is safe.
     """
     from engine.appc.ships import ShipClass
-    if isinstance(ship, ShipClass):
-        box = _host.ship_shield_hull_box(ship)
-    else:
-        box = getattr(ship, "_shield_hull_box", None)
+    if not issubclass(type(ship), ShipClass):
+        return None
+    box = _host.ship_shield_hull_box(ship)
     try:
         centre, half = box
         cx, cy, cz = (float(v) for v in centre)

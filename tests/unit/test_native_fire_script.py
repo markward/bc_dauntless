@@ -567,13 +567,12 @@ class _Scene:
         if isinstance(self.target, PhysicsObjectClass):
             self.target.SetVelocity(velocity)
             # A ship's acceleration is its native record's member (T20 slice
-            # 20-M2): the record's test-only write; "missing" is a ship's
-            # None. A plain physics object's is never set and reads zeros
-            # (an attribute of the name on one is not consulted).
-            if accel_mode == "tuple":
-                ship_members.put(self.target, _acceleration=accel)
-            elif accel_mode == "none" or isinstance(self.target, ShipClass):
-                ship_members.put(self.target, _acceleration=None)
+            # 20-M2): the record's test-only write; "none" and "missing" are
+            # a ship's None. A plain physics object's is never set and reads
+            # zeros (it has no such member to write).
+            if isinstance(self.target, ShipClass):
+                ship_members.put(self.target, _acceleration=(
+                    accel if accel_mode == "tuple" else None))
         if opt.get("visibility"):
             sen = self.ours.GetSensorSubsystem()
             sen.SetCondition(sen.GetMaxCondition()

@@ -1685,7 +1685,9 @@ int member_get(PyObject* ship, PyObject* name, PyObject** out) {
         *out = have ? point(v) : Py_NewRef(Py_None);
     } else if (name == n->motion_vel || name == n->accel) {
         // None, or a tuple of the record's floats (the deleted OwnedOptTuple).
-        const std::vector<double>& v = name == n->motion_vel ? r->_motion_vel : r->_acceleration;
+        // A copy: the tuple's allocation may collect, running Python that
+        // moves or rewrites the row (CPA-66).
+        const std::vector<double> v = name == n->motion_vel ? r->_motion_vel : r->_acceleration;
         if (v.empty()) {
             *out = Py_NewRef(Py_None);
         } else {

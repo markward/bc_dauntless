@@ -14,9 +14,8 @@ from engine.appc.combat import SHIELD_ELLIPSOID_AXIS_SCALE
 
 
 class _Ship:
-    def __init__(self, radius, box=None):
+    def __init__(self, radius):
         _sm.put(self, _radius=radius)
-        self._shield_hull_box = box
 
     def GetRadius(self):
         return _sm.get(self, '_radius')

@@ -62,7 +62,7 @@ CASES = [
     # Since T20 slice 20-M1 they, and the turn flag below, are the ship's
     # native record's (no descriptor): the same refusal at the record's
     # test-only raw write (tests/helpers/ship_members.py), which the cases
-    # below go through for every name (another object's is its setattr).
+    # below go through for a ship (another object's is its setattr: _write).
     ("speed-setpoint", _ship, "_speed_setpoint",
      (1.0, TGPoint3(0.0, 1.0, 0.0), 0), "x"),
     ("turn-goal", _ship, "_turn_goal",
@@ -129,19 +129,28 @@ def _snap(v):
     return ("v", repr(v))
 
 
+def _write(obj, name, value):
+    """A ship's record member through its test-only raw write; another
+    object's descriptor through its setattr."""
+    if isinstance(obj, ships.ShipClass):
+        ship_members.put(obj, **{name: value})
+    else:
+        setattr(obj, name, value)
+
+
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
 @pytest.mark.parametrize("case", CASES, ids=IDS)
 def test_bad_write_raises_and_changes_nothing(case, row):
     _id, factory, name, good, bad = case
     obj = factory()
-    ship_members.put(obj, **{name: good})
+    _write(obj, name, good)
     _maybe_forget(row)
     h = handle_of(obj)
     assert (h is not None) == row
     before = _snap(ship_members.get(obj, name))
     dump = repr(_h.combat_dump(h)) if row else None
     with pytest.raises(TypeError):
-        ship_members.put(obj, **{name: bad})
+        _write(obj, name, bad)
     assert handle_of(obj) == h
     assert _snap(ship_members.get(obj, name)) == before
     if row:

@@ -22,8 +22,12 @@ main thread), ``get`` its raw read (``ship_members``), each by the deleted
 attribute's name. A test that asserts behaviour calls the App methods
 (GetHull, SetTarget, ...); production code never uses these.
 
-Any other object (a weapon's ``_target``, a test double's ``_hull``) keeps
-the attribute, as tests/helpers/sub_members.py does.
+``put`` writes a ShipClass's record and nothing else: what is no ShipClass
+raises TypeError, and a name the record does not answer raises
+AttributeError (an attribute of a member's name on a test double would read
+as a record write and be none; T20 slice 20-M2 fix round 1). A test double
+sets its own attributes. ``get`` reads any other object's attribute (a
+weapon's ``_target``), as tests/helpers/sub_members.py does.
 """
 
 #: The deleted attributes: the bridge's, in its order, then T20 slices
@@ -72,19 +76,22 @@ def is_ship_member(obj, name) -> bool:
 
 
 def put(obj, **members) -> None:
-    """Raw writes of `obj`'s record members (``_hull=h``, ``_ai=None``,
-    ...), in order: no attach, no event. A motion member's write keeps its
-    deleted descriptor's side effect (a setpoint or goal write clears
-    ``_turn_goal_owns_setpoint``) and its refusals (TypeError, nothing
-    written). Another object's attributes."""
+    """Raw writes of the ShipClass `obj`'s record members (``_hull=h``,
+    ``_ai=None``, ...), in order: no attach, no event. A motion member's
+    write keeps its deleted descriptor's side effect (a setpoint or goal
+    write clears ``_turn_goal_owns_setpoint``) and its refusals (TypeError,
+    nothing written). What is no ShipClass raises TypeError, nothing
+    written; a name the record does not answer raises AttributeError."""
+    from engine.appc.ships import ShipClass
+    if not isinstance(obj, ShipClass):
+        raise TypeError("ship_members.put: %s is no ShipClass (it writes a "
+                        "ship's record only; a double sets its own "
+                        "attributes)" % type(obj).__name__)
+    # (Imported at use: a pytest plugin module imports this one before
+    # conftest makes the host extension importable.)
+    import _dauntless_host as _h
     for k, v in members.items():
-        if is_ship_member(obj, k):
-            # (Imported at use: a pytest plugin module imports this one
-            # before conftest makes the host extension importable.)
-            import _dauntless_host as _h
-            _h.ship_set_members(obj, **{k: v})
-        else:
-            setattr(obj, k, v)
+        _h.ship_set_members(obj, **{k: v})
 
 
 def get(obj, name, *default):

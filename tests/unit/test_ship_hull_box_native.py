@@ -231,8 +231,9 @@ def test_the_realize_cache_writes_the_scaled_box_through_the_setter():
 
 def test_hull_box_for_reads_a_ships_record_and_never_its_attribute():
     """combat._hull_box_for routes by type: a ShipClass's box is its
-    record's (an instance attribute of the old name is not consulted); any
-    other object keeps its own attribute (a camera or collision double)."""
+    record's (an instance attribute of the old name is not consulted); what
+    is no ShipClass by its real type has no hull box (None), whatever it
+    carries or claims."""
     ship = _ship()
     assert combat._hull_box_for(ship) is None
     ship.__dict__["_shield_hull_box"] = BOX     # a dead write: not read
@@ -250,8 +251,15 @@ def test_hull_box_for_reads_a_ships_record_and_never_its_attribute():
         def GetScale(self):
             return 1.0
 
-    assert combat._hull_box_for(Double()) == BOX
+    assert combat._hull_box_for(Double()) is None
     assert combat._hull_box_for(object()) is None
+
+    class Claimer(Double):
+        """Claims ShipClass through __class__ (as Mock(spec=...) does)."""
+        __class__ = ShipClass
+
+    assert isinstance(Claimer(), ShipClass)
+    assert combat._hull_box_for(Claimer()) is None
 
 
 def test_the_ai_inspector_reads_the_due_stamp_from_the_record():
