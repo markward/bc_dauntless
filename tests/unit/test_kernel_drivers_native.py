@@ -27,11 +27,19 @@ def test_the_engine_names_are_the_native_drivers():
     assert nc.k2_phasers is _h.combat_k2_phasers
     assert nc.k0_weapons is _h.combat_k0_weapons
     assert nc.tractor_force_step is _h.combat_tractor_force
+    # The render feeds (render_feeds.h; T20 slice 20-I1b).
+    assert nc.beam_feed is _h.combat_beam_feed_frame
+    assert nc.beam_feed_counts is _h.combat_beam_feed_counts
+    assert nc.reset_beam_feed_counts is _h.combat_beam_feed_reset_counts
+    assert nc._BEAM_SKIPS == tuple(_h.combat_beam_skip_names())
     for gone in ("run_k2", "_run_k2", "_K2PhaserContext", "_K2Walk",
                  "_k2_player_handle", "_k2_send_present_constants",
                  "_k2_present_constants", "_kdmg_ctx", "_K2_ROLES",
                  "k2_snapshot_stock", "run_k0", "_run_k0", "_k0_done",
-                 "_K0_REFUSAL_TEXT", "_k0_log_refusals"):
+                 "_K0_REFUSAL_TEXT", "_k0_log_refusals",
+                 "_K2Context", "_k2_iids", "_iids_table", "_tracked_instances",
+                 "_tracked_cls", "beam_feed_native", "_beam_skips",
+                 "_beam_step_memo"):
         assert not hasattr(nc, gone), gone
 
 
@@ -80,7 +88,24 @@ OFF_MAIN = [
         set={"cache_version": 9, "k2_sent": None, "k3_sent": None,
              "beam_sent": None})),
     ("test_k2_context", lambda: _h.test_k2_context([], _tracked(), None)),
+    # The render feeds and their tallies (render_feeds.h; T20 slice 20-I1b).
+    ("combat_beam_feed_frame", lambda: _h.combat_beam_feed_frame([], None)),
+    ("combat_beam_feed_reset_counts",
+     lambda: _h.combat_beam_feed_reset_counts()),
 ]
+
+
+def _feed_counts():
+    return nc.beam_feed_counts()
+
+
+def _count_a_skip():
+    """One frame of each feed viewing a set with no Set row: each counts
+    "view_row" once, so no tally is all zeros."""
+    from engine.systems import frames
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(frames, "viewing_set", object)
+        assert nc.beam_feed([], None) is True
 
 
 @pytest.mark.parametrize("door, call", OFF_MAIN, ids=[d for d, _c in OFF_MAIN])
@@ -101,6 +126,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
                                                       real_drain(*a, **k)))
     counts = nc.counts()
     before = (counts["k2_records"], counts["k0_records"]["DONE"])
+    _count_a_skip()
+    feeds = _feed_counts()
+    resolved = _h.test_part_resolve_sites()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -113,6 +141,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert drained == []
     counts = nc.counts()
     assert (counts["k2_records"], counts["k0_records"]["DONE"]) == before
+    assert _feed_counts() == feeds
+    assert _h.test_part_resolve_sites() == resolved
     _h.combat_iids_forget()
 
 
@@ -175,3 +205,80 @@ def test_k0_reads_the_weapons_clock_once_by_name(monkeypatch):
     nc.k0_weapons([], 1.0 / 60.0)
     assert calls == [1]
     assert not _h.combat_k0_open()
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+@pytest.mark.parametrize("feed", ["beam"])
+def test_a_feed_tally_read_is_the_record_before_any_python_runs(feed):
+    """CPA-66: a feed's counts read copies its tally before it allocates; a
+    collection's callback that resets the tally meanwhile does not reach
+    the answer, which is the tally as the read began."""
+    read = getattr(nc, "%s_feed_counts" % feed)
+    reset = getattr(nc, "reset_%s_feed_counts" % feed)
+    reset()
+    _count_a_skip()
+    was = read()
+    assert was["native"] == 1 and any(was["skips"].values()), was
+    ran = []
+
+    def reset_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            reset()
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        hold_ints = [10 ** 20 + i for i in range(5000)]
+        gc.callbacks.append(reset_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = read()
+    finally:
+        gc.disable()
+        if reset_meanwhile in gc.callbacks:
+            gc.callbacks.remove(reset_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold, hold_ints
+    assert ran == ["start"]
+    assert got == was
+    assert read()["native"] == 0
+
+
+def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
+    """THE FEED CONTEXT (render_feeds.h): before configure() the beam feed
+    raises naming configure() before its first by-name callout (the part
+    resolve) and before it imports host_loop's knobs."""
+    called = []
+    monkeypatch.setattr(nc, "resolve_stale_part_slots",
+                        lambda ships: called.append(ships))
+    nc._unconfigure()
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        nc.beam_feed([], None)
+    assert called == []
+
+
+FEED_DOORS = [d for d in OFF_MAIN if d[0].startswith("combat_")
+              and "feed" in d[0]]
+
+
+@pytest.mark.parametrize("door, call", FEED_DOORS,
+                         ids=[d for d, _c in FEED_DOORS])
+def test_a_feed_door_checks_the_thread_before_configure(door, call):
+    """CPA-53: the main-thread check is the FIRST thing a feed door does,
+    before even the configure check (render_feeds.h THE FEED CONTEXT):
+    off the main thread and unconfigured, it is the thread it names."""
+    import threading
+    nc._unconfigure()
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:
+        with pytest.raises(RuntimeError,
+                           match="^%s: off the main thread" % door):
+            call()
+    finally:
+        _h.test_set_main_ident(None)

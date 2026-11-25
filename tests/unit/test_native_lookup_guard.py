@@ -1606,6 +1606,9 @@ _KERNEL_SITE_FLOORS = {
     "native/src/host/kernel_drivers.cc": (52, 14),
     "native/src/host/kernel_session.cc": (33, 15),
     "native/src/host/kernel_session.h": (3, 3),
+    # The render feeds (T20 slice 20-I1b): native_combat._log_once and
+    # resolve_stale_part_slots by name, and the feeds' callouts.
+    "native/src/host/render_feeds.cc": (17, 2),
 }
 
 

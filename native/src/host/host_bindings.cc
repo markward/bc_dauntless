@@ -31,6 +31,7 @@
 #include "pyhelp.h"
 #include "kernel_session.h"
 #include "kernel_drivers.h"
+#include "render_feeds.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
 #include "objects_native.h"
@@ -16506,6 +16507,91 @@ py::tuple tractor_force_step(const std::optional<std::vector<std::int64_t>>& han
                           r.skipped, ships.row_less);
 }
 
+// The native per-frame beam feed (the binding combat_beam_feed; its ctx
+// at the binding).
+py::tuple beam_feed(py::handle ships, const py::dict& ctx) {
+    static std::unordered_map<std::int64_t,
+                              cb::K2Context::Iid> iids;
+    std::vector<std::int64_t> handles;
+    if (!k0_ship_handles(ships.ptr(), handles))
+        throw py::error_already_set();
+    dauntless::host::frames_rows::sync_manager();
+    cb::K2Context k2;
+    k2.hooks = cb::installed_trace_hooks();
+    k2_apply_ctx(k2, ctx);
+    if (ctx.contains("iids")) iids = std::move(k2.iids);
+    cb::BeamFeedCtx c;
+    c.view = ctx["view"].cast<std::int64_t>();
+    c.origin = ctx["origin"].cast<std::array<double, 3>>();
+    c.hooks = k2.hooks;
+    c.npc_shields_off = k2.npc_shields_off;
+    c.player = k2.player;
+    c.use_memo = ctx["use_memo"].cast<bool>();
+    c.width_mutator = ctx["width_mutator"].cast<double>();
+    c.phaser_brightness = ctx["phaser_brightness"].cast<double>();
+    c.tractor_brightness =
+        ctx["tractor_brightness"].cast<double>();
+    c.tractor_end_width_scale =
+        ctx["tractor_end_width_scale"].cast<double>();
+    // THE BLOCKER (beam_feed.h): K2's "planets", per call
+    // (k2_apply_ctx's parse).
+    c.planets = std::move(k2.planets);
+    // The table is lent to the call and handed back, thrown
+    // or not.
+    std::vector<cb::BeamOut> phasers, tractors;
+    cb::BeamSkips skips{};
+    c.iids.swap(iids);
+    try {
+        cb::build_beam_feed(cb::mirror(), handles, c, phasers,
+                            tractors, skips);
+    } catch (...) {
+        c.iids.swap(iids);
+        throw;
+    }
+    c.iids.swap(iids);
+    // beam_from_dict's conversions: every double through
+    // float (pybind's float caster), num_sides an int.
+    auto convert = [](const std::vector<cb::BeamOut>& in) {
+        std::vector<renderer::PhaserBeamDescriptor> out;
+        out.reserve(in.size());
+        for (const cb::BeamOut& o : in) {
+            renderer::PhaserBeamDescriptor b;
+            auto f = [](double x) {
+                return static_cast<float>(x);
+            };
+            b.emitter_world = {f(o.emitter[0]), f(o.emitter[1]),
+                               f(o.emitter[2])};
+            b.target_world = {f(o.target[0]), f(o.target[1]),
+                              f(o.target[2])};
+            b.color = {f(o.color[0]), f(o.color[1]),
+                       f(o.color[2]), f(o.color[3])};
+            b.width = f(o.width);
+            b.u_tiles = f(o.u_tiles);
+            b.num_sides = static_cast<int>(o.num_sides);
+            b.taper_radius = f(o.taper_radius);
+            b.taper_ratio = f(o.taper_ratio);
+            b.taper_min_length = f(o.taper_min_length);
+            b.taper_max_length = f(o.taper_max_length);
+            b.perimeter_tile = f(o.perimeter_tile);
+            b.texture_speed = f(o.texture_speed);
+            b.end_width_scale = f(o.end_width_scale);
+            out.push_back(b);
+        }
+        return out;
+    };
+    auto p = convert(phasers);
+    auto t = convert(tractors);
+    g_phaser_beams = std::move(p);
+    g_tractor_beams = std::move(t);
+    py::dict skipped;
+    for (std::size_t i = 0; i < skips.size(); ++i)
+        if (skips[i] != 0)
+            skipped[cb::beam_skip_name(
+                static_cast<cb::BeamSkip>(i))] = skips[i];
+    return py::make_tuple(g_phaser_beams.size(),
+                          g_tractor_beams.size(), skipped);
+}
+
 }  // namespace dauntless::host::kbind
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -22233,6 +22319,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::row_register::install(m);
     // THE KERNEL DRIVERS (kernel_drivers.h; T20 slice 20-I1a).
     dauntless::host::kernel_drivers::install(m);
+    // THE RENDER FEEDS (render_feeds.h; T20 slice 20-I1b).
+    dauntless::host::render_feeds::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -26554,89 +26642,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // it cannot answer is skipped and counted (beam_feed.h, BeamSkip).
         // Returns (n_phasers, n_tractors, {skip reason: count}), the dict
         // holding only the reasons counted this frame.
-        m.def("combat_beam_feed",
-              [k2_apply_ctx](py::handle ships, const py::dict& ctx) {
-                  static std::unordered_map<std::int64_t,
-                                            cb::K2Context::Iid> iids;
-                  std::vector<std::int64_t> handles;
-                  if (!k0_ship_handles(ships.ptr(), handles))
-                      throw py::error_already_set();
-                  dauntless::host::frames_rows::sync_manager();
-                  cb::K2Context k2;
-                  k2.hooks = cb::installed_trace_hooks();
-                  k2_apply_ctx(k2, ctx);
-                  if (ctx.contains("iids")) iids = std::move(k2.iids);
-                  cb::BeamFeedCtx c;
-                  c.view = ctx["view"].cast<std::int64_t>();
-                  c.origin = ctx["origin"].cast<std::array<double, 3>>();
-                  c.hooks = k2.hooks;
-                  c.npc_shields_off = k2.npc_shields_off;
-                  c.player = k2.player;
-                  c.use_memo = ctx["use_memo"].cast<bool>();
-                  c.width_mutator = ctx["width_mutator"].cast<double>();
-                  c.phaser_brightness = ctx["phaser_brightness"].cast<double>();
-                  c.tractor_brightness =
-                      ctx["tractor_brightness"].cast<double>();
-                  c.tractor_end_width_scale =
-                      ctx["tractor_end_width_scale"].cast<double>();
-                  // THE BLOCKER (beam_feed.h): K2's "planets", per call
-                  // (k2_apply_ctx's parse).
-                  c.planets = std::move(k2.planets);
-                  // The table is lent to the call and handed back, thrown
-                  // or not.
-                  std::vector<cb::BeamOut> phasers, tractors;
-                  cb::BeamSkips skips{};
-                  c.iids.swap(iids);
-                  try {
-                      cb::build_beam_feed(cb::mirror(), handles, c, phasers,
-                                          tractors, skips);
-                  } catch (...) {
-                      c.iids.swap(iids);
-                      throw;
-                  }
-                  c.iids.swap(iids);
-                  // beam_from_dict's conversions: every double through
-                  // float (pybind's float caster), num_sides an int.
-                  auto convert = [](const std::vector<cb::BeamOut>& in) {
-                      std::vector<renderer::PhaserBeamDescriptor> out;
-                      out.reserve(in.size());
-                      for (const cb::BeamOut& o : in) {
-                          renderer::PhaserBeamDescriptor b;
-                          auto f = [](double x) {
-                              return static_cast<float>(x);
-                          };
-                          b.emitter_world = {f(o.emitter[0]), f(o.emitter[1]),
-                                             f(o.emitter[2])};
-                          b.target_world = {f(o.target[0]), f(o.target[1]),
-                                            f(o.target[2])};
-                          b.color = {f(o.color[0]), f(o.color[1]),
-                                     f(o.color[2]), f(o.color[3])};
-                          b.width = f(o.width);
-                          b.u_tiles = f(o.u_tiles);
-                          b.num_sides = static_cast<int>(o.num_sides);
-                          b.taper_radius = f(o.taper_radius);
-                          b.taper_ratio = f(o.taper_ratio);
-                          b.taper_min_length = f(o.taper_min_length);
-                          b.taper_max_length = f(o.taper_max_length);
-                          b.perimeter_tile = f(o.perimeter_tile);
-                          b.texture_speed = f(o.texture_speed);
-                          b.end_width_scale = f(o.end_width_scale);
-                          out.push_back(b);
-                      }
-                      return out;
-                  };
-                  auto p = convert(phasers);
-                  auto t = convert(tractors);
-                  g_phaser_beams = std::move(p);
-                  g_tractor_beams = std::move(t);
-                  py::dict skipped;
-                  for (std::size_t i = 0; i < skips.size(); ++i)
-                      if (skips[i] != 0)
-                          skipped[cb::beam_skip_name(
-                              static_cast<cb::BeamSkip>(i))] = skips[i];
-                  return py::make_tuple(g_phaser_beams.size(),
-                                        g_tractor_beams.size(), skipped);
-              },
+        m.def("combat_beam_feed", &dauntless::host::kbind::beam_feed,
               py::arg("ships"), py::arg("ctx"),
               "Build this frame's phaser and tractor beam descriptors from "
               "the mirror into the render feeds (each ship's Object handle "

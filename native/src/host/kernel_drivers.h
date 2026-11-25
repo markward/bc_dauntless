@@ -101,11 +101,12 @@
 //   * notify / supply: "k2.after_part_resolve" calls fn() after step 6;
 //     "k2.applier_resolver" calls fn() and installs its result as the
 //     applier context's second slot (the resolver) in place of None;
-//   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon", "k0.next" -- the
-//     driver calls fn with the binding's own arguments INSTEAD of the
-//     binding's C body (combat_k2_begin(handles, dt, now, use_memo, drift,
-//     ctx); combat_k2_next(); combat_k2_drain(); combat_k2_abandon();
-//     combat_k0_next()) and
+//   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon", "k0.next",
+//     and the render feeds' "beam.feed" (render_feeds.h) -- the driver
+//     calls fn with the binding's own arguments INSTEAD of the binding's C
+//     body (combat_k2_begin(handles, dt, now, use_memo, drift, ctx);
+//     combat_k2_next(); combat_k2_drain(); combat_k2_abandon();
+//     combat_k0_next(); combat_beam_feed(ships, ctx)) and
 //     reads fn's return as it reads the binding's: a test's spy calls the
 //     real binding itself. (These replace the tests' patches of the
 //     bindings on _dauntless_host, which the native driver never reads.)
@@ -129,9 +130,12 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <pybind11/pybind11.h>
+
+#include "pyhelp.h"
 
 // The kernel bindings' C bodies (host_bindings.cc, namespace kbind: each
 // binding IS its function). The drivers call these, never the binding by
@@ -158,11 +162,53 @@ bool k0_open();
 pybind11::dict k0_counts();
 pybind11::tuple tractor_force_step(const std::optional<std::vector<std::int64_t>>& handles,
                                    double dt);
+// combat_beam_feed(ships, ctx): (n_phasers, n_tractors, {skip reason: n}).
+pybind11::tuple beam_feed(pybind11::handle ships, const pybind11::dict& ctx);
 
 }  // namespace dauntless::host::kbind
 
 namespace dauntless::host::kernel_drivers {
 
 void install(pybind11::module_& m);
+
+// ── Shared with the render feeds (render_feeds.h; T20 slice 20-I1b) ────────
+
+// THE DRIVER HOOKS' points (their names: kernel_drivers.cc kHookNames, in
+// this order). "beam.feed" interposes combat_beam_feed(ships, ctx) in the
+// beam feed (render_feeds.h).
+enum class Hook : int {
+    K2AfterPartResolve,
+    K2ApplierResolver,
+    K2Begin,
+    K2Next,
+    K2Drain,
+    K2Abandon,
+    K0Next,
+    BeamFeed,
+    kCount
+};
+
+// The fn armed at `p` (a held reference: the hook may disarm itself), or a
+// null Ref. One null check unarmed.
+pyhelp::Ref armed(Hook p);
+
+// THE IIDS CACHE's holders.
+enum IidsHolder : int { kIidsK2 = 0, kIidsK3 = 1, kIidsBeam = 2 };
+
+// The iids part of a context for holder `which` (_K2Context.delta's): (the
+// table or None, send), the key to commit staged. Main thread.
+std::pair<pyhelp::Ref, bool> iids_stage(int which, PyObject* ship_instances);
+void iids_commit(int which);
+void iids_unsend(int which);
+// {Object handle: iid} for any mapping of ship -> iid, built now.
+pyhelp::Ref iids_build(PyObject* ship_instances);
+
+// combat_player_handle(): the player's Object handle, -1 for none.
+std::int64_t player_handle();
+
+// A native driver about to call native_combat.resolve_stale_part_slots
+// (test_part_resolve_sites' counts).
+enum class ResolveSite { K2, BeamFeed };
+void count_part_resolve(ResolveSite site);
 
 }  // namespace dauntless::host::kernel_drivers

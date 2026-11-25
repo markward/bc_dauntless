@@ -91,30 +91,14 @@ std::int64_t object_slot(PyObject* obj) {
 
 // ── THE DRIVER HOOKS (TEST ONLY; kernel_drivers.h) ─────────────────────────
 
-enum class Hook : int {
-    K2AfterPartResolve,
-    K2ApplierResolver,
-    K2Begin,
-    K2Next,
-    K2Drain,
-    K2Abandon,
-    K0Next,
-    kCount
-};
+// The points' names, in Hook's order (kernel_drivers.h).
 constexpr const char* kHookNames[] = {"k2.after_part_resolve", "k2.applier_resolver",
                                       "k2.begin",             "k2.next",
                                       "k2.drain",             "k2.abandon",
-                                      "k0.next"};
+                                      "k0.next",              "beam.feed"};
 static_assert(sizeof(kHookNames) / sizeof(kHookNames[0]) == static_cast<size_t>(Hook::kCount));
 
 PyObject* g_hooks[static_cast<int>(Hook::kCount)] = {};
-
-// The fn armed at `p` (a held reference: the hook may disarm itself), or
-// a null Ref. One null check unarmed.
-Ref armed(Hook p) {
-    PyObject* f = g_hooks[static_cast<int>(p)];
-    return f != nullptr ? borrow(f) : Ref();
-}
 
 // ── THE IIDS CACHE (kernel_drivers.h) ──────────────────────────────────────
 
@@ -306,7 +290,7 @@ Ref current_player() {
 
 // _k2_player_handle(): combat.shields_block's player, as an Object handle
 // (-1: None, or an object with no Object row).
-std::int64_t player_handle() {
+std::int64_t player_handle_now() {
     Ref player = current_player();
     if (player.p == Py_None) return kRefNone;
     const std::int64_t h = object_slot(player.p);
@@ -497,7 +481,7 @@ Ref k2_delta(PyObject* ships, PyObject* cx_si, PyObject* planet_instances, bool 
     Ref cheat_v = call_mod("engine.dev_combat_cheats", "disable_npc_shields_active", {});
     const bool cheat = truth(cheat_v.p);
     cheat_v = Ref();
-    const std::int64_t player = cheat ? player_handle() : kRefNone;
+    const std::int64_t player = cheat ? player_handle_now() : kRefNone;
     if (PyDict_SetItem(d.p, nm("npc_shields_off"), cheat ? Py_True : Py_False) < 0)
         throw py::error_already_set();
     Ref ph = int_of(player);
@@ -662,7 +646,8 @@ auto with_finally(Body&& body, Finally&& finally_) -> decltype(body()) {
 // while the run is.
 PyObject* g_k2_pins = nullptr;
 
-int64_t g_resolve_k2 = 0;  // test_part_resolve_sites()["k2"]
+int64_t g_resolve_k2 = 0;    // test_part_resolve_sites()["k2"]
+int64_t g_resolve_beam = 0;  // test_part_resolve_sites()["beam_feed"]
 
 // combat_k2_next(), or the armed "k2.next" fn.
 Ref k2_next_rec() {
@@ -1086,7 +1071,7 @@ void install(py::module_& m) {
           [](py::handle weapon, py::handle si) { return as_obj(kdmg_ctx(weapon.ptr(), si.ptr())); },
           py::arg("weapon"), py::arg("ship_instances"),
           "TEST-ONLY: combat_kdmg_ctx's dict, for the tests that pin its keys.");
-    m.def("combat_player_handle", [] { return player_handle(); },
+    m.def("combat_player_handle", [] { return player_handle_now(); },
           "combat.shields_block's player as an Object handle: -1 for None or an object with "
           "no Object row (App.Game_GetCurrentGame().GetPlayer(), any Exception -> None).");
     m.def("combat_k2_present_forget",
@@ -1172,10 +1157,35 @@ void install(py::module_& m) {
           [] {
               py::dict d;
               d["k2"] = g_resolve_k2;
+              d["beam_feed"] = g_resolve_beam;
               return d;
           },
           "TEST-ONLY: how often each native driver called resolve_stale_part_slots: {\"k2\": "
-          "n}, since the process started.");
+          "n, \"beam_feed\": n}, since the process started.");
+}
+
+// ── Shared with the render feeds (kernel_drivers.h) ─────────────────────────
+
+Ref armed(Hook p) {
+    PyObject* f = g_hooks[static_cast<int>(p)];
+    return f != nullptr ? borrow(f) : Ref();
+}
+
+std::pair<Ref, bool> iids_stage(int which, PyObject* si) { return stage(holder_of(which), si); }
+
+void iids_commit(int which) { commit(holder_of(which)); }
+
+void iids_unsend(int which) { unsend(holder_of(which)); }
+
+Ref iids_build(PyObject* si) { return build_table(si); }
+
+std::int64_t player_handle() { return player_handle_now(); }
+
+void count_part_resolve(ResolveSite site) {
+    if (site == ResolveSite::K2)
+        ++g_resolve_k2;
+    else
+        ++g_resolve_beam;
 }
 
 }  // namespace dauntless::host::kernel_drivers

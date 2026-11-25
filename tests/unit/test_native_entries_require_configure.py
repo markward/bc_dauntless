@@ -65,7 +65,7 @@ ENTRIES = {
     "k4_update": lambda: nc.k4_update(None, []),
     "run_k3": lambda: nc.run_k3(DT, [], None),
     "tractor_force_step": lambda: nc.tractor_force_step([], DT),
-    "feed": lambda: nc._feed_ready(),
+    "beam_feed": lambda: nc.beam_feed([], None),
     "apply_hit": lambda: nc.apply_hit(None, 1.0, None, None),
     "set_condition": lambda: nc.set_condition(None, 1.0),
     "damage_system": lambda: nc.damage_system(None, None, 1.0),

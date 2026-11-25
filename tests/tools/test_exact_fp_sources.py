@@ -45,12 +45,13 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # -O2, T20 slice 20-E; kernel_session.cc: no arithmetic, the kernel
 # sessions' shared pieces moved out of host_bindings.cc (Debug -O2 as it),
 # and kernel_drivers.cc: the K2, K0 and tractor drivers, no arithmetic,
-# T20 slice 20-I1a).
+# T20 slice 20-I1a; render_feeds.cc: the render feed drivers, no
+# arithmetic, T20 slice 20-I1b).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
     r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
-    r"|watcher_native|combat_raw_reads|row_register|kernel_session|kernel_drivers)\.cc$")
+    r"|watcher_native|combat_raw_reads|row_register|kernel_session|kernel_drivers|render_feeds)\.cc$")
 
 
 def _code(text):
