@@ -1,29 +1,51 @@
 from tests.helpers import sub_members as _sm
 import math
-from engine.appc.math import TGPoint3, TGMatrix3
-from engine.appc.subsystems import ShipSubsystem
+
+import pytest
+
+from engine.appc.math import TGPoint3
+from engine.appc import unknown_labels
+from engine.appc.subsystems import SensorSubsystem, ShipSubsystem
+from engine.core.game import Game, _set_current_game
 from engine.ui.reticle_text import build_reticle_text, _ReticleCam
-
-
-def _identity():
-    R = TGMatrix3(); R.MakeIdentity(); return R
+from tests.helpers.art_ship import art_ship
 
 
 def _ship(loc, vel=(0.0, 0.0, 0.0), name="Target", radius=5.0, display_name=""):
-    class _Ship:
-        def __init__(self):
-            self._t = None; self._sub = None
-        def GetWorldLocation(self): return loc
-        def GetWorldRotation(self): return _identity()
-        def GetRadius(self): return radius
-        def GetVelocity(self, space=0): return TGPoint3(*vel)
-        def GetName(self): return name
-        # Mirrors ObjectClass.GetDisplayName: localized label, falling back
-        # to the internal name when none is set.
-        def GetDisplayName(self): return display_name if display_name else name
-        def GetTarget(self): return self._t
-        def GetTargetSubsystem(self): return self._sub
-    return _Ship()
+    """A real ship: the readout's range is the C surface measure, which
+    reads the two objects' native records and refuses anything else."""
+    s = art_ship(loc=(loc.x, loc.y, loc.z), name=name)
+    s.SetRadius(radius)
+    s.SetVelocity(TGPoint3(*vel))
+    if display_name:
+        s.SetDisplayName(display_name)
+    return s
+
+
+def _known_target(p, tgt, sub=None):
+    """`p` is the game's player, targets `tgt` (and `sub`), and its sensors
+    have identified `tgt`: a real ship reads "Unknown N" until then, and
+    these tests are about the name of an identified target."""
+    sensors = SensorSubsystem("Sensors")
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
+    sensors.SetBaseSensorRange(2000.0)
+    p.SetSensorSubsystem(sensors)
+    game = Game()
+    game.SetPlayer(p)
+    _set_current_game(game)
+    p.SetTarget(tgt)
+    if sub is not None:
+        p.SetTargetSubsystem(sub)
+    sensors.AddKnownObject(tgt)
+
+
+@pytest.fixture(autouse=True)
+def _no_game_left_behind():
+    unknown_labels.reset()
+    yield
+    _set_current_game(None)
+    unknown_labels.reset()
 
 
 def _cam_facing_target():
@@ -43,7 +65,7 @@ def test_text_name_and_line2_from_ship():
     # Target 205 GU ahead with radius 5 → surface distance 200 GU (BC's
     # readout is to the bounding sphere). 200*0.175 = 35.00 km; 1*630 = 630 kph.
     tgt = _ship(TGPoint3(0, 0, 0), vel=(1.0, 0.0, 0.0), name="Warbird")
-    p = _ship(TGPoint3(0, -205, 0)); p._t = tgt
+    p = _ship(TGPoint3(0, -205, 0)); _known_target(p, tgt)
     out = build_reticle_text(p, _cam_facing_target(), (1280, 720))
     assert out["visible"] is True
     assert out["name"] == "Warbird"
@@ -57,7 +79,7 @@ def test_range_is_surface_distance_for_planet():
     game reads ~25 km — the SURFACE distance (150 GU = 26.25 km), while a
     centre-distance readout would claim 42 km."""
     haven = _ship(TGPoint3(0, 0, 0), name="Haven", radius=90.0)
-    p = _ship(TGPoint3(0, -240, 0)); p._t = haven   # orbit: 240 GU centres
+    p = _ship(TGPoint3(0, -240, 0)); p.SetTarget(haven)   # orbit: 240 GU centres
     out = build_reticle_text(p, _cam_facing_target(), (1280, 720))
     assert out["line2"].startswith("26.25 km")
 
@@ -65,7 +87,7 @@ def test_range_is_surface_distance_for_planet():
 def test_text_name_is_subsystem_when_locked():
     tgt = _ship(TGPoint3(0, 0, 0), name="Warbird")
     sub = ShipSubsystem("Port Nacelle"); sub.SetParentShip(tgt)
-    p = _ship(TGPoint3(0, -200, 0)); p._t = tgt; p._sub = sub
+    p = _ship(TGPoint3(0, -200, 0)); _known_target(p, tgt, sub)
     out = build_reticle_text(p, _cam_facing_target(), (1280, 720))
     assert out["name"] == "Port Nacelle"
 
@@ -75,7 +97,7 @@ def test_text_name_is_target_display_name():
     # list), which reads GetDisplayName — Haven's internal name is "Haven"
     # but its localized label is "Vesuvi 6 - Haven".
     tgt = _ship(TGPoint3(0, 0, 0), name="Haven", display_name="Vesuvi 6 - Haven")
-    p = _ship(TGPoint3(0, -200, 0)); p._t = tgt
+    p = _ship(TGPoint3(0, -200, 0)); _known_target(p, tgt)
     out = build_reticle_text(p, _cam_facing_target(), (1280, 720))
     assert out["name"] == "Vesuvi 6 - Haven"
 
@@ -89,7 +111,7 @@ def test_text_name_is_subsystem_display_name():
             return "Port Nacelle"
     tgt = _ship(TGPoint3(0, 0, 0), name="Warbird")
     sub = _LocalizedSub("sub_key"); sub.SetParentShip(tgt)
-    p = _ship(TGPoint3(0, -200, 0)); p._t = tgt; p._sub = sub
+    p = _ship(TGPoint3(0, -200, 0)); _known_target(p, tgt, sub)
     out = build_reticle_text(p, _cam_facing_target(), (1280, 720))
     assert out["name"] == "Port Nacelle"
 
@@ -97,14 +119,14 @@ def test_text_name_is_subsystem_display_name():
 def test_text_name_falls_back_to_internal_name():
     # A target with no display name set still labels with _name — never blank.
     tgt = _ship(TGPoint3(0, 0, 0), name="Warbird")
-    p = _ship(TGPoint3(0, -200, 0)); p._t = tgt
+    p = _ship(TGPoint3(0, -200, 0)); _known_target(p, tgt)
     out = build_reticle_text(p, _cam_facing_target(), (1280, 720))
     assert out["name"] == "Warbird"
 
 
 def test_text_hidden_when_target_behind_camera():
     tgt = _ship(TGPoint3(0, -500, 0), name="Warbird")
-    p = _ship(TGPoint3(0, -400, 0)); p._t = tgt
+    p = _ship(TGPoint3(0, -400, 0)); _known_target(p, tgt)
     cam = _ReticleCam(eye=(0.0, 0.0, 0.0), target=(0.0, 100.0, 0.0),
                       up=(0.0, 0.0, 1.0), fov_y_rad=math.radians(60.0),
                       near=1.0, far=5000.0)
@@ -114,9 +136,8 @@ def test_text_hidden_when_target_behind_camera():
 
 # ── Roadmap decision 5 (no name leaks): an unidentified ship-level target
 # must read the same "Unknown N" placeholder the target list shows, not its
-# real name, until the player's sensors identify it. Uses the REAL
-# sensor_contacts/unknown_labels machinery (not the bare `_ship()` stand-in
-# above, which is not a ShipClass and so is deliberately unaffected). ──
+# real name, until the player's sensors identify it (the tests above
+# identify their target first: `_known_target`). ──
 
 def _identified_world():
     from engine.appc.ships import ShipClass_Create
