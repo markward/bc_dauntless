@@ -12,7 +12,7 @@
 
 #include "getters_internal.h"  // the helpers shared with the C getters
 #include "instance_dict.h"  // type_tag (the version-tag reader)
-#include "method_getters.h"  // slot_getter_function (the R3 destination read)
+#include "method_getters.h"  // init_names (the slot getters' names)
 #include "method_table.h"   // call_native (post)
 
 #include <frameobject.h>  // PyFrame_New (keep_locals_with_traceback)
@@ -373,16 +373,19 @@ int table_of(PyObject* self, Field f, bool create, PyObject** out) {
 
 // ── Shared steps ───────────────────────────────────────────────────────────
 
+// The event's GetEventType as native code calls it (below). A new reference.
+PyObject* get_event_type(PyObject* event);
+
 // `self.<table>.get(<key>, [])` (or `.get(<key>)` with `dflt_list` false: a
 // missing key answers None): the key -- `key` when given, else
-// `event.GetEventType()` asked now -- then the table read and the lookup.
+// `event.GetEventType()` asked now (get_event_type) -- then the table read
+// and the lookup.
 // The table read runs no Python and the tables are only ever mutated in
 // place, so reading it after the key is the body's order (it bound the
 // dict's `get` first). A new reference.
 PyObject* table_lookup(PyObject* self, Field f, PyObject* event, PyObject* key_in,
                        bool dflt_list) {
-    PyObject* key = key_in != nullptr ? Py_NewRef(key_in)
-                                      : PyObject_CallMethodNoArgs(event, n_get_event_type());
+    PyObject* key = key_in != nullptr ? Py_NewRef(key_in) : get_event_type(event);
     if (key == nullptr) return nullptr;
     PyObject* table = nullptr;
     const int has = table_of(self, f, false, &table);
@@ -629,8 +632,7 @@ PyObject* finish(PyObject* event, Frame* f, PyObject* stack, bool failed) {
 struct Bus {
     PyObject* globals = nullptr;    // events.__dict__: the bodies' globals
     PyObject* builtins = nullptr;   // the builtins a function there gets
-    PyObject* get_py_wrapper = nullptr;  // TGPythonInstanceWrapper's own
-    PyObject* owner_gone = nullptr;      // TGPythonInstanceWrapper._owner_gone
+    PyTypeObject* wrapper_cls = nullptr;  // TGPythonInstanceWrapper (strong)
 };
 Bus g_bus;
 
@@ -682,78 +684,59 @@ inline void store(PyObject*& slot, PyObject* v) {
 // reader, instance_dict.h's (Stage 4c fixes §1).
 using dauntless::host::type_tag;
 
-// object.__getattribute__ (borrowed; object's dict keeps it alive): the C
-// getters' own (getters_internal.h), set by method_getters::init_names(),
-// which init_names() below makes sure has run.
-using method_getters::detail::getattribute_name;  // "__getattribute__"
-using method_getters::detail::object_getattribute;
-
 // ── Per-type-version verdicts (never per call) ────────────────────────────
 // Direct-mapped on the version tag, which CPython never reuses and moves on
 // any change to the type or a base (method_getters.cc's verdict cache).
 constexpr std::size_t kMemo = 8;
 
-// The event's GetDestination: the 4a slot getter's C function when the
-// type resolves the name to it (and __getattribute__ to object's), so the
-// read is the getter's own (`_destination`, spec R3); else nullptr and the
-// method is called. An instance attribute named GetDestination is not
-// looked for (the Appc contract: no per-call gate for a patch; our design).
-struct DestMemo {
+// The event's GetEventType and GetDestination as native code calls them
+// (T20 slice 20-L, Ruling T20-25 L-3 (a): the honours of a patched or
+// overridden getter retired; method_table.h THE RULE): the C function of
+// the SLOT entry the App class declaring the name installed -- the 4a slot
+// getter, `self._event_type` / `self._destination` -- on the first App class
+// of the event's MRO (TGEvent, App's _TGTypedEvent; method_table.h
+// resolve_slot). A patch, a subclass's Python getter and an instance
+// attribute are never consulted. nullptr for an object no App class declares
+// the name on (a duck), which is asked by attribute. Per type version (the
+// answer depends only on the MRO and the installs, and an install sets a
+// class attribute: a new tag).
+struct EventMemo {
     unsigned int tag = 0;
-    PyCFunction fn = nullptr;
+    PyCFunction type_fn = nullptr;
+    PyCFunction dest_fn = nullptr;
 };
-DestMemo g_dest_memo[kMemo];
+EventMemo g_event_memo[kMemo];
 
-PyCFunction decide_destination(PyTypeObject* t) {
-    if (_PyType_Lookup(t, getattribute_name()) != object_getattribute()) return nullptr;
-    PyObject* d = _PyType_Lookup(t, n_get_destination());
-    PyCFunction fn = method_getters::slot_getter_function(d);
-    if (fn == nullptr) return nullptr;
-    // The descriptor's receiver check, decided with the type.
-    PyTypeObject* owner = reinterpret_cast<PyDescrObject*>(d)->d_type;
-    return PyType_IsSubtype(t, owner) ? fn : nullptr;
-}
-
-PyCFunction destination_getter(PyTypeObject* t) {
+EventMemo event_getters(PyTypeObject* t) {
     const unsigned int tag = type_tag(t);
     if (tag != 0) {
-        const DestMemo& m = g_dest_memo[tag % kMemo];
-        if (m.tag == tag) return m.fn;
+        const EventMemo& m = g_event_memo[tag % kMemo];
+        if (m.tag == tag) return m;
     }
-    PyCFunction fn = decide_destination(t);
-    if (tag != 0) g_dest_memo[tag % kMemo] = DestMemo{tag, fn};
-    return fn;
+    const EventMemo m{tag, method_table::resolve_slot(t, "GetEventType"),
+                      method_table::resolve_slot(t, "GetDestination")};
+    if (tag != 0) g_event_memo[tag % kMemo] = m;
+    return m;
+}
+
+PyObject* get_event_type(PyObject* event) {
+    if (PyCFunction fn = event_getters(Py_TYPE(event)).type_fn) return fn(event, nullptr);
+    return PyObject_CallMethodNoArgs(event, n_get_event_type());
 }
 
 // `event.GetDestination()`. A new reference.
 PyObject* get_destination(PyObject* event) {
-    if (PyCFunction fn = destination_getter(Py_TYPE(event))) return fn(event, nullptr);
+    if (PyCFunction fn = event_getters(Py_TYPE(event)).dest_fn) return fn(event, nullptr);
     return PyObject_CallMethodNoArgs(event, n_get_destination());
 }
 
-// A wrapper's type: does `wrapper.GetPyWrapper()` reach the stock body, and
-// does `getattr(type(wrapper), "_owner_gone", None)` find the stock method?
-// Then those bodies run inline (spec §2.3); an override is called.
-struct WrapperMemo {
-    unsigned int tag = 0;
-    bool get_py_wrapper = false;
-    bool owner_gone = false;
-};
-WrapperMemo g_wrapper_memo[kMemo];
-
-WrapperMemo wrapper_verdict(PyTypeObject* t) {
-    const unsigned int tag = type_tag(t);
-    if (tag != 0) {
-        const WrapperMemo& m = g_wrapper_memo[tag % kMemo];
-        if (m.tag == tag) return m;
-    }
-    WrapperMemo m;
-    m.tag = tag;
-    m.get_py_wrapper = _PyType_Lookup(t, getattribute_name()) == object_getattribute() &&
-                       _PyType_Lookup(t, n_get_py_wrapper()) == g_bus.get_py_wrapper;
-    m.owner_gone = _PyType_Lookup(t, n_owner_gone()) == g_bus.owner_gone;
-    if (tag != 0) g_wrapper_memo[tag % kMemo] = m;
-    return m;
+// Is `w` a TGPythonInstanceWrapper (its real type's MRO: no Python runs)?
+// Then its GetPyWrapper and _owner_gone are the stock bodies, run inline
+// (T20 slice 20-L, Ruling T20-25 L-3 (a): a subclass's override, a patch
+// and an instance attribute are never consulted); anything else (a duck
+// wrapper) is asked by attribute.
+bool is_wrapper(PyObject* w) {
+    return g_bus.wrapper_cls != nullptr && PyObject_TypeCheck(w, g_bus.wrapper_cls);
 }
 
 // `ref()` for a weakref or anything else callable: an exact weakref.ref
@@ -771,11 +754,11 @@ PyObject* call_ref(PyObject* ref) {
     return PyObject_CallNoArgs(ref);
 }
 
-// `wrapper.GetPyWrapper()`; the stock body inline: `ref = self._py_ref`,
-// `ref()` when not None, else `self._py_wrapper`. A new reference.
+// `wrapper.GetPyWrapper()`; for a TGPythonInstanceWrapper the stock body
+// inline: `ref = self._py_ref`, `ref()` when not None, else
+// `self._py_wrapper`. A new reference.
 PyObject* get_py_wrapper(PyObject* wrapper) {
-    if (!wrapper_verdict(Py_TYPE(wrapper)).get_py_wrapper)
-        return PyObject_CallMethodNoArgs(wrapper, n_get_py_wrapper());
+    if (!is_wrapper(wrapper)) return PyObject_CallMethodNoArgs(wrapper, n_get_py_wrapper());
     PyObject* ref = PyObject_GetAttr(wrapper, n_py_ref());
     if (ref == nullptr) return nullptr;
     if (ref != Py_None) {
@@ -787,14 +770,14 @@ PyObject* get_py_wrapper(PyObject* wrapper) {
     return PyObject_GetAttr(wrapper, n_py_wrapper());
 }
 
-// events' module `_owner_gone(wrapper)`: `gone = getattr(type(wrapper),
-// "_owner_gone", None)`; `gone is not None and gone(wrapper)`. The stock
-// method inline (its type plain `type`, so the class lookup is
-// _PyType_Lookup's): `ref = self._py_ref`; `ref is not None and ref() is
-// None`. A new reference to what the body returned.
+// events' module `_owner_gone(wrapper)`: for a TGPythonInstanceWrapper the
+// stock method inline, `ref = self._py_ref`; `ref is not None and ref() is
+// None`; anything else, `gone = getattr(type(wrapper), "_owner_gone",
+// None)`; `gone is not None and gone(wrapper)`. A new reference to what the
+// body returned.
 PyObject* owner_gone(PyObject* wrapper) {
     PyTypeObject* t = Py_TYPE(wrapper);
-    if (Py_IS_TYPE(t, &PyType_Type) && wrapper_verdict(t).owner_gone) {
+    if (is_wrapper(wrapper)) {
         PyObject* ref = PyObject_GetAttr(wrapper, n_py_ref());
         if (ref == nullptr) return nullptr;
         if (ref == Py_None) {
@@ -1180,7 +1163,7 @@ int drop_dead(PyObject* self, PyObject* event_type) {
 
 // `self._drop_dead_method_handlers(event.GetEventType())`.
 int drop_dead_for(PyObject* self, PyObject* event) {
-    PyObject* et = PyObject_CallMethodNoArgs(event, n_get_event_type());
+    PyObject* et = get_event_type(event);
     if (et == nullptr) return -1;
     const int rc = drop_dead(self, et);
     Py_DECREF(et);
@@ -1445,6 +1428,10 @@ int dispatch_body(PyObject* self, PyObject* event, DispatchLocals& L) {
         PyObject* dest = Py_NewRef(L.dest);
         const int is = PyObject_IsInstance(dest, cls);
         Py_DECREF(cls);
+        // By attribute: a Python-implemented App method (engine TGAction,
+        // TGSequence, TGActionManager, CharacterClass, _STStylizedWindow,
+        // STWarpButton define ProcessEvent in Python), kept by Ruling T20-25
+        // L-3 (a) (method_table.h's list).
         PyObject* r = is > 0 ? PyObject_CallMethodOneArg(dest, n_process_event(), event) : nullptr;
         Py_DECREF(dest);
         if (is < 0 || (is > 0 && r == nullptr)) return -1;
@@ -2426,8 +2413,8 @@ int init_names() {
     if (fn() == nullptr) return -1;
     EB_NAMES(EB_INIT)
 #undef EB_INIT
-    // object.__getattribute__ (object_getattribute): method_getters'
-    // init_names sets it, once (a second call changes nothing).
+    // The slot getters' interned names: method_getters' init_names sets
+    // them, once (a second call changes nothing).
     return method_getters::init_names();
 }
 
@@ -2510,7 +2497,7 @@ PyObject* call_next_handler(PyObject* self, PyObject* const* args, Py_ssize_t na
 PyObject* wrapper_process_event(PyObject* self, PyObject* event) {
     PyObject* names = table_get(self, &Tables::wrapper_methods, event);
     if (names == nullptr) return nullptr;
-    PyObject* py = PyObject_CallMethodNoArgs(self, n_get_py_wrapper());
+    PyObject* py = get_py_wrapper(self);
     if (py == nullptr || py == Py_None) {
         Py_XDECREF(py);
         Py_DECREF(names);
@@ -2915,6 +2902,8 @@ PyObject* register_bus(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                         "event_bus_register(events_globals: dict, wrapper_cls: type)");
         return nullptr;
     }
+    // The class whose stock GetPyWrapper / _owner_gone bodies run inline
+    // for every instance (is_wrapper): it must have both.
     auto* cls = reinterpret_cast<PyTypeObject*>(args[1]);
     PyObject* gpw = _PyType_Lookup(cls, n_get_py_wrapper());
     PyObject* og = _PyType_Lookup(cls, n_owner_gone());
@@ -2927,14 +2916,11 @@ PyObject* register_bus(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Bus old = g_bus;
     g_bus.globals = Py_NewRef(args[0]);
     g_bus.builtins = builtins_for(args[0]);
-    g_bus.get_py_wrapper = Py_NewRef(gpw);
-    g_bus.owner_gone = Py_NewRef(og);
-    for (auto& m : g_dest_memo) m = DestMemo{};
-    for (auto& m : g_wrapper_memo) m = WrapperMemo{};
+    g_bus.wrapper_cls = reinterpret_cast<PyTypeObject*>(Py_NewRef(args[1]));
+    for (auto& m : g_event_memo) m = EventMemo{};
     Py_XDECREF(old.globals);
     Py_XDECREF(old.builtins);
-    Py_XDECREF(old.get_py_wrapper);
-    Py_XDECREF(old.owner_gone);
+    Py_XDECREF(reinterpret_cast<PyObject*>(old.wrapper_cls));
     Py_RETURN_NONE;
 }
 

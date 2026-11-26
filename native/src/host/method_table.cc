@@ -11,6 +11,7 @@
 #include "method_table_link.h"
 
 #include "getters_internal.h"  // the store/row/condition/relpos getters, install cores
+#include "method_getters.h"    // slot_getter_function (resolve_slot)
 #include "instance_dict.h"     // type_tag (call_native's remembered resolve)
 #include "cxx_errors.h"        // call_native_body's C++ exceptions
 
@@ -63,6 +64,16 @@ struct ClassNameHash {
 };
 std::unordered_map<ClassName, const mt::Entry*, ClassNameHash>& installed() {
     static auto* m = new std::unordered_map<ClassName, const mt::Entry*, ClassNameHash>();
+    return *m;
+}
+// THE INSTALLED SLOT GETTERS (resolve_slot; T20 slice 20-L): each SLOT
+// entry's C function -- the trampoline of the descriptor install_method put
+// in the class's own dict -- by that class and the method name. A re-install
+// of the same (class, name) reuses its trampoline (method_getters.cc
+// find_slot), so a held function stays the class's. The class is held, as
+// installed()'s.
+std::unordered_map<ClassName, PyCFunction, ClassNameHash>& installed_slots() {
+    static auto* m = new std::unordered_map<ClassName, PyCFunction, ClassNameHash>();
     return *m;
 }
 }  // namespace
@@ -358,6 +369,23 @@ PyObject* install_method(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
             Own attr(PyUnicode_InternFromString(e->impl.a));
             if (!attr) return nullptr;
             rc = install_slot(cls, name.p, attr.p, e->doc);
+            if (rc == 0) {
+                // The class's own descriptor (a metaclass __setattr__ that
+                // put anything else there leaves the name unrecorded: native
+                // readers then ask by attribute).
+                auto* t = reinterpret_cast<PyTypeObject*>(cls);
+                PyObject* d = PyDict_GetItemWithError(t->tp_dict, name.p);
+                if (d == nullptr && PyErr_Occurred()) return nullptr;
+                PyCFunction fn = method_getters::slot_getter_function(d);
+                auto& m = installed_slots();
+                if (fn == nullptr) {
+                    if (m.erase(ClassName{t, e->name}) != 0) Py_DECREF(cls);
+                } else {
+                    auto [it, fresh] = m.try_emplace(ClassName{t, e->name}, fn);
+                    if (fresh) Py_INCREF(cls);
+                    else it->second = fn;
+                }
+            }
             break;
         }
         case mt::Kind::kGlobal: {
@@ -485,6 +513,17 @@ const Entry* installed_fixed(PyTypeObject* cls, const char* name) {
     auto& m = installed();
     auto it = m.find(ClassName{cls, name});
     return it == m.end() ? nullptr : it->second;
+}
+
+PyCFunction resolve_slot(PyTypeObject* t, const char* name) {
+    PyObject* mro = t->tp_mro;
+    if (mro == nullptr || !PyTuple_Check(mro)) return nullptr;
+    auto& m = installed_slots();
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(mro); ++i) {
+        auto it = m.find(ClassName{reinterpret_cast<PyTypeObject*>(PyTuple_GET_ITEM(mro, i)), name});
+        if (it != m.end()) return it->second;
+    }
+    return nullptr;
 }
 
 const Entry* resolve_fixed(PyObject* obj, const char* name) {

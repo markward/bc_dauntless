@@ -31,6 +31,15 @@ is. While a body still exists in Python in events.py and is not PORTED,
 ``compare_with_events`` (run by the differential's test file) fails on any
 drift between the two.
 
+BEHAVIOUR CHANGES SINCE (each made here in the commit that made it in C):
+T20 slice 20-L (Ruling T20-25, Mark's L-3 (a)) retired three honours -- the
+bus reads an event's GetEventType / GetDestination through the getter the
+App class declaring it installed (``_app_event_call``) and runs a
+TGPythonInstanceWrapper's GetPyWrapper / ``_owner_gone`` as the stock bodies,
+a subclass's override never called; a duck event or wrapper is still asked
+by attribute, and a destination's ProcessEvent is still called by attribute
+(engine classes implement it in Python).
+
 It cannot run as a standalone module: the bodies read events' module globals
 (``_freed_types``, ``_SWEEP_SMALL``, ``_HandlerList``, ``TGEventHandlerObject``
 ...) exactly as they did when they lived there. :func:`installed` rebinds each
@@ -101,6 +110,9 @@ PORTED = frozenset({
     "events._reindex",
     "events._handler_key",
     "events._filter_target",
+    # T20 slice 20-L (Ruling T20-25, L-3 (a)): the C bus's own rule for an
+    # event's getters, no events.py body ever (see _app_event_call).
+    "events._app_event_call",
 })
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).
@@ -119,6 +131,7 @@ INSTALL_PLAN = (
     ("events", "_reindex", "_reindex"),
     ("events", "_dedupe_of", "_dedupe_of"),
     ("events", "_handler_key", "_handler_key"),
+    ("events", "_app_event_call", "_app_event_call"),
     ("events", "dispatch_passes", "dispatch_passes"),
     ("TGEventHandlerObject", "AddPythonFuncHandlerForInstance",
      "TGEventHandlerObject.AddPythonFuncHandlerForInstance"),
@@ -433,9 +446,34 @@ def _validate_event_type(event_type, where: str) -> bool:
 
 def _owner_gone(wrapper) -> bool:
     """True for a wrapper whose weakly held owner is gone. Anything without
-    the method (a stub, a test double) is never treated as dead."""
+    the method (a stub, a test double) is never treated as dead.
+
+    T20 slice 20-L (Ruling T20-25, L-3 (a); an oracle BEHAVIOUR change, the
+    evolution rule): a TGPythonInstanceWrapper's is the stock method, a
+    subclass's override never called; only a duck wrapper's class is asked."""
+    if issubclass(type(wrapper), TGPythonInstanceWrapper):
+        return TGPythonInstanceWrapper._owner_gone(wrapper)
     gone = getattr(type(wrapper), "_owner_gone", None)
     return gone is not None and gone(wrapper)
+
+
+def _app_event_call(event, name):
+    """`event.<name>()` (GetEventType, GetDestination) as the C bus calls it
+    (T20 slice 20-L, Ruling T20-25, L-3 (a); native/src/host/event_bus.cc
+    event_getters, method_table.h resolve_slot): the getter the App class
+    declaring `name` installed, on the first App class of the event's MRO
+    (TGEvent, App's _TGTypedEvent), whatever a subclass, a patch or the
+    instance says; an object no App class declares it on (a duck) by
+    attribute. Not a body events.py ever had: the C bus's own rule."""
+    from engine.appc import c_getters
+    for klass in type(event).__mro__:
+        try:
+            app = c_getters.class_of(klass.__qualname__) is klass
+        except KeyError:
+            app = False
+        if app and name in c_getters.names_of(klass.__qualname__):
+            return vars(klass)[name](event)
+    return getattr(event, name)()
 
 
 def _owner_freed_callback(wrapper):
@@ -572,7 +610,7 @@ class TGEventHandlerObject:
         never fires and the mission's Soams sequence runs cleanly. Running all
         handlers forward (the old behaviour) let both fire, so hailing the
         colony played "no response" and stepped on the mission dialogue."""
-        names = self._handlers.get(event.GetEventType(), [])
+        names = self._handlers.get(_app_event_call(event, "GetEventType"), [])
         if not names:
             return
         frame = [list(reversed(names)), 0, event, False]   # [chain, next_index, event, passed]
@@ -668,8 +706,9 @@ class TGPythonInstanceWrapper:
         """Dispatch a direct-to-wrapper event to the registered method on
         the wrapped Python instance. Overrides the parent's qualified-
         function dispatch since this wrapper uses instance methods."""
-        names = self._method_handlers.get(event.GetEventType(), [])
-        py = self.GetPyWrapper()
+        names = self._method_handlers.get(
+            _app_event_call(event, "GetEventType"), [])
+        py = TGPythonInstanceWrapper.GetPyWrapper(self)
         if py is None:
             return
         for name in names:
@@ -828,7 +867,7 @@ class TGEventManager:
         # log-and-continue, matching original BC: embedded CPython printed
         # the traceback and the engine kept ticking, so one broken SDK
         # handler never killed the loop.
-        dest = event.GetDestination()
+        dest = _app_event_call(event, "GetDestination")
         if dest is not None and isinstance(dest, TGEventHandlerObject):
             dest.ProcessEvent(event)
         # Func-broadcast handlers (existing). Iterate a SNAPSHOT of the list:
@@ -839,18 +878,20 @@ class TGEventManager:
         # helm-wiring regression) and revisits the re-appended self instead.
         func_pruned = False
         for bd, name, target in list(
-            self._broadcast_handlers.get(event.GetEventType(), [])
+            self._broadcast_handlers.get(_app_event_call(event, "GetEventType"), [])
         ):
             if type(target) is _WeakRef:
                 target = target()
                 if target is None:      # the filtered-on object was freed
                     if not func_pruned:
                         func_pruned = True
-                        funcs = self._broadcast_handlers.get(event.GetEventType())
+                        funcs = self._broadcast_handlers.get(
+                            _app_event_call(event, "GetEventType"))
                         if funcs:
                             funcs[:] = [h for h in funcs if not _filter_dead(h[2])]
                     continue
-            if target is not None and event.GetDestination() is not target:
+            if (target is not None
+                    and _app_event_call(event, "GetDestination") is not target):
                 continue
             fn = _resolve_handler(name)
             if fn is not None:
@@ -861,7 +902,7 @@ class TGEventManager:
         # Method-broadcast handlers (new). Snapshot for the same reason.
         pruned = False
         for entry in list(
-            self._method_handlers.get(event.GetEventType(), [])
+            self._method_handlers.get(_app_event_call(event, "GetEventType"), [])
         ):
             wrapper, method_name, target = entry
             # Inline _handler_dead: this loop is hot (every hit event).
@@ -870,15 +911,18 @@ class TGEventManager:
                 if target is None:      # the filtered-on object was freed
                     if not pruned:
                         pruned = True
-                        self._drop_dead_method_handlers(event.GetEventType())
+                        self._drop_dead_method_handlers(_app_event_call(event, "GetEventType"))
                     continue
-            if target is not None and event.GetDestination() is not target:
+            if (target is not None
+                    and _app_event_call(event, "GetDestination") is not target):
                 continue
-            py = wrapper.GetPyWrapper()
+            py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)
+                  if issubclass(type(wrapper), TGPythonInstanceWrapper)
+                  else wrapper.GetPyWrapper())
             if py is None:
                 if not pruned and _owner_gone(wrapper):
                     pruned = True
-                    self._drop_dead_method_handlers(event.GetEventType())
+                    self._drop_dead_method_handlers(_app_event_call(event, "GetEventType"))
                 continue
             if py is not None:
                 method = getattr(py, method_name, None)

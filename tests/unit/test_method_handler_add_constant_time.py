@@ -39,24 +39,31 @@ def _post(mgr, dest=None, event_type=42):
     mgr.AddEvent(evt)
 
 
-class _CountingWrapper(TGPythonInstanceWrapper):
-    """Counts the dead-entry checks made against its entries: each check
-    asks the entry's wrapper `_owner_gone()` first, and a wrapper class's
-    own `_owner_gone` is called by the bus (it is never a patch of a bus
-    internal: spec 4d R5)."""
+class _CountingWrapper:
+    """A duck wrapper (no TGPythonInstanceWrapper) that counts the
+    dead-entry checks made against its entries: each check asks the entry's
+    wrapper's CLASS for `_owner_gone` first. A duck, because the bus runs a
+    TGPythonInstanceWrapper's `_owner_gone` as the stock body inline and
+    never calls a subclass's (T20 slice 20-L, Ruling T20-25 L-3 (a)); the
+    checks it makes are the same for both."""
     checks = 0
+
+    def __init__(self, rec):
+        self._rec = rec
+
+    def GetPyWrapper(self):
+        return self._rec
 
     def _owner_gone(self):
         type(self).checks += 1
-        return super()._owner_gone()
+        return False
 
 
 def test_registration_cost_does_not_grow_with_the_list():
     _CountingWrapper.checks = 0
     mgr = TGEventManager()
     rec = _Rec()
-    w = _CountingWrapper()
-    w.SetPyWrapper(rec)
+    w = _CountingWrapper(rec)
     targets = [_Target() for _ in range(2000)]
     for t in targets:
         mgr.AddBroadcastPythonMethodHandler(42, w, "Hit", t)

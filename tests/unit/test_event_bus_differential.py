@@ -121,6 +121,9 @@ _IN_C = {
     "events._reindex": None,
     "events._handler_key": None,
     "events._filter_target": None,
+    # T20 slice 20-L: the C bus's rule for an event's getters (the oracle's
+    # _app_event_call), never a body of events.py.
+    "events._app_event_call": None,
 }
 
 
@@ -249,9 +252,9 @@ def test_fuzz_oracle_matches_live():
 
 def test_oracle_matches_live_under_a_forced_tag_failure():
     """With every type version tag 0 (instance_dict.h's probe-failure path,
-    forced: TEST ONLY) the bus's per-type memos (GetDestination's getter,
-    the wrapper verdicts) never hit and decide afresh on every call; the
-    answers stay the oracle's (Stage 4d Task 6)."""
+    forced: TEST ONLY) the bus's per-type memo (the event getters' C
+    functions) never hits and decides afresh on every call; the answers
+    stay the oracle's (Stage 4d Task 6)."""
     _h = pytest.importorskip("_dauntless_host")
     _h._type_tag_force_fail(True)
     try:
@@ -412,13 +415,14 @@ def test_rf1_set_destination_mid_dispatch_is_seen_by_later_filters():
     # f0 retargets the event from X to Y; the X-filtered entry after it is
     # skipped, the Y-filtered ones (func and method) run.
     assert calls == ["_fz_bus_h.f0", "_fz_bus_h.f2", "Owner.m0"]
-    # The same with Python getters: the destination is re-read per FILTERED
-    # entry (spec R3), once up front for the destination step.
+    # The same with Python getters: the destination is still re-read per
+    # FILTERED entry (spec R3: the same calls), through TGEvent's C getter --
+    # the subclass's getters are never asked by the bus (T20 slice 20-L,
+    # Ruling T20-25 L-3 (a)): no spy read between the calls.
     assert _calls_of(trace, "AddEvent:spy") == calls
     first = [i for i, r in enumerate(trace) if r[0] == "result"][0]
     reads = [r[1] for r in trace[first + 1:] if r[0] in ("spy", "call")]
-    assert reads == ["gd", "gt", "_fz_bus_h.f0", "gd", "gd", "_fz_bus_h.f2",
-                     "gt", "gd", "Owner.m0", "gd"]
+    assert reads == calls
 
 
 def test_rf1_bridge_handlers_shape():
@@ -750,14 +754,36 @@ def test_dead_filter_left_out_of_a_rebuilt_index():
     assert _calls(trace) == ["Owner.m0"]
 
 
-def test_wrapper_overrides_are_called():
-    trace = diff.run_case("wrapper_overrides", "oracle")
-    rows = [r for r in trace if r[0] in ("GetPyWrapper", "_owner_gone",
-                                         "call")]
-    assert ("GetPyWrapper", "W5") in rows and ("_owner_gone", "W6") in rows
-    # W5's override answers PA, so PA receives W5's event.
-    assert ("call", "Owner.m0", "PA") == rows[rows.index(("GetPyWrapper",
-                                                          "W5")) + 1][:3]
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_wrapper_overrides_are_not_called(impl):
+    """A TGPythonInstanceWrapper subclass's GetPyWrapper / _owner_gone are
+    never called by the bus: the stock bodies run (T20 slice 20-L, Ruling
+    T20-25 L-3 (a)). W5's events go to the owner it was given, P3, never
+    to its override's PA -- through the broadcast and through its own
+    ProcessEvent."""
+    trace = diff.run_case("wrapper_overrides", impl)
+    assert not [r for r in trace if r[0] in ("GetPyWrapper", "_owner_gone")]
+    calls = [r[:3] for r in trace if r[0] == "call"]
+    assert ("call", "Owner.m0", "P3") in calls
+    assert ("call", "Owner.m3", "P3") in calls
+    assert not [c for c in calls if c[2] == "PA"]
+
+
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_event_getter_overrides_are_not_called(impl):
+    """A TGEvent subclass's Python GetDestination / GetEventType are never
+    called by the bus: it reads TGEvent's C getters (T20 slice 20-L, Ruling
+    T20-25 L-3 (a)); the handlers still run as for a plain event. The only
+    reads left are a Python caller's: the broadcast-failure log
+    (TGEventManager._log_broadcast_failure, Python) reads the type right
+    after the handler that raised."""
+    trace = diff.run_case("spy_reads", impl)
+    spies = [i for i, r in enumerate(trace) if r[0] == "spy"]
+    assert len(spies) == 2, spies              # one failure per bus call
+    for i in spies:
+        assert trace[i][1] == "gt" and trace[i - 1][0] == "raise", trace[i - 1:i + 1]
+    calls = [r[1] for r in trace if r[0] == "call"]
+    assert calls.count("_fz_bus_h.f2") == 2 and calls.count("Owner.m0") == 2
 
 
 def test_normal_post_releases_the_event_and_validation_is_compared():

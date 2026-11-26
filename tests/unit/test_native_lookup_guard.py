@@ -1146,16 +1146,21 @@ ALLOW = {
     # dev_log.cc
     (_HB + "dev_log.cc", "dev_log::developer_mode"): (("developer_mode",), _DEV),
     # event_bus.cc
-    (_HB + "event_bus.cc", "event_bus::table_lookup"): (
-        ("GetEventType",), "honour: method_table.h's honour list, owner T20"),
+    # (T20 slice 20-L, commit L-A-C2: the GetEventType / GetDestination
+    # honours retired, Ruling T20-25 L-3 (a); table_lookup and drop_dead_for
+    # read the type through get_event_type.)
+    (_HB + "event_bus.cc", "event_bus::get_event_type"): (
+        ("GetEventType",), "fallback: method_table::resolve_slot(type, \"GetEventType\") is "
+                           "null (event_getters): no App class on the event's MRO declares it, "
+                           "a duck"),
     (_HB + "event_bus.cc", "event_bus::get_destination"): (
-        ("GetDestination",), "honour: method_table.h's honour list (after the slot getter), "
-                             "owner T20"),
-    (_HB + "event_bus.cc", "event_bus::drop_dead_for"): (
-        ("GetEventType",), "honour: method_table.h's honour list, owner T20"),
+        ("GetDestination",), "fallback: method_table::resolve_slot(type, \"GetDestination\") "
+                             "is null (event_getters): no App class on the event's MRO "
+                             "declares it, a duck"),
     (_HB + "event_bus.cc", "event_bus::dispatch_body"): (
-        ("ProcessEvent",), "honour: method_table.h's honour list, owner T20 (the handler "
-                           "dispatch, T20-4 L-3)"),
+        ("ProcessEvent",), "honour: method_table.h's list -- a Python-implemented App method "
+                           "(engine TGAction / TGSequence / ... implement it in Python), kept by "
+                           "Ruling T20-25 L-3 (a)"),
     # death_native.cc / radiation_chunk.cc / effect_drain.cc: class-MRO probes (fix round 1)
     (_HB + "death_native.cc", "death::route_zero_crossing"): (
         ("GetPowerSubsystem", "GetHull"), _CLASS_PROBE),

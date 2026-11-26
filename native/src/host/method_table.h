@@ -52,16 +52,26 @@
 // callers of a patched or subclass-overridden App method"): a patch or
 // subclass override changes Python callers only; native code calls the C
 // function (`entries()[i].impl.fn`, or the body it names directly), never
-// the class attribute. Task 6 introduces the registry and the rule; it does
-// NOT yet hold everywhere. These existing native readers still honour a
-// patch, an override or an instance attribute, each by a per-type
-// `reaches_fixed` check (getters_internal.h) that falls back to
-// `PyObject_CallMethod*` on the name, or by calling the name outright;
-// each is removed by the task that owns its family (behaviour unchanged
-// until then):
-//   event_bus.cc     GetEventType / GetDestination off the slot getter,
-//                    ProcessEvent and GetPyWrapper on an override
-//                    (:383, :729, :776, :1181, :1446)                  T20
+// the class attribute. Task 6 introduced the registry and the rule, and
+// every task since removed a reader that honoured a patch, an override or
+// an instance attribute (the notes below). One is kept by ruling: not an
+// honour owed to a task but a Python-implemented App method, which native
+// code must call by attribute or the engine's own classes would stop
+// working. These existing native readers still honour one, by calling the
+// name outright:
+//   event_bus.cc     ProcessEvent on the destination (the dispatch's
+//                    destination step): a Python-implemented App method
+//                    (engine TGAction / TGSequence / TGActionManager /
+//                    CharacterClass / _STStylizedWindow / STWarpButton
+//                    implement it in Python over the C chain), kept by
+//                    Ruling T20-25 L-3 (a) (Mark, 2026-11-24)
+// (T20 slice 20-L, commit L-A-C2, removed the event bus's other honours
+// under Ruling T20-25 L-3 (a): an event's GetEventType / GetDestination are
+// the SLOT getters' C functions the App class declaring them installed
+// (resolve_slot below; event_bus.cc event_getters), and a
+// TGPythonInstanceWrapper's GetPyWrapper / _owner_gone the stock bodies
+// inline, a subclass's override never called; only an event or wrapper no
+// App class declares the name on -- a duck -- is asked by attribute.)
 // (T20 slice 20-L, commit L-A-C1, removed the target menu fallback's
 // `cand.GetName()` attribute call: a candidate ship's GetName is
 // ObjectClass's C function through call_native, ships_native.cc
@@ -228,6 +238,15 @@ const Entry* installed_fixed(PyTypeObject* cls, const char* name);
 // template's data bag). A patch of that class's attribute, a subclass's
 // Python override and an instance attribute are never consulted.
 const Entry* resolve_fixed(PyObject* obj, const char* name);
+// THE NATIVE READ OF A SLOT ENTRY (T20 slice 20-L): the C function of the
+// SLOT entry install_method put on the first class of `t`'s MRO that has one
+// for `name` -- the slot getter's trampoline, called as fn(obj, nullptr) --
+// or nullptr (no App class on the MRO declares it: a duck). A patch, a
+// subclass's Python override and an instance attribute are never consulted,
+// as resolve_fixed. Keyed by the class object. A SLOT entry is no fixed
+// entry: resolve_fixed and call_native never find one (their callers' SLOT
+// names keep their own readers: object_ids.h obj_id, event_bus.cc).
+PyCFunction resolve_slot(PyTypeObject* t, const char* name);
 // `e`'s C function called with no arguments on `obj` (NEW, or nullptr).
 PyObject* call_fixed0(const Entry& e, PyObject* obj);
 // `e`'s C function called on `obj` with the `nargs` positional `args`, as

@@ -15,7 +15,9 @@ The trace (spec §2.1), as plain values, never the objects themselves:
   ``("raise", handler, exception type)`` if it raised;
 * ``("spy", "gd"|"gt", event)`` for each ``GetDestination`` /
   ``GetEventType`` call on a :class:`_SpyEvent` (an event class with Python
-  getters, so the NUMBER of reads is pinned: spec R3);
+  getters). The bus itself never calls them (T20 slice 20-L, Ruling T20-25
+  L-3 (a): it reads TGEvent's C getters, a subclass's never consulted), so
+  a spy row is a Python caller's read and none comes from the bus;
 * ``("eq", name, other)`` for each ``==`` a remove makes against a
   :class:`_EqSpy` name;
 * ``("op", ...)`` / ``("act", ...)`` for what the fuzzer did, and
@@ -316,7 +318,8 @@ _classes = {}
 
 def _spy_event_class():
     """TGEvent with Python getters (so each read is logged); built lazily
-    because events is imported lazily."""
+    because events is imported lazily. The bus never calls them (T20 slice
+    20-L): a spy row from inside a bus call is the retired honour back."""
     cls = _classes.get("spy")
     if cls is None:
         TGEvent = _events().TGEvent
@@ -355,8 +358,11 @@ def _override_handler_class():
 
 def _wrapper_subclasses():
     """TGPythonInstanceWrapper subclasses overriding GetPyWrapper (answers
-    a different owner) and _owner_gone (answers a flag): the bus must call
-    an override, inlining only the stock methods (spec §2.3)."""
+    a different owner) and _owner_gone (answers a flag). The bus runs the
+    stock methods inline for every TGPythonInstanceWrapper and never calls
+    an override (T20 slice 20-L, Ruling T20-25 L-3 (a); it called them
+    before, spec §2.3): a GetPyWrapper / _owner_gone row from inside a bus
+    call is the retired honour back."""
     cls = _classes.get("wrappers")
     if cls is None:
         events = _events()
@@ -378,14 +384,16 @@ def _wrapper_subclasses():
 
 
 def _flip_wrapper_class():
-    """A wrapper whose _owner_gone answers a _Flip: the bus's dead test of a
-    found dedupe entry must use the SECOND truth test of that answer, as
-    the bytecode's `not _handler_dead(found)` did (Task 3 review Minor 6)."""
+    """A duck wrapper whose class's _owner_gone answers a _Flip: the bus's
+    dead test of a found dedupe entry must use the SECOND truth test of that
+    answer, as the bytecode's `not _handler_dead(found)` did (Task 3 review
+    Minor 6). A duck (no TGPythonInstanceWrapper) since T20 slice 20-L: a
+    wrapper's _owner_gone is the stock method inline, an override never
+    called; a duck's class is still asked."""
     cls = _classes.get("flip")
     if cls is None:
-        events = _events()
 
-        class _FlipWrapper(events.TGPythonInstanceWrapper):
+        class _FlipWrapper(_DuckWrapper):
             def _owner_gone(self):
                 return _Flip()
 
@@ -731,8 +739,9 @@ class World:
             self.W[i].SetPyWrapper(self.P[i])
         self.W[3].SetPyWrapper(self.P[3])
         self.W[4].SetPyWrapper(None)
-        # W5 answers GetPyWrapper with PA (an override); W6 has no owner and
-        # an _owner_gone override answering its flag (toggle_gone); W7's
+        # W5 overrides GetPyWrapper to answer PA and W6 overrides _owner_gone
+        # to answer its flag (toggle_gone): the bus calls neither (T20 slice
+        # 20-L), so to it W5 and W6 are owner-less stock wrappers; W7's
         # owner PN keeps it but cannot be weakly referenced.
         getter_cls, gone_cls = _wrapper_subclasses()
         w5 = self.stamp(getter_cls(), "W5", keyed=True)
@@ -1731,9 +1740,13 @@ def case_outside_drop_mid_dispatch(w):
 
 @_case
 def case_wrapper_overrides(w):
-    """GetPyWrapper and _owner_gone overridden on wrapper subclasses."""
+    """GetPyWrapper and _owner_gone overridden on wrapper subclasses: the
+    bus runs the stock bodies (T20 slice 20-L), so W5's events go to the
+    owner it was given (P3), never to its override's PA, and W6 is never
+    dead whatever its override's flag says."""
     mgr = _mgr()
     W5, W6 = w.W[5], w.W[6]
+    W5.SetPyWrapper(w.P[3])
     mgr.AddBroadcastPythonMethodHandler(T, W5, "m0")
     mgr.AddBroadcastPythonMethodHandler(T, W6, "m1")
     mgr.AddBroadcastPythonMethodHandler(T, w.W[7], "m2")
@@ -2083,8 +2096,7 @@ def case_owner_gone_truthy_then_falsy(w):
     once, then falsy: its second truth test decides (Task 3 review Minor
     6), so the second registration is kept once, not appended."""
     mgr = _mgr()
-    fw = w.stamp(_flip_wrapper_class()(), "WF")
-    fw.SetPyWrapper(w.P[3])
+    fw = w.stamp(_flip_wrapper_class()(w.P[3]), "WF")
     w.attempt("add:first", lambda: mgr.AddBroadcastPythonMethodHandler(
         1002, fw, "m0"))
     w.attempt("add:again", lambda: mgr.AddBroadcastPythonMethodHandler(
@@ -2271,12 +2283,14 @@ def first_difference(a, b):
 MUTANTS = {
     "dispatch_iterates_live_func_list": {"TGEventManager._dispatch": [(
         "for bd, name, target in list(\n"
-        "            self._broadcast_handlers.get(event.GetEventType(), [])",
+        "            self._broadcast_handlers.get(_app_event_call(event, "
+        "\"GetEventType\"), [])",
         "for bd, name, target in (\n"
-        "            self._broadcast_handlers.get(event.GetEventType(), [])")]},
+        "            self._broadcast_handlers.get(_app_event_call(event, "
+        "\"GetEventType\"), [])")]},
     "destination_read_once": {"TGEventManager._dispatch": [(
-        "if target is not None and event.GetDestination() is not target:",
-        "if target is not None and dest is not target:")]},
+        "and _app_event_call(event, \"GetDestination\") is not target):",
+        "and dest is not target):")]},
     "destination_step_skipped": {"TGEventManager._dispatch": [(
         "if dest is not None and isinstance(dest, TGEventHandlerObject):",
         "if dest is not None and isinstance(dest, TGEventHandlerObject) "
@@ -2310,16 +2324,25 @@ MUTANTS = {
         "TGEventManager.AddBroadcastPythonFuncHandler": [(
             '"AddBroadcastPythonFuncHandler(%s)"',
             '"AddBroadcastPythonFuncHandlr(%s)"')]},
-    "get_py_wrapper_inlined_for_subclasses": {"TGEventManager._dispatch": [(
-        "py = wrapper.GetPyWrapper()",
-        "py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)"
-        " if isinstance(wrapper, TGPythonInstanceWrapper)"
-        " else wrapper.GetPyWrapper())")]},
-    "owner_gone_inlined_for_subclasses": {"_owner_gone": [(
-        'gone = getattr(type(wrapper), "_owner_gone", None)',
-        "gone = (TGPythonInstanceWrapper._owner_gone"
-        " if isinstance(wrapper, TGPythonInstanceWrapper)"
-        ' else getattr(type(wrapper), "_owner_gone", None))')]},
+    # The honours T20 slice 20-L retired (Ruling T20-25, L-3 (a)), each put
+    # back: a subclass's getter or wrapper method called again.
+    "event_getters_override_called": {"_app_event_call": [(
+        "        if app and name in c_getters.names_of(klass.__qualname__):\n"
+        "            return vars(klass)[name](event)\n",
+        "")]},
+    "get_py_wrapper_override_called": {"TGEventManager._dispatch": [(
+        "py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)\n"
+        "                  if issubclass(type(wrapper), TGPythonInstanceWrapper)\n"
+        "                  else wrapper.GetPyWrapper())",
+        "py = wrapper.GetPyWrapper()")]},
+    "wrapper_get_py_wrapper_override_called": {
+        "TGPythonInstanceWrapper.ProcessEvent": [(
+            "py = TGPythonInstanceWrapper.GetPyWrapper(self)",
+            "py = self.GetPyWrapper()")]},
+    "owner_gone_override_called": {"_owner_gone": [(
+        "    if issubclass(type(wrapper), TGPythonInstanceWrapper):\n"
+        "        return TGPythonInstanceWrapper._owner_gone(wrapper)\n",
+        "")]},
     "unresolvable_skipped_iteratively": {
         "TGEventHandlerObject._invoke_next_handler": [(
             "        fn = _resolve_handler(chain[index])\n        if fn is None:",
@@ -2367,7 +2390,7 @@ ORACLE_MARKERS = {
     "func_prune_dead_filter": ("TGEventManager._dispatch",
                                "funcs[:] = [h for h in funcs"),
     "method_prune": ("TGEventManager._dispatch",
-                     "self._drop_dead_method_handlers(event.GetEventType())"),
+                     "self._drop_dead_method_handlers("),
     "func_failure_logged": ("TGEventManager._dispatch",
                             "self._log_broadcast_failure(name, event)"),
     "method_failure_logged": ("TGEventManager._dispatch",

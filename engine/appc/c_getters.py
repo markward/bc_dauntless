@@ -114,14 +114,14 @@ def register_vector_templates(point_cls, matrix_cls) -> None:
 
 
 def register_event_bus(events_globals: dict, wrapper_cls) -> None:
-    """Hold engine/appc/events.py's namespace and `wrapper_cls`'s own
-    ``GetPyWrapper`` / ``_owner_gone`` for the C AddEvent (Stage 4d Task 3;
-    our design, as ``register_vector_templates``): the dispatch reads the
-    bus's globals (``_freed_types``, ``_SWEEP_SMALL``, ``_release_id`` ...)
-    from that namespace at each use, and runs those two methods' bodies
-    inline only while a wrapper's type resolves them to exactly these
-    (decided per type version; an override is called). events.py calls this
-    right after the wrapper's class body."""
+    """Hold engine/appc/events.py's namespace and `wrapper_cls` for the C
+    AddEvent (Stage 4d Task 3; our design, as ``register_vector_templates``):
+    the dispatch reads the bus's globals (``_freed_types``, ``_SWEEP_SMALL``,
+    ``_release_id`` ...) from that namespace at each use, and runs the stock
+    ``GetPyWrapper`` / ``_owner_gone`` bodies inline for every instance of
+    `wrapper_cls` (T20 slice 20-L, Ruling T20-25 L-3 (a): a subclass's
+    override is never called; a duck wrapper is asked by attribute).
+    events.py calls this right after the wrapper's class body."""
     _h.event_bus_register(events_globals, wrapper_cls)
 
 
