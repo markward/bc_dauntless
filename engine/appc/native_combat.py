@@ -2573,15 +2573,10 @@ reset_vfx_feed_counts = _h.combat_vfx_feed_reset_counts
 tick_ships = _h.combat_tick_ships
 step_scan = _h.combat_take_step_scan
 clear_step = _h.combat_clear_step
-_frames_mod = None
-
-
-def _frames():
-    global _frames_mod
-    if _frames_mod is None:
-        from engine.systems import frames
-        _frames_mod = frames
-    return _frames_mod
+# (The deleted `_frames()` / `_frames_mod` -- the row frame's cached
+# `engine.systems.frames`, whose one caller was the deleted _push_row_frame
+# -- went in T20 slice 20-I3b fix round 1: set_frames.cc binds the module as
+# the import statement did.)
 
 
 # ── K4: damage eligibility (phase 3) ────────────────────────────────────────

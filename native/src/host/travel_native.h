@@ -43,7 +43,11 @@ void install(pybind11::module_& m);
 // A mapped system's bodies onto the flights' obstacle table, by its interned
 // id (frames_rows::system_id): `bodies` is [(name, (x, y, z), radius)] in map
 // order (set_frames.cc's push, the deleted native_combat._push_system_bodies;
-// the warp_set_system_bodies binding's body). Throws py::error_already_set.
+// the warp_set_system_bodies binding's body). Throws py::error_already_set,
+// or a pybind builtin exception from the conversion (py::value_error for a
+// position that is no 3-vector, py::cast_error for a name no str can be
+// made of): the caller translates it (pybind's dispatcher at the binding;
+// set_frames.cc's row frame, ks::rethrow_as_python).
 void set_system_bodies(std::int64_t sys, PyObject* bodies);
 
 // ── The ship's in-system warp (the deleted ShipClass bodies) ───────────────

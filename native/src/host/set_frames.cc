@@ -273,7 +273,18 @@ void push_system_bodies(std::int64_t sys, PyObject* system) {
         }
         if (PyErr_Occurred()) throw py::error_already_set();
     }
-    dauntless::host::travel::set_system_bodies(sys, bodies.p);
+    // The binding the deleted Python called translated every C++ failure of
+    // its conversion (a position that is no 3-vector: py::value_error; a
+    // name no str can be made of: py::cast_error) into the Python error the
+    // row frame's `except Exception` catches: translated here, inside that
+    // try, as pybind's dispatcher translated it (fix round 1, review X I-1).
+    try {
+        dauntless::host::travel::set_system_bodies(sys, bodies.p);
+    } catch (py::error_already_set&) {
+        throw;
+    } catch (...) {
+        ks::rethrow_as_python();
+    }
 }
 
 // _push_row_frame(set, h): frames.frame_of(set) onto the Set row (its
@@ -433,6 +444,10 @@ std::vector<Ref> live_sets(PyObject* system) {
 // older row of the system is gone, every set pushed naming the system is
 // pushed again, each finding the row registered here.
 std::int64_t new_profile_row(PyObject* system, PyObject* prof, bool replaced) {
+    // (A replace runs on the main thread only: its two callers -- the new
+    // map object in profile_handle, the stale-row retry in push_body --
+    // CHECK it before the old entry leaves, so before anything here is read
+    // or written; CPA-53, fix round 1, review X m-3.)
     std::int64_t ph = kRefUnrepresentable;
     std::vector<cb::ProfileRow> rows;
     double full = 0.0;
@@ -459,12 +474,26 @@ std::int64_t new_profile_row(PyObject* system, PyObject* prof, bool replaced) {
     if (ok) {
         mirror_write([&] { ph = cb::mirror().register_row(cb::Kind::Profile, -1, -1, -1, 0); });
         mirror_write([&] { cb::mirror().set_profile_rows(ph, std::move(rows), full); });
-        st().profiles.push_back(ProfileEntry{Py_NewRef(system), Py_NewRef(prof), ph});
+        // `_profiles[system] = (prof, ph)`: an entry the Python run since the
+        // old one left (the rows' reads, unregister_handle) made is
+        // OVERWRITTEN in its place, as the dict assignment did; else
+        // appended (fix round 1, review X m-4).
+        PyObject* key = Py_NewRef(system);
+        PyObject* held = Py_NewRef(prof);
+        std::vector<PyObject*> drop;
+        const std::optional<std::size_t> at = find_key(st().profiles, system);
+        if (at) {
+            ProfileEntry& e = st().profiles[*at];
+            drop.push_back(key);  // the dict keeps its first key object
+            drop.push_back(e.prof);
+            e.prof = held;
+            e.h = ph;
+        } else {
+            st().profiles.push_back(ProfileEntry{key, held, ph});
+        }
+        for (PyObject* o : drop) Py_DECREF(o);
     }
     if (replaced) {
-        // The re-push runs on the main thread only (it is reached from a
-        // main-thread push; a check, not a comment).
-        main_only("push_set_frame");
         st().replaces += 1;
         for (const Ref& other : live_sets(system)) push_body(other.p);
     }
@@ -478,6 +507,9 @@ std::int64_t profile_handle(PyObject* system, PyObject* prof) {
     {
         const std::optional<std::size_t> i = find_key(st().profiles, system);
         if (i && st().profiles[*i].prof == prof) return st().profiles[*i].h;
+        // A replace: the main-thread CHECK before the old entry leaves and
+        // its free is recorded (CPA-53; fix round 1, review X m-3).
+        if (i) main_only("push_set_frame");
     }
     std::optional<ProfileEntry> ent = take_profile(system);
     if (!ent) return new_profile_row(system, prof, false);
@@ -567,6 +599,8 @@ void push_body(PyObject* set) {
         // The profile row is the stale one (freed under it): a replace,
         // every other set of the system pushed again too.
         try {
+            // The main-thread CHECK before the entry leaves (CPA-53).
+            main_only("push_set_frame");
             std::optional<ProfileEntry> gone = take_profile(r.system.p);
             if (gone) release(*gone);
             ph = new_profile_row(r.system.p, r.prof.p, true);

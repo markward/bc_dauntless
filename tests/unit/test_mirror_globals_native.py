@@ -49,17 +49,93 @@ def test_the_keys_are_the_python_dicts_in_its_order():
     assert _expanded(_h.test_globals_keys()) == list(oracle_globals._globals())
 
 
+def _patch_every_source(monkeypatch):
+    """Every source a globals row reads (test_globals_keys(rows=True))
+    patched to a value no other row's source holds: each float constant and
+    dotted class constant, each dial (the getter answers per name), each
+    enumerated list and the phaser table, the alert ints, the bits flipped
+    against each other, the player (a current game whose player has an
+    Object row) and the dev override (fix round 1, review Y I-1: a row
+    reading another row's source must not pass on equal defaults)."""
+    import importlib
+    from engine.appc.ships import ShipClass
+    from engine.core import game
+    n = [0]
+
+    def distinct():
+        n[0] += 1
+        return 1000.0 + n[0] + 0.125
+    bound = {}
+    dials = {}
+    for op, mod, attr, _key, _len in _h.test_globals_keys(rows=True):
+        if op == "import":
+            bound[mod] = importlib.import_module(mod)
+        elif op == "from":
+            bound[attr] = getattr(importlib.import_module(mod), attr)
+        elif op == "dial":
+            dials[attr] = distinct()
+        elif op in ("attr_float", "call_float"):
+            *path, last = attr.split(".")
+            owner = bound[mod]
+            for part in path:
+                owner = getattr(owner, part)
+            v = distinct()
+            if op == "call_float":
+                monkeypatch.setattr(owner, last, lambda v=v: v)
+            else:
+                monkeypatch.setattr(owner, last, v)
+        elif op == "attr_int":
+            n[0] += 1
+            monkeypatch.setattr(bound[mod], attr, 40 + n[0])
+        elif op == "enum_float":
+            size = len(getattr(bound[mod], attr))
+            monkeypatch.setattr(bound[mod], attr,
+                                tuple(distinct() for _ in range(size)))
+        elif op == "table3":
+            monkeypatch.setattr(bound[mod], attr,
+                                tuple(distinct() for _ in range(3)))
+    real_get = sensor_dials.get
+    monkeypatch.setattr(sensor_dials, "get",
+                        lambda name: dials[name] if name in dials
+                        else real_get(name))
+    import engine.dev_mode as dev_mode
+    from engine.appc import sensor_detection as sd
+    from engine.appc import sensor_occlusion as occ
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
+    monkeypatch.setattr(occ, "enabled", lambda: False)
+    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", True)
+    g = game.Game()
+    g.__dict__["_player"] = ShipClass()
+    monkeypatch.setattr(game, "_current_game", g)
+    _h.art_set_dev_override("red")
+    return g
+
+
 def test_the_push_stores_what_the_frozen_python_stores(monkeypatch):
-    """Patched module constants, read at the push: the C push leaves the
-    mirror's globals exactly as storing the frozen Python's dict does."""
-    from engine.appc import tractor
-    monkeypatch.setattr(ws, "PHASER_MAX_RANGE_GU", 1234.5)
-    monkeypatch.setattr(tractor, "TRACTOR_STANDOFF_MARGIN_GU", 0.125)
+    """Every source patched to a distinct value, read at the push: the C
+    push leaves the mirror's globals exactly as storing the frozen Python's
+    dict does."""
+    _patch_every_source(monkeypatch)
+    try:
+        frozen = oracle_globals._globals()
+        floats = [v for k, v in frozen.items() if isinstance(v, float)]
+        assert len(set(floats)) == len(floats), "two sources share a value"
+        assert frozen["player_handle"] >= 0
+        assert frozen["art_dev_override"] >= 0
+        assert frozen["RED_ALERT"] != frozen["YELLOW_ALERT"]
+        nc.push_globals()
+        native = _h.combat_dump_globals()
+        assert native["PHASER_DISCHARGE_LEN"] == 3
+        _h.combat_set_globals(frozen)
+        assert _h.combat_dump_globals() == native
+    finally:
+        _h.art_set_dev_override(None)
+
+
+def test_a_short_phaser_table_reads_zero_past_its_end(monkeypatch):
     monkeypatch.setattr(ws, "PHASER_DISCHARGE_BY_POWER_LEVEL", (0.5, 0.75))
     nc.push_globals()
     native = _h.combat_dump_globals()
-    assert native["PHASER_MAX_RANGE_GU"] == 1234.5
-    assert native["TRACTOR_STANDOFF_MARGIN_GU"] == 0.125
     assert (native["PHASER_DISCHARGE_2"], native["PHASER_DISCHARGE_LEN"]) == \
         (0.0, 2)
     _h.combat_set_globals(oracle_globals._globals())
@@ -230,38 +306,10 @@ def test_push_globals_checks_the_thread_before_configure():
         _h.test_set_main_ident(None)
 
 
-@pytest.mark.skipif(sys.version_info >= (3, 12),
-                    reason="3.12+ runs a collection at the eval breaker, "
-                           "never inside an allocation")
-def test_a_keys_read_is_the_table_whatever_a_collection_runs():
-    """CPA-66: test_globals_keys builds from the static table; a collection
-    inside it (whose callback pushes the globals) changes nothing."""
-    was = _h.test_globals_keys(rows=True)
-    ran = []
-
-    def push_meanwhile(phase, _info):
-        if phase == "start" and not ran:
-            ran.append(phase)
-            nc.push_globals()
-
-    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
-    gc.disable()
-    try:
-        hold = [{i: i} for i in range(5000)]
-        gc.callbacks.append(push_meanwhile)
-        gc.set_threshold(1)
-        gc.enable()
-        got = _h.test_globals_keys(rows=True)
-    finally:
-        gc.disable()
-        if push_meanwhile in gc.callbacks:
-            gc.callbacks.remove(push_meanwhile)
-        gc.set_threshold(*threshold)
-        if was_enabled:
-            gc.enable()
-        del hold
-    assert ran == ["start"]
-    assert got == was
+# (test_a_keys_read_is_the_table_whatever_a_collection_runs went in fix
+# round 1, review Y M-6: test_globals_keys reads only the static kRows, so no
+# collection can change what it reads -- it could not fail. THE GLOBALS
+# TABLE holds no mutable C state; a push reads its sources at the push.)
 
 
 def test_each_module_is_bound_as_the_import_statement_binds_it(monkeypatch):

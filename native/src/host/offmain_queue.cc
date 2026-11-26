@@ -8,6 +8,7 @@
 #include <deque>
 #include <stdexcept>
 
+#include "cxx_errors.h"
 #include "gil_guard.h"
 #include "store_offmain.h"  // THE main-thread test
 
@@ -50,8 +51,16 @@ int append(Kind kind, PyObject* owner, PyObject* fn, PyObject* arg, PyObject* la
     DAUNTLESS_REQUIRE_GIL("offmain_queue::append");
     PyObject* ref = PyWeakref_NewRef(owner, nullptr);
     if (ref == nullptr) return -1;
-    queue().push_back(Record{g_next_id++, kind, ref, Py_XNewRef(fn), Py_XNewRef(arg),
-                             Py_NewRef(label)});
+    try {
+        queue().push_back(Record{g_next_id, kind, ref, fn, arg, label});
+    } catch (...) {
+        Py_DECREF(ref);  // nothing else was taken yet
+        throw;
+    }
+    ++g_next_id;
+    Py_XINCREF(fn);
+    Py_XINCREF(arg);
+    Py_INCREF(label);
     return 0;
 }
 
@@ -214,11 +223,18 @@ int push(Kind kind, PyObject* owner) {
 }
 
 int defer_call(PyObject* owner, PyObject* fn, PyObject* arg, const char* label) {
-    PyObject* l = PyUnicode_FromString(label);
-    if (l == nullptr) return -1;
-    const int rc = append(Kind::Call, owner, fn, arg, l);
-    Py_DECREF(l);
-    return rc;
+    // A C-API entry: no C++ exception crosses it (the as_c rule; fix round
+    // 1, review X m-8).
+    try {
+        PyObject* l = PyUnicode_FromString(label);
+        if (l == nullptr) return -1;
+        const int rc = append(Kind::Call, owner, fn, arg, l);
+        Py_DECREF(l);
+        return rc;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 bool nonempty() { return !queue().empty(); }

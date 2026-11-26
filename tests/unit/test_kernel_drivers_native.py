@@ -308,9 +308,18 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # THE PROFILE TABLE armed: a mapped set (its system's Profile row and
     # its set list).
     profiles = _armed_profiles()
-    # The mirror's globals armed: one no push leaves as it found it.
-    _h.combat_set_globals({"PHASER_MAX_RANGE_GU": 98765.0})
+    # The mirror's globals armed: one no push leaves as it found it; the
+    # player global -1 while the current game's player has an Object row,
+    # so push_player's write would show (fix round 1, review Y M-4).
+    from engine.appc.ships import ShipClass
+    from engine.core import game
+    game_now = game.Game()
+    game_now.__dict__["_player"] = ShipClass()
+    monkeypatch.setattr(game, "_current_game", game_now)
+    _h.combat_set_globals({"PHASER_MAX_RANGE_GU": 98765.0,
+                           "player_handle": -1})
     globals_ = _h.combat_dump_globals()
+    assert globals_["player_handle"] == -1
     # THE PART STATE armed last (a feed's sweep above would trim it); its
     # ship's severed names armed in its row (no door may rewrite them).
     parts = _armed_parts()

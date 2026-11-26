@@ -630,6 +630,50 @@ def test_reset_ship_syncs_the_hull_pieces_before_the_names(monkeypatch):
     assert _h.combat_dump(h)["art_detached"] == []
 
 
+def _stale_row(ship, h):
+    """Free `ship`'s row behind its back (a test's bug, made on purpose):
+    its next row write raises the binding's ValueError."""
+    _h.combat_unregister(h)
+
+
+def test_the_first_detached_read_pushes_the_posed_parts_before_the_names():
+    """death_native.cc detached_parts: the posed push, THEN the names push
+    (fix round 1, review Y M-2): a posed push that raises leaves the names
+    push unrun."""
+    from engine.appc import part_severance
+    ship, h = _rigged("DetachedOrder")
+    _stale_row(ship, h)
+    before = _pushes_of_names()
+    with pytest.raises(ValueError):
+        part_severance.detached_parts(ship)
+    assert _pushes_of_names() == before
+    ship.__dict__["_parts_detached"] = None
+
+
+def test_sever_pushes_the_posed_parts_before_the_names(monkeypatch):
+    from engine.appc import part_detach_render, part_severance
+    monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
+    ship, h = _rigged("SeverOrder")
+    ship.__dict__["_parts_detached"] = set()        # read: no first push
+    _stale_row(ship, h)
+    before = _pushes_of_names()
+    with pytest.raises(ValueError):
+        part_severance.sever(ship, -1, "left wing")
+    assert _pushes_of_names() == before
+    ship.__dict__["_parts_detached"] = None
+
+
+def test_reset_ship_pushes_the_posed_parts_before_the_names(monkeypatch):
+    from engine.appc import hull_bounds, part_severance
+    monkeypatch.setattr(hull_bounds, "push_native_pieces", lambda *a, **k: None)
+    ship, h = _rigged("ResetOrder")
+    _stale_row(ship, h)
+    before = _pushes_of_names()
+    with pytest.raises(ValueError):
+        part_severance.reset_ship(ship)
+    assert _pushes_of_names() == before
+
+
 class _Names:
     """A severed-part collection whose iteration raises TypeError."""
 

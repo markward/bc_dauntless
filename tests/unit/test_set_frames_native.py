@@ -413,11 +413,20 @@ def test_a_collection_during_the_replace_leaves_the_tables_whole():
 
 
 def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
-    """The re-push of the system's other sets runs only on the main thread,
-    by a CHECK: a push that loses the main thread before its replace
-    refuses the re-push (RuntimeError), and no other set is pushed."""
+    """The replace runs only on the main thread, by a CHECK made before the
+    old entry leaves (CPA-53; fix round 1, review X m-3): a push that loses
+    the main thread before its replace refuses it (RuntimeError) with
+    nothing written -- the old entry still in the table, no free recorded
+    (unregister_handle, by name, never called), no Profile row made, no
+    other set pushed."""
     first, second = _mapped(), _mapped()
     _drop_maps()
+    old = _h.test_profiles(True)["profiles"]["Vesuvi"]
+    unregistered = []
+    monkeypatch.setattr(nc, "unregister_handle", unregistered.append)
+    rows = len(_h.combat_row_objects())
+    profile_rows = _h.combat_kind_count(nc._kind("Profile")) \
+        if hasattr(_h, "combat_kind_count") else None
     real = frames.frame_of
     calls = []
     armed = _pushes()
@@ -437,6 +446,41 @@ def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
         _h.test_set_main_ident(None)
     assert _pushes() == armed + 1
     assert len(calls) == 2
+    got = _h.test_profiles(True)["profiles"]["Vesuvi"]
+    assert got[1] == old[1] and got[0] is old[0]
+    assert unregistered == []
+    assert len(_h.combat_row_objects()) == rows
+    if profile_rows is not None:
+        assert _h.combat_kind_count(nc._kind("Profile")) == profile_rows
+
+
+def test_the_stale_profile_retry_checks_the_thread_before_the_entry_leaves(
+        monkeypatch):
+    """The other replace (the row freed under it): the retry's main-thread
+    CHECK comes before its pop and its new row (CPA-53; fix round 1, review
+    X m-3): refused, the old entry stays in the table."""
+    first, second = _mapped(), _mapped()
+    old = _h.test_profiles()["Vesuvi"]
+    nc.unregister_handle(old)
+    nc.drain()
+    real = frames.frame_of
+    calls = []
+    armed = _pushes()
+
+    def spy(s):
+        if _pushes() > armed:
+            calls.append(1)
+            if len(calls) == 2:     # the resolve's: the write and retry next
+                _h.test_set_main_ident(threading.get_ident() + 1)
+        return real(s)
+    monkeypatch.setattr(frames, "frame_of", spy)
+    try:
+        with pytest.raises(RuntimeError,
+                           match="^push_set_frame: off the main thread"):
+            nc.push_set_frame(second)
+    finally:
+        _h.test_set_main_ident(None)
+    assert _h.test_profiles() == {"Vesuvi": old}
 
 
 def test_the_stale_profile_retry_frees_and_replaces(monkeypatch):
@@ -476,6 +520,12 @@ def test_repush_checks_the_thread_before_its_early_out(monkeypatch):
     nc._unconfigure()
     monkeypatch.setattr(nc, "_h", None)
     assert nc.available() is False
+    # The early out's by-name callout is never reached off the main thread
+    # (fix round 1, review Y I-3).
+    asked = []
+    real_available = nc.available
+    monkeypatch.setattr(nc, "available",
+                        lambda: (asked.append(1), real_available())[1])
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         for door, call in (("repush_set_frames", _h.set_frames_repush),
@@ -485,6 +535,9 @@ def test_repush_checks_the_thread_before_its_early_out(monkeypatch):
                 call()
     finally:
         _h.test_set_main_ident(None)
+    assert asked == []
+    _h.set_frames_repush()          # the main thread: it asks, once
+    assert asked == [1]
 
 
 def test_repush_pushes_every_live_set_row(monkeypatch):
@@ -513,3 +566,169 @@ def test_frames_and_resolve_are_bound_as_the_import_statement_binds_them(
     monkeypatch.setitem(sys.modules, "engine.systems.resolve", decoy)
     nc.push_set_frame(pSet)
     assert _row(pSet)["profile"] == _h.test_profiles()["Vesuvi"] >= 0
+
+
+def test_a_body_position_that_is_no_3_vector_unresolves_the_row_frame(
+        monkeypatch):
+    """The bodies' conversion fails inside the row frame's try (fix round 1,
+    review X I-1): a body position of 2 floats is the frame's UNRESOLVED,
+    logged once as the deleted Python logged the binding's ValueError, and
+    the push carries on -- the membership and the resolve run, nothing
+    raises."""
+    import types
+    pSet = _mapped()
+    App.g_kSetManager.AddSet(pSet, "Vesuvi4")      # the name kept: mapped
+    try:
+        h = handle_of(pSet)
+        _h.combat_set_i(h, nc._fid("set_in_manager"), 0)
+        real = resolve.map_of("Vesuvi")
+        odd = types.SimpleNamespace(name="Odd", position_gu=(1.0, 2.0),
+                                    radius_gu=1.0, orbits=None)
+        bad = types.SimpleNamespace(bodies=[odd] + list(real.bodies),
+                                    profile=real.profile)
+        monkeypatch.setattr(resolve, "map_of", lambda name: bad)
+        monkeypatch.setattr(nc, "_logged_once", set())
+        logged = []
+        real_log = nc._log_once
+        monkeypatch.setattr(nc, "_log_once", lambda key, msg: (
+            logged.append(key), real_log(key, msg)))
+        nc.push_set_frame(pSet)
+        assert logged == [("frame_of_raised", "ValueError",
+                           "expected a 3-vector")]
+        assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
+        assert _row(pSet)["set_in_manager"] == 1          # carried on
+        # The resolve: the star (the 2-float body first, its orbits None)
+        # unpacks 2 values -> UNRESOLVABLE (-2), as the Python's try did.
+        assert _row(pSet)["profile"] == nc.REF_UNREPRESENTABLE
+    finally:
+        App.g_kSetManager.DeleteSet("Vesuvi4")
+
+
+def test_the_membership_is_not_pushed_when_the_row_write_raises(monkeypatch):
+    """The row write comes BEFORE the membership (fix round 1, review Y
+    M-1): an anchor of 2 floats is refused by the row write (TypeError, as
+    the binding's conversion refused it), and the membership is not pushed."""
+    pSet = _mapped()
+    App.g_kSetManager.AddSet(pSet, "Vesuvi4")      # the name kept: mapped
+    try:
+        h = handle_of(pSet)
+        _h.combat_set_i(h, nc._fid("set_in_manager"), 0)
+        real = frames.frame_of
+
+        class _Short:
+            def __init__(self, f):
+                self.key, self.anchor_gu = f.key, tuple(f.anchor_gu)[:2]
+        monkeypatch.setattr(frames, "frame_of", lambda s: _Short(real(s)))
+        with pytest.raises(TypeError):
+            nc.push_set_frame(pSet)
+        assert _row(pSet)["set_in_manager"] == 0
+    finally:
+        App.g_kSetManager.DeleteSet("Vesuvi4")
+
+
+def test_a_set_added_during_a_re_push_is_not_re_pushed_by_that_replace(
+        monkeypatch):
+    """CPA-66 (fix round 1, review Y I-2): the replace re-pushes the copy
+    of the system's list taken before its first re-push; a set the
+    re-push's Python adds to the list meanwhile is not re-pushed by it."""
+    first, second = _mapped(), _mapped()
+    _drop_maps()
+    real = frames.frame_of
+    late = []
+    late_pushes = []
+    started = []
+    armed = _pushes()
+
+    def spy(s):
+        if _pushes() > armed + 1 and not started:   # inside a re-push
+            started.append(1)
+            before = _pushes()
+            late.append(_mapped())                  # pushed: joins the list
+            late_pushes.append(_pushes() - before)
+        return real(s)
+    monkeypatch.setattr(frames, "frame_of", spy)
+    nc.push_set_frame(second)
+    assert len(late) == 1
+    assert any(s is late[0]
+               for s in _h.test_profiles(True)["sets"]["Vesuvi"])
+    # The outer push, then the two copied re-pushes (first, second): 3.
+    assert _pushes() - armed - late_pushes[0] == 3
+
+
+def test_a_profile_entry_made_during_the_rows_read_is_overwritten(
+        monkeypatch):
+    """`_profiles[system] = (prof, ph)` OVERWROTE an entry (fix round 1,
+    review X m-4): a push of another set of the system run inside the new
+    Profile's rows read registers its own entry; the outer push's
+    registration then replaces it in place, and every set of the system
+    names the outer row."""
+    import types
+    first, second, third = _mapped(), _mapped(), _mapped()
+    real = resolve.map_of("Vesuvi")
+
+    class _Profile:
+        fired = False
+
+        @property
+        def rows(self):
+            if not _Profile.fired:
+                _Profile.fired = True
+                nc.push_set_frame(third)            # the inner push
+            return real.profile.rows
+
+        @property
+        def full_concealment(self):
+            return real.profile.full_concealment
+    wrapped = types.SimpleNamespace(bodies=real.bodies, profile=_Profile())
+    monkeypatch.setattr(resolve, "map_of", lambda name: wrapped)
+    nc.push_set_frame(second)
+    outer = _row(second)["profile"]
+    assert outer >= 0 and _Profile.fired
+    assert _h.test_profiles() == {"Vesuvi": outer}
+    _h.combat_field_push_belt("Vesuvi", [])
+    assert _h.combat_field_dump()["belt_profile"] == outer
+    _h.combat_field_clear()
+    assert [_row(s)["profile"] for s in (first, second, third)] == [outer] * 3
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_a_system_bodies_read_is_the_record_before_any_python_runs():
+    """CPA-66 (fix round 1, review X m-6): test_warp_system_bodies copies
+    the table entry before it allocates; a collection's callback that
+    rewrites it meanwhile does not reach the answer (the read called
+    bare)."""
+    was = [("A", (1.0, 2.0, 3.0), 4.0), ("B", (5.0, 6.0, 7.0), 8.0)]
+    _h.warp_set_system_bodies(987654, was)
+    ran = []
+
+    def rewrite_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            _h.warp_set_system_bodies(987654, [])
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        # The tuple and list free lists emptied (held, not freed): the
+        # read's tuples and list are then fresh allocations, which is where
+        # a collection runs (a free-list reuse never triggers one).
+        hold_t = [tuple([i, i, i]) for i in range(3000)]
+        hold_l = [[i] for i in range(200)]
+        gc.callbacks.append(rewrite_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.test_warp_system_bodies(987654)
+    finally:
+        gc.disable()
+        if rewrite_meanwhile in gc.callbacks:
+            gc.callbacks.remove(rewrite_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold, hold_t, hold_l
+    assert ran == ["start"]
+    assert got == was
+    assert _h.test_warp_system_bodies(987654) == []
