@@ -2207,6 +2207,73 @@ PyObject* py_incoming_ids(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return out;
 }
 
+// torpedo_is_incoming(observer, torp, danger_threshold, firing_object_id,
+// match_source): App.AIScriptAssist_TorpIsIncoming's body, the deleted
+// projectiles.is_incoming (_matches_source, then _closing_time; frozen in
+// tests/helpers/oracle_incoming.py), statement for statement: a non-Torpedo
+// is never incoming; an armed source filter passes only a torpedo whose
+// firing ship's GetObjID() == firing_object_id; the torpedo is read in the
+// observer's set-local coordinates (frames.local_in by name: None, another
+// frame or no set, is never closing); the arithmetic is torpedo_scan.h's
+// closing_distance / closing_eta, the table's own. A read: any thread.
+PyObject* py_is_incoming(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 5) {
+        PyErr_SetString(PyExc_TypeError,
+                        "torpedo_is_incoming(observer, torp, danger_threshold, "
+                        "firing_object_id, match_source)");
+        return nullptr;
+    }
+    PyObject* observer = args[0];
+    PyObject* torp = args[1];
+    if (!is_torpedo(torp)) Py_RETURN_FALSE;
+    const int match = PyObject_IsTrue(args[4]);
+    if (match < 0) return nullptr;
+    if (match) {
+        // _matches_source: the torpedo's C `_get_source_ship` (Option A).
+        Ref src(get_source_ship(torp, nullptr));
+        if (!src) return nullptr;
+        if (src.get() == Py_None) Py_RETURN_FALSE;
+        Ref id(dauntless::host::object_ids::obj_id(src.get()));
+        if (!id) return nullptr;
+        const int eq = PyObject_RichCompareBool(id.get(), args[3], Py_EQ);
+        if (eq < 0) return nullptr;
+        if (!eq) Py_RETURN_FALSE;
+    }
+    Ref obs_set(mcall("engine.systems.frames", "containing_set", {observer}));
+    if (!obs_set) return nullptr;
+    Ref local(mcall("engine.systems.frames", "local_in", {obs_set.get(), torp}));
+    if (!local) return nullptr;
+    if (local.get() == Py_None) Py_RETURN_FALSE;
+    double p[3];
+    for (Py_ssize_t i = 0; i < 3; ++i) {
+        Ref c(PySequence_GetItem(local.get(), i));
+        if (!c) return nullptr;
+        p[i] = PyFloat_AsDouble(c.get());
+        if (p[i] == -1.0 && PyErr_Occurred()) return nullptr;
+    }
+    Ref loc(ncall(observer, "GetWorldLocation", {}));
+    if (!loc) return nullptr;
+    double o[3];
+    if (xyz_of(loc.get(), o) < 0) return nullptr;
+    double d[3];
+    const double dist = dauntless::closing_distance(p, o, d);
+    double t = 0.0;  // already on top of us
+    if (!(dist < 1e-6)) {
+        Ref tv(get_velocity_tg(torp, nullptr));
+        if (!tv) return nullptr;
+        Ref ov(ncall(observer, "GetVelocityTG", {}));
+        if (!ov) return nullptr;
+        double tvel[3], ovel[3];
+        if (xyz_of(tv.get(), tvel) < 0 || xyz_of(ov.get(), ovel) < 0) return nullptr;
+        const std::optional<double> eta = dauntless::closing_eta(d, dist, tvel, ovel);
+        if (!eta) Py_RETURN_FALSE;
+        t = *eta;
+    }
+    Ref thr(PyNumber_Float(args[2]));
+    if (!thr) return nullptr;
+    return PyBool_FromLong(t <= PyFloat_AS_DOUBLE(thr.get()));
+}
+
 PyObject* py_table_mark_dirty(PyObject*, PyObject*) {
     if (entry_main_only("torpedo_table_mark_dirty") < 0) return nullptr;
     k3_mark_dirty();
@@ -2331,6 +2398,10 @@ PyMethodDef kRegistryMethods[] = {
     {"torpedo_incoming_ids", cxx_errors::meth<&py_incoming_ids>(), METH_FASTCALL,
      "incoming_ids(observer, danger_threshold, firing_object_id, match_source): the ids of\n"
      "every in-flight torpedo incoming on the observer (AIScriptAssist_GetIncomingTorpIDsInSet)."},
+    {"torpedo_is_incoming", cxx_errors::meth<&py_is_incoming>(), METH_FASTCALL,
+     "torpedo_is_incoming(observer, torp, danger_threshold, firing_object_id, match_source):\n"
+     "`torp` passes the source filter and reaches the observer within the threshold\n"
+     "(AIScriptAssist_TorpIsIncoming; the deleted projectiles.is_incoming)."},
     {"torpedo_table_mark_dirty", cxx_errors::meth<&py_table_mark_dirty>(), METH_NOARGS,
      "The K3 table's order is no longer the list's: rows kept, reordered at the next read."},
     {"torpedo_table_clear", cxx_errors::meth<&py_table_clear>(), METH_NOARGS,

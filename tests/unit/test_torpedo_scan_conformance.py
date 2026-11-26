@@ -25,6 +25,7 @@ from engine.appc.subsystems import HullSubsystem
 from engine.appc.transform_store import NativeTransformStore
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
+from tests.helpers import oracle_incoming
 
 try:
     import _dauntless_host as _h
@@ -177,7 +178,7 @@ def _torp(space, pos, vel, source=None):
 
 def _reference(observer, threshold, firing, match):
     return [t.GetObjID() for t in projectiles._active
-            if projectiles.is_incoming(observer, t, threshold, firing, match)]
+            if oracle_incoming.is_incoming(observer, t, threshold, firing, match)]
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -208,12 +209,80 @@ def test_borderline_thresholds_agree_to_the_bit(space):
                    tuple(rng.uniform(-60, 60) for _ in range(3)))
              for _ in range(400)]
     for t in torps:
-        eta = projectiles._closing_time(observer, t)
+        eta = oracle_incoming._closing_time(observer, t)
         if eta is None:
             continue
         for threshold in (eta, eta * (1 - 1e-16), eta * (1 + 1e-16)):
             got = projectiles.incoming_ids(observer, threshold, App.NULL_ID, False)
             assert got == _reference(observer, threshold, App.NULL_ID, False)
+
+
+def _one(observer, t, threshold, firing, match):
+    """App.AIScriptAssist_TorpIsIncoming's answer for ONE torpedo (the C
+    torpedo_is_incoming, which replaced projectiles.is_incoming)."""
+    return 1 if _h.torpedo_is_incoming(observer, t, threshold, firing,
+                                       match) else 0
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_one_torpedo_test_answers_what_the_deleted_python_answered(space, seed):
+    # Distinct values per seed: every torpedo against every observer, every
+    # threshold and both filter states, through the SDK entry point.
+    rng = random.Random(1000 + seed)
+    ships = [_ship(space, *(rng.uniform(-300, 300) for _ in range(3)),
+                   vel=tuple(rng.uniform(-10, 10) for _ in range(3)))
+             for _ in range(4)]
+    torps = [_torp(space, tuple(rng.uniform(-400, 400) for _ in range(3)),
+                   tuple(rng.uniform(-60, 60) for _ in range(3)),
+                   source=rng.choice(ships + [None]))
+             for _ in range(80)]
+    seen = {0: 0, 1: 0}
+    for observer in ships:
+        for t in torps:
+            for threshold in (0.5, 3.0, 18.0, 3600.0):
+                for firing, match in ((App.NULL_ID, False),
+                                      (ships[0].GetObjID(), True)):
+                    want = 1 if oracle_incoming.is_incoming(
+                        observer, t, threshold, firing, match) else 0
+                    got = App.AIScriptAssist_TorpIsIncoming(
+                        observer, t, threshold, firing, match)
+                    assert got == want
+                    seen[got] += 1
+    assert seen[0] and seen[1]  # both answers were exercised
+
+
+def test_the_one_torpedo_test_is_the_python_on_the_boundary(space):
+    rng = random.Random(4242)
+    observer = _ship(space, -2.75, 1.125, 0.5, vel=(0.9, 0.2, -1.3))
+    torps = [_torp(space, tuple(rng.uniform(-400, 400) for _ in range(3)),
+                   tuple(rng.uniform(-60, 60) for _ in range(3)))
+             for _ in range(200)]
+    hits = 0
+    for t in torps:
+        eta = oracle_incoming._closing_time(observer, t)
+        if eta is None:
+            assert _one(observer, t, 1e300, App.NULL_ID, False) == 0
+            continue
+        for threshold in (eta, eta * (1 - 1e-16), eta * (1 + 1e-16)):
+            want = 1 if oracle_incoming.is_incoming(
+                observer, t, threshold, App.NULL_ID, False) else 0
+            assert _one(observer, t, threshold, App.NULL_ID, False) == want
+            hits += want
+    assert hits
+
+
+def test_the_one_torpedo_test_takes_a_torpedo_not_in_flight(space):
+    # The deleted Python asked any Torpedo, in the table or not.
+    observer = _ship(space, 0, 0, 0)
+    t = projectiles.Torpedo()
+    t.SetTranslateXYZ(0, 100, 0)
+    obj_members.put(t, _velocity=TGPoint3(0, -50, 0))
+    space.AddObjectToSet(t, "Loose%d" % id(t))
+    assert t not in projectiles._active
+    assert oracle_incoming.is_incoming(observer, t, 18.0, App.NULL_ID, False)
+    assert _one(observer, t, 18.0, App.NULL_ID, False) == 1
+    assert _one(observer, t, 1.5, App.NULL_ID, False) == 0
+    assert _one(observer, observer, 18.0, App.NULL_ID, False) == 0
 
 
 # ── projectiles keeps the table in step ─────────────────────────────────────

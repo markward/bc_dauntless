@@ -93,4 +93,16 @@ private:
 // The process-wide table, over transform_store().
 TorpedoScan& torpedo_scan();
 
+// projectiles._closing_time's arithmetic, operation for operation (the
+// frozen oracle tests/helpers/oracle_incoming.py), in two halves so a
+// caller reads the velocities only where the Python did: `closing_distance`
+// is `d = p - obs` and its Length (d[] filled); `closing_eta` the rest, for
+// dist >= 1e-6: nullopt when not approaching (closing <= 1e-6). Shared by
+// TorpedoScan::incoming and the one-torpedo test (torpedoes_native.cc
+// torpedo_is_incoming, App.AIScriptAssist_TorpIsIncoming).
+double closing_distance(const double p[3], const double obs[3], double d[3]);
+std::optional<double> closing_eta(const double d[3], double dist,
+                                  const double torp_vel[3],
+                                  const double obs_vel[3]);
+
 }  // namespace dauntless

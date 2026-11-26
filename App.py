@@ -879,7 +879,7 @@ class FuzzyLogic:
 #
 # Parameter MEANINGS and the closing-time metric are derived from the SDK
 # call sites; the derivation (and what is inference vs. grounded) lives with
-# the implementation in engine/appc/projectiles.py. `bMatchFiringObject` is
+# the frozen oracle tests/helpers/oracle_incoming.py. `bMatchFiringObject` is
 # the SDK's `(self.sFiringObject is not None)` -- whether the source filter is
 # armed -- so it is truthiness-tested, not int-coerced.
 
@@ -894,9 +894,10 @@ def AIScriptAssist_GetIncomingTorpIDsInSet(pShip, pSet, fDangerTimeThreshold,
 
 def AIScriptAssist_TorpIsIncoming(pShip, pTorp, fDangerTimeThreshold,
                                   iFiringObjectID, bMatchFiringObject):
-    from engine.appc.projectiles import is_incoming
-    return 1 if is_incoming(pShip, pTorp, float(fDangerTimeThreshold),
-                            int(iFiringObjectID), bool(bMatchFiringObject)) else 0
+    import _dauntless_host
+    return 1 if _dauntless_host.torpedo_is_incoming(
+        pShip, pTorp, float(fDangerTimeThreshold), int(iFiringObjectID),
+        bool(bMatchFiringObject)) else 0
 
 
 def Torpedo_Cast(obj):

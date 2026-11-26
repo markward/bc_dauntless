@@ -259,18 +259,18 @@ def test_bank_aim_world_matches(world):
             target.SetTranslateXYZ(o.x, o.y, o.z)
         elif mode == 4:
             target.SetTranslateXYZ(NAN, 1.0, 2.0)
-        want = ws._resolve_bank_aim_world(bank, target)
+        want = _owg._resolve_bank_aim_world(bank, target)
         got = _h.combat_test_resolve_bank_aim_world(
             _slot(bank), _slot(target), False)
         assert _hx(got) == _hx(want), mode
         # The ship-centre form, with and without a target.
         assert _hx(_h.combat_test_resolve_aim_world(
             _slot(w.galaxy), _slot(target))) == _hx(
-                ws._resolve_aim_world(w.galaxy, target))
+                _owg._resolve_aim_world(w.galaxy, target))
         assert _hx(_h.combat_test_resolve_aim_world(
-            _slot(w.galaxy), -1)) == _hx(ws._resolve_aim_world(w.galaxy, None))
+            _slot(w.galaxy), -1)) == _hx(_owg._resolve_aim_world(w.galaxy, None))
     assert _hx(_h.combat_test_resolve_aim_world(-1, -1)) == _hx(
-        ws._resolve_aim_world(None, None))
+        _owg._resolve_aim_world(None, None))
 
 
 def test_bank_aim_world_none_arguments(world):
@@ -278,10 +278,10 @@ def test_bank_aim_world_none_arguments(world):
     bank = w.phasers[0]
     assert _hx(_h.combat_test_resolve_bank_aim_world(-1, _slot(w.warbird),
                                                      False)) == _hx(
-        ws._resolve_bank_aim_world(None, w.warbird))
+        _owg._resolve_bank_aim_world(None, w.warbird))
     assert _hx(_h.combat_test_resolve_bank_aim_world(_slot(bank), -1,
                                                      False)) == _hx(
-        ws._resolve_bank_aim_world(bank, None))
+        _owg._resolve_bank_aim_world(bank, None))
 
 
 def test_emitter_forward_world_matches(world):
@@ -737,7 +737,7 @@ def test_bank_aim_world_with_memo_matches(world):
             _place(rng, w.galaxy)
             _place(rng, w.warbird)
             bank = rng.choice(w.phasers)
-            want = ws._resolve_bank_aim_world(bank, w.warbird)
+            want = _owg._resolve_bank_aim_world(bank, w.warbird)
             got = _h.combat_test_resolve_bank_aim_world(
                 _slot(bank), _slot(w.warbird), True)
             assert _hx(got) == _hx(want), i

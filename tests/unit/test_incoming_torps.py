@@ -36,6 +36,7 @@ from engine.appc.subsystems import HullSubsystem
 from engine.appc import projectiles
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import ship_members
+from tests.helpers import oracle_incoming
 
 
 NULL_ID = App.NULL_ID
@@ -232,6 +233,9 @@ def test_a_torpedo_in_another_frame_is_never_incoming():
         # ETA 2 s by raw numbers -- but QuickBattle is its own frame.
         torp = _torp((0, 100, 0), (0, -50, 0), source=shooter)
         assert torp.GetContainingSet() is qb
-        assert projectiles.is_incoming(observer, torp, 100.0, None, False) is False
+        assert oracle_incoming.is_incoming(observer, torp, 100.0, None, False) is False
+        # The engine's answer (the C incoming table) agrees.
+        assert torp.GetObjID() not in projectiles.incoming_ids(
+            observer, 100.0, App.NULL_ID, False)
     finally:
         App.g_kSetManager._sets.clear()

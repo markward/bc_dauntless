@@ -29,6 +29,7 @@
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/published_poses.h"
+#include "dauntless/combat/py_math.h"
 #include "dauntless/combat/tractor_force.h"  // kEngage* (engage_kind)
 #include "dauntless/combat/weapon_geometry.h"
 
@@ -637,6 +638,74 @@ int mount(PyObject* bank, PyObject* ship, cb::Vec3* out) {
     if (!p) return -1;
     if (p.get() == Py_None) return 1;
     return xyz(p.get(), out);
+}
+
+// The unit vector (dx, dy, dz) / ((dx*dx + dy*dy + dz*dz) ** 0.5) when
+// that length is > 1e-6 (weapon_subsystems.py's `** 0.5`: libm pow).
+bool unit(double dx, double dy, double dz, cb::Vec3* out) {
+    const double length = cb::py_pow(dx * dx + dy * dy + dz * dz, 0.5);
+    if (!(length > 1e-6)) return false;
+    *out = {dx / length, dy / length, dz / length};
+    return true;
+}
+
+// The deleted weapon_subsystems._resolve_aim_world(ship, None): the ship's
+// body +Y rotated into world by its GetWorldRotation (a TGMatrix3), else
+// +Y, normalised. 0, or -1.
+int ship_forward(PyObject* ship, cb::Vec3* out) {
+    double rot[9];
+    bool has = false;
+    if (ship != Py_None && world_rotation(ship, rot, &has) < 0) return -1;
+    cb::Vec3 fwd{0.0, 1.0, 0.0};
+    if (has)
+        fwd = {rot[0] * fwd[0] + rot[1] * fwd[1] + rot[2] * fwd[2],
+               rot[3] * fwd[0] + rot[4] * fwd[1] + rot[5] * fwd[2],
+               rot[6] * fwd[0] + rot[7] * fwd[1] + rot[8] * fwd[2]};
+    if (!unit(fwd[0], fwd[1], fwd[2], out)) *out = {0.0, 1.0, 0.0};
+    return 0;
+}
+
+// The deleted weapon_subsystems._resolve_bank_aim_world(bank, target)
+// (frozen in tests/helpers/oracle_weapon_geometry.py; T20 slice 20-Xb
+// X-1a): the unit vector from the bank's world mount (geom::mount with no
+// ship: the climbed one) to target.GetWorldLocation(); ship-forward when
+// the two coincide; +Y for a None side or a target with no
+// GetWorldLocation. A bank that is no ShipSubsystem with a native row is a
+// RuntimeError naming it (the deleted Python's legacy-fixture branch: a
+// test double, T13-2 / T14-1). 0, or -1.
+int bank_aim_world(PyObject* bank, PyObject* target, cb::Vec3* out) {
+    if (bank == Py_None || target == Py_None) {
+        *out = {0.0, 1.0, 0.0};
+        return 0;
+    }
+    // target.GetWorldLocation() (as native code calls it): read first, so a
+    // target with none answers +Y before the mount is asked (the deleted
+    // `not hasattr(target, "GetWorldLocation")` guard).
+    cb::Vec3 tp;
+    const int t = world_location(target, &tp);
+    if (t < 0) return -1;
+    if (t == 0) {
+        *out = {0.0, 1.0, 0.0};
+        return 0;
+    }
+    if (handle(bank) < 0) {
+        PyErr_Format(PyExc_RuntimeError,
+                     "weapon_bank_aim_world: a %.200s has no native subsystem row (a test "
+                     "double)",
+                     Py_TYPE(bank)->tp_name);
+        return -1;
+    }
+    cb::Vec3 origin;
+    const int m = mount(bank, Py_None, &origin);
+    if (m < 0) return -1;
+    if (m == 1) {  // the mount answered None: `origin.x`
+        PyErr_SetString(PyExc_AttributeError, "'NoneType' object has no attribute 'x'");
+        return -1;
+    }
+    if (unit(tp[0] - origin[0], tp[1] - origin[1], tp[2] - origin[2], out)) return 0;
+    Ref ship(sub::climb_to_ship(bank, nullptr));
+    if (!ship) return -1;
+    return ship_forward(ship.get(), out);
 }
 
 }  // namespace geom
@@ -2977,6 +3046,19 @@ PyObject* py_within_range(PyObject*, PyObject* args, PyObject* kw) {
     return in < 0 ? nullptr : PyBool_FromLong(in);
 }
 
+// weapon_bank_aim_world(bank, target): geom::bank_aim_world, a fresh
+// TGPoint3 (the weapons display's arc light).
+PyObject* py_bank_aim_world(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"bank", "target", nullptr};
+    PyObject *bank, *target;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "OO:weapon_bank_aim_world",
+                                     const_cast<char**>(kwlist), &bank, &target))
+        return nullptr;
+    cb::Vec3 aim;
+    if (geom::bank_aim_world(bank, target, &aim) < 0) return nullptr;
+    return make_point_nothrow(aim[0], aim[1], aim[2]);
+}
+
 PyMethodDef kDefs[] = {
     {"weapon_emitter_world_direction",
      cxx_errors::meth<&py_world_direction>(),
@@ -2993,6 +3075,11 @@ PyMethodDef kDefs[] = {
      METH_VARARGS | METH_KEYWORDS,
      "weapon_target_within_range_gu(ship, target, max_range_gu): in range, the same-set\n"
      "guard included (weapon_geometry.h; the deleted _target_within_range_gu)."},
+    {"weapon_bank_aim_world",
+     cxx_errors::meth<&py_bank_aim_world>(),
+     METH_VARARGS | METH_KEYWORDS,
+     "weapon_bank_aim_world(bank, target): the unit vector from the bank's world mount to\n"
+     "the target (the deleted weapon_subsystems._resolve_bank_aim_world)."},
     {"weapon_init", cxx_errors::meth<&py_weapon_init>(),
      METH_FASTCALL,
      "weapon_init(obj, kind): a weapon constructor's record defaults (weapons_native.h)."},

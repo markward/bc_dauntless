@@ -81,12 +81,11 @@ def _sub(obj):
 
 def _bank_in_arc(sys_, ship, target):
     """A bank of `sys_` whose arc holds `target` (the arc gate passes)."""
-    from engine.appc import weapon_subsystems as ws
     from tests.helpers import oracle_weapon_geometry as _owg
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
         if _owg._emitter_in_arc(bank, ship,
-                              ws._resolve_bank_aim_world(bank, target)):
+                              _owg._resolve_bank_aim_world(bank, target)):
             return bank
     raise AssertionError("no bank in arc")
 

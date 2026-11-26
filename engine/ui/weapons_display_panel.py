@@ -307,17 +307,17 @@ def _bank_targets_in_solution(bank, ship, target) -> bool:
     if not (hasattr(ship, "GetWorldLocation")
             and hasattr(target, "GetWorldLocation")):
         return False
+    import _dauntless_host
     from engine.appc.subsystems import (
         PHASER_MAX_RANGE_GU,
         _emitter_in_arc,
-        _resolve_bank_aim_world,
     )
     sp = ship.GetWorldLocation()
     tp = target.GetWorldLocation()
     dx, dy, dz = tp.x - sp.x, tp.y - sp.y, tp.z - sp.z
     if dx * dx + dy * dy + dz * dz > PHASER_MAX_RANGE_GU * PHASER_MAX_RANGE_GU:
         return False
-    aim = _resolve_bank_aim_world(bank, target)
+    aim = _dauntless_host.weapon_bank_aim_world(bank, target)
     return _emitter_in_arc(bank, ship, aim)
 
 

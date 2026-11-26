@@ -172,3 +172,66 @@ def _target_within_range_gu(ship, target, max_range_gu: float) -> bool:
     dx, dy, dz = tp.x - sp.x, tp.y - sp.y, tp.z - sp.z
     dist_sq = dx*dx + dy*dy + dz*dz
     return dist_sq <= max_range_gu * max_range_gu
+
+
+# ── T20 slice 20-Xb (X-1a): weapon_subsystems._resolve_aim_world /
+# _resolve_bank_aim_world, copied verbatim at the commit that deleted them
+# (the production answer: _dauntless_host.weapon_bank_aim_world, weapons_native.cc
+# geom::bank_aim_world; the kernels' twins weapon_geometry.cc).
+
+def _resolve_aim_world(ship, target):
+    """Unit vector in world space from ship → target, or ship-forward if no target."""
+    if (ship is not None and target is not None
+            and hasattr(target, "GetWorldLocation")
+            and hasattr(ship, "GetWorldLocation")):
+        ship_pos   = ship.GetWorldLocation()
+        target_pos = target.GetWorldLocation()
+        dx = target_pos.x - ship_pos.x
+        dy = target_pos.y - ship_pos.y
+        dz = target_pos.z - ship_pos.z
+        length = (dx * dx + dy * dy + dz * dz) ** 0.5
+        if length > 1e-6:
+            return TGPoint3(dx / length, dy / length, dz / length)
+    # Fallback: ship's body +Y axis rotated into world.
+    fwd = TGPoint3(0.0, 1.0, 0.0)
+    if ship is not None and hasattr(ship, "GetWorldRotation"):
+        rot = ship.GetWorldRotation()
+        if isinstance(rot, TGMatrix3):
+            fwd.MultMatrixLeft(rot)
+    length = (fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z) ** 0.5
+    if length > 1e-6:
+        return TGPoint3(fwd.x / length, fwd.y / length, fwd.z / length)
+    return TGPoint3(0.0, 1.0, 0.0)
+
+
+def _resolve_bank_aim_world(bank, target):
+    """Unit vector from a bank's mount Position (world) → target.
+
+    The firing arc originates at the bank's mount point on the ship's
+    hull, NOT at the ship's centre of mass and NOT at the strip emit
+    point.  Galaxy DorsalPhaser1's Position = (0, 1.27, 0.5) sits a
+    full GU forward of ship centre; at close range the two aims
+    disagree by tens of degrees, causing arcs to gate inconsistently
+    between the fire-time check and the per-tick re-check.  See
+    research doc § "Bug F".
+
+    Falls back to ship-pos based aim when the bank has no parent ship
+    (legacy fixtures, unit tests).
+    """
+    if bank is None or target is None or not hasattr(target, "GetWorldLocation"):
+        return _resolve_aim_world(None, target)
+    if not hasattr(bank, "_emitter_world_position"):
+        ship = bank._climb_to_ship() if hasattr(bank, "_climb_to_ship") else None
+        return _resolve_aim_world(ship, target)
+    origin = bank._emitter_world_position()
+    target_pos = target.GetWorldLocation()
+    dx = target_pos.x - origin.x
+    dy = target_pos.y - origin.y
+    dz = target_pos.z - origin.z
+    length = (dx * dx + dy * dy + dz * dz) ** 0.5
+    if length > 1e-6:
+        return TGPoint3(dx / length, dy / length, dz / length)
+    # Degenerate: bank Position coincides with target — fall back to
+    # ship-forward so the arc gate has a sensible direction to test.
+    ship = bank._climb_to_ship() if hasattr(bank, "_climb_to_ship") else None
+    return _resolve_aim_world(ship, None)

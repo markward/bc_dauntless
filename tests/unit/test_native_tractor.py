@@ -93,7 +93,7 @@ def _lit(ship):
 def _bears(ship, target):
     return [b.GetName() for b in _beams(ship)
             if _owg._emitter_in_arc(b, ship,
-                                  ws._resolve_bank_aim_world(b, target))]
+                                  _owg._resolve_bank_aim_world(b, target))]
 
 
 def _yaw(ship, angle):

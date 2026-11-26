@@ -451,7 +451,7 @@ def _banks_in_arc(ship, target):
     sys_ = ship.GetPhaserSystem()
     banks = [sys_.GetWeapon(i) for i in range(sys_.GetNumWeapons())]
     return [b for b in banks if _owg._emitter_in_arc(
-        b, ship, ws._resolve_bank_aim_world(b, target))]
+        b, ship, _owg._resolve_bank_aim_world(b, target))]
 
 
 def test_windup_and_flush_matches(monkeypatch):
@@ -989,7 +989,6 @@ STOOD_IN = [
     ("engine.appc.subsystems", "subsystem_world_position"),
     ("engine.appc.subsystems", "target_offset_world"),
     ("engine.appc.subsystems", "_is_offline"),
-    ("engine.appc.weapon_subsystems", "_resolve_bank_aim_world"),
     ("engine.appc.weapon_subsystems", "_emitter_in_arc"),
     # (`_same_set` is deleted with the Python geometry, Task 11 fix round 1:
     # the kernel's own containing-set compare; frames.containing_set above.)

@@ -30,7 +30,8 @@ from tests.helpers import beam_blockers_oracle as beam_blockers
 from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.appc.math import TGPoint3
 from engine.appc.sensor_detection import can_detect
-from engine.appc.subsystems import _is_offline, _resolve_bank_aim_world
+from engine.appc.subsystems import _is_offline
+from tests.helpers.oracle_weapon_geometry import _resolve_bank_aim_world
 # The frozen Python geometry (C runtime phase 2 Task 11 fix round 1): the
 # engine names are bound to the C front-ends now.
 from tests.helpers.oracle_weapon_geometry import _emitter_in_arc, _same_set

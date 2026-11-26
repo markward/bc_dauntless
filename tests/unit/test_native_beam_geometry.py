@@ -389,7 +389,7 @@ class _At:
 
 def test_resolve_bank_aim_world_at_matches(world):
     """The arc gate's aim with a world POINT target (the lock's mount)."""
-    from engine.appc import weapon_subsystems as ws
+    from tests.helpers import oracle_weapon_geometry as _owg
     w, rng = world, random.Random(SEED + 7)
     for i in range(CASES):
         _place(rng, w.galaxy)
@@ -406,7 +406,7 @@ def test_resolve_bank_aim_world_at_matches(world):
             point = (NAN, 1.0, 2.0)
         else:
             point = _xyz(rng.choice(w.vorcha_banks).GetWorldLocation())
-        want = ws._resolve_bank_aim_world(bank, _At(point))
+        want = _owg._resolve_bank_aim_world(bank, _At(point))
         got = _h.combat_test_resolve_bank_aim_world_at(
             _slot(bank), point, False)
         assert _hx(got) == _hx(want), mode

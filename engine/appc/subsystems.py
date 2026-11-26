@@ -1201,8 +1201,6 @@ _WEAPON_EXPORTS = frozenset({
     "TractorBeam",
     "TorpedoTube",
     "_EnergyWeaponFireMixin",
-    "_resolve_aim_world",
-    "_resolve_bank_aim_world",
     "_emitter_in_arc",
 })
 

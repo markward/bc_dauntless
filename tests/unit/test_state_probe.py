@@ -146,6 +146,11 @@ _ALLOWED = {
     # runtime phase 2 Task 11 fix round 1): its duck-typed arc probe.
     ("oracle_weapon_geometry.py", "getattr(emitter, '_has_arc', None)"),
     ("oracle_weapon_geometry.py", "getattr(emitter, '_arc_set', None)"),
+    # The deleted weapon_subsystems._resolve_bank_aim_world, verbatim (T20
+    # slice 20-Xb X-1a): its legacy-fixture method probes (each guards a
+    # method call, never a field read).
+    ("oracle_weapon_geometry.py", "hasattr(bank, '_emitter_world_position')"),
+    ("oracle_weapon_geometry.py", "hasattr(bank, '_climb_to_ship')"),
     # The frozen copy of the deleted Python torpedo visual record, verbatim
     # (T20 slice 20-I2a; Ruling T20-15): its colour probe and the torpedo's
     # model fields, read by attribute as the deleted body read them (the

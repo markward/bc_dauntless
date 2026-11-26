@@ -469,7 +469,7 @@ def _bears(tractors, ship, target):
     """Whether any projector's arc holds `target` (the walk's own test)."""
     for i in range(tractors.GetNumWeapons()):
         em = tractors.GetWeapon(i)
-        if _owg._emitter_in_arc(em, ship, ws._resolve_bank_aim_world(em,
+        if _owg._emitter_in_arc(em, ship, _owg._resolve_bank_aim_world(em,
                                                                     target)):
             return True
     return False
