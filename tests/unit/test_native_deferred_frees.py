@@ -14,8 +14,10 @@ mirror tables while it computes. So:
 - Frees drain before pushes, each in recorded order. `nc.reset()` and a
   mission swap drain; `forget_rows()` (the test wipe, just before a
   combat_clear rebuilds the mirror) applies none of the pending row frees.
+
+The drain and the frees are C since T20 slice 20-F2 (native/src/host/
+combat_drain.h): its own pins are tests/unit/test_combat_drain_native.py.
 """
-from tests.helpers import sub_members as _sm
 from tests.helpers import watcher_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -91,22 +93,22 @@ def _forget(obj):
 
 
 class _Spy:
-    """Stands in for the bindings module and logs the mirror calls a drain
-    makes, in order."""
+    """Stands in for the bindings module and logs the queued collision
+    writes a drain replays (collision_state calls them through
+    native_combat._h), in order. `watch`: a row handle whose liveness each
+    logged push also records (the frees are THE DRAIN's C, T20 slice 20-F2:
+    no Python binding call of theirs is left to log)."""
 
-    def __init__(self, log):
+    def __init__(self, log, watch=None):
         self._log = log
+        self._watch = watch
 
     def __getattr__(self, name):
         fn = getattr(_h, name)
-        if name == "combat_unregister":
-            def unregister(h):
-                self._log.append(("free", h))
-                return fn(h)
-            return unregister
         if name == "combat_coll_set_on":
             def push(kind, key, on):
-                self._log.append(("push", key))
+                self._log.append(("push", key) if self._watch is None
+                                 else ("push", key, _live(self._watch)))
                 return fn(kind, key, on)
             return push
         return fn
@@ -359,10 +361,15 @@ def test_a_drain_off_the_main_thread_applies_nothing():
     _forget(obj)
     del obj
     gc.collect()
+    applied = _h.combat_row_free_counts()
     _in_thread(nc.drain)
     assert _live(h)
+    assert _h.combat_row_free_counts()["applied_off_main"] == \
+        applied["applied_off_main"]
     nc.drain()
     assert not _live(h)
+    assert _h.combat_row_free_counts()["applied_main"] == \
+        applied["applied_main"] + 1
 
 
 def test_a_main_thread_push_is_direct():
@@ -393,6 +400,9 @@ def test_a_main_thread_del_push_is_direct():
 
 
 def test_frees_drain_before_pushes():
+    """The push recorded FIRST is replayed after the free recorded after it:
+    when its replay runs, the freed row is already gone (THE DRAIN's step 5
+    before step 6, combat_drain.h)."""
     nc.configure({})
     live = _queued_ship("Live")
     gone = _object()
@@ -403,12 +413,13 @@ def test_frees_drain_before_pushes():
     gc.collect()
     log = []
     real = nc._h
-    nc._h = _Spy(log)
+    nc._h = _Spy(log, watch=gh)
     try:
         nc.drain()
     finally:
         nc._h = real
-    assert log == [("free", gh), ("push", lh)]
+    assert log == [("push", lh, False)]
+    assert not _live(gh)
 
 
 # ── The drain points ────────────────────────────────────────────────────────
@@ -453,8 +464,9 @@ def test_reset_drains_the_pending_lists():
     nc.configure({})
     obj = _object()
     h = handle_of(obj)
-    keep = _object()
-    _in_thread(lambda: _sm.put(keep, _radius=2.0))
+    keep = _queued_ship("Keep")
+    _queue_collisions_off(keep)                     # a real queued record
+    assert nc.pending_pushes() == [(keep, "SetCollisionsOn")]
     _forget(obj)
     del obj
     gc.collect()
@@ -464,16 +476,22 @@ def test_reset_drains_the_pending_lists():
 
 
 def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
+    """forget_rows (combat_discard_pending_rows, C): the queued record is
+    dropped unreplayed, no row free is applied (the drain's applied count
+    does not move), and the transform slot is freed."""
     from engine.appc.transform_store import get_store
     store = get_store()
     nc.configure({})
     obj = _object()
-    keep = _object()
-    _in_thread(lambda: _sm.put(keep, _radius=2.0))
+    keep = _queued_ship("Keep")
+    _queue_collisions_off(keep)                     # a real queued record
     _forget(obj)
     del obj
     gc.collect()
+    assert nc.pending_pushes() == [(keep, "SetCollisionsOn")]
+    assert len(nc.pending_frees()) == 1
     before = store.live_count()
+    applied = _h.combat_row_free_counts()["applied_main"]
     log = []
     real = nc._h
     nc._h = _Spy(log)
@@ -484,7 +502,8 @@ def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     finally:
         nc._h = real
     _h.combat_clear()
-    assert log == []                        # no row free, no push
+    assert log == []                        # no push replayed
+    assert _h.combat_row_free_counts()["applied_main"] == applied  # no free
     assert nc.pending_frees() == [] and nc.pending_pushes() == []
     assert store.live_count() == before - 1  # the transform slot is freed
 
@@ -620,7 +639,9 @@ def test_an_unregistered_object_id_is_not_found_by_the_mirror():
 def test_a_long_pending_free_list_is_logged_once(monkeypatch, capsys):
     """M9: nothing drains while no tick runs (a menu, a pre-boot screen):
     the frees pile up. Past the bound, one line on stderr."""
-    monkeypatch.setattr(nc, "PENDING_FREES_WARN", 3)
+    # THE BOUND is C (combat_drain.h; T20 slice 20-F2, F-8): its TEST-ONLY
+    # seam, cleared between tests (tests/helpers/in_flight.py TEST_SEAMS).
+    _h.test_set_pending_frees_warn(3)
     for _ in range(3):
         nc.defer_free()
     assert "[native-combat]" not in capsys.readouterr().err

@@ -52,8 +52,8 @@
 //
 // THE K3 STEP, combat_k3_run(dt, all_ships, ship_instances) -> []
 // (native_combat.run_k3, its alias; `all_ships` unread), in this order: off
-// the main thread RuntimeError; require_configured; native_combat.drain()
-// by name (a session start, ruling R2); engine.appc.projectiles imported
+// the main thread RuntimeError; require_configured; THE DRAIN (combat_drain.h,
+// its C; a session start, ruling R2); engine.appc.projectiles imported
 // when it is not; THE CURRENT SCAN; the torpedo table made current (AFTER
 // the scan is taken); `plain`: ship_instances not None and its type not
 // engine.core.tracked_instances.TrackedInstances; the context -- THE

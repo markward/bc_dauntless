@@ -66,7 +66,6 @@ Host& host() {
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
-        p->s_drain = intern("drain");
         p->s_App = intern("App");
         p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
         p->s_GetGameTime = intern("GetGameTime");

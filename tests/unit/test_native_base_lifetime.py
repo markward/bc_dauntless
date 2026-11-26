@@ -309,16 +309,19 @@ def test_an_object_slot_is_freed_with_its_row(no_auto_gc):
     assert store.live_count() == live - 1
 
 
-def test_free_is_not_applied_while_a_kernel_session_is_open(
-        monkeypatch, no_auto_gc):
+def test_free_is_not_applied_while_a_kernel_session_is_open(no_auto_gc):
+    """A REAL session open (K0's: THE DRAIN is C since T20 slice 20-F2 and
+    reads the kernels' state, never a Python `_session_open`)."""
     obj = _make("Subsystem")
     h = _h.handle_of(obj)
     _forget_id(obj)
     del obj
-    monkeypatch.setattr(nc, "_session_open", lambda: True)
-    nc.drain()
-    assert nc._live(h) and _pending(h)
-    monkeypatch.undo()
+    _h.combat_k0_begin([], 0.0, 0.0)
+    try:
+        nc.drain()
+        assert nc._live(h) and _pending(h)
+    finally:
+        _h.combat_k0_abandon()
     nc.drain()
     assert not nc._live(h)
 

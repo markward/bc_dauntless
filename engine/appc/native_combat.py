@@ -84,7 +84,6 @@ from typing import Mapping
 from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
 from engine.appc.math import TGPoint3
-from engine.appc.transform_store import get_store as _get_store
 from engine.core import frame_profiler as _prof
 from engine.core import ids as _ids
 
@@ -380,6 +379,10 @@ _REQUIRED_BINDINGS = (
     # ruling AB-2): the Set rows' membership (frames_rows.h) and an
     # off-main proximity retrigger (proximity_pass.h).
     "set_index_offmain_drain", "proximity_offmain_drain",
+    # THE DRAIN and the deferred frees (T20 slice 20-F2, combat_drain.h):
+    # drain, defer_free, unregister_handle and pending_frees are these.
+    "combat_drain", "combat_defer_free", "combat_unregister_handle",
+    "combat_pending_frees", "combat_discard_pending_rows",
 )
 
 
@@ -1066,7 +1069,10 @@ def forget_rows() -> None:
     # PROFILE TABLE and THE SET LISTS, set_frames.h).
     _h.set_frames_forget()
     _h.set_index_clear_handles()    # the rosters' handles (Stage 3e Task 7)
-    _discard_pending_rows()
+    # No pending row free or queued record may reach the rebuilt mirror:
+    # the queue dropped, every recorded free's transform slot freed (the
+    # store was not cleared), its row free dropped (combat_drain.h).
+    _h.combat_discard_pending_rows()
     # THE PART STATE (part_slots.h): every name and stamp forgotten, the
     # pending set and the leafed table emptied, then a bump (the cleared
     # mirror's generation is back at 1).
@@ -1114,19 +1120,22 @@ def forget_rows() -> None:
 #   push_art_detached, repush_set_frames -- check first themselves):
 #   RuntimeError, the check first, nothing written or counted.
 #
-# drain() applies them, frees first, each in recorded order. Drain points:
-# the start of each kernel session (no-op while one is open: a nested
-# session's start never frees under its parent), host_loop's tick boundary,
-# the GameLoop's own end-of-tick, a paused frame (host_loop.run), both
-# mission swaps and reset(). forget_rows() (run BEFORE a test's combat_clear
-# rebuilds the mirror) applies no pending row free or push, only the
-# transform-slot frees.
+# drain() applies them, frees first, each in recorded order. It is C, THE
+# DRAIN (native/src/host/combat_drain.h; T20 slice 20-F2), as are
+# defer_free, pending_frees and forget_rows' discard; the names here are its
+# bindings. Drain points: the start of each kernel session (no-op while one
+# is open: a nested session's start never frees under its parent; the K1
+# entry and the K0, K2 and K3 drivers call the C directly), host_loop's
+# tick boundary, the GameLoop's own end-of-tick, a paused frame
+# (host_loop.run), both mission swaps and reset(). forget_rows() (run
+# BEFORE a test's combat_clear rebuilds the mirror) applies no pending row
+# free or push, only the transform-slot frees.
 #
 # A queued push that raises at the drain is logged (once per site) and the
 # drain carries on, as the push did inside the __del__ that made it (Python
 # reports an exception there and carries on; roadmap decision 13's rule for
 # a queued flush). Two stalls are logged once each: more than
-# PENDING_FREES_WARN frees pending (no tick ran to drain them: a menu, a
+# PENDING_FREES_WARN (C, 10,000) frees pending (no tick ran to drain them: a menu, a
 # pre-boot screen), and a drain at a tick boundary skipped because a kernel
 # session is still open there (a leaked session: K1 nests, so the next begin
 # does not throw).
@@ -1134,8 +1143,6 @@ def forget_rows() -> None:
 # The queue and the free list are native, touched only with the GIL held.
 # The Python a drain runs may record more of either.
 
-# More pending frees than this is logged once (a stalled drain).
-PENDING_FREES_WARN = 10_000
 # The keys _log_once has logged (reset() forgets them).
 _logged_once: set = set()
 
@@ -1195,28 +1202,18 @@ def _k1_log_kernel_no_fires(names) -> None:
                   "(no_fire %s)" % (_K1_NO_FIRE_TEXT.get(name, name), name))
 
 
-def defer_free(h=None, xform=None) -> None:
-    """Record a free in the native list a dying App object records in: row
-    `h` and/or transform slot `xform` (index, generation)."""
-    _h.combat_defer_free(-1 if h is None else h,
-                         *((-1, -1) if xform is None else xform))
-    if _h.combat_pending_free_count() > PENDING_FREES_WARN:
-        _warn_pending_frees()
-
-
-def _warn_pending_frees(count=None) -> None:
-    """More than PENDING_FREES_WARN frees recorded and none drained: one
-    line. Checked where a free is recorded from Python (defer_free) and
-    where a drain takes them (an object's dealloc runs no Python, so a pile
-    of its frees is seen when the drain finally comes)."""
-    try:
-        _log_once("pending_frees",
-                  "%d mirror frees pending, more than %d: nothing has "
-                  "drained them (no tick ran?)"
-                  % (_h.combat_pending_free_count() if count is None
-                     else count, PENDING_FREES_WARN))
-    except Exception:
-        pass
+# THE DRAIN and the deferred frees are C (native/src/host/combat_drain.h;
+# T20 slice 20-F2, Rulings T20-3 F-2, F-8): these names are its bindings
+# (CC-1). defer_free(h=None, xform=None) records a free (row `h`,
+# transform slot `xform` = (index, generation)) and logs once past
+# PENDING_FREES_WARN (the C constant, _h.PENDING_FREES_WARN);
+# unregister_handle(h) is defer_free(h); pending_frees() reads the list
+# as (row or None, (store, (index, generation)) or None); pending_pushes()
+# reads THE OFF-MAIN QUEUE as (owner or None, label).
+defer_free = _h.combat_defer_free
+unregister_handle = _h.combat_unregister_handle
+pending_frees = _h.combat_pending_frees
+pending_pushes = _h.offmain_pending
 
 
 def _refuse_off_main(site: str) -> None:
@@ -1279,7 +1276,8 @@ def _run_queued(obj, arg) -> None:
 
 def _queued_push_raised(site_name, label, e) -> None:
     """The drain's report of a queued record whose apply raised: one line
-    and the traceback, once per site."""
+    and the traceback, once per site. The C drain reads it by name at its
+    queue step (combat_drain.h), so a patch of it is seen."""
     site = (site_name, label)
     if site not in _logged_once:
         _log_once(site, "a queued push (%s, %s) raised at the "
@@ -1294,133 +1292,15 @@ def _session_open() -> bool:
         or _h.combat_k3_open()))
 
 
-def _free_entry(entry):
-    """A native record (handle, index, generation), -1 for none, as
-    _apply_free's arguments: (row handle or None, (store, transform handle)
-    or None)."""
-    h, xi, xg = entry
-    if xi < 0:
-        return (None if h < 0 else h), None
-    return (None if h < 0 else h), (_get_store(), (xi, xg))
-
-
-def _apply_batch(frees, rows: bool) -> None:
-    """Apply a batch combat_take_frees took, in order (`rows` False: the
-    transform slots only, _discard_pending_rows). An apply that raises
-    consumes its own entry (as the old deque's popleft did) and puts every
-    later one back in front of the native list, in order, before the raise
-    escapes: a taken batch is never lost."""
-    i = 0
-    try:
-        for i, entry in enumerate(frees):
-            if rows:
-                _apply_free(*_free_entry(entry))
-            else:
-                _apply_free(None, _free_entry(entry)[1])
-    except BaseException:
-        tail = frees[i + 1:]
-        if tail:
-            _h.combat_requeue_frees(tail)
-        raise
-
-
-def _apply_free(h, slot) -> None:
-    if slot is not None:
-        try:
-            slot[0].free(*slot[1])
-        except Exception:
-            # A store reset (tests) or interpreter teardown can invalidate
-            # the handle first.
-            pass
-    if h is not None:
-        _h.part_forget(h)
-        try:
-            _h.combat_unregister(h)
-        except Exception:
-            pass        # a combat_clear may have freed it
-
-
-def drain(boundary: bool = False) -> None:
-    """Apply every pending free, then every queued push, in recorded order,
-    on the main thread with the GIL held. Nothing while a kernel session is
-    open, and nothing when called off the main thread. What a push's own
-    Python records (a collection it triggers) waits for the next drain. A
-    push that raises is logged once per site; the rest still apply.
-    `boundary`: a tick boundary, where no session should be open, so a
-    skipped drain there is logged once.
-
-    First, the transform store's off-main records (Stage 11+12 Task A2,
-    spec 2026-11-20 ruling 6; store_offmain.h): a position / rotation write
-    or a free another thread made, applied in the order made (a record
-    whose slot went stale first is skipped, logged once; a write a later
-    main-thread door write to the same slot field superseded is dropped,
-    _main_or_queue's rule; final review W-3). They are store
-    writes, which the main thread may make while a kernel session is open,
-    so they do not wait for one to close.
-
-    Then the other writes another thread deferred to here because a
-    released compute reads what they write (Track A+B fix round 1, ruling
-    AB-2): the Set rows' set-manager membership an off-main AddSet /
-    RemoveSet left unsettled (frames_rows.h), and an off-main
-    ProximityCheck.SetTriggerType's re-arm, which drops the pass's table
-    for the next pass to rebuild (proximity_pass.h). Neither is a kernel
-    session's state, so neither waits for one to close either."""
-    if not _is_main_thread():
-        return
-    _h.transform_offmain_drain()
-    _h.set_index_offmain_drain()
-    _h.proximity_offmain_drain()
-    if not (_h.offmain_queue_size() or _h.combat_pending_free_count()):
-        return
-    if _session_open():
-        if boundary:
-            _log_once("boundary_session",
-                      "a drain at the tick boundary was skipped: a kernel "
-                      "session is still open (K0 %d, K1 depth %d, K2 %d, "
-                      "K3 %d); frees and queued pushes wait until it closes"
-                      % (_h.combat_k0_open(), _h.combat_k1_depth(),
-                         _h.combat_k2_open(), _h.combat_k3_open()))
-        return
-    while True:
-        frees = _h.combat_take_frees()
-        if not frees:
-            break
-        if len(frees) > PENDING_FREES_WARN:
-            _warn_pending_frees(len(frees))
-        _apply_batch(frees, True)
-    # THE OFF-MAIN QUEUE, in recorded order: each record applied before it
-    # leaves, only this thread taking one out (offmain_queue.h).
-    _h.offmain_queue_drain(_queued_push_raised)
-
-
-def _discard_pending_rows() -> None:
-    """forget_rows: the mirror was rebuilt (combat_clear), so no pending row
-    free or push may reach it. Transform-slot frees still apply: the store
-    was not cleared."""
-    _h.offmain_queue_clear()
-    while True:
-        frees = _h.combat_take_frees()
-        if not frees:
-            break
-        _apply_batch(frees, False)
-
-
-def pending_frees() -> list:
-    """(row handle or None, (store, transform handle) or None) per pending
-    free, in recorded order."""
-    return [_free_entry(e) for e in _h.combat_pending_frees()]
-
-
-def pending_pushes() -> list:
-    """(object or None if collected, label) per queued push, in recorded
-    order."""
-    return _h.offmain_pending()
-
-
-def unregister_handle(h: int) -> None:
-    """Records the free of row `h` (drain() applies it): a replaced
-    Profile row, which has no object to record it."""
-    defer_free(h)
+# THE DRAIN (combat_drain.h, statement for statement with the deleted
+# Python): off the main thread nothing; the transform store's, the set
+# order's and the proximity retrigger's off-main records, always; nothing
+# pending: done; a kernel session open: done (logged once at a tick
+# boundary); then every pending free (each its transform slot, its part
+# state, its row), then THE OFF-MAIN QUEUE in recorded order, a record's
+# raise reported through _queued_push_raised above (by name). The K1
+# entry and the K0, K2 and K3 drivers call its C directly.
+drain = _h.combat_drain
 
 
 # (An id leaving or rejoining the id registry writes its Object row's

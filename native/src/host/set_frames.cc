@@ -16,6 +16,7 @@
 #include <pybind11/pybind11.h>
 
 #include "callout.h"
+#include "combat_drain.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
 #include "frames_rows.h"
@@ -501,8 +502,9 @@ std::int64_t new_profile_row(PyObject* system, PyObject* prof, bool replaced) {
 }
 
 // _profile_handle(system, prof): the system's Profile row, registered at
-// first use; a new map object replaces it (the old row's free recorded,
-// native_combat.unregister_handle by name).
+// first use; a new map object replaces it (the old row's free recorded:
+// THE DRAIN's defer_free, its C -- combat_drain.h; T20 slice 20-F2: no
+// longer native_combat.unregister_handle by name).
 std::int64_t profile_handle(PyObject* system, PyObject* prof) {
     {
         const std::optional<std::size_t> i = find_key(st().profiles, system);
@@ -518,8 +520,8 @@ std::int64_t profile_handle(PyObject* system, PyObject* prof) {
         ProfileEntry e;
         ~Hold() { release(e); }
     } hold{*ent};
-    Ref old = own(PyLong_FromLongLong(hold.e.h));
-    own(co::call_mod(kNC, "unregister_handle", {old.p}));
+    if (dauntless::host::combat_drain::defer_free(hold.e.h, -1, -1) < 0)
+        throw py::error_already_set();
     return new_profile_row(system, prof, true);
 }
 

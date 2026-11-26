@@ -23,7 +23,6 @@ AiNode, Condition. The other kinds (Property, Set, Ammo) take the
 Subsystem path (``register`` makes their row token, Stage 7e).
 """
 from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
-import contextlib
 import gc
 import sys
 import threading
@@ -130,35 +129,13 @@ def _assert_freed(h, xform):
         assert not _slot_live(xform)
 
 
-class _Spy:
-    """Stands in for the bindings module: logs each row made and each row
-    unregister, with the thread that made the call."""
-
-    def __init__(self, real, log):
-        self._real = real
-        self._log = log
-
-    def __getattr__(self, name):
-        fn = getattr(self._real, name)
-        if name in ("combat_register", "combat_unregister"):
-            def call(*args):
-                out = fn(*args)
-                h = out if name == "combat_register" else args[0]
-                self._log.append((name, h, threading.get_ident()))
-                return out
-            return call
-        return fn
-
-
-@contextlib.contextmanager
-def _spied():
-    log = []
-    real = nc._h
-    nc._h = _Spy(real, log)
-    try:
-        yield log
-    finally:
-        nc._h = real
+def _applied():
+    """THE DRAIN's applied frees so far, by the thread that applied them
+    (combat_row_free_counts: "applied_main", "applied_off_main"). The drain
+    and its frees are C since T20 slice 20-F2 (combat_drain.h): no Python
+    binding call of theirs is left for a spy on native_combat._h to see."""
+    c = _h.combat_row_free_counts()
+    return c["applied_main"], c["applied_off_main"]
 
 
 def _in_thread(fn):
@@ -275,15 +252,15 @@ def test_a_collection_on_another_thread_records_and_the_main_drain_frees(
     h, xform = _row(obj)
     _forget_id(obj)
     del obj
-    main = threading.get_ident()
-    with _spied() as log:
-        _in_thread(gc.collect)
-        _assert_recorded_not_applied(h, xform)
-        _in_thread(nc.drain)                # a drain off the main thread
-        _assert_recorded_not_applied(h, xform)
-        nc.drain()
+    main, off = _applied()
+    _in_thread(gc.collect)
+    _assert_recorded_not_applied(h, xform)
+    _in_thread(nc.drain)                    # a drain off the main thread
+    _assert_recorded_not_applied(h, xform)
+    assert _applied() == (main, off)
+    nc.drain()
     _assert_freed(h, xform)
-    assert log == [("combat_unregister", h, main)]
+    assert _applied() == (main + 1, off)    # one free, the main thread's
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -291,13 +268,13 @@ def test_a_refcount_death_on_another_thread_records_there(kind, no_auto_gc):
     held = [_make(kind)]
     h, xform = _row(held[0])
     _forget_id(held[0])
-    main = threading.get_ident()
-    with _spied() as log:
-        _in_thread(held.clear)              # the last reference goes there
-        _assert_recorded_not_applied(h, xform)
-        nc.drain()
+    main, off = _applied()
+    _in_thread(held.clear)                  # the last reference goes there
+    _assert_recorded_not_applied(h, xform)
+    assert _applied() == (main, off)
+    nc.drain()
     _assert_freed(h, xform)
-    assert log == [("combat_unregister", h, main)]
+    assert _applied() == (main + 1, off)    # one free, the main thread's
 
 
 def test_an_allocation_triggered_collection_on_another_thread_records(
@@ -342,12 +319,13 @@ def test_after_forget_rows_a_death_frees_no_row_of_the_rebuilt_mirror(kind):
     later = [_make(kind) for _ in range(4)]     # reuse the cleared indices
     handles = [_row(o)[0] for o in later]
     assert any(h & 0xFFFFFFFF == old_h & 0xFFFFFFFF for h in handles)
-    with _spied() as log:
-        del old
-        gc.collect()
-        nc.drain()
+    # (Every later handle still live is the pin: an unregister of one
+    # would free it. The spy on native_combat._h that also logged the
+    # drain's unregisters sees none since T20 slice 20-F2: THE DRAIN is C.)
+    del old
+    gc.collect()
+    nc.drain()
     assert all(nc._live(h) for h in handles)
-    assert not [e for e in log if e[1] in handles]
     if xform is not None:
         assert not _slot_live(xform)        # the store was not cleared
 
@@ -389,37 +367,37 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     gc.collect()
     nc.drain()
     before = store.live_count()
-    with _spied() as log:
-        # Registration (C) sees another thread: THE main-thread test is
-        # told no thread is the main one for exactly the constructor's
-        # register call. The C init before it runs as on the main thread,
-        # so the object gets as far as its transform slot.
-        from tests.helpers import main_thread
-        real = nc.register
+    # Registration (C) sees another thread: THE main-thread test is
+    # told no thread is the main one for exactly the constructor's
+    # register call. The C init before it runs as on the main thread,
+    # so the object gets as far as its transform slot.
+    from tests.helpers import main_thread
+    real = nc.register
 
-        def register(obj, kind):
-            main_thread.set_ident(-1)
-            try:
-                return real(obj, kind)
-            finally:
-                main_thread.restore()
-        monkeypatch.setattr(nc, "register", register)
-        with pytest.raises(RuntimeError,
-                           match=r"native_combat\.register\(MetaNebula, 'Object'\) "
-                                 r"off the main thread"):
-            MetaNebula()
-        monkeypatch.undo()
-        # No row was made (registration is C: its row would not pass
-        # through the spy): the next Object row still gets the probe's
-        # index, before any drain could hand a taken one back.
-        after = ObjectClass()
-        assert handle_of(after) & 0xFFFFFFFF == index
-        _forget_id(after)
-        h_after = handle_of(after)
-        del after
-        gc.collect()
-        nc.drain()
-    assert [e[:2] for e in log] == [("combat_unregister", h_after)]
+    def register(obj, kind):
+        main_thread.set_ident(-1)
+        try:
+            return real(obj, kind)
+        finally:
+            main_thread.restore()
+    monkeypatch.setattr(nc, "register", register)
+    with pytest.raises(RuntimeError,
+                       match=r"native_combat\.register\(MetaNebula, 'Object'\) "
+                             r"off the main thread"):
+        MetaNebula()
+    monkeypatch.undo()
+    # No row was made: the next Object row still gets the probe's
+    # index, before any drain could hand a taken one back.
+    after = ObjectClass()
+    assert handle_of(after) & 0xFFFFFFFF == index
+    _forget_id(after)
+    h_after = handle_of(after)
+    del after
+    gc.collect()
+    nc.drain()
+    # (THE DRAIN is C since T20 slice 20-F2: the probe row freed is the
+    # pin, where a spy on native_combat._h logged its unregister.)
+    assert not nc._live(h_after)
     assert store.live_count() == before
 
 

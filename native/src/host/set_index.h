@@ -48,5 +48,10 @@ PyObject* members(PyObject* set);
 int set_target(PyObject* ship, long long target_id);
 int set_handle(PyObject* obj, long long handle);
 int member_push(PyObject* set);
+// set_index_offmain_drain()'s body (the drain's step 2, combat_drain.h; T20
+// slice 20-F2): the Set rows' membership an off-main set order push
+// deferred, settled. Main thread only (RuntimeError off it). 1 when one was
+// pending, 0 when none, -1 with a Python error.
+int offmain_drain();
 
 }  // namespace dauntless::host::set_index

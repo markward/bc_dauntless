@@ -187,6 +187,9 @@ TEST_SEAMS = (
     ("shuttle_set_rng", _fresh_stream),
     # The C++ fault seam (cxx_errors.h THE FAULT SEAM).
     ("cxx_set_fault", (None,)),
+    # THE DRAIN's bound (combat_drain.h; T20 slice 20-F2, F-8): None
+    # restores PENDING_FREES_WARN.
+    ("test_set_pending_frees_warn", (None,)),
     # The native kernel drivers' hook points (kernel_drivers.h THE DRIVER
     # HOOKS; T20 slice 20-I1a): no point named disarms every one.
     ("test_set_driver_hook", (None,)),

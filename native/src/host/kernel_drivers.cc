@@ -22,6 +22,7 @@
 #include <pybind11/stl.h>
 
 #include "callout.h"
+#include "combat_drain.h"
 #include "cxx_errors.h"
 #include "dauntless/combat/k0_charging.h"
 #include "dauntless/combat/k2_beams.h"
@@ -102,7 +103,7 @@ constexpr const char* kHookNames[] = {"k2.after_part_resolve", "k2.applier_resol
                                       "torpedo.feed",         "torpedo.lights",
                                       "k3.next",              "k3.end",
                                       "k3.apply_hits",        "parts.resolve_stale",
-                                      "parts.resolve"};
+                                      "parts.resolve",        "drain.applied"};
 static_assert(sizeof(kHookNames) / sizeof(kHookNames[0]) == static_cast<size_t>(Hook::kCount));
 
 PyObject* g_hooks[static_cast<int>(Hook::kCount)] = {};
@@ -694,7 +695,9 @@ PyObject* k2_phasers(PyObject* ships, double dt, PyObject* si, PyObject* planet_
     dauntless::host::store_offmain::require_main("combat_k2_phasers");
     Host& h = ks::host();
     ks::require_configured(h);                            // 1
-    call_global(h.nc_d, nm("drain"), {});                   // 2
+    // 2: THE DRAIN, its C (combat_drain.h; T20 slice 20-F2: no longer
+    // native_combat.drain by name).
+    dauntless::host::combat_drain::drain(dauntless::host::combat_drain::Site::K2, false);
     own(co::module("engine.host_loop"));                  // 3
     Ref handles = own(dauntless::host::kbind::k2_ship_handles(ships));   // 4
     // 5: THE P6 WINDOW closed (the launch cache's, launch_cache.h; T20 slice
@@ -834,7 +837,9 @@ void k0_weapons(PyObject* ships_in, double dt) {
     dauntless::host::store_offmain::require_main("combat_k0_weapons");
     Host& h = ks::host();
     ks::require_configured(h);
-    call_global(h.nc_d, nm("drain"), {});      // a session start (ruling R2)
+    // A session start (ruling R2): THE DRAIN, its C (combat_drain.h; T20
+    // slice 20-F2).
+    dauntless::host::combat_drain::drain(dauntless::host::combat_drain::Site::K0, false);
     Ref ships = PyList_CheckExact(ships_in) ? borrow(ships_in) : own(PySequence_List(ships_in));
     // The clock every tube of this step reads (WSM D5): ONE read, Python's
     // own weapon_subsystems._game_time (its failure is its 0.0 and its log).

@@ -20,19 +20,15 @@ namespace dauntless::host::native_base {
 
 namespace {
 
-struct PendingFree {
-    std::int64_t h;   // row handle, -1: none
-    std::int64_t xi;  // transform slot index, -1: none
-    std::int64_t xg;  // its generation
-};
-
 struct State {
     std::vector<PendingFree> pending;
-    // An empty, reserved buffer the take swaps in, so a take never
+    // An empty, reserved buffer a take swaps in, so a take never
     // allocates (the drained batch's buffer becomes the next spare).
     std::vector<PendingFree> spare;
     std::uint64_t recorded = 0;
     std::uint64_t recorded_off_main = 0;
+    std::uint64_t applied_main = 0;
+    std::uint64_t applied_off_main = 0;
     std::uint64_t lost = 0;
     unsigned long main_ident = 0;
 };
@@ -46,53 +42,6 @@ State& state() {
         return p;
     }();
     return *s;
-}
-
-// The entries as (h, xi, xg) tuples; `take` empties the list. The entries
-// are moved (or copied) out BEFORE any Python object is made: building the
-// list allocates, a collection may run there, and a shadow it frees appends
-// to the live list, never to the one being read. A take swaps the batch out
-// for the spare buffer, and the batch's buffer, emptied, becomes the next
-// spare: no allocation (an empty take -- every drain ends with one -- does
-// nothing). A take that fails partway puts its entries back in front, in
-// order.
-py::list entries(bool take) {
-    State& s = state();
-    if (s.pending.empty()) return py::list();
-    std::vector<PendingFree> out;
-    if (take) {
-        out.swap(s.pending);
-        s.pending.swap(s.spare);
-    } else {
-        out = s.pending;
-    }
-    try {
-        py::list l;
-        for (const PendingFree& f : out) l.append(py::make_tuple(f.h, f.xi, f.xg));
-        if (take) {
-            out.clear();
-            s.spare.swap(out);
-        }
-        return l;
-    } catch (...) {
-        if (take) s.pending.insert(s.pending.begin(), out.begin(), out.end());
-        throw;
-    }
-}
-
-// A taken batch's unapplied tail, back in front of the list in order
-// (native_combat.drain: an apply raised). GIL held.
-void requeue(const py::list& tail) {
-    std::vector<PendingFree> back;
-    back.reserve(tail.size());
-    for (py::handle e : tail) {
-        auto t = py::reinterpret_borrow<py::tuple>(e);
-        back.push_back(PendingFree{t[0].cast<std::int64_t>(),
-                                   t[1].cast<std::int64_t>(),
-                                   t[2].cast<std::int64_t>()});
-    }
-    State& s = state();
-    s.pending.insert(s.pending.begin(), back.begin(), back.end());
 }
 
 }  // namespace
@@ -110,6 +59,41 @@ void record_free(std::int64_t h, std::int64_t xi, std::int64_t xg) noexcept {
 }
 
 bool any_pending_free() { return !state().pending.empty(); }
+
+void take_frees(std::vector<PendingFree>& out) {
+    State& s = state();
+    out.clear();
+    if (s.pending.empty()) return;
+    // The batch leaves; the live list becomes the larger empty buffer (the
+    // spare, or `out`'s own), so the next records need not allocate.
+    out.swap(s.pending);
+    if (s.pending.capacity() < s.spare.capacity()) s.pending.swap(s.spare);
+}
+
+void requeue_frees(const std::vector<PendingFree>& batch, std::size_t from) {
+    if (from >= batch.size()) return;
+    State& s = state();
+    s.pending.insert(s.pending.begin(), batch.begin() + static_cast<std::ptrdiff_t>(from),
+                     batch.end());
+}
+
+void recycle_frees(std::vector<PendingFree>& buf) {
+    State& s = state();
+    buf.clear();
+    if (buf.capacity() > s.spare.capacity()) s.spare.swap(buf);
+}
+
+std::vector<PendingFree> copy_frees() { return state().pending; }
+
+std::size_t pending_free_count() { return state().pending.size(); }
+
+void count_applied() noexcept {
+    State& s = state();
+    if (PyThread_get_thread_ident() != s.main_ident)
+        ++s.applied_off_main;
+    else
+        ++s.applied_main;
+}
 
 // ── THE TYPE ────────────────────────────────────────────────────────────────
 
@@ -303,32 +287,20 @@ void install(py::module_& m) {
           "Record the free of `obj`'s row and transform slot NOW, as its "
           "dealloc would, and leave it with neither (ObjectClass.__init__'s "
           "failed registration).");
-    m.def("combat_defer_free",
-          [](std::int64_t h, std::int64_t xi, std::int64_t xg) {
-              record_free(h < 0 ? -1 : h, xi < 0 ? -1 : xi, xi < 0 ? -1 : xg);
-          },
-          py::arg("handle"), py::arg("xform_index") = -1, py::arg("xform_gen") = -1,
-          "Record a free (native_combat.defer_free), as a dying NativeBase "
-          "does.");
-    m.def("combat_take_frees", [] { return entries(true); },
-          "The recorded frees as (handle, xform_index, xform_gen), -1 for "
-          "none, in recorded order; the list is emptied.");
-    m.def("combat_requeue_frees", [](const py::list& tail) { requeue(tail); },
-          py::arg("entries"),
-          "Put taken (handle, xform_index, xform_gen) entries back in front "
-          "of the list, in order (a drain whose apply raised).");
-    m.def("combat_pending_frees", [] { return entries(false); },
-          "The recorded frees, as combat_take_frees, left in place.");
     m.def("combat_pending_free_count", [] { return state().pending.size(); });
     m.def("combat_row_free_counts", [] {
         const State& s = state();
         py::dict d;
         d["recorded"] = s.recorded;
         d["recorded_off_main"] = s.recorded_off_main;
+        d["applied_main"] = s.applied_main;
+        d["applied_off_main"] = s.applied_off_main;
         d["lost"] = s.lost;
         return d;
     }, "Frees recorded since import, those recorded off the main thread, "
-       "and records an allocation failure dropped.");
+       "the entries a drain applied on the main thread and off it (the "
+       "drain refuses off it: combat_drain.h), and records an allocation "
+       "failure dropped.");
 }
 
 }  // namespace dauntless::host::native_base

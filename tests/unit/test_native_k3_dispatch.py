@@ -809,30 +809,37 @@ def test_step_scan_frames_a_torpedo_the_table_rebuild_adds(monkeypatch):
 
 def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
         monkeypatch):
-    """CC-5 (THE K3 STEP's order, T20 slice 20-I2b): native_combat.drain()
-    first (by name), then THE CURRENT SCAN (re-taken here: none is held),
-    whose part resolve still sees the table dirty -- the driver makes the
-    table current AFTER the scan is taken. The spies are by name; the
-    resolve is the scan's own (gated on its C site counter)."""
+    """CC-5 (THE K3 STEP's order, T20 slice 20-I2b): THE DRAIN first, then
+    THE CURRENT SCAN (re-taken here: none is held), whose part resolve
+    still sees the table dirty -- the driver makes the table current AFTER
+    the scan is taken. The drain (C since T20 slice 20-F2, combat_drain.h)
+    is seen through a queued record's own writer, which K3's drain runs
+    (gated on the drain's C site counter); the resolve is the scan's own
+    (gated on its C site counter)."""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k3_order")
         try:
             _volley(w, 0)
             nc.clear_step()
             events = []
-            real_drain, real_resolve = nc.drain, nc.resolve_stale_part_slots
+            real_resolve = nc.resolve_stale_part_slots
             at = _h.test_part_resolve_sites()["step_scan"]
+            drained_at = _h.test_drain_sites()["k3"]
 
-            def drain(*a, **k):
-                events.append(("drain",))
-                return real_drain(*a, **k)
+            class _Owner:
+                pass
+            owner = _Owner()
+
+            def drain(o, a):
+                if _h.test_drain_sites()["k3"] > drained_at:
+                    events.append(("drain",))
+            _h.test_offmain_enqueue(owner, drain, None, "k3_order")
 
             def resolve(ships):
                 if _h.test_part_resolve_sites()["step_scan"] > at:
                     events.append(("resolve",
                                    _h.torpedo_table_is_dirty()))
                 return real_resolve(ships)
-            mp.setattr(nc, "drain", drain)
             driver_hooks.hook(mp, "parts.resolve_stale", resolve)
             nc.torpedo_table_mark_dirty()
             assert nc.run_k3(DT, w.listed, None) == []

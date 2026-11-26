@@ -51,13 +51,15 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # drivers, no arithmetic, T20 slice 20-I2b; part_slots.cc: the part state,
 # no arithmetic, T20 slice 20-I3a; set_frames.cc: the set frames and the
 # profile table, and mirror_globals.cc: the mirror's globals and the
-# player, no arithmetic, T20 slice 20-I3b).
+# player, no arithmetic, T20 slice 20-I3b; combat_drain.cc: the drain and
+# the deferred frees, no arithmetic, T20 slice 20-F2).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
     r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
     r"|watcher_native|combat_raw_reads|row_register|kernel_session|kernel_drivers|render_feeds"
-    r"|launch_cache|step_drivers|part_slots|set_frames|mirror_globals)\.cc$")
+    r"|launch_cache|step_drivers|part_slots|set_frames|mirror_globals"
+    r"|combat_drain)\.cc$")
 
 
 def _code(text):

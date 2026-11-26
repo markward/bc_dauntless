@@ -3,8 +3,8 @@ C runtime phase 2, T20 slice 20-I3b commit C4; Ruling T20-13 I3-3).
 
 push_set_frame follows the deleted Python statement for statement (CC-5).
 Its order is pinned here by BY-NAME spies on the real Python callouts it
-makes (frames.frame_of, resolve.map_of, native_combat._log_once,
-native_combat.unregister_handle), each gated on the C body's own entry
+makes (frames.frame_of, resolve.map_of, native_combat._log_once), each
+gated on the C body's own entry
 counter (TEST-ONLY test_set_frame_counts()["pushes"]): a spy sees the row
 the C has written so far, so a statement moved past its neighbour is seen.
 """
@@ -323,30 +323,35 @@ def test_a_body_that_raises_while_building_unresolves_the_row(monkeypatch):
     assert _row(pSet)["profile"] == nc.REF_UNREPRESENTABLE
 
 
+def _freeing(h):
+    """Whether row `h`'s free is recorded (THE DRAIN's pending-free list,
+    combat_drain.h)."""
+    return h in [e[0] for e in nc.pending_frees()]
+
+
 def test_a_replace_re_pushes_each_other_set_finding_the_new_row(monkeypatch):
     """A new map object replaces the Profile row: the old row's free is
-    recorded (unregister_handle, by name, BEFORE the re-push), and each
+    recorded (THE DRAIN's defer_free, C -- T20 slice 20-F2; until then
+    native_combat.unregister_handle by name) BEFORE the re-push, and each
     other set's re-push (a recursion through push_set_frame) finds the new
-    row already registered."""
+    row already registered. Each frame_of call records the table's row and
+    whether the old row's free is recorded yet."""
     first, second, third = _mapped(), _mapped(), _mapped()
     old = _h.test_profiles()["Vesuvi"]
     _drop_maps()
     seen = []
-    _spy(monkeypatch, nc, "unregister_handle", seen,
-         lambda: _h.test_profiles().get("Vesuvi"))
     _spy(monkeypatch, frames, "frame_of", seen,
-         lambda: _h.test_profiles().get("Vesuvi"))
+         lambda: (_h.test_profiles().get("Vesuvi"), _freeing(old)))
     replaces = _h.test_set_frame_counts()["replaces"]
     nc.push_set_frame(second)
     new = _h.test_profiles()["Vesuvi"]
     assert new >= 0 and new != old
     assert _h.test_set_frame_counts()["replaces"] == replaces + 1
-    # The outer push's two frame_of calls see the old row; the free is
-    # recorded with the entry gone; each re-push (three sets: the second
-    # among them) sees the new row.
-    assert seen[:3] == [("frame_of", old), ("frame_of", old),
-                        ("unregister_handle", None)]
-    assert seen[3:] == [("frame_of", new)] * 6
+    # The outer push's two frame_of calls see the old row, its free not yet
+    # recorded; each re-push (three sets: the second among them) sees the
+    # new row and the old row's free recorded.
+    assert seen[:2] == [("frame_of", (old, False))] * 2
+    assert seen[2:] == [("frame_of", (new, True))] * 6
     assert [_row(s)["profile"] for s in (first, second, third)] == [new] * 3
 
 
@@ -417,13 +422,12 @@ def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
     old entry leaves (CPA-53; fix round 1, review X m-3): a push that loses
     the main thread before its replace refuses it (RuntimeError) with
     nothing written -- the old entry still in the table, no free recorded
-    (unregister_handle, by name, never called), no Profile row made, no
+    (THE DRAIN's pending-free list unchanged), no Profile row made, no
     other set pushed."""
     first, second = _mapped(), _mapped()
     _drop_maps()
     old = _h.test_profiles(True)["profiles"]["Vesuvi"]
-    unregistered = []
-    monkeypatch.setattr(nc, "unregister_handle", unregistered.append)
+    assert not _freeing(old[1])
     rows = len(_h.combat_row_objects())
     profile_rows = _h.combat_kind_count(nc._kind("Profile")) \
         if hasattr(_h, "combat_kind_count") else None
@@ -448,7 +452,7 @@ def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
     assert len(calls) == 2
     got = _h.test_profiles(True)["profiles"]["Vesuvi"]
     assert got[1] == old[1] and got[0] is old[0]
-    assert unregistered == []
+    assert not _freeing(old[1])
     assert len(_h.combat_row_objects()) == rows
     if profile_rows is not None:
         assert _h.combat_kind_count(nc._kind("Profile")) == profile_rows

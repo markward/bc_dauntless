@@ -1075,6 +1075,13 @@ void touch() {
     release_held();
 }
 
+int offmain_drain() {
+    PyObject* r = offmain_drain_fn(nullptr, nullptr);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
 int install(PyObject* module) {
     if (intern_names() < 0) return -1;
     if (table_type() == nullptr) return -1;

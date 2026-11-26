@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <deque>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "cxx_errors.h"
 #include "gil_guard.h"
@@ -179,18 +181,33 @@ void clear() {
 }
 
 py::list pending() {
+    // CPA-66: the records' references are taken out of the queue FIRST
+    // (no Python runs, no allocation of a Python object), then the answer
+    // is built: building it allocates, a collection may run there, and its
+    // Python may append to (or drain, or clear) the queue -- never the
+    // records this read began with.
+    std::vector<std::pair<PyObject*, PyObject*>> taken;
+    taken.reserve(queue().size());
+    for (const Record& r : queue()) {
+        Py_INCREF(r.ref);
+        Py_INCREF(r.label);
+        taken.emplace_back(r.ref, r.label);
+    }
+    struct Release {
+        std::vector<std::pair<PyObject*, PyObject*>>& t;
+        ~Release() {
+            for (auto& [ref, label] : t) {
+                Py_XDECREF(ref);
+                Py_XDECREF(label);
+            }
+        }
+    } release_all{taken};
     py::list out;
-    // No Python runs between two reads of the queue but the list's own
-    // allocations; index by position and re-check the size each time.
-    for (std::size_t i = 0; i < queue().size(); ++i) {
-        PyObject* ref = queue()[i].ref;
-        PyObject* label = queue()[i].label;
-        Py_INCREF(ref);
-        Py_INCREF(label);
-        PyObject* owner = PyWeakref_GetObject(ref);  // borrowed
+    for (auto& [ref, label] : taken) {
+        PyObject* owner = PyWeakref_GetObject(ref);  // borrowed; None: gone
+        if (owner == nullptr) throw py::error_already_set();
         py::object o = py::reinterpret_borrow<py::object>(owner);
-        out.append(py::make_tuple(o, py::reinterpret_steal<py::object>(label)));
-        Py_DECREF(ref);
+        out.append(py::make_tuple(o, py::reinterpret_borrow<py::object>(label)));
     }
     return out;
 }
@@ -238,6 +255,10 @@ int defer_call(PyObject* owner, PyObject* fn, PyObject* arg, const char* label) 
 }
 
 bool nonempty() { return !queue().empty(); }
+
+Py_ssize_t drain_records(PyObject* on_error) { return drain(on_error); }
+
+void clear_records() { clear(); }
 
 void install(py::module_& m) {
     m.def("offmain_pending", &pending,

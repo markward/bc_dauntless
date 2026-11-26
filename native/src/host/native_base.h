@@ -71,7 +71,9 @@
 
 #include <Python.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include <pybind11/pybind11.h>
 
@@ -162,9 +164,39 @@ void drop_handle(PyObject* o, std::int64_t h);
 void record_free(std::int64_t h, std::int64_t xi, std::int64_t xg) noexcept;
 bool any_pending_free();
 
+// One recorded free: (row handle, transform slot index, its generation),
+// -1 for none.
+struct PendingFree {
+    std::int64_t h;
+    std::int64_t xi;
+    std::int64_t xg;
+};
+
+// The drain's side of the list (combat_drain.h; T20 slice 20-F2). No Python
+// runs in any of these.
+//   take_frees(out): the whole list moved into `out` (emptied first), the
+//     live list left empty (a dealloc meanwhile appends to it, never to
+//     the batch);
+//   requeue_frees(batch, from): batch[from:] back IN FRONT of the live
+//     list, in order (an apply raised);
+//   recycle_frees(buf): a drained batch's buffer, emptied, kept as the
+//     next take's spare (so recording after a take does not allocate);
+//   copy_frees(): the list as it is, copied (a read);
+//   pending_free_count(): its length;
+//   count_applied(): one entry applied by a drain, counted by the thread
+//     that applied it (combat_row_free_counts' "applied_main" /
+//     "applied_off_main", the same thread rule as "recorded_off_main").
+void take_frees(std::vector<PendingFree>& out);
+void requeue_frees(const std::vector<PendingFree>& batch, std::size_t from);
+void recycle_frees(std::vector<PendingFree>& buf);
+std::vector<PendingFree> copy_frees();
+std::size_t pending_free_count();
+void count_applied() noexcept;
+
 // Registers NativeBase and the bindings over it and the pending-free list
-// (handle_of, native_*, combat_defer_free, combat_take_frees, ...) on the
-// module. Called once from host_bindings.cc's module init.
+// (handle_of, native_*, combat_pending_free_count, combat_row_free_counts)
+// on the module; the list's recording, reading and draining bindings are
+// combat_drain.h's. Called once from host_bindings.cc's module init.
 void install(pybind11::module_& m);
 
 }  // namespace dauntless::host::native_base

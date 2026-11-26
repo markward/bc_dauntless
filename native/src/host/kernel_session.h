@@ -37,6 +37,7 @@
 
 #include <pybind11/pybind11.h>
 
+#include "combat_drain.h"
 #include "dauntless/combat/mirror.h"
 #include "effect_drain.h"
 #include "launch_cache.h"
@@ -122,7 +123,6 @@ struct Host {
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
     PyObject *s_enabled;
-    PyObject *s_drain;
     PyObject *s_App, *s_g_kUtopiaModule;
     PyObject *s_GetGameTime, *s_game_time, *s_depth;
     PyObject *s_active, *s_k1_compute, *s_k1_compute_enter;
@@ -158,8 +158,8 @@ std::int64_t as_handle(PyObject* slot);
 // §2.4): native_combat._require_live's text, `_enabled` read in place.
 void require_configured(Host& h);
 
-// Whether the entry calls drain(): a recorded row free (native_base.h) or a
-// non-empty off-main queue (offmain_queue.h).
+// Whether the entry calls THE DRAIN (combat_drain.h, its C): a recorded row
+// free (native_base.h) or a non-empty off-main queue (offmain_queue.h).
 bool drain_due();
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
@@ -196,10 +196,10 @@ void resolve_stale_from_entry(PyObject* ships);
 template <class ShipsOf>
 Clocks entry(Host& h, ShipsOf&& ships_of) {
     require_configured(h);
-    // The callees' names interned here, each once (a literal the source
-    // guard resolves in this file; Host's are kernel_session.cc's).
-    static PyObject* const n_drain = pyhelp::intern("drain");
-    if (drain_due()) call_global(h.nc_d, n_drain, {});
+    // THE DRAIN when due, its C (combat_drain.h; T20 slice 20-F2: no
+    // longer native_combat.drain by name).
+    if (drain_due())
+        dauntless::host::combat_drain::drain(dauntless::host::combat_drain::Site::K1Entry, false);
     // The launch cache's check and refresh are C (launch_cache.h; T20 slice
     // 20-I2a: no longer native_combat._pulse_stale / weapon_subsystems.
     // _pulse_modules read in place and _refresh_stale_launches by name).

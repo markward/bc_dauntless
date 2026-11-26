@@ -1646,11 +1646,15 @@ _KERNEL_SITE_FLOORS = {
     # (T20 slice 20-I3a: K2's step-6 resolve_stale_part_slots by name left
     # here, kernel_session.h's K1 entry one and render_feeds.cc's and
     # step_drivers.cc's below: each driver calls the C sweep directly.)
-    "native/src/host/kernel_drivers.cc": (49, 11),
+    # (T20 slice 20-F2: the K2 and K0 drivers' native_combat.drain by name
+    # left: they call THE DRAIN's C, combat_drain.h.)
+    "native/src/host/kernel_drivers.cc": (47, 9),
     # (T20 slice 20-I3a: the K1 entry's part check is C, part_slots.h --
     # its `_part_swept` / `_part_gen` / `_part_pending` reads left.)
     "native/src/host/kernel_session.cc": (27, 11),
-    "native/src/host/kernel_session.h": (1, 1),
+    # (kernel_session.h: T20 slice 20-F2 took its last by-name site, the K1
+    # entry's native_combat.drain -- it calls THE DRAIN's C -- so its floor
+    # (1, 1) is gone with it.)
     # The render feeds (T20 slice 20-I1b): native_combat._log_once and
     # resolve_stale_part_slots by name, and the three feeds' callouts.
     # (T20 slice 20-I2b: the `_k3_proj` read left with the Python K3
@@ -1670,7 +1674,8 @@ _KERNEL_SITE_FLOORS = {
     # step_memo.forget_tables), K4's (damage_eligibility, its three
     # constants, set_current), the player's GetContainingSet (c_call0) and
     # the scan's attribute reads.
-    "native/src/host/step_drivers.cc": (21, 5),
+    # (T20 slice 20-F2: K3's native_combat.drain by name left.)
+    "native/src/host/step_drivers.cc": (20, 4),
     # THE PART STATE (T20 slice 20-I3a): native_combat._enabled by name
     # (the bump's push); the pose table's part_pose.IDENTITY, `_parts_
     # detached` and the poses' dict methods; native_combat._log_once,
@@ -1681,12 +1686,14 @@ _KERNEL_SITE_FLOORS = {
     # and its .get on a dict that is no exact dict.)
     "native/src/host/part_slots.cc": (24, 1),
     # THE SET FRAMES AND THE PROFILE TABLE (T20 slice 20-I3b): frames.
-    # frame_of, resolve.map_of, native_combat._log_once / unregister_handle
-    # / available by name (callout.h); the frame's, map's, bodies' and
+    # frame_of, resolve.map_of, native_combat._log_once / available by
+    # name (callout.h); the frame's, map's, bodies' and
     # Profile's attributes (set_frames::attr), as often as the Python read
     # them; an exception type's __name__. (Fix: `from engine.systems import
-    # frames / resolve` as the package's attribute, from_import.)
-    "native/src/host/set_frames.cc": (35, 0),
+    # frames / resolve` as the package's attribute, from_import.) (T20 slice
+    # 20-F2: the replace's native_combat.unregister_handle by name left: it
+    # records the free through THE DRAIN's C defer, combat_drain.h.)
+    "native/src/host/set_frames.cc": (34, 0),
     # THE GLOBALS TABLE (T20 slice 20-I3b, commit C5): each module bound
     # where the Python imported it, the rows' attributes (kRows data,
     # UNRESOLVED_ALLOW), native_combat._enabled, the current game's
@@ -1694,6 +1701,11 @@ _KERNEL_SITE_FLOORS = {
     # push_player's native_combat._enabled. Fix: each import as the
     # package's attribute, from_import.)
     "native/src/host/mirror_globals.cc": (22, 0),
+    # THE DRAIN (T20 slice 20-F2, combat_drain.h): native_combat._log_once
+    # (the bound's line, the boundary's skipped drain), available and
+    # _queued_push_raised by name, and engine.appc.transform_store.get_store
+    # (pending_frees' store), through callout.h.
+    "native/src/host/combat_drain.cc": (5, 0),
 }
 
 

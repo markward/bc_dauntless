@@ -359,10 +359,11 @@ _K1_OVERLAY = []
 def _k1_entry_globals():
     """`_k1_entry`'s: `_refresh_stale_launches` is the launch cache's C
     refresh (native/src/host/launch_cache.h; T20 slice 20-I2a deleted the
-    native_combat name, the K1 entry calls the C directly) and
+    native_combat name, the K1 entry calls the C directly),
     `resolve_stale_part_slots` the part state's C sweep (part_slots.h; T20
-    slice 20-I3a: the K1 entry calls it directly), the rest native_combat's
-    live globals."""
+    slice 20-I3a: the K1 entry calls it directly) and `drain` THE DRAIN's
+    C (combat_drain.h; T20 slice 20-F2: the K1 entry calls it directly),
+    the rest native_combat's live globals."""
     if not _K1_OVERLAY:
         import _dauntless_host as _host
         live = native_combat.__dict__
@@ -371,6 +372,10 @@ def _k1_entry_globals():
                   # entry calls it directly, and the name is the alias of
                   # this very C entry.
                   "resolve_stale_part_slots": _host.part_resolve_stale,
+                  # THE DRAIN (combat_drain.h; T20 slice 20-F2): the K1
+                  # entry calls its C directly, and native_combat.drain is
+                  # the alias of this very binding.
+                  "drain": _host.combat_drain,
                   "__builtins__": live["__builtins__"],
                   "__name__": live["__name__"]}
         _K1_OVERLAY.append(_K1Overlay(live, frozen))

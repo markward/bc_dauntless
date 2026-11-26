@@ -168,6 +168,11 @@ OFF_MAIN = [
     # The player and the severed names (T20 slice 20-I3b commit C6).
     ("push_player", lambda: _h.player_push()),
     ("push_art_detached", lambda: _h.part_push_art_detached(_armed_parts.ship)),
+    # THE DRAIN's clear and its bound's TEST-ONLY setter (combat_drain.h;
+    # T20 slice 20-F2). (The drain itself is no refusal: off the main thread
+    # it returns, nothing run -- tests/unit/test_combat_drain_native.py.)
+    ("combat_discard_pending_rows", lambda: _h.combat_discard_pending_rows()),
+    ("test_set_pending_frees_warn", lambda: _h.test_set_pending_frees_warn(0)),
 ]
 
 
@@ -179,6 +184,15 @@ def _launch_state(stale):
             "pulse_params": {"door.pulse": (1, 3.0, 8.0)},
             "pulse_modules": {"door.pulse": sys},
             "stale": stale}
+
+
+class _Owner:
+    pass
+
+
+def _armed_drain():
+    """THE DRAIN's armed state's holder: the queued record's owner (the
+    queue holds it weakly), released at the test's end."""
 
 
 def _armed_marks():
@@ -275,19 +289,16 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
         door, call, monkeypatch):
     """CPA-53: off the main thread each refuses with ITS door's RuntimeError
     before anything is written or run: THE IIDS CACHE and every sent key
-    unchanged, the armed hook still armed, the drivers' first callout
-    (native_combat.drain, by name) never reached, no session counted, THE
-    LAUNCH CACHE (its caches, its window, its counts) as armed, THE STEP
-    STATE (its scan, its roster read, the native serial) as held."""
+    unchanged, the armed hook still armed, the drivers' first call (THE
+    DRAIN, C since T20 slice 20-F2: its site counters) never reached, no
+    session counted, THE LAUNCH CACHE (its caches, its window, its counts)
+    as armed, THE STEP STATE (its scan, its roster read, the native serial)
+    as held, THE DRAIN's pending free, queued record and bound as armed."""
     import threading
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
              "beam_sent": 4}
     _h.test_iids_state(set=armed)
     _h.test_set_driver_hook("k2.next", _noop)
-    drained = []
-    real_drain = nc.drain
-    monkeypatch.setattr(nc, "drain", lambda *a, **k: (drained.append(1),
-                                                      real_drain(*a, **k)))
     # THE STEP STATE held: a roster read and a scan (every step door would
     # drop, replace or re-take one).
     nc.tick_ships()
@@ -325,6 +336,17 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     parts = _armed_parts()
     _armed_parts.ship.__dict__["_parts_detached"] = {"armed wing"}
     _h.combat_set_art_detached(_armed_parts.h, ["stale"])
+    # THE DRAIN armed (combat_drain.h): a pending free and a queued record
+    # (the discard would drop both), and the bound at 1000 (the setter's
+    # door writes 0, which would log the next free).
+    _armed_drain.owner = _Owner()
+    _h.test_offmain_enqueue(_armed_drain.owner, lambda o, a: None, None,
+                            "armed")
+    _h.test_set_pending_frees_warn(1000)
+    nc.defer_free()
+    frees, pushes = nc.pending_frees(), nc.pending_pushes()
+    assert frees and pushes and len(frees) < 999
+    drains = _h.test_drain_sites()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -334,7 +356,14 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
         _h.test_set_main_ident(None)
     assert _h.test_iids_state() == armed
     assert _h.test_set_driver_hook("k2.next", None) is _noop
-    assert drained == []
+    assert _h.test_drain_sites() == drains
+    # (A collection meanwhile may record more frees: behind these.)
+    assert nc.pending_frees()[:len(frees)] == frees
+    assert nc.pending_pushes() == pushes
+    logged = []
+    monkeypatch.setattr(nc, "_log_once", lambda k, m: logged.append(k))
+    nc.defer_free()                         # the bound still 1000
+    assert logged == []
     counts = nc.counts()
     assert (counts["k2_records"], counts["k0_records"]["DONE"],
             counts["k3_runs"], counts["k4_runs"]) == before
@@ -360,6 +389,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.combat_iids_forget()
     _h.test_launch_cache(set=_launch_state(False) | {
         "tube": {}, "pulse_params": {}, "pulse_modules": {}})
+    _h.test_set_pending_frees_warn(None)
+    _h.offmain_queue_clear()
+    _armed_drain.owner = None
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

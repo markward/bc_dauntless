@@ -105,6 +105,11 @@ std::uint64_t epoch();
 // Move the epoch, and drop the table C holds: it is stale.
 void touch();
 
+// proximity_offmain_drain()'s body (the drain's step 2, combat_drain.h; T20
+// slice 20-F2): an off-main retrigger settled (the table dropped). Main
+// thread only (RuntimeError off it). 0, or -1 with a Python error.
+int offmain_drain();
+
 // The store's report over a table's arrays from `start`, appended to `out`,
 // with the GIL released (ComputeSite::ProxReport). Defined in
 // host_bindings.cc beside released_compute. False with a Python error set

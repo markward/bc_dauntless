@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "callout.h"
+#include "combat_drain.h"
 #include "combat_write_apply.h"  // rowobj: THE ROW OBJECT TABLE
 #include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
@@ -196,22 +197,19 @@ int push_all(PyObject* obj, std::int64_t h) {
 // deleted native_combat._part_registered's C body). 0 or -1.
 int part_registered(PyObject* obj, std::int64_t h) { return part_slots::registered_c(obj, h); }
 
-// The failed registration's row: its free recorded (`native_combat.
-// defer_free(h)`, read now), the error that failed it kept. When the
-// record itself raises, that error is the one raised.
+// The failed registration's row: its free recorded (THE DRAIN's
+// defer_free, its C -- combat_drain.h; T20 slice 20-F2: no longer
+// native_combat.defer_free by name), the error that failed it kept. When
+// the record itself raises, that error is the one raised.
 void free_unbound(std::int64_t h) {
     PyObject *t, *v, *tb;
     PyErr_Fetch(&t, &v, &tb);
-    PyObject* hv = PyLong_FromLongLong(h);
-    PyObject* r = hv != nullptr ? callout::call_mod(kNativeCombat, "defer_free", {hv}) : nullptr;
-    Py_XDECREF(hv);
-    if (r == nullptr) {
+    if (dauntless::host::combat_drain::defer_free(h, -1, -1) < 0) {
         Py_XDECREF(t);
         Py_XDECREF(v);
         Py_XDECREF(tb);
         return;
     }
-    Py_DECREF(r);
     PyErr_Restore(t, v, tb);
 }
 

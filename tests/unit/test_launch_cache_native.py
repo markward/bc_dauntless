@@ -68,11 +68,13 @@ def test_the_frozen_k1_entry_calls_the_c_refresh():
     assert g["_refresh_stale_launches"] is _h.launch_refresh_stale_launches
     assert "_refresh_stale_launches" in dict.keys(g)
     assert g["drain"] is nc.drain
+    # (bound in the overlay to THE DRAIN's C: T20 slice 20-F2, CC-2)
+    assert g["drain"] is _h.combat_drain
+    assert "drain" in dict.keys(g)
     assert g["resolve_stale_part_slots"] is nc.resolve_stale_part_slots
     # (bound in the overlay to the C sweep: T20 slice 20-I3a, CC-2)
     assert g["resolve_stale_part_slots"] is _h.part_resolve_stale
     assert "resolve_stale_part_slots" in dict.keys(g)
-    assert "drain" not in dict.keys(g)
     # The overlay reads the live name at the call, a patch included.
     with pytest.MonkeyPatch.context() as mp:
         mark = object()
@@ -336,16 +338,25 @@ def test_the_k1_refresh_closes_the_window_before_the_module_comparison(
     assert _h.test_launch_cache()["stale"] is False
 
 
-def _spy_by_name(monkeypatch, name, seen, gate):
-    """Spy native_combat.<name> (the C drivers call it by name): each call
-    records (the window as it was, gate())."""
-    real = getattr(nc, name)
+class _DrainOwner:
+    pass
 
-    def spy(*args, **kw):
-        st = _h.test_launch_cache()
-        seen.append((st["stale"], gate(st)))
-        return real(*args, **kw)
-    monkeypatch.setattr(nc, name, spy)
+
+def _spy_drain(site, seen, gate):
+    """THE DRAIN is C (combat_drain.h; T20 slice 20-F2): a driver's drain
+    is seen through a queued record's own writer, which that drain runs,
+    gated on the drain's C site counter (TEST-ONLY test_drain_sites()):
+    each run records (the window as it was, gate()). Returns the record's
+    owner (held weakly by the queue: the caller keeps it)."""
+    at = _h.test_drain_sites()[site]
+    owner = _DrainOwner()
+
+    def replay(o, a):
+        if _h.test_drain_sites()[site] > at:
+            st = _h.test_launch_cache()
+            seen.append((st["stale"], gate(st)))
+    _h.test_offmain_enqueue(owner, replay, None, "drain_spy")
+    return owner
 
 
 def test_k2_closes_the_window_between_its_drain_and_its_part_resolve(
@@ -354,14 +365,15 @@ def test_k2_closes_the_window_between_its_drain_and_its_part_resolve(
     K1 entry before it, K2 closes it itself -- after its drain (step 2) and
     BEFORE its own resolve_stale_part_slots (step 6). Both spied by name;
     the resolve gated on the C site counter test_part_resolve_sites()["k2"]
-    (K2's own call), the window's close on the refresh's site counter."""
+    (K2's own call), the window's close on the refresh's site counter. (The
+    drain is C since T20 slice 20-F2: seen through a queued record its own
+    drain runs, _spy_drain.)"""
     nc.refresh_stale_pulse_params()
     nc.mark_pulse_stale()
     n = _h.test_launch_cache()["sites"]["refresh_all"]
     k2_before = _h.test_part_resolve_sites()["k2"]
     drains, resolves = [], []
-    _spy_by_name(monkeypatch, "drain", drains,
-                 lambda st: st["sites"]["refresh_all"])
+    owner = _spy_drain("k2", drains, lambda st: st["sites"]["refresh_all"])
     real = nc.resolve_stale_part_slots
 
     def resolve(*args, **kw):
@@ -371,8 +383,9 @@ def test_k2_closes_the_window_between_its_drain_and_its_part_resolve(
         return real(*args, **kw)
     driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
     assert nc.k2_phasers([], 1.0 / 60.0, None) is True
-    assert drains[0] == (True, n), drains
+    assert drains == [(True, n)], drains
     assert resolves == [(False, n + 1)], resolves
+    del owner
     assert _h.test_launch_cache()["stale"] is False
 
 
@@ -381,8 +394,10 @@ def test_the_k1_entry_drains_then_refreshes_the_launches_then_resolves(
     """THE K1 ENTRY (kernel_session.h entry): its drain, then the launch
     cache's refresh, then the part resolve -- each only when it has work,
     all three made to have it here (a pending free, the window open, a
-    bumped part generation). drain and resolve_stale_part_slots spied by
-    name, gated on the refresh's comparison site counter."""
+    bumped part generation). The drain seen through a queued record its own
+    drain runs (THE DRAIN is C since T20 slice 20-F2: _spy_drain), the
+    resolve through its interpose point, both gated on the refresh's
+    comparison site counter."""
     nc.refresh_stale_pulse_params()
     nc.mark_pulse_stale()
     nc.defer_free()                         # a free naming nothing
@@ -390,7 +405,7 @@ def test_the_k1_entry_drains_then_refreshes_the_launches_then_resolves(
     n = _h.test_launch_cache()["sites"]["compare"]
     drains, resolves = [], []
     gate = lambda st: st["sites"]["compare"]  # noqa: E731
-    _spy_by_name(monkeypatch, "drain", drains, gate)
+    owner = _spy_drain("k1_entry", drains, gate)
     real = nc.resolve_stale_part_slots
 
     def resolve(ships):
@@ -403,6 +418,7 @@ def test_the_k1_entry_drains_then_refreshes_the_launches_then_resolves(
     assert drains == [(True, n)], drains
     assert resolves == [(False, n + 1)], resolves
     assert _h.test_launch_cache()["sites"]["compare"] == n + 1
+    del owner
 
 
 # ── Behaviour pins ──────────────────────────────────────────────────────────

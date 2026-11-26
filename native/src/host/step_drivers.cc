@@ -21,6 +21,7 @@
 #include <pybind11/stl.h>
 
 #include "callout.h"
+#include "combat_drain.h"
 #include "combat_write_apply.h"
 #include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
@@ -465,7 +466,9 @@ PyObject* k3_walk(Host& h, PyObject* si, PyObject* pins) {
 PyObject* k3_run(double dt, PyObject* si) {
     Host& h = ks::host();
     ks::require_configured(h);
-    call_global(h.nc_d, nm("drain"), {});         // a session start (ruling R2)
+    // A session start (ruling R2): THE DRAIN, its C (combat_drain.h; T20
+    // slice 20-F2: no longer native_combat.drain by name).
+    dauntless::host::combat_drain::drain(dauntless::host::combat_drain::Site::K3, false);
     own(co::module("engine.appc.projectiles"));   // k3_snapshot_stock
     Ref st = current_scan(h);
     table_current();

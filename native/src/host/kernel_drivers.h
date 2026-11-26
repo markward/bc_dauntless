@@ -13,7 +13,8 @@
 // planet_instances=None) -> True, in this order:
 //   0. off the main thread: RuntimeError (store_offmain.h; CPA-53);
 //   1. require_configured (native_combat._require_live's RuntimeError);
-//   2. native_combat.drain(), by name, EVERY step (the session-start drain
+//   2. THE DRAIN (combat_drain.h; its C since T20 slice 20-F2, no longer
+//      native_combat.drain by name), EVERY step (the session-start drain
 //      point, ruling R2: its off-main drains run before its early-out);
 //   3. engine.host_loop imported when it is not;
 //   4. the ships' Object handles (combat_k2_scan_rows: -1 no row);
@@ -64,7 +65,7 @@
 //
 // THE K0 STEP, combat_k0_weapons(ships, dt) (native_combat.k0_weapons, its
 // alias; Ruling T20-6 D-IF-1): off the main thread RuntimeError; require_
-// configured; native_combat.drain() by name; `ships` as a list; the clock
+// configured; THE DRAIN (combat_drain.h, its C); `ships` as a list; the clock
 // read ONCE, weapon_subsystems._game_time() by name (WSM D5: not the K1
 // clocks); combat_k0_begin(ships, dt, now); then inside the session's own
 // deferral, its compute taken after it raised or not (_compute_taken(0)):
@@ -100,6 +101,8 @@
 // test_set_driver_hook(None) disarms every point). An unarmed point is one
 // null check. Two kinds:
 //   * notify / supply: "k2.after_part_resolve" calls fn() after step 6;
+//     "drain.applied" calls fn() in every drain past its session check,
+//     before the frees (combat_drain.h; T20 slice 20-F2);
 //     "k2.applier_resolver" calls fn() and installs its result as the
 //     applier context's second slot (the resolver) in place of None;
 //   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon", "k0.next",
@@ -246,6 +249,10 @@ enum class Hook : int {
     // fn(ship) in place of the C resolution.
     PartsResolveStale,
     PartsResolve,
+    // THE DRAIN's notify point (combat_drain.h; T20 slice 20-F2, CC-3):
+    // fn() at the start of every drain past its session check, before the
+    // frees.
+    DrainApplied,
     kCount
 };
 

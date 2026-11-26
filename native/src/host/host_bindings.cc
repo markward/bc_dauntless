@@ -75,6 +75,7 @@
 #include "presentation_rng.h"
 #include "game_rng.h"
 #include "offmain_queue.h"
+#include "combat_drain.h"
 #include "row_register.h"
 #include "store_offmain.h"
 #include "frames_rows.h"
@@ -8753,6 +8754,15 @@ int set_handle(PyObject* obj, long long handle) {
         return -1;
     }
 }
+int offmain_drain() {
+    try {
+        dauntless::host::store_offmain::require_main("set_index_offmain_drain");
+        return dauntless::host::frames_rows::settle_members(::si::host().order) ? 1 : 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
 }  // namespace dauntless::host::set_index
 
 // ── The fire path's fallbacks, counted (Stage 5b, spec B13) ─────────────────
@@ -16881,6 +16891,35 @@ py::object k4_eligible(std::int64_t player, std::int64_t max_count, double prox_
 
 }  // namespace dauntless::host::kbind
 
+// combat_unregister's body (combat_drain.h; T20 slice 20-F2: the drain's
+// free calls it directly). Throws as the binding raised: std::logic_error
+// inside a released compute, the mirror's refusal for a freed or stale
+// handle.
+namespace dauntless::host::combat_drain {
+void unregister_row(std::int64_t h) {
+    namespace cb = dauntless::combat;
+    // THE COMPUTE TRIPWIRE first (mirror.h): nothing below may change while
+    // a released compute runs.
+    cb::refuse_during_compute("combat_unregister");
+    // Its launch module first, so a throwing unregister (a freed or stale
+    // handle) cannot keep the reference.
+    k1_launch_module_release(h);
+    cb::collision_store().forget(cb::kCollObject, h);
+    // The render feed's per-handle state (render_feed.h): the ship cache's
+    // iids of this row, the glow states and the emitter registrations
+    // naming it (as the ship or a region's / an emitter's subsystem) and its
+    // dark flag.
+    cb::ship_feed_cache().forget_handle(h);
+    cb::glow_cache().forget_handle(h);
+    cb::emitter_store().forget_handle(h);
+    cb::dark_state().forget(h);
+    // Its row object entry (combat_write_apply.h): from here the handle
+    // finds nothing, the object alive or not.
+    dauntless::host::rowobj::forget(h);
+    cb::mirror().unregister_row(h);
+}
+}  // namespace dauntless::host::combat_drain
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -22602,6 +22641,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return -1;
         });
     dauntless::host::offmain_queue::install(m);
+    // THE DRAIN and the deferred frees (combat_drain.h; T20 slice 20-F2).
+    dauntless::host::combat_drain::install(m);
     // ROW REGISTRATION and THE PENDING LIST (row_register.h).
     dauntless::host::row_register::install(m);
     // THE KERNEL DRIVERS (kernel_drivers.h; T20 slice 20-I1a).
@@ -23200,10 +23241,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "set_index_offmain_drain).");
     m.def("set_index_offmain_drain",
           [] {
-              dauntless::host::store_offmain::require_main(
-                  "set_index_offmain_drain");
-              return dauntless::host::frames_rows::settle_members(
-                  si::host().order);
+              const int r = dauntless::host::set_index::offmain_drain();
+              if (r < 0) throw py::error_already_set();
+              return r == 1;
           },
           "Settle the Set rows' membership an off-main set order push "
           "deferred (frames_rows.h; native_combat.drain()): true when one "
@@ -23643,28 +23683,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_rows_clear", [] { dauntless::host::rowobj::clear(); },
               "Empty the row object table and set every live object's handle "
               "back to -1, row-less from here (native_combat.forget_rows).");
-        m.def("combat_unregister",
-              [](std::int64_t h) {
-                  // THE COMPUTE TRIPWIRE first (mirror.h): nothing below
-                  // may change while a released compute runs.
-                  cb::refuse_during_compute("combat_unregister");
-                  // Its launch module first, so a throwing unregister (a
-                  // freed or stale handle) cannot keep the reference.
-                  k1_launch_module_release(h);
-                  cb::collision_store().forget(cb::kCollObject, h);
-                  // The render feed's per-handle state (render_feed.h): the
-                  // ship cache's iids of this row, the glow states and the
-                  // emitter registrations naming it (as the ship or a
-                  // region's / an emitter's subsystem) and its dark flag.
-                  cb::ship_feed_cache().forget_handle(h);
-                  cb::glow_cache().forget_handle(h);
-                  cb::emitter_store().forget_handle(h);
-                  cb::dark_state().forget(h);
-                  // Its row object entry (combat_write_apply.h): from here
-                  // the handle finds nothing, the object alive or not.
-                  dauntless::host::rowobj::forget(h);
-                  cb::mirror().unregister_row(h);
-              });
+        m.def("combat_unregister", &dauntless::host::combat_drain::unregister_row,
+              py::arg("handle"),
+              "Free row `handle` now, with its launch module, collision, "
+              "render-feed and row object entries (the drain's free calls the "
+              "same C body: combat_drain.h).");
         m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
             if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_f") < 0) throw py::error_already_set();
             cb::mirror().set_f(h, fld(f), v);

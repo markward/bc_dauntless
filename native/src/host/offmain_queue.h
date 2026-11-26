@@ -4,8 +4,9 @@
 // F-5; our design). The writes to data a released compute reads that a
 // thread other than the main thread may REALLY make (ruling AB-2: queued
 // when a real off-main caller exists, refused otherwise) are recorded here
-// and applied by the main thread's drain (native_combat.drain, after the
-// pending frees), in the order recorded across every kind. Everything else
+// and applied by the main thread's drain (combat_drain.h, after the
+// pending frees; native_combat.drain is its alias), in the order recorded
+// across every kind. Everything else
 // that writes that data refuses off the main thread and records nothing.
 //
 // The writes with a real off-main caller, and their records:
@@ -83,6 +84,17 @@ int defer_call(PyObject* owner, PyObject* fn, PyObject* arg, const char* label);
 // Whether anything is recorded (K1's entry, StartFiring's prescan: a write
 // is behind its row). The GIL held.
 bool nonempty();
+
+// The drain's step (combat_drain.h; T20 slice 20-F2): the records present
+// now, oldest first, each applied BEFORE it leaves; a record whose apply
+// raises an Exception calls on_error(site, label, exception) and the drain
+// carries on. The records applied, or -1 with a Python error. The caller
+// is the main thread (it checks); the GIL held.
+Py_ssize_t drain_records(PyObject* on_error);
+
+// Every record dropped unapplied (combat_drain.h's forget_rows discard).
+// The GIL held.
+void clear_records();
 
 void install(pybind11::module_& m);
 

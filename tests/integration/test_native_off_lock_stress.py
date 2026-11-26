@@ -372,15 +372,11 @@ def _arm(monkeypatch, churn):
         # freed by a collection the churn thread made): the native record's
         # own off-main count (Stage 7e: a token's dealloc runs no Python, so
         # there is nothing to spy on), read as a delta after the run.
-        off_main_base = _h.combat_row_free_counts()["recorded_off_main"]
-        # Where frees are APPLIED: only a drain, on the main thread.
-        scene.applied_frees = {True: 0, False: 0}     # off main -> count
-        apply_free = nc._apply_free
-
-        def apply_free_spy(*a, _orig=apply_free):
-            scene.applied_frees[threading.get_ident() != _MAIN] += 1
-            return _orig(*a)
-        mp.setattr(nc, "_apply_free", apply_free_spy)
+        free_base = _h.combat_row_free_counts()
+        off_main_base = free_base["recorded_off_main"]
+        # Where frees are APPLIED: only a drain, on the main thread. THE
+        # DRAIN is C (combat_drain.h; T20 slice 20-F2): its own counts, by
+        # the thread that applied each entry, read as deltas after the run.
 
         worker = None
         # The rate writes (I1). K0's first compute call of a rate tick: the
@@ -405,17 +401,26 @@ def _arm(monkeypatch, churn):
                 if worker is not None and not worker.rate_written.is_set():
                     scene.rate_late += 1
                 scene.rate_due = pick
+                # A free naming nothing, so the first drain with no session
+                # open is an applying one (its "drain.applied" point runs):
+                # the drain the check is due at, as when every drain was a
+                # Python call.
+                nc.defer_free()
             return rec
         # The K0 driver is C (T20 slice 20-I1a): its next() is seen
         # through the TEST-ONLY "k0.next" hook point.
         _driver_hook(mp, "k0.next", k0_next_spy)
-        drain = nc.drain
-
-        def drain_spy(*a, _orig=drain, **kw):
+        # The rate check at the first drain that applies after the write
+        # (THE DRAIN is C since T20 slice 20-F2, and the K drivers' session
+        # starts call it directly): its TEST-ONLY "drain.applied" point (on
+        # the main thread, no session open, before the frees) reads the row
+        # before; a record it queues, which that same drain applies after
+        # its frees (combat_drain.h step 6), reads it after.
+        def drain_applied():
             due = scene.rate_due
-            if (due is None or threading.get_ident() != _MAIN
-                    or nc._session_open()):
-                return _orig(*a, **kw)
+            if due is None:
+                return
+            scene.rate_due = None
             bank, rate, old = due
             h = handle_of(bank)
             mirror_before = _h.combat_dump(h)["_recharge_rate"]
@@ -424,14 +429,16 @@ def _arm(monkeypatch, churn):
             main_before = _sm.get(bank, '_recharge_rate')
             python_before = (main_before if worker is None
                              else worker.rate_seen)
-            _orig(*a, **kw)
-            scene.rate_checks.append((
-                scene.tick, scene.label(bank), old.hex(), rate.hex(),
-                mirror_before.hex(), python_before.hex(),
-                _h.combat_dump(h)["_recharge_rate"].hex(),
-                main_before.hex()))
-            scene.rate_due = None
-        mp.setattr(nc, "drain", drain_spy)
+            tick, label = scene.tick, scene.label(bank)
+
+            def after(o, _arg):
+                scene.rate_checks.append((
+                    tick, label, old.hex(), rate.hex(),
+                    mirror_before.hex(), python_before.hex(),
+                    _h.combat_dump(h)["_recharge_rate"].hex(),
+                    main_before.hex()))
+            _h.test_offmain_enqueue(bank, after, None, "rate_check")
+        _driver_hook(mp, "drain.applied", drain_applied)
 
         switch = sys.getswitchinterval()
         gc_was_enabled = gc.isenabled()
@@ -504,8 +511,11 @@ def _arm(monkeypatch, churn):
             if gc_was_enabled:
                 gc.enable()
         scene.seconds = time.perf_counter() - t0
-        scene.off_main_frees = (
-            _h.combat_row_free_counts()["recorded_off_main"] - off_main_base)
+        free_after = _h.combat_row_free_counts()
+        scene.off_main_frees = free_after["recorded_off_main"] - off_main_base
+        scene.applied_frees = {
+            True: free_after["applied_off_main"] - free_base["applied_off_main"],
+            False: free_after["applied_main"] - free_base["applied_main"]}
         assert _h.combat_k1_depth() == 0
         scene.counts = nc.counts()
         scene.effects = effect_queue.counts()
