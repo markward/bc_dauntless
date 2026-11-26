@@ -134,7 +134,8 @@ OFF_MAIN = [
     ("combat_k4_clear_marks", lambda: _h.combat_k4_clear_marks()),
     ("combat_k4_forget_marks", lambda: _h.combat_k4_forget_marks()),
     ("test_k4_mark", lambda: _h.test_k4_mark([])),
-    ("test_k4_player_frame", lambda: _h.test_k4_player_frame(object())),
+    ("test_k4_player_frame",
+     lambda: _h.test_k4_player_frame(_unscanned_player.player)),
 ]
 
 
@@ -156,6 +157,21 @@ def _armed_marks():
     _armed_marks.ship = ship          # alive until the next arming
     _h.test_k4_mark([nc.slot(ship)])
     return _h.test_k4_marked()
+
+
+def _unscanned_player():
+    """A ship in a set the held scan never met (outside the set manager,
+    its frame its own): test_k4_player_frame on the main thread would add
+    that set to the scan's sets."""
+    from engine.appc.sets import SetClass
+    from engine.appc.ships import ShipClass
+    pset = SetClass()
+    pset.SetName("OffMainUnscanned")
+    ship = ShipClass()
+    pset.AddObjectToSet(ship, "OffMainPlayer")
+    _unscanned_player.player = ship   # released at the test's end
+    _unscanned_player.set = pset
+    assert nc._slot_of(pset) not in _h.test_step_state()["step"].sets
 
 
 def _launch_read():
@@ -203,6 +219,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     nc.tick_ships()
     nc.step_scan()
     step = _h.test_step_state()
+    sets = list(step["step"].sets)
+    _unscanned_player()
     # K4's marks held (a mark no door may clear): a live row of the scene's.
     marked = _armed_marks()
     counts = nc.counts()
@@ -232,8 +250,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     after = _h.test_step_state()
     assert after["step"] is step["step"] and after["ships"] is step["ships"]
     assert after == step
+    assert list(after["step"].sets) == sets
     assert _h.test_k4_marked() == marked
     _h.test_k4_mark([])
+    _unscanned_player.player = _unscanned_player.set = None
     nc.clear_step()
     _h.combat_iids_forget()
     _h.test_launch_cache(set=_launch_state(False) | {
