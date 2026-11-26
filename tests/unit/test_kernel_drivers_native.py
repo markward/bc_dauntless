@@ -342,6 +342,34 @@ def _unscanned_player():
     assert nc._slot_of(pset) not in _h.test_step_state()["step"].sets
 
 
+def _armed_explosion_skip(monkeypatch):
+    """THE EXPLOSION TALLY armed (vfx_bindings.h): one blast in a set whose
+    row frame is unresolved, built by the raw torpedo feed viewing another
+    set, counts one `explosion_frames` skip, so a door that zeroes the
+    tally is seen (T20 slice 20-Xa fix round 1; 20-Xa reviews X I-4 / Y I-3
+    (a))."""
+    import App
+    from engine.appc import explosion_lights
+    from engine.appc.sets import SetClass
+    from tests.helpers.unresolved_frame import unresolve_frame
+    view = SetClass()
+    view.SetName("ArmedExplosionView")
+    App.g_kSetManager.AddSet(view, "ArmedExplosionView")
+    lost = SetClass()
+    lost.SetName("ArmedExplosionLost")
+    App.g_kSetManager.AddSet(lost, "ArmedExplosionLost")
+    unresolve_frame(monkeypatch, lost)
+    explosion_lights.register_at((1.0, 0.0, 0.0), lost, size_gu=1.0,
+                                 life_s=5.0)
+    explosion_lights.advance(1.0 / 60.0)
+    _h.vfx_take_explosion_skips()
+    got = _h.combat_torpedo_feed({
+        "view": nc._slot_of(view), "origin": (0.0, 0.0, 0.0),
+        "brightness": 1.0, "light_radius_scale": 1.0, "light_intensity": 1.0,
+        "fade_start": 1.0, "cull": 2.0, "eye": None, "expected_rows": 0})
+    assert got[:2] == (0, 0), got
+
+
 def _armed_torpedo_lights():
     """THE TORPEDO FEED's lights held for the budget (the raw feed run on
     the main thread with a view of no set), so a door that drops the held
@@ -469,6 +497,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     frees, pushes = nc.pending_frees(), nc.pending_pushes()
     assert frees and pushes and len(frees) < 999
     drains = _h.test_drain_sites()
+    # (After _count_a_skip and its feed counts: the torpedo frame entry
+    # takes the explosion tally into the VFX feed's.)
+    _armed_explosion_skip(monkeypatch)
     _armed_torpedo_lights()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
@@ -483,6 +514,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.set_dynamic_lights_budgeted([], (1, 1, 1, 1)) == 0
     with pytest.raises(ValueError, match="no torpedo feed pending"):
         _h.set_dynamic_lights_budgeted([], (1, 1, 1, 1))
+    # The explosion tally still holds its armed skip.
+    assert _h.vfx_take_explosion_skips() == {"explosion_frames": 1}
     assert _h.test_iids_state() == armed
     assert _h.test_set_driver_hook("k2.next", None) is _noop
     assert _h.test_drain_sites() == drains
@@ -639,19 +672,29 @@ def test_a_feed_tally_read_is_the_record_before_any_python_runs(feed):
 def test_a_skip_names_read_is_the_record_before_any_python_runs(
         feed, monkeypatch):
     """CPA-66 (T20 slice 20-Xa; 20-I1b review Y M5 / X M-6): a feed's
-    skip-name read copies its names before it builds the list; a
-    collection's callback that runs the feed with a reason the tally has
-    never seen (it grows the names) does not reach the answer. Called
-    bare."""
+    skip-name read with a collection due inside its list's allocation,
+    whose callback runs the feed and counts one of the tally's OWN reasons
+    meanwhile: the answer is the names as the read began. A REGRESSION
+    PIN, not a mutation-provable one: names_of copies only the fixed names,
+    which no count changes, and no Python runs in its loop, so removing
+    the copy cannot change the answer (20-Xa review Y m-2: N1 / N2
+    survive by construction). The reason is a fixed one (fix round 1,
+    review X I-1: a novel reason grew the process-static tally past every
+    reset and failed a later exact-count test); the counts are reset after.
+    Called bare."""
     read = getattr(_h, "combat_%s_skip_names" % feed)
     want = read()
+    reason = want[0]
     point = "beam.feed" if feed == "beam" else "torpedo.feed"
-    novel = {"xa_novel_reason_%s" % feed: 1}
     if feed == "beam":
-        driver_hooks.hook(monkeypatch, point, lambda ships, ctx: (0, 0, novel))
+        driver_hooks.hook(monkeypatch, point,
+                          lambda ships, ctx: (0, 0, {reason: 1}))
     else:
-        driver_hooks.hook(monkeypatch, point, lambda ctx: (0, 0, novel))
+        driver_hooks.hook(monkeypatch, point, lambda ctx: (0, 0, {reason: 1}))
         driver_hooks.hook(monkeypatch, "torpedo.lights", lambda e, c: None)
+    reset = getattr(nc, "reset_%s_feed_counts" % feed)
+    counts = getattr(nc, "%s_feed_counts" % feed)
+    reset()
     ran = []
 
     def run_meanwhile(phase, _info):
@@ -681,10 +724,13 @@ def test_a_skip_names_read_is_the_record_before_any_python_runs(
         if was_enabled:
             gc.enable()
         del hold, hold_lists
-    assert ran == ["start"]
-    assert got == want
-    counts = getattr(nc, "%s_feed_counts" % feed)()
-    assert counts["skips"].get(next(iter(novel))) == 1      # it did grow
+    try:
+        assert ran == ["start"]
+        assert got == want
+        assert counts()["skips"][reason] == 1                  # it counted
+        assert set(counts()["skips"]) == set(want)             # no growth
+    finally:
+        reset()
 
 
 def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):

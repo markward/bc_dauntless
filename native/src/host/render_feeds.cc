@@ -176,14 +176,18 @@ void count_skips(Host& h, Tally* t, const char* feed, PyObject* got) {
                          PySequence_Fast_GET_SIZE(item.p));
             throw py::error_already_set();
         }
-        PyObject* why = PySequence_Fast_GET_ITEM(item.p, 0);
-        const std::int64_t k = as_i64(PySequence_Fast_GET_ITEM(item.p, 1));
+        // Both HELD (CPA-66; 20-Xa review X m-5): a list item is that
+        // list's own element, and the count's __index__ or the log may
+        // replace it while it is in use.
+        Ref why = borrow(PySequence_Fast_GET_ITEM(item.p, 0));
+        Ref count = borrow(PySequence_Fast_GET_ITEM(item.p, 1));
+        const std::int64_t k = as_i64(count.p);
         if (t != nullptr) {
-            const char* s = PyUnicode_AsUTF8(why);
+            const char* s = PyUnicode_AsUTF8(why.p);
             if (s == nullptr) throw py::error_already_set();
             add(*t, std::string(s), k);
         }
-        log_skip(h, feed, why);
+        log_skip(h, feed, why.p);
     }
 }
 

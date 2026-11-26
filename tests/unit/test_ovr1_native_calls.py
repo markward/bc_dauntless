@@ -686,28 +686,30 @@ def test_silence_and_the_mission_change_read_a_wrappers_stock_owner():
     asked: the teardown filter and its Python twin (mission_change's
     _mission_scoped) read the stock body's owner, as the bus does (T20
     slice 20-Xa, 20-L review X m5; Ruling T20-25 L-3 (a)). The override
-    answers a decoy that is neither the silenced owner nor of a
-    mission-scoped package."""
+    answers a decoy that is not the silenced owner and IS of a
+    mission-scoped package, while the stock owner is not: the twin's answer
+    (False) tells the stock owner from the decoy AND from no owner, which
+    are both True (fix round 1, 20-Xa review Y m-3)."""
     from engine.appc import ai_teardown
     from engine.appc.events import TGPythonInstanceWrapper
     from engine.core import mission_change
     asked = []
 
-    class _MissionOwner(_Owner):
+    class _MissionDecoy(_Owner):
         pass
-    _MissionOwner.__module__ = "AI.FakeMissionScript"
-    decoy = _Owner()
+    _MissionDecoy.__module__ = "AI.FakeMissionScript"
+    decoy = _MissionDecoy()
 
     class _Lying(TGPythonInstanceWrapper):
         def GetPyWrapper(self):
             asked.append(1)
             return decoy
-    owner = _MissionOwner()
+    owner = _Owner()
     w = _Lying()
     # Not kept on the owner (`owner.pEventHandler`): the filter would find
     # the wrapper there without asking for its owner.
     w.SetPyWrapper(owner)
-    assert mission_change._mission_scoped(w) is True
+    assert mission_change._mission_scoped(w) is False
     em = App.g_kEventManager
     em.AddBroadcastPythonMethodHandler(App.ET_OBJECT_DESTROYED, w, "Event")
     ai_teardown.silence([owner])

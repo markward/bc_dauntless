@@ -556,6 +556,17 @@ def test_re_calling_init_on_a_live_watcher_is_refused_off_main_first():
         assert [type(e) for e in errs] == [RuntimeError], errs
         assert "main thread" in str(errs[0])
         assert watcher_members.get(w) == before
+    # With an owner passed: the body's FIRST write (the owner) must not
+    # land either (pre-value: no owner; 20-Xa fix round 1, reviews X I-4 /
+    # Y I-3 (b), Y's probe).
+    class _Owner:
+        pass
+    w = FloatRangeWatcher(1.0, event_manager=_Mgr())
+    before = watcher_members.get(w)
+    assert before["owner"] is None
+    errs = _off_main(lambda: w.__init__(0.25, None, _Owner()))
+    assert [type(e) for e in errs] == [RuntimeError], errs
+    assert watcher_members.get(w) == before
     fresh = []
     assert _off_main(lambda: fresh.append(FloatRangeWatcher(2.0))) == []
     w.__init__(0.25)                        # the main thread still can

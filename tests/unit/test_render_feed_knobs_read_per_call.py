@@ -111,3 +111,31 @@ def test_a_skip_mapping_s_items_are_unpacked_as_python_does(configured,
     nc.reset_beam_feed_counts()
     assert nc.beam_feed([], {}) is True
     assert nc.beam_feed_counts()["skips"]["view_row"] == 2
+
+
+class _ShapedItems(dict):
+    """A mapping whose items() yields sequences of a given length."""
+
+    def __init__(self, shape):
+        super().__init__(view_row=1)
+        self.shape = shape
+
+    def items(self):
+        return [self.shape]
+
+
+@pytest.mark.parametrize("shape, why", [
+    (["view_row"], "not enough values to unpack"),
+    (["view_row", 1, 2], "too many values to unpack"),
+], ids=["one_item", "three_items"])
+def test_a_skip_item_of_the_wrong_length_is_python_s_unpack_error(
+        configured, monkeypatch, shape, why):
+    """`for why, n in got.items()` on an item that is no 2-sequence raises
+    Python's unpack ValueError, nothing counted (20-Xa fix round 1; 20-Xa
+    review Y m-1: the size check was unpinned)."""
+    driver_hooks.hook(monkeypatch, "beam.feed",
+                      lambda ships, ctx: (0, 0, _ShapedItems(list(shape))))
+    nc.reset_beam_feed_counts()
+    with pytest.raises(ValueError, match=why):
+        nc.beam_feed([], {})
+    assert not any(nc.beam_feed_counts()["skips"].values())

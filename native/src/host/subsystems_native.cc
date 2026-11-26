@@ -4564,18 +4564,25 @@ int cd_member_set(PyObject* sub, const char* name, PyObject* v) {
     std::int64_t i = 0;
     double d = 0.0;
     if (class_default_value(name, mode ? 'i' : draws ? 'b' : 'f', v, &i, &d) < 0) return -1;
-    bool row;
-    Row* r = wrec(sub, kWhat, &row);
-    if (r == nullptr) return -1;
     // A member the record does not hold is refused, as the read refuses it
     // (members_table's held predicates): a raw write never makes a Powered
     // piece on a hull or a Cloak record on a kind-less row (T20 slice
-    // 20-Xa; 20-NC review X m5). Nothing written.
-    if ((mode || draws) ? !r->is_powered() : r->kind() != cb::SubsystemKind::Cloak) {
-        PyErr_Format(PyExc_AttributeError, "%.200s: its record holds no %s",
-                     Py_TYPE(sub)->tp_name, name);
-        return -1;
+    // 20-Xa; 20-NC review X m5). Decided on the READ record, before wrec
+    // can make a parked one (fix round 1, 20-Xa review X m-7): nothing
+    // written.
+    {
+        const Row* seen = rrec(sub);
+        if (seen == nullptr) return -1;
+        if ((mode || draws) ? !seen->is_powered()
+                            : seen->kind() != cb::SubsystemKind::Cloak) {
+            PyErr_Format(PyExc_AttributeError, "%.200s: its record holds no %s",
+                         Py_TYPE(sub)->tp_name, name);
+            return -1;
+        }
     }
+    bool row;
+    Row* r = wrec(sub, kWhat, &row);
+    if (r == nullptr) return -1;
     if (mode || draws) {
         Powered& p = r->powered_mut();
         (mode ? p.POWER_MODE : p.DRAWS_DIRECT_FROM_MAIN) = i;

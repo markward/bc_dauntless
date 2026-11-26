@@ -307,6 +307,39 @@ def test_the_emitter_feed_reads_the_slot_names_at_each_row(monkeypatch):
     _h.test_part_state(forget_test_writes=True)
 
 
+def test_a_rigged_row_with_no_recorded_slot_names_is_transient(monkeypatch):
+    """A rigged ship whose row has NO recorded slot names (THE SLOT NAMES
+    hold None for it) is the Python path for that frame, quietly, as a
+    disagreeing order is, and natively again once the names are back
+    (T20 slice 20-Xa fix round 1; 20-Xa review X I-3: the null branch,
+    `differ = !names`, was reached by no test, so its P5 mutant survived)."""
+    from tests.helpers import render_half_scenes as scenes
+    seen = {}
+
+    def build(w):
+        beat = scenes._lights(w)
+
+        def wrapped(w, f):
+            beat(w, f)
+            bop = App.g_kSetManager.GetSet("Lights").GetObject("BoP")
+            h = handle_of(bop)
+            names = _h.test_part_state()["slot_names"].get(h)
+            if f == 8:
+                seen["names"] = names
+                _h.test_part_state(set_slot_names={h: None})
+            elif f == 9 and names is None:
+                _h.test_part_state(set_slot_names={h: seen["names"]})
+        return wrapped
+
+    rows = scenes.run(monkeypatch, (build, 11))[1:]
+    paths = [r["counts"]["emitters"] for r in rows]
+    assert seen["names"], seen
+    assert paths[7]["python_ships"] == 0, paths[7]
+    assert paths[8]["python_ships"] == 1, paths[8]
+    assert paths[9]["python_ships"] == 0, paths[9]
+    _h.test_part_state(forget_test_writes=True)
+
+
 def test_the_emitter_feed_reads_the_generation_once_per_call(monkeypatch):
     """render_feed_emitter_lights reads THE GENERATION as the call begins
     (its `part_gen` argument went with T20 slice 20-I3a): a registration

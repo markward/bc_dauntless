@@ -540,9 +540,14 @@ def test_what_is_no_object_class_has_no_motion_record():
     # the real type before the row is cast, so no stray Object record is
     # made on a subsystem.
     dump = repr(_h.combat_dump(_h.handle_of(hull)))
+    # (Fix round 1, 20-Xa review Y m-4 and its probe: the slot, consumer,
+    # target, target-subsystem and AI branches sit above rrow / wrow too.)
     for name, value in (("_ai_next_walk_due", 1.0),
                         ("_shield_hull_box", None), ("_hurtable", 1),
-                        ("_stationary", 1), ("_alert_level", 1)):
+                        ("_stationary", 1), ("_alert_level", 1),
+                        ("_sensor_subsystem", None),
+                        ("_powered_consumers", None), ("_target", None),
+                        ("_target_subsystem", None), ("_ai", None)):
         with pytest.raises(TypeError, match="no native record"):
             _h.ship_members(hull, name)
         with pytest.raises(TypeError, match="no native record"):

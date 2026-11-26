@@ -204,7 +204,10 @@ def _subsystem_field_storage():
     bodies = re.findall(
         r"\n[^\n]*?\b\w+_sub\((?:R& r|const SubsystemRow& r|SubsystemRow& r),"
         r" Field f\) \{(.*?)\n\}\n", src, re.S)
-    assert len(bodies) >= 5, "mirror.cc's *_sub accessors not found"
+    # Exactly the declared accessors (fix round 1, 20-Xa review Y m-7): a
+    # signature drifting out of the pattern would drop its fields silently.
+    declared = len(re.findall(r"auto\* \w+_sub\(R& r, Field f\)", src))
+    assert declared == 6 and len(bodies) == declared, (declared, len(bodies))
     kind, direct = set(), {}
     for body in bodies:
         for m in re.finditer(r"case Field::(\w+):\s*return\s+([^;]*);",
