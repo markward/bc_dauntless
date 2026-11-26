@@ -33,6 +33,7 @@
 #include "kernel_drivers.h"
 #include "render_feeds.h"
 #include "launch_cache.h"
+#include "part_slots.h"
 #include "step_drivers.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
@@ -22685,6 +22686,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::launch_cache::install(m);
     // THE STEP DRIVERS (step_drivers.h; T20 slice 20-I2b).
     dauntless::host::step_drivers::install(m);
+    // THE PART STATE (part_slots.h; T20 slice 20-I3a).
+    dauntless::host::part_slots::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -27753,8 +27756,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // row-less entry is refused (no_row); its registration (`emit_reg`
         // {iid: _EmitReg}) is redone (`refresh(ship, iid, handle,
         // entries)`, None: a subsystem with no row, refused dropped_ref)
-        // when the list, the row or `part_gen` moved; a rig whose pose table
-        // (`slot_names`, native_combat._slot_names) is not in its
+        // when the list, the row or the part generation (part_slots.h THE
+        // GENERATION, read once as the call begins: the old argument's
+        // evaluation) moved; a rig whose pose table (part_slots.h THE SLOT
+        // NAMES, read at each row: T20 slice 20-I3a, no longer the
+        // `part_gen` / `slot_names` arguments) is not in its
         // registration's order yet runs Python, quietly; `detached(ship,
         // rec)` (native_render_feed._detached_unseen) is asked only for a
         // ship with a part detached. The severed structure-part mask is read
@@ -27767,11 +27773,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](const py::object& ship_emitters, const py::object& player,
                  bool native_ok, std::int64_t view, const py::object& now,
                  const py::object& eye, const py::object& fade_start,
-                 const py::object& cull, const py::object& part_gen,
-                 const py::object& emit_reg, const py::object& slot_names,
+                 const py::object& cull, const py::object& emit_reg,
                  const py::object& refresh, const py::object& detached,
                  const py::object& python_body, const py::object& warp_of,
                  const py::object& record) {
+                  const py::object part_gen = py::int_(dauntless::host::part_slots::gen());
                   std::vector<rr::EntryRef> pairs;
                   for (const rr::EntryRef& e : rr::snapshot()) {
                       const py::object got = feed_get(ship_emitters, e->value);
@@ -27827,11 +27833,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           if (!feed_truthy(rec.attr("ok").ptr())) continue;
                           // A rig's slots index posed_part_names; the
                           // mirror's pose table is in the order
-                          // native_combat._slot_names records: the Python
+                          // THE SLOT NAMES record (part_slots.h): the Python
                           // path, routine and quiet, until they agree.
                           if (feed_truthy(rec.attr("rigged").ptr())) {
+                              PyObject* held = dauntless::host::part_slots::slot_names_of(h);
                               const py::object names =
-                                  feed_get(slot_names, py::int_(h));
+                                  held != nullptr && held != Py_None
+                                      ? py::reinterpret_steal<py::object>(held)
+                                      : (Py_XDECREF(held), py::object());
                               bool differ = !names;
                               if (!differ) {
                                   const int ne = PyObject_RichCompareBool(
@@ -28006,8 +28015,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("ship_emitters"), py::arg("player"), py::arg("native_ok"),
               py::arg("view"), py::arg("now"), py::arg("eye"),
-              py::arg("fade_start"), py::arg("cull"), py::arg("part_gen"),
-              py::arg("emit_reg"), py::arg("slot_names"), py::arg("refresh"),
+              py::arg("fade_start"), py::arg("cull"),
+              py::arg("emit_reg"), py::arg("refresh"),
               py::arg("detached"), py::arg("python_body"), py::arg("warp_of"),
               py::arg("record") = py::none());
         // Test only: set an instance's severed structure-part mask, as the

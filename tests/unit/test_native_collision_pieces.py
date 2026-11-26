@@ -183,7 +183,7 @@ def test_pieces_index_the_mirror_table_after_a_rig_order_change(
         lambda h, e: (pushed.__setitem__(h, list(e)), real(h, e))[1])
     ship, h = _rigged()
     _pose(ship, 1.0)
-    old = nc._slot_names[h]
+    old = _h.test_part_state()["slot_names"][h]
     assert len(old) >= 2
     rig = articulation.rig_for("birdofprey")
     # Through the store (C runtime phase 2 Task 16: the C queries read it,

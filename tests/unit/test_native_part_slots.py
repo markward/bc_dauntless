@@ -549,10 +549,11 @@ def test_before_configure_pushes_nothing(monkeypatch):
         # `handle_of` is a read of an object's native base (Task 5: it
         # was an instance-dict read the recorder never saw), as is
         # `art_leaf`, a read of the ship's record (Task 16: it was the
-        # instance dict's `_articulation_leaf`).
+        # instance dict's `_articulation_leaf`). THE PART STATE's own
+        # reads and writes (`part_*`: part_slots.h, T20 slice 20-I3a) are
+        # the bookkeeping that was native_combat's dicts, no mirror push.
         assert [n for n in rec.names
-                if not n.startswith("combat_coll_")
-                and n != "combat_part_stale_ships"
+                if not n.startswith(("combat_coll_", "part_"))
                 and n not in ("handle_of", "art_leaf")] == []
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
@@ -582,7 +583,7 @@ def resolved(monkeypatch, scene):
     real = nc.resolve_part_slots
 
     def spy(ship):
-        if nc._leaf_known(ship) is not None:
+        if _h.test_part_leaf_known(ship) is not None:
             calls.append(ship)
         return real(ship)
     monkeypatch.setattr(nc, "resolve_part_slots", spy)
@@ -659,7 +660,7 @@ def test_a_leaf_learned_after_register_is_resolved(scene, resolved):
     nc.resolve_stale_part_slots([bop, galaxy, late])
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert resolved == [late]
-    assert nc._resolved_gen[handle_of(late)] == nc.part_gen()
+    assert _h.test_part_state()["resolved"][handle_of(late)] == nc.part_gen()
 
 
 def test_a_leaf_assigned_directly_is_resolved(scene, resolved):
@@ -726,7 +727,7 @@ def test_forgotten_caches_resolve_every_ship(scene, resolved):
     bop, galaxy = scene
     _settle(bop, galaxy)
     resolved.clear()
-    nc._forget_part_caches()
+    _h.part_forget()
     nc.resolve_stale_part_slots([bop, galaxy])
     assert resolved == [bop, galaxy]
 
@@ -791,7 +792,7 @@ def _held_pending(bop, galaxy):
     _settle(bop, galaxy, held)
     nc.bump_part_gen()
     _settle(bop, galaxy)
-    assert handle_of(held) in nc._part_pending
+    assert handle_of(held) in _h.test_part_state()["pending"]
     return held
 
 
@@ -806,10 +807,10 @@ def test_a_pending_ship_in_no_list_costs_no_python_per_listed_ship(
     assert many == few, (few, many)
     # Still pending (THE PENDING SET: a later sweep of a list holding it
     # resolves it).
-    assert handle_of(held) in nc._part_pending
+    assert handle_of(held) in _h.test_part_state()["pending"]
     nc.resolve_stale_part_slots([bop, held])
     assert visits == [held]
-    assert nc._resolved_gen[handle_of(held)] == nc.part_gen()
+    assert _h.test_part_state()["resolved"][handle_of(held)] == nc.part_gen()
 
 
 def test_the_sweep_visits_exactly_the_stale_ships_of_the_list(
@@ -824,7 +825,7 @@ def test_the_sweep_visits_exactly_the_stale_ships_of_the_list(
     # generation).
     no_leaf = _ship("NoLeaf", "birdofprey", None, at=(0.0, -900.0, 0.0))
     late = _late_bop("BoP7", bop, galaxy, no_leaf)
-    assert nc._leaf_known(no_leaf) is None
+    assert _h.test_part_leaf_known(no_leaf) is None
     visits.clear()
     nc.resolve_stale_part_slots([bop, no_leaf, galaxy, late])
     assert visits == [late]
@@ -845,14 +846,14 @@ def test_a_ship_made_pending_during_a_sweep_is_resolved_in_it(
 
     def learn_on_late(ship):
         real(ship)
-        if ship is late and nc._leaf_known(later) is None:
+        if ship is late and _h.test_part_leaf_known(later) is None:
             later.SetScript("ships.BirdOfPrey")
     monkeypatch.setattr(nc, "resolve_part_slots", learn_on_late)
     visits.clear()
     nc.resolve_stale_part_slots([bop, galaxy, late, later])
     assert nc.part_gen() == gen         # no bump: the pending set's path
     assert visits == [late, later]
-    assert nc._resolved_gen[handle_of(later)] == gen
+    assert _h.test_part_state()["resolved"][handle_of(later)] == gen
 
 
 def test_a_fresh_ship_marked_pending_leaves_the_set(scene, visits):
@@ -865,11 +866,11 @@ def test_a_fresh_ship_marked_pending_leaves_the_set(scene, visits):
     gen = nc.part_gen()
     art_members.set_leaf(bop, LEAF)
     h = handle_of(bop)
-    assert h in nc._part_pending and nc.part_gen() == gen
+    assert h in _h.test_part_state()["pending"] and nc.part_gen() == gen
     visits.clear()
     nc.resolve_stale_part_slots([bop, galaxy])
     assert visits == []
-    assert not nc._part_pending
+    assert not _h.test_part_state()["pending"]
 
 
 def test_a_ship_listed_twice_is_resolved_once(scene, visits):
@@ -903,7 +904,7 @@ def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
     names = articulation.posed_part_names(late)
     assert names == ("left wing", "left wing01", "aaa")
     _assert_table_matches(late)
-    assert nc._slot_names[handle_of(late)] == names
+    assert _h.test_part_state()["slot_names"][handle_of(late)] == names
     assert nc.part_gen() == gen
 
 
@@ -916,7 +917,7 @@ def test_a_new_order_before_any_resolution_bumps_the_generation(scene):
                  at=(0.0, -300.0, 0.0))
     assert articulation.leaf_for(late) == LEAF
     _cruise(late)
-    assert handle_of(late) not in nc._resolved_gen
+    assert handle_of(late) not in _h.test_part_state()["resolved"]
     gen = nc.part_gen()
     _forced_name(late, None, None)
     assert nc.part_gen() == gen + 1
@@ -933,7 +934,7 @@ def test_names_recorded_while_unposed_bump_when_posed_in_a_new_order(scene):
     assert articulation.leaf_for(late) == LEAF
     assert nc._posed_flag(late) == 0
     h = handle_of(late)
-    assert nc._slot_names[h] == articulation.posed_part_names(late)
+    assert _h.test_part_state()["slot_names"][h] == articulation.posed_part_names(late)
     gen = nc.part_gen()
     _forced_name(late, None, None)
     assert nc.part_gen() == gen + 1

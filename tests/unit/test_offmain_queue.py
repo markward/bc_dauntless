@@ -220,12 +220,17 @@ def _refused(fn):
     assert _h.offmain_pending() == []
 
 
+def _gen_epoch():
+    st = _h.test_part_state()       # THE PART STATE (part_slots.h)
+    return st["gen"], st["epoch"]
+
+
 def test_bump_part_gen_is_refused_off_main_and_counts_nothing():
-    gen, epoch = nc._part_gen, nc._part_epoch
+    gen, epoch = _gen_epoch()
     _refused(nc.bump_part_gen)
-    assert (nc._part_gen, nc._part_epoch) == (gen, epoch)
+    assert _gen_epoch() == (gen, epoch)
     nc.bump_part_gen()
-    assert nc._part_gen == gen + 1
+    assert nc.part_gen() == gen + 1
 
 
 class _Recorder:
@@ -371,32 +376,43 @@ def test_push_art_detached_is_refused_off_main():
     ship.__dict__["_parts_detached"] = None
 
 
-@pytest.mark.parametrize("name", ["_leaf_learned", "_art_leaf_written"])
+def _part_bookkeeping():
+    st = _h.test_part_state()       # THE PART STATE (part_slots.h)
+    return st["pending"], st["leafed"], st["epoch"], st["slot_names"]
+
+
+# The leaf's bookkeeping: native_combat._leaf_learned (the table re-push),
+# and the part state's C door (the deleted native_combat._art_leaf_written:
+# part_slots.h, which articulation_native.cc write_leaf calls).
+_LEAF_DOORS = {"_leaf_learned": lambda: nc._leaf_learned,
+               "part_leaf_written": lambda: _h.part_leaf_written}
+
+
+@pytest.mark.parametrize("name", sorted(_LEAF_DOORS))
 def test_a_leaf_learned_off_main_is_refused_before_anything(monkeypatch, name):
     """A KNOWN leaf (a no-such-leaf would write nothing either way): off
     the main thread the part-slot bookkeeping (the pending set, the leafed
-    table, the epoch) and the row are untouched, and no binding is called."""
+    table, the epoch, the slot names) and the row are untouched."""
     from tests.helpers import art_members
     ship = App.ShipClass_Create("Leaf")
     art_members.set_leaf(ship, "birdofprey")
     h = handle_of(ship)
-    assert nc._leaf_known(ship) == "birdofprey"
-    # As a ship whose slots were resolved since: no longer pending.
-    nc._part_pending.pop(h, None)
-    nc._part_leafed.pop(h, None)
-    state = (dict(nc._part_pending), dict(nc._part_leafed), nc._part_epoch)
+    assert _h.test_part_leaf_known(ship) == "birdofprey"
+    # As a ship whose slots were resolved since and whose names went: no
+    # longer pending, leafed or recorded.
+    _h.part_forget(h)
+    state = _part_bookkeeping()
+    assert h not in state[0] and h not in state[1] and h not in state[3]
     row = repr(_h.combat_dump(h))
-    fn = getattr(nc, name)
+    fn = _LEAF_DOORS[name]()
     _refused_before_any_binding(monkeypatch, lambda: fn(ship))
-    assert (dict(nc._part_pending), dict(nc._part_leafed),
-            nc._part_epoch) == state
+    assert _part_bookkeeping() == state
     assert repr(_h.combat_dump(h)) == row
-    # The main thread: the bookkeeping (written) or the table push runs.
-    with monkeypatch.context() as mp:
-        rec = _Recorder(_h)
-        mp.setattr(nc, "_h", rec)
-        fn(ship)
-        assert rec.calls != []
-    if name == "_art_leaf_written":
-        assert h in nc._part_pending and nc._part_leafed[h] is ship
-        assert nc._part_epoch == state[2] + 1
+    # The main thread: the table push runs (the names recorded), and the
+    # door's bookkeeping too.
+    fn(ship)
+    after = _part_bookkeeping()
+    assert h in after[3]
+    if name == "part_leaf_written":
+        assert h in after[0] and after[1][h] is ship
+        assert after[2] == state[2] + 1

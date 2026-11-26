@@ -164,10 +164,10 @@ def test_unencodable_pose_table_keeps_the_row(monkeypatch):
         raise TypeError("no table")
     monkeypatch.setattr(nc, "_pose_table", boom)
     monkeypatch.setattr(nc, "_posed_flag", lambda _s: 1)
-    gen = nc._part_gen
+    gen = nc.part_gen()
     assert nc._push_pose_table(ship, h, 1) is False
     # Slots resolved against the table last pushed read stale now.
-    assert nc._part_gen == gen + 1
+    assert nc.part_gen() == gen + 1
     nc.push_posed_parts(ship)
     _assert_kept(ship, h)
     assert _h.combat_dump(h)["has_posed_parts"] == 1

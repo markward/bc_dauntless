@@ -14,6 +14,7 @@
 #include "gil_guard.h"
 #include "launch_cache.h"
 #include "native_base.h"
+#include "part_slots.h"
 #include "store_offmain.h"
 
 #include <cstdint>
@@ -35,7 +36,6 @@ PyObject* g_ws = nullptr;        // WeaponSystemProperty (slot-0: unresolved)
 PyObject* g_point = nullptr;     // engine.appc.math.TGPoint3
 PyObject* g_tgstring = nullptr;  // engine.appc.localization._TGString
 PyObject* g_colora = nullptr;    // App.TGColorA
-PyObject* g_nc = nullptr;        // engine.appc.native_combat
 bool g_color_tracking = false;   // App._color_consumer_tracker enabled
 
 // Interned names and the keys built once (install()).
@@ -48,7 +48,6 @@ PyObject* n_g = nullptr;
 PyObject* n_b = nullptr;
 PyObject* n_a = nullptr;
 PyObject* n_get_cstring = nullptr;
-PyObject* n_bump_part_gen = nullptr;
 PyObject* n_record = nullptr;
 PyObject* n_tracker = nullptr;
 PyObject* n_empty = nullptr;  // ()
@@ -139,18 +138,6 @@ PyObject* lazy_attr(PyObject** slot, const char* module, const char* attr) {
 PyObject* point_class() { return lazy_attr(&g_point, "engine.appc.math", "TGPoint3"); }
 PyObject* tgstring_class() {
     return lazy_attr(&g_tgstring, "engine.appc.localization", "_TGString");
-}
-PyObject* native_combat() { return lazy_attr(&g_nc, "engine.appc.native_combat", nullptr); }
-
-// native_combat.<fn>(arg) / native_combat.<fn>(): 0, or -1.
-int callout(PyObject* fn, PyObject* arg) {
-    PyObject* m = native_combat();
-    if (m == nullptr) return -1;
-    PyObject* r = arg == nullptr ? PyObject_CallMethodNoArgs(m, fn)
-                                 : PyObject_CallMethodOneArg(m, fn, arg);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
 }
 
 // ── The record ──────────────────────────────────────────────────────────────
@@ -1026,7 +1013,6 @@ int intern_all() {
                  {&n_b, "b"},
                  {&n_a, "a"},
                  {&n_get_cstring, "GetCString"},
-                 {&n_bump_part_gen, "bump_part_gen"},
                  {&n_record, "record"},
                  {&n_tracker, "_color_consumer_tracker"}};
     for (auto& n : names) {
@@ -1280,7 +1266,7 @@ PyObject* set_name(PyObject* self, PyObject* v) {
     m->name_set = true;
     // The SPV preview overlay (physical_parents.explicit_parent) is keyed by
     // the name: every native part slot reads stale now.
-    if (callout(n_bump_part_gen, nullptr) < 0) return nullptr;
+    if (part_slots::bump_c() < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1319,7 +1305,7 @@ PyObject* set_physical_parent(PyObject* self, PyObject* v) {
     m->physical_parent_set = v != Py_None;
     m->physical_parent = std::move(s);
     // An input of the native part slots: they all read stale now.
-    if (callout(n_bump_part_gen, nullptr) < 0) return nullptr;
+    if (part_slots::bump_c() < 0) return nullptr;
     Py_RETURN_NONE;
 }
 

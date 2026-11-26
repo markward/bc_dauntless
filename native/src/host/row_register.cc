@@ -21,6 +21,7 @@
 #include "gil_guard.h"
 #include "native_base.h"
 #include "object_ids.h"
+#include "part_slots.h"
 #include "render_roster.h"
 #include "set_index.h"
 #include "store_offmain.h"  // THE main-thread test
@@ -191,14 +192,9 @@ int push_all(PyObject* obj, std::int64_t h) {
     return rc;
 }
 
-// `native_combat._part_registered(obj, h)`, read now. 0 or -1.
-int part_registered(PyObject* obj, std::int64_t h) {
-    PyObject* hv = PyLong_FromLongLong(h);
-    if (hv == nullptr) return -1;
-    const int rc = done(callout::call_mod(kNativeCombat, "_part_registered", {obj, hv}));
-    Py_DECREF(hv);
-    return rc;
-}
+// The part state's registration (part_slots.h; T20 slice 20-I3a: the
+// deleted native_combat._part_registered's C body). 0 or -1.
+int part_registered(PyObject* obj, std::int64_t h) { return part_slots::registered_c(obj, h); }
 
 // The failed registration's row: its free recorded (`native_combat.
 // defer_free(h)`, read now), the error that failed it kept. When the

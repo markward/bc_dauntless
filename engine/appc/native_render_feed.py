@@ -520,7 +520,7 @@ def _emit_register(ship, iid, h, entries):
     through the iid): it is then resolved again, so the stamp names the
     generation the slots were resolved at."""
     for _ in range(3):
-        gen = native_combat._part_gen
+        gen = native_combat.part_gen()
         rec = _EmitReg(entries, h, gen)
         try:
             got = _emit_specs(ship, iid, entries)
@@ -530,7 +530,7 @@ def _emit_register(ship, iid, h, entries):
             return rec
         if got is None or got is ROWLESS:
             return rec if got is None else ROWLESS
-        if native_combat._part_gen == gen:
+        if native_combat.part_gen() == gen:
             break
     else:
         return rec
@@ -604,6 +604,6 @@ def emitter_lights(ship_emitters, player):
     return native_combat._h.render_feed_emitter_lights(
         ship_emitters, player, ok, view, App.g_kUtopiaModule.GetGameTime(),
         None if eye is None else tuple(eye), hl.DYN_LIGHT_FADE_START_GU,
-        hl.DYN_LIGHT_CULL_GU, native_combat._part_gen, _emit_reg,
-        native_combat._slot_names, _emit_refresh, _detached_unseen, python,
+        hl.DYN_LIGHT_CULL_GU, _emit_reg, _emit_refresh, _detached_unseen,
+        python,
         hl._warp_glow_envelope, _feed_record)

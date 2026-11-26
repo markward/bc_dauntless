@@ -48,13 +48,14 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # T20 slice 20-I1a; render_feeds.cc: the render feed drivers, no
 # arithmetic, T20 slice 20-I1b; launch_cache.cc: the launch cache, no
 # arithmetic, T20 slice 20-I2a; step_drivers.cc: the step scan, K3 and K4
-# drivers, no arithmetic, T20 slice 20-I2b).
+# drivers, no arithmetic, T20 slice 20-I2b; part_slots.cc: the part state,
+# no arithmetic, T20 slice 20-I3a).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
     r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
     r"|watcher_native|combat_raw_reads|row_register|kernel_session|kernel_drivers|render_feeds"
-    r"|launch_cache|step_drivers)\.cc$")
+    r"|launch_cache|step_drivers|part_slots)\.cc$")
 
 
 def _code(text):

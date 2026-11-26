@@ -20,6 +20,7 @@
 #include "mesh_queries.h"
 #include "native_base.h"
 #include "objects_native.h"
+#include "part_slots.h"
 #include "properties_native_fns.h"
 #include "store_offmain.h"  // THE main-thread test
 #include "instance_id_type.h"
@@ -243,7 +244,10 @@ int bridge(const char* fn, PyObject* const* args, size_t n) {
     return 0;
 }
 
-int bump_part_gen() { return bridge("bump_part_gen", nullptr, 0); }
+// The part state's bump and leaf bookkeeping are C (part_slots.h; T20
+// slice 20-I3a): no longer native_combat.bump_part_gen / _art_leaf_written
+// by name.
+int bump_part_gen() { return part_slots::bump_c(); }
 
 // THE MAIN-THREAD RULE for a write that is no object's (the store, the dev
 // override, the attribution table): RuntimeError "<door>: ..." off it.
@@ -703,7 +707,7 @@ int write_leaf(PyObject* ship, PyObject* leaf, const char* entry) {
     r->members.art_leaf = as_written;
     r->members.art_leaf_lower = lower;
     if (row) cb::mirror().set_art_leaf(native_base::handle_of(ship), set ? &lower : nullptr);
-    return bridge("_art_leaf_written", &ship, 1);
+    return part_slots::leaf_written_c(ship);
 }
 
 // The leaf as written, a NEW reference (None: not resolved), or nullptr
@@ -3159,6 +3163,20 @@ PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid) {
 PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObject* iid) {
     PyObject* const a[4] = {leaf, prop, point, iid};
     return py_part_for_property(nullptr, a, 4, nullptr);
+}
+PyObject* leaf_as_written(PyObject* ship) { return py_leaf(nullptr, ship); }
+PyObject* poses_of(PyObject* ship) { return py_poses(nullptr, ship); }
+PyObject* posed_part_names_of(PyObject* ship) { return py_posed_part_names(nullptr, ship); }
+int pose_is_identity(PyObject* pose) {
+    PyObject* r = py_is_identity(nullptr, &pose, 1, nullptr);
+    if (r == nullptr) return -1;
+    const int v = r == Py_True ? 1 : 0;
+    Py_DECREF(r);
+    return v;
+}
+PyObject* mount_part(PyObject* leaf, PyObject* point) {
+    PyObject* const a[2] = {leaf, point};
+    return py_part_for_mount(nullptr, a, 2, nullptr);
 }
 
 }  // namespace dauntless::host::articulation

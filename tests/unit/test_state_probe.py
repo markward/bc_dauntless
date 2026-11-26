@@ -60,7 +60,10 @@ NATIVE_READS = frozenset(("handle", "_physical_parent",
                           "_insystem_warp_transit", "_warp_consumed",
                           # A warp engine's slide and transition (T20 slice
                           # 20-WE): its kind record's members.
-                          "_dewarp_drive", "_transition_remaining"))
+                          "_dewarp_drive", "_transition_remaining",
+                          # The part-slot generation (T20 slice 20-I3a):
+                          # THE GENERATION, C (part_slots.h).
+                          "_part_gen"))
 
 #: A ship's articulation state's record read (Task 16), by name.
 _ART_READS = {"_articulation_poses": "art_poses",
@@ -179,6 +182,17 @@ def _holder(name):
 def test_each_entry_does_todays_read(name):
     want = "via-dict" if name in DICT_READS else "via-attribute"
     assert state_probe.read(_holder(name), name) == want
+
+
+def test_the_part_gen_entry_reads_the_c_generation():
+    """"_part_gen" is THE GENERATION (part_slots.h), read through
+    native_combat.part_gen, never a module attribute (none is left)."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat as nc
+    assert not hasattr(nc, "_part_gen")
+    assert state_probe.read(nc, "_part_gen") == _h.part_gen()
+    nc.bump_part_gen()
+    assert state_probe.read(nc, "_part_gen") == _h.test_part_state()["gen"]
 
 
 def test_the_handle_entry_reads_the_native_base():
@@ -382,6 +396,10 @@ def _old_read(obj, name):
         if not _h.warp_consumed(obj):
             raise AttributeError(name)
         return True
+    if name == "_part_gen":
+        # A module's (native_combat's) generation, never a world object's
+        # attribute: the old read of it on one raised (T20 slice 20-I3a).
+        return getattr(obj, name)
     if name in NATIVE_READS:
         import _dauntless_host as _h
         h = _h.handle_of(obj)

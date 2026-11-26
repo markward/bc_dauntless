@@ -855,7 +855,6 @@ HELPERS = {
     (_HB + "promotion_native.cc", "promotion_native::call"): H(name=1, gated=True),
     (_HB + "promotion_native.cc", "promotion_native::call_attr"): H(obj=0, name=1),
     # properties_native.cc
-    (_HB + "properties_native.cc", "properties::callout"): H(name=0),
     (_HB + "properties_native.cc", "properties::float_attr"): H(obj=0, name=1),
     (_HB + "properties_native.cc", "properties::has_attr"): H(obj=0, name=1),
     (_HB + "properties_native.cc", "properties::lazy_attr"): H(mod=1, name=2),
@@ -1442,8 +1441,6 @@ UNRESOLVED_ALLOW = {
         ("g_calls[N]",), "a GLOBAL_CALL row's target (the call pool, method_getters.cc)"),
     (_HB + "objects_native.cc", "objects::forget_deleted_all"): (
         ("c.fn",), "the deleted-object callout table's function names (Python callouts)"),
-    (_HB + "properties_native.cc", "properties::native_combat"): (
-        ("nullptr",), "lazy_attr with no attribute: the module itself"),
     (_HB + "ships_native.cc", "ships::load"): (
         ("w.name",), "the ship load's module-attribute table (constants and classes)"),
     (_HB + "ships_native.cc", "ships::copy_hull_fields"): (
@@ -1612,7 +1609,9 @@ _KERNEL_SITE_FLOORS = {
     # entry's `_pulse_stale` / `_pulse_modules` reads and its
     # _refresh_stale_launches call left these three files.)
     "native/src/host/kernel_drivers.cc": (50, 12),
-    "native/src/host/kernel_session.cc": (30, 14),
+    # (T20 slice 20-I3a: the K1 entry's part check is C, part_slots.h --
+    # its `_part_swept` / `_part_gen` / `_part_pending` reads left.)
+    "native/src/host/kernel_session.cc": (27, 11),
     "native/src/host/kernel_session.h": (2, 2),
     # The render feeds (T20 slice 20-I1b): native_combat._log_once and
     # resolve_stale_part_slots by name, and the three feeds' callouts.
@@ -1634,6 +1633,10 @@ _KERNEL_SITE_FLOORS = {
     # constants, set_current), the player's GetContainingSet (c_call0) and
     # the scan's attribute reads.
     "native/src/host/step_drivers.cc": (22, 6),
+    # THE PART STATE (T20 slice 20-I3a): native_combat._enabled by name
+    # (the bump's push), and native_combat._leaf_learned (C1 only: C2 of the
+    # slice ports it).
+    "native/src/host/part_slots.cc": (2, 1),
 }
 
 

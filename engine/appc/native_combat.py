@@ -509,7 +509,7 @@ def _push_mirror_state() -> None:
     rig and the part generation."""
     push_globals()
     _h.art_rig_push_all()
-    _h.combat_set_part_gen(_part_gen)
+    _h.combat_set_part_gen(part_gen())
 
 
 def _take_back_rows(handles) -> None:
@@ -527,7 +527,7 @@ def _take_back_rows(handles) -> None:
             obj.__dict__.pop("_native_pieces_state", None)
             _h.set_index_set_handle(obj, -1)
         _h.combat_row_forget(h)
-        _forget_part_caches(h)
+        _h.part_forget(h)
         defer_free(h)
 
 
@@ -600,7 +600,7 @@ def reset() -> None:
     _h.setter_refusals_clear()
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
-    _forget_part_caches()
+    _h.part_forget()
     # Per-class caches: a class patched or re-based since must recompute.
     _kind_by_type.clear()
     _repair_bay_by_type.clear()
@@ -1071,10 +1071,10 @@ def forget_rows() -> None:
     _profile_sets.clear()
     _h.set_index_clear_handles()    # the rosters' handles (Stage 3e Task 7)
     _discard_pending_rows()
-    _forget_part_caches()
-    _part_pending.clear()
-    _part_leafed.clear()
-    bump_part_gen()     # the cleared mirror's generation is back at 1
+    # THE PART STATE (part_slots.h): every name and stamp forgotten, the
+    # pending set and the leafed table emptied, then a bump (the cleared
+    # mirror's generation is back at 1).
+    _h.part_forget_rows()
     # No row K4 marked is left (Stage 9+10 A1): its marks forgotten, no
     # row written (step_drivers.h; T20 slice 20-I2b).
     _h.combat_k4_forget_marks()
@@ -1337,7 +1337,7 @@ def _apply_free(h, slot) -> None:
             # the handle first.
             pass
     if h is not None:
-        _forget_part_caches(h)
+        _h.part_forget(h)
         try:
             _h.combat_unregister(h)
         except Exception:
@@ -1645,135 +1645,29 @@ def push_posed_parts(ship) -> None:
 # monotonic for the process (never reset), and starts at 1 natively, so a
 # never-resolved slot (stamp 0) is stale.
 
-_part_gen = 1
-# ship handle -> the names of the pose table last pushed for it, recorded
-# once its leaf is known (_push_pose_table): the order the mirror's table
-# is in. Learning the leaf re-pushes the table in posed_part_names order
-# (_art_leaf_written), and a push in another order moves _part_gen. Hull
-# pieces index these names (hull_bounds.push_native_pieces). ⚠️ The
-# mirror's order can still LAG posed_part_names: a rig snapshot, restore
-# or reset bumps the generation without a push. Until the next
-# resolve_part_slots pushes
-# the new order, the emitter item (host_bindings.cc
-# render_feed_emitter_lights) sends a rig whose registration names
-# differ from this entry to Python (our design).
-_slot_names: dict = {}
-# ship handle -> the _part_gen its slots were last resolved at
-_resolved_gen: dict = {}
-
+# THE PART STATE is C (native/src/host/part_slots.h; T20 slice 20-I3a): the
+# generation (the deleted `_part_gen`, ONE source, counted before
+# configure: Ruling T20-13 I3-4), the epoch, the slot names, the resolved
+# stamps and THE PENDING SET (`_slot_names`, `_resolved_gen`,
+# `_part_pending`, `_part_leafed` held weakly, `_part_swept`), and their
+# transitions (`_forget_part_caches`, `_part_mark`, `_part_registered`,
+# `_part_prune`, `_art_leaf_written`), each in the deleted Python's
+# statement order. Every write refuses off the main thread first. These
+# names stay bound to the C entries (CC-1).
+#
 # THE PENDING SET (phase 6 A3): resolve_stale_part_slots runs ~4x a tick, and
 # almost always finds nothing stale, so it skips its scan of `ships` unless a
-# ship may be. A ship is stale (today's test) when its handle's _resolved_gen
-# is not _part_gen; resolving it does anything only once its leaf is known
+# ship may be. A ship is stale when its handle's resolved stamp is not the
+# generation; resolving it does anything only once its leaf is known
 # (_leaf_known). So the scan is needed only while some LEAFED handle may be
-# stale, and every way one becomes so is an event:
-#   * the generation moves (bump_part_gen): every leafed handle, until a
-#     sweep at that generation: `_part_swept != _part_gen`;
-#   * a leafed handle appears: register (a leaf already known), or the leaf
-#     becomes known on a registered row (_art_leaf_written: the record's
-#     leaf member, written only by articulation_native.cc);
-#   * a _resolved_gen entry goes: _forget_part_caches() (every handle:
-#     `_part_swept = 0`), push_mount_order (bumps too), a freed row (dead).
-# A handle leaves the pending set only when its resolution stamps it fresh
-# (resolve_part_slots), a sweep finds it already fresh (stamped at this
-# generation: a leaf written again over resolved slots), or it can do nothing
-# (its leaf is unknown again; its row is freed). A resolution that does not
-# stamp (it raised, its table could not be pushed, the row changed, the
-# generation moved under it) leaves it pending, as does a ship absent from this
-# sweep's `ships`: a later sweep of another list still finds it. When the
-# generation moved, a sweep ends by making "every leafed handle" explicit: the
-# ones still stale, by state (_part_prune). The sweep resolves exactly what the
-# old Python scan did (same ships, same order, same test), but finds them by
-# one native pass over `ships` (combat_part_stale_ships; Stage 4d Task 8):
-# while the generation has not moved only a pending ship can be stale with a
-# leaf, so a pending ship in no list (a dead ship a script still holds; the
-# Stage 4 exit check's fight, which held an earlier run's nine) costs one C
-# pass a call, never a Python scan of the list.
-_part_pending: dict = {}        # leafed handle -> None, maybe stale
-_part_leafed: "weakref.WeakValueDictionary[int, object]" = \
-    weakref.WeakValueDictionary()
-_part_swept = 0                 # the _part_gen the last prune ran at
-# Moves at every write that can make a ship stale or pending while a sweep
-# runs (bump_part_gen, _forget_part_caches, a handle marked pending): the
-# sweep then finds its remaining candidates again (resolve_stale_part_slots;
-# Stage 4d Task 8).
-_part_epoch = 0
-
-
-def part_gen() -> int:
-    """The current part-map generation (what a fresh slot is stamped with)."""
-    return _part_gen
-
-
-def bump_part_gen() -> None:
-    """An input of the part-slot resolution changed: every slot resolved so
-    far reads stale. Pushed at once (a kernel may run before the next step
-    boundary). Counted before the first configure() too -- nothing is
-    pushed then, and configure() pushes the generation."""
-    global _part_gen, _part_epoch
-    _refuse_off_main("bump_part_gen")
-    _part_gen += 1
-    _part_epoch += 1
-    if _enabled is True:
-        _h.combat_set_part_gen(_part_gen)
-
-
-def _forget_part_caches(h=None) -> None:
-    global _part_swept, _part_epoch
-    _part_epoch += 1
-    if h is None:
-        _slot_names.clear()
-        _resolved_gen.clear()
-        _part_swept = 0         # every leafed handle is stale
-    else:
-        _slot_names.pop(h, None)
-        _resolved_gen.pop(h, None)
-        # A freed row: its handle names no object any more.
-        _part_pending.pop(h, None)
-        _part_leafed.pop(h, None)
-
-
-def _part_mark(obj) -> None:
-    """`obj`'s row may have stale slots it can now resolve: its leaf became
-    known (_art_leaf_written), or it registered with one (THE PENDING SET)."""
-    global _part_epoch
-    h = _h.handle_of(obj)
-    if h is not None and _leaf_known(obj) is not None:
-        _part_leafed[h] = obj
-        _part_pending[h] = None
-        _part_epoch += 1
-
-
-def _part_registered(obj, h) -> None:
-    """register: a new Object row. Pending if its leaf is known already."""
-    _part_mark(obj)
-
-
-def _part_prune() -> None:
-    """After a sweep at a generation not swept before: "every leafed handle
-    is pending" becomes explicit -- the ones still stale, by state, join the
-    pending set (whose own members stay: each leaves only as THE PENDING
-    SET says)."""
-    global _part_swept, _part_epoch
-    gen = _part_gen
-    resolved = _resolved_gen
-    for h, obj in list(_part_leafed.items()):
-        if (_h.handle_of(obj) == h and resolved.get(h) != gen
-                and _leaf_known(obj) is not None):
-            _part_pending[h] = None
-    _part_swept = gen
-    _part_epoch += 1
-
-
-def _art_leaf_written(obj) -> None:
-    """A ship's leaf was written (articulation_native.cc write_leaf: its
-    record member, the row's leaf id with it): the part-slot resolution's
-    bookkeeping -- its row pending (THE PENDING SET), since a ship whose
-    leaf was unknown was never resolved, and its pose table re-pushed in
-    posed_part_names order (_leaf_learned)."""
-    _refuse_off_main("_art_leaf_written")
-    _part_mark(obj)
-    _leaf_learned(obj)
+# stale, and every way one becomes so is an event: the generation moves (a
+# bump: every leafed handle, until a sweep at that generation), a leafed
+# handle appears (register with a leaf already known, or the leaf written on
+# a registered row: part_slots.h), a stamp goes (a forget, push_mount_order,
+# a freed row). A handle leaves the pending set only when its resolution
+# stamps it fresh, a sweep finds it already fresh, or it can do nothing.
+part_gen = _h.part_gen
+bump_part_gen = _h.part_bump_gen
 
 
 def _leaf_learned(obj) -> None:
@@ -1879,8 +1773,7 @@ def _push_pose_table(ship, h, flag, names=None) -> bool:
             return False
     if leafed and names is not None:
         names = tuple(names)
-        prev = _slot_names.get(h)
-        _slot_names[h] = names
+        prev = _h.part_tx_set_names(h, names)
         if prev is not None and prev != names:
             bump_part_gen()
     _call(ship, _h.combat_set_part_poses, h, entries)
@@ -1959,7 +1852,7 @@ def resolve_part_slots(ship) -> None:
     leaf = _leaf_known(ship)
     if h is None or leaf is None:
         if h is not None:       # nothing to do until a leaf is written
-            _part_pending.pop(h, None)
+            _h.part_tx_drop_pending(h)
         return
     from engine.appc import articulation
     names = articulation.posed_part_names(ship)
@@ -1969,7 +1862,7 @@ def resolve_part_slots(ship) -> None:
         return
     # After the push: a table in a new order moved the generation, and the
     # slots below index that table.
-    gen = _part_gen
+    gen = part_gen()
     raised = False
     if names:
         sub_kind = _kind("Subsystem")
@@ -1992,9 +1885,8 @@ def resolve_part_slots(ship) -> None:
                   "fire control: a %s's part resolution raised: its posed "
                   "weapons do not fire until it resolves (retried every "
                   "step)" % type(ship).__name__)
-    elif _part_gen == gen:  # nothing bumped while resolving
-        _resolved_gen[h] = gen
-        _part_pending.pop(h, None)
+    elif part_gen() == gen:  # nothing bumped while resolving
+        _h.part_tx_stamp(h, gen)
 
 
 def resolve_stale_part_slots(ships) -> None:
@@ -2014,36 +1906,29 @@ def resolve_stale_part_slots(ships) -> None:
     O(n^2) at worst, if EVERY resolution moved `_part_epoch`. Resolutions
     that move it are rare (a bump, a leaf learned), so fine today (final
     review m7)."""
-    if _part_swept == _part_gen and not _part_pending:
+    if not _h.part_any_stale():
         return
     seq = ships if type(ships) is list or type(ships) is tuple \
         else list(ships)
     start = 0
     while True:
-        gen, epoch = _part_gen, _part_epoch
-        found = _h.combat_part_stale_ships(
-            seq, start, _resolved_gen, gen,
-            _part_pending if _part_swept == gen else None)
+        epoch = _h.part_tx_epoch()
+        found = _h.part_tx_stale_ships(seq, start)
         for i in found:
             ship = seq[i]
             h = _h.handle_of(ship)
-            if h is not None and _resolved_gen.get(h) != _part_gen:
+            if h is not None and _h.part_tx_resolved(h) != part_gen():
                 resolve_part_slots(ship)
-            if _part_epoch != epoch:
+            if _h.part_tx_epoch() != epoch:
                 start = i + 1
                 break
         else:
             break
-    if _part_swept == _part_gen:
-        # A pending handle stamped at this generation is not stale (a leaf
-        # written again over resolved slots, a polled row resolved before
-        # its poll): no sweep would resolve it, so it leaves here, or the
-        # set never empties and every call pays the pass above.
-        gen = _part_gen
-        for h in [h for h in _part_pending if _resolved_gen.get(h) == gen]:
-            del _part_pending[h]
-    else:
-        _part_prune()
+    # A pending handle stamped at this generation is not stale (a leaf
+    # written again over resolved slots): no sweep would resolve it, so it
+    # leaves here, or the set never empties and every call pays the pass
+    # above; a generation not swept before ends in the prune.
+    _h.part_tx_sweep_end()
 
 
 def _mount_order(ship) -> list:
@@ -2073,7 +1958,7 @@ def push_mount_order(ship) -> None:
     if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
         return
     _call(ship, _h.combat_set_mount_order, h, _mount_order(ship))
-    _resolved_gen.pop(h, None)
+    _h.part_tx_unresolve(h)
     bump_part_gen()
 
 
@@ -2610,8 +2495,8 @@ def art_after_step(ship, h, flipped: bool) -> None:
     or push to."""
     if _h.handle_of(ship) != h:
         return
-    if _leaf_known(ship) is not None and h not in _slot_names:
-        _slot_names[h] = tuple(_pose_names(ship))
+    if _leaf_known(ship) is not None and _h.part_slot_names(h) is None:
+        _h.part_tx_set_names(h, tuple(_pose_names(ship)))
     if flipped:
         from engine.appc import hull_bounds
         hull_bounds.sync_native_pieces(

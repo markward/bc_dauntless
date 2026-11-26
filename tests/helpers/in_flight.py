@@ -190,6 +190,11 @@ TEST_SEAMS = (
     # The native kernel drivers' hook points (kernel_drivers.h THE DRIVER
     # HOOKS; T20 slice 20-I1a): no point named disarms every one.
     ("test_set_driver_hook", (None,)),
+    # THE PART STATE's TEST-ONLY setters (part_slots.h; T20 slice 20-I3a):
+    # the handles they named (slot names, pending entries) forgotten.
+    # (positional: set_slot_names, add_pending, discard_pending,
+    # clear_resolved, forget_test_writes)
+    ("test_part_state", (None, None, None, False, True)),
     # The forced flags: type_tag's probe failure (method_getters.cc), the
     # AI memos' "ask Python" (host_bindings.cc), the GIL probe (armed,
     # holds, throw site: off clears all three).

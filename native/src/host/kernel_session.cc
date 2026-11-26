@@ -13,6 +13,7 @@
 #include "effect_drain.h"
 #include "native_base.h"
 #include "offmain_queue.h"
+#include "part_slots.h"
 #include "sensor_queries.h"
 
 namespace dauntless::host::kernel_session {
@@ -66,9 +67,6 @@ Host& host() {
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
         p->s_drain = intern("drain");
-        p->s_part_swept = intern("_part_swept");
-        p->s_part_gen = intern("_part_gen");
-        p->s_part_pending = intern("_part_pending");
         p->s_resolve_stale_part_slots = intern("resolve_stale_part_slots");
         p->s_App = intern("App");
         p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
@@ -175,19 +173,12 @@ void require_configured(Host& h) {
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
 // early outs, read in place). Called past require_configured.
-bool parts_stale(Host& h) {
+bool parts_stale(Host&) {
     // (No polled rows since C runtime phase 2 Task 16: the leaf is the
-    // record's member, its every write marks the row pending.)
-    {
-        Ref swept = global(h.nc_d, h.s_part_swept);
-        Ref gen = global(h.nc_d, h.s_part_gen);
-        const int ne = PyObject_RichCompareBool(swept.p, gen.p, Py_NE);
-        if (ne < 0) throw py::error_already_set();
-        if (ne == 1) return true;
-    }
-    Ref pending = global(h.nc_d, h.s_part_pending);
-    if (PyDict_CheckExact(pending.p)) return PyDict_GET_SIZE(pending.p) != 0;
-    return truth(pending.p);
+    // record's member, its every write marks the row pending.) THE PART
+    // STATE is C (part_slots.h; T20 slice 20-I3a): no longer native_combat.
+    // _part_swept / _part_gen / _part_pending read in place.
+    return dauntless::host::part_slots::any_stale();
 }
 
 

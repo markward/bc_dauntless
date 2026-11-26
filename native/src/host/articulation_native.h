@@ -138,6 +138,17 @@ PyObject* rig_parts_of(PyObject* leaf);
 PyObject* live_point_part(PyObject* ship, PyObject* point, PyObject* iid);
 PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObject* iid);
 
+// For the part state (part_slots.h; T20 slice 20-I3a), the module
+// functions' answers (NEW, or nullptr): art_leaf(ship) (the leaf as
+// written, None: not resolved), art_poses(ship), art_posed_part_names(ship),
+// part_pose_is_identity(pose) (1, 0, or -1) and art_part_for_mount(leaf,
+// point).
+PyObject* leaf_as_written(PyObject* ship);
+PyObject* poses_of(PyObject* ship);
+PyObject* posed_part_names_of(PyObject* ship);
+int pose_is_identity(PyObject* pose);
+PyObject* mount_part(PyObject* leaf, PyObject* point);
+
 // articulation.time_to_reach(ship, state): seconds (a NEW float), or
 // nullptr with the error set; for the travel (travel_native.cc parts_time;
 // checkpoint A sweep A8b). Its C++ exceptions are the caller's to

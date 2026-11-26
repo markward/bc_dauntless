@@ -137,9 +137,11 @@ REGISTRY["_physical_parent"] = _native_method("TGModelProperty",
                                               "GetPhysicalParent")
 WRITERS["_physical_parent"] = _native_method("TGModelProperty",
                                              "SetPhysicalParent")
-# The part-slot generation (engine.appc.native_combat's module global; a
-# template's SetName / SetPhysicalParent bump it): p2_property_scenes.
-_register(("_part_gen",))
+# The part-slot generation (a template's SetName / SetPhysicalParent bump
+# it): p2_property_scenes. THE GENERATION is C since T20 slice 20-I3a
+# (native/src/host/part_slots.h): read through native_combat.part_gen, its
+# alias of the C read.
+REGISTRY["_part_gen"] = lambda nc: nc.part_gen()
 
 # ── Task 8: ObjectClass, PhysicsObjectClass, DamageableObject, sets, events ──
 # The family's members are its NATIVE RECORD's since Task 8

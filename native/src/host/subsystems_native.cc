@@ -26,6 +26,7 @@
 #include "native_base.h"
 #include "object_ids.h"
 #include "objects_native.h"
+#include "part_slots.h"
 #include "properties_native.h"
 #include "refusals.h"
 #include "sensor_contacts_native.h"
@@ -213,14 +214,10 @@ int ref_write(PyObject* self, const char* method, PyObject* keep, cb::Kind kind,
     return slot_set(self, keep, value == Py_None ? nullptr : value);
 }
 
-// native_combat.bump_part_gen(): a part-slot input changed (the deleted
-// OwnedRef / OwnedPoint part_key's bump). 0, or -1.
-int bump_part_gen() {
-    PyObject* r = call_mod("engine.appc.native_combat", "bump_part_gen", {});
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
-}
+// bump_part_gen(): a part-slot input changed (the deleted OwnedRef /
+// OwnedPoint part_key's bump): the part state's C body (part_slots.h; T20
+// slice 20-I3a). 0, or -1.
+int bump_part_gen() { return part_slots::bump_c(); }
 
 // THE CHILDREN GENERATION (C runtime phase 2 Task 20 slice 20-G1, decision
 // G1-2; before, native_combat._children_gen, bumped by attribute): one more

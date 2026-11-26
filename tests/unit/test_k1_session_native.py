@@ -206,9 +206,11 @@ def test_stale_part_slots_are_resolved():
         ph = w.firer.GetPhaserSystem()
         ph.StartFiring(w.target)
         nc.bump_part_gen()
-        before = nc._part_swept == nc._part_gen
+        # THE PART STATE is C (part_slots.h; T20 slice 20-I3a).
+        before = _h.test_part_state()["swept"] == nc.part_gen()
         nc.k1_system(ph, 0.0)
-        return before, nc._part_swept == nc._part_gen, len(nc._part_pending)
+        st = _h.test_part_state()
+        return before, st["swept"] == nc.part_gen(), len(st["pending"])
     run = _pair(_world(), act)
     assert _result(run)[0] == (("bool", False), ("bool", True), ("int", 0))
 
@@ -615,7 +617,7 @@ def test_the_k1_session_body_runs_under_engine(monkeypatch):
     """D4 review Minor 3: the K1 session body pushes "engine" (Python it
     calls is OUR code, counted by the Stage 4 exit check), observed from
     inside the body and outside any delivery: the part-slot resolve it
-    calls by name when `_part_pending` holds an entry (the session's entry,
+    calls by name when THE PENDING SET holds an entry (the session's entry,
     before the kernel). Its ET_WEAPON_FIRED deliveries run under the
     innermost "delivery" (the test above); this pins the body's own push."""
     seen = []
@@ -630,9 +632,12 @@ def test_the_k1_session_body_runs_under_engine(monkeypatch):
         ph = w.firer.GetPhaserSystem()
         _h.combat_k1_session_system(ph, 0.0)            # any first work
         del seen[:]
-        monkeypatch.setitem(nc._part_pending, 987654321, None)
+        # A pending handle in no list (THE PENDING SET is C: part_slots.h;
+        # its TEST-ONLY setter, the handle forgotten again below).
+        _h.test_part_state(add_pending=987654321)
         _h.combat_k1_session_system(ph, 0.0)
         assert seen == ["engine"], seen
         assert _h.native_context() is None
     finally:
+        _h.test_part_state(discard_pending=987654321)
         w.close()

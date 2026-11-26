@@ -187,13 +187,15 @@ def test_the_launch_module_is_released_with_its_row():
 def test_the_part_caches_are_forgotten_with_their_row():
     obj = _object()
     h = handle_of(obj)
-    nc._slot_names[h] = "part"
+    # THE SLOT NAMES are C (part_slots.h; T20 slice 20-I3a): armed through
+    # the TEST-ONLY setter, read back through the state read.
+    _h.test_part_state(set_slot_names={h: ("part",)})
     _forget(obj)
     del obj
     gc.collect()
-    assert nc._slot_names.get(h) == "part"
+    assert _h.test_part_state()["slot_names"].get(h) == ("part",)
     nc.drain()
-    assert h not in nc._slot_names
+    assert h not in _h.test_part_state()["slot_names"]
 
 
 def test_the_transform_slot_is_freed_with_its_row():

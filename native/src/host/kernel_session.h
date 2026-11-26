@@ -122,8 +122,8 @@ struct Host {
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
     PyObject *s_enabled;
-    PyObject *s_drain, *s_part_swept;
-    PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
+    PyObject *s_drain;
+    PyObject *s_resolve_stale_part_slots;
     PyObject *s_App, *s_g_kUtopiaModule;
     PyObject *s_GetGameTime, *s_game_time, *s_depth;
     PyObject *s_active, *s_k1_compute, *s_k1_compute_enter;
@@ -164,7 +164,7 @@ void require_configured(Host& h);
 bool drain_due();
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
-// early outs, read in place). Called past require_configured.
+// early out: part_slots.h any_stale). Called past require_configured.
 bool parts_stale(Host& h);
 
 struct Clocks {

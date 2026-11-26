@@ -73,6 +73,7 @@ set(HOST_BINDINGS_SOURCES
     render_feeds.cc
     launch_cache.cc
     step_drivers.cc
+    part_slots.cc
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc
@@ -304,6 +305,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     render_feeds.cc
     launch_cache.cc
     step_drivers.cc
+    part_slots.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

@@ -451,32 +451,16 @@ def test_configure_pushes_the_sets_first_and_keeps_each_groups_order(monkeypatch
     assert all(a is b for a, b in zip(made, objs)) and len(made) == len(objs)
 
 
-def test_a_pending_object_dying_while_the_rows_are_made_is_skipped(monkeypatch):
-    """The walk reads its own copy of the list: an entry whose object dies
-    while an earlier row is being made (here, in the posed-part callout,
-    with a collection) is passed over, and nothing reads a dropped entry."""
-    from engine.appc.objects import PhysicsObjectClass
-    from engine.core import ids
-    nc._unconfigure()
-    first, doomed, last = (PhysicsObjectClass() for _ in range(3))
-    held = {"doomed": doomed}
-    del doomed
-    seen = []
-    real = nc._part_registered
-
-    def part_registered(obj, h):
-        seen.append(obj)
-        victim = held.pop("doomed", None)
-        if victim is not None:
-            ids.unregister(victim.GetObjID())
-            del victim
-            gc.collect()
-        return real(obj, h)
-    monkeypatch.setattr(nc, "_part_registered", part_registered)
-    nc.configure({})
-    assert seen == [first, last]
-    assert handle_of(first) is not None and handle_of(last) is not None
-    assert _h.test_pending_rows() == []
+# (test_a_pending_object_dying_while_the_rows_are_made_is_skipped is
+# retired with T20 slice 20-I3a: it killed an object from inside the walk
+# through the walk's one Python callout, native_combat._part_registered,
+# which is C now (part_slots.h registered_c). No Python runs in the walk
+# any more but a collection an allocation may start, which is not
+# deterministic (a gc-callback version passed alone and saw no collection
+# in the walk after other tests). Covers: the entry holds its object weakly
+# and leaves with it (test_a_pending_objects_entry_goes_when_it_dies,
+# below), and the walk reads a copy of the list and skips an entry whose
+# referent is gone (row_register.cc register_pending's first statement).)
 
 
 def test_a_pending_objects_entry_goes_when_it_dies():

@@ -114,6 +114,6 @@ def drop_row(obj):
     obj.__dict__.pop("_native_pieces_state", None)
     _h.set_index_set_handle(obj, -1)
     _h.combat_row_forget(h)
-    nc._forget_part_caches(h)
+    _h.part_forget(h)
     nc.defer_free(h)
     nc.drain()

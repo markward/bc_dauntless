@@ -140,11 +140,11 @@ def push_native_pieces(ship, table_names=None) -> None:
     if table_names is None:
         if cached and nc._posed_flag(ship):
             # The names the mirror's table was last pushed with, once the
-            # leaf is known (native_combat._slot_names): a rig whose order
+            # leaf is known (THE SLOT NAMES, part_slots.h): a rig whose order
             # changed keeps its old table until the next resolution, and
             # the pieces must index THAT table. Before the leaf: what
             # _pose_names gives, which is what was pushed.
-            table_names = nc._slot_names.get(h)
+            table_names = h_mod.part_slot_names(h)
             if table_names is None:
                 table_names = nc._pose_names(ship)
         else:

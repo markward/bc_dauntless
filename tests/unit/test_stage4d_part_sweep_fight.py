@@ -117,15 +117,15 @@ def test_a_leaf_learned_late_visits_that_ship_alone(fight):
     the generation (its mount order) and is settled first."""
     ctx, visits = fight
     late = _late_arrival(App.Game_GetCurrentPlayer().GetContainingSet())
-    assert nc._leaf_known(late) is None
+    assert _h.test_part_leaf_known(late) is None
     hff.drive(ctx, (1,), 2)
     visits.clear()
     gen = nc.part_gen()
     late.SetScript("ships.BirdOfPrey")      # the leaf is learned here
-    assert nc._leaf_known(late) is not None and nc.part_gen() == gen
+    assert _h.test_part_leaf_known(late) is not None and nc.part_gen() == gen
     hff.drive(ctx, (1,), 1)
     assert visits == [late]
-    assert nc._resolved_gen[handle_of(late)] == nc.part_gen()
+    assert _h.test_part_state()["resolved"][handle_of(late)] == nc.part_gen()
     visits.clear()
     hff.drive(ctx, hff.FRAME_TICKS, 5)
     assert visits == []
@@ -136,10 +136,10 @@ def test_a_leaf_written_again_visits_nothing_and_leaves_no_pending(fight):
     ship is visited, and the pending set is empty after the next sweep."""
     ctx, visits = fight
     ship = _listed_with_rows()[3]
-    leaf = nc._leaf_known(ship)
+    leaf = _h.test_part_leaf_known(ship)
     assert leaf is not None
     art_members.set_leaf(ship, leaf)      # PartLeafField: pending
-    assert handle_of(ship) in nc._part_pending
+    assert handle_of(ship) in _h.test_part_state()["pending"]
     hff.drive(ctx, (1,), 1)
     assert visits == []
-    assert not nc._part_pending
+    assert not _h.test_part_state()["pending"]

@@ -136,6 +136,18 @@ OFF_MAIN = [
     ("test_k4_mark", lambda: _h.test_k4_mark([])),
     ("test_k4_player_frame",
      lambda: _h.test_k4_player_frame(_unscanned_player.player)),
+    # THE PART STATE (part_slots.h; T20 slice 20-I3a): its writers.
+    ("bump_part_gen", lambda: _h.part_bump_gen()),
+    ("part_forget", lambda: _h.part_forget()),
+    ("part_forget", lambda: _h.part_forget(_armed_parts.h)),
+    ("part_forget_rows", lambda: _h.part_forget_rows()),
+    ("part_leaf_written", lambda: _h.part_leaf_written(_armed_parts.ship)),
+    ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
+    ("part_tx_set_names", lambda: _h.part_tx_set_names(_armed_parts.h, ("x",))),
+    ("part_tx_drop_pending", lambda: _h.part_tx_drop_pending(_armed_parts.h)),
+    ("part_tx_stamp", lambda: _h.part_tx_stamp(_armed_parts.h, 1)),
+    ("part_tx_unresolve", lambda: _h.part_tx_unresolve(_armed_parts.h)),
+    ("part_tx_sweep_end", lambda: _h.part_tx_sweep_end()),
 ]
 
 
@@ -157,6 +169,28 @@ def _armed_marks():
     _armed_marks.ship = ship          # released at the test's end
     _h.test_k4_mark([nc.slot(ship)])
     return _h.test_k4_marked()
+
+
+def _armed_parts():
+    """THE PART STATE armed so no part door leaves it as it found it: a
+    leafed ship (its leaf written: pending, leafed), then stamped at the
+    generation, its names recorded, and the generation swept (a sweep's
+    end): every writer moves one of them."""
+    from engine.appc.ships import ShipClass
+    from tests.helpers import art_members
+    ship = ShipClass()
+    art_members.set_leaf(ship, "birdofprey")
+    h = nc.slot(ship)
+    _armed_parts.ship, _armed_parts.h = ship, h   # released at the test's end
+    _h.part_tx_set_names(h, ("armed",))
+    nc.resolve_stale_part_slots([])                # the generation swept
+    _h.part_tx_stamp(h, nc.part_gen())
+    _h.test_part_state(add_pending=h)
+    st = _h.test_part_state()
+    assert h in st["pending"] and st["leafed"][h] is ship
+    assert st["resolved"][h] == st["gen"] == st["swept"]
+    assert st["slot_names"][h] == ("armed",)
+    return st
 
 
 def _unscanned_player():
@@ -196,7 +230,10 @@ def _count_a_skip():
         assert nc.vfx_feed() is True
 
 
-@pytest.mark.parametrize("door, call", OFF_MAIN, ids=[d for d, _c in OFF_MAIN])
+_IDS = ["%s-%d" % (d, i) for i, (d, _c) in enumerate(OFF_MAIN)]
+
+
+@pytest.mark.parametrize("door, call", OFF_MAIN, ids=_IDS)
 def test_every_writer_and_driver_refuses_off_the_main_thread_first(
         door, call, monkeypatch):
     """CPA-53: off the main thread each refuses with ITS door's RuntimeError
@@ -231,6 +268,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     resolved = _h.test_part_resolve_sites()
     _h.test_launch_cache(set=_launch_state(door != "launch_mark_stale"))
     launch = _launch_read()
+    # THE PART STATE armed last (a feed's sweep above would trim it).
+    parts = _armed_parts()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -252,7 +291,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert after == step
     assert list(after["step"].sets) == sets
     assert _h.test_k4_marked() == marked
+    assert _h.test_part_state() == parts
     _h.test_k4_mark([])
+    _h.test_part_state(forget_test_writes=True)
+    _armed_parts.ship = None
     _armed_marks.ship = None
     _unscanned_player.player = _unscanned_player.set = None
     nc.clear_step()
