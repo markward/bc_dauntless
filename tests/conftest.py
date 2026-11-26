@@ -841,6 +841,11 @@ def pytest_configure(config):
         "changed; the engine class guard (_guard_engine_classes) skips it")
     config.addinivalue_line(
         "markers",
+        "leaves_sets: the sets the test made, and their garbage, are left "
+        "for the next test (a vector recorded after it in the same process "
+        "reads what it leaves); THE SETS A TEST MADE rule skips it")
+    config.addinivalue_line(
+        "markers",
         "ordered: (module-level pytestmark) the file's tests read what an "
         "earlier test in it left behind; the gate tiers keep it whole "
         "(tests/helpers/gate_tiers.is_ordered)")
@@ -1005,6 +1010,22 @@ def pytest_collection_modifyitems(config, items):
 # those persisting across the file's tests. Because it runs before
 # explicitly-requested fixtures, it cleans the *previous* test's leaks without
 # clobbering the current test's own setup.
+#
+# THE SETS A TEST MADE (T20 slice 20-Xa P2) are told apart by WHEN they
+# appeared: every higher-scoped fixture is set up before any function-scoped
+# one, so the sets present when _isolate_engine_globals runs are the session /
+# module / class fixtures' (and older); one present at the test's teardown
+# that was not is the test's own (its body or a function-scoped fixture), and
+# _guard_engine_classes's teardown drops it. When any set dict was written
+# in the test's window (the proximity epoch moved: every _SetDict write, on
+# any manager, is a proximity door; a test's own fixture that made and
+# cleared its sets leaves no other trace), or between two tests (a module
+# fixture's teardown), its objects may be cyclic garbage: collected there,
+# after the reset unpinned them. Otherwise a LATER test's allocations
+# collect them inside that test's window (their frees land in its
+# pending-free count), and a set left in place keeps its ships past the next
+# forget_rows (a later step scan meets row-less ships: `scan_excluded
+# no_row`). Pinned by tests/unit/test_conftest_drops_function_scoped_sets.py.
 _last_roster_count = [None]
 
 
@@ -2316,9 +2337,48 @@ def bop_fixture_rig():
     return tuple(rig)
 
 
+_SETS_AT_SETUP = []
+_SET_EPOCH = [None]       # the proximity epoch after the last reset
+
+
+def _set_epoch():
+    import _dauntless_host
+    return _dauntless_host.proximity_epoch()
+
+
+def _snapshot_sets():
+    """The sets present at the test's setup (see THE SETS A TEST MADE):
+    held, so an id cannot be reused by a set the test makes."""
+    import App as _App
+    _SETS_AT_SETUP[:] = list(_App.g_kSetManager._sets.values())
+
+
+def _drop_the_test_s_sets(request):
+    """Drop every set the test made (THE SETS A TEST MADE). True when a
+    set dict was written since the last reset: objects may be garbage.
+    A `leaves_sets` test keeps them (False)."""
+    import App as _App
+    kept = _SETS_AT_SETUP[:]
+    del _SETS_AT_SETUP[:]
+    if request.node.get_closest_marker("leaves_sets") is not None:
+        return False
+    sets = _App.g_kSetManager._sets
+    changed = _set_epoch() != _SET_EPOCH[0]
+    for name, s in list(sets.items()):
+        if not any(s is k for k in kept):
+            del sets[name]
+            changed = True
+    return changed
+
+
 @pytest.fixture(autouse=True)
 def _isolate_engine_globals():
+    moved = _set_epoch() != _SET_EPOCH[0]   # a module fixture's teardown
     _reset_leakable_engine_globals()
+    if moved:
+        gc.collect()
+    _SET_EPOCH[0] = _set_epoch()
+    _snapshot_sets()
     yield
 
 
@@ -2348,13 +2408,21 @@ _ENGINE_CLASS_GUARD = _EngineClassGuard()
 def _guard_engine_classes(request):
     _ENGINE_CLASS_GUARD.sync()
     yield
+    changed_sets = _drop_the_test_s_sets(request)
     if request.node.get_closest_marker("mutates_engine_classes") is None:
         # The engine's own boot hooks (ai_sensor_gate wraps
         # ObjectGroup.GetActiveObjectTupleInSet, ...) are uninstalled by the
         # reset, which otherwise only runs at the NEXT test's setup: run it
         # now, so only a change the reset does not undo counts as a leak.
         _reset_leakable_engine_globals()
+        if changed_sets:
+            gc.collect()
+        _SET_EPOCH[0] = _set_epoch()
         _fail_on_mutations(_ENGINE_CLASS_GUARD.check())
+    else:
+        if changed_sets:
+            gc.collect()
+        _SET_EPOCH[0] = _set_epoch()
 
 
 # ── Fail the test whose native call swallowed a row-growth failure ───────────

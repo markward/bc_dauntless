@@ -565,11 +565,12 @@ def test_registration_refuses_off_the_main_thread_before_anything_else():
 
 def test_an_unknown_kind_is_a_key_error_and_makes_no_row():
     nc.configure({})
-    # Earlier tests' cyclic garbage collected first: a row object of theirs
-    # collected by a gc the allocations below trigger would record its free
-    # here (an order-dependent miscount, seen in T20 slice 20-I3b's combined
-    # run after the host and integration files), not the register's.
-    gc.collect()
+    # No earlier test's cyclic garbage is left to be collected inside this
+    # window (its frees would land in the count below): the per-test reset
+    # collects a test's dropped sets in that test's teardown (tests/
+    # conftest.py THE SETS A TEST MADE; T20 slice 20-Xa P2 found the root
+    # cause of the miscount 20-I3b saw after the host and integration files:
+    # mission sets dropped or left by earlier tests).
     rows = _h.combat_row_objects()
     frees = _h.combat_pending_free_count()
 

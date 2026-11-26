@@ -124,6 +124,9 @@ def _k1_scene(dumb_fire=False):
 
 
 
+# The dumb-fire vector was recorded after this case in the same process,
+# reading the world it leaves (tests/conftest.py THE SETS A TEST MADE).
+@pytest.mark.leaves_sets
 def test_k1_gameloop_ai_trees():
     # The warm-up runs the whole fight (as test_ai_sdk_scripts_vectors
     # does): each run's load deletes the world before it (tests/helpers/

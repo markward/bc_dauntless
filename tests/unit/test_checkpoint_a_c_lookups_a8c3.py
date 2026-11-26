@@ -280,31 +280,13 @@ def test_become_rock_runs_the_c_object_init(monkeypatch, round_):
 _DT = 1.0 / 60.0
 
 
-#: The sets `_set` put straight into the set manager this test, taken out
-#: again at its end (`_drop_own_sets`). The per-test reset deliberately keeps
-#: `g_kSetManager._sets` (tests/conftest.py: module fixtures rely on it), so
-#: a set left there outlives the test with its ships, whose rows the next
-#: test's forget_rows drops: every later step scan then meets a row-less
-#: ship in the Ships roster (`scan_excluded no_row`; T20 slice 20-G5a fix
-#: round 1 found it polluting test_combat_drain_native's boundary pin).
-_OWN_SETS = []
-
-
-@pytest.fixture(autouse=True)
-def _drop_own_sets():
-    yield
-    sets = App.g_kSetManager._sets
-    while _OWN_SETS:
-        name, s = _OWN_SETS.pop()
-        if sets.get(name) is s:
-            del sets[name]
-
-
 def _set(name):
     s = App.SetClass_Create()
     s.SetName(name)
+    # The per-test reset drops it at the test's end (tests/conftest.py THE
+    # SETS A TEST MADE; T20 slice 20-Xa P2 replaced this file's own
+    # cleanup with that rule).
     App.g_kSetManager._sets[name] = s
-    _OWN_SETS.append((name, s))
     return s
 
 
