@@ -1623,6 +1623,9 @@ _KERNEL_SITE_FLOORS = {
     # _projectile_modules, properties.WeaponSystemProperty, App's property
     # manager and its stores, a module's GetLaunchSpeed.
     "native/src/host/launch_cache.cc": (16, 2),
+    # The step drivers (T20 slice 20-I2b): the step scan's
+    # resolve_stale_part_slots and _log_once by name.
+    "native/src/host/step_drivers.cc": (2, 2),
 }
 
 

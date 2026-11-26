@@ -171,7 +171,7 @@ def _want(player, ships):
 
 def _scanned():
     """The list the step's scan read (the tick's roster read)."""
-    return list(nc._step.ships)
+    return list(_h.test_step_state()["step"].ships)
 
 
 def _native(player, ships):

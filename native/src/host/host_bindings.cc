@@ -33,6 +33,7 @@
 #include "kernel_drivers.h"
 #include "render_feeds.h"
 #include "launch_cache.h"
+#include "step_drivers.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
 #include "objects_native.h"
@@ -16744,6 +16745,67 @@ void set_launch_module(std::int64_t row, PyObject* module) {
     Py_XDECREF(old);
 }
 
+// ── The step scan's bindings (step_scan.h; T20 slice 20-I2b) ──────────────
+// Each was its binding's lambda; moved out unchanged so the native step
+// drivers (step_drivers.cc) call the C body, never the binding by name.
+
+// A native roster, whole, for a walk that runs no Python between its
+// members (Stage 4c, spec 2026-11-15-native-app-stage4c-rosters section
+// 2.1): [(object, handle or -1)], kind by roster::parse_kind. The keys are
+// owned as each set is read: no Python runs between a set's snapshot and
+// those INCREFs, so every key is a live member. (The module's local
+// roster_rows, moved here unchanged.)
+std::vector<std::pair<py::object, std::int64_t>> roster_rows(roster::Kind kind) {
+    roster::Cursor c;
+    c.begin(kind);
+    std::vector<std::pair<py::object, std::int64_t>> rows;
+    while (c.next_set())
+        for (std::size_t i = 0; i < c.pos.size(); ++i)
+            rows.emplace_back(py::reinterpret_borrow<py::object>(si::member(c.members[c.pos[i]].key)),
+                              c.handles[i]);
+    c.clear();
+    return rows;
+}
+
+// combat_step_roster(): the tick's Ships roster read, its handles held for
+// the step scan.
+py::list step_roster() {
+    // Main thread only (ruling AB-2): released K3/K4 read the step state
+    // this writes.
+    dauntless::host::store_offmain::require_main("combat_step_roster");
+    auto rows = roster_rows(roster::Kind::Ships);
+    std::vector<std::int64_t> handles;
+    handles.reserve(rows.size());
+    py::list out;
+    for (auto& [o, h] : rows) {
+        out.append(std::move(o));
+        handles.push_back(h);
+    }
+    cb::step_scan().hold_roster(std::move(handles));
+    return out;
+}
+
+// combat_step_scan(obj_kind, kind_shift).
+py::tuple step_scan(long long obj_kind, int kind_shift) {
+    // Main thread only (ruling AB-2), as combat_step_roster.
+    dauntless::host::store_offmain::require_main("combat_step_scan");
+    PyObject* r = step_scan_ships(obj_kind, kind_shift);
+    if (r == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::tuple>(r);
+}
+
+bool step_roster_held() { return cb::step_scan().roster_held; }
+
+std::uint64_t step_serial() { return cb::step_scan().serial; }
+
+// combat_step_reset().
+void step_reset() {
+    // Main thread only (ruling AB-2), as combat_step_roster.
+    dauntless::host::store_offmain::require_main("combat_step_reset");
+    cb::step_scan().begin();
+    cb::step_scan().drop_roster();
+}
+
 }  // namespace dauntless::host::kbind
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -22475,6 +22537,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::render_feeds::install(m);
     // THE LAUNCH CACHE (launch_cache.h; T20 slice 20-I2a).
     dauntless::host::launch_cache::install(m);
+    // THE STEP DRIVERS (step_drivers.h; T20 slice 20-I2b).
+    dauntless::host::step_drivers::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -24618,19 +24682,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // owned as each set is read: no Python runs between a set's
         // snapshot and those INCREFs, so every key is a live member.
         // `combat_roster` is the same read under its Stage 3c name (tests).
-        static constexpr auto roster_rows = [](roster::Kind kind) {
-            roster::Cursor c;
-            c.begin(kind);
-            std::vector<std::pair<py::object, std::int64_t>> rows;
-            while (c.next_set())
-                for (std::size_t i = 0; i < c.pos.size(); ++i)
-                    rows.emplace_back(
-                        py::reinterpret_borrow<py::object>(
-                            si::member(c.members[c.pos[i]].key)),
-                        c.handles[i]);
-            c.clear();
-            return rows;
-        };
+        // (Its body is kbind::roster_rows since T20 slice 20-I2b.)
+        static constexpr auto roster_rows = &dauntless::host::kbind::roster_rows;
         auto roster_objects = [](const std::string& kind) {
             auto rows = roster_rows(roster::parse_kind(kind));
             py::list out;
@@ -24667,23 +24720,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // (native_combat.tick_ships), so the scan sees the roster as the
         // tick's list does: a ship leaving or joining a set later in the
         // tick changes neither.
-        m.def("combat_step_roster",
-              [] {
-                  // Main thread only (ruling AB-2): released K3/K4 read
-                  // the step state this writes.
-                  dauntless::host::store_offmain::require_main(
-                      "combat_step_roster");
-                  auto rows = roster_rows(roster::Kind::Ships);
-                  std::vector<std::int64_t> handles;
-                  handles.reserve(rows.size());
-                  py::list out;
-                  for (auto& [o, h] : rows) {
-                      out.append(std::move(o));
-                      handles.push_back(h);
-                  }
-                  cb::step_scan().hold_roster(std::move(handles));
-                  return out;
-              },
+        m.def("combat_step_roster", &dauntless::host::kbind::step_roster,
               "The tick's Ships roster read: [object] in iter_ships' order "
               "(as combat_roster_object_list(\"ships\")), its handles held "
               "for the step scan.");
@@ -28410,36 +28447,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
 
         // ── The per-step scan (K3/K4, step_scan.h) ──────────────────────
-        m.def("combat_step_scan",
-              [](long long obj_kind, int kind_shift) {
-                  // Main thread only (ruling AB-2), as combat_step_roster.
-                  dauntless::host::store_offmain::require_main(
-                      "combat_step_scan");
-                  PyObject* r = step_scan_ships(obj_kind, kind_shift);
-                  if (r == nullptr) throw py::error_already_set();
-                  return py::reinterpret_steal<py::tuple>(r);
-              },
+        m.def("combat_step_scan", &dauntless::host::kbind::step_scan,
               py::arg("obj_kind"), py::arg("kind_shift"),
               "([set handle, ...], [exclusion name counted for the first "
               "time, ...]): scan the tick's held Ships roster read "
               "(combat_step_roster) into the native step state "
               "(step_scan.h); a ship it cannot represent is left out.");
-        m.def("combat_step_roster_held",
-              [] { return cb::step_scan().roster_held; },
+        m.def("combat_step_roster_held", &dauntless::host::kbind::step_roster_held,
               "Whether the tick's Ships roster read is held (taken by "
               "combat_step_roster; dropped by combat_step_reset and "
               "combat_clear).");
-        m.def("combat_step_serial", [] { return cb::step_scan().serial; },
+        m.def("combat_step_serial", &dauntless::host::kbind::step_serial,
               "The current step scan's serial (bumped by every scan and "
               "reset): K3's begin compares it with ctx[\"scan_serial\"].");
-        m.def("combat_step_reset",
-              [] {
-                  // Main thread only (ruling AB-2), as combat_step_roster.
-                  dauntless::host::store_offmain::require_main(
-                      "combat_step_reset");
-                  cb::step_scan().begin();
-                  cb::step_scan().drop_roster();
-              },
+        m.def("combat_step_reset", &dauntless::host::kbind::step_reset,
               "Empty the step state: no scan taken this step, no tick "
               "roster held.");
         m.def("combat_step_counts", [] {

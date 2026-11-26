@@ -122,6 +122,12 @@ OFF_MAIN = [
     ("launch_cache_clear", lambda: _h.launch_cache_clear()),
     ("test_launch_cache", lambda: _h.test_launch_cache(set=_launch_state(
         False))),
+    # THE STEP STATE's doors (step_drivers.h; T20 slice 20-I2b).
+    ("combat_tick_ships", lambda: _h.combat_tick_ships()),
+    ("combat_take_step_scan", lambda: _h.combat_take_step_scan()),
+    ("combat_clear_step", lambda: _h.combat_clear_step()),
+    ("combat_step_drivers_reset", lambda: _h.combat_step_drivers_reset()),
+    ("combat_current_scan", lambda: _h.combat_current_scan()),
 ]
 
 
@@ -164,7 +170,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     before anything is written or run: THE IIDS CACHE and every sent key
     unchanged, the armed hook still armed, the drivers' first callout
     (native_combat.drain, by name) never reached, no session counted, THE
-    LAUNCH CACHE (its caches, its window, its counts) as armed."""
+    LAUNCH CACHE (its caches, its window, its counts) as armed, THE STEP
+    STATE (its scan, its roster read, the native serial) as held."""
     import threading
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
              "beam_sent": 4}
@@ -174,6 +181,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     real_drain = nc.drain
     monkeypatch.setattr(nc, "drain", lambda *a, **k: (drained.append(1),
                                                       real_drain(*a, **k)))
+    # THE STEP STATE held: a roster read and a scan (every step door would
+    # drop, replace or re-take one).
+    nc.tick_ships()
+    nc.step_scan()
+    step = _h.test_step_state()
     counts = nc.counts()
     before = (counts["k2_records"], counts["k0_records"]["DONE"])
     _count_a_skip()
@@ -196,6 +208,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _feed_counts() == feeds
     assert _h.test_part_resolve_sites() == resolved
     assert _launch_read() == launch
+    after = _h.test_step_state()
+    assert after["step"] is step["step"] and after["ships"] is step["ships"]
+    assert after == step
+    nc.clear_step()
     _h.combat_iids_forget()
     _h.test_launch_cache(set=_launch_state(False) | {
         "tube": {}, "pulse_params": {}, "pulse_modules": {}})

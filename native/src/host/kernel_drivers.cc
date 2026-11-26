@@ -523,11 +523,6 @@ Ref k2_delta(PyObject* ships, PyObject* cx_si, PyObject* planet_instances, bool 
 
 // ── The refusal lines (Ruling T20-6 I1-3) ───────────────────────────────────
 
-struct Text {
-    const char* name;
-    const char* text;
-};
-
 // What each K2 refusal means, and its outcome (k2_beams.h REFUSALS).
 constexpr Text kK2Text[] = {
     {"unslotted_ship", "a ship with no mirror row -- its beam step skipped"},
@@ -565,16 +560,10 @@ constexpr Text kK2Text[] = {
      "intensity, an instance with no view offset) -- nothing is drawn for it"},
 };
 
-// `table.get(name, name)`, as a new str.
+// `table.get(name, name)`, as a new str (kernel_drivers.h's text_of).
 template <size_t N>
 Ref text_of(const Text (&table)[N], PyObject* name) {
-    if (PyUnicode_Check(name)) {
-        const char* s = PyUnicode_AsUTF8(name);
-        if (s == nullptr) throw py::error_already_set();
-        for (const Text& t : table)
-            if (std::strcmp(t.name, s) == 0) return own(PyUnicode_FromString(t.text));
-    }
-    return own(PyObject_Str(name));
+    return dauntless::host::kernel_drivers::text_of(table, N, name);
 }
 
 // _k2_log_refusals(names): one _log_once line each, by name.
@@ -615,6 +604,7 @@ PyObject* g_k2_pins = nullptr;
 
 int64_t g_resolve_k2 = 0;    // test_part_resolve_sites()["k2"]
 int64_t g_resolve_beam = 0;  // test_part_resolve_sites()["beam_feed"]
+int64_t g_resolve_step_scan = 0;  // test_part_resolve_sites()["step_scan"]
 
 // combat_k2_next(), or the armed "k2.next" fn.
 Ref k2_next_rec() {
@@ -1125,10 +1115,11 @@ void install(py::module_& m) {
               py::dict d;
               d["k2"] = g_resolve_k2;
               d["beam_feed"] = g_resolve_beam;
+              d["step_scan"] = g_resolve_step_scan;
               return d;
           },
           "TEST-ONLY: how often each native driver called resolve_stale_part_slots: {\"k2\": "
-          "n, \"beam_feed\": n}, since the process started.");
+          "n, \"beam_feed\": n, \"step_scan\": n}, since the process started.");
 }
 
 // ── Shared with the render feeds (kernel_drivers.h) ─────────────────────────
@@ -1151,8 +1142,21 @@ std::int64_t player_handle() { return player_handle_now(); }
 void count_part_resolve(ResolveSite site) {
     if (site == ResolveSite::K2)
         ++g_resolve_k2;
-    else
+    else if (site == ResolveSite::BeamFeed)
         ++g_resolve_beam;
+    else
+        ++g_resolve_step_scan;
+}
+
+Ref text_of(const Text* table, std::size_t n, PyObject* name) {
+    if (PyUnicode_Check(name)) {
+        const char* s = PyUnicode_AsUTF8(name);
+        if (s == nullptr) throw py::error_already_set();
+        for (std::size_t i = 0; i < n; ++i)
+            if (std::strcmp(table[i].name, s) == 0)
+                return own(PyUnicode_FromString(table[i].text));
+    }
+    return own(PyObject_Str(name));
 }
 
 }  // namespace dauntless::host::kernel_drivers

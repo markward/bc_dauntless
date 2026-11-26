@@ -138,11 +138,12 @@ PRODUCTION_STEPS = (
     ("engine.host_loop", "_advance_combat_step",
      "_native_combat.clear_step()", "native_combat.clear_step()"),
 )
-#: What the production steps nest: the list is the native Ships roster,
-#: read as host_loop._all_ships_for_tick reads it.
-NESTED_STEPS = (
-    ("engine.appc.native_combat", "tick_ships", "combat_step_roster()"),
-)
+#: What the production steps nest: none in Python. The list is the native
+#: Ships roster, read as host_loop._all_ships_for_tick reads it, by
+#: native_combat.tick_ships, which is the C step driver since T20 slice
+#: 20-I2b (step_drivers.h: combat_step_roster's body; the alias is pinned
+#: by tests/unit/test_step_drivers_native.py).
+NESTED_STEPS = ()
 
 
 def drive_frame(w, k, beat, serial0):

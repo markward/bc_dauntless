@@ -751,7 +751,8 @@ def test_a_stale_native_scan_is_retaken(monkeypatch):
             projectiles.update_all(DT, w.listed)
             c = nc.counts()
             assert c["k3_runs"] == 1 and _refusals(c) == {}, c
-            assert nc._step is not st and nc._step.ships is st.ships
+            held = _h.test_step_state()["step"]
+            assert held is not st and held.ships is st.ships
             assert _h.combat_step_dump()["ships"] == [
                 handle_of(s) for s in w.listed]
         finally:
@@ -779,13 +780,39 @@ def test_step_scan_rebuilds_a_dirty_torpedo_table(monkeypatch):
             w.close()
 
 
+def test_step_scan_frames_a_torpedo_the_table_rebuild_adds(monkeypatch):
+    """CC-5 (step_scan's order, T20 slice 20-I2b): the torpedo table is
+    made current BEFORE the native scan reads its rows. A torpedo the table
+    has no row for yet (a plain `_active`, so nothing keeps the rows in
+    step) in a set no ship is in: its set is in the step's sets only when
+    the rebuild came first."""
+    from engine.appc.sets import SetClass
+    with monkeypatch.context() as mp:
+        w = World(mp, True, GALAXY_VORCHA, "k3_table_first")
+        try:
+            mp.setattr(projectiles, "_active", [])
+            far = SetClass()
+            far.SetName("K3TableFar")
+            t = w.fire(w.ships["Galaxy"], (0.0, 4.0, 0.0), (0.0, 60.0, 0.0))
+            w.set.RemoveObjectFromSet(t.GetName())
+            far.AddObjectToSet(t, t.GetName())
+            assert "_k3_row" not in t.__dict__
+            nc.clear_step()
+            st = nc.step_scan()
+            assert "_k3_row" in t.__dict__
+            assert handle_of(far) in st.sets, st.sets
+        finally:
+            nc.clear_step()
+            w.close()
+
+
 def test_step_scan_cleared_after_the_step(monkeypatch):
     """The step's scan (holding ships_list) does not outlive the step."""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k3_clear")
         try:
             w.tick(before=lambda w: _volley(w, 0))
-            assert nc._step is None
+            assert _h.test_step_state()["step"] is None
             assert nc.counts()["k3_runs"] == 1
         finally:
             w.close()
@@ -802,14 +829,14 @@ def test_step_scan_cleared_when_update_all_raises(monkeypatch):
             seen = []
 
             def boom(dt, ships, *, ship_instances=None):
-                seen.append(nc._step)
+                seen.append(_h.test_step_state()["step"])
                 raise ZeroDivisionError("boom")
             mp.setattr(projectiles, "update_all", boom)
             with pytest.raises(ZeroDivisionError):
                 host_loop._advance_combat(list(w.listed), DT,
                                           push_render_data=False)
             assert seen and seen[0] is not None and seen[0].ok
-            assert nc._step is None
+            assert _h.test_step_state()["step"] is None
             assert not _h.combat_step_dump()["taken"]
         finally:
             w.close()
@@ -839,7 +866,7 @@ def test_mission_swap_clears_the_step_scan(monkeypatch):
             h.session = MissionSession(mission_name="prev")
             h.swap_mission("Next.Mission")
             h._drain_pending_swap()
-            assert nc._step is None
+            assert _h.test_step_state()["step"] is None
             assert not _h.combat_step_dump()["taken"]
         finally:
             w.close()
@@ -940,7 +967,7 @@ def test_reset_clears_step_and_k3_state(monkeypatch):
             nc.step_scan()
             before = _h.combat_step_serial()
             nc.reset()
-            assert nc._step is None
+            assert _h.test_step_state()["step"] is None
             assert _h.combat_step_serial() != before
             assert not _h.combat_step_dump()["taken"]
             c = nc.counts()

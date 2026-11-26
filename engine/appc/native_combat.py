@@ -629,9 +629,9 @@ def reset() -> None:
     _h.combat_iids_forget()
     _h.combat_k2_present_forget()
     torpedo_table_clear()
-    global _step, _tick_ships
-    _step = None
-    _tick_ships = None
+    # The step's scan and the tick's roster read (step_drivers.h; T20
+    # slice 20-I2b).
+    _h.combat_step_drivers_reset()
     for k in _K4_PY_REFUSALS:
         _k4_refusals_py[k] = 0
     _k3_view_skips[0] = 0
@@ -3326,39 +3326,15 @@ reset_vfx_feed_counts = _h.combat_vfx_feed_reset_counts
 # or a class override is not looked for (the Appc contract, Mark
 # 2026-11-13).
 
-#: What each step-scan exclusion means, for its one log line.
-_SCAN_EXCLUDED_TEXT = {
-    "no_row": "a ship in ships_list has no mirror row",
-    "stale": "a ship in ships_list names a freed mirror row",
-    "is_dead": "a ship in ships_list has no real IsDead",
-    "not_ship": "an entry of ships_list is not a ShipClass",
-    "duplicate": "a ship is listed twice in ships_list (the first kept)",
-    "set": "a ship in ships_list is in a set the mirror cannot name",
-}
-
-
-class _StepScan:
-    """One step's scan, as K4 and K3 read it: `ships` (the tick's roster
-    read it scanned: K4's indices are into it),
-    `ok` (True: the scan is always usable), `sets` (Set handles in play)
-    and `serial` (the native scan's, combat_step_serial: the drivers
-    re-scan when the native state has been scanned since). `k4_fresh` is
-    True until K4 has used it."""
-
-    __slots__ = ("ships", "ok", "sets", "k4_fresh", "serial")
-
-    def __init__(self, ships) -> None:
-        self.ships = ships
-        self.serial = -1
-        self.ok = False
-        self.sets = []
-        self.k4_fresh = True
-
-
-_step = None
-#: The tick's Ships roster read (tick_ships), held until the step ends
-#: (clear_step), with its handles natively (combat_step_roster_held).
-_tick_ships = None
+# The step state and its drivers are C since T20 slice 20-I2b
+# (native/src/host/step_drivers.h): the tick's roster read and the step's
+# scan (a _dauntless_host.StepScan: `ships`, `ok`, `sets`, `serial`,
+# `k4_fresh`), the exclusions' log lines, THE CURRENT SCAN. Their names stay
+# bound here (CC-1), so host_loop calls `_native_combat.step_scan()` and a
+# test patches them here.
+tick_ships = _h.combat_tick_ships
+step_scan = _h.combat_take_step_scan
+clear_step = _h.combat_clear_step
 _frames_mod = None
 
 
@@ -3368,71 +3344,6 @@ def _frames():
         from engine.systems import frames
         _frames_mod = frames
     return _frames_mod
-
-
-def tick_ships() -> list:
-    """THE tick's ship list (host_loop's list point, once per tick): the
-    Ships roster read once (iter_ships' order, rocks included, a ship once
-    per identifier; the same walk as host_loop._all_ships_for_tick), its
-    handles held natively for this step's scan (combat_step_roster). A new
-    list."""
-    global _tick_ships
-    _tick_ships = _h.combat_step_roster()
-    return _tick_ships
-
-
-def step_scan() -> _StepScan:
-    """Scan the tick's Ships roster read (tick_ships; read now when none is
-    held) into the native step state; returns the _StepScan K4 and K3 read.
-    A ship the scan leaves out is counted (scan_excluded) and its reason
-    logged once. The sets' frames are their rows' (a set whose frame_of
-    raised at its door is unresolved: a compare that needs it is the
-    kernels' `frame` refusal)."""
-    global _step
-    _require_live()
-    ships = _tick_ships
-    if ships is None or not _h.combat_step_roster_held():
-        ships = tick_ships()
-    # A step boundary: K3 (and the kernels after it) read fresh part slots.
-    resolve_stale_part_slots(ships)
-    st = _StepScan(ships)
-    _step = st
-    # The torpedo table is made current BEFORE the native scan reads the
-    # rows, so every torpedo's set (and its target's and source's) is
-    # framed now.
-    _k3_table_current()
-    sets, fresh = _h.combat_step_scan(_kind("Object"), _KIND_SHIFT)
-    for why in fresh:
-        _log_once(("scan_excluded", why), "torpedoes and eligibility: %s "
-                  "-- that ship is left out of the step (scan_excluded %s)"
-                  % (_SCAN_EXCLUDED_TEXT.get(why, why), why))
-    st.ok = True
-    st.sets = sets
-    st.serial = _h.combat_step_serial()
-    return st
-
-
-def _current_scan() -> _StepScan:
-    """This step's scan, re-taken when there is none or the native state
-    was scanned since (its serial)."""
-    st = _step
-    if st is None or st.serial != _h.combat_step_serial():
-        st = step_scan()
-    return st
-
-
-def clear_step() -> None:
-    """The combat step is over (host_loop._advance_combat_step's finally) or
-    the mission is being swapped: drop the step's scan and the tick's
-    roster read, so its list does not outlive the step (it would delay
-    every ship's finalizer), and empty the native step state, so nothing
-    later reads it as current."""
-    global _step, _tick_ships
-    if _step is not None or _tick_ships is not None:
-        _step = None
-        _tick_ships = None
-        if available():
-            _h.combat_step_reset()
 
 
 # ── K4: damage eligibility (phase 3) ────────────────────────────────────────
@@ -3555,11 +3466,11 @@ def k4_update(player, ships) -> None:
         from engine.appc import damage_eligibility  # noqa: F401 (snapshot)
     de = _k4_de
     # A scan K4 has already used is re-taken (of the same held read).
-    st = _step
+    st = _h.combat_held_scan()
     if st is None or not st.k4_fresh:
         st = step_scan()
     else:
-        st = _current_scan()
+        st = _h.combat_current_scan()
     st.k4_fresh = False
     why = None
     if player is None:
@@ -3775,7 +3686,7 @@ def run_k3(dt, all_ships, ship_instances) -> list:
     drain()                     # a session start (ruling R2)
     if _k3_proj is None:
         k3_snapshot_stock()
-    st = _current_scan()
+    st = _h.combat_current_scan()
     _k3_table_current()
     if ship_instances is None:
         plain = False

@@ -316,8 +316,9 @@ def test_a_raising_step_scan_leaves_no_held_roster(monkeypatch):
         with pytest.raises(RuntimeError, match="scan failed"):
             host_loop._advance_combat_step(ships, 1.0 / 60.0,
                                            push_render_data=False)
-        assert nc._step is None
-        assert nc._tick_ships is None
+        state = _h.test_step_state()
+        assert state["step"] is None
+        assert state["ships"] is None
         assert not _h.combat_step_roster_held()
     finally:
         nc.clear_step()

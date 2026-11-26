@@ -176,6 +176,16 @@ std::size_t set_dynamic_lights_budgeted(const pybind11::list& emitters,
 // combat_set_launch_module(row, module): None drops the row's module; a
 // row no longer live is ignored (the launch cache, launch_cache.h).
 void set_launch_module(std::int64_t row, PyObject* module);
+// The step scan's (step_scan.h; the step drivers, step_drivers.h; T20 slice
+// 20-I2b): combat_step_roster() (the tick's Ships roster read, its handles
+// held; main thread first), combat_step_scan(obj_kind, kind_shift) ((sets,
+// exclusions new); main thread first), combat_step_roster_held(),
+// combat_step_serial(), combat_step_reset() (main thread first).
+pybind11::list step_roster();
+pybind11::tuple step_scan(long long obj_kind, int kind_shift);
+bool step_roster_held();
+std::uint64_t step_serial();
+void step_reset();
 
 }  // namespace dauntless::host::kbind
 
@@ -224,7 +234,16 @@ std::int64_t player_handle();
 
 // A native driver about to call native_combat.resolve_stale_part_slots
 // (test_part_resolve_sites' counts).
-enum class ResolveSite { K2, BeamFeed };
+enum class ResolveSite { K2, BeamFeed, StepScan };
 void count_part_resolve(ResolveSite site);
+
+// A refusal's (or an exclusion's) one log line: what `name` means.
+struct Text {
+    const char* name;
+    const char* text;
+};
+// `table.get(name, name)` as a new str (str(name) when `name` is not a
+// str, or not in the table).
+pyhelp::Ref text_of(const Text* table, std::size_t n, PyObject* name);
 
 }  // namespace dauntless::host::kernel_drivers

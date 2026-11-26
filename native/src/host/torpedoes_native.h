@@ -117,12 +117,17 @@ namespace dauntless::host::torpedoes {
 int install(PyObject* module);
 
 // THE REGISTRY's table bindings a native caller calls directly (the render
-// feeds, render_feeds.h): torpedo_table_feed_prepare() -> (expected rows,
-// repeats, redirty) and torpedo_table_mark_dirty() -> None, each THE
-// MAIN-THREAD RULE first. A new reference, or nullptr with the error.
+// feeds, render_feeds.h; the step drivers, step_drivers.h):
+// torpedo_table_feed_prepare() -> (expected rows, repeats, redirty),
+// torpedo_table_mark_dirty() -> None, torpedo_table_current() -> None (the
+// table made current) and torpedo_rows_objects(handles) -> [torpedo]
+// (KeyError for a handle with none), each but the last THE MAIN-THREAD
+// RULE first. A new reference, or nullptr with the error.
 namespace reg {
 PyObject* py_table_feed_prepare(PyObject*, PyObject*);
 PyObject* py_table_mark_dirty(PyObject*, PyObject*);
+PyObject* py_table_current(PyObject*, PyObject*);
+PyObject* py_rows_objects(PyObject*, PyObject* handles);
 }  // namespace reg
 
 // `o` is a projectiles.Torpedo (the class torpedo_install named) or a
