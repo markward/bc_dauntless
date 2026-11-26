@@ -55,12 +55,28 @@ Ref attr(PyObject* o, const char* name) { return own(PyObject_GetAttrString(o, n
 // `float(x)`.
 Ref as_float(PyObject* x) { return own(PyNumber_Float(x)); }
 
+// `from <pkg> import <name>`: the package's attribute (IMPORT_FROM; never
+// sys.modules' entry for the submodule first, as the Python's import
+// statement), the submodule imported first when the package has none yet
+// (the statement's fromlist import).
+Ref from_import(const char* pkg, const char* name) {
+    for (int pass = 0;; ++pass) {
+        PyObject* v = co::mod_attr(pkg, name);
+        if (v != nullptr) return Ref(v);
+        if (pass == 1 || !PyErr_ExceptionMatches(PyExc_AttributeError))
+            throw py::error_already_set();
+        PyErr_Clear();
+        Ref full = own(PyUnicode_FromFormat("%s.%s", pkg, name));
+        own(PyImport_Import(full.p));
+    }
+}
+
 // ── THE PLAYER ──────────────────────────────────────────────────────────────
 
 // _current_player(): the current game's player, from the field (an
 // overridden GetPlayer is not read: the Appc contract), or None.
 Ref current_player() {
-    Ref game = own(co::module("engine.core.game"));  // from engine.core import game
+    Ref game = from_import("engine.core", "game");
     Ref g = attr(game.p, "_current_game");
     if (g.p == Py_None) return borrow(Py_None);
     PyObject* p = nullptr;
@@ -126,10 +142,15 @@ enum class Op {
 struct Row {
     Op op;
     const char* mod;   // the bound name read (a module, or kFrom's attr)
-    const char* attr;  // the attribute (or the dial's name)
+    const char* attr;  // the attribute (or the dial's name; a kImport row's
+                       // submodule name in its package)
     const char* key;   // the Global's Python name (a "%d" pattern for kEnum /
                        // kTable3; kTable3's length key is the next field)
     const char* len_key = nullptr;
+    // A kImport row's package (the import statement binds the package's
+    // attribute: `import engine.dev_mode as dev_mode`, `from engine.appc
+    // import tractor`).
+    const char* pkg = nullptr;
 };
 
 constexpr const char* kDevMode = "engine.dev_mode";
@@ -146,11 +167,11 @@ constexpr const char* kShips = "engine.appc.ships";
 
 // The deleted _globals(), row for row, in its dict's insertion order.
 const Row kRows[] = {
-    {Op::kImport, kDevMode, nullptr, nullptr},
-    {Op::kImport, kNebulaDials, nullptr, nullptr},
-    {Op::kImport, kSd, nullptr, nullptr},
-    {Op::kImport, kSensorDials, nullptr, nullptr},
-    {Op::kImport, kOcc, nullptr, nullptr},
+    {Op::kImport, kDevMode, "dev_mode", nullptr, nullptr, "engine"},
+    {Op::kImport, kNebulaDials, "dev_nebula_dials", nullptr, nullptr, "engine"},
+    {Op::kImport, kSd, "sensor_detection", nullptr, nullptr, "engine.appc"},
+    {Op::kImport, kSensorDials, "sensor_dials", nullptr, nullptr, "engine.appc"},
+    {Op::kImport, kOcc, "sensor_occlusion", nullptr, nullptr, "engine.appc"},
     // _SENSOR_DIALS (sensor_media's identity thresholds last: Stage 5b B9).
     {Op::kDial, kSensorDials, "sensorless_range_gu", "sensorless_range_gu"},
     {Op::kDial, kSensorDials, "cloak_bubble_cap_gu", "cloak_bubble_cap_gu"},
@@ -169,7 +190,7 @@ const Row kRows[] = {
     {Op::kAttrFloat, kSd, "PROFILE_CONCEALMENT_CAP", "PROFILE_CONCEALMENT_CAP"},
     {Op::kAttrFloat, kSd, "CLOAK_RANGE_FACTOR", "CLOAK_RANGE_FACTOR"},
     {Op::kAttrFloat, kSd, "CLOAK_DETECTION_BASE_GU", "CLOAK_DETECTION_BASE_GU"},
-    {Op::kImport, kWs, nullptr, nullptr},
+    {Op::kImport, kWs, "weapon_subsystems", nullptr, nullptr, "engine.appc"},
     // _WEAPON_CONSTANTS (K1 geometry; PHASER_MAX_RANGE_GU: K1's pump gate)
     {Op::kAttrFloat, kWs, "_TORPEDO_CONE_HALF_ANGLE", "TORPEDO_CONE_HALF_ANGLE"},
     {Op::kAttrFloat, kWs, "_PULSE_RANGE_GATE_SECONDS", "PULSE_RANGE_GATE_SECONDS"},
@@ -178,11 +199,11 @@ const Row kRows[] = {
     // A cannon's native launch (launch deferral, Task 3): GetDamageScale.
     {Op::kEnumFloat, kWs, "PULSE_DAMAGE_SCALE_BY_POWER_SETTING", "PULSE_DAMAGE_SCALE_%d"},
     // K2: the dwell flush threshold and the shield ellipsoid scale.
-    {Op::kImport, kCombat, nullptr, nullptr},
+    {Op::kImport, kCombat, "combat", nullptr, nullptr, "engine.appc"},
     {Op::kAttrFloat, kWs, "BEAM_DWELL_FLUSH_S", "BEAM_DWELL_FLUSH_S"},
     {Op::kAttrFloat, kCombat, "SHIELD_ELLIPSOID_AXIS_SCALE", "SHIELD_ELLIPSOID_AXIS_SCALE"},
     // K3: the guidance lead term.
-    {Op::kImport, kProjectiles, nullptr, nullptr},
+    {Op::kImport, kProjectiles, "projectiles", nullptr, nullptr, "engine.appc"},
     {Op::kAttrFloat, kProjectiles, "_LEAD_ACCEL_K", "LEAD_ACCEL_K"},
     // K1's 0.33 s timer gate; K1's beam edge.
     {Op::kAttrFloat, kWs, "FIRE_TIMER_THRESHOLD", "FIRE_TIMER_THRESHOLD"},
@@ -192,7 +213,7 @@ const Row kRows[] = {
     {Op::kTable3, kWs, "PHASER_DISCHARGE_BY_POWER_LEVEL", "PHASER_DISCHARGE_%d",
      "PHASER_DISCHARGE_LEN"},
     // Tractors native: the force constants and K1's engage range.
-    {Op::kImport, kTractor, nullptr, nullptr},
+    {Op::kImport, kTractor, "tractor", nullptr, nullptr, "engine.appc"},
     {Op::kAttrFloat, kTractor, "TRACTOR_REFERENCE_MASS", "TRACTOR_REFERENCE_MASS"},
     {Op::kAttrFloat, kTractor, "TRACTOR_REFERENCE_SPEED_GUPS", "TRACTOR_REFERENCE_SPEED_GUPS"},
     {Op::kAttrFloat, kTractor, "TRACTOR_MAX_SPEED_GUPS", "TRACTOR_MAX_SPEED_GUPS"},
@@ -204,7 +225,7 @@ const Row kRows[] = {
     {Op::kAttrFloat, kWs, "TRACTOR_MAX_RANGE_GU", "TRACTOR_MAX_RANGE_GU"},
     // The native shield piece's cadence, the power piece's interval, the
     // cloak piece's starvation threshold.
-    {Op::kImport, kSubsystems, nullptr, nullptr},
+    {Op::kImport, kSubsystems, "subsystems", nullptr, nullptr, "engine.appc"},
     {Op::kAttrFloat, kSubsystems, "SHIELD_CHARGE_PERIOD_S", "SHIELD_CHARGE_PERIOD_S"},
     {Op::kAttrFloat, kSubsystems, "PowerSubsystem.POWER_INTERVAL", "POWER_INTERVAL"},
     {Op::kAttrFloat, kSubsystems, "CloakingSubsystem.MIN_RESERVE_TO_HOLD_CLOAK",
@@ -251,7 +272,8 @@ Ref read_globals() {
     for (const Row& r : kRows) {
         switch (r.op) {
         case Op::kImport:
-            bound[r.mod] = own(co::module(r.mod));
+            // `import a.b as c` / `from a import b`: the package's attribute.
+            bound[r.mod] = from_import(r.pkg, r.attr);
             break;
         case Op::kFrom: {
             Ref m = own(co::module(r.mod));

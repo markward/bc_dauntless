@@ -262,3 +262,21 @@ def test_a_keys_read_is_the_table_whatever_a_collection_runs():
         del hold
     assert ran == ["start"]
     assert got == was
+
+
+def test_each_module_is_bound_as_the_import_statement_binds_it(monkeypatch):
+    """`from engine.appc import tractor` (and every import of the table, and
+    `from engine.core import game`) binds the package's attribute: a
+    stand-in in sys.modules under the submodule's name is never read."""
+    import types
+    from engine.appc import tractor
+    decoy = types.SimpleNamespace(**{k: -1.0 for k in dir(tractor)
+                                     if k.isupper() or k == "_EPS"})
+    monkeypatch.setitem(sys.modules, "engine.appc.tractor", decoy)
+    monkeypatch.setitem(sys.modules, "engine.core.game",
+                        types.SimpleNamespace(_current_game=None))
+    nc.push_globals()
+    got = _h.combat_dump_globals()
+    assert got["TRACTOR_EPS"] == float(tractor._EPS) != -1.0
+    assert got["TRACTOR_REFERENCE_MASS"] == float(
+        tractor.TRACTOR_REFERENCE_MASS)

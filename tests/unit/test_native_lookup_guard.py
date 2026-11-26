@@ -815,6 +815,12 @@ HELPERS = {
     # frame, a map, a body, a Profile and its rows), the deleted Python's
     # attribute reads.
     (_HB + "set_frames.cc", "set_frames::attr"): H(obj=0, name=1),
+    # `from <pkg> import <name>` as the import statement binds it: the
+    # package's attribute, the submodule imported first when it has none
+    # (T20 slice 20-I3b: engine.systems' frames / resolve; engine.core's
+    # game and the globals table's modules).
+    (_HB + "set_frames.cc", "set_frames::from_import"): H(mod=0, name=1),
+    (_HB + "mirror_globals.cc", "mirror_globals::from_import"): H(mod=0, name=1),
     # mirror_globals.cc (T20 slice 20-I3b): `o.name` of a module, a class
     # or the current game (engine Python data), the globals table's reads.
     (_HB + "mirror_globals.cc", "mirror_globals::attr"): H(obj=0, name=1),
@@ -1388,6 +1394,13 @@ UNRESOLVED_ALLOW = {
     # every one an engine module's own constant, dial getter or class (no
     # _dauntless_host builtin: tests/unit/test_mirror_globals_native.py
     # test_no_globals_row_reads_a_c_builtin checks each row at run time).
+    (_HB + "set_frames.cc", "set_frames::from_import"): (
+        ("full.p",), "the submodule `<pkg>.<name>` a from-import names (its caller's literal "
+                     "package and name), imported when the package has no such attribute"),
+    (_HB + "mirror_globals.cc", "mirror_globals::from_import"): (
+        ("full.p",), "the submodule `<pkg>.<name>` a from-import names (its caller's literal "
+                     "package and name, or a globals table row's), imported when the "
+                     "package has no such attribute"),
     (_HB + "mirror_globals.cc", "mirror_globals::read_globals"): (
         ("r.mod", "r.attr"), "a globals table row's module / attribute (kRows data)"),
     (_HB + "mirror_globals.cc", "mirror_globals::dotted"): (
@@ -1671,14 +1684,16 @@ _KERNEL_SITE_FLOORS = {
     # frame_of, resolve.map_of, native_combat._log_once / unregister_handle
     # / available by name (callout.h); the frame's, map's, bodies' and
     # Profile's attributes (set_frames::attr), as often as the Python read
-    # them; an exception type's __name__.
-    "native/src/host/set_frames.cc": (33, 0),
+    # them; an exception type's __name__. (Fix: `from engine.systems import
+    # frames / resolve` as the package's attribute, from_import.)
+    "native/src/host/set_frames.cc": (35, 0),
     # THE GLOBALS TABLE (T20 slice 20-I3b, commit C5): each module bound
     # where the Python imported it, the rows' attributes (kRows data,
     # UNRESOLVED_ALLOW), native_combat._enabled, the current game's
     # _current_game / _player / __dict__, a dial's get. (Commit C6:
-    # push_player's native_combat._enabled.)
-    "native/src/host/mirror_globals.cc": (20, 0),
+    # push_player's native_combat._enabled. Fix: each import as the
+    # package's attribute, from_import.)
+    "native/src/host/mirror_globals.cc": (22, 0),
 }
 
 

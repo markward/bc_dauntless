@@ -226,13 +226,34 @@ std::pair<Ref, Ref> name_and_text(const py::error_already_set& e) {
     return {std::move(name), std::move(text)};
 }
 
+// `from <pkg> import <name>`: the package's attribute (IMPORT_FROM; never
+// sys.modules' entry for the submodule first, as the Python's import
+// statement), the submodule imported first when the package has none yet
+// (the statement's fromlist import).
+Ref from_import(const char* pkg, const char* name) {
+    for (int pass = 0;; ++pass) {
+        PyObject* v = co::mod_attr(pkg, name);
+        if (v != nullptr) return Ref(v);
+        if (pass == 1 || !PyErr_ExceptionMatches(PyExc_AttributeError))
+            throw py::error_already_set();
+        PyErr_Clear();
+        Ref full = own(PyUnicode_FromFormat("%s.%s", pkg, name));
+        own(PyImport_Import(full.p));
+    }
+}
+
+Ref frames_module() { return from_import("engine.systems", "frames"); }
+Ref resolve_module() { return from_import("engine.systems", "resolve"); }
+
 void push_entry(PyObject* set);
 void push_body(PyObject* set);
 
 // _push_system_bodies(sys_id, system): resolve.map_of(system).bodies as
 // (name, (x, y, z), radius) floats onto the travel's table ([] for no map).
 void push_system_bodies(std::int64_t sys, PyObject* system) {
-    Ref m = own(co::call_mod(kResolve, "map_of", {system}));
+    // `from engine.systems import resolve`; resolve.map_of(system)
+    Ref resolve = resolve_module();
+    Ref m = own(PyObject_CallOneArg(attr(resolve.p, "map_of").p, system));
     Ref bodies = own(PyList_New(0));
     if (m.p != Py_None) {
         Ref seq = attr(m.p, "bodies");
@@ -262,7 +283,9 @@ void push_row_frame(PyObject* set, std::int64_t h) {
     std::int64_t sys = kFrameOwn;
     Floats anchor = kZero;
     try {
-        Ref f = own(co::call_mod(kFrames, "frame_of", {set}));
+        // `_frames().frame_of(pSet)` (`from engine.systems import frames`)
+        Ref frames = frames_module();
+        Ref f = own(PyObject_CallOneArg(attr(frames.p, "frame_of").p, set));
         Ref k0 = item(attr(f.p, "key").p, 0);
         if (compare(k0.p, "system", Py_EQ)) {
             Ref k1 = item(attr(f.p, "key").p, 1);
@@ -313,8 +336,8 @@ struct Resolved {
 // no profile); _UNRESOLVABLE when the lookup raised.
 Found resolve_frame(PyObject* set, Resolved* out) {
     // `from engine.systems import frames, resolve` (outside the try).
-    Ref frames = own(co::module(kFrames));
-    Ref resolve = own(co::module(kResolve));
+    Ref frames = frames_module();
+    Ref resolve = resolve_module();
     try {
         Ref f = own(PyObject_CallOneArg(attr(frames.p, "frame_of").p, set));
         if (f.p == Py_None) return Found::kNone;

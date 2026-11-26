@@ -496,3 +496,20 @@ def test_repush_pushes_every_live_set_row(monkeypatch):
     sets = sum(1 for h, o in _h.combat_row_objects()
                if (h >> nc._KIND_SHIFT) == nc._kind("Set"))
     assert after["pushes"] - before["pushes"] == sets >= 2
+
+
+def test_frames_and_resolve_are_bound_as_the_import_statement_binds_them(
+        monkeypatch):
+    """`from engine.systems import frames, resolve` binds the package's
+    attribute: a stand-in put in sys.modules under the submodule's name is
+    never read (the deleted Python's `_frames()` and its imports)."""
+    import types
+    pSet = _mapped()
+
+    def never(*_a):
+        pytest.fail("sys.modules' entry was read")
+    decoy = types.SimpleNamespace(frame_of=never, map_of=never)
+    monkeypatch.setitem(sys.modules, "engine.systems.frames", decoy)
+    monkeypatch.setitem(sys.modules, "engine.systems.resolve", decoy)
+    nc.push_set_frame(pSet)
+    assert _row(pSet)["profile"] == _h.test_profiles()["Vesuvi"] >= 0
