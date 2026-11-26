@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace dauntless::host::watcher {
+int guard(PyObject* w, const char* what);  // below (outside the unnamed namespace)
 namespace {
 
 namespace sh = subsystems::shared;
@@ -40,6 +41,7 @@ struct Watcher {
     long cond_which;
     PyObject* watch_owner;    // kind 2's adopter, strong or nullptr
     long watch_index;
+    bool inited;              // an __init__ ran (a re-init is a write)
 };
 
 PyTypeObject g_type = {PyVarObject_HEAD_INIT(nullptr, 0)};
@@ -308,6 +310,7 @@ PyObject* frw_new(PyTypeObject* t, PyObject*, PyObject*) {
     s->event_manager = s->owner = s->cond_owner = s->watch_owner = nullptr;
     s->cond_which = 0;
     s->watch_index = -1;
+    s->inited = false;
     s->checks = new (std::nothrow) std::vector<Check>();
     if (s->checks == nullptr) {
         Py_DECREF(o);
@@ -320,6 +323,10 @@ PyObject* frw_new(PyTypeObject* t, PyObject*, PyObject*) {
 // body in order: the owner, the value (float(); through the value write),
 // the checks emptied, the id counter, the manager.
 int frw_init(PyObject* self, PyObject* args, PyObject* kwargs) {
+    // A RE-init rewrites a live watcher: THE MAIN-THREAD RULE first,
+    // nothing written (T20 slice 20-Xa; 20-W review X m1). A first init
+    // writes only the new object, on any thread.
+    if (W(self)->inited && guard(self, "__init__") < 0) return -1;
     static const char* kw[] = {"initial_value", "event_manager", "owner", nullptr};
     PyObject* initial = nullptr;
     PyObject* manager = Py_None;
@@ -339,6 +346,7 @@ int frw_init(PyObject* self, PyObject* args, PyObject* kwargs) {
     clear_checks(s);
     s->next_id = 1;
     set_ref(&s->event_manager, manager);
+    s->inited = true;
     return 0;
 }
 

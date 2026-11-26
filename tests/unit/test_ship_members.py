@@ -536,6 +536,18 @@ def test_what_is_no_object_class_has_no_motion_record():
             _h.ship_members(hull, name)
         with pytest.raises(TypeError, match="no native record"):
             _h.ship_set_members(hull, **{name: None})
+    # Every other member too (T20 slice 20-Xa; 20-M2 review X m3): routed by
+    # the real type before the row is cast, so no stray Object record is
+    # made on a subsystem.
+    dump = repr(_h.combat_dump(_h.handle_of(hull)))
+    for name, value in (("_ai_next_walk_due", 1.0),
+                        ("_shield_hull_box", None), ("_hurtable", 1),
+                        ("_stationary", 1), ("_alert_level", 1)):
+        with pytest.raises(TypeError, match="no native record"):
+            _h.ship_members(hull, name)
+        with pytest.raises(TypeError, match="no native record"):
+            _h.ship_set_members(hull, **{name: value})
+    assert repr(_h.combat_dump(_h.handle_of(hull))) == dump
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

@@ -541,3 +541,22 @@ def test_a_read_is_the_struct_before_any_python_runs():
     now = watcher_members.get(w)
     assert 1 not in now["checks"] and len(now["checks"]) == 65
     assert now["event_manager"] is now_mgr
+
+
+def test_re_calling_init_on_a_live_watcher_is_refused_off_main_first():
+    """`w.__init__(...)` again on a live watcher would empty its checks and
+    rewrite its owner and manager: off the main thread it is refused FIRST,
+    nothing written (T20 slice 20-Xa; 20-W review X m1). A fresh watcher's
+    first __init__ writes only the new object."""
+    for mgr in (_Mgr(), None):
+        w = FloatRangeWatcher(1.0, event_manager=mgr)
+        w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
+        before = watcher_members.get(w)
+        errs = _off_main(lambda: w.__init__(0.25))
+        assert [type(e) for e in errs] == [RuntimeError], errs
+        assert "main thread" in str(errs[0])
+        assert watcher_members.get(w) == before
+    fresh = []
+    assert _off_main(lambda: fresh.append(FloatRangeWatcher(2.0))) == []
+    w.__init__(0.25)                        # the main thread still can
+    assert w.GetWatchedVariable() == 0.25

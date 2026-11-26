@@ -701,13 +701,22 @@ bool window_open() { return st().stale; }
 
 bool launches_stale() {
     if (st().stale) return true;
-    PyObject* mods = st().pulse_modules;  // no Python runs below
+    // CPA-66 (T20 slice 20-Xa; 20-I2a review X m3): the lookup of a key that
+    // is no exact str runs its __eq__ (Python), which may replace or clear
+    // the cache: the dict and each (script, module) pair are HELD across it,
+    // and the walk is over a snapshot of the items, never PyDict_Next on a
+    // dict that may change under it.
+    Ref mods = borrow(st().pulse_modules);
     PyObject* sys_modules = PySys_GetObject("modules");  // borrowed
     if (sys_modules == nullptr || !PyDict_CheckExact(sys_modules)) return true;
-    Py_ssize_t pos = 0;
-    PyObject *script, *mod;
-    while (PyDict_Next(mods, &pos, &script, &mod)) {
-        PyObject* cur = PyDict_GetItemWithError(sys_modules, script);  // borrowed
+    Ref held_sys = borrow(sys_modules);
+    Ref items = own(PyDict_Items(mods.p));
+    const Py_ssize_t n = PyList_GET_SIZE(items.p);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        Ref pair = borrow(PyList_GET_ITEM(items.p, i));
+        PyObject* script = PyTuple_GET_ITEM(pair.p, 0);
+        PyObject* mod = PyTuple_GET_ITEM(pair.p, 1);
+        PyObject* cur = PyDict_GetItemWithError(sys_modules, script);  // borrowed (held)
         if (cur == nullptr) {
             if (PyErr_Occurred()) throw py::error_already_set();
             cur = Py_None;

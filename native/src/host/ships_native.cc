@@ -1116,10 +1116,27 @@ PyObject* unknown_field(PyObject* name) {
     return nullptr;
 }
 
+// What is no ObjectClass (its REAL type) has no ship record: refused
+// before rrow / wrow cast it (T20 slice 20-Xa; 20-M2 review X m3: a
+// subsystem got a stray Object record, a non-native look-alike was read as
+// a native base). 0 when `ship` is one, -1 with a TypeError (or the
+// check's own error) when not.
+int require_object_class(PyObject* ship, const char* what) {
+    const int oc = objects::is_object_class(ship);
+    if (oc < 0) return -1;
+    if (oc == 0) {
+        PyErr_Format(PyExc_TypeError, "%s: no native record (%.200s)", what,
+                     Py_TYPE(ship)->tp_name);
+        return -1;
+    }
+    return 0;
+}
+
 PyObject* field_get(PyObject* ship, PyObject* name) {
     // The five motion names (T20 slice 20-M1): ship_motion_native.h.
     PyObject* motion = nullptr;
     if (const int k = ship_motion::member_get(ship, name, &motion)) return k > 0 ? motion : nullptr;
+    if (require_object_class(ship, "ship_members") < 0) return nullptr;
     const int i = field_slot(name);
     if (i >= 0) return slot_value(ship, static_cast<Slot>(i), "ship_members");
     if (name == n.consumers) return consumers_read(ship, "ship_members");
@@ -1148,6 +1165,7 @@ PyObject* field_get(PyObject* ship, PyObject* name) {
 // The caller (py_set_members) has refused off the main thread first.
 int field_set(PyObject* ship, PyObject* name, PyObject* v) {
     if (const int k = ship_motion::member_set(ship, name, v)) return k > 0 ? 0 : -1;
+    if (require_object_class(ship, "ship_set_members") < 0) return -1;
     const int i = field_slot(name);
     if (i >= 0) return slot_write(ship, static_cast<Slot>(i), v, "ship_set_members");
     if (name == n.consumers) return consumers_write(ship, v, "ship_set_members");
