@@ -119,7 +119,12 @@ def test_strip_inward_is_the_deleted_pythons():
     cases = [((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0)),
              ((-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0)),
              ((0.3, 0.7, -0.2), (1.0, 1.0, 1.0), (1.0, 1.0, 1.0)),
-             ((0.3, 0.7, -0.2), (1.0, 2.0, 3.0), (4.0, -1.0, 2.5))]
+             ((0.3, 0.7, -0.2), (1.0, 2.0, 3.0), (4.0, -1.0, 2.5)),
+             # A distance whose libm `** 0.5` and sqrt differ by one ulp
+             # (T20 slice 20-Xa; 20-R3b concern 5, Ruling CPA-67): the C
+             # must take Python's `** 0.5`, never a sqrt fold.
+             ((0.029, -1.871, -1.906), (0.0, 0.0, 0.0),
+              (-34.36, -21.007, 1.161))]
     for vel, at, centre in cases:
         got = death._strip_inward(vel, at, centre)
         want = oracle._strip_inward(vel, at, centre)

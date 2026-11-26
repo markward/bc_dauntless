@@ -412,7 +412,10 @@ int read3(PyObject* seq, double out[3]) {
 void strip_inward(const double vel[3], const double at[3], const double centre[3],
                   double out[3], bool* same) {
     double dx = centre[0] - at[0], dy = centre[1] - at[1], dz = centre[2] - at[2];
-    const double n = std::pow(dx * dx + dy * dy + dz * dz, 0.5);
+    // `** 0.5` is py_pow (libm pow, as CPython's float_pow): clang folds
+    // std::pow(x, 0.5) into a sqrt, which differs from libm's pow by an ulp
+    // for some x (T20 slice 20-Xa; 20-R3b concern 5, Ruling CPA-67).
+    const double n = cb::py_pow(dx * dx + dy * dy + dz * dz, 0.5);
     *same = true;
     for (int k = 0; k < 3; ++k) out[k] = vel[k];
     if (n < 1e-9) return;
