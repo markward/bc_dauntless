@@ -4,13 +4,20 @@
 subsystems_native.cc `copy_family` is a hand-kept list of the row's fields
 (the kind records are copied whole). `park` copies the row into the parked
 record when the row goes (a reset's forget_rows / combat_clear), `unpark`
-copies it back into the next row. This walks EVERY Subsystem field id the
-record member the family put writes (`subsystem_member_names`, through
+copies it back into the next row. This walks every record member the
+family put writes (`subsystem_member_names`, through
 tests/helpers/sub_members.py: T20 slice 20-G5b deleted the generic field-id
-writers the walk used), writes each a value it does not hold, round-trips
-the row, and compares the WHOLE row dump: a member added to the row but not
-to copy_family comes back at its default and fails here, unless it is one of
-the named re-derived fields below.
+writers the walk used) and the two condition watchers' row state through
+their engine writers (the watchers' `_update` and AddRangeCheck: the
+row-only fields cond_watch_* / comb_watch_*, fix round 1, review X I-1),
+writes each a value it does not hold, round-trips the row, and compares the
+WHOLE row dump: a field added to the row but not to copy_family comes back
+at its default and fails here, unless it is one of the named re-derived
+fields below. test_every_row_field_is_walked_or_named keeps the walk whole:
+every Subsystem row field must take a write in some class's walk, or be
+named below with its reason (a re-derived fact, a kind record's field
+copied whole, a reference the second test walks), so a NEW row field fails
+until it is classified.
 
 The member walk writes numbers, points and float lists only. The record's
 REFERENCES and its other lists (the parent ship and subsystem, the
@@ -59,6 +66,26 @@ REDERIVED = {
 #: The row-only entries combat_dump adds (no Field id).
 _NOT_FIELDS = {"part_slot", "part_gen"}
 
+#: Fields of the KIND RECORDS (subsystem_members.h), which copy_family
+#: copies whole (take_kind_state / set_kind_state): no hand-kept line can
+#: drop one. Named so the completeness test can tell them from a family
+#: field the walk misses.
+KIND_RECORD = {
+    "_backup_reserve": "the power plant's record",
+    "power_watch_checks": "the power plant's record (its battery watchers)",
+    "power_watch_ok": "the power plant's record",
+    "power_watch_values": "the power plant's record",
+    "_ramp_fraction": "the shield generator's record",
+    "_ramp_set": "the shield generator's record",
+    "shield_watch_ok": "the shield generator's record",
+    "_transition_remaining": "the warp engine's record",
+    "_transition_remaining_set": "the warp engine's record",
+    "_dewarp_drive": "the warp engine's record",
+    "_placement": "the warp engine's record (a reference)",
+    "engage_kind": "the tractor system's record",
+    "engage_point": "the tractor system's record",
+}
+
 
 def _other(cur, i):
     """A value of `cur`'s shape that `cur` is not, or None for a reference
@@ -99,6 +126,19 @@ def _write_every_member(sub):
             continue
         if _h.combat_dump(h) != before:
             written.append(name)
+    # The two condition watchers' row state (cond_watch_* / comb_watch_*;
+    # a shield generator's combined watcher is its shield watcher 6), each
+    # through its engine writers: the value first, then a check it does
+    # not cross (no event to post).
+    from engine.appc.float_range_watcher import FloatRangeWatcher
+    for name, w, v in (("cond_watch", sub.GetConditionWatcher(), 0.37),
+                       ("comb_watch", sub.GetCombinedPercentageWatcher(),
+                        0.61)):
+        before = _h.combat_dump(h)
+        w._update(v)
+        w.AddRangeCheck(0.05, FloatRangeWatcher.FRW_BOTH, None)
+        if _h.combat_dump(h) != before:
+            written.append(name)
     return written
 
 
@@ -111,7 +151,7 @@ def test_a_parked_and_unparked_row_keeps_every_field(cls):
     # included.
     assert len(written) >= 45, written
     assert {"_condition", "_max_condition", "_critical", "_position",
-            "_threshold_state"} <= set(written)
+            "_threshold_state", "cond_watch", "comb_watch"} <= set(written)
     before = _h.combat_dump(h)
     # The reset: the row parked, the mirror cleared; then a fresh row.
     nc.forget_rows()
@@ -124,6 +164,32 @@ def test_a_parked_and_unparked_row_keeps_every_field(cls):
             if k not in REDERIVED and k not in _NOT_FIELDS
             and after[k] != before[k]}
     assert lost == {}, lost
+
+
+def test_every_row_field_is_walked_or_named():
+    """R-t9-4's promise kept whole (fix round 1, review X I-1): every
+    Subsystem row field takes a write in some class's walk (and so is
+    compared after the park), or is named with its reason: re-derived at
+    registration, a kind record's field (copied whole), or a reference /
+    list the second test walks. A new row field in neither place fails
+    here until copy_family (or one of those lists) takes it."""
+    seen, changed = set(), set()
+    for cls in CLASSES:
+        sub = cls("Completeness")
+        h = _h.handle_of(sub)
+        before = _h.combat_dump(h)
+        _write_every_member(sub)
+        after = _h.combat_dump(h)
+        seen |= set(before)
+        changed |= {k for k in before if after[k] != before[k]}
+    refs = set(_CORE_REFS).union(*_KIND_REFS.values())
+    left = seen - changed - set(REDERIVED) - _NOT_FIELDS - set(KIND_RECORD) \
+        - refs
+    assert left == set(), sorted(left)
+    # And no kind-record name is listed for nothing. (The reference names
+    # are member names; `_engage_state` reads the record's engage_kind /
+    # engage_point.)
+    assert set(KIND_RECORD) <= seen
 
 
 def test_every_rederived_name_is_a_subsystem_field():

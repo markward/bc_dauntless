@@ -81,10 +81,28 @@ def test_the_seed_lands_on_its_row_after_an_argument_moved_it():
     assert _cav(ship) == (0.5, -0.75, -0.25)
 
 
-# (test_the_seed_reads_the_rate_from_the_row_as_it_is_after_the_arguments
-# retired with the unset state, T20 slice 20-G5b: the re-fetch after the
-# argument conversions is pinned by
-# test_the_seed_lands_on_its_row_after_an_argument_moved_it.)
+def test_the_seed_reads_the_ship_as_it_is_after_the_arguments():
+    """The ship is fetched again after the argument conversions (each may
+    run Python): a roll whose __float__ takes the ship's row away (row-less
+    via forget_rows, 3e Task 6) leaves the seed writing the PARKED record,
+    which then reads the speed and the rate. Without the re-fetch the seed
+    would write through the freed handle and raise the mirror's
+    stale-handle error. (T20 slice 20-G5b fix round 1, review X I-2: the
+    retired unset-rate test's re-fetch pin, re-anchored on a state the
+    engine still makes; test_the_seed_lands_on_its_row_after_an_argument_
+    moved_it cannot see a missing re-fetch, its writes going by handle.)"""
+    from tests.helpers.rowless import forget_row
+    ship = _ship()
+
+    class Forgetting:
+        def __float__(self):
+            forget_row(ship)
+            return 0.75
+
+    _h.helm_seed_ship(ship, 2.0, 0.5, 0.25, Forgetting())
+    assert _h.handle_of(ship) is None               # parked
+    assert ship_members.get(ship, "_current_speed") == 2.0
+    assert _cav(ship) == (0.5, -0.75, -0.25)
 
 
 # ── helm_sync_from_ship: the AI -> manual resume ─────────────────────────────

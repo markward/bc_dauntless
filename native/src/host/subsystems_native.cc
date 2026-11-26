@@ -1211,7 +1211,10 @@ int init_kind(PyObject* self, long kind) {
 // belongs here, unless registration writes it again from the class or the
 // instance, in which case it is named with its reason in the REDERIVED
 // list of tests/unit/test_subsystem_park_family.py (R-t9-4: that test
-// walks every Subsystem field id and fails for one in neither place).
+// writes every record member and the condition watchers' row state, then
+// compares the whole row after a park; and its
+// test_every_row_field_is_walked_or_named fails for a row field no walk
+// writes and no list names -- T20 slice 20-G5b fix round 1, review X I-1).
 template <class F>
 void copy_family(F&& f, Row& t) {
     static_assert(std::is_same_v<std::remove_cv_t<std::remove_reference_t<F>>, Row>);

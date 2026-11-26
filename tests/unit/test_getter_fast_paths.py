@@ -99,12 +99,16 @@ def test_get_acceleration_tg_reads_the_record():
     "ShipClass.IsCloaked",
     "PhysicsObjectClass.GetVelocityTG", "DamageableObject.IsDead",
     "DamageableObject.IsDying", "DamageableObject.GetLifeTime"])
-def test_record_reads_take_no_replica(getter_id):
+def test_record_reads_take_no_fast_path_site(getter_id):
     """The ObjectClass family's getters read the NATIVE RECORD in place (C
-    runtime phase 2 Task 8): no owned replica, no dict field."""
+    runtime phase 2 Task 8): none of the counted fast paths -- no dict
+    read, no store read, no own-body or fixed-getter call -- is taken (fix
+    round 1, review X m-6: the replica sites this asserted absent are
+    deleted, so the pin is now that NO site is taken)."""
     ship = _ship()
     method = getter_id.split(".")[1]
     out, sites = _sites(ship, getter_id)
+    assert sites == set(), sites
     assert out == getattr(ship, method)()
 
 
@@ -202,12 +206,18 @@ def test_an_override_is_never_called():
 
 def test_a_dict_with_a_non_str_key_is_reported_generic():
     # A non-str key can run Python during a lookup: such a dict is never
-    # read directly (str_keys_only), so GetRadius asks PyObject_GetAttr.
+    # read directly (str_keys_only), so `_xform` is asked of
+    # PyObject_GetAttr. (Re-anchored on GetWorldLocation, whose `_xform`
+    # read is a dict read, by T20 slice 20-G5b fix round 1, review X m-6:
+    # GetRadius reads the native record, no dict at all.)
     ship = _ship()
-    ship.SetRadius(3.0)
+    out, sites = _sites(ship, "ObjectClass.GetWorldLocation")
+    assert "xform_dict" in sites                    # the dict read, str keys
+    want = (out.x, out.y, out.z)
     ship.__dict__[1] = "a non-str key"
-    out, sites = _sites(ship, "ObjectClass.GetRadius")
-    assert out == ship.GetRadius() == 3.0
+    out, sites = _sites(ship, "ObjectClass.GetWorldLocation")
+    assert "xform_dict" not in sites and "store_read" in sites
+    assert (out.x, out.y, out.z) == want
 
 
 def test_an_unknown_id_is_a_key_error():
