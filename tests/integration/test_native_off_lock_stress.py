@@ -354,16 +354,19 @@ def _arm(monkeypatch, churn):
         # An off-main door call is a typed record of THE OFF-MAIN QUEUE
         # (T20 slice 20-J: no Python runs at its apply), applied by the
         # drain on the main thread: seen through the queue's TEST-ONLY
-        # apply observer, (label, owner) per applied record. Only the
-        # pushers' two writes are recorded: the bystander object's (which
-        # nothing else in this fight writes: the reference arm records
-        # none).
+        # apply observer, (label, owner, landed) per applied record; a
+        # record its applier dropped as superseded (a later main-thread
+        # write to the same key) is landed False (fix round 1, reviews X
+        # M-2 / Y m-5): recorded apart, and checked against the issues.
+        # Only the pushers' two writes are recorded: the bystander object's
+        # (which nothing else in this fight writes: the reference arm
+        # records none).
         scene.drained = []
 
-        def apply_observer(label, owner):
+        def apply_observer(label, owner, landed):
             if (threading.get_ident() == _MAIN and label in PUSHER_FIELDS
                     and owner is scene.bystander):
-                scene.drained.append((scene.tick, label))
+                scene.drained.append((scene.tick, label, bool(landed)))
         _h.offmain_set_apply_observer(apply_observer)
         # Frees recorded off the main thread (the fight's own row tokens,
         # freed by a collection the churn thread made): the native record's
@@ -622,6 +625,17 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     assert {r[1] for r in off} == set(FAMILY_METHODS), off[:10]
     assert c.ship.GetRadius() == RADIUS * c.ship.GetScale()
     assert _h.ship_shield_hull_box(c.ship) == HULL_BOX
-    assert st.drained == queued, (st.drained[:10], queued[:10])
+    # Every queued write reached the drain, in order, landed or dropped.
+    assert [(t, f) for t, f, _l in st.drained] == queued, (
+        st.drained[:10], queued[:10])
+    # A dropped one was superseded: the main thread wrote the same key
+    # after it was issued (the pushers' main-thread collections). Some
+    # landed (the carrier counts only those as written).
+    order = [(i, f) for i, (_t, f, off) in enumerate(c.issued) if off]
+    for (i, f), (_t, _f, landed) in zip(order, st.drained):
+        if not landed:
+            assert any(not off and g == f for _t, g, off in c.issued[i + 1:]), (
+                i, f)
+    assert any(landed for _t, _f, landed in st.drained), st.drained[:10]
     # The reference queued none of its own on that ship.
     assert ref.drained == []

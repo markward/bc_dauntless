@@ -318,7 +318,7 @@ DOC(DamageableObject, HasClonedModel, "0: no cloned-model warp radius override (
 METHOD(DamageableObject, GetClonedModelRadius, objects::get_cloned_model_radius, METH_NOARGS)
 DOC(DamageableObject, GetClonedModelRadius, "GetRadius() (the placeholder HasClonedModel never reaches).")
 METHOD(DamageableObject, SetCollisionsOn, objects::set_collisions_on, METH_O)
-DOC(DamageableObject, SetCollisionsOn, "Whether the object takes part in collisions (engine.appc.collision_state).")
+DOC(DamageableObject, SetCollisionsOn, "Whether the object takes part in collisions (the C door, collision_doors.h).")
 METHOD(DamageableObject, CanCollide, objects::can_collide, METH_NOARGS)
 DOC(DamageableObject, CanCollide, "1 if the object takes part in collisions, else 0 (default 1).")
 METHOD(DamageableObject, EnableCollisionsWith, objects::enable_collisions_with, METH_FASTCALL | METH_KEYWORDS)

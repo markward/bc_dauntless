@@ -46,8 +46,11 @@
 // leaves the queue consistent and propagates.
 //
 // THE APPLY OBSERVER (TEST ONLY, offmain_set_apply_observer(fn)): while set,
-// fn(label, owner) runs after each record the drain applied, before the
-// record leaves (an error from it is the record's, reported as above).
+// fn(label, owner, landed) runs after each record whose apply returned,
+// before the record leaves (an error from it is the record's, reported as
+// above). `landed` is False for a CollOn / CollWith record its applier
+// dropped because a main-thread write superseded it (nothing written),
+// True for every other record. The drain's applied count counts both.
 // Cleared per test (tests/helpers/in_flight.py TEST_SEAMS).
 //
 // The GIL is held by every caller (the queue is not locked). Emptied
@@ -86,8 +89,8 @@ using Apply = int (*)(PyObject* owner);
 void set_apply(Kind kind, Apply apply);
 
 // The value kinds' appliers (CollOn, CollWith; collision_doors.cc), given
-// the live owner, the value recorded (borrowed) and the count seen: 0, or -1
-// with a Python error.
+// the live owner, the value recorded (borrowed) and the count seen: 1 (the
+// write ran), 0 (superseded: dropped), or -1 with a Python error.
 using ApplyValue = int (*)(PyObject* owner, PyObject* value, std::uint64_t seen);
 void set_apply_value(Kind kind, ApplyValue apply);
 

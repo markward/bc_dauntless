@@ -198,7 +198,7 @@ OFF_MAIN = [
 ]
 
 
-def _armed_observer(label, owner):
+def _armed_observer(label, owner, landed):
     """THE OFF-MAIN QUEUE's apply observer as the multi-door test arms it."""
 
 

@@ -12,8 +12,13 @@
 //   set_collisions_on(obj, on)
 //   set_collision_with(obj, peer_id, enabled)   peer_id: the peer's ObjID
 //
-// THE THREAD FIRST. Off the main thread (store_offmain::on_main_thread) a
-// door with an object QUEUES FIRST (ruling AB-2 / C-2: SDK calls a mod's own
+// THE THREAD FIRST -- after one exception: EnableCollisionsWith converts the
+// peer id to an int BEFORE the thread test (an `__index__` runs there, on
+// the calling thread; a non-int raises TypeError / OverflowError at the call
+// on any thread), because the supersede count its record carries is keyed
+// by that int (the deleted Python hashed the peer as its count's dict key
+// before its thread test too). Off the main thread (store_offmain::
+// on_main_thread) a door with an object QUEUES FIRST (ruling AB-2 / C-2: SDK calls a mod's own
 // thread can make, a real off-main caller): a TYPED record of THE OFF-MAIN
 // QUEUE (offmain_queue.h: CollOn "SetCollisionsOn" / CollWith
 // "EnableCollisionsWith"), the owner held weakly, the value as given (`on`;
@@ -27,15 +32,18 @@
 // ON THE MAIN THREAD:
 //   1. the compute tripwire (RuntimeError while a compute is released: the
 //      collision walk reads the store);
-//   2. THE SUPERSEDE COUNT of the key goes up: the flag's, or the pair's
-//      with this peer id -- only an object with a store key keeps one;
-//   3. the write:
-//      SetCollisionsOn: no key -> the keyless refusal (below); else the flag
-//        = the truthiness of `on` (a raise propagates).
+//   2. the value parsed (every value before the first write: a raise
+//      propagates and nothing is counted or written):
+//      SetCollisionsOn: no key -> the keyless refusal (below), unparsed;
+//        else the truthiness of `on`.
 //      EnableCollisionsWith: the object's disabled ids (none for no key),
-//        the truthiness of `enabled` (a raise propagates; the count stays),
-//        the peer id discarded (true) or added; no key -> the keyless
-//        refusal "disabled-ids"; else the sorted ids written.
+//        then the truthiness of `enabled`;
+//   3. the key read again (the parse may run Python that released a chunk;
+//      no key now -> the keyless refusal, "disabled-ids" for the pair);
+//   4. THE SUPERSEDE COUNT of that key goes up (the flag's, or the pair's
+//      with this peer id: only an object with a store key keeps one), then
+//      the write: the flag, or the peer id discarded (true) / added and the
+//      sorted ids written.
 // THE KEYLESS REFUSAL is engine.appc.collision_state._refuse(obj, what),
 // called by name (its counter, refusals()["keyless"], and its log line stay
 // Python, as the other store writers' do).
@@ -55,8 +63,8 @@
 //     always applied at the drain, where it is refused again), and
 //     combat_coll_forget / combat_coll_clear (a row freed, a mission reset)
 //     drop them with the state;
-//   - the tripwire comes before the count (the Python counted, then its
-//     binding refused);
+//   - the tripwire, and the value's parse, come before the count (the
+//     Python counted, then parsed, then its binding refused);
 //   - the peer id is converted to an int at the call (TypeError /
 //     OverflowError there), not at the write.
 //

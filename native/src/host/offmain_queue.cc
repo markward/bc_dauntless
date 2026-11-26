@@ -116,7 +116,9 @@ PyObject* site_of(const Record& r) {
 }
 
 // Apply one record to its live owner: 0, or -1 with a Python error.
-int apply(const Record& r, PyObject* owner) {
+// `*landed`: false when a value kind's applier dropped it (superseded).
+int apply(const Record& r, PyObject* owner, bool* landed) {
+    *landed = true;
     if (r.kind == Kind::Call) {
         PyObject* args[2] = {owner, r.arg};
         PyObject* out = PyObject_Vectorcall(r.fn, args, 2, nullptr);
@@ -130,7 +132,10 @@ int apply(const Record& r, PyObject* owner) {
             PyErr_SetString(PyExc_SystemError, "offmain_queue: a kind with no applier");
             return -1;
         }
-        return f(owner, r.arg, r.seen);
+        const int rc = f(owner, r.arg, r.seen);
+        if (rc < 0) return -1;
+        *landed = rc != 0;
+        return 0;
     }
     const Apply f = g_apply[static_cast<std::size_t>(r.kind)];
     if (f == nullptr) {
@@ -163,12 +168,16 @@ Py_ssize_t drain(PyObject* on_error) {
             rc = -1;
         } else if (owner != Py_None) {
             Py_INCREF(owner);
-            rc = apply(r, owner);
+            bool landed = true;
+            rc = apply(r, owner, &landed);
             if (rc == 0 && g_observer != nullptr) {
-                // THE APPLY OBSERVER (TEST ONLY), before the record leaves.
+                // THE APPLY OBSERVER (TEST ONLY), before the record leaves:
+                // (label, owner, landed) -- landed False for a value kind's
+                // record its applier dropped (superseded; fix round 1,
+                // reviews X M-2 / Y m-5).
                 PyObject* obs = Py_NewRef(g_observer);
-                PyObject* args[2] = {r.label, owner};
-                PyObject* out = PyObject_Vectorcall(obs, args, 2, nullptr);
+                PyObject* args[3] = {r.label, owner, landed ? Py_True : Py_False};
+                PyObject* out = PyObject_Vectorcall(obs, args, 3, nullptr);
                 Py_DECREF(obs);
                 if (out == nullptr) rc = -1;
                 Py_XDECREF(out);
@@ -366,9 +375,10 @@ void install(py::module_& m) {
               return py::reinterpret_steal<py::object>(old);
           },
           py::arg("fn") = py::none(),
-          "TEST ONLY: fn(label, owner) after each record the drain applies, "
-          "before it leaves the queue (None: off). The main thread first. "
-          "Returns the observer it replaced.");
+          "TEST ONLY: fn(label, owner, landed) after each record the drain "
+          "applies, before it leaves the queue; landed False for a record "
+          "its applier dropped as superseded (None: off). The main thread "
+          "first. Returns the observer it replaced.");
 }
 
 }  // namespace dauntless::host::offmain_queue

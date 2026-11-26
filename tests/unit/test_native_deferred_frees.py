@@ -96,12 +96,14 @@ def _observe(log, watch=None):
     """Log each queued collision write the drain applies, in order: the
     door's records are typed and C (collision_doors.h; T20 slice 20-J), so
     they are seen through THE OFF-MAIN QUEUE's TEST-ONLY apply observer --
-    ("push", the owner's row handle), or with `watch` a row handle whose
+    ("push", the owner's row handle) per record that LANDED (a superseded
+    record dropped by its applier is not logged), or with `watch` a row
+    handle whose
     liveness each applied record also records (the frees are THE DRAIN's C,
     T20 slice 20-F2: no Python binding call of theirs is left to log).
     Cleared per test (TEST_SEAMS)."""
-    def on_apply(label, owner):
-        if label != "SetCollisionsOn":
+    def on_apply(label, owner, landed):
+        if label != "SetCollisionsOn" or not landed:
             return
         h = handle_of(owner)
         log.append(("push", h) if watch is None
@@ -332,7 +334,7 @@ def test_a_queued_push_for_a_collected_object_is_skipped(monkeypatch):
     # nothing" alone would also hold for an apply with None (a keyless
     # refusal).
     ran = []
-    _h.offmain_set_apply_observer(lambda label, o: ran.append(o))
+    _h.offmain_set_apply_observer(lambda label, o, landed: ran.append(o))
     keyless = collision_state.refusals()
     _queue_collisions_off(obj)                      # a real queued record
     assert nc.pending_pushes() == [(obj, "SetCollisionsOn")]

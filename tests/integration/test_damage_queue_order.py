@@ -105,6 +105,9 @@ def test_a_collision_reports_at_the_boundary_right_after_its_damage(
     rock = RockClass_Create(10.0, name="Held Rock", hull=1.0, mass=100.0)
     rock.SetTranslateXYZ(12.0, 0.0, 0.0)
     rock.SetVelocity(TGPoint3(-5.0, 0.0, 0.0))
+    # The pair alone: an earlier test's mission sets (their objects row-
+    # less once its mirror went) would be refused roster entries.
+    stage.forget_sets()
     stage.register(ship, rock)          # its set's events before the spy
     seen = []
     real = App.g_kEventManager.AddEvent

@@ -20,8 +20,11 @@ set the set manager holds:
 
 A pair the native step cannot decide is a counted refusal, never a Python
 answer (native_collisions.counts()). A refusal also returns no hit, so
-every frame here FAILS on a refusal (a pair or a body), unless the caller
-passes ``refusals=True``: "no contact" must never be a refusal in disguise.
+every frame here FAILS on any refusal the stage counts -- a pair
+(``asks``), a body the snapshot could not take (``python_frames``), a
+roster entry with no row (``refusals()["no_row"]``) or a set left out of the
+frames table (``frame_skips()``) -- unless the caller passes
+``refusals=True``: "no contact" must never be a refusal in disguise.
 """
 from __future__ import annotations
 
@@ -49,14 +52,23 @@ def collide(*objs, dt=0.0, ship_instances=None, refusals=False):
 def frame(dt=0.0, ship_instances=None, refusals=False):
     """One more frame over whatever is registered."""
     from engine.appc import collisions, native_collisions
-    before = native_collisions.counts()
+    before = _refusal_state(native_collisions)
     hits = collisions.tick_collisions(dt, ship_instances=ship_instances)
-    after = native_collisions.counts()
+    after = _refusal_state(native_collisions)
     if not refusals:
-        assert (after["asks"], after["python_frames"]) == (
-            before["asks"], before["python_frames"]), (
-            "the native step refused: %r" % after["ask_reasons"])
+        assert after == before, (
+            "the collision stage refused: %r -> %r (%r)"
+            % (before, after, native_collisions.counts()["ask_reasons"]))
     return hits
+
+
+def _refusal_state(native_collisions):
+    """Every refusal the stage counts: pairs, snapshot frames, row-less
+    roster entries, sets left out of the frames table."""
+    c = native_collisions.counts()
+    return (c["asks"], c["python_frames"],
+            native_collisions.refusals()["no_row"],
+            native_collisions.frame_skips())
 
 
 def forget_sets():

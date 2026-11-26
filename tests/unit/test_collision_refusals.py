@@ -147,6 +147,125 @@ def _pose(o):
     return (p.x, p.y, p.z, collision_state.overlay(o))
 
 
+# ── Every refusal site: counted, nothing written, the walk goes on (CC-5) ──
+#
+# Fix round 1 (Ruling T20-31; reviews Y I-1 / I-2, X I-2): each of the five
+# sites in next() is reached by a scene whose refused pair is A's pair
+# (0, 2), FOLLOWED in A's row by (0, 3), which must still resolve -- so a
+# refusal that ended the walk, or skipped the rest of A's pairs, fails. A
+# (index 0) at the origin; B (1) at +x closing; X (2), the pair to refuse,
+# at -x closing; E (3) at +y closing. Only A's three pairs touch.
+
+def _row_scene(refused_mass=1000.0):
+    s = cd._v_set("Refusals")
+    a = cd._v_ship(s, "A", (0.0, 0.0, 0.0))
+    b = cd._v_ship(s, "B", (3.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
+    x = cd._v_ship(s, "X", (-3.1, 0.0, 0.0), (2.0, 0.0, 0.0),
+                   mass=refused_mass)
+    e = cd._v_ship(s, "E", (0.0, 3.1, 0.0), (0.0, -2.0, 0.0))
+    return a, b, x, e
+
+
+def _damaged(monkeypatch):
+    seen = []
+    monkeypatch.setattr(nco, "_damage_observer",
+                        lambda args, kw: seen.append(args[0]))
+    return seen
+
+
+def _during_first_impact(monkeypatch, action):
+    """Run `action()` once, inside the walk, at the first impact stop's
+    ET_OBJECT_COLLISION callout (the C stop loop calls it by name)."""
+    real = collisions._emit_object_collision
+    done = []
+
+    def emit(*args, **kw):
+        out = real(*args, **kw)
+        if not done:
+            done.append(1)
+            action()
+        return out
+    monkeypatch.setattr(collisions, "_emit_object_collision", emit)
+    return done
+
+
+def test_a_row_dropped_mid_step_is_refused_and_the_walk_goes_on(monkeypatch):
+    """The A-B impact's callout frees X's row (combat_unregister: the drain's
+    free, now); X's pair with A is refused, the A-E pair after it still
+    resolves."""
+    a, b, x, e = _row_scene()
+    hx = _h.handle_of(x)
+    seen = _damaged(monkeypatch)
+    done = _during_first_impact(monkeypatch, lambda: _h.combat_unregister(hx))
+    hits = [(h[0], h[1]) for h in collisions.tick_collisions(DT)]
+    assert done == [1]
+    assert hits == [(a, b), (a, e)]
+    assert nco.counts()["ask_reasons"] == {"a row was dropped mid-step": 1}
+    assert x not in seen and seen.count(a) == 2      # A-B and A-E only
+    App.g_kSetManager._sets.clear()
+
+
+def test_a_mover_with_no_valid_transform_is_refused_and_the_walk_goes_on(
+        monkeypatch):
+    """The A-B impact's callout frees X's transform slot (its row lives); X's
+    impact with A is refused before its first write, A-E still resolves."""
+    from engine.appc.transform_store import get_store
+    a, b, x, e = _row_scene()
+    row = _h.combat_dump(_h.handle_of(x))
+    slot = (row["xform_index"], row["xform_gen"])
+    seen = _damaged(monkeypatch)
+    done = _during_first_impact(monkeypatch,
+                                lambda: get_store().free(*slot))
+    a_overlay = []
+    real_emit = collisions._emit_object_collision
+
+    def emit(o1, o2, *args, **kw):
+        # A's overlay as each later impact begins: X's refused pair, met in
+        # between, must not have written it.
+        if o2 is e:
+            a_overlay.append(collision_state.overlay(a))
+        return real_emit(o1, o2, *args, **kw)
+    monkeypatch.setattr(collisions, "_emit_object_collision", emit)
+    hits = [(h[0], h[1]) for h in collisions.tick_collisions(DT)]
+    assert done == [1]
+    assert hits == [(a, b), (a, e)]
+    assert nco.counts()["ask_reasons"] == {"a mover has no valid transform": 1}
+    assert x not in seen and seen.count(a) == 2
+    assert collision_state.overlay(x) is None        # nothing written
+    App.g_kSetManager._sets.clear()
+
+
+def test_a_nan_refusal_takes_only_its_own_step_of_the_walk():
+    a, b, x, e = _row_scene(refused_mass=float("nan"))
+    before = _pose(x)
+    hits = [(h[0], h[1]) for h in collisions.tick_collisions(DT)]
+    assert hits == [(a, b), (a, e)]
+    assert nco.counts()["ask_reasons"] == {NAN_WHY: 1}
+    assert _pose(x) == before                        # nothing written
+
+
+def test_a_splash_refusal_takes_only_its_own_step_of_the_walk(monkeypatch):
+    """The zero splash reach refuses every IMPACT, so the pair after the
+    refused one is a GRIND (A-E sliding, not closing): it still lands."""
+    from engine.appc import hit_feedback
+    s = cd._v_set("Refusals")
+    a = cd._v_ship(s, "A", (0.0, 0.0, 0.0))
+    x = cd._v_ship(s, "X", (-3.1, 0.0, 0.0), (2.0, 0.0, 0.0))
+    e = cd._v_ship(s, "E", (0.0, 3.1, 0.0), (1.0, 0.0, 0.0))
+    seen = _damaged(monkeypatch)
+    monkeypatch.setattr(hit_feedback, "SHIELD_SPLASH_REACH_PER_RADIUS", 0.0)
+    nco.push_constants()
+    try:
+        assert collisions.tick_collisions(DT) == []
+    finally:
+        monkeypatch.undo()
+        nco.push_constants()
+    assert nco.counts()["ask_reasons"] == {SPLASH_WHY: 1}
+    assert nco.counts()["grinds"] == 1
+    assert seen == [a, e]                            # the grind, A then E
+    assert collision_state.overlay(x) is None
+
+
 def test_a_nan_inverse_mass_pair_is_refused_before_its_first_write(capsys):
     s = cd._v_set("Refusals")
     a = cd._v_ship(s, "A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
@@ -231,6 +350,25 @@ def test_a_body_the_snapshot_cannot_take_is_left_out_of_its_frame(
     assert "left out of this frame" in _lines(err, "boom-why")[0]
 
 
+def test_a_frame_that_leaves_two_bodies_out_counts_one_frame():
+    """python_frames counts FRAMES (J-4 (a)): two bodies whose transforms
+    the snapshot cannot read leave one frame counted, not two; the pair
+    they are not in still collides."""
+    from engine.appc.transform_store import get_store
+    x, y, z = _three()
+    s = App.g_kSetManager.GetSet("Refusals")
+    w = cd._v_ship(s, "W", (40.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    v = cd._v_ship(s, "V", (43.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
+    for o in (x, y):
+        row = _h.combat_dump(_h.handle_of(o))
+        get_store().free(row["xform_index"], row["xform_gen"])
+    hits = [(h[0], h[1]) for h in collisions.tick_collisions(DT)]
+    assert hits == [(w, v)]
+    c = nco.counts()
+    assert (c["python_frames"], c["native_frames"]) == (1, 0)
+    App.g_kSetManager._sets.clear()
+
+
 def test_the_snapshot_refusal_logs_once_per_reason_and_frees_the_next_frame(
         capsys):
     x, y, z = _three()
@@ -289,6 +427,8 @@ def test_the_reset_door_refuses_off_the_main_thread_first():
 
 
 def test_the_reset_door_checks_the_thread_before_configure():
+    """Armed first: a non-zero count the refused call would zero."""
+    got = _refused_once()
     nc._unconfigure()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
@@ -297,6 +437,7 @@ def test_the_reset_door_checks_the_thread_before_configure():
             _h.combat_coll_reset_refusals()
     finally:
         _h.test_set_main_ident(None)
+    assert _h.combat_coll_refusals() == got
 
 
 _PY311 = pytest.mark.skipif(sys.version_info >= (3, 12),
@@ -336,3 +477,20 @@ def test_the_refusals_read_is_the_record_before_any_python_runs():
     assert ran == ["start"]
     assert got == was
     assert _h.combat_coll_refusals() == (0, {})
+
+
+# ── The stage helper fails on every refusal (tests/helpers/collision_stage) ─
+
+def test_the_stage_helper_fails_on_a_row_less_roster_entry():
+    """Fix round 1 (reviews Y m-7 / X M-6): a negative re-anchored test must
+    never read a refused roster entry (no row) as "no contact"."""
+    from tests.helpers import collision_stage as stage
+    from tests.helpers.rowless import forget_row
+    s = cd._v_set("Refusals")
+    gone = cd._v_ship(s, "Gone", (0.0, 0.0, 0.0))
+    forget_row(gone)
+    with pytest.raises(AssertionError, match="the collision stage refused"):
+        stage.frame()
+    assert nco.refusals()["no_row"] == 1
+    stage.frame(refusals=True)              # the opt-out still runs
+    App.g_kSetManager._sets.clear()

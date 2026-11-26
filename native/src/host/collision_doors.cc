@@ -87,23 +87,29 @@ int peer_of(PyObject* peer_id, std::int64_t* out) {
 }
 
 // Steps 1-3 of SetCollisionsOn (collision_doors.h); `count` false at the
-// drain (a queued write that lands does not count).
+// drain (a queued write that lands does not count). The value is parsed
+// BEFORE the count goes up (fix round 1, review X M-5): a raising value
+// counts and writes nothing. The key is read again after the parse (it may
+// run Python that released a chunk) and the count and the write go through
+// that key, as in write_with (review Y m-9).
 int write_on(PyObject* obj, PyObject* on, bool count) {
     if (tripwire("SetCollisionsOn") < 0) return -1;
-    const std::optional<Key> k = key_of(obj);
-    if (count && k) ++cb::collision_store().state(k->kind, k->key).on_writes;
-    if (!k) return refuse_keyless(obj, "SetCollisionsOn");
+    if (!key_of(obj)) return refuse_keyless(obj, "SetCollisionsOn");
     const int t = PyObject_IsTrue(on);
     if (t < 0) return -1;
-    cb::collision_store().state(k->kind, k->key).on = t != 0;
+    const std::optional<Key> k = key_of(obj);
+    if (!k) return refuse_keyless(obj, "SetCollisionsOn");
+    cb::CollisionState& st = cb::collision_store().state(k->kind, k->key);
+    if (count) ++st.on_writes;
+    st.on = t != 0;
     return 0;
 }
 
-// Steps 1-3 of EnableCollisionsWith.
+// Steps 1-3 of EnableCollisionsWith (the value parsed before the count, the
+// key read again after the parse: write_on).
 int write_with(PyObject* obj, std::int64_t peer, PyObject* enabled, bool count) {
     if (tripwire("EnableCollisionsWith") < 0) return -1;
     const std::optional<Key> k = key_of(obj);
-    if (count && k) ++cb::collision_store().state(k->kind, k->key).with_writes[peer];
     std::vector<std::int64_t> ids;
     if (k) {
         if (const cb::CollisionState* s = cb::collision_store().find(k->kind, k->key))
@@ -122,25 +128,39 @@ int write_with(PyObject* obj, std::int64_t peer, PyObject* enabled, bool count) 
     // truthiness above may have run Python that released a chunk).
     const std::optional<Key> k2 = key_of(obj);
     if (!k2) return refuse_keyless(obj, "disabled-ids");
-    cb::collision_store().state(k2->kind, k2->key).disabled = std::move(ids);
+    cb::CollisionState& st = cb::collision_store().state(k2->kind, k2->key);
+    if (count) ++st.with_writes[peer];
+    st.disabled = std::move(ids);
     return 0;
 }
 
 // THE DRAIN'S APPLIERS (offmain_queue.h CollOn / CollWith): the owner live,
-// the GIL held, on the main thread.
+// the GIL held, on the main thread. 1: the writer ran (the record landed);
+// 0: superseded, dropped; -1 with a Python error. A C-API entry: no C++
+// exception crosses it (the as_c rule; fix round 1, review X M-4).
 int apply_on(PyObject* owner, PyObject* on, std::uint64_t seen) {
-    if (on_count(key_of(owner)) != seen) return 0;  // superseded: dropped
-    return write_on(owner, on, false);
+    try {
+        if (on_count(key_of(owner)) != seen) return 0;  // superseded: dropped
+        return write_on(owner, on, false) < 0 ? -1 : 1;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 int apply_with(PyObject* owner, PyObject* arg, std::uint64_t seen) {
-    // arg: (peer id, enabled), made by set_collision_with.
-    PyObject* peer_id = PyTuple_GET_ITEM(arg, 0);
-    PyObject* enabled = PyTuple_GET_ITEM(arg, 1);
-    std::int64_t peer = 0;
-    if (peer_of(peer_id, &peer) < 0) return -1;
-    if (with_count(key_of(owner), peer) != seen) return 0;  // superseded
-    return write_with(owner, peer, enabled, false);
+    try {
+        // arg: (peer id, enabled), made by set_collision_with.
+        PyObject* peer_id = PyTuple_GET_ITEM(arg, 0);
+        PyObject* enabled = PyTuple_GET_ITEM(arg, 1);
+        std::int64_t peer = 0;
+        if (peer_of(peer_id, &peer) < 0) return -1;
+        if (with_count(key_of(owner), peer) != seen) return 0;  // superseded
+        return write_with(owner, peer, enabled, false) < 0 ? -1 : 1;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 }  // namespace
