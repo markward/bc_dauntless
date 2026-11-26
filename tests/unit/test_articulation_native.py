@@ -17,6 +17,7 @@ The behaviour contract is tests/fixtures/p2_articulation_queries_vectors
   and the SPV preview natively.
 """
 from tests.helpers import main_thread
+import sys
 import threading
 
 import pytest
@@ -150,6 +151,13 @@ def test_the_store_pushes_every_change_to_the_mirror():
     assert articulated_part.parts_for_leaf(LEAF) == ()
 
 
+_PY311_GC = pytest.mark.skipif(
+    sys.version_info >= (3, 12),
+    reason="3.12+ runs a collection at the eval breaker, never inside an "
+           "allocation")
+
+
+@_PY311_GC
 def test_the_pushed_rig_read_is_the_rig_before_any_python_runs():
     """CPA-66 (T20 slice 20-G5b fix round 1, review X m-1): art_rig_pushed
     copies the leaf's rig before it builds any Python object, so a
@@ -186,6 +194,78 @@ def test_the_pushed_rig_read_is_the_rig_before_any_python_runs():
     assert ran, "no collection ran inside the read"
     assert got == want
     assert [e[0] for e in _h.art_rig_pushed(LEAF)] == ["other"]
+
+
+def _pose(angle):
+    return (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+            (angle, 0.0, 0.0))
+
+
+def _collect_during(read, meanwhile):
+    """Run ``read()`` bare with a collection due at its first allocation;
+    the collection's callback runs ``meanwhile()`` once. The answer."""
+    import gc
+    ran = []
+
+    def cb(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            meanwhile()
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.set_threshold(1)
+        gc.callbacks.append(cb)
+        gc.enable()
+        got = read()
+    finally:
+        gc.callbacks.remove(cb)
+        gc.set_threshold(*threshold)
+        if not was_enabled:
+            gc.disable()
+        del hold
+    assert ran, "no collection ran inside the read"
+    return got
+
+
+@_PY311_GC
+def test_a_poses_read_is_the_state_before_any_python_runs():
+    """CPA-66 (T20 slice 20-Xa P1; 20-I3a review X m-6): art_poses copies
+    the ship's poses before it builds a key or a pose, so a collection's
+    callback that writes the same ship's poses meanwhile does not reach
+    the answer (the old loop read the record while it allocated); the next
+    read sees the new poses. Called bare."""
+    s = _ship()
+    _h.art_state_put(s, poses={"a": _pose(1.0), "b": _pose(2.0),
+                               "c": _pose(3.0)})
+    want = _h.art_poses(s)
+    other = {"x": _pose(7.0), "y": _pose(8.0), "z": _pose(9.0)}
+    got = _collect_during(lambda: _h.art_poses(s),
+                          lambda: _h.art_state_put(s, poses=other))
+    assert got == want
+    assert set(_h.art_poses(s)) == {"x", "y", "z"}
+
+
+@_PY311_GC
+def test_a_transitions_read_is_the_state_before_any_python_runs():
+    """CPA-66 (20-Xa P1, the same loop's twin): art_transitions and
+    transitions_of copy the ship's transitions before they build any
+    Python object. Called bare."""
+    s = _ship()
+    for read in (_h.art_transitions, articulation.transitions_of):
+        _h.art_state_put(s, transitions={
+            "a": (_pose(1.0), "warp", 0.25, 1.0),
+            "b": (_pose(2.0), "warp", 0.5, 2.0)})
+        want = read(s)
+        other = {"x": (_pose(7.0), "red", 0.75, 3.0),
+                 "y": (_pose(8.0), "red", 0.125, 4.0)}
+        got = _collect_during(
+            lambda: read(s),
+            lambda: _h.art_state_put(s, transitions=other))
+        assert got == want, read
+        assert set(read(s)) == {"x", "y"}
 
 
 # ── off the main thread ─────────────────────────────────────────────────────

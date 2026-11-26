@@ -869,10 +869,14 @@ int pose_for_name(PyObject* ship, const std::string& name, Pose* out) {
     return 0;
 }
 
+// CPA-66: the entries are COPIED before the first allocation (a
+// collection's callback may write the same ship's state, reallocating the
+// record's vector, while the keys and poses are built).
 PyObject* poses_dict(const cb::ArtShipState& s) {
+    const std::vector<cb::ArtPoseEntry> poses = s.poses;
     PyObject* d = PyDict_New();
     if (d == nullptr) return nullptr;
-    for (const cb::ArtPoseEntry& e : s.poses) {
+    for (const cb::ArtPoseEntry& e : poses) {
         PyObject* k = str_of(e.name);
         PyObject* v = make_pose(from_rig(e.pose));
         if (k == nullptr || v == nullptr || PyDict_SetItem(d, k, v) < 0) {
@@ -887,10 +891,12 @@ PyObject* poses_dict(const cb::ArtShipState& s) {
     return d;
 }
 
+// CPA-66: copied first, as poses_dict.
 PyObject* transitions_dict(const cb::ArtShipState& s) {
+    const std::vector<cb::ArtTransition> transitions = s.transitions;
     PyObject* d = PyDict_New();
     if (d == nullptr) return nullptr;
-    for (const cb::ArtTransition& t : s.transitions) {
+    for (const cb::ArtTransition& t : transitions) {
         PyObject* k = str_of(t.name);
         PyObject* p0 = make_pose(from_rig(t.pose0));
         PyObject* v = p0 ? Py_BuildValue("(Osdd)", p0, cb::art_state_name(t.state), t.u, t.duration)
