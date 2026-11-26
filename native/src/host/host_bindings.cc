@@ -25556,14 +25556,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       refusals[nb::nebula_refusal_name(
                           static_cast<nb::NebulaRefusal>(i))] =
                           s.refusals[i];
-                  return py::make_tuple(refusals, s.not_stock);
+                  return refusals;
               },
               py::arg("pset"), py::arg("dt"),
               "One native nebula tracker step over set `pset` for a tick of "
               "`dt` (nebula_track.h): its entries appended to the effect "
               "queue as NEB_ENTER / NEB_ENV / NEB_EXIT / NEB_RESTORE; "
-              "returns this call's refusals ({reason: count}, [the Object "
-              "handle of each NOT_STOCK nebula]).");
+              "returns this call's refusals ({reason: count}).");
         m.def("combat_nebula_ships_in_armed",
               [] { return cb::nebula::ships_in_armed(cb::mirror()); },
               "The Object handles of the ships inside a nebula whose last "
@@ -25616,14 +25615,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       refusals[rd::radiation_refusal_name(
                           static_cast<rd::RadiationRefusal>(i))] =
                           s.refusals[i];
-                  return py::make_tuple(refusals, s.not_stock);
+                  return refusals;
               },
               py::arg("pset"), py::arg("dt"), py::arg("mult"),
               "One native radiation driver step over set `pset` for a tick "
               "of `dt` at difficulty multiplier `mult` (radiation_step.h): "
               "its entries appended to the effect queue as RAD_ENV; returns "
-              "this call's refusals ({reason: count}, [the handle of each "
-              "NOT_STOCK ship or warp engine]).");
+              "this call's refusals ({reason: count}).");
         m.def("combat_radiation_outage_start",
               [](std::int64_t sub, std::int64_t ship, double seconds) {
                   dauntless::host::store_offmain::require_main(

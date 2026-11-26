@@ -176,7 +176,12 @@ def _normalise(calls):
             # deleted `_flags` made them: an Object row's arriving read,
             # then one combat_set_i per fact, the frozen oracle's dict in
             # its order (an AI row's dict was empty: no call). No ShipClass
-            # row is built here (its posed read would come first).
+            # row is built here (its posed read would come first). The
+            # expansion is the DELETED Python's calls, so it keeps the
+            # dict's five facts the row no longer holds (T20 slice 20-G5b:
+            # nebula_stock, warp_lookup_stock, def_ship_stock,
+            # warp_hold_stock, is_warping_stock): the pin is the sequence
+            # the C entry replaced, not the row's fields.
             o, h = args
             facts = oracle_class_facts._flags(o, h)
             if "arriving" in facts:

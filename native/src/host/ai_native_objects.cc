@@ -1337,7 +1337,7 @@ int random_draw(PyObject* ai, std::int64_t* child) {
     return 0;
 }
 
-int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa, std::int64_t* hook) {
+int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa) {
     *isa = 0;
     for (int bit = 0; bit < 7; ++bit) {
         PyObject* cls = g_held[kPlain + bit];
@@ -1349,9 +1349,9 @@ int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa, std::
     const int k = aitree::node_kind_of(reinterpret_cast<PyObject*>(type));
     if (k < 0) return -1;
     *kind = k;
-    // The C `_on_activated` / `_on_deactivated` of the kind (Ruling OVR-1: a
-    // class's own is never called): ConditionalAI's 1, the base's 0.
-    *hook = (*isa & kIsaConditional) != 0 ? 1 : 0;
+    // (The row's ain_hook, the kind's C `_on_activated` / `_on_deactivated`
+    // -- ConditionalAI's 1, the base's 0 -- had no reader and is deleted:
+    // T20 slice 20-G5b, decision G5-3. ain_isa's Conditional bit says it.)
     return 0;
 }
 
@@ -1746,8 +1746,8 @@ int make_node(PyObject* o, PyObject* ship) {
     const Names* n = names();
     if (n == nullptr || require_installed() < 0) return -1;
     if (main_only(o, "__init__") < 0) return -1;  // first: nothing made yet
-    std::int64_t kind = 0, isa = 0, hook = 2;
-    if (class_facts(Py_TYPE(o), &kind, &isa, &hook) < 0) return -1;
+    std::int64_t kind = 0, isa = 0;
+    if (class_facts(Py_TYPE(o), &kind, &isa) < 0) return -1;
     std::int64_t h = native_base::handle_of(o, cb::Kind::AiNode);
     if (h >= 0 && row_of(h) == nullptr) {
         PyErr_Format(PyExc_ValueError, "%.200s: its AI node record is gone", Py_TYPE(o)->tp_name);
@@ -1772,7 +1772,6 @@ int make_node(PyObject* o, PyObject* ship) {
     r->ain_ais_version = version;
     r->ain_kind = kind;
     r->ain_isa = isa;
-    r->ain_hook = hook;
     r->ain_interruptable = 1;
     std::int64_t empty_id = -1;
     if ((isa & kIsaPreprocessing) != 0) {

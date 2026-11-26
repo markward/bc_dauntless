@@ -56,10 +56,10 @@
 // each reason once). Nothing is handed to Python; a refused ship is not
 // decided (no entry, no state written for it):
 //   ROWLESS_SHIP  a member with no Object row (R4);
-//   NOT_STOCK     its class keeps a stock getter the step reads no longer
-//                 (def_ship_stock 0: only a raw test write since Ruling
-//                 OVR-1 retired R5's ship half), or its cloak slot holds no cloak or its
-//                 power slot no power plant (the row's kind record: C
+//   NOT_STOCK     its cloak slot holds no cloak or its power slot no power
+//                 plant (the ship half, def_ship_stock 0, reached only by a
+//                 raw test write since Ruling OVR-1, is deleted with the
+//                 field: T20 slice 20-G5b) (the row's kind record: C
 //                 runtime phase 2 Task 10 -- a subsystem's methods are C,
 //                 so its class's overrides and patches are not the step's
 //                 business); the handle of the offending object goes on

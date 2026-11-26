@@ -74,8 +74,9 @@ def _row_keys(o):
 # ── The plan ──────────────────────────────────────────────────────────────────
 
 def test_the_rows_carry_the_hook_kinds():
-    assert _h.combat_dump(_slot(PlainAI()))["ain_hook"] == 0
-    assert _h.combat_dump(_slot(ConditionalAI()))["ain_hook"] == 1
+    # (A node row's ain_hook is deleted, T20 slice 20-G5b decision G5-3:
+    # nothing read it; its kind's ConditionalAI bit, ain_isa, says it.)
+    assert "ain_hook" not in _h.combat_dump(_slot(PlainAI()))
     assert _h.combat_dump(_slot(TGCondition()))["cond_hook"] == 0
     assert _h.combat_dump(_slot(ConditionScript()))["cond_hook"] == 1
 
@@ -229,16 +230,6 @@ def test_reset_lets_go_of_a_class_a_plan_saw():
 # against today's per-class rules, for fresh rows and the FedAttack /
 # NonFedAttack built trees.
 
-def _want_ai_hook(cls):
-    names = ("_on_activated", "_on_deactivated")
-    if oracle._class_attr(cls, "__getattribute__") is not oracle._OBJECT_GETATTRIBUTE:
-        return 2
-    for k, owner in enumerate((ArtificialIntelligence, ConditionalAI)):
-        if all(oracle._class_attr(cls, n) is owner.__dict__[n] for n in names):
-            return k
-    return 2
-
-
 def _want_cond_hook(cls):
     names = ("SetActive", "SetInactive")
     for k, owner in enumerate((TGCondition, ConditionScript)):
@@ -269,7 +260,6 @@ def _check_row_flags(o):
         assert row["cond_inst_deactivate"] == oracle._method_flag(
             inst, "Deactivate")
         return
-    assert row["ain_hook"] == _want_ai_hook(type(o))
     focus = _focus_instance(o)
     assert row["ain_focus_got"] == oracle._method_flag(focus, "GotFocus")
     assert row["ain_focus_lost"] == oracle._method_flag(focus, "LostFocus")

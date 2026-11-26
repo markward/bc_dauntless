@@ -122,9 +122,6 @@ def _apply_creation_hit(ship, hull_arg, shield_arg):
 _REFUSAL_TEXT = {
     "rowless_ship": "a ship with no mirror row is not tracked (R4)",
     "no_transform": "a ship whose transform slot is gone is not tracked",
-    "not_stock": "MetaNebula class %s overrides a stock MetaNebula "
-                 "predicate (IsObjectInNebula or GetDamage), or MetaNebula's "
-                 "own was patched: its nebulae are refused (R5)",
     "damage": "a MetaNebula row holds no (hull, shields) damage: that "
               "nebula is refused",
 }
@@ -231,16 +228,13 @@ class NebulaTracker:
         from engine.appc import effect_queue, native_combat
         with effect_queue.session():
             try:
-                refused, not_stock = h.combat_nebula_step(pSet, dt)
+                refused = h.combat_nebula_step(pSet, dt)
             finally:
                 native_combat.site_compute_taken(native_combat.TIMER_NEBULA)
             for why, n in refused.items():
                 if n:
                     _counts[why] += n
-                    if why != "not_stock":
-                        _log_once(why)
-            for nh in not_stock:
-                _log_not_stock(nh)
+                    _log_once(why)
 
 
 def _log_once(why) -> None:
@@ -248,12 +242,3 @@ def _log_once(why) -> None:
     native_combat._log_once(("nebula", why),
                             "nebula tracker: " + _REFUSAL_TEXT[why])
 
-
-def _log_not_stock(handle) -> None:
-    """The NOT_STOCK line, once per class, naming it."""
-    from engine.appc import native_combat
-    obj = native_combat.row_object(handle)
-    name = type(obj).__name__ if obj is not None else "?"
-    native_combat._log_once(
-        ("nebula", "not_stock", name),
-        "nebula tracker: " + _REFUSAL_TEXT["not_stock"] % name)

@@ -452,9 +452,19 @@ class _OddDamageNebula(MetaNebula):
         return (0.0, 0.0)
 
 
+
+def _refused(module):
+    """Every refusal `module`'s step counted since its reset: the sum of its
+    counts (its NOT_STOCK refusal is deleted, T20 slice 20-G5b -- the
+    fields it read were 1 for every stock row -- so "nothing refused" is
+    every count unchanged, and no not_stock key exists)."""
+    counts = module.counts()
+    assert "not_stock" not in counts
+    return sum(counts.values())
+
 def _odd_world(nebula_cls):
     """_two_ship_world plus nebula ODD of `nebula_cls` (radius 100 at the
-    origin): its log over two calls and the not_stock count it added."""
+    origin): its log over two calls and every refusal count it added."""
     pset, n, (a, b), tracker = _two_ship_world(NebulaTracker)
     odd = nebula_cls(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
     odd.AddNebulaSphere(0.0, 0.0, 0.0, 100.0)
@@ -462,11 +472,11 @@ def _odd_world(nebula_cls):
     _LABEL[id(odd)] = "ODD"
     _KEEP.append(odd)
     pset.AddObjectToSet(odd, "ODD")
-    before = nebula_runtime.counts()["not_stock"]
+    before = _refused(nebula_runtime)
     del _LOG[:]
     _run_one(tracker, pset)
     _run_one(tracker, pset)
-    return list(_LOG), nebula_runtime.counts()["not_stock"] - before, odd, a
+    return list(_LOG), _refused(nebula_runtime) - before, odd, a
 
 
 @pytest.mark.parametrize("cls", [_OddNebula, _OddDamageNebula])

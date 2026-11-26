@@ -266,24 +266,19 @@ constexpr FieldInfo kInfo[] = {
     {"groups_ok", Kind::Property, FieldType::I},
     {"chains_ok", Kind::Property, FieldType::I},
     {"_damage", Kind::Object, FieldType::FloatList},
-    {"nebula_stock", Kind::Object, FieldType::I},
     {"nebula_sensor_saved", Kind::Object, FieldType::I},
     {"nebula_sensor_base", Kind::Object, FieldType::F},
     {"rad_accum", Kind::Object, FieldType::F},
     {"rad_accum_set", Kind::Object, FieldType::I},
-    {"warp_lookup_stock", Kind::Object, FieldType::I},
-    {"is_warping_stock", Kind::Subsystem, FieldType::I},
     {"def_hiding", Kind::Object, FieldType::I},
     {"def_elapsed", Kind::Object, FieldType::F},
     {"def_cooldown", Kind::Object, FieldType::F},
     {"def_cooldown_set", Kind::Object, FieldType::I},
-    {"def_ship_stock", Kind::Object, FieldType::I},
     {"_transition_remaining", Kind::Subsystem, FieldType::FloatList},
     {"_transition_remaining_set", Kind::Subsystem, FieldType::I},
     {"_dewarp_drive", Kind::Subsystem, FieldType::FloatList},
     {"_placement", Kind::Subsystem, FieldType::Ref},
     {"warp_in_kind", Kind::Subsystem, FieldType::I},
-    {"warp_hold_stock", Kind::Object, FieldType::I},
     {"ain_kind", Kind::AiNode, FieldType::I},
     {"ain_isa", Kind::AiNode, FieldType::I},
     {"ain_status", Kind::AiNode, FieldType::I},
@@ -332,7 +327,6 @@ constexpr FieldInfo kInfo[] = {
     {"obj_iid", Kind::Object, FieldType::I},
     {"obj_deleted", Kind::Object, FieldType::I},
     {"obj_eligible", Kind::Object, FieldType::I},
-    {"ain_hook", Kind::AiNode, FieldType::I},
     {"ain_script_inst_set", Kind::AiNode, FieldType::I},
     {"ain_script_inst_addr", Kind::AiNode, FieldType::I},
     {"ain_focus_got", Kind::AiNode, FieldType::I},
@@ -616,14 +610,10 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::has_ai: return &r.has_ai;
         case Field::has_target: return &r.has_target;
         case Field::alert_level: return &r.alert_level;
-        case Field::nebula_stock: return &r.nebula_stock;
         case Field::nebula_sensor_saved: return &r.nebula_sensor_saved;
         case Field::rad_accum_set: return &r.rad_accum_set;
-        case Field::warp_lookup_stock: return &r.warp_lookup_stock;
         case Field::def_hiding: return &r.def_hiding;
         case Field::def_cooldown_set: return &r.def_cooldown_set;
-        case Field::def_ship_stock: return &r.def_ship_stock;
-        case Field::warp_hold_stock: return &r.warp_hold_stock;
         case Field::obj_iid: return &r.obj_iid;
         case Field::obj_deleted: return &r.obj_deleted;
         case Field::obj_eligible: return &r.obj_eligible;
@@ -810,7 +800,6 @@ auto* iptr_sub(R& r, Field f) {
         case Field::DRAWS_DIRECT_FROM_MAIN: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut).DRAWS_DIRECT_FROM_MAIN);
         case Field::power_kind: return static_cast<Out*>(&r.power_kind);
         case Field::is_repair_bay: return static_cast<Out*>(&r.is_repair_bay);
-        case Field::is_warping_stock: return static_cast<Out*>(&r.is_warping_stock);
         case Field::_warp_state: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._warp_state);
         case Field::_transition_remaining_set:
             return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._transition_remaining_set);
@@ -970,7 +959,6 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_select_latched: return &r.ain_select_latched;
         case Field::ain_focused_set: return &r.ain_focused_set;
         case Field::ain_active_set: return &r.ain_active_set;
-        case Field::ain_hook: return &r.ain_hook;
         case Field::ain_script_inst_set: return &r.ain_script_inst_set;
         case Field::ain_script_inst_addr: return &r.ain_script_inst_addr;
         case Field::ain_focus_got: return &r.ain_focus_got;

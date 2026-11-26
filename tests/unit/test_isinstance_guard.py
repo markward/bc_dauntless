@@ -209,16 +209,18 @@ ALLOW = {
         (1, "the class facts' isinstance (Python's, as the deleted `_flags` asked it): "
             "its answer is the fact written into the row, no record read is gated by it"),
     (_H + "class_facts.cc", "object_facts", "instance", 'obj, meta.p'):
-        (2, "a wrapper call: is_meta_nebula and nebula_stock, isinstance(obj, MetaNebula) "
-            "each (the deleted dict's two entries); written as the facts"),
+        (1, "a wrapper call: is_meta_nebula, isinstance(obj, MetaNebula) (the deleted "
+            "dict's nebula_stock, the same isinstance, is no row field since T20 slice "
+            "20-G5b); written as the fact"),
     (_H + "class_facts.cc", "object_facts", "instance", 'obj, damageable.p'):
         (1, "a wrapper call: is_damageable, isinstance(obj, DamageableObject); written as "
             "the fact"),
     (_H + "class_facts.cc", "object_facts", "instance", 'obj, ship_class.p'):
-        (3, "a wrapper call: has_posed_parts' gate (its posed flag reads the pose state "
-            "through articulation's own record lookup, srec: the real type), "
-            "is_ship_class and warp_hold_stock, isinstance(obj, ShipClass) each, in the "
-            "deleted dict's order"),
+        (2, "a wrapper call: has_posed_parts' gate (its posed flag reads the pose state "
+            "through articulation's own record lookup, srec: the real type) and "
+            "is_ship_class, isinstance(obj, ShipClass) each, in the deleted dict's order "
+            "(its warp_hold_stock, the same isinstance, is no row field since T20 slice "
+            "20-G5b)"),
     # THE LAUNCH CACHE (launch_cache.cc; T20 slice 20-I2a; Ruling T20-15).
     (_H + "launch_cache.cc", "is_weapon_system_property", "PyObject_IsInstance",
      'prop, cls.p'):

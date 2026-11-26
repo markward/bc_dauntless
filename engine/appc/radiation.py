@@ -67,10 +67,6 @@ def _fire(ship) -> bool:
 #: own rowless_outage), for its one line.
 _REFUSAL_TEXT = {
     "rowless_ship": "a ship with no mirror row is not served (R4)",
-    "not_stock": "class %s overrides a stock warp predicate "
-                 "(ShipClass.GetWarpEngineSubsystem or WarpEngineSubsystem."
-                 "IsWarping), or the stock one was patched: its ships are "
-                 "refused (R5)",
     "warp_ref": "a ship's warp engine has no mirror row: that ship is not "
                 "served",
     "frame": "a ship's set frame could not be resolved: that ship is not "
@@ -117,13 +113,6 @@ def _log_once(why, name=None) -> None:
         text = text % name
     native_combat._log_once(("radiation", why, name),
                             "radiation driver: " + text)
-
-
-def _log_not_stock(handle) -> None:
-    """The NOT_STOCK line, once per class, naming it."""
-    from engine.appc import native_combat
-    obj = native_combat.row_object(handle)
-    _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
 
 
 # ── Delivery: the radiation kind (effect_queue.py THE RADIATION KIND) ───────
@@ -189,18 +178,14 @@ class RadiationDriver:
         from engine.appc import effect_queue, native_combat
         with effect_queue.session():
             try:
-                refused, not_stock = h.combat_radiation_step(pSet, dt,
-                                                             _mult())
+                refused = h.combat_radiation_step(pSet, dt, _mult())
             finally:
                 native_combat.site_compute_taken(
                     native_combat.TIMER_RADIATION)
             for why, n in refused.items():
                 if n:
                     _counts[why] += n
-                    if why != "not_stock":
-                        _log_once(why)
-            for oh in not_stock:
-                _log_not_stock(oh)
+                    _log_once(why)
 
     def on_local_event(self, ship, passed) -> None:
         """NebulaTracker listener: a local armed nebula fired this ship's

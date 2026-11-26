@@ -16,20 +16,21 @@
 // mirror and the transform store, and emits no event.
 //
 // Per ship (an Object handle), in Python's order:
-//   1. no live Object row: NoRow; warp_lookup_stock 0 (only a raw test
-//      write since Ruling OVR-1 retired R5's override check): NotStock;
+//   1. no live Object row: NoRow (warp_lookup_stock, always 1 since Ruling
+//      OVR-1 retired R5's override check, is deleted with its NotStock:
+//      T20 slice 20-G5b);
 //   2. `sub = ship.GetWarpEngineSubsystem()`: the row's
 //      _warp_engine_subsystem; -1 (None) or a subsystem that is not a
 //      WarpEngineSubsystem (warp_in_kind 0): nothing to do; -2 or a freed
-//      row: DroppedRef; warp_in_kind 2 (only a raw test write since
-//      Ruling OVR-1): NotStock;
+//      row: DroppedRef (warp_in_kind 2, reached only by a raw test write
+//      since Ruling OVR-1, is deleted with its NotStock: T20 slice 20-G5b);
 //   3. step_dewarp_drive: no slide (_dewarp_drive []): nothing. Else the
 //      parent (GetParentShip: _parent_ship, else the climb by
 //      _parent_subsystem, ShipSubsystem._climb_to_ship); None (-1) ends the
 //      slide unmoved. A parent the mirror cannot name or whose row is gone
-//      is DroppedRef; one whose warp_hold_stock is not 1 (only a raw test
-//      write since Ruling OVR-3 retired R5's override check: the field goes
-//      with Task 20's field ids) is NotStock;
+//      is DroppedRef; one that is no ShipClass (is_ship_class 0; the
+//      deleted warp_hold_stock held the same fact, T20 slice 20-G5b) is
+//      NotStock;
 //      dead (_dead), dying (_dying, or _life_time < DYING_THRESHOLD) or in
 //      no set (_containing_set -1) ends the slide unmoved; a containing set
 //      the mirror cannot name (-2) or whose row is gone is DroppedRef (our
@@ -74,8 +75,7 @@ constexpr double kDyingThreshold = 1.0e6;
 constexpr size_t kStart = 0, kEnd = 3, kRot = 6, kElapsed = 15,
                  kDriveLen = 16;
 // warp_in_kind (Field comment).
-constexpr int64_t kNotWarpEngine = 0, kStockWarpEngine = 1,
-                  kOtherWarpEngine = 2;
+constexpr int64_t kNotWarpEngine = 0, kStockWarpEngine = 1;
 
 enum class WarpRefusal : int32_t {
     None = 0, NoRow, DroppedRef, BadTransform, NotStock, Unrepresentable,
@@ -112,8 +112,8 @@ std::vector<WarpStepRefused> warp_in_step_all(
 
 // One warp engine's step_dewarp_drive or tick_transition alone (the
 // Python methods' bodies; the stage runs both through warp_in_step). `sub`
-// with no row is NoRow; a class that is not stock (warp_in_kind 2) or not
-// a WarpEngineSubsystem at all is NotStock.
+// with no row is NoRow; one that is not a WarpEngineSubsystem
+// (warp_in_kind 0) is NotStock.
 WarpStepResult dewarp_drive_step(Mirror& m, dauntless::TransformStore& store,
                                  int64_t sub, double dt);
 WarpStepResult transition_step(Mirror& m, int64_t sub, double dt);

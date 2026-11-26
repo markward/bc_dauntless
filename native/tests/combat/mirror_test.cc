@@ -1634,7 +1634,6 @@ TEST(Mirror, AiAndConditionEdgeFields) {
         int64_t initial;
     };
     const Spec specs[] = {
-        {Field::ain_hook, "ain_hook", Kind::AiNode, 2},
         {Field::ain_script_inst_set, "ain_script_inst_set", Kind::AiNode, 0},
         {Field::ain_script_inst_addr, "ain_script_inst_addr", Kind::AiNode, 0},
         {Field::ain_focus_got, "ain_focus_got", Kind::AiNode, 0},

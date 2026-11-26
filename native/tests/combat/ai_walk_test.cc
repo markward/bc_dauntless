@@ -1921,18 +1921,17 @@ TEST_F(AiWalk, AConditionsKindDecidesItsBody) {
 
 // Ruling OVR-1: the node's kind (its ConditionalAI isa bit, A2 review M4)
 // decides its hook, never its class: a row without the bit runs no
-// condition loop whatever its `ain_hook` and conditions say, and a row
-// with it runs the loop natively (a ConditionalAI's own `_on_activated` is
-// never called).
+// condition loop whatever its conditions say, and a row with it runs the
+// loop natively (a ConditionalAI's own `_on_activated` is never called).
+// (The `ain_hook` this test wrote against the kind is deleted: nothing read
+// it; T20 slice 20-G5b, decision G5-3.)
 TEST_F(AiWalk, TheNodesKindDecidesItsHookNotItsClass) {
     const int64_t c = cond_row(1, 1, 1);
     const int64_t plain_row = edged({c}, /*conditional=*/false);
-    m.set_i(plain_row, Field::ain_hook, 1);
     walk(plain_row);
     EXPECT_TRUE(edge_ops().empty());
     EXPECT_EQ(m.get_i(c, Field::cond_active), 0);
     const int64_t own = edged({c});
-    m.set_i(own, Field::ain_hook, 2);  // what a class of its own used to read
     const size_t start = b.log.size();
     walk(own);
     const std::vector<Rec> e = edge_ops(start);

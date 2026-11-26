@@ -163,10 +163,10 @@ int node_release(PyObject* node, bool script, bool pre);
 PyObject* condition_live_handlers(PyObject* obj);
 int condition_release(PyObject* cond);
 
-// The record's class facts for `type` (ain_kind, ain_isa, ain_hook: 1 for
-// the ConditionalAI kind, else 0), decided at construction. 0 / -1.
-int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa,
-                std::int64_t* hook);
+// The record's class facts for `type` (ain_kind, ain_isa), decided at
+// construction. 0 / -1. (ain_hook, which nothing read, is deleted: T20
+// slice 20-G5b.)
+int class_facts(PyTypeObject* type, std::int64_t* kind, std::int64_t* isa);
 
 // The methods (methods/ai.def), the __init__s and the module functions.
 int install(PyObject* module);

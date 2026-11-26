@@ -10,19 +10,21 @@
 //
 //   * An Object row, in the deleted dict's order:
 //       is_meta_nebula   isinstance(obj, MetaNebula)
-//       nebula_stock     isinstance(obj, MetaNebula)
 //       is_damageable    isinstance(obj, DamageableObject)
 //       has_posed_parts  the posed flag (part_slots.h) for a ShipClass, else 0
 //       is_ship_class    isinstance(obj, ShipClass)
 //       arriving         the arriving flag (travel_native.h arriving_flag)
-//       warp_lookup_stock, def_ship_stock   1
-//       warp_hold_stock  isinstance(obj, ShipClass)
+//     (The dict's nebula_stock, warp_lookup_stock, def_ship_stock and
+//     warp_hold_stock, and a Subsystem row's is_warping_stock, are no row
+//     fields since T20 slice 20-G5b -- each was 1, or the same isinstance as
+//     a fact above -- so neither is computed nor written; the frozen oracle
+//     still answers them.)
 //     each class read BY NAME at the call (`from engine.appc.nebula import
 //     MetaNebula`, `.objects import DamageableObject`, `.ships import
 //     ShipClass`: each module's attribute, read now), the isinstance asked
 //     of Python (PyObject_IsInstance) as the Python asked it.
 //   * A Subsystem row, in order: weapon_kind, dmg_class, power_kind,
-//     is_repair_bay, is_warping_stock (1), warp_in_kind -- each a property of
+//     is_repair_bay, warp_in_kind -- each a property of
 //     the row object's TYPE (PyObject_IsSubclass, in the deleted tables'
 //     order), below.
 //   * Any other row (Property, Set, Ammo, AiNode, Condition): no fact.

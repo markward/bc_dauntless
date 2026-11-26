@@ -53,9 +53,10 @@
 //   ROWLESS_SHIP  a ship member with no mirror row (R4): not a ship of this
 //                 call (never enters, exits silently);
 //   NO_TRANSFORM  a ship row whose transform slot is not valid: the same;
-//   NOT_STOCK     a MetaNebula row whose nebula_stock is 0 (only a raw
-//                 test write since Ruling OVR-1 retired R5's override
-//                 check, AUD-3): the nebula is not visited;
+//   (NOT_STOCK, a MetaNebula row whose nebula_stock was 0, reached only
+//   by a raw test write -- the nebulae are the is_meta_nebula rows, whose
+//   nebula_stock was the same fact -- is deleted with the field: T20 slice
+//   20-G5b.)
 //   DAMAGE        a MetaNebula row whose `_damage` is not two numbers
 //                 (unreachable: the field validates): not visited.
 // A member with no row that is not a ship cannot be told a MetaNebula (the
@@ -72,7 +73,7 @@ enum class NebulaEffect : int32_t { ENTER = 0, ENV, EXIT, RESTORE, kCount };
 const char* nebula_effect_name(NebulaEffect e);
 
 enum class NebulaRefusal : int32_t {
-    ROWLESS_SHIP = 0, NO_TRANSFORM, NOT_STOCK, DAMAGE, kCount
+    ROWLESS_SHIP = 0, NO_TRANSFORM, DAMAGE, kCount
 };
 const char* nebula_refusal_name(NebulaRefusal r);
 
@@ -93,9 +94,6 @@ struct NebulaSession {
     std::vector<NebulaEntry> entries;
     std::array<uint64_t, static_cast<size_t>(NebulaRefusal::kCount)>
         refusals{};
-    // The nebula of each NOT_STOCK refusal, in refusal order (Python's log
-    // line names its class).
-    std::vector<int64_t> not_stock;
 };
 
 // ENV_DAMAGE_EVENT_HZ (nebula_runtime.py): the environment event's rate.

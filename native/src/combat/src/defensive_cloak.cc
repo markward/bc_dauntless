@@ -119,7 +119,6 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
 void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
                  bool dev) {
     const ObjectRow& o = *m.object(h);
-    if (!o.def_ship_stock) return not_stock(s, h);
     // ai = ship.GetAI(): never the player.
     if (o.has_ai == 0) return forget(m, h);
     // _functional_cloak(ship)

@@ -40,8 +40,6 @@ struct World {
         m.set_i(h, Field::is_ship_class, 1);
         m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_life_time, 1.0e30);
-        m.set_i(h, Field::warp_lookup_stock, 1);
-        m.set_i(h, Field::warp_hold_stock, 1);
         m.set_ref(h, Field::_containing_set, set);
         const int64_t w = m.register_row(Kind::Subsystem);
         m.set_i(w, Field::warp_in_kind, kStockWarpEngine);
@@ -195,19 +193,16 @@ TEST(WarpInStep, Refusals) {
         World w;
         EXPECT_EQ(w.step(-1).refusal, WarpRefusal::NoRow);
     }
-    {   // the ship's lookup, the warp engine, the parent: not stock
+    {   // a parent that is no ShipClass: not stock. (The ship's lookup and
+        // the warp engine's class, warp_lookup_stock 0 and warp_in_kind 2,
+        // are no states since T20 slice 20-G5b: the fields and the value
+        // are deleted, so those refusals are unreachable.)
         World w;
         const int64_t s = w.ship();
         w.slide(s);
-        w.m.set_i(s, Field::warp_lookup_stock, 0);
+        w.m.set_i(s, Field::is_ship_class, 0);
         EXPECT_EQ(w.step(s).refusal, WarpRefusal::NotStock);
         EXPECT_EQ(w.step(s).not_stock, s);
-        w.m.set_i(s, Field::warp_lookup_stock, 1);
-        w.m.set_i(w.sub(s), Field::warp_in_kind, kOtherWarpEngine);
-        EXPECT_EQ(w.step(s).not_stock, w.sub(s));
-        w.m.set_i(w.sub(s), Field::warp_in_kind, kStockWarpEngine);
-        w.m.set_i(s, Field::warp_hold_stock, 0);
-        EXPECT_EQ(w.step(s).refusal, WarpRefusal::NotStock);
         EXPECT_EQ(w.w(s).warp()._dewarp_drive[kElapsed], 0.0);
         EXPECT_EQ(w.w(s).warp()._transition_remaining, std::vector<double>{2.0});
     }
@@ -242,7 +237,7 @@ TEST(WarpInStep, Refusals) {
         const int64_t s = w.ship();
         w.slide(s);
         const int64_t other = w.m.register_row(Kind::Object);
-        w.m.set_i(other, Field::warp_hold_stock, 1);
+        w.m.set_i(other, Field::is_ship_class, 1);
         w.m.set_f(other, Field::_life_time, 1.0e30);
         w.m.set_ref(other, Field::_containing_set, w.set);
         w.m.set_ref(w.sub(s), Field::_parent_ship, other);
@@ -273,10 +268,13 @@ TEST(WarpInStepAll, RefusalsInHandleOrderEqualThePerHandleLoop) {
         w.slide(ok);
         const int64_t not_stock = w.ship(10.0);
         w.slide(not_stock);
-        w.m.set_i(not_stock, Field::warp_lookup_stock, 0);
+        w.m.set_i(not_stock, Field::is_ship_class, 0);   // a parent of another class
         const int64_t other_engine = w.ship(20.0);
         w.slide(other_engine);
-        w.m.set_i(w.sub(other_engine), Field::warp_in_kind, kOtherWarpEngine);
+        // (Its warp engine's kind 2, a class not stock, is no state since
+        // T20 slice 20-G5b: an engine that is no WarpEngineSubsystem is
+        // stepped as nothing to do.)
+        w.m.set_i(w.sub(other_engine), Field::warp_in_kind, kNotWarpEngine);
         const int64_t dropped = w.ship(30.0);
         w.slide(dropped);
         w.m.set_ref(w.sub(dropped), Field::_parent_ship, kRefUnrepresentable);
@@ -326,18 +324,16 @@ TEST(WarpInStepAll, RefusalsInHandleOrderEqualThePerHandleLoop) {
     const Built c = build(w);
     const std::vector<WarpStepRefused> first =
         warp_in_step_all(w.m, w.store, c.handles, kDt);
-    ASSERT_EQ(first.size(), 5u);
+    ASSERT_EQ(first.size(), 4u);
     EXPECT_EQ(first[0].handle, -1);
     EXPECT_EQ(first[0].why, WarpRefusal::NoRow);
     EXPECT_EQ(first[1].handle, c.ships[1]);
     EXPECT_EQ(first[1].why, WarpRefusal::NotStock);
     EXPECT_EQ(first[1].not_stock, c.ships[1]);
-    EXPECT_EQ(first[2].handle, c.ships[2]);
-    EXPECT_EQ(first[2].not_stock, w.sub(c.ships[2]));
-    EXPECT_EQ(first[3].handle, c.ships[3]);
-    EXPECT_EQ(first[3].why, WarpRefusal::DroppedRef);
-    EXPECT_EQ(first[4].handle, -1);
-    EXPECT_EQ(first[4].why, WarpRefusal::NoRow);
+    EXPECT_EQ(first[2].handle, c.ships[3]);
+    EXPECT_EQ(first[2].why, WarpRefusal::DroppedRef);
+    EXPECT_EQ(first[3].handle, -1);
+    EXPECT_EQ(first[3].why, WarpRefusal::NoRow);
     // An empty roster: no refusal, nothing written.
     EXPECT_TRUE(warp_in_step_all(w.m, w.store, {}, kDt).empty());
 }

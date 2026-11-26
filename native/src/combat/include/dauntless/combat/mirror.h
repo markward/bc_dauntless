@@ -442,25 +442,21 @@ enum class Field : int32_t {
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
     // `_damage` (hull, shields), as two doubles (native_combat.
-    // OwnedOptTuple; [] until written); nebula_stock, a class fact: 1 for
-    // every MetaNebula, else 0 (Ruling OVR-1 retired R5's override check,
-    // AUD-3: the tracker's own body, whatever the class overrides; its
-    // NOT_STOCK refusal is reached only by a raw test write of 0, and the
-    // field goes with Task 20's field ids); and a ship's sensor
+    // OwnedOptTuple; [] until written); and a ship's sensor
     // range a nebula scaled, OWNED by the row (nebula_runtime, ShipClass.
     // _nebula_sensor_saved / _nebula_sensor_base: the tracker's former
     // `_sensor_saved` dict): saved flag and the base range to restore.
-    _damage, nebula_stock, nebula_sensor_saved, nebula_sensor_base,
+    // (nebula_stock, the class fact a MetaNebula row always held 1, is
+    // deleted with its NOT_STOCK refusal: T20 slice 20-G5b.)
+    _damage, nebula_sensor_saved, nebula_sensor_base,
     // Stage 4d Task 2 (spec 2026-11-16-native-app-stage4d-main §2.2; the
     // native radiation driver, radiation_step.h). Object: the ship's 16 Hz
     // accumulator, OWNED by the row (RadiationDriver's former `_accum`
     // dict; rad_accum_set 0 = no entry, read as 0.0), written by the step
-    // only; warp_lookup_stock (Object) and is_warping_stock (Subsystem):
-    // always 1 since Ruling OVR-1 retired R5's override checks (AUD-3: the
-    // step reads the records, whatever a class overrides); their NOT_STOCK
-    // refusals are reached only by a raw test write of 0, and the fields go
-    // with Task 20's field ids.
-    rad_accum, rad_accum_set, warp_lookup_stock, is_warping_stock,
+    // only. (warp_lookup_stock and is_warping_stock, always 1 since Ruling
+    // OVR-1 retired R5's override checks, are deleted with their NOT_STOCK
+    // refusals: T20 slice 20-G5b.)
+    rad_accum, rad_accum_set,
     // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; the
     // native defensive cloak, defensive_cloak.h). Object: the controller's
     // per-ship state, OWNED by the row (defensive_cloak's former `_defensive`
@@ -471,13 +467,12 @@ enum class Field : int32_t {
     // re-hide cooldown left; set 0 = no entry). READ-ONLY to the generic
     // setters: written only through Mirror::set_defensive (the step, the
     // reset, a test's write), which keeps the tracked list the prune walks.
-    // def_ship_stock: always 1 since Ruling OVR-1 retired R5's ship half
-    // (AUD-3: the step reads the record, whatever a class overrides); its
-    // refusal is reached only by a raw test write of 0, and the field goes
-    // with Task 20's field ids. (The subsystem roles went with C runtime phase 2 Task 10: a
+    // (def_ship_stock, always 1 since Ruling OVR-1 retired R5's ship half,
+    // is deleted with its refusal: T20 slice 20-G5b.) (The subsystem roles
+    // went with C runtime phase 2 Task 10: a
     // subsystem's methods are C, so the step reads its record and checks
     // only its kind, defensive_cloak.h.)
-    def_hiding, def_elapsed, def_cooldown, def_cooldown_set, def_ship_stock,
+    def_hiding, def_elapsed, def_cooldown, def_cooldown_set,
     // Stage 4d Task 5 (spec 2026-11-16-native-app-stage4d-main §2.5; the
     // native warp-state step, warp_in_step.h; our design). Subsystem, OWNED
     // by the row (WarpEngineSubsystem; native_combat.OwnedOptFloat /
@@ -493,14 +488,12 @@ enum class Field : int32_t {
     // slide or a transition. warp_in_kind, a class fact: 0 not a
     // WarpEngineSubsystem, 1 one (Ruling OVR-1 retired R5's value 2 for a
     // class overriding a member the step ports, AUD-3: the step runs its C
-    // body and constants; 2 is reached only by a raw test write).
-    // Object: warp_hold_stock, a class flag: 1 for a ShipClass, else 0
-    // (Ruling OVR-3 retired R5's check of the methods the slide's hold and
-    // guards stand in for: the step reads the record and writes the store,
-    // whatever a class overrides; 0 on a ShipClass only by a raw test
-    // write, the field goes with Task 20's field ids).
+    // body and constants; T20 slice 20-G5b deleted the 2 and its refusal,
+    // which no writer reached). (warp_hold_stock, the class flag
+    // isinstance(obj, ShipClass) the slide's parent check read, is deleted:
+    // T20 slice 20-G5b; the check reads is_ship_class, the same fact.)
     _transition_remaining, _transition_remaining_set, _dewarp_drive,
-    _placement, warp_in_kind, warp_hold_stock,
+    _placement, warp_in_kind,
     // Native App layer Stage 5c Task 1 (spec R1, plan P5; our design).
     // AiNode: class facts computed at registration (ai_native_objects.cc),
     // read-only to Python after it: ain_kind, the node's handler kind as
@@ -635,9 +628,8 @@ enum class Field : int32_t {
     // flags are ai_mutators.cc's method flag values (0 NONE: nothing
     // callable, 1 CLASS: a class-level callable, 2 ASK: Python decides),
     // decided from the instance's CLASS at the write.
-    // AiNode: ain_hook, whose `_on_activated` / `_on_deactivated` the type
-    // has (0 ArtificialIntelligence's, 1 ConditionalAI's, 2 anything else;
-    // 2 until the type's row plan writes it, Task A3). PlainAI
+    // (AiNode: ain_hook, whose `_on_activated` / `_on_deactivated` the type
+    // had, is deleted: no reader; T20 slice 20-G5b, decision G5-3.) PlainAI
     // `_script_instance`, OWNED (native_combat.OwnedKeptInstance, the object
     // in `_script_instance_keep`): ain_script_inst_set (not None) and
     // ain_script_inst_addr (`id()`, 0 for None). ain_focus_got /
@@ -648,7 +640,7 @@ enum class Field : int32_t {
     // whether it was ever set (unset reads AttributeError). The EvalFunc
     // verdict memo (Task B3): ain_memo_verdict_fn_addr (the EvalFunc's
     // `id()`, 0 no entry) and ain_memo_verdict.
-    ain_hook, ain_script_inst_set, ain_script_inst_addr, ain_focus_got,
+    ain_script_inst_set, ain_script_inst_addr, ain_focus_got,
     ain_focus_lost, ain_done_fired, ain_done_fired_set,
     ain_memo_verdict_fn_addr, ain_memo_verdict,
     // Condition: cond_hook, whose SetActive / SetInactive the type has (0
@@ -867,14 +859,13 @@ struct ObjectRow {
     // The articulation state (Stage 3c Task 12; ArtShipState above).
     ArtShipState art;
     std::vector<double> _damage;  // Stage 4d Task 1 (Field comment)
-    int64_t nebula_stock = 0, nebula_sensor_saved = 0;
+    int64_t nebula_sensor_saved = 0;
     double nebula_sensor_base = 0.0;
     double rad_accum = 0.0;  // Stage 4d Task 2 (Field comment)
-    int64_t rad_accum_set = 0, warp_lookup_stock = 0;
+    int64_t rad_accum_set = 0;
     // Stage 4d Task 3 (Field comment). def_tracked (not a Field): the row
     // is on DefensiveCloakState::tracked.
-    int64_t def_hiding = 0, def_cooldown_set = 0, def_ship_stock = 0;
-    int64_t warp_hold_stock = 0;  // Stage 4d Task 5 (Field comment above)
+    int64_t def_hiding = 0, def_cooldown_set = 0;
     double def_elapsed = 0.0, def_cooldown = 0.0;
     bool def_tracked = false;
     // THE NATIVE OBJECT RECORD (C runtime phase 2 Task 8): the family
@@ -933,7 +924,6 @@ struct SubsystemRow {
     int64_t power_kind = -1;
     double _repair_complexity = 0.0;
     int64_t is_repair_bay = 0;
-    int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
     int64_t warp_in_kind = 0;      // Stage 4d Task 5 (Field comment)
     // Every subsystem's members no kernel reads (subsystem_members.h). Not
     // Fields: the subsystem family's C methods read and write them.
@@ -1154,7 +1144,7 @@ struct AiNodeRow {
     std::vector<int64_t> ain_focused, ain_active;
     int64_t ain_focused_set = 0, ain_active_set = 0;
     // The edge fields (Stage 9+10 Task A2; the Field comment above).
-    int64_t ain_hook = 2, ain_script_inst_set = 0, ain_script_inst_addr = 0,
+    int64_t ain_script_inst_set = 0, ain_script_inst_addr = 0,
             ain_focus_got = 0, ain_focus_lost = 0, ain_done_fired = 0,
             ain_done_fired_set = 0, ain_memo_verdict_fn_addr = 0,
             ain_memo_verdict = 0;

@@ -10,8 +10,8 @@ at every write: `write_without(obj, fact)` runs that write with the class
 the fact is an isinstance of patched to one nothing is an instance of, then
 puts the class back; `write(obj)` runs it as the engine does (the facts the
 object's real class gives). Every other fact the patched class decides moves
-with it (a ShipClass patched away also writes has_posed_parts and
-warp_hold_stock 0), as a row of such a class would read.
+with it (a ShipClass patched away also writes has_posed_parts 0), as a
+row of such a class would read.
 """
 import importlib
 

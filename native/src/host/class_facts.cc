@@ -242,12 +242,11 @@ using Fact = std::pair<cb::Field, std::int64_t>;
 
 // The deleted `_flags(obj, h)` for an Object row: every value computed, in
 // the dict's order, before anything is written.
-std::array<Fact, 9> object_facts(PyObject* obj) {
+std::array<Fact, 5> object_facts(PyObject* obj) {
     Ref meta = own(co::mod_attr("engine.appc.nebula", "MetaNebula"));
     Ref damageable = own(co::mod_attr("engine.appc.objects", "DamageableObject"));
     Ref ship_class = own(co::mod_attr("engine.appc.ships", "ShipClass"));
     const std::int64_t is_meta_nebula = instance(obj, meta.p);
-    const std::int64_t nebula_stock = instance(obj, meta.p);
     const std::int64_t is_damageable = instance(obj, damageable.p);
     std::int64_t has_posed_parts = 0;
     if (instance(obj, ship_class.p)) {
@@ -257,20 +256,15 @@ std::array<Fact, 9> object_facts(PyObject* obj) {
     const std::int64_t is_ship_class = instance(obj, ship_class.p);
     const std::int64_t arriving = dauntless::host::travel::arriving_flag(obj);
     if (arriving < 0) throw py::error_already_set();
-    const std::int64_t warp_hold_stock = instance(obj, ship_class.p);
     return {Fact{cb::Field::is_meta_nebula, is_meta_nebula},
-            Fact{cb::Field::nebula_stock, nebula_stock},
             Fact{cb::Field::is_damageable, is_damageable},
             Fact{cb::Field::has_posed_parts, has_posed_parts},
             Fact{cb::Field::is_ship_class, is_ship_class},
-            Fact{cb::Field::arriving, arriving},
-            Fact{cb::Field::warp_lookup_stock, 1},
-            Fact{cb::Field::def_ship_stock, 1},
-            Fact{cb::Field::warp_hold_stock, warp_hold_stock}};
+            Fact{cb::Field::arriving, arriving}};
 }
 
 // ... and for a Subsystem row: its type's answers, in the dict's order.
-std::array<Fact, 6> subsystem_facts(PyObject* obj) {
+std::array<Fact, 5> subsystem_facts(PyObject* obj) {
     PyObject* cls = reinterpret_cast<PyObject*>(Py_TYPE(obj));
     Ref hold(Py_NewRef(cls));  // the type outlives the Python the answers run
     const std::int64_t weapon_kind = answer(kWeapon, cls);
@@ -282,7 +276,6 @@ std::array<Fact, 6> subsystem_facts(PyObject* obj) {
             Fact{cb::Field::dmg_class, dmg_class},
             Fact{cb::Field::power_kind, power_kind},
             Fact{cb::Field::is_repair_bay, is_repair_bay},
-            Fact{cb::Field::is_warping_stock, 1},
             Fact{cb::Field::warp_in_kind, warp_in}};
 }
 

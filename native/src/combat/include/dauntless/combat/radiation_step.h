@@ -48,10 +48,9 @@
 // served (no event, its accumulator dropped):
 //   ROWLESS_SHIP  a ship member with no mirror row (R4); it is not one of
 //                 the call's ships, so its outages end;
-//   NOT_STOCK     its class overrides GetWarpEngineSubsystem (Object
-//                 warp_lookup_stock 0), or its warp engine's class overrides
-//                 IsWarping (Subsystem is_warping_stock 0): only a raw
-//                 test write since Ruling OVR-1 retired R5 (AUD-3);
+//   (NOT_STOCK, a class overriding GetWarpEngineSubsystem or IsWarping,
+//   reached only by a raw test write since Ruling OVR-1 retired R5, is
+//   deleted with its two always-1 fields: T20 slice 20-G5b.)
 //   WARP_REF      its _warp_engine_subsystem names no row (-2 or freed);
 //   FRAME         its containing set, or that set's resolved frame, cannot
 //                 be read (-2 / a freed row, Python's frame lookup raised)
@@ -65,7 +64,7 @@
 namespace dauntless::combat::radiation {
 
 enum class RadiationRefusal : int32_t {
-    ROWLESS_SHIP = 0, NOT_STOCK, WARP_REF, FRAME, NO_TRANSFORM, kCount
+    ROWLESS_SHIP = 0, WARP_REF, FRAME, NO_TRANSFORM, kCount
 };
 const char* radiation_refusal_name(RadiationRefusal r);
 
@@ -84,9 +83,6 @@ struct RadiationSession {
     std::vector<RadiationEntry> entries;
     std::array<uint64_t, static_cast<size_t>(RadiationRefusal::kCount)>
         refusals{};
-    // The object of each NOT_STOCK refusal (the ship, or its warp engine),
-    // in refusal order (Python's log line names its class).
-    std::vector<int64_t> not_stock;
 };
 
 // radiation.EVENT_HZ: the environment event's rate.

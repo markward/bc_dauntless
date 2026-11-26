@@ -25,14 +25,19 @@ from tests.helpers import art_members
 from tests.helpers import oracle_class_facts as oracle
 from tests.helpers import sub_members
 
-OBJECT_FACTS = ("is_meta_nebula", "nebula_stock", "is_damageable",
-                "has_posed_parts", "is_ship_class", "arriving",
-                "warp_lookup_stock", "def_ship_stock", "warp_hold_stock")
+#: The facts a row holds, in the deleted dict's order. (The dict's
+#: nebula_stock, warp_lookup_stock, def_ship_stock, warp_hold_stock and
+#: is_warping_stock are no row fields since T20 slice 20-G5b -- three were
+#: the constant 1, two the same isinstance as a fact kept -- so the frozen
+#: `_flags`' answer is compared over the row's facts only.)
+OBJECT_FACTS = ("is_meta_nebula", "is_damageable", "has_posed_parts",
+                "is_ship_class", "arriving")
 SUBSYSTEM_FACTS = ("weapon_kind", "dmg_class", "power_kind", "is_repair_bay",
-                   "is_warping_stock", "warp_in_kind")
-#: Facts the deleted Python wrote as the constant 1 (Ruling OVR-1 retired
-#: their override checks): the only ones no class can move.
-CONSTANT_FACTS = ("warp_lookup_stock", "def_ship_stock", "is_warping_stock")
+                   "warp_in_kind")
+#: The frozen dict's facts the row no longer holds (see above).
+DELETED_FACTS = frozenset({"nebula_stock", "warp_lookup_stock",
+                           "def_ship_stock", "warp_hold_stock",
+                           "is_warping_stock"})
 CLASS_ANSWERS = ("weapon_kind", "dmg_class", "power_kind", "is_repair_bay",
                  "warp_in_kind")
 
@@ -50,10 +55,13 @@ def _live():
 
 def _row_facts(obj):
     """(what the row holds, what the frozen `_flags` answers now), over the
-    frozen dict's keys in its order."""
+    frozen dict's keys in its order less the deleted facts (which the row
+    must not hold)."""
     h = handle_of(obj)
-    want = oracle._flags(obj, h)
+    want = {k: v for k, v in oracle._flags(obj, h).items()
+            if k not in DELETED_FACTS}
     row = _h.combat_dump(h)
+    assert not DELETED_FACTS & set(row), sorted(DELETED_FACTS & set(row))
     return {k: row[k] for k in want}, want
 
 
@@ -173,10 +181,7 @@ def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
         for k, v in want.items():
             seen.setdefault(k, set()).add(v)
     for k in OBJECT_FACTS + SUBSYSTEM_FACTS:
-        if k in CONSTANT_FACTS:
-            assert seen[k] == {1}, k
-        else:
-            assert len(seen[k]) >= 2, (k, seen[k])
+        assert len(seen[k]) >= 2, (k, seen[k])
     assert seen["weapon_kind"] == set(range(9))
     assert seen["power_kind"] == {-1, 0, 1, 2, 3}
     assert len(subs) >= 20
@@ -356,14 +361,14 @@ def test_no_pose_table_for_an_object_without_a_handle(monkeypatch):
 def test_a_raise_while_computing_an_object_s_facts_writes_none():
     """The deleted `_flags` built its dict before the loop wrote it: a raise
     in a later fact (here ShipClass, read by name, made a non-class) leaves
-    the row as it was, its first facts (is_meta_nebula, nebula_stock, which
-    this patch would move to 1) included."""
+    the row as it was, its first fact (is_meta_nebula, which this patch
+    would move to 1) included."""
     from engine.appc import nebula, ships
     from engine.appc.objects import DamageableObject
     obj = DamageableObject()
     h = handle_of(obj)
     was = _row_facts(obj)[0]
-    assert (was["is_meta_nebula"], was["nebula_stock"]) == (0, 0)
+    assert was["is_meta_nebula"] == 0
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(nebula, "MetaNebula", DamageableObject)
         mp.setattr(ships, "ShipClass", 5)

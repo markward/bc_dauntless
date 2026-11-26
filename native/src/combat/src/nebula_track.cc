@@ -36,7 +36,6 @@ const char* nebula_refusal_name(NebulaRefusal r) {
     switch (r) {
         case NebulaRefusal::ROWLESS_SHIP: return "rowless_ship";
         case NebulaRefusal::NO_TRANSFORM: return "no_transform";
-        case NebulaRefusal::NOT_STOCK: return "not_stock";
         case NebulaRefusal::DAMAGE: return "damage";
         case NebulaRefusal::kCount: break;
     }
@@ -136,11 +135,6 @@ NebulaSession step(Mirror& m, std::span<const NebulaMember> members,
     const double period = 1.0 / kEnvDamageEventHz;
     for (const int64_t nh : nebulae) {
         const ObjectRow& neb = *m.object(nh);
-        if (!neb.nebula_stock) {
-            refuse(out, NebulaRefusal::NOT_STOCK);
-            out.not_stock.push_back(nh);
-            continue;
-        }
         if (neb._damage.size() != 2) {
             refuse(out, NebulaRefusal::DAMAGE);
             continue;

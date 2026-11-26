@@ -37,7 +37,6 @@ struct World {
     int64_t ship(double pct = 0.2, bool ai = true, bool has_target = true) {
         const int64_t h = m.register_row(Kind::Object);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::def_ship_stock, 1);
         m.set_i(h, Field::has_ai, ai ? 1 : 0);
         m.set_i(h, Field::has_target, has_target ? 1 : 0);
         const int64_t c = sub(SubsystemKind::Cloak);
@@ -311,9 +310,9 @@ TEST(DefensiveCloak, TheGenericSettersRefuseTheState) {
 }
 
 TEST(DefensiveCloak, Refusals) {
+    // (A ship of a class not stock, def_ship_stock 0, is no state since T20
+    // slice 20-G5b: the field is deleted, its refusal unreachable.)
     World w;
-    const int64_t odd_ship = w.ship(0.2);
-    w.m.set_i(odd_ship, Field::def_ship_stock, 0);
     // A cloak slot holding a subsystem of another kind, and a power slot
     // holding a cloak (C runtime phase 2 Task 10: the kind is checked, the
     // class is not).
@@ -335,9 +334,9 @@ TEST(DefensiveCloak, Refusals) {
     w.ships.push_back(-1);
     const DefensiveSession s = w.run();
     EXPECT_TRUE(s.entries.empty());
-    EXPECT_EQ(count(s, DefensiveRefusal::NOT_STOCK), 3u);
+    EXPECT_EQ(count(s, DefensiveRefusal::NOT_STOCK), 2u);
     EXPECT_EQ(s.not_stock,
-              (std::vector<int64_t>{odd_ship, w.cloak(odd_cloak),
+              (std::vector<int64_t>{w.cloak(odd_cloak),
                                     w.m.get_ref(odd_power,
                                                 Field::_power_subsystem)}));
     EXPECT_EQ(count(s, DefensiveRefusal::CLOAK_REF), 1u);

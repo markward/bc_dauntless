@@ -617,6 +617,16 @@ class _OddWarp(WarpEngineSubsystem):
         return False
 
 
+
+def _refused(module):
+    """Every refusal `module`'s step counted since its reset: the sum of its
+    counts (its NOT_STOCK refusal is deleted, T20 slice 20-G5b -- the
+    fields it read were 1 for every stock row -- so "nothing refused" is
+    every count unchanged, and no not_stock key exists)."""
+    counts = module.counts()
+    assert "not_stock" not in counts
+    return sum(counts.values())
+
 def _odd_ship(kind):
     if kind == "ship":
         s = _OddShip()
@@ -631,17 +641,17 @@ def _odd_ship(kind):
 
 def _odd_run(monkeypatch, odd_of):
     """_two_ship_world plus ship ODD (`odd_of()`) beside A: the ships
-    irradiated over two calls and the not_stock count added."""
+    irradiated over two calls and every refusal count added."""
     pset, (a, b), driver = _two_ship_world(monkeypatch, RadiationDriver)
     odd = odd_of()
     loc = a.GetWorldLocation()
     odd.SetTranslateXYZ(loc.x, loc.y, loc.z)
     pset.AddObjectToSet(odd, "ODD")
-    before = radiation.counts()["not_stock"]
+    before = _refused(radiation)
     del _LOG[:]
     _run_one(driver, pset)
     _run_one(driver, pset)
-    return _envs(), radiation.counts()["not_stock"] - before, odd
+    return _envs(), _refused(radiation) - before, odd
 
 
 def _stock_odd():
@@ -689,11 +699,11 @@ def test_a_patch_of_a_warp_predicate_is_not_consulted(name, monkeypatch):
     loc = a.GetWorldLocation()
     fresh.SetTranslateXYZ(loc.x, loc.y, loc.z)
     pset.AddObjectToSet(fresh, "FRESH")
-    before = radiation.counts()["not_stock"]
+    before = _refused(radiation)
     del _LOG[:]
     _run_one(driver, pset)
     assert _envs() == ["A"]
-    assert radiation.counts()["not_stock"] == before
+    assert _refused(radiation) == before
     if owner is ShipClass:
         assert b.GetWarpEngineSubsystem() is None
     else:

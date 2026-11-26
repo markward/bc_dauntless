@@ -96,7 +96,10 @@ void plan_drive(const Mirror& m, const TransformStore& store, int64_t sub,
         return;
     }
     const ObjectRow& o = *m.object(ship);   // climb_to_ship_of checked it
-    if (o.warp_hold_stock != 1) refuse(WarpRefusal::NotStock, ship);
+    // The parent's class flag isinstance(ship, ShipClass): the row's
+    // is_ship_class (the deleted warp_hold_stock held the same fact: T20
+    // slice 20-G5b). A parent of another class is not stock.
+    if (o.is_ship_class != 1) refuse(WarpRefusal::NotStock, ship);
     p.ship = ship;
     // `if (ship is None or ship.IsDead() or ship.IsDying()
     //         or ship.GetContainingSet() is None)`, in that order: a dead or
@@ -246,7 +249,6 @@ WarpStepResult warp_in_step(Mirror& m, TransformStore& store, int64_t ship,
         const ObjectRow* o = ship < 0 ? nullptr : m.object(ship);
         if (!o) refuse(WarpRefusal::NoRow);
         // `sub = ship.GetWarpEngineSubsystem()`, stock (R5).
-        if (o->warp_lookup_stock != 1) refuse(WarpRefusal::NotStock, ship);
         const int64_t sub = o->_warp_engine_subsystem;
         if (sub == -1) return;                     // `sub is None`
         if (sub == kRefUnrepresentable) refuse(WarpRefusal::DroppedRef);
@@ -254,8 +256,6 @@ WarpStepResult warp_in_step(Mirror& m, TransformStore& store, int64_t ship,
         if (!s) refuse(WarpRefusal::DroppedRef);
         // `isinstance(sub, WarpEngineSubsystem)`
         if (s->warp_in_kind == kNotWarpEngine) return;
-        if (s->warp_in_kind != kStockWarpEngine)
-            refuse(WarpRefusal::NotStock, sub);
         Plan p;
         plan_drive(m, store, sub, *s, dt, p);
         plan_transition(*s, dt, p);

@@ -49,7 +49,6 @@ struct World {
         store.set_position(xi, xg, x, 0.0, 0.0);
         const int64_t h = m.register_row(Kind::Object, xi, xg);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::warp_lookup_stock, 1);
         m.set_f(h, Field::_life_time, kAlive);
         m.set_ref(h, Field::_containing_set, set);
         if (warp_engine) {
@@ -61,9 +60,7 @@ struct World {
     }
 
     int64_t sub() {
-        const int64_t s = m.register_row(Kind::Subsystem);
-        m.set_i(s, Field::is_warping_stock, 1);
-        return s;
+        return m.register_row(Kind::Subsystem);
     }
 
     int64_t warp_of(int64_t ship) {
@@ -153,7 +150,6 @@ TEST(RadiationStep, AShipInsideAnArmedNebulaRidesItsEvents) {
     auto [xi, xg] = w.store.alloc();
     const int64_t n = w.m.register_row(Kind::Object, xi, xg);
     w.m.set_i(n, Field::is_meta_nebula, 1);
-    w.m.set_i(n, Field::nebula_stock, 1);
     w.m.set_spheres(n, {{0.0, 0.0, 0.0, 100.0}});
     w.m.set_floats(n, Field::_damage, {0.0, 1600.0});
     std::vector<nebula::NebulaMember> nm{{n, false}, {s, true}, {t, true}};
@@ -277,24 +273,20 @@ TEST(RadiationStep, AnOutageOnAFreedRowEndsQuietly) {
 
 TEST(RadiationStep, RefusalsAreCountedAndNotServed) {
     World w;
+    // (The NOT_STOCK ships, warp_lookup_stock 0 and is_warping_stock 0,
+    // are no states since T20 slice 20-G5b: the fields and the refusal are
+    // deleted, unreachable.)
     const int64_t ok = w.ship();
-    const int64_t odd_ship = w.ship();
-    w.m.set_i(odd_ship, Field::warp_lookup_stock, 0);
-    const int64_t odd_warp = w.ship();
-    w.m.set_i(w.warp_of(odd_warp), Field::is_warping_stock, 0);
     const int64_t bad_ref = w.ship(0.0, false);
     w.m.set_ref(bad_ref, Field::_warp_engine_subsystem, kRefUnrepresentable);
     w.members.push_back({-1, true});  // a ship with no row
     RadiationSession s = w.run(1.0 / 16.0);
     EXPECT_EQ(ships_of(s), std::vector<int64_t>{ok});
-    EXPECT_EQ(count(s, RadiationRefusal::NOT_STOCK), 2u);
-    EXPECT_EQ(s.not_stock,
-              (std::vector<int64_t>{odd_ship, w.warp_of(odd_warp)}));
     EXPECT_EQ(count(s, RadiationRefusal::WARP_REF), 1u);
     EXPECT_EQ(count(s, RadiationRefusal::ROWLESS_SHIP), 1u);
     // Refused at easy difficulty? Never asked: m <= 0 comes first.
     RadiationSession e = w.run(1.0, 0.0);
-    EXPECT_EQ(count(e, RadiationRefusal::NOT_STOCK), 0u);
+    EXPECT_EQ(count(e, RadiationRefusal::WARP_REF), 0u);
 }
 
 TEST(RadiationStep, AnUnresolvableFrameIsRefused) {

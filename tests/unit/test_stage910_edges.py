@@ -326,16 +326,15 @@ def test_a_patched_stock_hook_never_reaches_a_rows_hook(monkeypatch):
     never calls the patch."""
     from engine.appc import native_combat as nc
     gate = _gated([TGCondition()])
-    assert _h.combat_dump(handle_of(gate))["ain_hook"] == 1
+    # (The record's ain_hook these lines read is deleted, T20 slice 20-G5b
+    # decision G5-3: nothing read it. Its kind's ConditionalAI bit decides.)
     called = []
     monkeypatch.setattr(ConditionalAI, "_on_activated",
                         lambda self: called.append(self))
-    fresh = ConditionalAI_Create(None, "fresh")
-    assert _h.combat_dump(handle_of(fresh))["ain_hook"] == 1
+    ConditionalAI_Create(None, "fresh")
     ai_driver.tick_ai(gate, 0.0)
     assert called == []
     assert gate.GetConditions()[0].IsActive() == 1
-    assert _h.combat_dump(handle_of(gate))["ain_hook"] == 1
 
 
 # ── B1 review I-1, re-anchored on Ruling OVR-1: ConditionScript's super()

@@ -46,7 +46,6 @@ REDERIVED = {
     # Class facts (native_combat's registration flags).
     "dmg_class": "the damage rules' class flag",
     "is_repair_bay": "a class flag",
-    "is_warping_stock": "a class flag (the stock IsWarping)",
     "power_kind": "the power rules' class flag",
     "warp_in_kind": "a class flag",
     "weapon_kind": "the weapon class tag",
