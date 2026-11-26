@@ -231,7 +231,7 @@ class _Recorder:
 
 
 # The part-map generation moves on with every bump: compared by name only.
-_NO_ARGS = {"combat_set_part_gen"}
+_NO_ARGS = {"combat_push_part_gen"}
 
 
 def _seq(calls):

@@ -23854,7 +23854,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("handle"), py::arg("order"),
               "A ship's subsystems in combat._iter_subsystems order "
               "(-2 for one the mirror cannot name).");
-        m.def("combat_set_part_gen",
+        m.def("combat_push_part_gen",
               [](std::uint64_t gen) { cb::mirror().set_part_gen(gen); },
               py::arg("gen"));
         m.def("combat_part_gen", [] { return cb::mirror().part_gen(); });
@@ -28072,7 +28072,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
 
         // ── The queue entries' resolver (combat_write_apply.h) ───────────
-        m.def("combat_set_applier",
+        m.def("combat_applier_install",
               [](py::handle ctx) {
                   PyObject* prev =
                       dauntless::host::write_applier().set_context(ctx.ptr());
@@ -28206,7 +28206,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 "(its handle `source_h`, -1 None, -2 unnamed), the points as "
                 "hit_present_operands spells them, the weapon type as its "
                 "two codes, the cheats and the player handle. Under an "
-                "applier context (combat_set_applier). True: done; 'no_row': "
+                "applier context (combat_applier_install). True: done; 'no_row': "
                 "a target with no row, nothing ran. Raises what the deleted "
                 "Python body raised for None, and a RuntimeError when the "
                 "native hit cannot answer.");

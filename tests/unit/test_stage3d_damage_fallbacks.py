@@ -114,11 +114,11 @@ def test_a_call_while_the_context_is_in_use_takes_a_fresh_one():
     _ship_, sensor = _ship()
     nc.configure({})
     ctx = nc._dmg_context()
-    prev = _h.combat_set_applier(ctx)
+    prev = _h.combat_applier_install(ctx)
     try:
         sensor.SetCondition(30.0)
     finally:
-        _h.combat_set_applier(prev)
+        _h.combat_applier_install(prev)
     ctx[0].clear()
     assert sensor.GetCondition() == 30.0
     assert nc.damage_counts()["conditions"] == 1

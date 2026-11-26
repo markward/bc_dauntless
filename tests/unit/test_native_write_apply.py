@@ -24,7 +24,7 @@ except ImportError:
     _h = None
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_set_applier"),
+    _h is None or not hasattr(_h, "combat_applier_install"),
     reason="native combat bindings not built")
 
 import App  # noqa: E402
@@ -62,12 +62,12 @@ def _disable(sensor, ctx):
     """A native condition write that disables `sensor` (SUBSYS_EVENT and
     REPAIR_ADD, each naming it by handle), under `ctx`; the entries it
     queued, as (kind name, operands)."""
-    prev = _h.combat_set_applier(ctx)
+    prev = _h.combat_applier_install(ctx)
     try:
         assert _h.combat_set_condition(handle_of(sensor), 10.0, -1,
                                        -1, None) is True
     finally:
-        _h.combat_set_applier(prev)
+        _h.combat_applier_install(prev)
     return [(eq.KIND_NAMES[k], ops) for k, _native, ops
             in _h.combat_effect_take()]
 
@@ -80,10 +80,10 @@ def _subject(entries, kind):
 def test_set_context_takes_pins_and_registry_only():
     for bad in ((), ({}, None, None), ([], None), 5):
         with pytest.raises(TypeError):
-            _h.combat_set_applier(bad)
+            _h.combat_applier_install(bad)
     ctx = ({}, None)
-    assert _h.combat_set_applier(ctx) is None
-    assert _h.combat_set_applier(None) is ctx
+    assert _h.combat_applier_install(ctx) is None
+    assert _h.combat_applier_install(None) is ctx
 
 
 def test_native_combat_s_context_names_the_row_object_table():
@@ -209,9 +209,9 @@ def _world(mp, tag):
 def test_reset_clears_a_leaked_applier_context():
     """native_combat.reset() removes an applier context a driver left
     installed (its walk's pins and registry must not outlive the reset)."""
-    _h.combat_set_applier(nc._applier_context(nc._K1Walk()))
+    _h.combat_applier_install(nc._applier_context(nc._K1Walk()))
     nc.reset()
-    assert _h.combat_set_applier(None) is None
+    assert _h.combat_applier_install(None) is None
 
 
 def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
@@ -266,3 +266,13 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
                 - contacts == nc.counts()["k2_batched_contacts"] > 0
         finally:
             w.close()
+
+
+def test_the_applier_binding_is_named_off_the_generic_prefix():
+    """Decision G5-2 (T20 slice 20-G5a): exit clause 2 is a plain prefix rule
+    (no combat_get_* / combat_set_* binding), so the applier context's
+    install, which the engine still calls, is combat_applier_install; the
+    old name is gone."""
+    assert callable(_h.combat_applier_install)
+    assert not hasattr(_h, "combat_set_" + "applier")
+    assert not hasattr(nc, "combat_set_" + "applier")

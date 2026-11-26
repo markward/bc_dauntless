@@ -242,7 +242,7 @@ void present_all(const std::vector<cb::K2Rest>& rests) {
     if (!write_applier().has_context())
         throw std::logic_error(
             "combat K2: the drain presents through the session's applier "
-            "context (combat_set_applier)");
+            "context (combat_applier_install)");
     if (!st().c.sent)
         throw std::logic_error(
             "combat K2: the drain's presentation constants were never sent "

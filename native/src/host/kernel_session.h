@@ -21,7 +21,7 @@
 //     compute_exit, over compute_take (host_bindings.cc's accumulators);
 //   * the session's own deferral (effect_queue.session / session_ended):
 //     `session(h, body)` runs `body()` inside it;
-//   * set_applier (combat_set_applier).
+//   * set_applier (combat_applier_install).
 // Every function: the GIL held, a Python error as py::error_already_set.
 // References are raw (Ref), not py::object: a Debug build's py::object
 // checks the GIL on every inc/dec. Our design throughout.
@@ -244,7 +244,7 @@ void session_ended(Host&);
 // The body's exception `body` gets the delivery error `x` as notes.
 void note_delivery_error(Host& h, PyObject* body, PyObject* x);
 
-// combat_set_applier(ctx): the previous context (owned).
+// combat_applier_install(ctx): the previous context (owned).
 Ref set_applier(PyObject* ctx);
 
 // effect_queue.session() around the body.

@@ -27,6 +27,18 @@ def _leafed(name="Leafed"):
     return ship
 
 
+def test_configure_pushes_the_part_generation_under_its_new_name():
+    """Decision G5-2 (T20 slice 20-G5a): the mirror's part generation is
+    pushed at configure (`_push_mirror_state`) through combat_push_part_gen,
+    the engine-called binding renamed off the generic combat_set_ prefix."""
+    assert not hasattr(_h, "combat_set_part_gen")
+    nc.bump_part_gen()
+    nc.bump_part_gen()
+    _h.combat_clear()                       # the mirror's own state emptied
+    nc.configure({})
+    assert _h.combat_part_gen() == nc.part_gen() > 1
+
+
 def test_the_names_are_the_c_entries_and_the_python_state_is_gone():
     """CC-1: part_gen and bump_part_gen stay bound to the C entries; the
     module state and the transitions it held are gone."""

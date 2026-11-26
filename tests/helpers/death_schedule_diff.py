@@ -607,19 +607,18 @@ def do(w, op):
     elif kind == "transit":
         # A live flight (the deleted descriptor's write: no post), a
         # non-"ai" one as the old "dash" stand-in was: the native travel's
-        # flight in the instance dict and its presence on the row.
+        # flight in the instance dict and its presence on the row, both
+        # written by travel's store_flight (T20 slice 20-G5a: one TEST-ONLY
+        # call, no longer the dict and a generic combat_set_i by hand).
         import _dauntless_host as _hm
-        from engine.appc import native_combat as _nc
         ship = w.obj(op[1])
         if op[2] is None:
-            ship.__dict__.pop("_insystem_warp_flight", None)
+            _hm.test_travel_store_flight(ship, None)
             w.flights.pop(op[1], None)
         else:
-            ship.__dict__["_insystem_warp_flight"] = \
-                _hm.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {})
+            _hm.test_travel_store_flight(
+                ship, _hm.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
             w.flights[op[1]] = ship.__dict__["_insystem_warp_flight"]
-        _hm.combat_set_i(_hm.handle_of(ship), _nc._fid("_insystem_warp_transit"),
-                         0 if op[2] is None else 1)
     elif kind == "stop":
         # CompleteStop: a live flight ends "stopped" (the C end, called
         # directly, no module attribute).

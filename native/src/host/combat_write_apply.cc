@@ -154,12 +154,12 @@ PyObject* WriteApplier::set_context(PyObject* ctx) {
     if (ctx != Py_None) {
         if (!PyTuple_Check(ctx) || PyTuple_GET_SIZE(ctx) != 2) {
             PyErr_SetString(PyExc_TypeError,
-                            "combat_set_applier: (pins, registry) or None");
+                            "combat_applier_install: (pins, registry) or None");
             return nullptr;
         }
         if (!PyDict_CheckExact(PyTuple_GET_ITEM(ctx, 0))) {
             PyErr_SetString(PyExc_TypeError,
-                            "combat_set_applier: pins must be a dict");
+                            "combat_applier_install: pins must be a dict");
             return nullptr;
         }
         if (names() == nullptr) return nullptr;
@@ -174,7 +174,7 @@ PyObject* WriteApplier::live(std::int64_t h) {
     if (ctx_ == nullptr) {
         PyErr_SetString(PyExc_RuntimeError,
                         "combat resolve: no applier context "
-                        "(combat_set_applier)");
+                        "(combat_applier_install)");
         return nullptr;
     }
     // Held for the resolution: Python run inside (a test registry's `.get`) may

@@ -3825,6 +3825,61 @@ PyObject* py_row_table_shrink(PyObject*, PyObject* hv) {
     return PyBool_FromLong(live && mirror().shrink_row_table(h));
 }
 
+// object_set_iid(obj_or_h, code): THE ROW IID's write, the Object row's
+// `obj_iid` := code (T20 slice 20-G5a, decision G5-5: the engine-facing
+// family setter that replaces tracked_instances.py's generic
+// combat_set_i(h, _fid("obj_iid"), code)). THE MAIN-THREAD RULE first
+// (RuntimeError, nothing written), then a released compute's refusal
+// (RuntimeError). `obj_or_h`: an Object row handle (an int) or an object
+// with an Object row (ValueError for one with none); a stale handle is the
+// mirror's ValueError; a code that is no int within int64 is TypeError.
+PyObject* py_set_iid(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "object_set_iid(obj_or_h, code)");
+        return nullptr;
+    }
+    const int main = so::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "object_set_iid: off the main thread (the main thread only); nothing "
+                        "was written");
+        return nullptr;
+    }
+    auto as_int64 = [](PyObject* v, const char* what, std::int64_t* out) {
+        int overflow = 0;
+        const long long x = PyLong_Check(v) ? PyLong_AsLongLongAndOverflow(v, &overflow) : 0;
+        if (x == -1 && PyErr_Occurred()) return -1;
+        if (!PyLong_Check(v) || overflow != 0) {
+            PyErr_Format(PyExc_TypeError, "object_set_iid: %s is no int within int64", what);
+            return -1;
+        }
+        *out = x;
+        return 0;
+    };
+    std::int64_t h = -1;
+    if (PyLong_Check(args[0])) {
+        if (as_int64(args[0], "the handle", &h) < 0) return nullptr;
+    } else {
+        h = native_base::handle_of(args[0], cb::Kind::Object);
+        if (h < 0) {
+            PyErr_Format(PyExc_ValueError, "object_set_iid: %.200s has no Object row",
+                         Py_TYPE(args[0])->tp_name);
+            return nullptr;
+        }
+    }
+    std::int64_t code = 0;
+    if (as_int64(args[1], "the code", &code) < 0) return nullptr;
+    try {
+        cb::refuse_during_compute("object_set_iid");
+        mirror().set_i(h, cb::Field::obj_iid, code);
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
 // object_set_members(obj, **members): raw writes of record members, by the
 // names object_members() answers, with none of the App setters' side
 // effects (no event, no registry, no contact mark): what a test's direct
@@ -4248,6 +4303,9 @@ PyMethodDef kDefs[] = {
      "combat_row_capacity(handle): (size, capacity, free) of the row's table (TEST ONLY)."},
     {"combat_row_table_shrink", cxx_errors::meth<&py_row_table_shrink>(), METH_O,
      "combat_row_table_shrink(handle): drop the table's spare capacity (TEST ONLY)."},
+    {"object_set_iid", cxx_errors::meth<&py_set_iid>(), METH_FASTCALL,
+     "object_set_iid(obj_or_h, code): the Object row's obj_iid (TrackedInstances' doors); the "
+     "main thread only."},
     {"object_set_members",
      cxx_errors::meth<&py_set_members>(),
      METH_FASTCALL | METH_KEYWORDS,

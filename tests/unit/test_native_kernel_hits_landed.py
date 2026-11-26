@@ -81,8 +81,8 @@ def test_the_hits_forget_before_and_log_after_the_applier_is_restored(
     from tests.helpers import driver_hooks
 
     def applier():
-        ctx = _h.combat_set_applier(None)       # read it back, unchanged
-        _h.combat_set_applier(ctx)
+        ctx = _h.combat_applier_install(None)       # read it back, unchanged
+        _h.combat_applier_install(ctx)
         return ctx
 
     runs = _h.combat_k3_counts()["k3_runs"]

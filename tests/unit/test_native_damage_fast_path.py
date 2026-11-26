@@ -52,12 +52,12 @@ def test_a_native_write_restores_the_callers_applier_context():
     ship, sensor = _ship()
     nc.configure({})
     outer = nc._applier_context(nc._K1Walk())
-    prev = _h.combat_set_applier(outer)
+    prev = _h.combat_applier_install(outer)
     try:
         sensor.SetCondition(40.0)
         ship.DamageSystem(sensor, 5.0)
     finally:
-        back = _h.combat_set_applier(prev)
+        back = _h.combat_applier_install(prev)
     assert back is outer
     assert nc.damage_counts() == {"hits": 0, "conditions": 1,
                                   "damage_systems": 1, "fallbacks": 0}
@@ -82,12 +82,12 @@ def test_a_call_inside_the_reused_context_runs_with_its_own():
     nc.configure({})
     ctx = nc._dmg_context()
     ctx[0][12345] = ship                 # an enclosing call's pin
-    prev = _h.combat_set_applier(ctx)
+    prev = _h.combat_applier_install(ctx)
     try:
         sensor.SetCondition(30.0)
         ship.DamageSystem(sensor, 5.0)
     finally:
-        back = _h.combat_set_applier(prev)
+        back = _h.combat_applier_install(prev)
     assert back is ctx
     assert ctx[0] == {12345: ship}
     ctx[0].clear()

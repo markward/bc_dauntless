@@ -2821,6 +2821,22 @@ void install(py::module_& m) {
         py::arg("heading"), py::arg("engaged_speed"), py::arg("standoffs"),
         "A Warp on Heading flight along `heading`, keeping `engaged_speed` at a body "
         "drop-out; `standoffs` {body name: standoff from its centre} (others: 2 radii).");
+    // TEST ONLY (T20 slice 20-G5a commit C2): store_flight itself, the
+    // ship's flight in its instance dict and its presence on the row in ONE
+    // call (tests/helpers/death_schedule_diff.py's "transit" op wrote the
+    // two by hand, the row through the generic combat_set_i). THE
+    // MAIN-THREAD RULE first (RuntimeError, nothing written).
+    m.def(
+        "test_travel_store_flight",
+        [](py::object ship, py::object flight) {
+            store_offmain::require_main("test_travel_store_flight");
+            // A WarpFlight, or pybind's cast_error (RuntimeError).
+            if (!flight.is_none()) flight.cast<Flight&>();
+            store_flight(ship, flight);
+        },
+        py::arg("ship"), py::arg("flight"),
+        "TEST ONLY: `ship`'s in-system warp flight (None: cleared) and its row's "
+        "_insystem_warp_transit, no event (travel's store_flight).");
     m.def(
         "warp_start_flight",
         [](py::object ship, py::object flight) {

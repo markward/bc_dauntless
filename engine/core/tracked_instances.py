@@ -20,7 +20,8 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.2 A1,
 §15 item 3; our design). A map built with ``owns_rows=True`` is the OWNER:
 every mutating door (``__setitem__``, ``__delitem__``, ``pop``, ``popitem``,
 ``clear``, ``update``, ``setdefault``, ``|=``) writes ``obj_iid`` on the
-Object row of each key it touches that has one (``native_combat.slot``; a
+Object row of each key it touches that has one (``_h.object_set_iid``, the
+object family's setter: T20 slice 20-G5a; ``native_combat.slot``; a
 row-less key is kept in the map and written nowhere). At most one owner is
 live: constructing a new one clears every iid the previous owner wrote
 (whether or not that map is still alive), then writes its own items. So the
@@ -99,7 +100,7 @@ def _write(key, value=_MISSING) -> None:
     h = nc.slot(key)
     code = -1 if value is _MISSING else _code(value)
     if h is not None:
-        nc._h.combat_set_i(h, nc._fid("obj_iid"), code)
+        nc._h.object_set_iid(h, code)
         if code == -1:
             _written.discard(h)
         else:
@@ -162,10 +163,9 @@ def _take_over(new) -> None:
     _require_main("__init__")
     if _written:
         nc = _nc()
-        fid = nc._fid("obj_iid")
         for h in list(_written):
             try:
-                nc._h.combat_set_i(h, fid, -1)
+                nc._h.object_set_iid(h, -1)
             except ValueError:
                 pass            # the row was freed since (a test's clear)
         _written.clear()
@@ -259,7 +259,7 @@ class TrackedInstances(dict):
         for key, _value in items:
             h = nc.slot(key)
             if h is not None:
-                nc._h.combat_set_i(h, nc._fid("obj_iid"), -1)
+                nc._h.object_set_iid(h, -1)
                 _written.discard(h)
         super().clear()
         nc._h.render_roster_clear()

@@ -194,7 +194,7 @@ def _run_k1(system) -> int:
         walk.pin(system)
     prev = _UNSET
     try:
-        prev = _h.combat_set_applier(_applier_context(walk))
+        prev = _h.combat_applier_install(_applier_context(walk))
         rec = _h.combat_k1_next()
         walk.result = _h.combat_k1_result()
         _h.combat_k1_end()
@@ -203,7 +203,7 @@ def _run_k1(system) -> int:
         raise
     finally:
         if prev is not _UNSET:
-            _h.combat_set_applier(prev)
+            _h.combat_applier_install(prev)
     if rec[1]:
         _k1_log_kernel_no_fires(rec[1])
     return walk.result

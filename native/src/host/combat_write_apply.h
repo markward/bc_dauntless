@@ -12,7 +12,7 @@
 // all in host_bindings.cc. The file keeps its name (renaming is churn with
 // no gain).
 //
-// THE CONTEXT (combat_set_applier). The driver hands the binding a 2-tuple
+// THE CONTEXT (combat_applier_install). The driver hands the binding a 2-tuple
 //   (pins, registry)
 //   pins      the walk's handle -> object dict (`_K1Walk.pins`): what a
 //             resolution found is pinned there for the session

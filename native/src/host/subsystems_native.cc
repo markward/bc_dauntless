@@ -5000,11 +5000,211 @@ PyObject* py_member_names(PyObject*, PyObject*) {
     return out;
 }
 
+// ── The raw writer's refusals (Ruling CPA-81; T20 slice 20-G5a commit C2) ──
+// What the deleted owned kinds' setters refused, refused here as they did
+// (native_combat's deleted `_cannot_hold`): TypeError "<name> cannot hold
+// '<type>': <why>", counted in setter_refusals() under the member's name,
+// nothing written. THE MAIN-THREAD RULE is checked first (a refusal counts:
+// C state). Each `why` is the deleted validator's own text.
+
+// The refusal for a caught TypeError / OverflowError (and, for the slot
+// map, AttributeError): its str as the why. -1 (a different error is left
+// set and returned as it is).
+int refuse_caught(const char* name, PyObject* v, bool attribute_too) {
+    if (!PyErr_ExceptionMatches(PyExc_TypeError) &&
+        !PyErr_ExceptionMatches(PyExc_OverflowError) &&
+        !(attribute_too && PyErr_ExceptionMatches(PyExc_AttributeError)))
+        return -1;
+    PyObject *t, *e, *tb;
+    PyErr_Fetch(&t, &e, &tb);
+    PyErr_NormalizeException(&t, &e, &tb);
+    PyObject* why = e != nullptr ? PyObject_Str(e) : nullptr;
+    Py_XDECREF(t);
+    Py_XDECREF(e);
+    Py_XDECREF(tb);
+    if (why == nullptr) return -1;
+    const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+    Py_DECREF(why);
+    return rc;
+}
+
+// A why built from `fmt` and the quoted type name of `x` ("%R" of a str).
+int refuse_type(const char* name, PyObject* v, const char* fmt, PyObject* x) {
+    PyObject* tn = PyType_GetName(Py_TYPE(x));
+    if (tn == nullptr) return -1;
+    PyObject* why = PyUnicode_FromFormat(fmt, tn);
+    Py_DECREF(tn);
+    if (why == nullptr) return -1;
+    const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+    Py_DECREF(why);
+    return rc;
+}
+
+// isinstance(x, (str, bytes)) or not isinstance(x, (int, float)).
+bool not_a_number(PyObject* x) {
+    return PyUnicode_Check(x) || PyBytes_Check(x) || !(PyLong_Check(x) || PyFloat_Check(x));
+}
+
+// float(x) for a number `not_a_number` passed; an OverflowError (an int
+// past a double) is a refusal when `overflow_refused` (the vec tuple's
+// `except (TypeError, OverflowError)`), else it propagates (the float
+// list's `except TypeError`). 0, or -1.
+int number(const char* name, PyObject* v, PyObject* x, bool overflow_refused, double* out) {
+    const double d = PyFloat_Check(x) ? PyFloat_AS_DOUBLE(x) : PyLong_AsDouble(x);
+    if (d == -1.0 && PyErr_Occurred())
+        return overflow_refused ? refuse_caught(name, v, false) : -1;
+    *out = d;
+    return 0;
+}
+
+// OwnedVecTuple(4)._validate (non-optional): a list or tuple of 4 ints and
+// floats (`_numbers`).
+int vec4_value(const char* name, PyObject* v, std::vector<double>* out) {
+    if (v == Py_None) {
+        PyObject* why = PyUnicode_FromFormat("%s is not optional", name);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v)) || PySequence_Fast_GET_SIZE(v) != 4) {
+        PyObject* tn = PyType_GetName(Py_TYPE(v));
+        if (tn == nullptr) return -1;
+        PyObject* why = PyUnicode_FromFormat("%s needs %d numbers, not %R", name, 4, tn);
+        Py_DECREF(tn);
+        if (why == nullptr) return -1;
+        const int rc = refusals::cannot_hold(name, v, PyUnicode_AsUTF8(why));
+        Py_DECREF(why);
+        return rc;
+    }
+    for (Py_ssize_t i = 0; i < 4; ++i) {
+        PyObject* x = PySequence_Fast_GET_ITEM(v, i);
+        if (not_a_number(x)) return refuse_type(name, v, "not a number: %R", x);
+        double d = 0.0;
+        if (number(name, v, x, true, &d) < 0) return -1;
+        out->push_back(d);
+    }
+    return 0;
+}
+
+// OwnedFloatList._floats: a list or tuple of ints and floats.
+int float_list_value(const char* name, PyObject* v, std::vector<double>* out) {
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v)))
+        return refuse_type(name, v, "not a list: %R", v);
+    const Py_ssize_t n = PySequence_Fast_GET_SIZE(v);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* x = PySequence_Fast_GET_ITEM(v, i);
+        if (not_a_number(x)) return refuse_type(name, v, "not a number: %R", x);
+        double d = 0.0;
+        if (number(name, v, x, false, &d) < 0) return -1;
+        out->push_back(d);
+    }
+    return 0;
+}
+
+// An int within int64 (the deleted `_int64`), else OverflowError "<v>
+// does not fit the int64 row". 0, or -1.
+int int64_id(PyObject* x, std::int64_t* out) {
+    int overflow = 0;
+    const long long y = PyLong_AsLongLongAndOverflow(x, &overflow);
+    if (y == -1 && PyErr_Occurred()) return -1;
+    if (overflow != 0) {
+        PyErr_Format(PyExc_OverflowError, "%S does not fit the int64 row", x);
+        return -1;
+    }
+    *out = y;
+    return 0;
+}
+
+// OwnedIds._validate: an iterable of ints within int64.
+int ids_value(const char* name, PyObject* v, std::vector<std::int64_t>* out) {
+    PyObject* it = PyObject_GetIter(v);
+    if (it == nullptr) return refuse_caught(name, v, false);
+    while (PyObject* x = PyIter_Next(it)) {
+        if (!PyLong_Check(x)) {
+            const int rc = refuse_type(name, v, "not an int id: %R", x);
+            Py_DECREF(x);
+            Py_DECREF(it);
+            return rc;
+        }
+        std::int64_t y = 0;
+        const int bad = int64_id(x, &y);
+        Py_DECREF(x);
+        if (bad < 0) {
+            Py_DECREF(it);
+            return refuse_caught(name, v, false);
+        }
+        out->push_back(y);
+    }
+    Py_DECREF(it);
+    return PyErr_Occurred() ? refuse_caught(name, v, false) : 0;
+}
+
+// OwnedSlotMap._validate: `value.items()` whose slots are ints within
+// int64, as a fresh {slot: ammo} dict (a NEW reference), or nullptr.
+PyObject* slot_map_value(const char* name, PyObject* v) {
+    PyObject* items = PyObject_CallMethod(v, "items", nullptr);
+    if (items == nullptr) {
+        refuse_caught(name, v, true);
+        return nullptr;
+    }
+    PyObject* it = PyObject_GetIter(items);
+    Py_DECREF(items);
+    if (it == nullptr) {
+        refuse_caught(name, v, true);
+        return nullptr;
+    }
+    PyObject* out = PyDict_New();
+    if (out == nullptr) {
+        Py_DECREF(it);
+        return nullptr;
+    }
+    while (PyObject* kv = PyIter_Next(it)) {
+        PyObject *slot = nullptr, *ammo = nullptr;
+        int rc = 0;
+        if (!PyArg_ParseTuple(kv, "OO", &slot, &ammo)) {
+            rc = refuse_caught(name, v, true);
+        } else if (!PyLong_Check(slot)) {
+            rc = refuse_type(name, v, "not an int slot: %R", slot);
+        } else {
+            std::int64_t y = 0;
+            if (int64_id(slot, &y) < 0) rc = refuse_caught(name, v, true);
+            else {
+                PyObject* k = PyLong_FromLongLong(y);  // int(slot)
+                rc = k == nullptr ? -1 : PyDict_SetItem(out, k, ammo);
+                Py_XDECREF(k);
+            }
+        }
+        Py_DECREF(kv);
+        if (rc < 0) {
+            Py_DECREF(it);
+            Py_DECREF(out);
+            return nullptr;
+        }
+    }
+    Py_DECREF(it);
+    if (PyErr_Occurred()) {
+        refuse_caught(name, v, true);
+        Py_DECREF(out);
+        return nullptr;
+    }
+    return out;
+}
+
 // One raw member write (no side effect): 0, or -1.
 int member_store(PyObject* sub, const Member& m, PyObject* v) {
     double d = 0.0, xyz[3] = {};
     std::int64_t x = 0;
     std::vector<double> fl;
+    if (m.type == T::WX && std::strcmp(m.name, "_ammo_by_slot") == 0) {
+        // The slot map validated first (Ruling CPA-81), the thread before it.
+        if (main_only(sub, "subsystem_set_members") < 0) return -1;
+        PyObject* d = slot_map_value(m.name, v);
+        if (d == nullptr) return -1;
+        const int rc = weapons::member_set(sub, m.name, d);
+        Py_DECREF(d);
+        return rc;
+    }
     if (m.type == T::WX) return weapons::member_set(sub, m.name, v);
     if (m.type == T::WE) return we_member_set(sub, m.name, v);
     if (m.type == T::CD) return cd_member_set(sub, m.name, v);
@@ -5045,17 +5245,9 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
     std::vector<std::int64_t> ids;
     switch (m.type) {
         case T::IDS: {
-            PyObject* seq = PySequence_Fast(v, "a subsystem id member needs a sequence");
-            if (seq == nullptr) return -1;
-            for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
-                std::int64_t y = 0;
-                if (to_int64(PySequence_Fast_GET_ITEM(seq, i), &y) < 0) {
-                    Py_DECREF(seq);
-                    return -1;
-                }
-                ids.push_back(y);
-            }
-            Py_DECREF(seq);
+            // OwnedIds' rule (Ruling CPA-81), the thread first.
+            if (main_only(sub, "subsystem_set_members") < 0) return -1;
+            if (ids_value(m.name, v, &ids) < 0) return -1;
             if (m.ids_sorted) {
                 std::sort(ids.begin(), ids.end());
                 ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -5077,7 +5269,17 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
         case T::P:
             if (properties::point_attrs(v, xyz) < 0) return -1;
             break;
-        case T::FL: case T::RAMP: case T::V4: case T::BPAIR: {
+        case T::V4:
+            // OwnedVecTuple(4)'s rule (Ruling CPA-81), the thread first.
+            if (main_only(sub, "subsystem_set_members") < 0) return -1;
+            if (vec4_value(m.name, v, &fl) < 0) return -1;
+            break;
+        case T::FL:
+            // OwnedFloatList's rule (Ruling CPA-81), the thread first.
+            if (main_only(sub, "subsystem_set_members") < 0) return -1;
+            if (float_list_value(m.name, v, &fl) < 0) return -1;
+            break;
+        case T::RAMP: case T::BPAIR: {
             PyObject* seq = PySequence_Fast(v, "a subsystem member needs a sequence");
             if (seq == nullptr) return -1;
             for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
@@ -5121,13 +5323,9 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
             case T::B: case T::I: case T::ISTRUE: m.iw(*r) = x; break;
             case T::IDS: m.idw(*r) = std::move(ids); break;
             case T::P: m.pw(*r) = {xyz[0], xyz[1], xyz[2]}; break;
-            case T::V4:
-                if (fl.size() == 4) {
-                    r->*m.v4 = {fl[0], fl[1], fl[2], fl[3]};
-                    r->*m.v4set = true;
-                } else {
-                    r->*m.v4set = false;
-                }
+            case T::V4:  // four numbers (vec4_value)
+                r->*m.v4 = {fl[0], fl[1], fl[2], fl[3]};
+                r->*m.v4set = true;
                 break;
             case T::FL: {
                 std::vector<double>& dst = m.flw(*r);

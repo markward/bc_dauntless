@@ -334,7 +334,7 @@ void note_delivery_error(Host& h, PyObject* body, PyObject* x) {
 
 // ── The run (_run_k1) ─────────────────────────────────────────────────────
 
-// combat_set_applier(ctx): the previous context (owned).
+// combat_applier_install(ctx): the previous context (owned).
 Ref set_applier(PyObject* ctx) {
     return own(dauntless::host::write_applier().set_context(ctx));
 }

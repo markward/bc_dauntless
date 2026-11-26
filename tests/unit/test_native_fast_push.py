@@ -87,11 +87,11 @@ def test_raw_entry_rejects_caller_bugs_with_system_error():
 
 
 @pytest.mark.parametrize("name", ["combat_push_scalar",
-                                  "combat_set_applier",
+                                  "combat_applier_install",
                                   "combat_set_floats"])
 def test_stale_so_without_a_binding_is_unavailable(monkeypatch, name):
     """A .so older than a binding the module calls unconditionally (reset()
-    calls combat_set_applier; every scalar push combat_push_scalar;
+    calls combat_applier_install; every scalar push combat_push_scalar;
     every slot-list push combat_set_floats) is stale: native is
     unavailable, never an AttributeError later -- and configure() says so,
     naming the binding (fire control native only, M10)."""

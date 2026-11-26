@@ -277,8 +277,8 @@ def test_a_pinned_rest_object_whose_row_is_gone_is_skipped_and_counted(
             # Pinned in the open K2 run's pin set (the C driver's; T20
             # slice 20-I1a): the applier context's resolver answers it.
             _h.test_k2_session_pin(target)
-            ctx = _h.combat_set_applier(None)     # read it back, unchanged
-            _h.combat_set_applier(ctx)
+            ctx = _h.combat_applier_install(None)     # read it back, unchanged
+            _h.combat_applier_install(ctx)
             assert ctx[0].get(h) is target, ctx   # walk.live answers it
             nc._take_back_rows([h])
             _h.combat_unregister(h)               # the mirror row is gone
@@ -365,12 +365,12 @@ def test_the_drain_needs_the_applier_context(monkeypatch):
                                True, 0.0, ctx)
             _h.combat_k2_next()
             assert _h.combat_k2_rests(), "no rest queued"
-            prev = _h.combat_set_applier(None)
+            prev = _h.combat_applier_install(None)
             try:
                 with pytest.raises(RuntimeError, match="applier context"):
                     _h.combat_k2_drain()
             finally:
-                _h.combat_set_applier(prev)
+                _h.combat_applier_install(prev)
             assert events == []
         finally:
             if _h.combat_k2_open():

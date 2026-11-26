@@ -388,11 +388,11 @@ def test_a_nested_condition_write_lands_natively():
     takes a fresh one: the write is the native chain's, nothing Python."""
     sub = HullSubsystem("Hull")
     sub.SetMaxCondition(100.0)
-    prev = _h.combat_set_applier(native_combat._dmg_context())
+    prev = _h.combat_applier_install(native_combat._dmg_context())
     try:
         sub.SetCondition(25.0)
     finally:
-        _h.combat_set_applier(prev)
+        _h.combat_applier_install(prev)
     assert sub.GetCondition() == 25.0
     assert _h.combat_dump(_h.handle_of(sub))["_condition"] == 25.0
 
@@ -464,12 +464,14 @@ _MEMBER_REFUSALS = [
     ("direction-short", ShipSubsystem, "_direction", _good_point, (1.0, 2.0),
      AttributeError),
     ("children-int", ShipSubsystem, "_children", [], 5, TypeError),
+    # A float list of strs: the deleted OwnedFloatList's counted TypeError
+    # (Ruling CPA-81, T20 slice 20-G5a; was float()'s ValueError).
     ("charge-per-second-str", ShieldSubsystem, "_charge_per_second",
-     [1.0] * 6, ["x"] * 6, ValueError),
+     [1.0] * 6, ["x"] * 6, TypeError),
     ("max-shields-str", ShieldSubsystem, "_max_shields", [1.0] * 6,
-     ["x"] * 6, ValueError),
+     ["x"] * 6, TypeError),
     ("current-shields-str", ShieldSubsystem, "_current_shields", [1.0] * 6,
-     ["x"] * 6, ValueError),
+     ["x"] * 6, TypeError),
     ("current-shields-scalar", ShieldSubsystem, "_current_shields",
      [1.0] * 6, 5, TypeError),
     ("ramp-str", ShieldSubsystem, "_ramp_fraction", [0.5] * 6, ["x"] * 6,

@@ -163,12 +163,15 @@ _push_codes: dict = {}
 #: Every binding a current build has; one missing means the .so is older
 #: than this module (a stale build: configure raises, naming it).
 _REQUIRED_BINDINGS = (
-    "combat_register", "handle_of", "combat_push_scalar", "combat_set_applier",
+    "combat_register", "handle_of", "combat_push_scalar",
+    "combat_applier_install",
     # ROW REGISTRATION and THE PENDING LIST (row_register.h; T20 slice 20-E).
     "native_register", "combat_register_pending", "combat_push_pending",
     "combat_pending_clear",
     # THE CLASS FACTS (class_facts.h; T20 slice 20-G5a).
     "class_facts_write", "weapon_kind_of_class", "class_facts_forget",
+    # The row iid's family setter (T20 slice 20-G5a commit C2).
+    "object_set_iid",
     "combat_set_floats", "combat_get_scalar",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
@@ -510,7 +513,7 @@ def _push_mirror_state() -> None:
     rig and the part generation."""
     push_globals()
     _h.art_rig_push_all()
-    _h.combat_set_part_gen(part_gen())
+    _h.combat_push_part_gen(part_gen())
 
 
 def _take_back_rows(handles) -> None:
@@ -657,7 +660,7 @@ def reset() -> None:
         if _h.combat_k2_open():
             _h.combat_k2_abandon()
         _h.combat_k2_reset_counts()
-        _h.combat_set_applier(None)
+        _h.combat_applier_install(None)
         _h.combat_k4_reset_counts()
         _h.combat_step_reset_counts()
         _h.combat_sensor_reset_skip_counts()
@@ -1850,7 +1853,7 @@ class _K1Walk:
 # emission, resolved from handles through the context below.
 
 def _applier_context(walk) -> tuple:
-    """combat_set_applier's context for a session walking with `walk`:
+    """combat_applier_install's context for a session walking with `walk`:
     (pins, None). The binding resolves a handle through the walk's pins,
     then the row object table (None names it; pinning what it finds), as
     `walk.live` does."""
@@ -2613,17 +2616,17 @@ def _dmg_call(fn, *args) -> "bool | str":
     False, or a refusal's reason str (damage_python_calls' key). A call made while it is already installed (an enclosing
     native call's) gets a fresh one of its own."""
     ctx = _dmg_context()
-    prev = _h.combat_set_applier(ctx)
+    prev = _h.combat_applier_install(ctx)
     if prev is ctx:
-        _h.combat_set_applier(_applier_context(_K1Walk()))
+        _h.combat_applier_install(_applier_context(_K1Walk()))
         try:
             return fn(*args)
         finally:
-            _h.combat_set_applier(prev)
+            _h.combat_applier_install(prev)
     try:
         return fn(*args)
     finally:
-        _h.combat_set_applier(prev)
+        _h.combat_applier_install(prev)
         ctx[0].clear()
 
 

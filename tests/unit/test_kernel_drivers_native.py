@@ -179,6 +179,11 @@ OFF_MAIN = [
     ("class_facts_write",
      lambda: _h.class_facts_write(_armed_facts.sub, _h.handle_of(_armed_facts.sub))),
     ("class_facts_forget", lambda: _h.class_facts_forget()),
+    # (T20 slice 20-G5a commit C2) the row iid's family setter, and the
+    # TEST-ONLY flight store.
+    ("object_set_iid", lambda: _h.object_set_iid(_armed_facts.ship, 5)),
+    ("test_travel_store_flight",
+     lambda: _h.test_travel_store_flight(_armed_facts.ship, None)),
 ]
 
 
@@ -213,6 +218,13 @@ def _armed_facts():
     sub.__class__ = PhaserSystem
     _armed_facts.sub = sub            # released at the test's end
     _h.weapon_kind_of_class(PhaserSystem)
+    # (Commit C2) a ship with an iid and a live flight no door may change.
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    _armed_facts.ship = ship          # released at the test's end
+    _h.object_set_iid(ship, 41)
+    _h.test_travel_store_flight(
+        ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
     return _facts_read()
 
 
@@ -220,9 +232,12 @@ def _facts_read():
     from engine.appc.weapon_subsystems import PhaserSystem
     row = _h.combat_dump(_h.handle_of(_armed_facts.sub))
     _h.weapon_kind_of_class(PhaserSystem)       # remembered: no decision
+    ship = _h.combat_dump(_h.handle_of(_armed_facts.ship))
     return ({k: row[k] for k in ("weapon_kind", "dmg_class", "power_kind",
                                  "is_repair_bay", "warp_in_kind")},
-            _h.test_class_facts_counts()["decided"])
+            _h.test_class_facts_counts()["decided"],
+            ship["obj_iid"], ship["_insystem_warp_transit"],
+            "_insystem_warp_flight" in _armed_facts.ship.__dict__)
 
 
 def _armed_marks():
@@ -365,6 +380,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # generation: before the part state).
     facts = _armed_facts()
     assert facts[0]["weapon_kind"] == 0     # the HullSubsystem's, not 1
+    assert facts[2:] == (41, 1, True)
     # THE PART STATE armed last (a feed's sweep above would trim it); its
     # ship's severed names armed in its row (no door may rewrite them).
     parts = _armed_parts()
@@ -427,7 +443,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.test_set_pending_frees_warn(None)
     _h.offmain_queue_clear()
     _armed_drain.owner = None
-    _armed_facts.sub = None
+    _armed_facts.sub = _armed_facts.ship = None
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

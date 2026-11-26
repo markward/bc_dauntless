@@ -137,6 +137,10 @@ ALLOWLIST = {
                             "offmain_queue_clear clears it",
     "test_push_pose_table": "a row's pose table (per row) and the part "
                             "state (native_combat.reset's part_forget)",
+    "test_travel_store_flight": "one ship's own flight (its instance dict) "
+                                "and its row's transit flag: no process "
+                                "state; gone with the ship and its row "
+                                "(forget_rows)",
 }
 
 
