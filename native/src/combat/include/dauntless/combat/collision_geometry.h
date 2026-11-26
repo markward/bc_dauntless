@@ -10,7 +10,10 @@
 // Stage 1, Task 4; design docs/superpowers/specs/
 // 2026-11-12-native-app-stage1-collisions-design.md sections 2-3). Each
 // function is the C++ twin of the engine/appc/collisions.py helper named in
-// its comment, ported statement by statement: double everywhere, the same
+// its comment (the pair geometry the deleted Python loop used -- the piece
+// narrow phase, the hull and shield contacts -- is now the frozen test
+// oracle tests/helpers/oracle_collisions.py: T20 slice 20-J), ported
+// statement by statement: double everywhere, the same
 // operand order, py_pow / py_min / py_max for `**` / min / max, every NaN
 // branch as Python's comparison takes it. Pinned bitwise by
 // tests/unit/test_native_collision_geometry.py.
@@ -26,7 +29,8 @@
 // unrepresentable (a `_velocity` or `_current_angular_velocity` that is not a
 // TGPoint3), a piece's stale part slot, a division the Python would raise on,
 // or beam_geometry::shields_block's own fallbacks. The walk (Task 5) turns
-// the throw into an ASK.
+// the throw into a counted refusal (T20 slice 20-J: the ASK path is
+// deleted).
 
 namespace dauntless::combat {
 

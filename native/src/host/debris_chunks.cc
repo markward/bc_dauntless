@@ -302,7 +302,7 @@ void release_parent_mask_if_clear(std::int64_t key, PyObject* obj) {
     const cb::ChunkRow& r = row_or_throw(obj);
     const double dx = r.loc[0] - px, dy = r.loc[1] - py_, dz = r.loc[2] - pz;
     const double radius = r.radius;
-    // Clear of the parent's CONTACT boundary, exactly as _respond_pair
+    // Clear of the parent's CONTACT boundary, exactly as the collision step
     // tests it: the parent's radius follows its GetScale().
     const double reach = radius * ws::as_float(scale_o) +
                          ws::as_float(contact_radius(parent));

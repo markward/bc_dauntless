@@ -1,5 +1,6 @@
 // The native collision step -- see collision_step.h. Each block ports the
-// Python named in its comment (engine/appc/collisions.py), statement by
+// Python named in its comment (engine/appc/collisions.py's loop, deleted by
+// T20 slice 20-J: the names are the deleted bodies'), statement by
 // statement: double everywhere, the same operand order, every NaN branch as
 // Python's comparison takes it. Pinned bitwise by the collision vectors,
 // tests/unit/test_collision_vectors.py (R2; recorded while the retired

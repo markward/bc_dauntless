@@ -765,10 +765,12 @@ def _ai_native_lines() -> list[str]:
 
 
 def _collisions_native_lines() -> list[str]:
-    """`  collisions native: frames native N, python M; asks K (reason k)`: the
-    frames the native collision step ran, the whole frames that fell back to
-    the Python loop (a collidable with no mirror row, an unsnapshottable
-    body) and the pairs handed back (engine.appc.native_collisions.counts)."""
+    """`  collisions native: frames native N, python M; asks K (reason k)`:
+    the frames the native collision step ran whole, the frames that left a
+    body the snapshot could not take out (counted python_frames), and the
+    pairs the step refused, by reason (counted asks): the recorded key
+    names of engine.appc.native_collisions.counts, which since T20 slice
+    20-J count refusals -- there is no Python collision loop."""
     try:
         from engine.appc import native_collisions
         c = native_collisions.counts()

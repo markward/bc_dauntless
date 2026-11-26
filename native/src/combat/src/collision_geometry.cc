@@ -1,6 +1,8 @@
 // The native contact geometry -- see collision_geometry.h. Each function
-// ports the Python function named in its comment (engine/appc/...:line),
-// statement by statement: keep them in step. Inline literals are Python's.
+// ports the Python function named in its comment (engine/appc/...:line;
+// for the deleted pair geometry, its frozen copy in tests/helpers/
+// oracle_collisions.py: T20 slice 20-J), statement by statement. Inline
+// literals are Python's.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

@@ -22,7 +22,11 @@
 // App layer Stage 11+12 Task C4; engine/appc/native_collisions.py the
 // setup). Its frozen Python oracle was retired with C4 (ruling 24): the
 // contract is the recorded vectors, tests/unit/test_collision_vectors.py
-// (R2); a change here that moves one is a behaviour change.
+// (R2); a change here that moves one is a behaviour change. The Python
+// names in this file and collision_step.cc name the DELETED Python each block
+// was ported from (T20 slice 20-J deleted the loop, spec §10 ruling 23); its
+// pair geometry survives as a frozen test oracle, tests/helpers/
+// oracle_collisions.py.
 //
 // THE SESSION.
 //   coll_begin: _apply_overlay_all over EVERY roster entry (position +=

@@ -25852,7 +25852,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // Roster entries are (kind, key); `consts` is
         // native_collisions.constants(). A pair binding snapshots both
         // bodies and shifts B's centre by `off` into A's frame, as
-        // _respond_pair does, then asks the twin.
+        // the collision step does, then asks the twin.
         static const auto coll_consts = [](const py::dict& d) {
             cb::CollConstants k;
             k.restitution = d["COLLISION_RESTITUTION"].cast<double>();
@@ -25962,7 +25962,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
               py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
-              "The twin of collisions._deepest_piece_overlap: None, () or "
+              "The twin of the deleted collisions._deepest_piece_overlap "
+              "(tests/helpers/oracle_collisions.py): None, () or "
               "(ca, ra, cb, rb).");
         m.def("combat_test_coll_bubble_contact",
               [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
@@ -25998,7 +25999,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
               py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
-              "The twin of collisions._hull_contact.");
+              "The twin of the deleted collisions._hull_contact "
+              "(tests/helpers/oracle_collisions.py).");
         m.def("combat_test_coll_shield_contact",
               [](int ka, std::int64_t kya, int kb, std::int64_t kyb,
                  const cb::Vec3& off, const py::dict& consts,
@@ -26028,7 +26030,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind_a"), py::arg("key_a"), py::arg("kind_b"),
               py::arg("key_b"), py::arg("b_offset"), py::arg("consts"),
               py::arg("npc_shields_off"), py::arg("player"),
-              "The twin of collisions._shield_contact: None, 'miss', a bool "
+              "The twin of the deleted collisions._shield_contact "
+              "(tests/helpers/oracle_collisions.py): None, 'miss', a bool "
               "or the bubble contact tuple.");
         m.def("combat_test_coll_scuff_radius",
               [](double r_small, double pen, const py::dict& consts) {
