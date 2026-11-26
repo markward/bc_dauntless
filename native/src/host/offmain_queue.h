@@ -20,17 +20,21 @@
 //                 allocates, so it can run a collection): the drain writes
 //                 whether the object's id resolves to it THEN
 //                 (object_ids.h THE FINDABLE WRITE). Label "obj_id_findable".
+//   CollOn        SetCollisionsOn made on a mod's thread (ruling C-2): the
+//                 value as given and the supersede count it saw; the drain
+//                 calls the C writer (collision_doors.h), which lands it
+//                 only if no main-thread write to the flag came since.
+//                 Label "SetCollisionsOn" (T20 slice 20-J, Ruling CPA-83).
+//   CollWith      EnableCollisionsWith made on a mod's thread: the (peer
+//                 id, enabled) as given and the pair's supersede count, the
+//                 same rule. Label "EnableCollisionsWith".
 //   Call          a deferred Python call `fn(owner, arg)`: the damage
 //                 entries queued whole (native_combat._dmg_defer, label
-//                 "dmg") and SetCollisionsOn / EnableCollisionsWith
-//                 (collision_state, ruling C-2, labels "SetCollisionsOn" /
-//                 "EnableCollisionsWith"; their supersede rule is their
-//                 replay's), and the set's frame (set_frames.h
-//                 push_set_frame, label "push_set_frame": a mod thread's
-//                 SetManager.AddSet renames the set, ruling AB-2's own
-//                 off-main caller; its record's callable is the C body's
-//                 replay, defer_call below). The damage and collision
-//                 bodies are Python until they move.
+//                 "dmg") and the set's frame (set_frames.h push_set_frame,
+//                 label "push_set_frame": a mod thread's SetManager.AddSet
+//                 renames the set, ruling AB-2's own off-main caller; its
+//                 record's callable is the C body's replay, defer_call
+//                 below). The damage bodies are Python until they move.
 //
 // A record holds its owner WEAKLY: a collected owner's record is skipped.
 // An owner a weak reference cannot hold raises TypeError where it is
@@ -40,6 +44,11 @@
 // apply raises an Exception is reported to the drain's `on_error(site,
 // label, exception)` and the drain carries on; any other BaseException
 // leaves the queue consistent and propagates.
+//
+// THE APPLY OBSERVER (TEST ONLY, offmain_set_apply_observer(fn)): while set,
+// fn(label, owner) runs after each record the drain applied, before the
+// record leaves (an error from it is the record's, reported as above).
+// Cleared per test (tests/helpers/in_flight.py TEST_SEAMS).
 //
 // The GIL is held by every caller (the queue is not locked). Emptied
 // unapplied by clear(): forget_rows' discard (combat_drain.h
@@ -55,27 +64,41 @@
 //   offmain_defer_call(owner, fn, arg, label)      a Call record
 //   set_index_defer_contacts(pSet)                 a SetContacts record
 //   test_offmain_enqueue(owner, fn, arg, label)    TEST ONLY: a Call record
+//   offmain_set_apply_observer(fn=None) -> old     TEST ONLY, main thread
+//                                                  first
 #pragma once
 
 #include <Python.h>
 
 #include <cstddef>
+#include <cstdint>
 
 #include <pybind11/pybind11.h>
 
 namespace dauntless::host::offmain_queue {
 
-enum class Kind { SetContacts = 0, Findable = 1, Call = 2 };
+enum class Kind { SetContacts = 0, Findable = 1, Call = 2, CollOn = 3, CollWith = 4 };
 
-// The typed kinds' appliers, given the live owner (borrowed): 0, or -1 with
-// a Python error. Set once by the kind's owner (host_bindings.cc's set
-// index, object_ids.cc).
+// The owner-only typed kinds' appliers, given the live owner (borrowed): 0,
+// or -1 with a Python error. Set once by the kind's owner (host_bindings.cc's
+// set index, object_ids.cc).
 using Apply = int (*)(PyObject* owner);
 void set_apply(Kind kind, Apply apply);
+
+// The value kinds' appliers (CollOn, CollWith; collision_doors.cc), given
+// the live owner, the value recorded (borrowed) and the count seen: 0, or -1
+// with a Python error.
+using ApplyValue = int (*)(PyObject* owner, PyObject* value, std::uint64_t seen);
+void set_apply_value(Kind kind, ApplyValue apply);
 
 // Record a typed write for `owner`: 0, or -1 with a Python error (TypeError:
 // no weak reference to it). The GIL held.
 int push(Kind kind, PyObject* owner);
+
+// Record a value kind's write for `owner`: the value (a new reference is
+// taken) and the count seen. 0, or -1 with a Python error (TypeError: no
+// weak reference to the owner; SystemError: not a value kind). The GIL held.
+int push_value(Kind kind, PyObject* owner, PyObject* value, std::uint64_t seen);
 
 // Record a Call `fn(owner, arg)` under `label` (C callers: set_frames.cc's
 // push_set_frame off the main thread): 0, or -1 with a Python error

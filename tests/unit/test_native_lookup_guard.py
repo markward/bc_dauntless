@@ -1731,6 +1731,11 @@ _KERNEL_SITE_FLOORS = {
     # grinds). (T20 slice 20-J: the ASK stop's native_collisions._ask by
     # name left with the ASK path; a refused pair never stops here.)
     "native/src/host/collision_stops.cc": (38, 0),
+    # THE SDK COLLISION DOORS (T20 slice 20-J, collision_doors.h): the
+    # keyless refusal, engine.appc.collision_state._refuse by name
+    # (callout.h). (objects_native.cc's two collision_state.set_collisions_on
+    # / set_collision_with callouts left with it: the methods call this C.)
+    "native/src/host/collision_doors.cc": (1, 0),
 }
 
 

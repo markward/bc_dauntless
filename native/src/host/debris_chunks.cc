@@ -662,6 +662,11 @@ bool is_live(PyObject* chunk) {
 
 bool is_chunk(PyObject* o) { return as_chunk(o) != nullptr; }
 
+std::int64_t key_of(PyObject* o) {
+    const Chunk* c = as_chunk(o);
+    return (c == nullptr || c->key < 0) ? -1 : c->key;
+}
+
 int set_containing_set(PyObject* chunk, PyObject* s) {
     try {
         store_offmain::require_main("DebrisChunk containing set");  // AB-2

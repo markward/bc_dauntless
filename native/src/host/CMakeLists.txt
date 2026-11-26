@@ -66,6 +66,7 @@ set(HOST_BINDINGS_SOURCES
     instance_id_type.cc
     store_offmain.cc
     offmain_queue.cc
+    collision_doors.cc
     combat_drain.cc
     row_register.cc
     kernel_session.cc
@@ -309,6 +310,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     mirror_globals.cc
     class_facts.cc
     combat_drain.cc
+    collision_doors.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

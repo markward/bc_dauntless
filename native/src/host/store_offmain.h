@@ -22,8 +22,9 @@
 // the old pose until the drain). A record whose handle went stale before the
 // drain (its slot freed) is skipped, logged once per process on stderr.
 //
-// NEVER AN OLDER VALUE OVER A NEWER MAIN WRITE (_main_or_queue's rule,
-// native_combat.py; collision_state's C-2; final review W-3, our design):
+// NEVER AN OLDER VALUE OVER A NEWER MAIN WRITE (the rule of the deleted
+// native_combat._main_or_queue; the collision doors' C-2, collision_doors.h;
+// final review W-3, our design):
 // each slot counts its main-thread DOOR writes, position and rotation apart
 // (transform_set_position / _set_rotation's main halves call
 // note_main_position / note_main_rotation); a queued write carries the

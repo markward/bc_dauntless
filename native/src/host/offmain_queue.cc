@@ -25,8 +25,9 @@ struct Record {
     Kind kind;
     PyObject* ref;    // owned: a weak reference to the owner
     PyObject* fn;     // owned, Call only
-    PyObject* arg;    // owned, Call only
+    PyObject* arg;    // owned: Call's argument; CollOn / CollWith's value
     PyObject* label;  // owned str
+    std::uint64_t seen = 0;  // CollOn / CollWith: the supersede count seen
 };
 
 std::deque<Record>& queue() {
@@ -36,10 +37,35 @@ std::deque<Record>& queue() {
 
 std::uint64_t g_next_id = 1;
 std::array<Apply, 2> g_apply{nullptr, nullptr};
+std::array<ApplyValue, 5> g_apply_value{};
 
-constexpr const char* kLabels[] = {"push_set_members", "obj_id_findable"};
-constexpr const char* kSites[] = {"offmain_queue.set_contacts",
-                                  "offmain_queue.findable"};
+// THE APPLY OBSERVER (TEST ONLY): fn(label, owner) after each record the
+// drain applied, or nullptr (owned).
+PyObject* g_observer = nullptr;
+
+// A typed kind's label and its site for the drain's on_error; nullptr for
+// a Call (its own label, its callable's qualname).
+const char* label_of(Kind k) {
+    switch (k) {
+        case Kind::SetContacts: return "push_set_members";
+        case Kind::Findable: return "obj_id_findable";
+        case Kind::CollOn: return "SetCollisionsOn";
+        case Kind::CollWith: return "EnableCollisionsWith";
+        case Kind::Call: break;
+    }
+    return nullptr;
+}
+
+const char* site_name_of(Kind k) {
+    switch (k) {
+        case Kind::SetContacts: return "offmain_queue.set_contacts";
+        case Kind::Findable: return "offmain_queue.findable";
+        case Kind::CollOn: return "offmain_queue.coll_on";
+        case Kind::CollWith: return "offmain_queue.coll_with";
+        case Kind::Call: break;
+    }
+    return nullptr;
+}
 
 void release(Record& r) {
     Py_XDECREF(r.ref);
@@ -49,12 +75,13 @@ void release(Record& r) {
 }
 
 // Append a record; the references are taken (new ones made). 0 or -1.
-int append(Kind kind, PyObject* owner, PyObject* fn, PyObject* arg, PyObject* label) {
+int append(Kind kind, PyObject* owner, PyObject* fn, PyObject* arg, PyObject* label,
+           std::uint64_t seen = 0) {
     DAUNTLESS_REQUIRE_GIL("offmain_queue::append");
     PyObject* ref = PyWeakref_NewRef(owner, nullptr);
     if (ref == nullptr) return -1;
     try {
-        queue().push_back(Record{g_next_id, kind, ref, fn, arg, label});
+        queue().push_back(Record{g_next_id, kind, ref, fn, arg, label, seen});
     } catch (...) {
         Py_DECREF(ref);  // nothing else was taken yet
         throw;
@@ -81,7 +108,7 @@ void take_out(std::uint64_t id) {
 
 // `fn.__qualname__`, else repr(fn): a NEW str, or nullptr.
 PyObject* site_of(const Record& r) {
-    if (r.kind != Kind::Call) return PyUnicode_FromString(kSites[static_cast<int>(r.kind)]);
+    if (r.kind != Kind::Call) return PyUnicode_FromString(site_name_of(r.kind));
     PyObject* name = PyObject_GetAttrString(r.fn, "__qualname__");
     if (name != nullptr) return name;
     PyErr_Clear();
@@ -96,6 +123,14 @@ int apply(const Record& r, PyObject* owner) {
         if (out == nullptr) return -1;
         Py_DECREF(out);
         return 0;
+    }
+    if (r.kind == Kind::CollOn || r.kind == Kind::CollWith) {
+        const ApplyValue f = g_apply_value[static_cast<std::size_t>(r.kind)];
+        if (f == nullptr) {
+            PyErr_SetString(PyExc_SystemError, "offmain_queue: a kind with no applier");
+            return -1;
+        }
+        return f(owner, r.arg, r.seen);
     }
     const Apply f = g_apply[static_cast<std::size_t>(r.kind)];
     if (f == nullptr) {
@@ -129,6 +164,15 @@ Py_ssize_t drain(PyObject* on_error) {
         } else if (owner != Py_None) {
             Py_INCREF(owner);
             rc = apply(r, owner);
+            if (rc == 0 && g_observer != nullptr) {
+                // THE APPLY OBSERVER (TEST ONLY), before the record leaves.
+                PyObject* obs = Py_NewRef(g_observer);
+                PyObject* args[2] = {r.label, owner};
+                PyObject* out = PyObject_Vectorcall(obs, args, 2, nullptr);
+                Py_DECREF(obs);
+                if (out == nullptr) rc = -1;
+                Py_XDECREF(out);
+            }
             // The owner's last reference may go here, running a finalizer:
             // any error it sees must not be the apply's.
             PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
@@ -225,18 +269,40 @@ void set_apply(Kind kind, Apply apply) {
     g_apply.at(static_cast<std::size_t>(kind)) = apply;
 }
 
+void set_apply_value(Kind kind, ApplyValue apply) {
+    g_apply_value.at(static_cast<std::size_t>(kind)) = apply;
+}
+
 int push(Kind kind, PyObject* owner) {
-    // The typed kinds only: a Call has its own label and callable
-    // (defer_call), and no entry in kLabels.
+    // The owner-only typed kinds: a Call has its own label and callable
+    // (defer_call), a value kind its value (push_value).
     if (kind != Kind::SetContacts && kind != Kind::Findable) {
         PyErr_SetString(PyExc_SystemError, "offmain_queue::push: not a typed kind");
         return -1;
     }
-    PyObject* label = PyUnicode_FromString(kLabels[static_cast<int>(kind)]);
+    PyObject* label = PyUnicode_FromString(label_of(kind));
     if (label == nullptr) return -1;
     const int rc = append(kind, owner, nullptr, nullptr, label);
     Py_DECREF(label);
     return rc;
+}
+
+int push_value(Kind kind, PyObject* owner, PyObject* value, std::uint64_t seen) {
+    // A C-API entry: no C++ exception crosses it (the as_c rule).
+    try {
+        if (kind != Kind::CollOn && kind != Kind::CollWith) {
+            PyErr_SetString(PyExc_SystemError, "offmain_queue::push_value: not a value kind");
+            return -1;
+        }
+        PyObject* label = PyUnicode_FromString(label_of(kind));
+        if (label == nullptr) return -1;
+        const int rc = append(kind, owner, nullptr, value, label, seen);
+        Py_DECREF(label);
+        return rc;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 int defer_call(PyObject* owner, PyObject* fn, PyObject* arg, const char* label) {
@@ -291,6 +357,18 @@ void install(py::module_& m) {
     m.def("test_offmain_enqueue", &defer_call_binding,
           "TEST ONLY: a Call record fn(owner, arg) under `label`, from any "
           "thread (the damage entries' kind).");
+    m.def("offmain_set_apply_observer",
+          [](py::handle fn) -> py::object {
+              store_offmain::require_main("offmain_set_apply_observer");
+              PyObject* old = g_observer;
+              g_observer = fn.is_none() ? nullptr : Py_NewRef(fn.ptr());
+              if (old == nullptr) return py::none();
+              return py::reinterpret_steal<py::object>(old);
+          },
+          py::arg("fn") = py::none(),
+          "TEST ONLY: fn(label, owner) after each record the drain applies, "
+          "before it leaves the queue (None: off). The main thread first. "
+          "Returns the observer it replaced.");
 }
 
 }  // namespace dauntless::host::offmain_queue

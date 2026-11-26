@@ -52,14 +52,15 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # profile table, and mirror_globals.cc: the mirror's globals and the
 # player, no arithmetic, T20 slice 20-I3b; combat_drain.cc: the drain and
 # the deferred frees, no arithmetic, T20 slice 20-F2; class_facts.cc: the
-# class facts, no arithmetic, T20 slice 20-G5a).
+# class facts, no arithmetic, T20 slice 20-G5a; collision_doors.cc: the SDK
+# collision doors, no arithmetic, T20 slice 20-J).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
     r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
     r"|watcher_native|row_register|kernel_session|kernel_drivers|render_feeds"
     r"|launch_cache|step_drivers|part_slots|set_frames|mirror_globals"
-    r"|combat_drain|class_facts)\.cc$")
+    r"|combat_drain|class_facts|collision_doors)\.cc$")
 
 
 def _code(text):

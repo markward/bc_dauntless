@@ -364,6 +364,10 @@ _REQUIRED_BINDINGS = (
     # THE MAIN THREAD'S IDENT and THE OFF-MAIN QUEUE (T20 slice 20-F1).
     "is_main_thread", "offmain_queue_size", "offmain_queue_drain",
     "offmain_queue_clear", "offmain_pending", "offmain_defer_call",
+    # THE SDK COLLISION DOORS (collision_doors.h; T20 slice 20-J) and THE
+    # APPLY OBSERVER (TEST ONLY, offmain_queue.h).
+    "coll_set_collisions_on", "coll_set_collision_with",
+    "offmain_set_apply_observer",
     "set_index_defer_contacts",
     # The other off-main deferrals drain() settles (Track A+B fix round 1,
     # ruling AB-2): the Set rows' membership (frames_rows.h) and an
@@ -1068,7 +1072,8 @@ def forget_rows() -> None:
 #   the Set row's contact ids an off-main door or hide left unwritten
 #   (set_index._defer), an id leaving the id registry in a finalizer
 #   (object_ids.h THE FINDABLE WRITE), SetCollisionsOn / EnableCollisionsWith
-#   (collision_state, _main_or_queue), the set's frame (set_frames.h
+#   (C doors since T20 slice 20-J, collision_doors.h: typed records), the
+#   set's frame (set_frames.h
 #   push_set_frame, C: a mod thread's AddSet renames the set) and the
 #   damage entries queued whole (_dmg_defer). A queued write lands what the
 #   object holds AT THE DRAIN, or is dropped when a later main-thread write
@@ -1200,40 +1205,6 @@ def _main_only(label):
             return fn(*args)
         return push
     return wrap
-
-
-def _main_or_queue(label, replay=None):
-    """Decorator for a write with a REAL off-main caller whose body is
-    still Python (collision_state's SetCollisionsOn / EnableCollisionsWith,
-    SDK calls a mod's own thread can make, ruling C-2; their typed native
-    records are T20 slice 20-J's, Ruling CPA-83): called
-    on the main thread it runs; called off it, it writes nothing there and
-    `replay(obj, *rest)` -- the write itself when no replay is given -- is
-    recorded in THE OFF-MAIN QUEUE under `label`, held by `obj` weakly (a
-    collected object's call is skipped), for the main thread's drain. A
-    write whose arguments carry state has a replay with the supersede rule
-    (never an older value over a newer main-thread write); one that reads
-    what it writes from its object needs none (re-run, it writes what the
-    object holds THEN). A None `obj` is not queued: the call runs as made.
-    A replay that raises at the drain is logged once there (drain)."""
-    def wrap(fn):
-        nonlocal replay
-        if replay is None:
-            replay = fn
-
-        @functools.wraps(fn)
-        def push(obj, *rest):
-            if obj is not None and not _is_main_thread():
-                _h.offmain_defer_call(obj, _run_queued, (replay, rest), label)
-                return None
-            return fn(obj, *rest)
-        return push
-    return wrap
-
-
-def _run_queued(obj, arg) -> None:
-    fn, rest = arg
-    fn(obj, *rest)
 
 
 def _queued_push_raised(site_name, label, e) -> None:

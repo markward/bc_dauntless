@@ -190,9 +190,16 @@ OFF_MAIN = [
      lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
     ("combat_k1_clear_depleted",
      lambda: _h.combat_k1_clear_depleted(_h.handle_of(_armed_facts.bank))),
-    # (T20 slice 20-J) the collision step's refusal counters' reset.
+    # (T20 slice 20-J) the collision step's refusal counters' reset, and
+    # THE OFF-MAIN QUEUE's TEST-ONLY apply observer.
     ("combat_coll_reset_refusals", lambda: _h.combat_coll_reset_refusals()),
+    ("offmain_set_apply_observer",
+     lambda: _h.offmain_set_apply_observer(None)),
 ]
+
+
+def _armed_observer(label, owner):
+    """THE OFF-MAIN QUEUE's apply observer as the multi-door test arms it."""
 
 
 def _launch_state(stale):
@@ -372,6 +379,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     nc.drain()
     refusals = _h.combat_coll_refusals()
     assert refusals == (1, {collision_refusal_scene.DUCK_WHY: 1})
+    # THE APPLY OBSERVER armed (its door would replace it).
+    _h.offmain_set_apply_observer(_armed_observer)
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
              "beam_sent": 4}
     _h.test_iids_state(set=armed)
@@ -474,6 +483,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _facts_read() == facts
     assert _h.combat_coll_refusals() == refusals
     _h.combat_coll_reset_refusals()
+    assert _h.offmain_set_apply_observer(None) is _armed_observer
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)
     _armed_parts.ship = None

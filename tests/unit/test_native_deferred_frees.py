@@ -69,8 +69,8 @@ def _object():
 def _queued_ship(name):
     """A ship with a row: the object the queue tests write for. The write
     is a production one that is QUEUED off the main thread and replayed at
-    the drain: SetCollisionsOn (collision_state, a real off-main caller's;
-    Ruling T20-3 F-5). (The carrier was an owned descriptor's write until
+    the drain: SetCollisionsOn (a real off-main caller's, Ruling T20-3 F-5;
+    a typed C record since T20 slice 20-J, collision_doors.h). (The carrier was an owned descriptor's write until
     T20 slice 20-G1, then `push_mount_order` until 20-F1 made every push
     with no real off-main caller refuse there.)"""
     import App
@@ -92,26 +92,21 @@ def _forget(obj):
     ids.unregister(obj.GetObjID())
 
 
-class _Spy:
-    """Stands in for the bindings module and logs the queued collision
-    writes a drain replays (collision_state calls them through
-    native_combat._h), in order. `watch`: a row handle whose liveness each
-    logged push also records (the frees are THE DRAIN's C, T20 slice 20-F2:
-    no Python binding call of theirs is left to log)."""
-
-    def __init__(self, log, watch=None):
-        self._log = log
-        self._watch = watch
-
-    def __getattr__(self, name):
-        fn = getattr(_h, name)
-        if name == "combat_coll_set_on":
-            def push(kind, key, on):
-                self._log.append(("push", key) if self._watch is None
-                                 else ("push", key, _live(self._watch)))
-                return fn(kind, key, on)
-            return push
-        return fn
+def _observe(log, watch=None):
+    """Log each queued collision write the drain applies, in order: the
+    door's records are typed and C (collision_doors.h; T20 slice 20-J), so
+    they are seen through THE OFF-MAIN QUEUE's TEST-ONLY apply observer --
+    ("push", the owner's row handle), or with `watch` a row handle whose
+    liveness each applied record also records (the frees are THE DRAIN's C,
+    T20 slice 20-F2: no Python binding call of theirs is left to log).
+    Cleared per test (TEST_SEAMS)."""
+    def on_apply(label, owner):
+        if label != "SetCollisionsOn":
+            return
+        h = handle_of(owner)
+        log.append(("push", h) if watch is None
+                   else ("push", h, _live(watch)))
+    _h.offmain_set_apply_observer(on_apply)
 
 
 def _in_thread(fn):
@@ -235,21 +230,19 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
     c = _queued_ship("Direct C")
     ha, hb, hc = handle_of(a), handle_of(b), handle_of(c)
     log = []
-    real = nc._h
-    nc._h = _Spy(log)
-    try:
-        _queue_collisions_off(b)
-        _queue_collisions_off(a)
-        assert log == []                            # not yet
-        assert nc.pending_pushes() == [
-            (b, "SetCollisionsOn"), (a, "SetCollisionsOn")]
-        collision_state.set_collisions_on(c, 0)     # main thread: direct
-        assert log == [("push", hc)]
-        del log[:]
-        nc.drain()
-    finally:
-        nc._h = real
+    _observe(log)
+    _queue_collisions_off(b)
+    _queue_collisions_off(a)
+    assert log == []                                # not yet
+    assert nc.pending_pushes() == [
+        (b, "SetCollisionsOn"), (a, "SetCollisionsOn")]
+    assert collision_state.collisions_on(a)         # nothing written there
+    collision_state.set_collisions_on(c, 0)         # main thread: direct
+    assert not collision_state.collisions_on(c)     # landed at once ...
+    assert log == [] and len(nc.pending_pushes()) == 2   # ... unqueued
+    nc.drain()
     assert log == [("push", hb), ("push", ha)]
+    assert hc not in [e[1] for e in log]
     assert nc.pending_pushes() == []
     assert not collision_state.collisions_on(a)
     assert not collision_state.collisions_on(b)
@@ -334,13 +327,12 @@ def test_a_queued_push_for_a_collected_object_is_skipped(monkeypatch):
     from engine.appc import collision_state
     nc.configure({})
     obj = _object()
-    # The replay the record holds (looked up when queued), spied: the drain
-    # must not RUN it for a collected owner -- "wrote nothing" alone would
-    # also hold for a replay run with None (a keyless refusal).
+    # The record's apply, observed (the apply observer, after an applied
+    # record): the drain must not APPLY it for a collected owner -- "wrote
+    # nothing" alone would also hold for an apply with None (a keyless
+    # refusal).
     ran = []
-    real_run = nc._run_queued
-    monkeypatch.setattr(nc, "_run_queued",
-                        lambda o, arg: (ran.append(o), real_run(o, arg))[1])
+    _h.offmain_set_apply_observer(lambda label, o: ran.append(o))
     keyless = collision_state.refusals()
     _queue_collisions_off(obj)                      # a real queued record
     assert nc.pending_pushes() == [(obj, "SetCollisionsOn")]
@@ -348,16 +340,9 @@ def test_a_queued_push_for_a_collected_object_is_skipped(monkeypatch):
     del obj
     gc.collect()
     assert nc.pending_pushes() == [(None, "SetCollisionsOn")]
-    log = []
-    real = nc._h
-    nc._h = _Spy(log)
-    try:
-        nc.drain()                                  # must not raise
-    finally:
-        nc._h = real
+    nc.drain()                                      # must not raise
     assert ran == []                                # skipped: never run
     assert collision_state.refusals() == keyless
-    assert [e for e in log if e[0] == "push"] == []
     assert nc.pending_pushes() == []
 
 
@@ -418,12 +403,8 @@ def test_frees_drain_before_pushes():
     del gone
     gc.collect()
     log = []
-    real = nc._h
-    nc._h = _Spy(log, watch=gh)
-    try:
-        nc.drain()
-    finally:
-        nc._h = real
+    _observe(log, watch=gh)
+    nc.drain()
     assert log == [("push", lh, False)]
     assert not _live(gh)
 
@@ -499,15 +480,12 @@ def test_forget_rows_applies_no_stale_row_free_to_a_rebuilt_mirror():
     before = store.live_count()
     applied = _h.combat_row_free_counts()["applied_main"]
     log = []
-    real = nc._h
-    nc._h = _Spy(log)
-    try:
-        # The conftest order: forget first (an owned field's value is read
-        # back from its live row), then the clear.
-        nc.forget_rows()
-    finally:
-        nc._h = real
+    _observe(log)
+    # The conftest order: forget first (an owned field's value is read
+    # back from its live row), then the clear.
+    nc.forget_rows()
     _h.combat_clear()
+    nc.drain()
     assert log == []                        # no push replayed
     assert _h.combat_row_free_counts()["applied_main"] == applied  # no free
     assert nc.pending_frees() == [] and nc.pending_pushes() == []

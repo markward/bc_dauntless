@@ -111,13 +111,11 @@ SWITCH_S = 1e-4         # the stressed arm's switch interval
 SPARES = 2              # spare Object rows dropped as garbage each tick
 RATE_EVERY = 25         # a rate write every this many ticks (I1)
 # The pushers' writes: the bystander object's collision flag and its pair
-# with one peer id. Both are production queued writes (collision_state's
-# `_main_or_queue`: a real off-main caller's), idempotent here.
+# with one peer id. Both are production queued writes (the C collision
+# doors, collision_doors.h: a real off-main caller's typed records, T20 slice
+# 20-J), idempotent here. Their labels are what the drain's apply observer
+# sees; the peer id of the bystander's pair is no object's.
 PUSHER_FIELDS = ("SetCollisionsOn", "EnableCollisionsWith")
-# The replay the drain runs for each (what the drain spy sees), and the
-# peer id of the bystander's pair (no object's).
-PUSHER_REPLAYS = {"_set_on_at_drain": "SetCollisionsOn",
-                  "_set_with_at_drain": "EnableCollisionsWith"}
 PUSHER_PEER_ID = 987654321
 # The family pushers' C setters (refused off the main thread), and the hull
 # box the player carries in both arms (the third setter's value).
@@ -162,7 +160,8 @@ class _Pusher:
     """Cyclic garbage whose __del__ makes a queued write from the collecting
     thread: the bystander object's collision flag, or its pair with one
     peer id. Off the main thread the write is queued
-    (native_combat._main_or_queue) and the drain replays it; on the main
+    (a typed record of THE OFF-MAIN QUEUE: collision_doors.h) and the drain
+    applies it; on the main
     thread it runs at once. An error is recorded, never
     lost in the __del__ (a pusher of a deleted field died silently once:
     T20 slice 20-M1's review)."""
@@ -352,22 +351,20 @@ def _arm(monkeypatch, churn):
         scene.bystander = ObjectClass()
         assert handle_of(scene.bystander) is not None
         # The drains' applications of the pushers' queued pushes, in order.
-        # An off-main `_main_or_queue` push is queued as native_combat.
-        # _run_queued (looked up when queued: the spy is what the entry
-        # holds) with the write's replay, and run by the drain on the
-        # main thread. Only the pushers' two writes are recorded: the
-        # bystander object's (which nothing else in this fight writes: the
-        # reference arm records none).
+        # An off-main door call is a typed record of THE OFF-MAIN QUEUE
+        # (T20 slice 20-J: no Python runs at its apply), applied by the
+        # drain on the main thread: seen through the queue's TEST-ONLY
+        # apply observer, (label, owner) per applied record. Only the
+        # pushers' two writes are recorded: the bystander object's (which
+        # nothing else in this fight writes: the reference arm records
+        # none).
         scene.drained = []
-        run_queued = nc._run_queued
 
-        def run_queued_spy(obj, arg, _orig=run_queued):
-            name = PUSHER_REPLAYS.get(arg[0].__name__)
-            if (threading.get_ident() == _MAIN and name is not None
-                    and obj is scene.bystander):
-                scene.drained.append((scene.tick, name))
-            return _orig(obj, arg)
-        mp.setattr(nc, "_run_queued", run_queued_spy)
+        def apply_observer(label, owner):
+            if (threading.get_ident() == _MAIN and label in PUSHER_FIELDS
+                    and owner is scene.bystander):
+                scene.drained.append((scene.tick, label))
+        _h.offmain_set_apply_observer(apply_observer)
         # Frees recorded off the main thread (the fight's own row tokens,
         # freed by a collection the churn thread made): the native record's
         # own off-main count (Stage 7e: a token's dealloc runs no Python, so
@@ -507,6 +504,7 @@ def _arm(monkeypatch, churn):
         finally:
             sys.setswitchinterval(switch)
             _h.combat_gil_probe_arm(False)
+            _h.offmain_set_apply_observer(None)
             if worker is not None:
                 worker.quit = True
                 worker.halt.set()

@@ -387,11 +387,13 @@ def test_a_store_write_refuses_during_the_released_walk(door):
 
 
 # ── a queued off-main write never lands over a newer main write (C-m2) ────
-# _main_or_queue's invariant (native_combat.py): the drain never writes an
-# older value over a newer main-thread write. SetCollisionsOn /
-# EnableCollisionsWith carry their state in their arguments, so each has a
-# replay that drops a queued write a later main-thread write to the same
-# key superseded (Track C fix round 1, ruling C-2).
+# The invariant of the deleted native_combat._main_or_queue, kept by the C
+# doors (collision_doors.h; T20 slice 20-J, Ruling CPA-83): the drain never
+# writes an older value over a newer main-thread write. SetCollisionsOn /
+# EnableCollisionsWith carry their state in their arguments, so each typed
+# record carries the key's supersede count and is dropped when a later
+# main-thread write to the same key superseded it (Track C fix round 1,
+# ruling C-2).
 
 def _offmain(monkeypatch, fn):
     """`fn()` as if on another thread (its doors queue for the drain)."""

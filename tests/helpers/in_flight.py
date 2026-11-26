@@ -190,6 +190,8 @@ TEST_SEAMS = (
     # THE DRAIN's bound (combat_drain.h; T20 slice 20-F2, F-8): None
     # restores PENDING_FREES_WARN.
     ("test_set_pending_frees_warn", (None,)),
+    # THE OFF-MAIN QUEUE's apply observer (offmain_queue.h; T20 slice 20-J).
+    ("offmain_set_apply_observer", (None,)),
     # The native kernel drivers' hook points (kernel_drivers.h THE DRIVER
     # HOOKS; T20 slice 20-I1a): no point named disarms every one.
     ("test_set_driver_hook", (None,)),

@@ -217,15 +217,15 @@ def test_ids_register_keys_the_object_by_its_own_id():
     assert ids.registered(-12345) is None
 
 
-def test_enable_collisions_with_names_the_peer_by_its_own_id(monkeypatch):
+def test_enable_collisions_with_names_the_peer_by_its_own_id():
+    # (Observed in the store since T20 slice 20-J: the door is C,
+    # collision_doors.h, and calls no Python a spy could replace.)
     from engine.appc import collision_state
-    seen = []
-    monkeypatch.setattr(collision_state, "set_collision_with",
-                        lambda obj, peer_id, on: seen.append(peer_id))
     a = App.ShipClass_Create("A")
     b = type("OddShip", (_OtherId, ShipClass), {})()
+    assert b.GetObjID() != b._obj_id
     a.EnableCollisionsWith(b, 0)
-    assert seen == [b._obj_id]
+    assert collision_state.disabled_ids(a) == frozenset((b._obj_id,))
 
 
 # ── F3 (OVR-1 fix round 1; Ruling OVR-16): a class-faking object ─────────

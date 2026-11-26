@@ -75,6 +75,7 @@
 #include "presentation_rng.h"
 #include "game_rng.h"
 #include "offmain_queue.h"
+#include "collision_doors.h"
 #include "combat_drain.h"
 #include "row_register.h"
 #include "store_offmain.h"
@@ -4515,8 +4516,9 @@ private:
 //       OFF-MAIN QUEUE (offmain_queue.h) and applied by the main thread's
 //       drain (THE DRAIN, combat_drain.h): the Set row's contact ids (an
 //       off-main door or hide), the id registry's findable write (a
-//       finalizer), SetCollisionsOn / EnableCollisionsWith
-//       (native_combat._main_or_queue), the set's frame (push_set_frame: a
+//       finalizer), SetCollisionsOn / EnableCollisionsWith (the C doors'
+//       typed records, collision_doors.h; T20 slice 20-J), the set's
+//       frame (push_set_frame: a
 //       mod thread's AddSet renames the set) and the damage entries below;
 //       no Python push queue is left (T20 slice 20-F2);
 //   [x] a queued record that meets a stale handle at the drain is logged
@@ -4568,9 +4570,9 @@ private:
 //       own doors already, debris_chunks.h) refuse inside a released
 //       compute (THE COMPUTE TRIPWIRE), and the SDK doors with a real
 //       off-main caller (a mod thread's SetCollisionsOn /
-//       EnableCollisionsWith) are @_main_or_queue in collision_state.py,
-//       so such a call is queued for THE DRAIN (combat_drain.h) and never
-//       reaches them off the main thread;
+//       EnableCollisionsWith) are C (collision_doors.h; T20 slice 20-J):
+//       off the main thread they queue a typed record for THE DRAIN
+//       (combat_drain.h) first and never reach the store there;
 //   [x] B1's state writers (final review W-5): combat_defensive_cloak_set
 //       / _reset (the controller state released Cloak reads),
 //       combat_nebula_reset (the tracker released Nebula reads),
@@ -22325,6 +22327,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return -1;
         });
     dauntless::host::offmain_queue::install(m);
+    // THE SDK COLLISION DOORS (collision_doors.h; T20 slice 20-J): their
+    // off-main records are the queue's CollOn / CollWith.
+    dauntless::host::collision_doors::install(m);
     // THE DRAIN and the deferred frees (combat_drain.h; T20 slice 20-F2).
     dauntless::host::combat_drain::install(m);
     // ROW REGISTRATION and THE PENDING LIST (row_register.h).

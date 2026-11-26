@@ -119,6 +119,9 @@ bool is_live(PyObject* chunk);
 const dauntless::combat::ChunkRow* record_of(PyObject* chunk);
 // `o` is a DebrisChunk (a DebrisChunkBase instance). No error set.
 bool is_chunk(PyObject* o);
+// chunk_key(o) as an int: the live record's key, -1 for a released chunk or
+// any other object. No Python runs, no error set (collision_doors.cc).
+std::int64_t key_of(PyObject* o);
 // The set doors' write of a chunk's containing set (the object, kept in
 // `_cset`, and its handle in the record). 0, or -1 with the error.
 int set_containing_set(PyObject* chunk, PyObject* s);

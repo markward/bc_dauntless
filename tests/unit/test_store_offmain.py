@@ -218,7 +218,8 @@ def test_held_compute_never_sees_a_thread_write():
 
 
 # ── never an older value over a newer main write (final review W-3) ────────
-# _main_or_queue's rule (native_combat.py) and collision_state's C-2: a
+# The deleted native_combat._main_or_queue's rule and the collision doors'
+# C-2 (collision_doors.h; T20 slice 20-J): a
 # queued absolute write lands at the drain only if no main-thread door write
 # to that slot's position (or rotation) came after it was queued. A queued
 # write that lands does not count, so queued writes still land in order; a

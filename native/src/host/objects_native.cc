@@ -12,6 +12,7 @@
 #include "ai_teardown_native.h"
 #include "countdown_walks.h"
 #include "callout.h"
+#include "collision_doors.h"
 #include "cxx_errors.h"
 #include "damage_queues.h"
 #include "event_bus.h"
@@ -2369,7 +2370,9 @@ PyObject* get_cloned_model_radius(PyObject* self, PyObject*) {
 }
 
 PyObject* set_collisions_on(PyObject* self, PyObject* v) {
-    return call_mod_none("engine.appc.collision_state", "set_collisions_on", {self, v});
+    // The C door (collision_doors.h; T20 slice 20-J, Ruling CPA-83).
+    if (dauntless::host::collision_doors::set_collisions_on(self, v) < 0) return nullptr;
+    Py_RETURN_NONE;
 }
 
 PyObject* can_collide(PyObject* self, PyObject*) {
@@ -2388,10 +2391,11 @@ PyObject* enable_collisions_with(PyObject* self, PyObject* const* args, Py_ssize
         return nullptr;
     PyObject* oid = dauntless::host::object_ids::obj_id(args[0]);  // the C function (Ruling OVR-1)
     if (oid == nullptr) return nullptr;
-    PyObject* out =
-        call_mod_none("engine.appc.collision_state", "set_collision_with", {self, oid, args[1]});
+    // The C door (collision_doors.h; T20 slice 20-J, Ruling CPA-83).
+    const int rc = dauntless::host::collision_doors::set_collision_with(self, oid, args[1]);
     Py_DECREF(oid);
-    return out;
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
 }
 
 PyObject* disable_glow_alpha_maps(PyObject* self, PyObject*) {
