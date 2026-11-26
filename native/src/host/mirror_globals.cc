@@ -86,6 +86,22 @@ std::int64_t player_handle() {
     return h;
 }
 
+// push_player(): THE MAIN-THREAD RULE first; nothing before configure()
+// (native_combat._enabled is True, by name); the player's handle into the
+// mirror's player global (combat_set_player's check: -1 or an Object row).
+void push_player() {
+    main_only("push_player");
+    Ref nc = own(co::module("engine.appc.native_combat"));
+    Ref enabled = attr(nc.p, "_enabled");
+    if (enabled.p != Py_True) return;
+    const std::int64_t h = player_handle();
+    if (h != -1 && (h < 0 || cb::Mirror::kind_of(h) != cb::Kind::Object)) {
+        PyErr_SetString(PyExc_ValueError, "combat_set_player: not an Object handle or -1");
+        throw py::error_already_set();
+    }
+    cb::mirror().set_global_i(cb::Global::player_handle, h);
+}
+
 // ── THE GLOBALS TABLE ───────────────────────────────────────────────────────
 
 // What a row does. Every module is bound by an kImport row where the
@@ -400,6 +416,14 @@ void install(py::module_& m) {
           "native_combat.push_globals (its alias): every dial, flag and constant read BY NAME "
           "from its Python home and pushed (mirror_globals.h THE GLOBALS TABLE). The main "
           "thread only; nothing before configure().");
+    m.def("player_push", [] { push_player(); },
+          "native_combat.push_player (its alias): the current game's player (its `_player` "
+          "field, never GetPlayer) into the mirror's player global as its Object handle, -1 "
+          "for none. The main thread only; nothing before configure().");
+    m.def("player_current",
+          [] { return py::reinterpret_steal<py::object>(current_player().release()); },
+          "The current game's player, from its `_player` field (never GetPlayer: the Appc "
+          "contract), or None (native_combat._push_extras' test).");
     m.def("test_globals_pushes", [] { return g_pushes; },
           "TEST-ONLY: push_globals' bodies entered past the thread check, since the process "
           "began (compare deltas).");

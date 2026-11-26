@@ -267,13 +267,38 @@ def _refused_before_any_binding(monkeypatch, fn):
     assert _h.offmain_pending() == []
 
 
-def test_push_player_is_refused_off_main_before_any_binding(monkeypatch):
-    _refused_before_any_binding(monkeypatch, nc.push_player)
-    with monkeypatch.context() as mp:           # the main thread: it writes
-        rec = _Recorder(_h)
-        mp.setattr(nc, "_h", rec)
-        nc.push_player()
-        assert "combat_set_player" in rec.calls
+class _CountedGame:
+    """A current game whose `_player` field read is counted (the push's
+    first read after its checks: engine.core.game._current_game, by name)."""
+
+    def __init__(self, player):
+        self._p, self.reads = player, 0
+
+    @property
+    def _player(self):
+        self.reads += 1
+        return self._p
+
+
+def test_push_player_is_refused_off_main_before_any_read(monkeypatch):
+    """push_player is C (mirror_globals.h; T20 slice 20-I3b): off the main
+    thread it refuses FIRST -- the game's player field is never read, the
+    mirror's player global unchanged; on it, the field is read once and
+    the handle written."""
+    from engine.core import game
+    ship = App.ShipClass_Create("Pushed player")
+    g = _CountedGame(ship)
+    monkeypatch.setattr(game, "_current_game", g)
+    _h.combat_set_player(-1)
+    out = _on_thread(nc.push_player)
+    assert type(out.get("error")) is RuntimeError, out
+    assert str(out["error"]).startswith("push_player: off the main thread")
+    assert g.reads == 0
+    assert _h.combat_dump_globals()["player_handle"] == -1
+    assert _h.offmain_pending() == []
+    nc.push_player()                            # the main thread: it writes
+    assert g.reads == 1
+    assert _h.combat_dump_globals()["player_handle"] == handle_of(ship)
 
 
 def _game_with_player(name):
@@ -350,16 +375,28 @@ def test_a_field_push_off_main_is_refused_and_writes_nothing(which):
         assert type(out.get("error")) is RuntimeError, out
         assert "off the main thread" in str(out["error"]), out
         assert _field_dump() == before
-        # native_combat's forwarders refuse the same way (far_tier swallows
-        # and logs it: native then finds its copy stale and asks the Python).
+        # far_tier's own writers call the bindings (T20 slice 20-I3b: the
+        # native_combat forwarders went): off the main thread they swallow
+        # the refusal and log it (native then finds its copy stale and asks
+        # the Python), writing nothing.
+        from engine.rocks import far_tier
+        far_tier._belt_cache["Another"] = []
         py = {
-            "tiles": lambda: nc.push_field_tiles([]),
-            "tiles_none": lambda: nc.push_field_tiles(None),
-            "belt": lambda: nc.push_field_belt("Another", []),
-            "clear": nc.clear_field,
+            "tiles": lambda: far_tier._push_native_tiles([]),
+            "tiles_none": lambda: far_tier._push_native_tiles(far_tier._UNSET),
+            "belt": lambda: far_tier._push_belt("Another"),
+            "clear": far_tier._clear_native_field,
         }
-        out = _on_thread(py[which])
-        assert type(out.get("error")) is RuntimeError, out
+        swallowed = []
+        real_swallow = far_tier._swallow
+        far_tier._swallow = lambda what, e: swallowed.append(type(e))
+        try:
+            out = _on_thread(py[which])
+        finally:
+            far_tier._swallow = real_swallow
+            far_tier._belt_cache.pop("Another", None)
+        assert "error" not in out, out
+        assert swallowed == [RuntimeError]
         assert _field_dump() == before
         calls[which]()                          # the main thread still can
         assert _field_dump() != before
@@ -371,7 +408,7 @@ def test_push_art_detached_is_refused_off_main():
     ship = App.ShipClass_Create("Detached")
     before = repr(_h.combat_dump(handle_of(ship)))
     ship.__dict__["_parts_detached"] = {"wing"}
-    _refused(lambda: nc.push_art_detached(ship))
+    _refused(lambda: _h.part_push_art_detached(ship))
     assert repr(_h.combat_dump(handle_of(ship))) == before
     ship.__dict__["_parts_detached"] = None
 

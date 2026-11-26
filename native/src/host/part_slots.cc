@@ -74,6 +74,9 @@ struct State {
     // part_slot's entries (TEST ONLY: test_part_state()["part_slot_calls"],
     // the CC-5 spies' gate).
     std::uint64_t part_slot_calls = 0;
+    // push_art_detached's bodies past the thread check (TEST ONLY:
+    // test_part_state()["art_detached_pushes"], the CC-5 spies' gate).
+    std::uint64_t art_detached_pushes = 0;
     // The handles test_part_state's setters wrote (its seam clear forgets
     // them: tests/helpers/in_flight.py TEST_SEAMS).
     std::unordered_set<std::int64_t> test_written;
@@ -189,6 +192,7 @@ py::dict read_state() {
     const std::uint64_t mount_pushes = s.mount_pushes;
     const std::int64_t last_mount_push = s.last_mount_push;
     const std::uint64_t part_slot_calls = s.part_slot_calls;
+    const std::uint64_t art_detached_pushes = s.art_detached_pushes;
     std::vector<std::pair<std::int64_t, Ref>> names;
     names.reserve(s.slot_names.size());
     for (auto& [h, t] : s.slot_names) names.emplace_back(h, borrow(t));
@@ -206,6 +210,7 @@ py::dict read_state() {
     out["mount_pushes"] = mount_pushes;
     out["last_mount_push"] = last_mount_push;
     out["part_slot_calls"] = part_slot_calls;
+    out["art_detached_pushes"] = art_detached_pushes;
     py::dict d_names;
     for (auto& [h, t] : names) d_names[py::int_(h)] = py::reinterpret_borrow<py::object>(t.p);
     out["slot_names"] = d_names;
@@ -778,6 +783,45 @@ void push_mount_order(PyObject* ship) {
     bump();
 }
 
+// push_art_detached(ship): `ship`'s severed part names into its Object row
+// (the deleted native_combat.push_art_detached, statement for statement):
+// the thread FIRST; the handle (an Object row, else nothing); `names =
+// ship.__dict__.get("_parts_detached") or ()`; `[str(n) for n in names]`,
+// [] on a TypeError; the row write.
+void push_art_detached(PyObject* ship) {
+    main_only("push_art_detached");
+    st().art_detached_pushes += 1;
+    const std::int64_t h = dauntless::host::native_base::handle_of(ship);
+    if (h < 0 || !cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object))) return;
+    Ref d = own(PyObject_GetAttr(ship, nm("__dict__")));
+    Ref names;
+    if (PyDict_CheckExact(d.p)) {
+        PyObject* v = PyDict_GetItemWithError(d.p, nm("_parts_detached"));  // borrowed
+        if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
+        names = v == nullptr ? borrow(Py_None) : borrow(v);
+    } else {
+        names = own(PyObject_CallMethod(d.p, "get", "O", nm("_parts_detached")));
+    }
+    if (!ks::truth(names.p)) names = own(PyTuple_New(0));
+    std::vector<std::string> out;
+    try {
+        Ref it = own(PyObject_GetIter(names.p));
+        while (PyObject* raw = PyIter_Next(it.p)) {
+            Ref n(raw);
+            Ref s = own(PyObject_Str(n.p));
+            Py_ssize_t len = 0;
+            const char* c = PyUnicode_AsUTF8AndSize(s.p, &len);
+            if (c == nullptr) throw py::error_already_set();
+            out.emplace_back(c, static_cast<std::size_t>(len));
+        }
+        if (PyErr_Occurred()) throw py::error_already_set();
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_TypeError)) throw;
+        out.clear();
+    }
+    mirror_write([&] { cb::mirror().set_art_detached(h, std::move(out)); });
+}
+
 // art_after_step(ship, h, flipped): after the articulation walk, the names
 // recorded for a ship whose leaf is known (only when not recorded yet), and
 // on a flag flip the hull pieces re-synced (by name).
@@ -890,6 +934,8 @@ int push_posed_c(PyObject* ship) { return as_c([&] { push_posed(ship); }); }
 
 int push_mount_order_c(PyObject* ship) { return as_c([&] { push_mount_order(ship); }); }
 
+int push_art_detached_c(PyObject* ship) { return as_c([&] { push_art_detached(ship); }); }
+
 void resolve_stale_parts(PyObject* ships) { resolve_stale(ships); }
 
 void install(py::module_& m) {
@@ -944,7 +990,8 @@ void install(py::module_& m) {
           py::arg("discard_pending") = py::none(), py::arg("clear_resolved") = false,
           py::arg("forget_test_writes") = false,
           "TEST-ONLY: THE PART STATE {gen, epoch, swept, slot_names, resolved, pending (a set), "
-          "leafed (the live entries), mount_pushes, last_mount_push, part_slot_calls}, read before any Python runs; or, with a setter, written "
+          "leafed (the live entries), mount_pushes, last_mount_push, part_slot_calls, "
+          "art_detached_pushes}, read before any Python runs; or, with a setter, written "
           "(set_slot_names {h: names}, add_pending h, discard_pending h, clear_resolved, "
           "forget_test_writes: the handles the setters named forgotten).");
     m.def("test_part_leaf_known",
@@ -982,6 +1029,10 @@ void install(py::module_& m) {
     m.def("part_resolve", [](py::handle ship) { resolve(ship.ptr()); }, py::arg("ship"),
           "native_combat.resolve_part_slots (its alias): every subsystem's part slot resolved "
           "and pushed, stamped with the generation.");
+    m.def("part_push_art_detached", [](py::handle ship) { push_art_detached(ship.ptr()); },
+          py::arg("ship"),
+          "The ship's severed part names (`_parts_detached`) into its Object row (the deleted "
+          "native_combat.push_art_detached): the main thread only.");
     m.def("part_push_mount_order", [](py::handle ship) { push_mount_order(ship.ptr()); },
           py::arg("ship"),
           "native_combat.push_mount_order (its alias): the ship's mount order pushed, its "

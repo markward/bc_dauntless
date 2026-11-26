@@ -154,8 +154,22 @@ def _normalise(calls):
 
     out = []
     for name, args, result in calls:
-        if name == "handle_of":
-            continue        # a handle read (an instance-dict read before Task 5)
+        if name in ("handle_of", "player_current"):
+            # A handle read (an instance-dict read before Task 5); the
+            # current game's player field (T20 slice 20-I3b: the deleted
+            # native_combat._current_player made no host call).
+            continue
+        if name == "part_push_art_detached":
+            # T20 slice 20-I3b: the severed names' push is C (part_slots.h),
+            # ONE entry; put back as the deleted Python's call: for an Object
+            # row, combat_set_art_detached(h, [str(n) for n in names]).
+            h = handle_of(args[0])
+            if isinstance(h, int) and (h >> nc._KIND_SHIFT) == nc._kind(
+                    "Object"):
+                names = args[0].__dict__.get("_parts_detached") or ()
+                out.append(("combat_set_art_detached", handle(h),
+                            tuple(str(n) for n in names), value(result)))
+            continue
         if name in _ID_CALLS:
             out.append((name, obj(args[0]), value(result)))
             continue
@@ -302,7 +316,16 @@ def _registration_as_python(seq):
     each `native_register` entry the host calls `_register_row` made at
     that place, in its order -- the row, its bind, the set index's handle
     and, for an Object, the render roster's. The 20-E evidence: nothing but
-    WHO makes these four calls changed."""
+    WHO makes these four calls changed.
+
+    An Object's entry also gets back the part bookkeeping's leaf read
+    (the deleted native_combat._part_registered -> _leaf_known ->
+    `art_leaf(obj)`, right after the render roster's handle): T20 slice
+    20-I3a made it C (part_slots.h registered_c), so it no longer passes
+    through `_h`. Its answer was None for every ship of this world (no
+    hardpoint leaf at registration): with it put back the sequence is the
+    pinned one, call for call (found in T20 slice 20-I3b, which touched
+    this file; the pin had been red since 20-I3a's commit C1)."""
     out = []
     for c in seq:
         if c[0] != "native_register":
@@ -314,6 +337,7 @@ def _registration_as_python(seq):
         out.append(("set_index_set_handle", type_name, h, None))
         if kind == "Object":
             out.append(("render_roster_rehandle", type_name, h, None))
+            out.append(("art_leaf", h, None))
     return out
 
 

@@ -573,6 +573,103 @@ def test_the_first_detached_read_pushes_the_posed_flag_and_table():
     assert _h.combat_dump(h)["has_posed_parts"] == 1
 
 
+# ── THE SEVERED NAMES (T20 slice 20-I3b, commit C6) ─────────────────────────
+# push_art_detached is C (part_slots.h): death's first detached read,
+# breakup's sever and reset_ship call it directly, each in the deleted
+# by-name call's place. The order is pinned by a by-name spy on the real
+# hull_bounds.push_native_pieces, gated on the C push's own counter.
+
+def _pushes_of_names():
+    return _h.test_part_state()["art_detached_pushes"]
+
+
+def _spy_pieces(monkeypatch, h, seen):
+    """hull_bounds.push_native_pieces (by name) records the row's severed
+    names at its call, once a names push has run since it was armed."""
+    from engine.appc import hull_bounds
+    real = hull_bounds.push_native_pieces
+    armed = _pushes_of_names()
+
+    def spy(*a, **k):
+        seen.append((_pushes_of_names() - armed,
+                     _h.combat_dump(h)["art_detached"]))
+        return real(*a, **k)
+    monkeypatch.setattr(hull_bounds, "push_native_pieces", spy)
+
+
+def test_the_first_detached_read_pushes_the_severed_names():
+    from engine.appc import part_severance
+    ship, h = _rigged("DetachedNames")
+    _h.combat_set_art_detached(h, ["stale"])
+    before = _pushes_of_names()
+    assert part_severance.detached_parts(ship) == set()
+    assert _pushes_of_names() == before + 1
+    assert _h.combat_dump(h)["art_detached"] == []
+
+
+def test_sever_pushes_the_names_before_the_hull_pieces(monkeypatch):
+    from engine.appc import part_detach_render, part_severance
+    monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
+    ship, h = _rigged("Severed")
+    part_severance.detached_parts(ship)
+    seen = []
+    _spy_pieces(monkeypatch, h, seen)
+    assert part_severance.sever(ship, -1, "left wing") == "left wing"
+    assert seen == [(1, ["left wing"])]
+
+
+def test_reset_ship_syncs_the_hull_pieces_before_the_names(monkeypatch):
+    from engine.appc import part_detach_render, part_severance
+    monkeypatch.setattr(part_detach_render, "detach", lambda *a: None)
+    ship, h = _rigged("Reset")
+    part_severance.sever(ship, -1, "left wing")
+    seen = []
+    _spy_pieces(monkeypatch, h, seen)
+    part_severance.reset_ship(ship)
+    assert seen == [(0, ["left wing"])]
+    assert _h.combat_dump(h)["art_detached"] == []
+
+
+class _Names:
+    """A severed-part collection whose iteration raises TypeError."""
+
+    def __bool__(self):
+        return True
+
+    def __iter__(self):
+        raise TypeError("not names")
+
+
+def test_push_art_detached_writes_the_names_as_strs():
+    ship, h = _rigged("Names")
+    ship.__dict__["_parts_detached"] = {"b wing", 7}
+    _h.part_push_art_detached(ship)
+    assert _h.combat_dump(h)["art_detached"] == ["7", "b wing"]
+    ship.__dict__["_parts_detached"] = _Names()        # TypeError: []
+    _h.part_push_art_detached(ship)
+    assert _h.combat_dump(h)["art_detached"] == []
+    ship.__dict__["_parts_detached"] = {"a"}
+    _h.part_push_art_detached(ship)
+    ship.__dict__["_parts_detached"] = None            # None: ()
+    _h.part_push_art_detached(ship)
+    assert _h.combat_dump(h)["art_detached"] == []
+    ship.__dict__["_parts_detached"] = None
+
+
+def test_push_art_detached_checks_the_thread_before_its_handle():
+    nc._unconfigure()
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:
+        with pytest.raises(RuntimeError,
+                           match="^push_art_detached: off the main thread"):
+            _h.part_push_art_detached(object())     # no row: the early out
+        with pytest.raises(RuntimeError,
+                           match="^push_player: off the main thread"):
+            nc.push_player()                        # unconfigured
+    finally:
+        _h.test_set_main_ident(None)
+
+
 # ── THE SWEEP (commit C3) ───────────────────────────────────────────────────
 
 def test_the_sweep_is_the_c_entry_and_the_python_scan_is_gone():

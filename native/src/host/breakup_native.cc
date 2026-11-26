@@ -946,10 +946,10 @@ PyObject* sever(PyObject* ship, PyObject* iid, PyObject* part_name) {
         if (!d || PySet_Add(d.get(), part_name) < 0) return nullptr;
     }
     // The table's detached bits (part_slots.h's push; T20 slice 20-I3a), then
-    // the row's severed names and the hull pieces (by name).
-    if (part_slots::push_posed_c(ship) < 0 ||
-        push(ship, {{"engine.appc.native_combat", "push_art_detached"},
-                    {"engine.appc.hull_bounds", "push_native_pieces"}}) < 0)
+    // the row's severed names (part_slots.h; 20-I3b) and the hull pieces (by
+    // name).
+    if (part_slots::push_posed_c(ship) < 0 || part_slots::push_art_detached_c(ship) < 0 ||
+        push(ship, {{"engine.appc.hull_bounds", "push_native_pieces"}}) < 0)
         return nullptr;
     Ref killed(destroy_subsystems_on_part(ship, part_name, iid));
     if (!killed || silence_emitters_on(ship, part_name, killed.get(), iid) < 0) return nullptr;
@@ -1127,8 +1127,7 @@ PyObject* py_reset_ship(PyObject*, PyObject* ship) {
     for (const char* attr : {"_part_damage", "_parts_detached"})
         if (PyObject_SetAttrString(ship, attr, Py_None) < 0 && pass() < 0) return nullptr;
     if (push(ship, {{"engine.appc.hull_bounds", "push_native_pieces"}}) < 0 ||
-        part_slots::push_posed_c(ship) < 0 ||
-        push(ship, {{"engine.appc.native_combat", "push_art_detached"}}) < 0)
+        part_slots::push_posed_c(ship) < 0 || part_slots::push_art_detached_c(ship) < 0)
         return nullptr;
     Py_RETURN_NONE;
 }

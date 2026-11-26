@@ -1109,10 +1109,10 @@ def forget_rows() -> None:
 #   whole (_dmg_defer). A queued write lands what the object holds AT THE DRAIN,
 #   or is dropped when a later main-thread write superseded it: a
 #   main-thread write in between must not be undone. EVERY OTHER mirror
-#   push here REFUSES off the main thread (_main_only, and the explicit
-#   checks in bump_part_gen, _leaf_learned, push_player and
-#   push_art_detached): RuntimeError, the check first, nothing written or
-#   counted. Their C callers refuse first, so this guards direct callers.
+#   push REFUSES off the main thread (_main_only here; the C doors --
+#   bump_part_gen, the part state's, push_globals, push_player,
+#   push_art_detached, repush_set_frames -- check first themselves):
+#   RuntimeError, the check first, nothing written or counted.
 #
 # drain() applies them, frees first, each in recorded order. Drain points:
 # the start of each kernel session (no-op while one is open: a nested
@@ -1692,8 +1692,8 @@ def _push_extras(obj, h) -> None:
         # pose state are the record's members (C runtime phase 2 Task 16):
         # a parked record moved into the row with them (objects_native.cc
         # unpark).
-        push_art_detached(obj)
-        if obj is _current_player() and _h.handle_of(obj) is not None:
+        _h.part_push_art_detached(obj)
+        if obj is _h.player_current() and _h.handle_of(obj) is not None:
             push_player()
     elif k == _kind("Subsystem"):
         # A pulse cannon's module params are pushed by _push_all AFTER the
@@ -1801,35 +1801,10 @@ FRAME_UNRESOLVED = _h.FRAME_UNRESOLVED
 # _CONSTANTS, _TRACTOR_CONSTANTS, _WEAPON_CONSTANTS and _globals were here.
 
 
-# ── far_tier's field inputs (Stage 5b Task 6, spec B9 / plan P1) ───────────
-#
-# The native subsystems_hidden (host_bindings.cc `fieldstr`) reads far_tier's
-# tile sources and its one-system belt cache from copies far_tier pushes at
-# every writer (_push_sources, reset, _fill_belt). Each push keeps the very
-# list object; the native side compares it with far_tier's live attribute at
-# the call, so an assignment that skipped a writer is seen as stale and
-# answered by the Python (counted). Not mirror state: pushed whether or not
-# the mirror is live. The callers swallow a failure (far_tier). Our design.
-
-def push_field_tiles(tiles) -> None:
-    """far_tier._tiles changed: the list, or None for its _UNSET."""
-    if _h is not None:
-        _h.combat_field_push_tiles(tiles)
-
-
-def push_field_belt(system: str, sources) -> None:
-    """far_tier._belt_cache[system] was filled with `sources`. The system's
-    Profile handle (its set rows' `profile`) goes with it, read by the
-    binding from THE PROFILE TABLE (set_frames.h), REF_NONE while no set of
-    the system has resolved one."""
-    if _h is not None:
-        _h.combat_field_push_belt(system, sources)
-
-
-def clear_field() -> None:
-    """far_tier.reset: no tiles (_UNSET) and no belt."""
-    if _h is not None:
-        _h.combat_field_clear()
+# (far_tier's field inputs -- its tiles and one-system belt -- are pushed by
+# far_tier itself through the combat_field_* bindings since T20 slice
+# 20-I3b; the deleted push_field_tiles / push_field_belt / clear_field
+# forwarders were here.)
 
 
 #: Push every dial, flag and constant (THE GLOBALS TABLE, mirror_globals.h).
@@ -1859,52 +1834,16 @@ push_globals = _h.globals_push
 # The warp flag is mirrored already (_warp_engine_subsystem / _warp_state).
 
 
-def _current_player():
-    """The current game's player, the one the native articulation step's
-    player rule reads (as the deleted Python ``_is_player`` did; frozen in
-    tests/helpers/oracle_articulation.py), from the field (an overridden
-    GetPlayer is not read: the Appc contract)."""
-    from engine.core import game
-    g = game._current_game
-    return None if g is None else getattr(g, "_player", None)
-
-
-def _player_handle() -> int:
-    """The player's Object row handle, -1 for no player, or for one with no
-    Object row (a test fake, or a test's forget_rows: since Stage 3e deleted
-    _drop, a live player never loses its row, so no push is owed for it)."""
-    p = _current_player()
-    if p is None:
-        return -1
-    h = _h.handle_of(p) if hasattr(p, "__dict__") else None
-    if type(h) is not int or (h >> _KIND_SHIFT) != _kind("Object"):
-        return -1
-    return h
-
-
-def push_player() -> None:
-    """The current game's player changed (Game.SetPlayer on it, a switch
-    of the current game) or its row registered: push its handle."""
-    _refuse_off_main("push_player")
-    if _enabled is not True:
-        return
-    _h.combat_set_player(_player_handle())
-
-
-def push_art_detached(ship) -> None:
-    """`ship`'s severed part names (part_severance: `_parts_detached`,
-    None or a set of names) into its Object row: sever and reset_ship call
-    this after each change."""
-    _refuse_off_main("push_art_detached")
-    h = _h.handle_of(ship)
-    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-        return
-    names = ship.__dict__.get("_parts_detached") or ()
-    try:
-        names = [str(n) for n in names]
-    except TypeError:
-        names = []
-    _call(ship, _h.combat_set_art_detached, h, names)
+# THE PLAYER and the severed names are C since T20 slice 20-I3b: the
+# current game's `_player` FIELD (never GetPlayer: the Appc contract) and
+# its Object row handle (native/src/host/mirror_globals.h; read by
+# `_h.player_current()`), and a ship's `_parts_detached` names into its row
+# (part_slots.h push_art_detached: death's first detached read, breakup's
+# sever and reset_ship call it directly). The deleted _current_player,
+# _player_handle and push_art_detached were here. push_player stays bound to
+# the C door (CC-1): engine/core/game.py calls it by attribute. Off the
+# main thread each refuses FIRST.
+push_player = _h.player_push
 
 
 # ── The articulation step's state (Stage 3c Tasks 12-13; mirror.h

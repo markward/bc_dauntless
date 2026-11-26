@@ -165,6 +165,9 @@ OFF_MAIN = [
     ("set_frames_forget", lambda: _h.set_frames_forget()),
     # THE GLOBALS TABLE (mirror_globals.h; T20 slice 20-I3b commit C5).
     ("push_globals", lambda: _h.globals_push()),
+    # The player and the severed names (T20 slice 20-I3b commit C6).
+    ("push_player", lambda: _h.player_push()),
+    ("push_art_detached", lambda: _h.part_push_art_detached(_armed_parts.ship)),
 ]
 
 
@@ -308,8 +311,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # The mirror's globals armed: one no push leaves as it found it.
     _h.combat_set_globals({"PHASER_MAX_RANGE_GU": 98765.0})
     globals_ = _h.combat_dump_globals()
-    # THE PART STATE armed last (a feed's sweep above would trim it).
+    # THE PART STATE armed last (a feed's sweep above would trim it); its
+    # ship's severed names armed in its row (no door may rewrite them).
     parts = _armed_parts()
+    _armed_parts.ship.__dict__["_parts_detached"] = {"armed wing"}
+    _h.combat_set_art_detached(_armed_parts.h, ["stale"])
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -334,6 +340,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.test_part_state() == parts
     assert _profiles_read() == profiles
     assert _h.combat_dump_globals() == globals_
+    assert _h.combat_dump(_armed_parts.h)["art_detached"] == ["stale"]
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)
     _armed_parts.ship = None

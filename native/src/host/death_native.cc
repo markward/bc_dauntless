@@ -392,13 +392,9 @@ PyObject* detached_parts(PyObject* ship) {
         return d.release();
     }
     // The table's detached bits (part_slots.h's push; T20 slice 20-I3a), then
-    // the row's severed names (native_combat.push_art_detached, by name until
-    // 20-I3b).
-    if (part_slots::push_posed_c(ship) < 0) return nullptr;
-    {
-        Ref r(call_mod("engine.appc.native_combat", "push_art_detached", {ship}));
-        if (!r) return nullptr;
-    }
+    // the row's severed names (part_slots.h push_art_detached; 20-I3b).
+    if (part_slots::push_posed_c(ship) < 0 || part_slots::push_art_detached_c(ship) < 0)
+        return nullptr;
     return d.release();
 }
 

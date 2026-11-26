@@ -1664,7 +1664,9 @@ _KERNEL_SITE_FLOORS = {
     # hull_bounds.sync_native_pieces and physical_parents.property_of by
     # name (I3-1); ShipClass / TGPoint3; GetSubsystems / GetPosition through
     # c_call0 (and the double's hasattr probe); a TGPoint3's x / y / z.
-    "native/src/host/part_slots.cc": (22, 1),
+    # (T20 slice 20-I3b, commit C6: push_art_detached's ship.__dict__ read
+    # and its .get on a dict that is no exact dict.)
+    "native/src/host/part_slots.cc": (24, 1),
     # THE SET FRAMES AND THE PROFILE TABLE (T20 slice 20-I3b): frames.
     # frame_of, resolve.map_of, native_combat._log_once / unregister_handle
     # / available by name (callout.h); the frame's, map's, bodies' and
@@ -1674,8 +1676,9 @@ _KERNEL_SITE_FLOORS = {
     # THE GLOBALS TABLE (T20 slice 20-I3b, commit C5): each module bound
     # where the Python imported it, the rows' attributes (kRows data,
     # UNRESOLVED_ALLOW), native_combat._enabled, the current game's
-    # _current_game / _player / __dict__, a dial's get.
-    "native/src/host/mirror_globals.cc": (18, 0),
+    # _current_game / _player / __dict__, a dial's get. (Commit C6:
+    # push_player's native_combat._enabled.)
+    "native/src/host/mirror_globals.cc": (20, 0),
 }
 
 

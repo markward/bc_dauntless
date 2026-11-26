@@ -104,6 +104,14 @@ PyObject* slot_names_of(std::int64_t h);
 // severance's pushes).
 int push_posed_c(PyObject* ship);
 
+// push_art_detached(ship): the ship's severed part names (part_severance's
+// `_parts_detached`, None or a set of names) into its Object row (the
+// deleted native_combat.push_art_detached; T20 slice 20-I3b): THE
+// MAIN-THREAD RULE first; nothing for a ship with no Object row; names that
+// cannot be made strs (TypeError) push []. Death's first detached read,
+// breakup's sever and reset_ship call it after the posed push.
+int push_art_detached_c(PyObject* ship);
+
 // push_mount_order(ship): the mount order pushed, the ship's stamp dropped,
 // then a bump (ships_native's slot write, AddChildSubsystem, registration's
 // second pass).
