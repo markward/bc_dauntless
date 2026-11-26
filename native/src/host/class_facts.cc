@@ -224,11 +224,11 @@ int answer(Answer a, PyObject* cls) {
         if (s.tag == tag && (s.decided & (1u << a)) != 0) return s.value[a];
     }
     const int v = decide(a, cls);
-    memo().decided += 1;
-    if (tag == 0 || dauntless::host::type_tag(t) != tag) return v;
     const int main = dauntless::host::store_offmain::on_main_thread();
     if (main < 0) throw py::error_already_set();
-    if (main == 0) return v;  // another thread remembers nothing
+    if (main == 0) return v;  // another thread writes nothing (the counter too)
+    memo().decided += 1;
+    if (tag == 0 || dauntless::host::type_tag(t) != tag) return v;
     Slot& s = memo().slots[tag % kSlots];
     if (s.tag != tag) s = Slot{tag, 0u, {}};
     s.value[a] = v;
@@ -344,7 +344,14 @@ int weapon_kind(PyObject* cls) {
     return k;
 }
 
-int weapon_kind_of(PyObject* obj) { return weapon_kind(reinterpret_cast<PyObject*>(Py_TYPE(obj))); }
+int weapon_kind_of(PyObject* obj) {
+    // The type held across the decision, which can run Python (CPA-66; as
+    // subsystem_facts holds it).
+    PyObject* cls = Py_NewRef(reinterpret_cast<PyObject*>(Py_TYPE(obj)));
+    const int k = weapon_kind(cls);
+    Py_DECREF(cls);
+    return k;
+}
 
 int forget() {
     return as_c([] {

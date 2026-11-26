@@ -58,7 +58,8 @@
 // reference (a class a test defines is freed once the test drops it).
 // forget() empties it (native_combat.reset(): the deleted caches' clears).
 // A type with no valid tag is decided at every ask. Only the main thread
-// writes the memo; another thread's ask decides and writes nothing.
+// writes the memo (and the TEST-ONLY decisions counter); another thread's
+// ask decides and writes nothing.
 //
 // THE MAIN-THREAD RULE: write() and forget() refuse off the main thread
 // FIRST: RuntimeError "<door>: off the main thread (the main thread only);
@@ -78,8 +79,9 @@
 //   test_class_facts_of_class(cls) -> {weapon_kind, dmg_class, power_kind,
 //                               is_repair_bay, warp_in_kind}   TEST ONLY
 //   test_class_facts_counts() -> {"decided": n, "written": n}  TEST ONLY:
-//                               per-type decisions made and rows written,
-//                               for the process (never cleared)
+//                               per-type decisions made on the main thread
+//                               and rows written, for the process (never
+//                               cleared)
 //
 // Every function: the GIL held.
 #pragma once

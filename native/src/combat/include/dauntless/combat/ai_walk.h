@@ -341,7 +341,7 @@ inline constexpr int64_t kPsNormal = 0, kPsSkipActive = 1, kPsSkipDormant = 2,
                          kPsDone = 3, kPsInvalid = 4;
 inline constexpr double kDyingThreshold = 1.0e6;  // R12: objects.py DYING_THRESHOLD
 
-// The row's `ain_kind` (aitree.cc kind_of; native_combat._flags).
+// The row's `ain_kind` (aitree.cc kind_of; ai_native_objects.cc's class facts).
 enum class NodeKind : int64_t {
     NotStock, Plain, PriorityList, Sequence, Random, Conditional, Preprocessing, Builder
 };

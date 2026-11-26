@@ -111,8 +111,9 @@ enum class FieldType : int32_t {
 
 enum class Field : int32_t {
     // Object: constructor data (read-only) and class flags (isinstance facts
-    // computed at registration, native_combat._flags: is_rock, is_meta_nebula
-    // here; is_damageable and is_ship_class below; Stage 3e spec §3)
+    // computed at registration, the host's class_facts.h: is_meta_nebula
+    // here; is_damageable and is_ship_class below; Stage 3e spec §3; the
+    // rock flag is the record's own, rocks_native.h)
     xform_index, xform_gen, obj_id,
     is_rock, is_meta_nebula,
     // Object: mirrored attributes
@@ -334,7 +335,7 @@ enum class Field : int32_t {
     // CLOAK_RESERVE_DRAIN_PER_SECOND; an instance write pushes, an absent
     // one reads the class's: native_combat.OwnedClassDefault). power_kind
     // is a class flag: which power rules the native pump applies to the class
-    // (native_combat._power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
+    // (the host's class_facts.h power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
     // _wants_power, 2 CloakingSubsystem's, 3 a plant, -1 none of these).
     // Property: the five PowerProperty values PowerSubsystem._prop_f reads
     // every tick, each `float(value or 0.0)`, and power_props_ok (1: every
@@ -501,7 +502,7 @@ enum class Field : int32_t {
     _transition_remaining, _transition_remaining_set, _dewarp_drive,
     _placement, warp_in_kind, warp_hold_stock,
     // Native App layer Stage 5c Task 1 (spec R1, plan P5; our design).
-    // AiNode: class facts computed at registration (native_combat._flags),
+    // AiNode: class facts computed at registration (ai_native_objects.cc),
     // read-only to Python after it: ain_kind, the node's handler kind as
     // aitree.cc's kind_of answers its type (0 NotStock, 1 Plain, 2
     // PriorityList, 3 Sequence, 4 Random, 5 Conditional, 6 Preprocessing,

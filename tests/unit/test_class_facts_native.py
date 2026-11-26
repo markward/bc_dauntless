@@ -140,6 +140,16 @@ def test_the_python_class_fact_code_is_gone():
         assert not hasattr(nc, name), name
 
 
+def test_the_oracle_holds_its_own_kind_ids():
+    """CC-2 (fix round 1, review X m6): the frozen oracle names no live
+    native_combat name (20-Z may delete `_kind` / `_KIND_SHIFT`): its kind
+    ids are its own, equal to the build's."""
+    assert oracle._kind is not nc._kind
+    assert oracle._KIND_SHIFT == _h.COMBAT_KIND_SHIFT
+    for name in ("Object", "Subsystem", "AiNode", "Condition"):
+        assert oracle._kind(name) == dict(_h.combat_kinds())[name]
+
+
 # ── The rows: C against the frozen Python ───────────────────────────────────
 
 def test_every_row_class_holds_the_frozen_facts_over_distinct_values():
@@ -307,6 +317,74 @@ def test_no_pose_table_for_an_object_that_is_no_ship(monkeypatch):
     assert seen == []
 
 
+def test_an_unposed_ship_gets_an_empty_table(monkeypatch):
+    """has_posed_parts 0 read back (fix round 1, review Y m-1): a leafed ship
+    whose only pose is the NIF pose gets an empty table, and its hull pieces
+    are handed no names."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    art_members.set_leaf(ship, "birdofprey")
+    _h.art_state_put(ship, poses={"left wing": _wing_pose(0.0)})
+    seen = _spy_pieces(monkeypatch)
+    _h.class_facts_write(ship, handle_of(ship))
+    assert seen == [(1, 0, 0, ())], seen
+
+
+def test_no_pose_table_for_an_object_without_a_handle(monkeypatch):
+    """The pose step's handle guard (`_h.handle_of(obj) is not None`; fix
+    round 1, review Y m-5): a posed ShipClass with no row, written into
+    another ship's row, pushes no table into that row."""
+    from engine.appc.ships import ShipClass
+    nc._unconfigure()
+    rowless = ShipClass()
+    _h.combat_pending_clear()                  # never given a row
+    nc.configure({})
+    assert handle_of(rowless) is None
+    art_members.set_leaf(rowless, "birdofprey")
+    _h.art_state_put(rowless, poses={"left wing": _wing_pose(10.0)})
+    other = App.ShipClass_Create("Facts Other")
+    h = handle_of(other)
+    assert len(_h.combat_dump(h)["part_poses"]) == 0
+    _h.class_facts_write(rowless, h)
+    row = _h.combat_dump(h)
+    assert row["is_ship_class"] == 1 and row["has_posed_parts"] == 1
+    assert len(row["part_poses"]) == 0
+
+
+# ── CC-5: every fact computed before the first write (review Y I-1) ─────────
+
+def test_a_raise_while_computing_an_object_s_facts_writes_none():
+    """The deleted `_flags` built its dict before the loop wrote it: a raise
+    in a later fact (here ShipClass, read by name, made a non-class) leaves
+    the row as it was, its first facts (is_meta_nebula, nebula_stock, which
+    this patch would move to 1) included."""
+    from engine.appc import nebula, ships
+    from engine.appc.objects import DamageableObject
+    obj = DamageableObject()
+    h = handle_of(obj)
+    was = _row_facts(obj)[0]
+    assert (was["is_meta_nebula"], was["nebula_stock"]) == (0, 0)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(nebula, "MetaNebula", DamageableObject)
+        mp.setattr(ships, "ShipClass", 5)
+        with pytest.raises(TypeError):
+            _h.class_facts_write(obj, h)
+    assert _row_facts(obj)[0] == was
+
+
+def test_a_raise_while_computing_a_subsystem_s_facts_writes_none(monkeypatch):
+    """The Subsystem side: the last answer (warp_in_kind, WarpEngineSubsystem
+    read by name, made a non-class) raises, and the row's weapon_kind (which
+    the swapped class would move 0 -> 1) is unchanged."""
+    from engine.appc import subsystems
+    sub, was, _want = _swapped_subsystem()
+    assert was["weapon_kind"] == 0
+    monkeypatch.setattr(subsystems, "WarpEngineSubsystem", 5)
+    with pytest.raises(TypeError):
+        _h.class_facts_write(sub, handle_of(sub))
+    assert _h.combat_dump(handle_of(sub))["weapon_kind"] == 0
+
+
 # ── The memo ────────────────────────────────────────────────────────────────
 
 def _decided():
@@ -369,13 +447,16 @@ def test_another_thread_s_ask_answers_and_remembers_nothing():
         d = _decided()
         assert _h.weapon_kind_of_class(Local) == 7
         assert _h.weapon_kind_of_class(Local) == 7
-        assert _decided() == d + 2              # decided twice: not kept
+        # Off the main thread nothing is written, the TEST-ONLY decisions
+        # counter included (fix round 1, review X m2).
+        assert _decided() == d
     finally:
         _h.test_set_main_ident(None)
-    assert _h.weapon_kind_of_class(Local) == 7
     d = _decided()
     assert _h.weapon_kind_of_class(Local) == 7
-    assert _decided() == d                      # kept on the main thread
+    assert _decided() == d + 1                  # not remembered: decided now
+    assert _h.weapon_kind_of_class(Local) == 7
+    assert _decided() == d + 1                  # kept on the main thread
 
 
 def test_warp_in_kind_is_read_at_every_ask(monkeypatch):
@@ -471,3 +552,42 @@ def test_a_counts_read_is_the_record_before_any_python_runs():
     assert ran, "no collection ran inside the read"
     assert got["decided"] == d
     assert _decided() == d + 1
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_a_class_answers_read_is_the_record_before_any_python_runs():
+    """CPA-66 (fix round 1, review X m8): test_class_facts_of_class decides
+    every answer before it builds its dict, so a collection's callback that
+    re-bases the class (and forgets the memo) meanwhile does not reach the
+    answer; the next read sees the new base."""
+    from engine.appc.weapon_subsystems import PhaserBank, TorpedoTube
+
+    class Local(PhaserBank):
+        pass
+    ran = []
+
+    def rebase_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            Local.__bases__ = (TorpedoTube,)
+            _h.class_facts_forget()
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.set_threshold(1)
+        gc.callbacks.append(rebase_meanwhile)
+        gc.enable()
+        got = _h.test_class_facts_of_class(Local)
+    finally:
+        gc.callbacks.remove(rebase_meanwhile)
+        gc.set_threshold(*threshold)
+        if not was_enabled:
+            gc.disable()
+        del hold
+    assert ran, "no collection ran inside the read"
+    assert got["weapon_kind"] == 5
+    assert _h.test_class_facts_of_class(Local)["weapon_kind"] == 8

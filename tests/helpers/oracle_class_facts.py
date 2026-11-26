@@ -8,7 +8,15 @@ engine/. tests/unit/test_class_facts_native.py compares what C writes and
 answers with it, row for row and class for class."""
 import _dauntless_host as _h
 
-from engine.appc.native_combat import _KIND_SHIFT, _kind
+# The kind ids, frozen in the oracle's own globals (CC-2; fix round 1, review
+# X m6): the build's own table, never native_combat's `_kind` /
+# `_KIND_SHIFT`, which 20-Z may delete.
+_KIND_SHIFT = _h.COMBAT_KIND_SHIFT
+_KIND_IDS = dict(_h.combat_kinds())
+
+
+def _kind(name: str) -> int:
+    return _KIND_IDS[name]
 
 DMG_LEAF, DMG_AGGREGATE = 0, 1
 

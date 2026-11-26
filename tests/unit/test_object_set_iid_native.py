@@ -82,6 +82,21 @@ def test_off_the_main_thread_nothing_is_written():
     assert _iid(ship) == 41
 
 
+def test_the_thread_is_checked_before_the_arguments(monkeypatch):
+    """CPA-53 (fix round 1, review Y m-4): off the main thread every call is
+    the thread's refusal -- an object with no Object row, a code past int64,
+    a handle that is no int -- never its argument's error."""
+    from engine.appc.subsystems import HullSubsystem
+    hull = HullSubsystem("Iid Hull")
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:
+        for args in ((hull, 1), (0, 2 ** 70), (2 ** 70, 1)):
+            with pytest.raises(RuntimeError, match="^object_set_iid: off the main thread"):
+                _h.object_set_iid(*args)
+    finally:
+        _h.test_set_main_ident(None)
+
+
 def test_the_thread_is_checked_before_configure():
     nc._unconfigure()
     _h.test_set_main_ident(threading.get_ident() + 1)

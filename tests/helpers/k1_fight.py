@@ -128,7 +128,8 @@ def native_damage_done(counts) -> int:
     phase 2 Task 9: no Python body is left to take them.)"""
     return counts["hits"] + counts["damage_systems"]
 
-# Weapon kinds (native_combat._weapon_kind): systems, then their leaves.
+# Weapon kinds (_dauntless_host.weapon_kind_of_class; class_facts.h): systems,
+# then their leaves.
 PHASERS, PULSES, TORPEDOES = 1, 2, 4
 BANK, CANNON, TUBE = 5, 6, 8
 

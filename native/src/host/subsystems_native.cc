@@ -5140,6 +5140,50 @@ int ids_value(const char* name, PyObject* v, std::vector<std::int64_t>* out) {
     return PyErr_Occurred() ? refuse_caught(name, v, false) : 0;
 }
 
+// `slot, ammo = kv`, Python's unpack of two targets: any iterable of
+// exactly two items (NEW references in *a and *b); TypeError "cannot unpack
+// non-iterable <type> object", or ValueError "not enough values to unpack
+// (expected 2, got N)" / "too many values to unpack (expected 2)". 0, or -1.
+int unpack_pair(PyObject* kv, PyObject** a, PyObject** b) {
+    *a = *b = nullptr;
+    PyObject* it = PyObject_GetIter(kv);
+    if (it == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_TypeError)) return -1;
+        PyErr_Clear();
+        PyErr_Format(PyExc_TypeError, "cannot unpack non-iterable %.200s object",
+                     Py_TYPE(kv)->tp_name);
+        return -1;
+    }
+    PyObject* got[2] = {nullptr, nullptr};
+    int n = 0;
+    for (; n < 2; ++n) {
+        got[n] = PyIter_Next(it);
+        if (got[n] == nullptr) break;
+    }
+    int rc = 0;
+    if (PyErr_Occurred()) {
+        rc = -1;
+    } else if (n < 2) {
+        PyErr_Format(PyExc_ValueError, "not enough values to unpack (expected 2, got %d)", n);
+        rc = -1;
+    } else if (PyObject* extra = PyIter_Next(it)) {
+        Py_DECREF(extra);
+        PyErr_SetString(PyExc_ValueError, "too many values to unpack (expected 2)");
+        rc = -1;
+    } else if (PyErr_Occurred()) {
+        rc = -1;
+    }
+    Py_DECREF(it);
+    if (rc < 0) {
+        Py_XDECREF(got[0]);
+        Py_XDECREF(got[1]);
+        return -1;
+    }
+    *a = got[0];
+    *b = got[1];
+    return 0;
+}
+
 // OwnedSlotMap._validate: `value.items()` whose slots are ints within
 // int64, as a fresh {slot: ammo} dict (a NEW reference), or nullptr.
 PyObject* slot_map_value(const char* name, PyObject* v) {
@@ -5161,8 +5205,11 @@ PyObject* slot_map_value(const char* name, PyObject* v) {
     }
     while (PyObject* kv = PyIter_Next(it)) {
         PyObject *slot = nullptr, *ammo = nullptr;
-        int rc = 0;
-        if (!PyArg_ParseTuple(kv, "OO", &slot, &ammo)) {
+        int rc = unpack_pair(kv, &slot, &ammo);
+        if (rc < 0) {
+            // Unpacking's TypeError (no iterable) refused; its ValueError (a
+            // pair of another length) through, uncounted, as the deleted
+            // `except (TypeError, OverflowError, AttributeError)` let it.
             rc = refuse_caught(name, v, true);
         } else if (!PyLong_Check(slot)) {
             rc = refuse_type(name, v, "not an int slot: %R", slot);
@@ -5175,6 +5222,8 @@ PyObject* slot_map_value(const char* name, PyObject* v) {
                 Py_XDECREF(k);
             }
         }
+        Py_XDECREF(slot);
+        Py_XDECREF(ammo);
         Py_DECREF(kv);
         if (rc < 0) {
             Py_DECREF(it);

@@ -122,6 +122,23 @@ def test_a_tube_s_slot_lists_are_float_lists_too():
     _refused(tube, "_reload_advanced_at", {0.0: 1}, "not a list: 'dict'")
 
 
+def test_a_list_or_tuple_subclass_is_no_list_or_tuple():
+    """`type(value) not in (list, tuple)` (fix round 1, review Y m-3): a
+    namedtuple colour and a list-subclass float list are refused."""
+    import collections
+    C = collections.namedtuple("C", "r g b a")
+    sub = _bank()
+    _sm.put(sub, _outer_shell_color=(0.5, 0.25, 0.125, 1.0))
+    _refused(sub, "_outer_shell_color", C(1.0, 1.0, 1.0, 1.0),
+             "_outer_shell_color needs 4 numbers, not 'C'")
+
+    class L(list):
+        pass
+    shields = _shields()
+    _sm.put(shields, _max_shields=[1.0] * 6)
+    _refused(shields, "_max_shields", L([1.0] * 6), "not a list: 'L'")
+
+
 # ── OwnedIds: a sensor array's known objects (set) and probes (list) ───────
 
 def _sensors():
@@ -143,6 +160,19 @@ def test_an_id_list_the_record_cannot_hold_is_refused(name, bad, why):
     sub = _sensors()
     _sm.put(sub, **{name: [1]})
     _refused(sub, name, bad, why)
+
+
+def test_an_id_iterator_raising_midway_is_refused():
+    """OwnedIds' `except (TypeError, OverflowError)` around the whole loop
+    (fix round 1, review Y m-3): a TypeError the iterator raises midway is
+    a counted refusal, its text the why."""
+    sub = _sensors()
+    _sm.put(sub, _probe_ids=[7])
+
+    def gen():
+        yield 1
+        raise TypeError("midway")
+    _refused(sub, "_probe_ids", gen(), "midway")
 
 
 def test_an_id_list_takes_any_iterable_of_ints_within_int64():
@@ -176,6 +206,35 @@ def test_a_slot_map_the_record_cannot_hold_is_refused():
             ({BIG: ammo}, "%d does not fit the int64 row" % BIG),
             ({1.0: ammo}, "not an int slot: 'float'")):
         _refused(system, "_ammo_by_slot", bad, why)
+
+
+def test_a_slot_map_unpacks_each_pair_as_the_deleted_kind_did():
+    """`for slot, ammo in value.items()` (fix round 1, reviews X m3 / Y m-2):
+    any 2-item iterable is a pair (a list pair accepted); a pair of another
+    length is unpacking's ValueError, which the deleted kind's `except
+    (TypeError, OverflowError, AttributeError)` let through UNCOUNTED; a
+    pair that is no iterable is unpacking's TypeError, refused."""
+    system, ammo = _torpedoes()
+
+    class Pairs:
+        def __init__(self, pairs):
+            self.pairs = pairs
+
+        def items(self):
+            return self.pairs
+    _sm.put(system, _ammo_by_slot=Pairs([[2, ammo]]))
+    assert _sm.get(system, "_ammo_by_slot") == {2: ammo}
+    before = dict(nc.setter_refusals())
+    with pytest.raises(ValueError, match=r"^too many values to unpack "
+                                         r"\(expected 2\)$"):
+        _sm.put(system, _ammo_by_slot=Pairs([(3, ammo, 3)]))
+    with pytest.raises(ValueError, match=r"^not enough values to unpack "
+                                         r"\(expected 2, got 1\)$"):
+        _sm.put(system, _ammo_by_slot=Pairs([(3,)]))
+    assert nc.setter_refusals() == before
+    assert _sm.get(system, "_ammo_by_slot") == {2: ammo}
+    _refused(system, "_ammo_by_slot", Pairs([5]),
+             "cannot unpack non-iterable int object")
 
 
 def test_a_slot_map_takes_a_mapping_of_int_slots():

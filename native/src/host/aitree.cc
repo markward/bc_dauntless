@@ -4715,7 +4715,8 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 // aitree_kind_of(type) -> int: kind_of (the walk's handler kind of a node
-// type, kNotStock 0 for none), for native_combat._flags (Stage 5c P5).
+// type, kNotStock 0 for none), for the AI rows' class facts (Stage 5c P5;
+// ai_native_objects.cc).
 PyObject* kind_of_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 1 || !PyType_Check(args[0])) {
         PyErr_SetString(PyExc_TypeError, "aitree_kind_of(type)");
