@@ -1,10 +1,11 @@
 """TEST-ONLY `_dauntless_host.test_set_row_put(set, set_in_manager=None,
 frame=None, profile_frame=None)` (T20 slice 20-G5b): the Set rows' family
 put, raw writes of a Set row's members by name, for the tests that disturb
-a Set row so a push they pin is seen (before: the generic combat_set_i /
-combat_set_system_frame / combat_set_frame, deleted). THE MAIN-THREAD RULE
-first, then a released compute's refusal; every value parsed before the
-first write."""
+a Set row so a push they pin is seen (before: generic row writers, deleted).
+THE MAIN-THREAD RULE first, then a released compute's refusal (pinned in
+test_native_motion_kernel.py's
+test_the_new_writer_doors_refuse_during_a_released_compute); every value
+converted and checked before the first write."""
 import threading
 
 import pytest
@@ -57,6 +58,30 @@ def test_a_bad_value_is_refused_before_any_write():
         with pytest.raises((TypeError, RuntimeError)):
             _h.test_set_row_put(s, **kw)
         assert _row(s) == before, kw
+
+
+def test_a_dead_profile_refuses_with_nothing_written():
+    """A value that converts but that the row cannot take -- a profile
+    handle naming no live Profile row -- is refused before the first write:
+    the earlier members of the call are not written either (fix round 1,
+    review Y I-1; reviewer Y's probe P1)."""
+    s = App.SetClass_Create()
+    before = _row(s)
+    with pytest.raises(ValueError, match="no live Profile row"):
+        _h.test_set_row_put(s, set_in_manager=1,
+                            profile_frame=(handle_of(s), ZERO, ZERO))
+    assert _row(s) == before
+
+
+def test_a_bad_frame_system_refuses_with_nothing_written():
+    """A frame system id below -2 likewise (probe P2)."""
+    s = App.SetClass_Create()
+    before = _row(s)
+    with pytest.raises(ValueError, match="below -2"):
+        _h.test_set_row_put(s, set_in_manager=1, frame=(-5, (1.0, 2.0, 3.0)))
+    assert _row(s) == before
+    _h.test_set_row_put(s, frame=(nc.FRAME_UNRESOLVED, ZERO))   # -2 taken
+    assert _row(s)["set_frame_sys"] == nc.FRAME_UNRESOLVED
 
 
 def test_an_object_with_no_set_row_or_a_dead_profile_is_value_error():

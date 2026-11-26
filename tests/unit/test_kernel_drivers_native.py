@@ -188,7 +188,8 @@ OFF_MAIN = [
     # fire routes' latch clear.
     ("test_set_row_put",
      lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
-    ("combat_k1_clear_depleted", lambda: _h.combat_k1_clear_depleted(-1)),
+    ("combat_k1_clear_depleted",
+     lambda: _h.combat_k1_clear_depleted(_h.handle_of(_armed_facts.bank))),
 ]
 
 
@@ -230,6 +231,13 @@ def _armed_facts():
     _h.object_set_iid(ship, 41)
     _h.test_travel_store_flight(
         ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
+    # (T20 slice 20-G5b fix round 1, X m-3) a latched weapon the latch
+    # clear would unlatch.
+    from engine.appc.weapon_subsystems import PhaserBank
+    from tests.helpers import sub_members
+    bank = PhaserBank("Armed latch")
+    sub_members.put(bank, _depleted=True)
+    _armed_facts.bank = bank          # released at the test's end
     return _facts_read()
 
 
@@ -242,7 +250,8 @@ def _facts_read():
                                  "is_repair_bay", "warp_in_kind")},
             _h.test_class_facts_counts()["decided"],
             ship["obj_iid"], ship["_insystem_warp_transit"],
-            "_insystem_warp_flight" in _armed_facts.ship.__dict__)
+            "_insystem_warp_flight" in _armed_facts.ship.__dict__,
+            _h.combat_dump(_h.handle_of(_armed_facts.bank))["_depleted"])
 
 
 def _armed_marks():
@@ -286,12 +295,17 @@ def _armed_profiles():
     _armed_profiles.set = pset        # released at the test's end
     got = _profiles_read()
     assert got[0]["Vesuvi"][1] >= 0 and pset in got[1]["Vesuvi"]
+    assert got[2] == 0
     return got
 
 
 def _profiles_read():
+    """The profile table, and the armed set's own row (its set_in_manager:
+    0, which test_set_row_put's door would write 7; fix round 1, X m-3)."""
     got = _h.test_profiles(True)
-    return got["profiles"], {k: tuple(v) for k, v in got["sets"].items()}
+    row = _h.combat_dump(_h.handle_of(_armed_profiles.set))
+    return (got["profiles"], {k: tuple(v) for k, v in got["sets"].items()},
+            row["set_in_manager"])
 
 
 def _unscanned_player():
@@ -390,7 +404,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # generation: before the part state).
     facts = _armed_facts()
     assert facts[0]["weapon_kind"] == 0     # the HullSubsystem's, not 1
-    assert facts[2:] == (41, 1, True)
+    assert facts[2:] == (41, 1, True, 1)
     # THE PART STATE armed last (a feed's sweep above would trim it); its
     # ship's severed names armed in its row (no door may rewrite them).
     parts = _armed_parts()
@@ -458,7 +472,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.test_set_pending_frees_warn(None)
     _h.offmain_queue_clear()
     _armed_drain.owner = None
-    _armed_facts.sub = _armed_facts.ship = None
+    _armed_facts.sub = _armed_facts.ship = _armed_facts.bank = None
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

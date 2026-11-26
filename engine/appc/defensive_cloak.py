@@ -104,11 +104,8 @@ def is_defensive(ship) -> bool:
 #: What each refusal means (defensive_cloak.h THE REFUSALS), for its line.
 _REFUSAL_TEXT = {
     "rowless_ship": "a ship with no mirror row is not decided (R4)",
-    "not_stock": "class %s overrides a method the native step stands in for "
-                 "(ShipClass GetAI / GetTarget / GetHull / "
-                 "GetCloakingSubsystem / GetPowerSubsystem), or the stock "
-                 "one was patched, or its cloak / power slot holds another "
-                 "kind of subsystem: its ships are refused (R5)",
+    "not_stock": "a ship's cloak or power slot holds a subsystem of "
+                 "another kind (%s): its ships are refused",
     "cloak_ref": "a ship's cloak has no mirror row: that ship is not decided",
     "hull": "a ship's hull has no mirror row, or its max condition cannot "
             "be read: that ship is not decided",
@@ -139,7 +136,7 @@ def _log_once(why, name=None) -> None:
 
 
 def _log_not_stock(handle) -> None:
-    """The NOT_STOCK line, once per class, naming it."""
+    """The NOT_STOCK line, once per class of the offending subsystem."""
     from engine.appc import native_combat
     obj = native_combat.row_object(handle)
     _log_once("not_stock", type(obj).__name__ if obj is not None else "?")

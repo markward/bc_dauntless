@@ -162,13 +162,14 @@ void mirror_write(F&& f) {
     });
 }
 
-// The binding's std::array<double, 3> conversion: a sequence of another
-// length is refused (TypeError) where the Python's binding call refused it,
-// with pybind's text naming the binding the deleted Python called (those
-// bindings are deleted too, T20 slice 20-G5b; the text is kept as it was).
-cb::Vec3 vec3(const Floats& v, const char* binding) {
+// A 3-vector of the push: a sequence of another length is refused
+// (TypeError) where the deleted Python's binding call refused it. The text
+// names the push and the value (fix round 1, review X m-5: the bindings the
+// deleted Python called are gone, T20 slice 20-G5b, so the text no longer
+// names them).
+cb::Vec3 vec3(const Floats& v, const char* what) {
     if (v.size() != 3) {
-        PyErr_Format(PyExc_TypeError, "%s(): incompatible function arguments", binding);
+        PyErr_Format(PyExc_TypeError, "push_set_frame: %s is not a 3-vector", what);
         throw py::error_already_set();
     }
     return {v[0], v[1], v[2]};
@@ -330,7 +331,7 @@ void push_row_frame(PyObject* set, std::int64_t h) {
             throw;
         }
     }
-    const cb::Vec3 a = vec3(anchor, "combat_set_system_frame");
+    const cb::Vec3 a = vec3(anchor, "the row frame's anchor");
     mirror_write([&] { cb::mirror().set_system_frame(h, sys, a); });
     // Its set-manager membership (set_in_manager), for a row made while
     // the set is already in the manager.
@@ -574,8 +575,8 @@ void add_to_list(PyObject* system, PyObject* set) {
 
 // The set's resolved profile frame onto its row.
 void write_frame(std::int64_t h, std::int64_t ph, const Floats& anchor, const Floats& star) {
-    const cb::Vec3 a = vec3(anchor, "combat_set_frame");
-    const cb::Vec3 s = vec3(star, "combat_set_frame");
+    const cb::Vec3 a = vec3(anchor, "the profile frame's anchor");
+    const cb::Vec3 s = vec3(star, "the profile frame's star");
     mirror_write([&] { cb::mirror().set_frame(h, ph, a, s); });
 }
 

@@ -180,8 +180,10 @@ pybind11::tuple beam_feed(pybind11::handle ships, const pybind11::dict& ctx);
 pybind11::tuple torpedo_feed(const pybind11::dict& ctx);
 std::size_t set_dynamic_lights_budgeted(const pybind11::list& emitters,
                                         const pybind11::tuple& caps);
-// combat_set_launch_module(row, module): None drops the row's module; a
-// row no longer live is ignored (the launch cache, launch_cache.h).
+// set_launch_module(row, module): None drops the row's module; a row no
+// longer live is ignored (its caller is the launch cache, launch_cache.h;
+// the Python binding combat_set_launch_module is deleted, T20 slice
+// 20-G5b).
 void set_launch_module(std::int64_t row, PyObject* module);
 // The step scan's (step_scan.h; the step drivers, step_drivers.h; T20 slice
 // 20-I2b): combat_step_roster() (the tick's Ships roster read, its handles

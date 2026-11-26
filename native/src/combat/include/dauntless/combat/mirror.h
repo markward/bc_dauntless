@@ -752,9 +752,10 @@ struct ArtShipState {
     // creates both dicts on a rigged ship's first step (as the deleted
     // Python tick_ship did).
     bool poses_set = false, transitions_set = false;
-    // Set only by a direct native write (combat_set_art_state_unrepresentable):
-    // Python's OwnedPoseMap setter raises TypeError for a value it cannot
-    // encode, so no Python write makes one (a counted guard, as motion's
+    // No writer sets it since T20 slice 20-G5b deleted its only one, the
+    // TEST-ONLY combat_set_art_state_unrepresentable (unreachable: a 20-X
+    // deletion candidate): Python's OwnedPoseMap setter raises TypeError
+    // for a value it cannot encode, so no Python write makes one (a counted guard, as motion's
     // Unrepresentable). The step refuses the ship (articulation_step.h
     // ArtRefusal::STATE) until a representable write; the lists keep the
     // last representable state.

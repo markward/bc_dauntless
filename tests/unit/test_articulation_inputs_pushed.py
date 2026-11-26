@@ -223,8 +223,8 @@ def test_every_set_target_writes_has_target(scene):
     `_target` is an OwnedTargetRef: SetTarget makes ONE write of the
     resolved target, which writes `ship_target` and `has_target` together
     every time (TruthField's push-only-on-a-truth-change is gone; C-605
-    measured 0.02 writes/tick). So a sentinel poked into the row is
-    overwritten by every call, the same target's included."""
+    measured 0.02 writes/tick): the bit follows every call, the same
+    target's, one by name and another included."""
     bop, galaxy = scene
     bop.SetTarget(galaxy)
     assert _row(bop)["has_target"] == 1

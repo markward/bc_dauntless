@@ -150,6 +150,44 @@ def test_the_store_pushes_every_change_to_the_mirror():
     assert articulated_part.parts_for_leaf(LEAF) == ()
 
 
+def test_the_pushed_rig_read_is_the_rig_before_any_python_runs():
+    """CPA-66 (T20 slice 20-G5b fix round 1, review X m-1): art_rig_pushed
+    copies the leaf's rig before it builds any Python object, so a
+    collection's callback that pushes another rig for the leaf meanwhile
+    does not reach the answer; the next read sees the new rig. Called bare
+    (no helper between the read and the callback)."""
+    import gc
+    a = (_part("left part", 10.0), _part("right part", 20.0),
+         _part("aft part", 30.0))
+    art_members.set_rig(LEAF, a)
+    want = _h.art_rig_pushed(LEAF)
+    assert [e[0] for e in want] == ["left part", "right part", "aft part"]
+    ran = []
+
+    def repush_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            art_members.set_rig(LEAF, (_part("other", 80.0),))
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.set_threshold(1)
+        gc.callbacks.append(repush_meanwhile)
+        gc.enable()
+        got = _h.art_rig_pushed(LEAF)
+    finally:
+        gc.callbacks.remove(repush_meanwhile)
+        gc.set_threshold(*threshold)
+        if not was_enabled:
+            gc.disable()
+        del hold
+    assert ran, "no collection ran inside the read"
+    assert got == want
+    assert [e[0] for e in _h.art_rig_pushed(LEAF)] == ["other"]
+
+
 # ── off the main thread ─────────────────────────────────────────────────────
 
 def test_every_write_refuses_off_the_main_thread(off_main):

@@ -39,8 +39,10 @@
 //
 // Bindings (install):
 //   frame_system_id(name) -> int          the interned id of a system name
-//   combat_set_system_frame(h, sys, anchor)
-//                                         the row write (push_set_frame)
+//   test_set_row_put(set, set_in_manager=, frame=, profile_frame=)
+//                                         TEST ONLY: the Set rows' family put
+//                                         (the row frame's write itself is
+//                                         push_set_frame's, set_frames.h)
 //   frame_of_set(h) -> (sys, ax, ay, az)  ValueError: no live Set row
 //   frame_offset(a, b) -> (x, y, z)|None  frames.offset_between's rule;
 //                                         ValueError: an unnamed handle, a

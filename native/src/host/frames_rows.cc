@@ -244,15 +244,17 @@ std::int64_t view_handle() {
 // test_set_row_put(set, set_in_manager=None, frame=None, profile_frame=
 // None): TEST ONLY, raw writes of a Set row's members by name (T20 slice
 // 20-G5b: the Set rows' family put, replacing the deleted generic
-// combat_set_i / combat_set_system_frame / combat_set_frame a test used to
-// disturb a row so a push it pins is seen). `set_in_manager` an int; `frame`
-// (sys, (x, y, z)), the row frame combat_set_system_frame wrote;
-// `profile_frame` (profile handle, anchor xyz, star xyz), combat_set_frame's
-// (a profile handle that names no live Profile row is the mirror's
-// ValueError). THE MAIN-THREAD RULE first (RuntimeError, nothing written),
-// then a released compute's refusal; every value is parsed before the
-// first write; an object with no Set row is ValueError, a stale handle the
-// mirror's.
+// generic writers a test used to disturb a row so a push it pins is seen).
+// `set_in_manager` an int; `frame` (sys, (x, y, z)), the row frame
+// push_set_frame writes (sys >= -2); `profile_frame` (profile handle, anchor
+// xyz, star xyz), the resolved profile frame (a handle -1, -2, or naming a
+// live Profile row). THE MAIN-THREAD RULE first (RuntimeError, nothing
+// written), then a released compute's refusal; then EVERY value is
+// converted and checked (TypeError / RuntimeError for a conversion, ValueError
+// for a system id below -2 or a profile handle naming no live Profile row,
+// the mirror's own refusals asked first) before the first write, so a
+// refused call writes nothing (fix round 1, review Y I-1). An object with no
+// Set row, or whose row is gone, is ValueError.
 void set_row_put(py::handle set, const py::object& in_manager, const py::object& frame,
                  const py::object& profile_frame) {
     const int main = dauntless::host::store_offmain::on_main_thread();
@@ -275,6 +277,17 @@ void set_row_put(py::handle set, const py::object& in_manager, const py::object&
             profile_frame);
     cb::refuse_during_compute("test_set_row_put");
     auto& mi = cb::mirror();
+    // Every check the writes below would make, made first.
+    if (mi.set(h) == nullptr)
+        throw std::invalid_argument("test_set_row_put: the object's Set row is gone");
+    if (row_frame && std::get<0>(*row_frame) < cb::kFrameUnresolved)
+        throw std::invalid_argument("test_set_row_put: frame system id below -2");
+    if (prof) {
+        const std::int64_t ph = std::get<0>(*prof);
+        if (ph != -1 && ph != cb::kRefUnrepresentable && mi.profile(ph) == nullptr)
+            throw std::invalid_argument(
+                "test_set_row_put: the profile handle names no live Profile row");
+    }
     if (member) mi.set_i(h, cb::Field::set_in_manager, *member);
     if (row_frame) {
         const auto& [sys, a] = *row_frame;
@@ -291,8 +304,9 @@ void install(py::module_& m) {
           py::arg("frame") = py::none(), py::arg("profile_frame") = py::none(),
           "TEST ONLY: raw writes of a Set row's members (set_in_manager; frame (sys, anchor); "
           "profile_frame (profile handle, anchor, star)), the main thread only, every value "
-          "parsed before the first write. ValueError: no Set row, a stale handle, or a profile "
-          "handle naming no live Profile row.");
+          "converted and checked before the first write. ValueError: no Set row, a stale "
+          "handle, a frame system id below -2, or a profile handle naming no live Profile "
+          "row.");
     m.def("frame_system_id",
           [](const std::string& name) { return system_id(name); },
           py::arg("name"),

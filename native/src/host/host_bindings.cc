@@ -4770,7 +4770,8 @@ namespace {
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
 // reference per row handle -- an Ammo row's (native_combat.push_ammo_launch,
 // beside its cached state) or a pulse cannon's (push_pulse_params, beside
-// its P6 params, Task 3) -- set by combat_set_launch_module, so a kernel
+// its P6 params, Task 3) -- set by kernel_drivers.h set_launch_module (the
+// launch cache's pushes), so a kernel
 // SPAWN carries the module resolved at fire time, as Python's own SPAWN
 // does. Released when its row is unregistered (combat_unregister), by
 // combat_clear and by a None set.
@@ -16333,8 +16334,9 @@ std::size_t set_dynamic_lights_budgeted(const py::list& emitters, const py::tupl
     return g_dynamic_lights.size();
 }
 
-// combat_set_launch_module(row, module): the module a row's launch resolved
-// to (k1_launch_modules), None dropping it; a handle no longer live is
+// set_launch_module(row, module) (kernel_drivers.h; its Python binding
+// combat_set_launch_module is deleted, T20 slice 20-G5b): the module a
+// row's launch resolved to (k1_launch_modules), None dropping it; a handle no longer live is
 // ignored (nothing would ever release its entry: combat_unregister has
 // run). The launch cache (launch_cache.h) calls this body directly (T20
 // slice 20-I2a).
@@ -23359,19 +23361,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_part_gen", [] { return cb::mirror().part_gen(); });
         // ── Articulation inputs (native App layer Stage 3c, Task 11; spec
         // 2026-11-14-native-app-stage3c-motion-design.md §6.2) ───────────
-        // Pushed by engine/appc/native_combat.py (push_player,
-        // push_art_detached) and, since C runtime phase 2 Task 16, by
-        // articulation_native.cc (the rig store, the dev override, a
-        // ship's leaf); these generic bindings stay for the tests.
-        // TEST ONLY: the rig the store pushed for a leaf (named off the
-        // generic combat_get_ prefix by T20 slice 20-G5b; it reads a
-        // leaf's rig, not a row field, so it is no combat_dump read).
+        // Pushed by the C pushes (mirror_globals.h push_player,
+        // part_slots.h push_art_detached) and, since C runtime phase 2 Task
+        // 16, by articulation_native.cc (the rig store, the dev override, a
+        // ship's leaf). TEST ONLY: the rig the store pushed for a leaf
+        // (named off the generic combat_get_ prefix by T20 slice 20-G5b; it
+        // reads a leaf's rig, not a row field, so it is no combat_dump
+        // read). The rig is COPIED before any Python object is built
+        // (CPA-66: a collection's callback may run Python that sets or
+        // resets a rig; fix round 1, review X m-1).
         m.def("art_rig_pushed",
               [](const std::string& leaf) -> py::object {
-                  const cb::Rig* rig = cb::mirror().rig(leaf);
-                  if (!rig) return py::none();
+                  std::optional<cb::Rig> held;
+                  if (const cb::Rig* r = cb::mirror().rig(leaf)) held = *r;
+                  if (!held) return py::none();
+                  const cb::Rig& rig = *held;
                   py::list out;
-                  for (const auto& p : *rig) {
+                  for (const auto& p : rig) {
                       py::dict poses;
                       for (int s = 0; s < cb::kArtStates; ++s) {
                           const cb::RigPose& q = p.poses[s];
@@ -23480,8 +23486,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "A ship's articulation state: (poses_set, transitions_set, "
               "unrepresentable, [(name, r9, t3)], [(name, r9, t3, state, u, "
               "duration)]), dict order.");
-        // (combat_set_globals is THE GLOBALS TABLE's store since T20 slice
-        // 20-I3b: mirror_globals.h, installed with it.)
+        // (THE GLOBALS TABLE's store is mirror_globals.h's, since T20 slice
+        // 20-I3b; its Python binding combat_set_globals is deleted, 20-G5b.)
         m.def("combat_dump_globals", [] {
             auto& mi = cb::mirror();
             py::dict d;

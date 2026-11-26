@@ -868,6 +868,66 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
     assert _h.combat_compute_take(5)[1] == 1
 
 
+def test_the_new_writer_doors_refuse_during_a_released_compute():
+    """THE COMPUTE TRIPWIRE on T20 slice 20-G5b's two writer doors
+    (TEST-ONLY test_set_row_put, the SDK fire routes' combat_k1_clear_depleted;
+    fix round 1, review Y m-1, its probe P3): a released kernel M compute
+    held open, another thread named the main thread calls each door, which
+    refuses "while a released compute", nothing written."""
+    import threading
+    import time
+    from engine.appc.weapon_subsystems import PhaserBank
+    ship, _ = _ship()
+    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    s = App.SetClass_Create()
+    bank = PhaserBank("Latched")
+    _sm.put(bank, _depleted=True)
+    row_before = _h.combat_dump(handle_of(s))
+    out = {}
+
+    def other():
+        until = time.monotonic() + 10.0
+        while (_h.combat_compute_depth() == 0
+               and time.monotonic() < until):
+            time.sleep(0.0005)
+        out["depth"] = _h.combat_compute_depth()
+        main_thread.restore()
+        _h.test_set_main_ident(threading.get_ident())
+        try:
+            for name, call in (
+                    ("test_set_row_put",
+                     lambda: _h.test_set_row_put(s, set_in_manager=1)),
+                    ("combat_k1_clear_depleted",
+                     lambda: _h.combat_k1_clear_depleted(handle_of(bank)))):
+                try:
+                    call()
+                    out[name] = None
+                except RuntimeError as e:
+                    out[name] = str(e)
+        finally:
+            _h.test_set_main_ident(None)
+        _h.combat_gil_probe_step()
+
+    _h.combat_gil_probe_arm(False)
+    _h.combat_gil_probe_take()
+    th = threading.Thread(target=other)
+    _h.combat_gil_probe_arm(True, holds=1, hold_ms=10000.0)
+    try:
+        th.start()
+        _native([ship])
+        th.join(10.0)
+    finally:
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
+        _h.combat_compute_take(5)
+    assert out.get("depth", 0) >= 1, out
+    for door in ("test_set_row_put", "combat_k1_clear_depleted"):
+        msg = out.get(door) or ""
+        assert door in msg and "while a released compute" in msg, (door, out)
+    assert _h.combat_dump(handle_of(s)) == row_before
+    assert _h.combat_dump(handle_of(bank))["_depleted"] == 1
+
+
 def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
     """THE COMPUTE TRIPWIRE on the transform store's alloc, free and set
     doors (native App layer Stage 11+12 Task A1, spec 2026-11-20 §4.2 A1):
@@ -973,7 +1033,7 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
 
 # ── Review fix round 1 ───────────────────────────────────────────────────────
 
-def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
+def test_tuple_velocity_is_refused():
     """`_velocity` is owned since Stage 3c: a tuple raises TypeError at the
     setter (the row keeps its TGPoint3). (Its state-2 half, a drifter whose
     row velocity is unrepresentable, went with the generic row writer that

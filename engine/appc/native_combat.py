@@ -391,8 +391,10 @@ def missing_bindings() -> list:
 # the SAME length; anything else re-probes all _REQUIRED_BINDINGS:
 # - a test swapping nc._h for a new object (a wrapper, None);
 # - a test deleting a binding from the real module IN PLACE
-#   (tests/unit/test_native_fast_push.py, tests/unit/test_native_k3_dispatch.py
-#   via monkeypatch.delattr): the dict shrinks.
+#   (tests/unit/test_native_k3_dispatch.py via monkeypatch.delattr, and
+#   tests/unit/test_ai_tree_construction_calls.py's
+#   test_available_sees_a_binding_deleted_from_the_same_host): the dict
+#   shrinks.
 # A False is never stored: deleting binding B after A was deleted and restored
 # leaves the length a stored False had, so it would be reused unprobed (review
 # I-1), and False is never the hot path (native is unusable, configure raises).

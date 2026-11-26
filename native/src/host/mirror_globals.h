@@ -15,7 +15,8 @@
 //     module constant, then pushes), the modules bound where the Python
 //     imported them. A dial getter that raises raises at the same key,
 //     before anything is stored; every key is then checked before any
-//     value is stored (combat_set_globals' rule).
+//     value is stored (the store's rule; its deleted Python binding was
+//     combat_set_globals).
 //   * push_globals() (its alias): THE MAIN-THREAD RULE first, then nothing
 //     before configure() (native_combat._enabled is True, read by name),
 //     then the table read and stored.

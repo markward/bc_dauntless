@@ -53,7 +53,8 @@
 // THE REFUSALS (counted per ship and step, logged once by Python; the ship
 // does nothing that step, its state untouched; spec §1 refusal rule):
 //   RIG    its leaf's rig could not be encoded by Python (push_rig);
-//   STATE  its state is marked unrepresentable (a direct native write,
+//   STATE  its state is marked unrepresentable (unreachable since T20 slice
+//          20-G5b deleted the mark's only writer, the TEST-ONLY
 //          combat_set_art_state_unrepresentable): a counted guard, since
 //          Python's OwnedPoseMap setter raises TypeError for a value it
 //          cannot encode (Stage 3c Task 13);

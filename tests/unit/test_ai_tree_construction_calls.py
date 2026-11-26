@@ -533,8 +533,10 @@ def test_available_decides_again_for_another_host_object(monkeypatch):
 
 
 def test_available_sees_a_binding_deleted_from_the_same_host(monkeypatch):
-    """tests/unit/test_native_configure.py deletes a binding from the real
-    module in place (a stale .so): the same object, judged again."""
+    """A binding deleted from the host IN PLACE (a stale .so, as
+    tests/unit/test_native_k3_dispatch.py does to the real module with
+    monkeypatch.delattr): the same object, judged again (the memo's length
+    check)."""
     import types
     host = types.SimpleNamespace(
         **{name: (lambda *args: None) for name in nc._REQUIRED_BINDINGS})
