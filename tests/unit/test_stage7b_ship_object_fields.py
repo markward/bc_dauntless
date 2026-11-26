@@ -89,28 +89,35 @@ def _arriving(ship):
 
 
 class _MountPushes:
-    """The mount-order pushes a slot write makes, counted by THE PART
-    STATE's TEST-ONLY counter (part_slots.h: ships_native.cc's slot write
+    """The mount-order pushes a slot write makes, read from THE PART
+    STATE's TEST-ONLY record (part_slots.h: ships_native.cc's slot write
     calls the C push directly since T20 slice 20-I3a, so a patch of
     `native_combat.push_mount_order` sees nothing; the warp slot's arriving
     flag is C since Ruling CPA-76, read through `_arriving`). Compared as
-    the old spy's list: one ("mount", ship) per push since the last
-    `del side_effects[:]`, each with the row's mount order re-read."""
+    the old spy's list of ("mount", ship): the number of pushes since the
+    last `del side_effects[:]` (the counter is process-wide, so the test
+    makes no other push meanwhile), and, when there is one, the row the
+    LAST push wrote is that ship's."""
 
     def __init__(self):
-        self.ship = None
         self.base = _h.test_part_state()["mount_pushes"]
 
     def __delitem__(self, _key):
         self.base = _h.test_part_state()["mount_pushes"]
 
+    def _now(self):
+        st = _h.test_part_state()
+        return st["mount_pushes"] - self.base, st["last_mount_push"]
+
     def __eq__(self, other):
-        n = _h.test_part_state()["mount_pushes"] - self.base
-        return [("mount", other[0][1] if other else None)] * n == list(other)
+        other = list(other)
+        n, last = self._now()
+        if n != len(other) or any(k != "mount" for k, _s in other):
+            return False
+        return n == 0 or last == _row(other[-1][1])
 
     def __repr__(self):
-        return "<%d mount pushes>" % (
-            _h.test_part_state()["mount_pushes"] - self.base)
+        return "<%d mount pushes, the last row %r>" % self._now()
 
 
 @pytest.fixture

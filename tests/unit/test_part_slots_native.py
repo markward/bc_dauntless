@@ -694,3 +694,99 @@ def test_the_sweep_checks_the_thread_before_its_early_out():
             nc.resolve_stale_part_slots([])
     finally:
         _h.test_set_main_ident(None)
+
+
+# ── The part slot's by-name callout position (fix round 1, review Y I-2) ────
+# The deleted _part_slot returned -1 for a mount with no point position (no
+# GetPosition, or one that is no TGPoint3) without asking
+# physical_parents.property_of, and asked it only after GetPosition ran.
+# Each spy is gated on part_slot's own C entry counter.
+
+def _spy_property_of(monkeypatch, log, record):
+    from engine.appc import physical_parents
+    start = _h.test_part_state()["part_slot_calls"]
+
+    def spy(sub):
+        if _h.test_part_state()["part_slot_calls"] > start:
+            log.append(record(sub))
+        return None                         # Auto: the mount rule answers
+    monkeypatch.setattr(physical_parents, "property_of", spy)
+
+
+class _NotAPoint:
+    def GetPosition(self):
+        return (1.0, 2.0, 3.0)              # no TGPoint3
+
+
+class _NoPosition:
+    pass
+
+
+def test_a_mount_that_is_no_point_never_asks_property_of(monkeypatch):
+    log = []
+    _spy_property_of(monkeypatch, log, lambda sub: sub)
+    names = ("left wing", "left wing01")
+    assert _h.test_part_slot("birdofprey", names, _NotAPoint()) == -1
+    assert log == []
+
+
+def test_a_subsystem_with_no_position_never_asks_property_of(monkeypatch):
+    log = []
+    _spy_property_of(monkeypatch, log, lambda sub: sub)
+    names = ("left wing", "left wing01")
+    assert _h.test_part_slot("birdofprey", names, _NoPosition()) == -1
+    assert log == []
+
+
+def test_property_of_is_asked_after_the_position_is_read(monkeypatch):
+    from engine.appc.math import TGPoint3
+    calls = []
+
+    class _Recorded:
+        def GetPosition(self):
+            calls.append("GetPosition")
+            return TGPoint3(0.0, 0.0, 0.0)
+    log = []
+    _spy_property_of(monkeypatch, log, lambda sub: list(calls))
+    _h.test_part_slot("birdofprey", ("left wing", "left wing01"), _Recorded())
+    assert log == [["GetPosition"]]
+
+
+def test_the_pose_table_reads_each_row_once_per_entry():
+    """_pose_table's `float(R[i][j]) for i ... for j ...` reads R[i] once per
+    ENTRY (nine reads, row-major), then t[0..2] (fix round 1, review X
+    m-1): the C reads them alike, in that order, and the identity test's
+    reads after them."""
+    from tests.helpers import oracle_part_slots as oracle
+    ship, _ = _rigged("Rows")
+    reads = []
+
+    class Rows:
+        def __init__(self, rows, tag):
+            self.rows, self.tag = rows, tag
+
+        def __getitem__(self, i):
+            reads.append((self.tag, i))
+            return self.rows[i]
+
+        def __iter__(self):
+            return iter(self.rows)
+
+    def pose():
+        return (Rows(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)), "R"),
+                Rows((0.0, 0.0, 0.0), "t"))
+    from engine.appc import part_pose
+    import pytest as _pt
+    with _pt.MonkeyPatch.context() as mp:
+        mp.setattr(part_pose, "IDENTITY", pose())
+        oracle._pose_table(ship, ("no pose",))
+        want = list(reads)
+        del reads[:]
+        mp.setattr(part_pose, "IDENTITY", pose())
+        _h.test_part_pose_table(ship, ("no pose",))
+        got = list(reads)
+    # The table's own reads first (is_identity's reads of the same pose
+    # follow, the frozen Python's and the C's alike).
+    assert want[:12] == [("R", i) for i in range(3) for _ in range(3)] + \
+        [("t", 0), ("t", 1), ("t", 2)], want
+    assert got == want

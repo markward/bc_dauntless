@@ -68,6 +68,12 @@ struct State {
     // Every mount-order push made (TEST ONLY: test_part_state()
     // ["mount_pushes"]).
     std::uint64_t mount_pushes = 0;
+    // The row the last mount-order push wrote, -1 none (TEST ONLY:
+    // test_part_state()["last_mount_push"]).
+    std::int64_t last_mount_push = -1;
+    // part_slot's entries (TEST ONLY: test_part_state()["part_slot_calls"],
+    // the CC-5 spies' gate).
+    std::uint64_t part_slot_calls = 0;
     // The handles test_part_state's setters wrote (its seam clear forgets
     // them: tests/helpers/in_flight.py TEST_SEAMS).
     std::unordered_set<std::int64_t> test_written;
@@ -181,6 +187,8 @@ py::dict read_state() {
     State& s = st();
     const std::uint64_t gen = s.gen, epoch = s.epoch, swept = s.swept;
     const std::uint64_t mount_pushes = s.mount_pushes;
+    const std::int64_t last_mount_push = s.last_mount_push;
+    const std::uint64_t part_slot_calls = s.part_slot_calls;
     std::vector<std::pair<std::int64_t, Ref>> names;
     names.reserve(s.slot_names.size());
     for (auto& [h, t] : s.slot_names) names.emplace_back(h, borrow(t));
@@ -196,6 +204,8 @@ py::dict read_state() {
     out["epoch"] = epoch;
     out["swept"] = swept;
     out["mount_pushes"] = mount_pushes;
+    out["last_mount_push"] = last_mount_push;
+    out["part_slot_calls"] = part_slot_calls;
     py::dict d_names;
     for (auto& [h, t] : names) d_names[py::int_(h)] = py::reinterpret_borrow<py::object>(t.p);
     out["slot_names"] = d_names;
@@ -597,6 +607,7 @@ Ref slot_subsystems(PyObject* ship) {
 // table's C answers), -1 for no posable part; nullopt when the resolution
 // raised (an Exception: the slot is left stale, M8.4).
 std::optional<Py_ssize_t> part_slot(PyObject* leaf, PyObject* names, PyObject* sub) {
+    st().part_slot_calls += 1;
     Ref name;
     try {
         Ref local;
@@ -762,6 +773,7 @@ void push_mount_order(PyObject* ship) {
     std::vector<std::int64_t> order = mount_order(ship);
     mirror_write([&] { cb::mirror().set_mount_order(h, order); });
     st().mount_pushes += 1;
+    st().last_mount_push = h;
     st().resolved.erase(h);
     bump();
 }
@@ -793,20 +805,34 @@ void after_step(PyObject* ship, std::int64_t h, bool flipped) {
 
 std::uint64_t gen() { return st().gen; }
 
+namespace {
+// A C-API caller's form: 0, or -1 with the Python error set (a C++
+// exception translated as a binding's boundary translates it).
+template <class F>
+int as_c(F&& f) {
+    try {
+        f();
+        return 0;
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return -1;
+    } catch (...) {
+        try {
+            ks::rethrow_as_python();
+        } catch (py::error_already_set& e) {
+            e.restore();
+        }
+        return -1;
+    }
+}
+}  // namespace
+
 void bump() {
     main_only("bump_part_gen");
     bump_body();
 }
 
-int bump_c() {
-    try {
-        bump();
-        return 0;
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return -1;
-    }
-}
+int bump_c() { return as_c([] { bump(); }); }
 
 void forget_all() {
     main_only("part_forget");
@@ -839,26 +865,14 @@ void forget_rows() {
     bump_body();  // the cleared mirror's generation is back at 1
 }
 
-int registered_c(PyObject* obj, std::int64_t) {
-    try {
-        mark(obj);
-        return 0;
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return -1;
-    }
-}
+int registered_c(PyObject* obj, std::int64_t) { return as_c([&] { mark(obj); }); }
 
 int leaf_written_c(PyObject* obj) {
-    try {
+    return as_c([&] {
         main_only("part_leaf_written");
         mark(obj);
         leaf_learned(obj);
-        return 0;
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return -1;
-    }
+    });
 }
 
 bool any_stale() {
@@ -871,26 +885,6 @@ PyObject* slot_names_of(std::int64_t h) {
     auto it = s.slot_names.find(h);
     return it == s.slot_names.end() ? nullptr : Py_NewRef(it->second);
 }
-
-namespace {
-template <class F>
-int as_c(F&& f) {
-    try {
-        f();
-        return 0;
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return -1;
-    } catch (...) {
-        try {
-            ks::rethrow_as_python();
-        } catch (py::error_already_set& e) {
-            e.restore();
-        }
-        return -1;
-    }
-}
-}  // namespace
 
 int push_posed_c(PyObject* ship) { return as_c([&] { push_posed(ship); }); }
 
@@ -950,7 +944,7 @@ void install(py::module_& m) {
           py::arg("discard_pending") = py::none(), py::arg("clear_resolved") = false,
           py::arg("forget_test_writes") = false,
           "TEST-ONLY: THE PART STATE {gen, epoch, swept, slot_names, resolved, pending (a set), "
-          "leafed (the live entries)}, read before any Python runs; or, with a setter, written "
+          "leafed (the live entries), mount_pushes, last_mount_push, part_slot_calls}, read before any Python runs; or, with a setter, written "
           "(set_slot_names {h: names}, add_pending h, discard_pending h, clear_resolved, "
           "forget_test_writes: the handles the setters named forgotten).");
     m.def("test_part_leaf_known",
