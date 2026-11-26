@@ -43,7 +43,8 @@ def test_the_launch_names_are_the_c_doors():
                  "_push_slot0_rows_of", "_push_ammo_row",
                  "_is_weapon_system_property", "_slot0_launch",
                  "push_slot0_launch", "_push_slot0_row",
-                 "refresh_pulse_params", "_reachable_templates"):
+                 "refresh_pulse_params", "_reachable_templates",
+                 "_refresh_stale_launches"):
         assert not hasattr(nc, gone), gone
     for gone in ("_tube_launch_cache", "_pulse_params_cache",
                  "_pulse_modules", "tube_launch_params",
@@ -53,6 +54,26 @@ def test_the_launch_names_are_the_c_doors():
     assert callable(ws._resolve_projectile_module)
     assert callable(ws._resolve_pulse_module)
     assert isinstance(ws._projectile_modules, dict)
+
+
+def test_the_frozen_k1_entry_calls_the_c_refresh():
+    """CC-2: the frozen K1 oracle's `_k1_entry` (tests/helpers/
+    start_firing_oracle.py) reads `_refresh_stale_launches`, a name the
+    port deleted, from its own globals -- the launch cache's C refresh --
+    and every other name from native_combat's live globals, at call time."""
+    from tests.helpers import start_firing_oracle as sfo
+    fn = sfo.build("native_combat._k1_entry")
+    g = fn.__globals__
+    assert g["_refresh_stale_launches"] is _h.launch_refresh_stale_launches
+    assert "_refresh_stale_launches" in dict.keys(g)
+    assert g["drain"] is nc.drain
+    assert g["resolve_stale_part_slots"] is nc.resolve_stale_part_slots
+    assert "drain" not in dict.keys(g)
+    # The overlay reads the live name at the call, a patch included.
+    with pytest.MonkeyPatch.context() as mp:
+        mark = object()
+        mp.setattr(nc, "_k1_clocks", mark)
+        assert g["_k1_clocks"] is mark
 
 
 # ── tube_launch_params: the C port (I2-2) ──────────────────────────────────

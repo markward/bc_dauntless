@@ -11,7 +11,6 @@
 
 #include "combat_write_apply.h"
 #include "effect_drain.h"
-#include "launch_cache.h"
 #include "native_base.h"
 #include "offmain_queue.h"
 #include "sensor_queries.h"
@@ -67,9 +66,6 @@ Host& host() {
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
         p->s_drain = intern("drain");
-        p->s_pulse_stale = intern("_pulse_stale");
-        p->s_pulse_modules = intern("_pulse_modules");
-        p->s_refresh_stale_launches = intern("_refresh_stale_launches");
         p->s_part_swept = intern("_part_swept");
         p->s_part_gen = intern("_part_gen");
         p->s_part_pending = intern("_part_pending");
@@ -176,12 +172,6 @@ void require_configured(Host& h) {
                     "before the first load); every native entry needs the mirror live");
     throw py::error_already_set();
 }
-
-// Whether the launch cache's K1 refresh has anything to do: THE LAUNCH
-// CACHE's own check (launch_cache.h launches_stale; T20 slice 20-I2a: its
-// state is C, no longer native_combat._pulse_stale and weapon_subsystems.
-// _pulse_modules read in place).
-bool launches_stale(Host&) { return dauntless::host::launch_cache::launches_stale(); }
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
 // early outs, read in place). Called past require_configured.

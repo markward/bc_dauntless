@@ -338,6 +338,39 @@ def _own_globals():
     return globals()
 
 
+class _K1Overlay(dict):
+    """native_combat's globals for the frozen K1 session bodies that read a
+    name the port DELETED (CC-2; tests/helpers/fire_glue_oracle.py's
+    _FrozenOverlay): the stored names here, every other name the live
+    module's, read at call time (``__missing__``; a KeyError then falls
+    through to the builtins)."""
+
+    def __init__(self, live: dict, frozen: dict):
+        super().__init__(frozen)
+        self._live = live
+
+    def __missing__(self, key):
+        return self._live[key]
+
+
+_K1_OVERLAY = []
+
+
+def _k1_entry_globals():
+    """`_k1_entry`'s: `_refresh_stale_launches` is the launch cache's C
+    refresh (native/src/host/launch_cache.h; T20 slice 20-I2a deleted the
+    native_combat name, the K1 entry calls the C directly), the rest
+    native_combat's live globals."""
+    if not _K1_OVERLAY:
+        import _dauntless_host as _host
+        live = native_combat.__dict__
+        frozen = {"_refresh_stale_launches": _host.launch_refresh_stale_launches,
+                  "__builtins__": live["__builtins__"],
+                  "__name__": live["__name__"]}
+        _K1_OVERLAY.append(_K1Overlay(live, frozen))
+    return _K1_OVERLAY[0]
+
+
 ENTRIES = (
     _ob.Entry("WeaponSystem.StartFiring", _WS, "WeaponSystem", "StartFiring",
               lambda: start_firing_py, globals=_own_globals),
@@ -353,7 +386,7 @@ ENTRIES = (
     _ob.Entry("native_combat.k1_tractor_start", _NC, None,
               "k1_tractor_start", lambda: k1_tractor_start),
     _ob.Entry("native_combat._k1_entry", _NC, None, "_k1_entry",
-              lambda: _k1_entry),
+              lambda: _k1_entry, globals=_k1_entry_globals),
     _ob.Entry("native_combat._k1_system_ships", _NC, None,
               "_k1_system_ships", lambda: _k1_system_ships),
     _ob.Entry("native_combat.run_k1", _NC, None, "run_k1", lambda: run_k1),

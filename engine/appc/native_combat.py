@@ -2091,11 +2091,9 @@ def push_mount_order(ship) -> None:
 push_ammo_launch = _h.launch_push_ammo
 mark_pulse_stale = _h.launch_mark_stale
 refresh_stale_pulse_params = _h.launch_refresh_stale
-# The K1 entry's refresh is C (kernel_session.h entry calls it directly);
-# the name stays bound for the frozen K1 oracle, which reads native_combat's
-# live globals (tests/helpers/start_firing_oracle.py _k1_entry), until
-# 20-I2a commit 3 binds it in the oracle's own globals (CC-2).
-_refresh_stale_launches = _h.launch_refresh_stale_launches
+# (The K1 entry's refresh, the deleted _refresh_stale_launches, is C:
+# kernel_session.h entry calls launch_cache.h refresh_stale_launches
+# directly; the frozen K1 oracle binds the name in its own globals, CC-2.)
 
 
 # The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold) is C since

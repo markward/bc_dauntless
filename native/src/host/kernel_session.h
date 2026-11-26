@@ -13,8 +13,8 @@
 //   * the entry's pieces (_k1_entry): require_configured (native_combat.
 //     _require_live's RuntimeError and text), drain_due (a recorded row
 //     free, native_base.h, or a non-empty off-main queue, offmain_queue.h),
-//     launches_stale (the launch cache's, launch_cache.h; T20 slice 20-I2a),
-//     parts_stale, and `entry` itself;
+//     parts_stale, and `entry` itself (its launch check and refresh are
+//     the launch cache's, launch_cache.h; T20 slice 20-I2a);
 //   * the clocks (_k1_clocks' replicas): weapons_now, memo_active,
 //     drift_now;
 //   * the K1 compute stack (_k1_compute_enter / _exit): compute_enter,
@@ -122,8 +122,7 @@ struct Host {
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
     PyObject *s_enabled;
-    PyObject *s_drain, *s_pulse_stale, *s_pulse_modules;
-    PyObject *s_refresh_stale_launches, *s_part_swept;
+    PyObject *s_drain, *s_part_swept;
     PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
     PyObject *s_App, *s_g_kUtopiaModule;
     PyObject *s_GetGameTime, *s_game_time, *s_depth;
@@ -164,10 +163,6 @@ void require_configured(Host& h);
 // non-empty off-main queue (offmain_queue.h).
 bool drain_due();
 
-// Whether the launch cache's K1 refresh has anything to do (launch_cache.h
-// launches_stale).
-bool launches_stale(Host& h);
-
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
 // early outs, read in place). Called past require_configured.
 bool parts_stale(Host& h);
@@ -202,8 +197,11 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     static PyObject* const n_drain = pyhelp::intern("drain");
     static PyObject* const n_resolve = pyhelp::intern("resolve_stale_part_slots");
     if (drain_due()) call_global(h.nc_d, n_drain, {});
-    // The launch cache's refresh is C (launch_cache.h; T20 slice 20-I2a).
-    if (launches_stale(h)) dauntless::host::launch_cache::refresh_stale_launches();
+    // The launch cache's check and refresh are C (launch_cache.h; T20 slice
+    // 20-I2a: no longer native_combat._pulse_stale / weapon_subsystems.
+    // _pulse_modules read in place and _refresh_stale_launches by name).
+    if (dauntless::host::launch_cache::launches_stale())
+        dauntless::host::launch_cache::refresh_stale_launches();
     if (parts_stale(h)) {
         Ref ships = ships_of();
         call_global(h.nc_d, n_resolve, {ships.p});
