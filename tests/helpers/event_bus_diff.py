@@ -218,6 +218,30 @@ class _NotAHandler:
         return _W.handler("NotAHandler.ProcessEvent", self, ev)
 
 
+class _DuckEvent:
+    """An event no App class is on the MRO of (fix round 1, Ruling T20-33):
+    the bus asks its own GetEventType / GetDestination by attribute, each
+    read logged as ("duck", "gt"|"gd", event). Its `_event_type` /
+    `_destination` (what the harness records, and what TGEvent's C getters
+    would read) deliberately differ from what its getters answer, so a duck
+    read as an App event goes elsewhere."""
+
+    def __init__(self, et, dest, own_et, own_dest):
+        self._event_type, self._destination = own_et, own_dest
+        self._et, self._dest = et, dest
+        self._obj_id = None
+
+    def GetEventType(self):
+        if _W is not None and not _W.quiet:
+            _W.trace.append(("duck", "gt", _W.tok(self)))
+        return self._et
+
+    def GetDestination(self):
+        if _W is not None and not _W.quiet:
+            _W.trace.append(("duck", "gd", _W.tok(self)))
+        return self._dest
+
+
 class _DuckWrapper:
     """A method-handler 'wrapper' that is not a TGPythonInstanceWrapper (a
     test double's shape): GetPyWrapper only, never treated as dead."""
@@ -2042,6 +2066,123 @@ def case_spy_reads(w):
 
 
 @_case
+def case_duck_event_routes(w):
+    """A duck event (fix round 1, Ruling T20-33): dispatched under the type
+    its own GetEventType answers (1001, not its `_event_type` 1002), routed
+    by its own GetDestination (X1, not its `_destination` X0), both asked
+    by attribute."""
+    mgr = _mgr()
+    X0, X1 = w.X[0], w.X[1]
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0))
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1), X1)
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(2), X0)
+    mgr.AddBroadcastPythonFuncHandler(1002, None, _f(3))
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", X1)
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m1", X0)
+    ev = w.stamp(_DuckEvent(T, X1, 1002, X0), w.fresh("E"))
+    w.post(ev)
+
+
+@_case
+def case_instance_attribute_getters_ignored(w):
+    """A TGEvent carrying instance-level GetEventType / GetDestination (X
+    Minor 2, fix round 1): the bus reads TGEvent's C getters, so neither is
+    asked and the event goes by its `_event_type` / `_destination`."""
+    mgr = _mgr()
+    X0, X1 = w.X[0], w.X[1]
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0), X0)
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1), X1)
+    mgr.AddBroadcastPythonFuncHandler(1002, None, _f(2))
+    ev = w.event(T, X0)
+
+    def et():
+        w.trace.append(("instance", "gt"))
+        return 1002
+
+    def dest():
+        w.trace.append(("instance", "gd"))
+        return X1
+    vars(ev)["GetEventType"] = et
+    vars(ev)["GetDestination"] = dest
+    w.post(ev)
+
+
+@_case
+def case_app_class_patches_ignored(w):
+    """Patches of the App classes' OWN methods (fix round 1, Ruling T20-33,
+    Y I-2): TGEvent.GetEventType answering 1002, TGEvent.GetDestination
+    answering X1, TGPythonInstanceWrapper.GetPyWrapper answering PA and
+    ._owner_gone answering True. The bus calls none of them: the events go
+    by type 1001 and destination X0, W0's events reach its owner P0, and
+    no entry is pruned as dead (W4's, owner-less, stays; W1's duplicate is
+    deduped, not re-appended). Each patch is undone before the case ends
+    (both arms)."""
+    events = _events()
+    mgr = _mgr()
+    X0, X1 = w.X[0], w.X[1]
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(0), X0)
+    mgr.AddBroadcastPythonFuncHandler(T, None, _f(1), X1)
+    mgr.AddBroadcastPythonFuncHandler(1002, None, _f(2))
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0")
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m1", X0)
+    w.W[0].AddPythonMethodHandlerForInstance(T, "m2")
+    pa = w.stamp(Owner(), "PA2")
+    ev_cls, wr_cls = events.TGEvent, events.TGPythonInstanceWrapper
+    saved = [(ev_cls, n, vars(ev_cls)[n]) for n in ("GetEventType",
+                                                    "GetDestination")]
+    saved += [(wr_cls, n, vars(wr_cls)[n]) for n in ("GetPyWrapper",
+                                                     "_owner_gone")]
+
+    def patched(name, value):
+        def fn(self):
+            if not w.quiet:
+                w.trace.append(("patched", name, w.tok(self)))
+            return value
+        return fn
+    try:
+        ev_cls.GetEventType = patched("GetEventType", 1002)
+        ev_cls.GetDestination = patched("GetDestination", X1)
+        wr_cls.GetPyWrapper = patched("GetPyWrapper", pa)
+        wr_cls._owner_gone = patched("_owner_gone", True)
+        # An owner-less wrapper (W4: GetPyWrapper None, so its owner-gone
+        # test runs) and a duplicate registration (the dedupe's dead test of
+        # the found entry): a dead verdict would prune or re-append.
+        mgr.AddBroadcastPythonMethodHandler(T, w.W[4], "m3")
+        w.attempt("add:duplicate", lambda: mgr.AddBroadcastPythonMethodHandler(
+            T, w.W[1], "m1", X0))
+        w.post(w.event(T, X0))
+        w.process(w.W[0], w.event(T, w.W[0]))
+        w.post(w.event(T, X0), "AddEvent:again")
+    finally:
+        for cls, name, value in saved:
+            setattr(cls, name, value)
+
+
+@_case
+def case_spy_event_prunes_dead_entries(w):
+    """The method walk's two prunes (a dead filter; an owner gone) on a spy
+    event (Y M-3, fix round 1): `_drop_dead_method_handlers(event.
+    GetEventType())` reads the type through TGEvent's C getter, the spy's
+    getter never asked."""
+    mgr = _mgr()
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[0], "m0", w.X[0])
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[3], "m1")
+    w.X[0] = None
+    gc.collect()
+    w.post(w.event(T, None, spy=True), "AddEvent:dead-filter")
+    # Freed mid-walk (by m1's handler), so the walk itself finds W1's owner
+    # gone and prunes, not the pre-dispatch sweep.
+    mgr.AddBroadcastPythonMethodHandler(T, w.W[1], "m2")
+
+    def kill(w, recv, ev):
+        w._owners_pool[1] = None
+        w.P = []
+        gc.collect()
+    w.scripts["Owner.m1"] = _once(kill)
+    w.post(w.event(T, None, spy=True), "AddEvent:owner-gone")
+
+
+@_case
 def case_remove_eq_raises_or_mutates(w):
     """A name's == raising mid-scan propagates (nothing removed); one that
     removes another entry mid-scan shifts the live list under the walk, and
@@ -2327,22 +2468,39 @@ MUTANTS = {
     # The honours T20 slice 20-L retired (Ruling T20-25, L-3 (a)), each put
     # back: a subclass's getter or wrapper method called again.
     "event_getters_override_called": {"_app_event_call": [(
-        "        if app and name in c_getters.names_of(klass.__qualname__):\n"
-        "            return vars(klass)[name](event)\n",
-        "")]},
+        "        if mid is not None:\n",
+        "        if False:\n")]},
     "get_py_wrapper_override_called": {"TGEventManager._dispatch": [(
-        "py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)\n"
+        "py = (_stock_get_py_wrapper(wrapper)\n"
         "                  if issubclass(type(wrapper), TGPythonInstanceWrapper)\n"
         "                  else wrapper.GetPyWrapper())",
         "py = wrapper.GetPyWrapper()")]},
     "wrapper_get_py_wrapper_override_called": {
         "TGPythonInstanceWrapper.ProcessEvent": [(
-            "py = TGPythonInstanceWrapper.GetPyWrapper(self)",
+            "py = _stock_get_py_wrapper(self)",
             "py = self.GetPyWrapper()")]},
     "owner_gone_override_called": {"_owner_gone": [(
         "    if issubclass(type(wrapper), TGPythonInstanceWrapper):\n"
-        "        return TGPythonInstanceWrapper._owner_gone(wrapper)\n",
+        "        return _stock_owner_gone(wrapper)\n",
         "")]},
+    # Fix round 1 (Ruling T20-33): a patch of the App class's OWN method
+    # honoured (the class attribute called) -- caught by case
+    # app_class_patches_ignored.
+    "event_getters_class_patch_called": {"_app_event_call": [(
+        "            return getattr(event, info[\"reads\"])",
+        "            return vars(klass)[name](event)")]},
+    "get_py_wrapper_class_patch_called": {"TGEventManager._dispatch": [(
+        "py = (_stock_get_py_wrapper(wrapper)",
+        "py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)")]},
+    "owner_gone_class_patch_called": {"_owner_gone": [(
+        "        return _stock_owner_gone(wrapper)",
+        "        return TGPythonInstanceWrapper._owner_gone(wrapper)")]},
+    # A duck event read as an App event (its _event_type / _destination,
+    # not its own getters) -- caught by case duck_event_routes.
+    "duck_event_read_as_app_event": {"_app_event_call": [(
+        "    return getattr(event, name)()",
+        "    return getattr(event, {\"GetEventType\": \"_event_type\",\n"
+        "                           \"GetDestination\": \"_destination\"}[name])")]},
     "unresolvable_skipped_iteratively": {
         "TGEventHandlerObject._invoke_next_handler": [(
             "        fn = _resolve_handler(chain[index])\n        if fn is None:",

@@ -73,6 +73,37 @@ def test_registration_cost_does_not_grow_with_the_list():
     assert len(mgr.GetBroadcastMethodHandlers()[42]) == len(targets)
 
 
+class _RefCountingWrapper(TGPythonInstanceWrapper):
+    """A real TGPythonInstanceWrapper (no method override: the bus runs its
+    stock _owner_gone inline, T20 slice 20-L) whose `_py_ref` attribute
+    counts its reads: the stock body's first step is `self._py_ref`, so
+    each dead-entry check of the stock path counts once (fix round 1, X
+    Minor 3)."""
+    reads = 0
+
+    @property
+    def _py_ref(self):
+        type(self).reads += 1
+        return self.__dict__.get("_py_ref_held")
+
+    @_py_ref.setter
+    def _py_ref(self, value):
+        self.__dict__["_py_ref_held"] = value
+
+
+def test_registration_cost_does_not_grow_with_the_list_on_the_stock_path():
+    rec = _Rec()
+    w = _RefCountingWrapper()
+    w.SetPyWrapper(rec)
+    mgr = TGEventManager()
+    targets = [_Target() for _ in range(2000)]
+    _RefCountingWrapper.reads = 0
+    for t in targets:
+        mgr.AddBroadcastPythonMethodHandler(42, w, "Hit", t)
+    assert 0 < _RefCountingWrapper.reads < 4 * len(targets)
+    assert len(mgr.GetBroadcastMethodHandlers()[42]) == len(targets)
+
+
 def test_duplicates_are_still_kept_once():
     mgr = TGEventManager()
     rec = _Rec()

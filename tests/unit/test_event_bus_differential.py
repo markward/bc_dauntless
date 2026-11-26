@@ -124,6 +124,9 @@ _IN_C = {
     # T20 slice 20-L: the C bus's rule for an event's getters (the oracle's
     # _app_event_call), never a body of events.py.
     "events._app_event_call": None,
+    # Fix round 1 (Ruling T20-33): the stock wrapper bodies, inline.
+    "events._stock_get_py_wrapper": None,
+    "events._stock_owner_gone": None,
 }
 
 
@@ -784,6 +787,60 @@ def test_event_getter_overrides_are_not_called(impl):
         assert trace[i][1] == "gt" and trace[i - 1][0] == "raise", trace[i - 1:i + 1]
     calls = [r[1] for r in trace if r[0] == "call"]
     assert calls.count("_fz_bus_h.f2") == 2 and calls.count("Owner.m0") == 2
+
+
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_a_duck_event_is_dispatched_by_its_own_getters(impl):
+    """A duck event (no App class on its MRO; fix round 1, Ruling T20-33,
+    Y I-1): the bus asks its own GetEventType and GetDestination by
+    attribute -- dispatched under 1001 (its getter), not 1002 (its
+    `_event_type`), routed by X1 (its getter), not X0 (its `_destination`)."""
+    trace = diff.run_case("duck_event_routes", impl)
+    reads = {r[1] for r in trace if r[0] == "duck"}
+    assert reads == {"gt", "gd"}
+    assert _calls(trace) == ["_fz_bus_h.f0", "_fz_bus_h.f1", "Owner.m0"]
+
+
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_instance_attribute_getters_are_not_asked(impl):
+    """A TGEvent's instance-level GetEventType / GetDestination (fix round 1,
+    X Minor 2): never asked; the event goes by `_event_type` 1001 and
+    `_destination` X0."""
+    trace = diff.run_case("instance_attribute_getters_ignored", impl)
+    assert not [r for r in trace if r[0] == "instance"]
+    assert _calls(trace) == ["_fz_bus_h.f0"]
+
+
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_patches_of_the_app_classes_own_methods_are_not_called(impl):
+    """Patches of TGEvent.GetEventType / GetDestination and of
+    TGPythonInstanceWrapper.GetPyWrapper / _owner_gone themselves (fix round
+    1, Ruling T20-33, Y I-2): never called by the bus. The events go by type
+    1001 and destination X0 (not 1002 / X1), W0's events reach its owner P0
+    (not PA2), and no entry is pruned as dead."""
+    trace = diff.run_case("app_class_patches_ignored", impl)
+    assert not [r for r in trace if r[0] == "patched"]
+    calls = [r[:3] for r in trace if r[0] == "call"]
+    assert [c[1] for c in calls] == [
+        "_fz_bus_h.f0", "Owner.m0", "Owner.m1", "Owner.m2",
+        "_fz_bus_h.f0", "Owner.m0", "Owner.m1"]
+    assert {c[2] for c in calls if c[1] in ("Owner.m0", "Owner.m2")} == {"P0"}
+    states = [dict(r[1]["method"]) for r in trace if r[0] == "state"]
+    assert [(e[0], e[1]) for e in states[-1][1001]["entries"]] == [
+        ("W0", "m0"), ("W1", "m1"), ("W4", "m3")]
+
+
+@pytest.mark.parametrize("impl", ["oracle", "live"])
+def test_the_method_walks_prunes_read_a_spy_events_type_natively(impl):
+    """The walk's two prunes (a dead filter, an owner gone mid-walk) on a
+    spy event (fix round 1, Y M-3): both prune, and the spy's getters are
+    never asked."""
+    trace = diff.run_case("spy_event_prunes_dead_entries", impl)
+    assert not [r for r in trace if r[0] == "spy"]
+    states = [dict(r[1]["method"]) for r in trace if r[0] == "state"]
+    assert [[(e[0], e[1]) for e in s[1001]["entries"]] for s in states] == [
+        [("W3", "m1")], [("W3", "m1")]]
+    assert _calls(trace) == ["Owner.m1", "Owner.m1"]
 
 
 def test_normal_post_releases_the_event_and_validation_is_compared():

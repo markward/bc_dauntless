@@ -34,11 +34,13 @@ drift between the two.
 BEHAVIOUR CHANGES SINCE (each made here in the commit that made it in C):
 T20 slice 20-L (Ruling T20-25, Mark's L-3 (a)) retired three honours -- the
 bus reads an event's GetEventType / GetDestination through the getter the
-App class declaring it installed (``_app_event_call``) and runs a
-TGPythonInstanceWrapper's GetPyWrapper / ``_owner_gone`` as the stock bodies,
-a subclass's override never called; a duck event or wrapper is still asked
-by attribute, and a destination's ProcessEvent is still called by attribute
-(engine classes implement it in Python).
+App class declaring it installed (``_app_event_call``: the attribute the SLOT
+reads) and runs a TGPythonInstanceWrapper's GetPyWrapper / ``_owner_gone`` as
+the stock bodies (``_stock_get_py_wrapper`` / ``_stock_owner_gone``), a
+subclass's override, a patch of the App class's own method and an instance
+attribute never called (the patch half: fix round 1, Ruling T20-33); a duck
+event or wrapper is still asked by attribute, and a destination's ProcessEvent
+is still called by attribute (engine classes implement it in Python).
 
 It cannot run as a standalone module: the bodies read events' module globals
 (``_freed_types``, ``_SWEEP_SMALL``, ``_HandlerList``, ``TGEventHandlerObject``
@@ -113,6 +115,10 @@ PORTED = frozenset({
     # T20 slice 20-L (Ruling T20-25, L-3 (a)): the C bus's own rule for an
     # event's getters, no events.py body ever (see _app_event_call).
     "events._app_event_call",
+    # Fix round 1 (Ruling T20-33): the stock wrapper bodies the C runs
+    # inline, never the class attribute.
+    "events._stock_get_py_wrapper",
+    "events._stock_owner_gone",
 })
 
 #: What :func:`installed` binds, in order: (owner, attribute, oracle source).
@@ -132,6 +138,8 @@ INSTALL_PLAN = (
     ("events", "_dedupe_of", "_dedupe_of"),
     ("events", "_handler_key", "_handler_key"),
     ("events", "_app_event_call", "_app_event_call"),
+    ("events", "_stock_get_py_wrapper", "_stock_get_py_wrapper"),
+    ("events", "_stock_owner_gone", "_stock_owner_gone"),
     ("events", "dispatch_passes", "dispatch_passes"),
     ("TGEventHandlerObject", "AddPythonFuncHandlerForInstance",
      "TGEventHandlerObject.AddPythonFuncHandlerForInstance"),
@@ -452,27 +460,52 @@ def _owner_gone(wrapper) -> bool:
     evolution rule): a TGPythonInstanceWrapper's is the stock method, a
     subclass's override never called; only a duck wrapper's class is asked."""
     if issubclass(type(wrapper), TGPythonInstanceWrapper):
-        return TGPythonInstanceWrapper._owner_gone(wrapper)
+        return _stock_owner_gone(wrapper)
     gone = getattr(type(wrapper), "_owner_gone", None)
     return gone is not None and gone(wrapper)
+
+
+def _stock_get_py_wrapper(wrapper):
+    """TGPythonInstanceWrapper.GetPyWrapper's stock body, as the C bus runs
+    it inline for every wrapper (T20 slice 20-L fix round 1, Ruling T20-33):
+    never the class attribute, so a patch of the App class's own method is
+    ignored as a subclass's override is. Not a body events.py ever had."""
+    ref = wrapper._py_ref
+    if ref is not None:
+        return ref()
+    return wrapper._py_wrapper
+
+
+def _stock_owner_gone(wrapper):
+    """TGPythonInstanceWrapper._owner_gone's stock body, inline (as
+    _stock_get_py_wrapper)."""
+    ref = wrapper._py_ref
+    return ref is not None and ref() is None
 
 
 def _app_event_call(event, name):
     """`event.<name>()` (GetEventType, GetDestination) as the C bus calls it
     (T20 slice 20-L, Ruling T20-25, L-3 (a); native/src/host/event_bus.cc
-    event_getters, method_table.h resolve_slot): the getter the App class
-    declaring `name` installed, on the first App class of the event's MRO
-    (TGEvent, App's _TGTypedEvent), whatever a subclass, a patch or the
-    instance says; an object no App class declares it on (a duck) by
-    attribute. Not a body events.py ever had: the C bus's own rule."""
+    event_getters, method_table.h resolve_slot): the SLOT getter the App
+    class declaring `name` installed, on the first App class of the event's
+    MRO (TGEvent, App's _TGTypedEvent) -- the attribute it reads
+    (``_event_type`` / ``_destination``), never the class attribute, so a
+    subclass's getter, a patch of the App class's own and an instance
+    attribute are all ignored (fix round 1, Ruling T20-33: a patch of the
+    App class itself too); an object no App class declares it on (a duck)
+    by attribute. Not a body events.py ever had: the C bus's own rule."""
+    import _dauntless_host as _h
     from engine.appc import c_getters
     for klass in type(event).__mro__:
         try:
             app = c_getters.class_of(klass.__qualname__) is klass
         except KeyError:
             app = False
-        if app and name in c_getters.names_of(klass.__qualname__):
-            return vars(klass)[name](event)
+        mid = dict(_h.method_table(klass.__qualname__)).get(name) if app else None
+        if mid is not None:
+            info = _h.method_table_info(mid)
+            assert info["kind"] == "slot", info
+            return getattr(event, info["reads"])
     return getattr(event, name)()
 
 
@@ -708,7 +741,7 @@ class TGPythonInstanceWrapper:
         function dispatch since this wrapper uses instance methods."""
         names = self._method_handlers.get(
             _app_event_call(event, "GetEventType"), [])
-        py = TGPythonInstanceWrapper.GetPyWrapper(self)
+        py = _stock_get_py_wrapper(self)
         if py is None:
             return
         for name in names:
@@ -916,7 +949,7 @@ class TGEventManager:
             if (target is not None
                     and _app_event_call(event, "GetDestination") is not target):
                 continue
-            py = (TGPythonInstanceWrapper.GetPyWrapper(wrapper)
+            py = (_stock_get_py_wrapper(wrapper)
                   if issubclass(type(wrapper), TGPythonInstanceWrapper)
                   else wrapper.GetPyWrapper())
             if py is None:
