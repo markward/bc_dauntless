@@ -5,6 +5,7 @@
 #include "rocks_native.h"
 
 #include "combat_effect_queue.h"
+#include "dauntless/combat/py_math.h"
 #include "cxx_errors.h"
 #include "countdown_walks.h"
 #include "callout.h"
@@ -1075,7 +1076,10 @@ PyObject* impact_point(PyObject* target, PyObject* centre, PyObject* ship_instan
     double lx, ly, lz, cx, cy, cz;
     if (xyz(loc.get(), &lx, &ly, &lz) < 0 || xyz(centre, &cx, &cy, &cz) < 0) return nullptr;
     const double dx = lx - cx, dy = ly - cy, dz = lz - cz;
-    const double dist = std::pow(dx * dx + dy * dy + dz * dz, 0.5);
+    // `** 0.5` through py_pow (libm pow, CPython's float_pow): clang folds
+    // std::pow(x, 0.5) into a sqrt, an ulp off for some x (T20 slice 20-Xa
+    // fix round 1; Ruling CPA-67).
+    const double dist = dauntless::combat::py_pow(dx * dx + dy * dy + dz * dz, 0.5);
     double r_tgt;
     if (drawn_radius(target, &r_tgt) < 0) return nullptr;
     if (dist <= 1e-6) {
@@ -1153,7 +1157,10 @@ int splash_apply(PyObject* ship, PyObject* ship_instances) {
         Ref loc(ncall(target, "GetWorldLocation", {}));
         if (!loc || xyz(loc.get(), &lx, &ly, &lz) < 0) return -1;
         const double dx = px - lx, dy = py - ly, dz = pz - lz;
-        const double d = std::pow(dx * dx + dy * dy + dz * dz, 0.5);
+        // `** 0.5` through py_pow (libm pow, CPython's float_pow): clang folds
+        // std::pow(x, 0.5) into a sqrt, an ulp off for some x (T20 slice 20-Xa
+        // fix round 1; Ruling CPA-67).
+        const double d = dauntless::combat::py_pow(dx * dx + dy * dy + dz * dz, 0.5);
         double r_tgt;
         if (drawn_radius(target, &r_tgt) < 0) return -1;
         const double w = dauntless::combat::splash_falloff(r_tgt, radius, d);

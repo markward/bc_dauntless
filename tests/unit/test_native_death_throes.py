@@ -172,6 +172,42 @@ def test_the_splash_matches_the_python(monkeypatch):
     assert got == hits and [h[0] for h in got] == ["Near", "Edge"]
 
 
+@pytest.mark.parametrize("x", [3.0000112999999815, 3.0000497999999185],
+                         ids=["impact_point", "splash_band"])
+def test_a_split_distance_splash_matches_the_python(monkeypatch, x):
+    """The splash band's distance and the impact point's are `** 0.5` as the
+    deleted Python's (cb::py_pow), never a sqrt fold: at a distance whose
+    libm pow and sqrt differ by an ulp (d2 = x**2 + 1) the hit's amount and
+    point are the frozen Python's bit for bit. The first x splits the
+    impact point (its trace direction), the second the band's falloff
+    weight, so each site has its own case (T20 slice 20-Xa fix round 1;
+    20-Xa reviews X I-2 / Y I-4)."""
+    import math
+    y = 1.0
+    d2 = x * x + y * y
+    assert d2 ** 0.5 != math.sqrt(d2)               # the input splits
+    src = _ship("Source", 0.0)
+    src.SetSplashDamage(400.0, 6.0)
+    split = _ship("Split", 0.0)
+    split.SetTranslateXYZ(x, y, 0.0)
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "throes_splash")
+    for s in (src, split):
+        pset.AddObjectToSet(s, s.GetName())
+    hits = []
+
+    def spy(target, amount, point, **kw):
+        hits.append((target.GetName(), float(amount).hex(),
+                     tuple(float(c).hex() for c in (point.x, point.y, point.z))))
+    monkeypatch.setattr(combat, "apply_hit", spy)
+    splash_damage.apply(src)
+    got = list(hits)
+    del hits[:]
+    oracle_death.apply(src)
+    assert [h[0] for h in got] == ["Split"]
+    assert got == hits
+
+
 # ── Real ships ──────────────────────────────────────────────────────────────
 
 def test_a_death_begins_once_explodes_with_the_killer_and_splashes(monkeypatch):

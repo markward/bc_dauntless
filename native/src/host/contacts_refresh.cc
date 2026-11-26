@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "cxx_errors.h"
+#include "dauntless/combat/py_math.h"
 #include "dauntless/transform_store.h"
 #include "getters_internal.h"
 #include "method_getters.h"
@@ -141,7 +142,10 @@ double radius_of(PyObject* ship) {
 
 // _surface_gu: `d - r if d > r else 0.0` (d = dist_sq ** 0.5).
 double surface_gu(double dist_sq, PyObject* ship) {
-    const double d = std::pow(dist_sq, 0.5);
+    // `** 0.5` through py_pow (libm pow, CPython's float_pow): clang folds
+    // std::pow(x, 0.5) into a sqrt, an ulp off for some x (T20 slice 20-Xa
+    // fix round 1; Ruling CPA-67).
+    const double d = dauntless::combat::py_pow(dist_sq, 0.5);
     const double r = radius_of(ship);
     return d > r ? d - r : 0.0;
 }
