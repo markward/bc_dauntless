@@ -146,6 +146,32 @@ _ALLOWED = {
     # runtime phase 2 Task 11 fix round 1): its duck-typed arc probe.
     ("oracle_weapon_geometry.py", "getattr(emitter, '_has_arc', None)"),
     ("oracle_weapon_geometry.py", "getattr(emitter, '_arc_set', None)"),
+    # The frozen copy of the deleted Python torpedo visual record, verbatim
+    # (T20 slice 20-I2a; Ruling T20-15): its colour probe and the torpedo's
+    # model fields, read by attribute as the deleted body read them (the
+    # reference the C visual record is compared with, never engine state
+    # read for a test's assertion).
+    ("oracle_torpedo_visual.py", "getattr(color, a)"),
+    ("oracle_torpedo_visual.py", "t._core_texture"),
+    ("oracle_torpedo_visual.py", "t._glow_texture"),
+    ("oracle_torpedo_visual.py", "t._flares_texture"),
+    ("oracle_torpedo_visual.py", "t._core_color"),
+    ("oracle_torpedo_visual.py", "t._glow_color"),
+    ("oracle_torpedo_visual.py", "t._flares_color"),
+    ("oracle_torpedo_visual.py", "t._shell_color"),
+    ("oracle_torpedo_visual.py", "t._bolt_core_color"),
+    ("oracle_torpedo_visual.py", "t._core_size_a"),
+    ("oracle_torpedo_visual.py", "t._core_size_b"),
+    ("oracle_torpedo_visual.py", "t._glow_size_a"),
+    ("oracle_torpedo_visual.py", "t._glow_size_b"),
+    ("oracle_torpedo_visual.py", "t._glow_size_c"),
+    ("oracle_torpedo_visual.py", "t._flares_size_a"),
+    ("oracle_torpedo_visual.py", "t._flares_size_b"),
+    ("oracle_torpedo_visual.py", "t._num_flares"),
+    ("oracle_torpedo_visual.py", "t._bolt_length"),
+    ("oracle_torpedo_visual.py", "t._is_disruptor"),
+    ("oracle_torpedo_visual.py", "t._bolt_width"),
+    ("oracle_torpedo_visual.py", "t.__dict__"),
     # The frozen copy of the deleted Python pose table and part-slot walk,
     # verbatim (T20 slice 20-I3a): a ship's severed-part set (an instance
     # attribute part_severance keeps, no record member) and a test

@@ -199,6 +199,14 @@ ALLOW = {
      's.ptr(), set_cls.ptr()'):
         (1, "frames.py's isinstance(s, SetClass), a Python class: the set's row is by "
             "frames_rows::handle_of, which answers 'no row'"),
+    # THE LAUNCH CACHE (launch_cache.cc; T20 slice 20-I2a; Ruling T20-15).
+    (_H + "launch_cache.cc", "is_weapon_system_property", "PyObject_IsInstance",
+     'prop, cls.p'):
+        (1, "the deleted push_slot0_launch's isinstance(prop, WeaponSystemProperty) (the "
+            "class read by name): it only chooses whether the template's slot-0 launch "
+            "is cached and written; the record reads after it go through "
+            "properties_native's record(), keyed by the native base's Property handle "
+            "(native_base::handle_of(self, Kind::Property)), never by this test"),
     (_H + "row_register.cc", "push_pending", "PyObject_IsInstance",
      'obj.ptr(), ship_class.ptr()'):
         (1, "configure()'s second pass, the deleted _push_pending's isinstance(obj, "
