@@ -40,8 +40,12 @@ def test_the_engine_names_are_the_native_step_drivers():
     assert nc.tick_ships is _h.combat_tick_ships
     assert nc.step_scan is _h.combat_take_step_scan
     assert nc.clear_step is _h.combat_clear_step
+    assert nc.run_k3 is _h.combat_k3_run
     for gone in ("_StepScan", "_step", "_tick_ships", "_current_scan",
-                 "_SCAN_EXCLUDED_TEXT"):
+                 "_SCAN_EXCLUDED_TEXT", "_K3Context", "_k3_walk",
+                 "_k3_apply_hits", "_kernel_hits_landed", "_k3_proj",
+                 "_k3_view_skips", "_K3_REFUSAL_TEXT", "_k3_log_refusals",
+                 "k3_snapshot_stock"):
         assert not hasattr(nc, gone), gone
 
 
@@ -68,6 +72,7 @@ DOORS = [
     ("combat_clear_step", lambda: _h.combat_clear_step()),
     ("combat_step_drivers_reset", lambda: _h.combat_step_drivers_reset()),
     ("combat_current_scan", lambda: _h.combat_current_scan()),
+    ("combat_k3_run", lambda: _h.combat_k3_run(1.0 / 60.0, [], None)),
 ]
 
 
@@ -191,3 +196,58 @@ def test_reset_drops_the_step_and_the_read(two_ships):
     nc.reset()
     state = _h.test_step_state()
     assert state["step"] is None and state["ships"] is None
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_a_driver_counts_read_is_the_record_before_any_python_runs(
+        monkeypatch):
+    """CPA-66: combat_step_driver_counts copies the drivers' counts before
+    it allocates; a collection's callback that resets them meanwhile does
+    not reach the answer."""
+    from engine.systems import frames
+    from tests.helpers.sdk_ai_world import world
+    from engine.core.tracked_instances import TrackedInstances
+    ships, _target = world(n_ships=2)
+    # One counted skip: a K3 step whose context has a table (an instance)
+    # and a scan set whose view offset raises.
+    si = TrackedInstances()
+    si[ships[0]] = 7
+
+    def boom(_pset):
+        raise ZeroDivisionError("probe")
+    monkeypatch.setattr(frames, "view_offset", boom)
+    try:
+        nc.run_k3(1.0 / 60.0, [], si)
+    finally:
+        nc.clear_step()
+    was = _h.combat_step_driver_counts()
+    assert was["k3_view_offset_skips"] >= 1, was
+    ran = []
+
+    def reset_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            _h.combat_step_drivers_reset()
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        hold_ints = [10 ** 20 + i for i in range(5000)]
+        gc.callbacks.append(reset_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.combat_step_driver_counts()
+    finally:
+        gc.disable()
+        if reset_meanwhile in gc.callbacks:
+            gc.callbacks.remove(reset_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold, hold_ints
+    assert ran == ["start"]
+    assert got == was
+    assert _h.combat_step_driver_counts()["k3_view_offset_skips"] == 0

@@ -43,6 +43,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import k3_fight  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 from tests.unit.test_native_k3_dispatch import (  # noqa: E402
     DT, GALAXY_VORCHA, World, _Unnamed, _both, _calls, _hx)
 from tests.helpers.rowless import forget_row  # noqa: E402
@@ -367,7 +368,11 @@ def test_k3_walk_makes_no_python_call(monkeypatch):
         _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
             _sm.get(first, '_children')))
         nc.push_mount_order(v)
-        real_next, real_end = _h.combat_k3_next, _h.combat_k3_end
+        # The driver is C (T20 slice 20-I2b): its "k3.next" / "k3.end" hook
+        # points stand where it calls the bindings (on top of the World's
+        # hit spy, k3_fight.spy_k3_hits, armed at "k3.next").
+        real_next = driver_hooks.current("k3.next") or _h.combat_k3_next
+        real_end = driver_hooks.current("k3.end") or _h.combat_k3_end
 
         def hook(frame, event, arg):
             # The test's own wrappers, and the hit spy the World installs
@@ -393,8 +398,8 @@ def test_k3_walk_makes_no_python_call(monkeypatch):
             finally:
                 sys.setprofile(None)
         skip = {wrapped_next.__code__, wrapped_end.__code__}
-        mp.setattr(nc._h, "combat_k3_next", wrapped_next)
-        mp.setattr(nc._h, "combat_k3_end", wrapped_end)
+        driver_hooks.hook(mp, "k3.next", wrapped_next)
+        driver_hooks.hook(mp, "k3.end", wrapped_end)
 
     def script(w, t):
         g, v, b = w.ships["Galaxy"], w.ships["Vorcha"], w.ships["Bop"]
@@ -437,14 +442,14 @@ def test_k3_hit_damage_lands_in_the_post_walk_batch(monkeypatch):
         # Shields down: the hit lands on the hull (the row owns its
         # condition, Stage 3d, as it owns the shield faces).
         w.ships["Vorcha"].GetShields().TurnOff()
-        real_next = _h.combat_k3_next
+        real_next = driver_hooks.current("k3.next") or _h.combat_k3_next
 
         def wrapped_next():
             rec = real_next()
             if rec[3]:          # this DONE carries the hit
                 seen["at_done"] = _damage_state(w.ships["Vorcha"])
             return rec
-        mp.setattr(nc._h, "combat_k3_next", wrapped_next)
+        driver_hooks.hook(mp, "k3.next", wrapped_next)
 
     def script(w, t):
         if t == 0:

@@ -98,7 +98,9 @@ constexpr const char* kHookNames[] = {"k2.after_part_resolve", "k2.applier_resol
                                       "k2.begin",             "k2.next",
                                       "k2.drain",             "k2.abandon",
                                       "k0.next",              "beam.feed",
-                                      "torpedo.feed",         "torpedo.lights"};
+                                      "torpedo.feed",         "torpedo.lights",
+                                      "k3.next",              "k3.end",
+                                      "k3.apply_hits"};
 static_assert(sizeof(kHookNames) / sizeof(kHookNames[0]) == static_cast<size_t>(Hook::kCount));
 
 PyObject* g_hooks[static_cast<int>(Hook::kCount)] = {};
@@ -465,30 +467,8 @@ void send_present_constants() {
 // over `cx_si` (None for a plain mapping): "iids" (when the key differs),
 // "npc_shields_off", "player", "planets", "view_offsets".
 Ref k2_delta(PyObject* ships, PyObject* cx_si, PyObject* planet_instances, bool do_stage) {
-    Ref d = own(PyDict_New());
-    if (cx_si != Py_None) {
-        Ref ver = own(PyObject_GetAttr(cx_si, nm("version")));
-        Ref unset_version = int_of(-1);
-        if (ne(ver.p, unset_version.p)) {
-            auto [table, send] = stage(kK2, cx_si, do_stage);
-            if (send && PyDict_SetItem(d.p, nm("iids"), table.p) < 0)
-                throw py::error_already_set();
-        }
-    } else {
-        auto [none, send] = stage(kK2, Py_None, do_stage);
-        if (send) {
-            Ref empty = own(PyDict_New());
-            if (PyDict_SetItem(d.p, nm("iids"), empty.p) < 0) throw py::error_already_set();
-        }
-    }
-    Ref cheat_v = call_mod("engine.dev_combat_cheats", "disable_npc_shields_active", {});
-    const bool cheat = truth(cheat_v.p);
-    cheat_v = Ref();
-    const std::int64_t player = cheat ? player_handle_now() : kRefNone;
-    if (PyDict_SetItem(d.p, nm("npc_shields_off"), cheat ? Py_True : Py_False) < 0)
-        throw py::error_already_set();
-    Ref ph = int_of(player);
-    if (PyDict_SetItem(d.p, nm("player"), ph.p) < 0) throw py::error_already_set();
+    // THE CONTEXT HEAD (kernel_drivers.h; the beam feed's and K3's too).
+    Ref d = context_head(kK2, cx_si, nullptr, do_stage);
     // _view_delta: the viewing set read (its value unused: a fresh context
     // is stale), then the step's sets and their planet rows, then a view
     // offset for -1 and every step set.
@@ -1146,6 +1126,40 @@ void count_part_resolve(ResolveSite site) {
         ++g_resolve_beam;
     else
         ++g_resolve_step_scan;
+}
+
+Ref damage_ctx(PyObject* weapon, PyObject* si) { return kdmg_ctx(weapon, si); }
+
+void report_compute(Host& h, int k) { compute_taken(h, k); }
+
+Ref context_head(int which, PyObject* cx_si, Ref* table_out, bool do_stage) {
+    which = holder_of(which);
+    Ref d = own(PyDict_New());
+    if (cx_si != Py_None) {
+        Ref ver = own(PyObject_GetAttr(cx_si, nm("version")));
+        Ref unset_version = int_of(-1);
+        if (ne(ver.p, unset_version.p)) {
+            auto [table, send] = stage(which, cx_si, do_stage);
+            if (send && PyDict_SetItem(d.p, nm("iids"), table.p) < 0)
+                throw py::error_already_set();
+            if (table_out != nullptr) *table_out = std::move(table);
+        }
+    } else {
+        auto [none, send] = stage(which, Py_None, do_stage);
+        if (send) {
+            Ref empty = own(PyDict_New());
+            if (PyDict_SetItem(d.p, nm("iids"), empty.p) < 0) throw py::error_already_set();
+        }
+    }
+    Ref cheat_v = call_mod("engine.dev_combat_cheats", "disable_npc_shields_active", {});
+    const bool cheat = truth(cheat_v.p);
+    cheat_v = Ref();
+    const std::int64_t player = cheat ? player_handle_now() : kRefNone;
+    if (PyDict_SetItem(d.p, nm("npc_shields_off"), cheat ? Py_True : Py_False) < 0)
+        throw py::error_already_set();
+    Ref ph = int_of(player);
+    if (PyDict_SetItem(d.p, nm("player"), ph.p) < 0) throw py::error_already_set();
+    return d;
 }
 
 Ref text_of(const Text* table, std::size_t n, PyObject* name) {

@@ -69,7 +69,6 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   (their frozen oracles are tests/helpers/oracle_k*.py).
 """
 import functools
-import importlib
 import math
 import os
 import random
@@ -634,7 +633,6 @@ def reset() -> None:
     _h.combat_step_drivers_reset()
     for k in _K4_PY_REFUSALS:
         _k4_refusals_py[k] = 0
-    _k3_view_skips[0] = 0
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
     reset_vfx_feed_counts()
@@ -813,7 +811,8 @@ def counts() -> dict:
             why[k] = why.get(k, 0) + n
         c.update(k4)
         c.update(_h.combat_k3_counts())
-        c["k3_view_offset_skips"] = _k3_view_skips[0]
+        c["k3_view_offset_skips"] = _h.combat_step_driver_counts()[
+            "k3_view_offset_skips"]
         c.update(_h.combat_step_counts())
         c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
         c["fire_fallbacks"] = _h.fire_fallback_counts()
@@ -3400,7 +3399,7 @@ def _k4_weight(w):
 
 def _k4_player_frame(st, player) -> bool:
     """A player outside ships_list may sit in a set the scan never met: it
-    joins the step's sets (K3's view offsets cover it too, _K3Context), or
+    joins the step's sets (K3's view offsets cover it too, step_drivers.h), or
     False when that set's frame is unresolved (frames.frame_of raised at
     its door), and K4 refuses (`frame`), as it did when the set's frame
     could not be added to the step's table. A set the scan met is the
@@ -3549,202 +3548,15 @@ def k4_update(player, ships) -> None:
 # pushed (push_globals, configure). The static guard that no ENGINE class
 # overrides a stood-in method is tests/unit/test_native_k3_override_guard.py.
 
-# The key of the iids table the K3 kernel holds (it keeps its own, apart from
-# K2's) is THE IIDS CACHE's holder _IIDS_K3, in C.
-_k3_proj = None
-# Sets whose view offset raised in _K3Context (omitted from the context),
-# counts()["k3_view_offset_skips"].
-_k3_view_skips = [0]
-
-#: What each K3 refusal means, for its one log line.
-_K3_REFUSAL_TEXT = {
-    "table": "an _active entry has no torpedo row (a repeat or a "
-             "non-Torpedo) -- not stepped",
-    "unrepresentable": "a torpedo field the mirror cannot hold -- not "
-                       "stepped",
-    "torpedo_xform": "a torpedo with no live transform -- not stepped",
-    "stale_ref": "a torpedo's target, source or set has no mirror row -- "
-                 "it flies on, no hit test",
-    "ship_cache": "a ship whose position or bound the mirror cannot read -- "
-                  "never hit",
-    "frame": "a set with no frame -- the torpedo flies on, no hit test",
-    "steer_point": "a steer point the mirror cannot compute -- the torpedo "
-                   "flies on, no hit test",
-    "guide": "a guide the mirror cannot decide (its target left out of the "
-             "step) -- the torpedo flies on, no hit test",
-    "shields_block": "a target's shields the mirror cannot read -- the "
-                     "torpedo flies on, no hit test",
-    "bubble": "a shield bubble the mirror cannot intersect -- the torpedo "
-              "flies on, no hit test",
-    "resolve_hit": "a hit point the mirror cannot resolve -- the torpedo "
-                   "flies on, no hit test",
-    "hit_context": "the step's damage context cannot be represented -- the "
-                   "hit is not applied, the torpedo spent",
-    "hit_unrepresentable": "a hit on a ship the mirror cannot name whole -- "
-                           "not applied, the torpedo spent",
-    "hit_fallback": "a hit the native damage chain cannot apply -- not "
-                    "applied, the torpedo spent",
-}
-
-
-def k3_snapshot_stock() -> None:
-    """Called by host_loop once it has defined the combat step (projectiles
-    is imported by then): the module run_k3 drives."""
-    global _k3_proj
-    _k3_proj = importlib.import_module("engine.appc.projectiles")
-
-
-def _k3_log_refusals(names) -> None:
-    """The K3 refusals counted for the first time: one line each."""
-    for name in names:
-        _log_once(("k3_refusal", name), "torpedoes: %s (k3_refusal %s)"
-                  % (_K3_REFUSAL_TEXT.get(name, name), name))
-
-
-class _K3Context:
-    """K3's per-step context (k2_beams.h K2Context), sent once at begin (no
-    Python runs mid-walk): the iids table only when its key differs from
-    the one K3 holds (THE IIDS CACHE, kernel_drivers.h; K3's holder
-    _IIDS_K3), the cheat flag (and the player only while it is on), and a
-    view offset for EVERY set of the step scan and for -1 (no set), only
-    while some ship has an instance, so a hit on a ship with an instance in
-    any set is resolved natively (Stage 3b spec §4.3). K2's and the beam
-    feed's are C (T20 slices 20-I1a, 20-I1b)."""
-
-    __slots__ = ("instances", "version", "iids", "cheat", "player", "scan")
-
-    def __init__(self, ship_instances, scan) -> None:
-        self.instances = ship_instances
-        self.version = -1
-        self.iids = None
-        self.cheat = None
-        self.player = None
-        self.scan = scan
-
-    def delta(self) -> dict:
-        """The context keys to send. "iids" only when the table's key
-        differs from the one K3 holds: the caller commits the staged key
-        once the kernel took it (commit)."""
-        d = {}
-        si = self.instances
-        if si is not None:
-            if si.version != self.version:
-                self.version = si.version
-                self.iids, send = _h.combat_iids_stage(_IIDS_K3, si)
-                if send:
-                    d["iids"] = self.iids
-        elif _h.combat_iids_stage(_IIDS_K3, None)[1]:
-            d["iids"] = {}
-        import engine.dev_combat_cheats as cheats
-        cheat = bool(cheats.disable_npc_shields_active())
-        player = _h.combat_player_handle() if cheat else REF_NONE
-        if cheat != self.cheat or player != self.player:
-            self.cheat, self.player = cheat, player
-            d["npc_shields_off"] = cheat
-            d["player"] = player
-        self._view_delta(d)
-        return d
-
-    def _view_delta(self, d) -> None:
-        if not self.iids:
-            return
-        frames = _frames()
-        offsets = {REF_NONE: None}
-        for h in self.scan.sets:
-            pSet = _h.combat_row_object(h)
-            if pSet is None:
-                continue
-            try:
-                offsets[h] = frames.view_offset(pSet)
-            except Exception:
-                # Omitted: a hit on a ship with an instance in this set is
-                # the resolve_hit refusal (the torpedo flies on). Counted.
-                _k3_view_skips[0] += 1
-                _log_once(("k3_view_offset", "skipped"),
-                          "torpedoes: a set's view offset raised -- hits "
-                          "there with an instance are refused "
-                          "(k3_view_offset_skips)")
-        d["view_offsets"] = offsets
-
-    def commit(self) -> None:
-        """The kernel took the last delta: its table's key is the staged one."""
-        _h.combat_iids_commit(_IIDS_K3)
-
-
-def run_k3(dt, all_ships, ship_instances) -> list:
-    """projectiles.update_all's body through K3: always the (empty) `hits`
-    list -- the step's hits are applied here, after the expiries. The
-    torpedoes are hit-tested against the step's scan (the tick's Ships
-    roster read, Stage 11+12 Task B2); `all_ships` is not read.
-
-    EXCEPTIONS. Exceptions propagate exactly as today (`cb.projectiles` is
-    only a profiler scope). The kernel walk runs no Python, so nothing can
-    raise inside the session but a protocol error, which abandons it; an
-    exception from expire() (an ET_TORPEDO_EXITED_SET handler) comes after
-    every write was applied, as in Python."""
-    _require_live()
-    drain()                     # a session start (ruling R2)
-    if _k3_proj is None:
-        k3_snapshot_stock()
-    st = _h.combat_current_scan()
-    _k3_table_current()
-    if ship_instances is None:
-        plain = False
-    else:
-        from engine.core.tracked_instances import TrackedInstances
-        plain = type(ship_instances) is not TrackedInstances
-    cx = _K3Context(None if plain else ship_instances, st)
-    ctx = cx.delta()
-    if plain:
-        # A plain mapping (a test's): its table is built and sent every
-        # step, and the key reads unsent, as K2's.
-        ctx["iids"] = _h.combat_iids_build(ship_instances)
-        cx.iids = ctx["iids"]
-        cx._view_delta(ctx)
-    from engine import host_io
-    ctx["trace"] = host_io._h is not None
-    ctx["n_active"] = len(_k3_proj._active)
-    ctx["scan_serial"] = st.serial
-    now_, use_memo, drift = _k1_clocks()
-    # Everything the walk needs is made BEFORE begin: from begin on, only
-    # _k3_walk's try (which abandons) may raise, or the session leaks and
-    # every later begin throws.
-    walk = _K1Walk()
-    _h.combat_k3_begin(dt, (now_, drift), use_memo, ctx)
-    if plain:
-        _h.combat_iids_unsend(_IIDS_K3)
-    else:
-        cx.commit()             # begin took the context
-    return _k3_walk(ship_instances, walk)
-
-
-def _k3_walk(ship_instances, walk) -> list:
-    """DONE's Python side. The kernel already wrote every stepped torpedo's
-    owned fields, its position and its incoming-torpedo scan velocity (Stage
-    3c §3.1, §3.3): left here are the expiries (expire() runs Python: set
-    removal and ET_TORPEDO_EXITED_SET), then the hits, applied natively in
-    one batch after them (K3M §A6)."""
-    try:
-        rec = _h.combat_k3_next()
-        _h.combat_k3_end()
-    except BaseException:
-        if _h.combat_k3_open():
-            _h.combat_k3_abandon()
-        raise
-    finally:
-        _compute_taken(3)
-    _kind, _writes, expired, hits, fresh = rec
-    if fresh:
-        _k3_log_refusals(fresh)
-    # Every handle to its object BEFORE any expire(): `_active.remove` drops
-    # the torpedo's row (and its registry entry).
-    expiring = _h.torpedo_rows_objects(expired)
-    expire = _k3_proj.expire
-    for t in expiring:
-        expire(t)
-    if hits:
-        _k3_apply_hits(ship_instances, walk)
-    return []
+# The driver is C since T20 slice 20-I2b (native/src/host/step_drivers.h,
+# THE K3 STEP): its context (THE CONTEXT HEAD, kernel_drivers.h, then a view
+# offset for every scan set, a raising one counted in
+# counts()["k3_view_offset_skips"]), the walk, the expiries
+# (projectiles.expire's C body, in the kernel's order), then the hits
+# (combat_kdmg_ctx("torpedo") under the applier context). Its name stays
+# bound here (CC-1), so projectiles.update_all calls `_nc.run_k3(...)` and
+# K3's frozen oracle installs over it.
+run_k3 = _h.combat_k3_run
 
 
 # ── Native damage: the class rules (spec 2026-11-02-native-damage §4.2) ─────
@@ -3775,7 +3587,7 @@ def _dmg_snapshot() -> dict:
 
 
 def damage_snapshot_stock() -> None:
-    """host_loop, beside k3_snapshot_stock: import the stock classes the
+    """host_loop: import the stock classes the
     damage class flags are read against."""
     _dmg_snapshot()
 
@@ -4238,35 +4050,9 @@ def set_max_condition(sub, value) -> bool:
 # and the K2 damage pulse read it.
 
 
-def _kernel_hits_landed(ship_instances) -> None:
-    """A kernel applied hits in its compute since its last record: clear the
-    step memo's Python tables before Python reads them (combat.apply_hit
-    forgets on every hit; the kernel cleared its own memo, DM H13). Their
-    HIT_PRESENT reads each ship row's obj_iid (Stage 9+10 Task D5: no map
-    handover)."""
-    from engine.core import step_memo
-    step_memo.forget_tables()
-
-
-def _k3_apply_hits(ship_instances, walk) -> None:
-    """THE HITS (k3_projectiles.h): host_loop's hit loop, natively, after
-    the step's expiries: the kernel's own hits() (the last DONE's). ONE
-    binding call: every hit computed (the rows own what it writes, Stage
-    3d), then their entries appended; a hit the damage chain refuses is not
-    applied (its torpedo is already spent), counted and logged once."""
-    pulse = _h.combat_kdmg_ctx("torpedo", ship_instances)
-    prev = _h.combat_set_applier(_applier_context(walk))
-    try:
-        applied, fresh = _h.combat_k3_apply_hits(pulse)
-        if applied:
-            _kernel_hits_landed(ship_instances)
-    finally:
-        _h.combat_set_applier(prev)
-        # apply_hits' compute is K3's (released and timed with next()'s):
-        # into k3.compute, beside the walk's, never the next session's.
-        _compute_taken(3)
-    if fresh:
-        _k3_log_refusals(fresh)
+# A kernel's hits landed (K2's and K3's C drivers): the step memo's Python
+# tables are cleared by engine.core.step_memo.forget_tables(), by name
+# (kernel_drivers.h, step_drivers.h).
 
 
 if available():

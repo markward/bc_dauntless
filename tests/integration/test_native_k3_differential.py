@@ -76,6 +76,7 @@ from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from engine.systems import frames
 from tests.helpers import bc_assets, headless_mission, oracle_k4
+from tests.helpers import driver_hooks  # noqa: E402
 from tests.helpers.k1_fight import (ORACLE, install_oracles,
                                     native_damage_done)
 from tests.helpers.fight_audio import isolate_fight_audio
@@ -248,8 +249,11 @@ class _Scene:
         self.rec = Recorder(mp, self.ships, self.by_name["Enemy-4"],
                             native=self.native)
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
 
     def close(self):
         for name in ("Ona1", "Ona2", "Starbase12"):

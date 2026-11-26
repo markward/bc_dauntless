@@ -377,13 +377,17 @@ def spy_k3_hits(mp, row):
     for Python's returned hits. Native: read off the DONE record as
     combat_k3_next returns it (torpedoes resolved before any expire drops
     their rows; a bubble hit's point is the bubble, the fallback tier's
-    hit_is_bubble) and logged when _k3_walk hands the step to
-    _k3_apply_hits, after the expiries. The oracle: as its install hands
-    them to oracle_k3.apply_hits. The shield point a hit is presented with
-    is the HIT_PRESENT row's (spy_hits; Stage 3c: no `_bubble_entry`)."""
+    hit_is_bubble) and logged when the C driver applies the step's hits,
+    after the expiries (the TEST-ONLY driver hooks "k3.next" and
+    "k3.apply_hits", tests/helpers/driver_hooks.py: the driver is C since T20
+    slice 20-I2b and calls the bindings' bodies, never the bindings by
+    name). The oracle: as its install hands them to oracle_k3.apply_hits.
+    The shield point a hit is presented with is the HIT_PRESENT row's
+    (spy_hits; Stage 3c: no `_bubble_entry`)."""
+    from tests.helpers import driver_hooks
     from tests.helpers import oracle_k3
     pending = []
-    real_next = _h.combat_k3_next
+    real_next = driver_hooks.current("k3.next") or _h.combat_k3_next
 
     def next_spy(trace=False):
         rec = real_next(trace=trace)
@@ -393,17 +397,19 @@ def spy_k3_hits(mp, row):
                       in rec[3]]
         return rec
 
-    mp.setattr(_h, "combat_k3_next", next_spy)
-    apply = nc._k3_apply_hits
+    driver_hooks.hook(mp, "k3.next", next_spy)
+    apply = driver_hooks.current("k3.apply_hits") or _h.combat_k3_apply_hits
 
-    def apply_spy(ship_instances, walk, _orig=apply):
+    def apply_spy(pulse, _orig=apply):
         for t, sh, point, normal in pending:
-            row(t, walk.obj(sh), TGPoint3(*point),
+            # The ship as the hits' applier context resolves it (the walk's
+            # pins, then the row object table): a live ship's row object.
+            row(t, _h.combat_row_object(sh), TGPoint3(*point),
                 None if normal is None else TGPoint3(*normal))
         pending.clear()
-        return _orig(ship_instances, walk)
+        return _orig(pulse)
 
-    mp.setattr(nc, "_k3_apply_hits", apply_spy)
+    driver_hooks.hook(mp, "k3.apply_hits", apply_spy)
     oracle_apply = oracle_k3.apply_hits
 
     def oracle_spy(hits, ship_instances, _orig=oracle_apply):

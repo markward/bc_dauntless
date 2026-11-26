@@ -74,6 +74,7 @@ from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import art_members
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -806,6 +807,88 @@ def test_step_scan_frames_a_torpedo_the_table_rebuild_adds(monkeypatch):
             w.close()
 
 
+def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
+        monkeypatch):
+    """CC-5 (THE K3 STEP's order, T20 slice 20-I2b): native_combat.drain()
+    first (by name), then THE CURRENT SCAN (re-taken here: none is held),
+    whose part resolve still sees the table dirty -- the driver makes the
+    table current AFTER the scan is taken. The spies are by name; the
+    resolve is the scan's own (gated on its C site counter)."""
+    with monkeypatch.context() as mp:
+        w = World(mp, True, GALAXY_VORCHA, "k3_order")
+        try:
+            _volley(w, 0)
+            nc.clear_step()
+            events = []
+            real_drain, real_resolve = nc.drain, nc.resolve_stale_part_slots
+            at = _h.test_part_resolve_sites()["step_scan"]
+
+            def drain(*a, **k):
+                events.append(("drain",))
+                return real_drain(*a, **k)
+
+            def resolve(ships):
+                if _h.test_part_resolve_sites()["step_scan"] > at:
+                    events.append(("resolve",
+                                   _h.torpedo_table_is_dirty()))
+                return real_resolve(ships)
+            mp.setattr(nc, "drain", drain)
+            mp.setattr(nc, "resolve_stale_part_slots", resolve)
+            nc.torpedo_table_mark_dirty()
+            assert nc.run_k3(DT, w.listed, None) == []
+            assert events == [("drain",), ("resolve", True)], events
+            assert not _h.torpedo_table_is_dirty()
+            assert nc.counts()["k3_runs"] == 1
+        finally:
+            nc.clear_step()
+            w.close()
+
+
+def test_the_k3_driver_expires_before_it_applies_the_hits(monkeypatch):
+    """CC-5 (THE K3 STEP's order): every expiry of a step (TTL first, then
+    the hit shots: their ET_TORPEDO_EXITED_SET posts, seen by the TEST-ONLY
+    post observer) comes before the step's hits are applied (the driver's
+    "k3.apply_hits" hook point), and the hits' step-memo forget comes after
+    the apply (step_memo.forget_tables by name)."""
+    from engine.core import step_memo
+    log = []
+
+    def setup(w, mp):
+        def exited(evt, _orig):
+            if evt.GetEventType() == App.ET_TORPEDO_EXITED_SET:
+                log.append(("exited", w.n, w.label(evt.GetDestination())))
+            return _orig(evt)
+        event_posts.observe(mp, exited)
+        inner = driver_hooks.current("k3.apply_hits") or \
+            _h.combat_k3_apply_hits
+
+        def apply(pulse):
+            log.append(("apply", w.n))
+            return inner(pulse)
+        driver_hooks.hook(mp, "k3.apply_hits", apply)
+        real_forget = step_memo.forget_tables
+
+        def forget():
+            log.append(("forget", w.n))
+            return real_forget()
+        mp.setattr(step_memo, "forget_tables", forget)
+
+    def script(w, t):
+        g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+        if t == 0:
+            p = v.GetWorldLocation()
+            w.fire(g, (p.x, p.y - 6.5, p.z), (0.0, 60.0, 0.0))     # hits
+            w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 3.5)
+
+    _nat, counts = _native_only(monkeypatch, script, 6, setup=setup)
+    tick = [e for e in log if e[1] == 4 and e[0] != "forget"]
+    assert tick == [("exited", 4, "T2"), ("exited", 4, "T1"),
+                    ("apply", 4)], log
+    at = log.index(("apply", 4))
+    assert ("forget", 4) in log[at:], log
+    assert counts["k3_native_hits"] == 1, counts
+
+
 def test_step_scan_cleared_after_the_step(monkeypatch):
     """The step's scan (holding ships_list) does not outlive the step."""
     with monkeypatch.context() as mp:
@@ -918,7 +1001,9 @@ def test_a_kernel_error_abandons_and_reraises(monkeypatch):
 
             def boom():
                 raise RuntimeError("combat K3: protocol")
-            mp.setattr(nc._h, "combat_k3_next", boom)
+            # The driver is C (T20 slice 20-I2b): its "k3.next" hook point
+            # stands where it called combat_k3_next.
+            driver_hooks.hook(mp, "k3.next", boom)
             nc.step_scan()
             with pytest.raises(RuntimeError, match="protocol"):
                 projectiles.update_all(DT, w.listed)
@@ -931,25 +1016,23 @@ def test_a_kernel_error_abandons_and_reraises(monkeypatch):
 
 
 def test_exception_right_after_begin_leaves_no_open_session(monkeypatch):
-    """An exception between combat_k3_begin and the walk's own try (the
-    driver's set-up: the ASK kind lookup, the handle walker) must not leak
-    an open session -- every later begin would throw. The next step runs
-    through K3 as normal."""
+    """An exception right after combat_k3_begin opened the session (the C
+    driver's fault point "k3.after_begin", at the top of the walk's own try,
+    cxx_errors.h THE FAULT SEAM; T20 slice 20-I2b) must not leak an open
+    session -- every later begin would throw. The next step runs through K3
+    as normal."""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k3_begin_raise")
         try:
             _volley(w, 0)
-
-            def boom():
-                raise ZeroDivisionError("boom")
-            with monkeypatch.context() as inner:
-                inner.setattr(nc, "_K1Walk", boom)
-                nc.step_scan()
-                try:
-                    with pytest.raises(ZeroDivisionError):
-                        projectiles.update_all(DT, w.listed)
-                finally:
-                    nc.clear_step()
+            _h.cxx_set_fault("k3.after_begin", "boom")
+            nc.step_scan()
+            try:
+                with pytest.raises(RuntimeError, match="boom"):
+                    projectiles.update_all(DT, w.listed)
+            finally:
+                _h.cxx_set_fault(None)
+                nc.clear_step()
             assert not _h.combat_k3_open()
             runs = nc.counts().get("k3_runs", 0)
             w.tick()
@@ -1184,18 +1267,22 @@ def _quiet_mount_pushes(w, mp):
 
 
 def _expire_reads_mount_key(w, mp):
-    """An expire() that reads the torpedo's `_mount_key` first (a stand-in
-    for an ET_TORPEDO_EXITED_SET handler): into the compared call log."""
-    expire = projectiles.expire
+    """Each expire()'s ET_TORPEDO_EXITED_SET, as it is posted (the TEST-ONLY
+    post observer, tests/helpers/event_posts.py: a stand-in for a handler),
+    reads the torpedo's `_mount_key` into the compared call log. (Until T20
+    slice 20-I2b a spy on projectiles.expire did; the C driver calls
+    expire's C body directly.)"""
 
-    def expire_spy(t):
-        key = _sm.get(t, '_mount_key')
-        w.calls.append(("expire", w.n, w.label(t), None if key is None else (
-            w.label(key[0]), _hx(key[1]), _hx(key[2]), _hx(key[3]),
-            w.label(key[4]))))
-        return expire(t)
+    def exited(evt, _orig):
+        if evt.GetEventType() == App.ET_TORPEDO_EXITED_SET:
+            t = evt.GetDestination()
+            key = _sm.get(t, '_mount_key')
+            w.calls.append(("expire", w.n, w.label(t), None if key is None
+                            else (w.label(key[0]), _hx(key[1]), _hx(key[2]),
+                                  _hx(key[3]), w.label(key[4]))))
+        return _orig(evt)
 
-    mp.setattr(projectiles, "expire", expire_spy)
+    event_posts.observe(mp, exited)
 
 
 def test_unattributed_steer_is_native(monkeypatch):
@@ -1260,6 +1347,10 @@ def test_unattributed_steer_is_native(monkeypatch):
 
     ref, nat, counts = _both(monkeypatch, script, 40, setup=setup)
     _k3_ran(counts)
+    # The TTL shot's expire() already sees its `_mount_key` (in both arms:
+    # the compared call log holds the row).
+    assert any(c[0] == "expire" and c[3] is not None for c in nat.calls), \
+        [c for c in nat.calls if c[0] == "expire"]
     assert seen[False] == seen[True] == (True,) * 4 + ((float,) * 3,), seen
     assert seen["row"] == (1, True, True) and seen["key"], seen
     assert counts["k3_refusals"]["steer_point"] == 0, counts

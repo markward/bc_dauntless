@@ -45,8 +45,7 @@
 // THE TORPEDO FEED, combat_torpedo_feed_frame(ship_instances,
 // ship_emitters, player) -> bool (`ship_instances` unread, as the Python
 // did not read it), in this order: ready (False: return False);
-// engine.appc.projectiles imported while native_combat._k3_proj is None
-// and it is not in sys.modules; torpedo_table_feed_prepare() (expected
+// engine.appc.projectiles imported while it is not in sys.modules; torpedo_table_feed_prepare() (expected
 // rows, repeats, redirty); the view; host_loop._last_camera_eye read; then
 // inside a try whose `finally` marks the table dirty when `redirty`: the
 // context dict in the Python literal's order ("view", "origin" =

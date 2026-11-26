@@ -259,29 +259,9 @@ Ref beam_build(PyObject* ships, PyObject* ctx) {
 // context: always), "view_offsets" only when a second viewing_set() read
 // is not the view.
 Ref beam_delta(PyObject* cx_si, PyObject* view) {
-    Ref d = own(PyDict_New());
     Ref iids;   // the context's table (`self.iids`), or null
-    if (cx_si != Py_None) {
-        Ref ver = own(PyObject_GetAttr(cx_si, nm("version")));
-        Ref unset_version = int_of(-1);
-        const int ne = PyObject_RichCompareBool(ver.p, unset_version.p, Py_NE);
-        if (ne < 0) throw py::error_already_set();
-        if (ne == 1) {
-            auto [table, send] = kd::iids_stage(kd::kIidsBeam, cx_si);
-            if (send) put(d.p, "iids", table.p);
-            iids = std::move(table);
-        }
-    } else if (kd::iids_stage(kd::kIidsBeam, Py_None).second) {
-        Ref empty = own(PyDict_New());
-        put(d.p, "iids", empty.p);
-    }
-    Ref cheat_v = own(co::call_mod("engine.dev_combat_cheats", "disable_npc_shields_active", {}));
-    const bool cheat = truth(cheat_v.p);
-    cheat_v = Ref();
-    const std::int64_t player = cheat ? kd::player_handle() : kRefNone;
-    put(d.p, "npc_shields_off", cheat ? Py_True : Py_False);
-    Ref ph = int_of(player);
-    put(d.p, "player", ph.p);
+    // THE CONTEXT HEAD (kernel_drivers.h; K2's and K3's too).
+    Ref d = kd::context_head(kd::kIidsBeam, cx_si, &iids, true);
     // _view_delta: only while some ship has an instance.
     if (iids.p != nullptr && truth(iids.p)) {
         Ref again = own(co::call_mod("engine.systems.frames", "viewing_set", {}));
@@ -436,19 +416,17 @@ PyObject* torpedo_feed(PyObject* /*ship_instances*/, PyObject* ship_emitters, Py
     Host& h = ks::host();
     if (!ready(h)) Py_RETURN_FALSE;
     {
-        // `_k3_proj is None and "engine.appc.projectiles" not in
-        // sys.modules`: imported (the registry's list).
-        Ref k3_proj = global(h.nc_d, nm("_k3_proj"));
-        if (k3_proj.p == Py_None) {
-            PyObject* modules = PySys_GetObject("modules");  // borrowed
-            if (modules == nullptr) {
-                PyErr_SetString(PyExc_RuntimeError, "lost sys.modules");
-                throw py::error_already_set();
-            }
-            const int in = PySequence_Contains(modules, nm("engine.appc.projectiles"));
-            if (in < 0) throw py::error_already_set();
-            if (in == 0) own(co::module("engine.appc.projectiles"));
+        // `"engine.appc.projectiles" not in sys.modules`: imported (the
+        // registry's list). (The `_k3_proj is None` half went with the
+        // Python K3 driver, T20 slice 20-I2b: the C driver holds no module.)
+        PyObject* modules = PySys_GetObject("modules");  // borrowed
+        if (modules == nullptr) {
+            PyErr_SetString(PyExc_RuntimeError, "lost sys.modules");
+            throw py::error_already_set();
         }
+        const int in = PySequence_Contains(modules, nm("engine.appc.projectiles"));
+        if (in < 0) throw py::error_already_set();
+        if (in == 0) own(co::module("engine.appc.projectiles"));
     }
     // The table made current for the frame (C): (expected rows, repeats,
     // redirty).

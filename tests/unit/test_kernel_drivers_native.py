@@ -128,6 +128,8 @@ OFF_MAIN = [
     ("combat_clear_step", lambda: _h.combat_clear_step()),
     ("combat_step_drivers_reset", lambda: _h.combat_step_drivers_reset()),
     ("combat_current_scan", lambda: _h.combat_current_scan()),
+    # The K3 driver (step_drivers.h; T20 slice 20-I2b).
+    ("combat_k3_run", lambda: _h.combat_k3_run(_DT, [], None)),
 ]
 
 
@@ -187,7 +189,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     nc.step_scan()
     step = _h.test_step_state()
     counts = nc.counts()
-    before = (counts["k2_records"], counts["k0_records"]["DONE"])
+    before = (counts["k2_records"], counts["k0_records"]["DONE"],
+              counts["k3_runs"])
     _count_a_skip()
     feeds = _feed_counts()
     resolved = _h.test_part_resolve_sites()
@@ -204,7 +207,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.test_set_driver_hook("k2.next", None) is _noop
     assert drained == []
     counts = nc.counts()
-    assert (counts["k2_records"], counts["k0_records"]["DONE"]) == before
+    assert (counts["k2_records"], counts["k0_records"]["DONE"],
+            counts["k3_runs"]) == before
     assert _feed_counts() == feeds
     assert _h.test_part_resolve_sites() == resolved
     assert _launch_read() == launch

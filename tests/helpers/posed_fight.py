@@ -84,6 +84,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import headless_mission
+from tests.helpers import driver_hooks  # noqa: E402
 from tests.helpers import oracle_articulation
 from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
@@ -374,8 +375,11 @@ class PosedFight:
                 self.rec.labels.setdefault(id(sub), "%s/%s" % (
                     b.GetName(), sub.GetName()))
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
         _SEVER.clear()
         _SEVER["scene"] = self
         self._handler = __name__ + ".SeverHandler"

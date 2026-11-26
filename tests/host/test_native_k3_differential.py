@@ -46,6 +46,7 @@ import pytest
 
 import App
 from tests.helpers import bc_assets
+from tests.helpers import driver_hooks  # noqa: E402
 
 try:
     import _dauntless_host as _h
@@ -171,8 +172,11 @@ class _Scene:
                             ship_instances=self.session.ship_instances,
                             native=self.native)
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
 
     def close(self):
         projectiles._active.clear()

@@ -16745,6 +16745,9 @@ void set_launch_module(std::int64_t row, PyObject* module) {
     Py_XDECREF(old);
 }
 
+// The hit tiers' names, by K2/K3 HitTier (K2's and K3's records).
+constexpr const char* kK2Tiers[] = {"mesh", "sphere", "fallback", "origin"};
+
 // ── The step scan's bindings (step_scan.h; T20 slice 20-I2b) ──────────────
 // Each was its binding's lambda; moved out unchanged so the native step
 // drivers (step_drivers.cc) call the C body, never the binding by name.
@@ -16804,6 +16807,115 @@ void step_reset() {
     dauntless::host::store_offmain::require_main("combat_step_reset");
     cb::step_scan().begin();
     cb::step_scan().drop_roster();
+}
+
+// ── The K3 kernel's bindings (k3_projectiles.h; T20 slice 20-I2b) ─────────
+// Each was its binding's lambda; moved out unchanged so the native K3
+// driver (step_drivers.cc) calls the C body, never the binding by name.
+
+// combat_k3_begin(dt, clocks, use_memo, ctx).
+void k3_begin(double dt, const std::array<double, 2>& clocks, bool use_memo,
+              const py::dict& ctx) {
+    if (!ctx.contains("n_active"))
+        throw py::value_error("combat K3: ctx needs \"n_active\"");
+    cb::K2Context c;
+    c.hooks = cb::installed_trace_hooks();
+    k2_apply_ctx(c, ctx);
+    std::optional<std::uint64_t> serial;
+    if (ctx.contains("scan_serial")) serial = ctx["scan_serial"].cast<std::uint64_t>();
+    cb::k3_kernel().begin(dt, cb::GuideClocks{clocks[1], clocks[0]}, use_memo, std::move(c),
+                          ctx["n_active"].cast<std::int64_t>(), !ctx.contains("iids"), serial);
+}
+
+// combat_k3_next(trace=False): (DONE, writes, expired, hits, refused_new).
+py::tuple k3_next(bool trace) {
+    // Compute with the GIL released (THE GIL RELEASE), as
+    // combat_k2_next.
+    cb::K3Record r = released_compute(ComputeSite::K3, [] {
+        return cb::k3_kernel().next();
+    });
+    auto vec = [](const cb::Vec3& v) { return py::make_tuple(v[0], v[1], v[2]); };
+    auto opt = [&vec](const std::optional<cb::Vec3>& v) -> py::object {
+        return v ? py::object(vec(*v)) : py::object(py::none());
+    };
+    py::list expired, hits, fresh;
+    // The write log, as Python objects, only when traced (the tests' seam,
+    // as kernel M's `trace`): the kernel committed every write at DONE and
+    // production reads none of it (the K3 driver, step_drivers.cc).
+    // Untraced it is None.
+    py::object writes_out = py::none();
+    if (trace) {
+        py::list writes;
+        for (const cb::K3TorpWrite& w : r.writes)
+            writes.append(py::make_tuple(
+                w.torp, w.age, opt(w.last_seen), opt(w.last_tvel), opt(w.vel),
+                w.mount ? py::object(py::make_tuple(w.mount->target, vec(w.mount->offset),
+                                                    w.mount->sub))
+                        : py::object(py::none())));
+        writes_out = std::move(writes);
+    }
+    for (const std::int64_t t : r.expired) expired.append(t);
+    for (const cb::K3Hit& h : r.hits)
+        hits.append(py::make_tuple(h.torp, h.ship, vec(h.hit.point),
+                                   kK2Tiers[static_cast<int>(h.hit.tier)], opt(h.hit.normal),
+                                   opt(h.bubble), h.hit_is_bubble));
+    for (size_t i = 0; i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
+        if (r.refused_new & (std::uint32_t{1} << i))
+            fresh.append(cb::k3_refusal_name(static_cast<cb::K3Refusal>(i)));
+    return py::make_tuple(static_cast<int>(r.kind), writes_out, expired, hits, fresh);
+}
+
+void k3_end() { cb::k3_kernel().end(); }
+
+// combat_k3_apply_hits(pulse): (hits applied, [refusal new, ...]).
+py::tuple k3_apply_hits(const py::dict& pulse) {
+    // THE HITS (k3_projectiles.h): every hit of the last DONE, computed
+    // natively (a hit the chain cannot apply is refused); the rows own
+    // every value a hit writes (Stage 3d, spec 2026-11-14 §4.1), so what
+    // follows is the hits' entries, in order, their operands resolved
+    // through the session's applier context. Returns the K3Refusal names
+    // counted for the first time.
+    cb::K2PulseCtx p = k2_pulse_ctx(pulse);
+    std::vector<cb::K3Applied> out;
+    // Its compute released and timed as K3's (k3.compute).
+    const std::uint32_t fresh_bits = released_compute(ComputeSite::K3Hits, [&] {
+        return cb::k3_kernel().apply_hits(p, out);
+    });
+    if (!out.empty() && !dauntless::host::write_applier().has_context())
+        throw std::logic_error("combat K3: applying hits needs the applier context");
+    for (const cb::K3Applied& a : out) damage_append_held(a.out.entries, a.source);
+    py::list fresh;
+    for (size_t i = 0; i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
+        if (fresh_bits & (std::uint32_t{1} << i))
+            fresh.append(cb::k3_refusal_name(static_cast<cb::K3Refusal>(i)));
+    return py::make_tuple(out.size(), fresh);
+}
+
+void k3_abandon() { cb::k3_kernel().abandon(); }
+
+bool k3_open() { return cb::k3_kernel().open(); }
+
+py::dict k3_counts() {
+    const auto& c = cb::k3_kernel().counts();
+    py::dict d, refusals, guide, steer;
+    d["k3_runs"] = c.runs;
+    d["k3_records"] = c.records;
+    // REFUSALS (k3_projectiles.h), every reason, zeros included.
+    for (size_t i = 0; i < c.refusals.size(); ++i)
+        refusals[cb::k3_refusal_name(static_cast<cb::K3Refusal>(i))] = c.refusals[i];
+    d["k3_refusals"] = refusals;
+    // The guide and steer_point refusals by detail (steer: every SteerWhy,
+    // zeros included).
+    for (const auto& [k, n] : c.guide_why) guide[py::str(k)] = n;
+    for (size_t i = 0; i < c.steer_why.size(); ++i)
+        steer[cb::steer_why_name(static_cast<cb::SteerWhy>(i))] = c.steer_why[i];
+    d["k3_guide_reasons"] = guide;
+    d["k3_steer_reasons"] = steer;
+    d["k3_posed_steers"] = c.posed_steers;
+    d["k3_native_attributions"] = c.native_attributions;
+    // THE HITS: hits applied natively.
+    d["k3_native_hits"] = c.native_hits;
+    return d;
 }
 
 }  // namespace dauntless::host::kbind
@@ -26791,8 +26903,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         //       handle or -1, cx, cy, cz, radius, planet_instances value,
         //       hidden) -- the value as "iids"', hidden planet.IsHidden() as
         //       a bool ([])
-        static constexpr const char* kK2Tiers[] = {"mesh", "sphere",
-                                                   "fallback", "origin"};
+        // (kbind::kK2Tiers since T20 slice 20-I2b: K3's next() reads it.)
+        static constexpr const auto& kK2Tiers = dauntless::host::kbind::kK2Tiers;
         auto k2_apply_ctx = &dauntless::host::kbind::k2_apply_ctx;
         m.def("combat_k2_kinds", [] {
             py::dict d;
@@ -28312,23 +28424,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 d[cb::k3_kind_name(static_cast<cb::K3Kind>(i))] = i;
             return d;
         });
-        m.def("combat_k3_begin",
-              [k2_apply_ctx](double dt, const std::array<double, 2>& clocks,
-                             bool use_memo, const py::dict& ctx) {
-                  if (!ctx.contains("n_active"))
-                      throw py::value_error(
-                          "combat K3: ctx needs \"n_active\"");
-                  cb::K2Context c;
-                  c.hooks = cb::installed_trace_hooks();
-                  k2_apply_ctx(c, ctx);
-                  std::optional<std::uint64_t> serial;
-                  if (ctx.contains("scan_serial"))
-                      serial = ctx["scan_serial"].cast<std::uint64_t>();
-                  cb::k3_kernel().begin(
-                      dt, cb::GuideClocks{clocks[1], clocks[0]}, use_memo,
-                      std::move(c), ctx["n_active"].cast<std::int64_t>(),
-                      !ctx.contains("iids"), serial);
-              },
+        m.def("combat_k3_begin", &dauntless::host::kbind::k3_begin,
               py::arg("dt"), py::arg("clocks"), py::arg("use_memo"),
               py::arg("ctx"),
               "Open update_all's walk. clocks = (now, drift_now): the "
@@ -28336,112 +28432,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "native_combat.now() (the nebula drift clock), as K1/K2 pass "
               "them; use_memo step_memo.active(); ctx as above. Raises "
               "RuntimeError on a protocol error (k3_projectiles.h begin).");
-        m.def("combat_k3_next", [vec](bool trace) {
-            // Compute with the GIL released (THE GIL RELEASE), as
-            // combat_k2_next.
-            cb::K3Record r = released_compute(ComputeSite::K3, [] {
-                return cb::k3_kernel().next();
-            });
-            auto opt = [&vec](const std::optional<cb::Vec3>& v) -> py::object {
-                return v ? py::object(vec(*v)) : py::object(py::none());
-            };
-            py::list expired, hits, fresh;
-            // The write log, as Python objects, only when traced (the
-            // tests' seam, as kernel M's `trace`): the kernel committed
-            // every write at DONE and production reads none of it
-            // (native_combat._k3_walk). Untraced it is None.
-            py::object writes_out = py::none();
-            if (trace) {
-                py::list writes;
-                for (const cb::K3TorpWrite& w : r.writes)
-                    writes.append(py::make_tuple(
-                        w.torp, w.age, opt(w.last_seen), opt(w.last_tvel),
-                        opt(w.vel),
-                        w.mount ? py::object(py::make_tuple(
-                                      w.mount->target, vec(w.mount->offset),
-                                      w.mount->sub))
-                                : py::object(py::none())));
-                writes_out = std::move(writes);
-            }
-            for (const std::int64_t t : r.expired) expired.append(t);
-            for (const cb::K3Hit& h : r.hits)
-                hits.append(py::make_tuple(
-                    h.torp, h.ship, vec(h.hit.point),
-                    kK2Tiers[static_cast<int>(h.hit.tier)], opt(h.hit.normal),
-                    opt(h.bubble), h.hit_is_bubble));
-            for (size_t i = 0;
-                 i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
-                if (r.refused_new & (std::uint32_t{1} << i))
-                    fresh.append(
-                        cb::k3_refusal_name(static_cast<cb::K3Refusal>(i)));
-            return py::make_tuple(static_cast<int>(r.kind), writes_out,
-                                  expired, hits, fresh);
-        }, py::arg("trace") = false,
-           "The session's walk: (DONE, writes, expired, hits, refused_new); "
-           "writes is None unless `trace` (the tests' seam).");
-        m.def("combat_k3_end", [] { cb::k3_kernel().end(); },
+        m.def("combat_k3_next", &dauntless::host::kbind::k3_next,
+              py::arg("trace") = false,
+              "The session's walk: (DONE, writes, expired, hits, refused_new); "
+              "writes is None unless `trace` (the tests' seam).");
+        m.def("combat_k3_end", &dauntless::host::kbind::k3_end,
               "End the session (it must have returned DONE).");
-        m.def("combat_k3_apply_hits",
-              [](const py::dict& pulse) {
-                  // THE HITS (k3_projectiles.h): every hit of the last
-                  // DONE, computed natively (a hit the chain cannot apply
-                  // is refused); the rows own every value a hit writes
-                  // (Stage 3d, spec 2026-11-14 §4.1), so what follows is
-                  // the hits' entries, in order, their operands resolved
-                  // through the session's applier context. Returns the
-                  // K3Refusal names counted for the first time.
-                  cb::K2PulseCtx p = k2_pulse_ctx(pulse);
-                  std::vector<cb::K3Applied> out;
-                  // Its compute released and timed as K3's (k3.compute).
-                  const std::uint32_t fresh_bits = released_compute(
-                      ComputeSite::K3Hits, [&] {
-                          return cb::k3_kernel().apply_hits(p, out);
-                      });
-                  if (!out.empty() &&
-                      !dauntless::host::write_applier().has_context())
-                      throw std::logic_error(
-                          "combat K3: applying hits needs the applier "
-                          "context");
-                  for (const cb::K3Applied& a : out)
-                      damage_append_held(a.out.entries, a.source);
-                  py::list fresh;
-                  for (size_t i = 0;
-                       i < static_cast<size_t>(cb::K3Refusal::kCount); ++i)
-                      if (fresh_bits & (std::uint32_t{1} << i))
-                          fresh.append(cb::k3_refusal_name(
-                              static_cast<cb::K3Refusal>(i)));
-                  return py::make_tuple(out.size(), fresh);
-              },
+        m.def("combat_k3_apply_hits", &dauntless::host::kbind::k3_apply_hits,
               py::arg("pulse"),
               "Apply the last DONE's hits (THE HITS): (hits applied, "
               "[refusal name counted for the first time, ...]).");
-        m.def("combat_k3_abandon", [] { cb::k3_kernel().abandon(); },
+        m.def("combat_k3_abandon", &dauntless::host::kbind::k3_abandon,
               "End the session whatever its state (exception path).");
-        m.def("combat_k3_open", [] { return cb::k3_kernel().open(); });
-        m.def("combat_k3_counts", [] {
-            const auto& c = cb::k3_kernel().counts();
-            py::dict d, refusals, guide, steer;
-            d["k3_runs"] = c.runs;
-            d["k3_records"] = c.records;
-            // REFUSALS (k3_projectiles.h), every reason, zeros included.
-            for (size_t i = 0; i < c.refusals.size(); ++i)
-                refusals[cb::k3_refusal_name(static_cast<cb::K3Refusal>(i))] =
-                    c.refusals[i];
-            d["k3_refusals"] = refusals;
-            // The guide and steer_point refusals by detail (steer: every
-            // SteerWhy, zeros included).
-            for (const auto& [k, n] : c.guide_why) guide[py::str(k)] = n;
-            for (size_t i = 0; i < c.steer_why.size(); ++i)
-                steer[cb::steer_why_name(static_cast<cb::SteerWhy>(i))] =
-                    c.steer_why[i];
-            d["k3_guide_reasons"] = guide;
-            d["k3_steer_reasons"] = steer;
-            d["k3_posed_steers"] = c.posed_steers;
-            d["k3_native_attributions"] = c.native_attributions;
-            // THE HITS: hits applied natively.
-            d["k3_native_hits"] = c.native_hits;
-            return d;
-        });
+        m.def("combat_k3_open", &dauntless::host::kbind::k3_open);
+        m.def("combat_k3_counts", &dauntless::host::kbind::k3_counts);
         m.def("combat_k3_reset_counts", [] {
             cb::k3_kernel().reset_counts();
         });

@@ -10,12 +10,16 @@
 #include <Python.h>
 #include <structmember.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include <pybind11/pybind11.h>
 
 #include "callout.h"
+#include "combat_write_apply.h"
+#include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
 #include "kernel_drivers.h"
 #include "kernel_session.h"
@@ -33,11 +37,13 @@ namespace kd = dauntless::host::kernel_drivers;
 namespace ks = dauntless::host::kernel_session;
 
 using ks::borrow;
+using ks::call;
 using ks::call_global;
 using ks::Host;
 using ks::own;
 using ks::Ref;
 using ks::truth;
+using ks::with_finally;
 
 // An interned name (callout.h; held for the process), borrowed.
 PyObject* nm(const char* s) {
@@ -235,6 +241,282 @@ Ref current_scan(Host& h) {
     return st;
 }
 
+namespace {
+
+// ── THE K3 STEP (the deleted run_k3 / _K3Context / _k3_walk /
+// _k3_apply_hits / _kernel_hits_landed) ──────────────────────────────────
+
+// What each K3 refusal means (the deleted _K3_REFUSAL_TEXT).
+constexpr kd::Text kK3Text[] = {
+    {"table", "an _active entry has no torpedo row (a repeat or a non-Torpedo) -- not stepped"},
+    {"unrepresentable", "a torpedo field the mirror cannot hold -- not stepped"},
+    {"torpedo_xform", "a torpedo with no live transform -- not stepped"},
+    {"stale_ref",
+     "a torpedo's target, source or set has no mirror row -- it flies on, no hit test"},
+    {"ship_cache", "a ship whose position or bound the mirror cannot read -- never hit"},
+    {"frame", "a set with no frame -- the torpedo flies on, no hit test"},
+    {"steer_point",
+     "a steer point the mirror cannot compute -- the torpedo flies on, no hit test"},
+    {"guide",
+     "a guide the mirror cannot decide (its target left out of the step) -- the torpedo "
+     "flies on, no hit test"},
+    {"shields_block",
+     "a target's shields the mirror cannot read -- the torpedo flies on, no hit test"},
+    {"bubble",
+     "a shield bubble the mirror cannot intersect -- the torpedo flies on, no hit test"},
+    {"resolve_hit",
+     "a hit point the mirror cannot resolve -- the torpedo flies on, no hit test"},
+    {"hit_context",
+     "the step's damage context cannot be represented -- the hit is not applied, the "
+     "torpedo spent"},
+    {"hit_unrepresentable",
+     "a hit on a ship the mirror cannot name whole -- not applied, the torpedo spent"},
+    {"hit_fallback",
+     "a hit the native damage chain cannot apply -- not applied, the torpedo spent"},
+};
+
+// The driver's own count (counts()["k3_view_offset_skips"]): scan sets
+// whose view offset raised, omitted from the context.
+std::int64_t g_k3_view_skips = 0;
+
+void put(PyObject* d, const char* k, PyObject* v) {
+    if (PyDict_SetItem(d, nm(k), v) < 0) throw py::error_already_set();
+}
+
+// _k3_log_refusals(names): one _log_once line each, by name.
+void k3_log_refusals(Host& h, PyObject* names) {
+    Ref it = own(PyObject_GetIter(names));
+    while (PyObject* x = PyIter_Next(it.p)) {
+        Ref name(x);
+        Ref key = own(Py_BuildValue("(sO)", "k3_refusal", name.p));
+        Ref text = kd::text_of(kK3Text, sizeof(kK3Text) / sizeof(kK3Text[0]), name.p);
+        Ref msg = own(PyUnicode_FromFormat("torpedoes: %S (k3_refusal %S)", text.p, name.p));
+        call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+}
+
+// combat_row_object(h)'s body: the live object of row `h`, or None.
+Ref row_object(PyObject* h) {
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
+    if (overflow != 0) return borrow(Py_None);
+    if (v == -1 && PyErr_Occurred()) throw py::error_already_set();
+    PyObject* o = dauntless::host::rowobj::get(v);
+    return o != nullptr ? Ref(o) : borrow(Py_None);
+}
+
+// _K3Context._view_delta(d): while the context's table is truthy, a view
+// offset for -1 (None) and for every set of the step scan with a live
+// object (frames.view_offset, by name); one that raises (any Exception)
+// is omitted, counted and logged once.
+void k3_view_delta(Host& h, PyObject* d, PyObject* table, PyObject* scan) {
+    if (table == nullptr || !truth(table)) return;
+    Ref offsets = own(PyDict_New());
+    {
+        Ref none_h = own(PyLong_FromLong(-1));
+        if (PyDict_SetItem(offsets.p, none_h.p, Py_None) < 0) throw py::error_already_set();
+    }
+    Ref sets = own(PyObject_GetAttr(scan, nm("sets")));
+    Ref it = own(PyObject_GetIter(sets.p));
+    while (PyObject* x = PyIter_Next(it.p)) {
+        Ref hs(x);
+        Ref p_set = row_object(hs.p);
+        if (p_set.p == Py_None) continue;
+        PyObject* off = co::call_mod("engine.systems.frames", "view_offset", {p_set.p});
+        if (off == nullptr) {
+            if (!PyErr_ExceptionMatches(PyExc_Exception)) throw py::error_already_set();
+            PyErr_Clear();
+            // Omitted: a hit on a ship with an instance in this set is the
+            // resolve_hit refusal (the torpedo flies on). Counted.
+            ++g_k3_view_skips;
+            Ref key = own(Py_BuildValue("(ss)", "k3_view_offset", "skipped"));
+            Ref msg = own(PyUnicode_FromString(
+                "torpedoes: a set's view offset raised -- hits there with an instance are "
+                "refused (k3_view_offset_skips)"));
+            call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+            continue;
+        }
+        Ref offr(off);
+        if (PyDict_SetItem(offsets.p, hs.p, offr.p) < 0) throw py::error_already_set();
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+    put(d, "view_offsets", offsets.p);
+}
+
+// combat_k3_next(), or the armed "k3.next" fn (called as the Python driver
+// called the binding: no argument, untraced).
+Ref k3_next_rec() {
+    if (Ref f = kd::armed(kd::Hook::K3Next); f.p != nullptr) return call(f.p, {});
+    py::tuple r = ks::kernel([] { return dauntless::host::kbind::k3_next(false); });
+    return Ref(r.release().ptr());
+}
+
+// combat_k3_end(), or the armed "k3.end" fn.
+void k3_end_now() {
+    if (Ref f = kd::armed(kd::Hook::K3End); f.p != nullptr) {
+        call(f.p, {});
+        return;
+    }
+    ks::kernel([] { dauntless::host::kbind::k3_end(); });
+}
+
+// combat_k3_apply_hits(pulse), or the armed "k3.apply_hits" fn.
+Ref k3_apply_rec(PyObject* pulse) {
+    if (Ref f = kd::armed(kd::Hook::K3ApplyHits); f.p != nullptr) return call(f.p, {pulse});
+    py::tuple r = ks::kernel([&] {
+        return dauntless::host::kbind::k3_apply_hits(py::reinterpret_borrow<py::dict>(pulse));
+    });
+    return Ref(r.release().ptr());
+}
+
+// `a, b, ... = seq` (n values): Python's unpack errors.
+std::vector<Ref> unpack(PyObject* seq, Py_ssize_t n) {
+    Ref fast = own(PySequence_Fast(seq, "cannot unpack non-iterable object"));
+    const Py_ssize_t k = PySequence_Fast_GET_SIZE(fast.p);
+    if (k != n) {
+        if (k > n)
+            PyErr_Format(PyExc_ValueError, "too many values to unpack (expected %zd)", n);
+        else
+            PyErr_Format(PyExc_ValueError, "not enough values to unpack (expected %zd, got %zd)",
+                         n, k);
+        throw py::error_already_set();
+    }
+    std::vector<Ref> out;
+    out.reserve(static_cast<std::size_t>(n));
+    for (Py_ssize_t i = 0; i < n; ++i) out.push_back(borrow(PySequence_Fast_GET_ITEM(fast.p, i)));
+    return out;
+}
+
+// _k3_apply_hits(ship_instances, walk): THE HITS, after the expiries.
+void k3_apply_hits(Host& h, PyObject* si, PyObject* pins) {
+    Ref torpedo = own(PyUnicode_FromString("torpedo"));
+    Ref pulse = kd::damage_ctx(torpedo.p, si);
+    Ref ctx = own(PyTuple_Pack(2, pins, Py_None));   // _applier_context(walk)
+    Ref prev = ks::set_applier(ctx.p);
+    Ref fresh;
+    with_finally(
+        [&] {
+            Ref r = k3_apply_rec(pulse.p);
+            std::vector<Ref> got = unpack(r.p, 2);
+            fresh = std::move(got[1]);
+            // _kernel_hits_landed: the step memo's Python tables cleared
+            // before Python reads them (by name).
+            if (truth(got[0].p)) own(co::call_mod("engine.core.step_memo", "forget_tables", {}));
+        },
+        [&] {
+            ks::set_applier(prev.p);
+            // apply_hits' compute is K3's (released and timed with
+            // next()'s): into k3.compute, beside the walk's.
+            kd::report_compute(h, 3);
+        });
+    if (truth(fresh.p)) k3_log_refusals(h, fresh.p);
+}
+
+// _k3_walk(ship_instances, walk): DONE's Python side.
+PyObject* k3_walk(Host& h, PyObject* si, PyObject* pins) {
+    Ref rec;
+    with_finally(
+        [&] {
+            try {
+                // From begin on only this try (which abandons) may raise
+                // (THE FAULT SEAM's point: test-only).
+                ks::kernel([] { dauntless::host::cxx_errors::fault_point("k3.after_begin"); });
+                rec = k3_next_rec();
+                k3_end_now();
+            } catch (...) {
+                py::error_already_set err = ks::caught();
+                try {
+                    if (ks::kernel([] { return dauntless::host::kbind::k3_open(); }))
+                        ks::kernel([] { dauntless::host::kbind::k3_abandon(); });
+                } catch (py::error_already_set& x) {
+                    ks::chain(x, err);
+                    throw;
+                }
+                throw err;
+            }
+        },
+        [&] { kd::report_compute(h, 3); });
+    std::vector<Ref> parts = unpack(rec.p, 5);
+    rec = Ref();
+    if (truth(parts[4].p)) k3_log_refusals(h, parts[4].p);
+    // Every handle to its object BEFORE any expire(): `_active.remove`
+    // drops the torpedo's row (and its registry entry).
+    Ref expiring = own(dauntless::host::torpedoes::reg::py_rows_objects(nullptr, parts[2].p));
+    Ref it = own(PyObject_GetIter(expiring.p));
+    while (PyObject* x = PyIter_Next(it.p)) {
+        Ref t(x);
+        // projectiles.expire (its C body: the binding the module binds).
+        own(dauntless::host::torpedoes::expire_torpedo(t.p));
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+    if (truth(parts[3].p)) k3_apply_hits(h, si, pins);
+    return PyList_New(0);
+}
+
+// run_k3(dt, all_ships, ship_instances): projectiles.update_all's body
+// through K3. `all_ships` is not read.
+PyObject* k3_run(double dt, PyObject* si) {
+    Host& h = ks::host();
+    ks::require_configured(h);
+    call_global(h.nc_d, nm("drain"), {});         // a session start (ruling R2)
+    own(co::module("engine.appc.projectiles"));   // k3_snapshot_stock
+    Ref st = current_scan(h);
+    table_current();
+    bool plain = false;
+    if (si != Py_None) {
+        Ref tracked = own(co::mod_attr("engine.core.tracked_instances", "TrackedInstances"));
+        plain = reinterpret_cast<PyObject*>(Py_TYPE(si)) != tracked.p;
+    }
+    // _K3Context(None if plain else ship_instances, st).delta(): THE
+    // CONTEXT HEAD (kernel_drivers.h), then the view offsets.
+    Ref table;
+    Ref ctx = kd::context_head(kd::kIidsK3, plain ? Py_None : si, &table, true);
+    k3_view_delta(h, ctx.p, table.p, st.p);
+    if (plain) {
+        // A plain mapping (a test's): its table is built and sent every
+        // step, and the key reads unsent, as K2's.
+        table = kd::iids_build(si);
+        put(ctx.p, "iids", table.p);
+        k3_view_delta(h, ctx.p, table.p, st.p);
+    }
+    {
+        Ref hio = own(co::mod_attr("engine.host_io", "_h"));
+        put(ctx.p, "trace", hio.p != Py_None ? Py_True : Py_False);
+    }
+    {
+        Ref active = own(co::mod_attr("engine.appc.projectiles", "_active"));
+        const Py_ssize_t n = PyObject_Length(active.p);
+        if (n < 0) throw py::error_already_set();
+        Ref n_o = own(PyLong_FromSsize_t(n));
+        put(ctx.p, "n_active", n_o.p);
+    }
+    {
+        Ref serial = own(PyObject_GetAttr(st.p, nm("serial")));
+        put(ctx.p, "scan_serial", serial.p);
+    }
+    // The clocks (kernel_session.h: the K1 session's replicas, as K2's).
+    const double now = ks::weapons_now(h);
+    const bool use_memo = ks::memo_active(h);
+    const double drift = ks::drift_now(h);
+    // Everything the walk needs is made BEFORE begin: from begin on, only
+    // the walk's try (which abandons) may raise, or the session leaks and
+    // every later begin throws. The walk's pin set (_K1Walk().pins).
+    Ref pins = own(PyDict_New());
+    {
+        py::dict cd = py::reinterpret_borrow<py::dict>(ctx.p);
+        const std::array<double, 2> clocks{now, drift};
+        ks::kernel([&] { dauntless::host::kbind::k3_begin(dt, clocks, use_memo, cd); });
+    }
+    if (plain)
+        kd::iids_unsend(kd::kIidsK3);
+    else
+        kd::iids_commit(kd::kIidsK3);   // begin took the context
+    return k3_walk(h, si, pins.p);
+}
+
+}  // namespace
+
 void install(py::module_& m) {
     g_scan_type = reinterpret_cast<PyTypeObject*>(PyType_FromSpec(&kScanSpec));
     if (g_scan_type == nullptr) throw py::error_already_set();
@@ -268,9 +550,29 @@ void install(py::module_& m) {
               require_main("combat_step_drivers_reset");
               replace(state().step, nullptr);
               replace(state().tick_ships, nullptr);
+              g_k3_view_skips = 0;
           },
           "native_combat.reset's statements for the step drivers: the step's scan and the "
-          "tick's roster read dropped (the native step state is reset() 's own call).");
+          "tick's roster read dropped, the K3 driver's view offset skips zeroed (the native "
+          "step state is reset()'s own call).");
+    m.def("combat_k3_run",
+          [](double dt, py::handle /*all_ships*/, py::handle si) {
+              require_main("combat_k3_run");
+              return py::reinterpret_steal<py::object>(k3_run(dt, si.ptr()));
+          },
+          py::arg("dt"), py::arg("all_ships"), py::arg("ship_instances"),
+          "native_combat.run_k3 (its alias): projectiles.update_all's body through K3 as one "
+          "native call -- always [] (the step's hits applied after its expiries). "
+          "native/src/host/step_drivers.h, THE K3 STEP.");
+    m.def("combat_step_driver_counts",
+          [] {
+              // The counts copied before anything is allocated (CPA-66).
+              const std::int64_t skips = g_k3_view_skips;
+              py::dict d;
+              d["k3_view_offset_skips"] = skips;
+              return d;
+          },
+          "The step drivers' own counts: {\"k3_view_offset_skips\": n} (counts()).");
     m.def("combat_current_scan",
           [] {
               require_main("combat_current_scan");

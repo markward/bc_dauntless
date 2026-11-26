@@ -50,11 +50,48 @@
 // then the read, then the native step state emptied (combat_step_reset's
 // body).
 //
+// THE K3 STEP, combat_k3_run(dt, all_ships, ship_instances) -> []
+// (native_combat.run_k3, its alias; `all_ships` unread), in this order: off
+// the main thread RuntimeError; require_configured; native_combat.drain()
+// by name (a session start, ruling R2); engine.appc.projectiles imported
+// when it is not; THE CURRENT SCAN; the torpedo table made current (AFTER
+// the scan is taken); `plain`: ship_instances not None and its type not
+// engine.core.tracked_instances.TrackedInstances; the context -- THE
+// CONTEXT HEAD (kernel_drivers.h) on K3's sent key of THE IIDS CACHE (None
+// for a plain mapping), then while its table is truthy "view_offsets" ({-1:
+// None} and frames.view_offset(set) by name for every scan set with a live
+// row object; one that raises any Exception omitted, counted in the
+// driver's k3_view_offset_skips and logged once); plain: "iids" built now
+// and the view offsets again; "trace" (engine.host_io._h is not None);
+// "n_active" (len(projectiles._active), by name); "scan_serial" (the
+// scan's serial); the clocks (kernel_session.h, the K1 session's replicas,
+// as K2's); a pin set (the walk's); combat_k3_begin's body; plain: K3's
+// key UNSENT, else the staged key committed; then the walk, its compute
+// taken after it raised or not (_compute_taken(3)'s body): the fault point
+// "k3.after_begin" (cxx_errors.h THE FAULT SEAM), combat_k3_next() (or the
+// hook "k3.next"), combat_k3_end() (or "k3.end"); on any exception
+// abandoned if open, re-raised. Then the record unpacked (DONE, writes,
+// expired, hits, refused_new); its refusals logged once each through
+// native_combat._log_once(("k3_refusal", name), text) by name; every
+// expired handle to its torpedo BEFORE any expire (torpedo_rows_objects'
+// body); projectiles.expire's C body for each, in the kernel's order (its
+// ET_TORPEDO_EXITED_SET handlers run: SDK, may draw -- PF-3); then, when
+// there are hits, THE HITS: the damage context (combat_kdmg_ctx("torpedo",
+// ship_instances)'s body), the applier context (pins, None) installed,
+// combat_k3_apply_hits(pulse) (or the hook "k3.apply_hits"), when it
+// applied any engine.core.step_memo.forget_tables() by name; then, raised
+// or not, the previous applier restored and the compute taken
+// (_compute_taken(3)); the hits' refusals logged. No effect deferral is
+// entered (the Python driver entered none). A patch of projectiles.expire
+// or native_combat._applier_context is not seen (the C bodies are called).
+//
 // Bindings (install): combat_tick_ships, combat_take_step_scan,
-// combat_clear_step, combat_step_drivers_reset() (native_combat.reset's
-// statements: the scan and the read dropped), and until K3 and K4 are C
-// combat_current_scan() / combat_held_scan() (their Python's reads of THE
-// CURRENT SCAN and of the held scan); TEST ONLY: test_step_state() ->
+// combat_clear_step, combat_k3_run, combat_step_driver_counts()
+// ({"k3_view_offset_skips": n}: counts()), combat_step_drivers_reset()
+// (native_combat.reset's statements: the scan and the read dropped, the
+// driver's counts zeroed), and until K4 is C combat_current_scan() /
+// combat_held_scan() (its Python's reads of THE CURRENT SCAN and of the
+// held scan); TEST ONLY: test_step_state() ->
 // {"held": the native roster held, "ships": the held read or None, "step":
 // the held scan or None, "serial": the native serial}. Main thread, GIL
 // held; every writer checks the main thread first.

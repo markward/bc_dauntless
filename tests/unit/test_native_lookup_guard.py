@@ -1614,18 +1614,24 @@ _KERNEL_SITE_FLOORS = {
     "native/src/host/kernel_drivers.cc": (50, 12),
     "native/src/host/kernel_session.cc": (30, 14),
     "native/src/host/kernel_session.h": (2, 2),
-    # The render feeds (T20 slice 20-I1b): native_combat._log_once,
-    # resolve_stale_part_slots and _k3_proj by name, and the three feeds'
-    # callouts.
-    "native/src/host/render_feeds.cc": (32, 3),
+    # The render feeds (T20 slice 20-I1b): native_combat._log_once and
+    # resolve_stale_part_slots by name, and the three feeds' callouts.
+    # (T20 slice 20-I2b: the `_k3_proj` read left with the Python K3
+    # driver, and the beam context's head -- its map's `version` read and
+    # the cheat callout -- is kernel_drivers.cc's context_head, shared
+    # with K2 and K3.)
+    "native/src/host/render_feeds.cc": (29, 2),
     # The launch cache (T20 slice 20-I2a): native_combat._weapon_kind and
     # _enabled by name, the SDK resolves and weapon_subsystems.
     # _projectile_modules, properties.WeaponSystemProperty, App's property
     # manager and its stores, a module's GetLaunchSpeed.
     "native/src/host/launch_cache.cc": (16, 2),
     # The step drivers (T20 slice 20-I2b): the step scan's
-    # resolve_stale_part_slots and _log_once by name.
-    "native/src/host/step_drivers.cc": (2, 2),
+    # resolve_stale_part_slots and _log_once, K3's drain and _log_once by
+    # name; K3's module reads (projectiles, its `_active`, TrackedInstances,
+    # host_io._h, frames.view_offset, step_memo.forget_tables) and the
+    # scan's attribute reads.
+    "native/src/host/step_drivers.cc": (13, 5),
 }
 
 
@@ -1657,7 +1663,7 @@ def test_the_kernel_sessions_and_drivers_sites_are_judged(tree_scan):
 # unqualified call: a literal naming a _dauntless_host export is R1, a
 # non-literal name is UNRESOLVED.
 _RF = "native/src/host/render_feeds.cc"
-_RF_ANCHOR = '        Ref k3_proj = global(h.nc_d, nm("_k3_proj"));\n'
+_RF_ANCHOR = '    call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships.p});\n'
 _REEXPORT_PLANTS = [
     ('        Ref p1 = ks::global(h.nc_d, nm("combat_beam_feed"));\n',
      '"combat_beam_feed" (R1)'),

@@ -103,8 +103,11 @@
 //     "k2.applier_resolver" calls fn() and installs its result as the
 //     applier context's second slot (the resolver) in place of None;
 //   * interpose: "k2.begin", "k2.next", "k2.drain", "k2.abandon", "k0.next",
-//     and the render feeds' "beam.feed", "torpedo.feed", "torpedo.lights"
-//     (render_feeds.h) -- the driver calls fn with the binding's own
+//     the render feeds' "beam.feed", "torpedo.feed", "torpedo.lights"
+//     (render_feeds.h), and the K3 driver's "k3.next", "k3.end",
+//     "k3.apply_hits" (step_drivers.h; combat_k3_next() -- called with no
+//     argument, as the Python driver called it --, combat_k3_end(),
+//     combat_k3_apply_hits(pulse)) -- the driver calls fn with the binding's own
 //     arguments INSTEAD of the binding's C body (combat_k2_begin(handles,
 //     dt, now, use_memo, drift, ctx); combat_k2_next(); combat_k2_drain();
 //     combat_k2_abandon(); combat_k0_next(); combat_beam_feed(ships, ctx);
@@ -131,6 +134,7 @@
 
 #include <Python.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -186,8 +190,25 @@ pybind11::tuple step_scan(long long obj_kind, int kind_shift);
 bool step_roster_held();
 std::uint64_t step_serial();
 void step_reset();
+// The K3 kernel's (k3_projectiles.h; the K3 driver, step_drivers.h; T20
+// slice 20-I2b): combat_k3_begin(dt, (now, drift), use_memo, ctx),
+// combat_k3_next(trace) -> (DONE, writes, expired, hits, refused_new),
+// combat_k3_end(), combat_k3_apply_hits(pulse) -> (applied, refused_new),
+// combat_k3_abandon(), combat_k3_open(), combat_k3_counts().
+void k3_begin(double dt, const std::array<double, 2>& clocks, bool use_memo,
+              const pybind11::dict& ctx);
+pybind11::tuple k3_next(bool trace);
+void k3_end();
+pybind11::tuple k3_apply_hits(const pybind11::dict& pulse);
+void k3_abandon();
+bool k3_open();
+pybind11::dict k3_counts();
 
 }  // namespace dauntless::host::kbind
+
+namespace dauntless::host::kernel_session {
+struct Host;
+}  // namespace dauntless::host::kernel_session
 
 namespace dauntless::host::kernel_drivers {
 
@@ -211,12 +232,36 @@ enum class Hook : int {
     BeamFeed,
     TorpedoFeed,
     TorpedoLights,
+    K3Next,
+    K3End,
+    K3ApplyHits,
     kCount
 };
 
 // The fn armed at `p` (a held reference: the hook may disarm itself), or a
 // null Ref. One null check unarmed.
 pyhelp::Ref armed(Hook p);
+
+// ── Shared with the step drivers (step_drivers.h; T20 slice 20-I2b) ──────
+
+// The kernels' damage context for a `weapon` ("phaser" / "torpedo") step
+// (combat_kdmg_ctx's dict), computed now.
+pyhelp::Ref damage_ctx(PyObject* weapon, PyObject* ship_instances);
+
+// _compute_taken(k): kernel k's compute since the last take, to the scope
+// open around it (native_combat._compute_record, by name).
+void report_compute(dauntless::host::kernel_session::Host& h, int k);
+
+// THE CONTEXT HEAD, the part K2's, K3's and the beam feed's contexts share
+// (k2_beams.h K2Context; the fold of the three, Ruling T20-10 / I2b): a new
+// dict with "iids" for holder `which` when its key differs (`cx_si` a
+// TrackedInstances whose version is not -1: its cached table, the key
+// staged; None: {} once), then "npc_shields_off" (engine.dev_combat_cheats.
+// disable_npc_shields_active(), by name) and "player" (the player's Object
+// handle while that flag is on, else -1). `table`, when not null, gets the
+// TrackedInstances' table (the context's `iids`: left null for None or a
+// version of -1). `do_stage` false: no key staged (test_k2_context).
+pyhelp::Ref context_head(int which, PyObject* cx_si, pyhelp::Ref* table, bool do_stage);
 
 // THE IIDS CACHE's holders.
 enum IidsHolder : int { kIidsK2 = 0, kIidsK3 = 1, kIidsBeam = 2 };

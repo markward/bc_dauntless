@@ -770,9 +770,9 @@ def test_the_engine_ship_name_scan_sees_a_planted_read():
 # ── Clause 8: no kernel context class in native_combat ──────────────────────
 #
 # Ruling T20-6 I1-1 (20-I1 = port): the kernels' per-step contexts are C
-# (K2's and the beam feed's since 20-I1a / 20-I1b); a `_K<n>...Context`
-# class left in native_combat is a driver still building its context in
-# Python. _K3Context goes with K3's driver (20-I2b).
+# (K2's and the beam feed's since 20-I1a / 20-I1b, K3's since 20-I2b); a
+# `_K<n>...Context` class left in native_combat is a driver still building
+# its context in Python.
 
 _KERNEL_CONTEXT_CLASS = re.compile(r"^_K\w*Context$")
 
@@ -784,7 +784,6 @@ def _kernel_context_classes(source):
                   and _KERNEL_CONTEXT_CLASS.match(node.name))
 
 
-@_slice("20-I2b")
 def test_no_kernel_context_class_in_native_combat():
     """Clause 8: native_combat defines no `_K*Context` class."""
     source = (ENGINE_DIR / "appc" / "native_combat.py").read_text(
