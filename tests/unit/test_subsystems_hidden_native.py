@@ -576,8 +576,8 @@ def test_bindings_are_required():
 
 
 def test_the_dials_are_pushed_globals():
-    assert "field_unknown_threshold" in nc._SENSOR_DIALS
-    assert "nebula_unknown_threshold" in nc._SENSOR_DIALS
+    assert "field_unknown_threshold" in _h.test_globals_keys()
+    assert "nebula_unknown_threshold" in _h.test_globals_keys()
     got = _h.combat_dump_globals()
     assert got["field_unknown_threshold"] == sensor_dials.get(
         "field_unknown_threshold")

@@ -3178,5 +3178,6 @@ PyObject* mount_part(PyObject* leaf, PyObject* point) {
     PyObject* const a[2] = {leaf, point};
     return py_part_for_mount(nullptr, a, 2, nullptr);
 }
+long dev_override_code() { return g_dev_override; }
 
 }  // namespace dauntless::host::articulation

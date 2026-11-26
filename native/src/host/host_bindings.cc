@@ -35,6 +35,7 @@
 #include "launch_cache.h"
 #include "part_slots.h"
 #include "set_frames.h"
+#include "mirror_globals.h"
 #include "step_drivers.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
@@ -22615,6 +22616,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::part_slots::install(m);
     // THE SET FRAMES AND THE PROFILE TABLE (set_frames.h; T20 slice 20-I3b).
     dauntless::host::set_frames::install(m);
+    // THE MIRROR'S GLOBALS AND THE PLAYER (mirror_globals.h; T20 slice
+    // 20-I3b).
+    dauntless::host::mirror_globals::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -24099,24 +24103,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "A ship's articulation state: (poses_set, transitions_set, "
               "unrepresentable, [(name, r9, t3)], [(name, r9, t3, state, u, "
               "duration)]), dict order.");
-        m.def("combat_set_globals",
-              [](const py::dict& d) {
-                  // Every key is checked before any value is stored.
-                  std::vector<std::pair<cb::Global, py::handle>> parsed;
-                  for (auto item : d)
-                      parsed.emplace_back(
-                          cb::global_by_name(py::cast<std::string>(item.first)),
-                          item.second);
-                  auto& mi = cb::mirror();
-                  for (const auto& [g, v] : parsed) {
-                      if (cb::global_is_int(g))
-                          mi.set_global_i(g, py::cast<std::int64_t>(v));
-                      else
-                          mi.set_global_f(g, py::cast<double>(v));
-                  }
-              },
-              "Dials, flags and constants by Python name; an unknown name "
-              "raises ValueError.");
+        // (combat_set_globals is THE GLOBALS TABLE's store since T20 slice
+        // 20-I3b: mirror_globals.h, installed with it.)
         m.def("combat_dump_globals", [] {
             auto& mi = cb::mirror();
             py::dict d;

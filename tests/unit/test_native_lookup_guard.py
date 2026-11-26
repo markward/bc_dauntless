@@ -815,6 +815,9 @@ HELPERS = {
     # frame, a map, a body, a Profile and its rows), the deleted Python's
     # attribute reads.
     (_HB + "set_frames.cc", "set_frames::attr"): H(obj=0, name=1),
+    # mirror_globals.cc (T20 slice 20-I3b): `o.name` of a module, a class
+    # or the current game (engine Python data), the globals table's reads.
+    (_HB + "mirror_globals.cc", "mirror_globals::attr"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
     (_HB + "kernel_drivers.cc", "kernel_drivers::call_mod"): H(mod=0, name=1),
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
@@ -1380,6 +1383,16 @@ HONOUR_OUTSIDE = {
 }
 
 UNRESOLVED_ALLOW = {
+    # THE GLOBALS TABLE (mirror_globals.cc kRows; T20 slice 20-I3b, Ruling
+    # T20-13 I3-2): each row's module and attribute are the table's data,
+    # every one an engine module's own constant, dial getter or class (no
+    # _dauntless_host builtin: tests/unit/test_mirror_globals_native.py
+    # test_no_globals_row_reads_a_c_builtin checks each row at run time).
+    (_HB + "mirror_globals.cc", "mirror_globals::read_globals"): (
+        ("r.mod", "r.attr"), "a globals table row's module / attribute (kRows data)"),
+    (_HB + "mirror_globals.cc", "mirror_globals::dotted"): (
+        ("part.c_str()",), "one step of a globals table row's dotted attribute (kRows data: "
+                           "a class's constant)"),
     # Fix round 1 (each a local or a global holding data, never the function's
     # own parameter: that is a helper, refused here).
     (_HB + "event_bus.cc", "event_bus::resolve"): [
@@ -1658,6 +1671,11 @@ _KERNEL_SITE_FLOORS = {
     # Profile's attributes (set_frames::attr), as often as the Python read
     # them; an exception type's __name__.
     "native/src/host/set_frames.cc": (33, 0),
+    # THE GLOBALS TABLE (T20 slice 20-I3b, commit C5): each module bound
+    # where the Python imported it, the rows' attributes (kRows data,
+    # UNRESOLVED_ALLOW), native_combat._enabled, the current game's
+    # _current_game / _player / __dict__, a dial's get.
+    "native/src/host/mirror_globals.cc": (18, 0),
 }
 
 

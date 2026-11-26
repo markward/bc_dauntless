@@ -179,6 +179,13 @@ _ALLOWED = {
     ("oracle_part_slots.py", "getattr(ship, '_parts_detached', None)"),
     ("oracle_part_slots.py", "sub.__dict__"),
     ("oracle_part_slots.py", "sub.__dict__.get('_children')"),
+    # The frozen copy of the deleted Python globals table, verbatim (T20
+    # slice 20-I3b): the current game's player field (the Appc contract:
+    # never GetPlayer) and module constants read by name (no object field).
+    ("oracle_globals.py", "getattr(g, '_player', None)"),
+    ("oracle_globals.py", "getattr(sd, name)"),
+    ("oracle_globals.py", "getattr(ws, attr)"),
+    ("oracle_globals.py", "getattr(tractor, name)"),
     # The scene recorder's own object (golden_extra rides on it).
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.

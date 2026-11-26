@@ -149,6 +149,11 @@ PyObject* posed_part_names_of(PyObject* ship);
 int pose_is_identity(PyObject* pose);
 PyObject* mount_part(PyObject* leaf, PyObject* point);
 
+// The dev override as the mirror's global holds it (-1: none): the
+// `art_dev_override_code` binding's answer, for the globals push
+// (mirror_globals.cc; T20 slice 20-I3b).
+long dev_override_code();
+
 // articulation.time_to_reach(ship, state): seconds (a NEW float), or
 // nullptr with the error set; for the travel (travel_native.cc parts_time;
 // checkpoint A sweep A8b). Its C++ exceptions are the caller's to

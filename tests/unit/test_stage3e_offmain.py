@@ -302,7 +302,10 @@ _PUSHES = [
     # `_radius`, `_target_subsystem`, `_containing_set` -- are native record
     # members.
     ("reclassify", lambda s: (s[0],)),
-    ("push_globals", lambda s: ()),
+    # (push_globals left with T20 slice 20-I3b: it is C, mirror_globals.h,
+    # and refuses off the main thread first --
+    # tests/unit/test_kernel_drivers_native.py
+    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
     # (push_pulse_params, push_ammo_launch, _push_ammo_row,
     # push_slot0_launch and _push_slot0_row left with T20 slice 20-I2a: the
     # launch cache is C, launch_cache.h, and each of its doors refuses off

@@ -163,6 +163,8 @@ OFF_MAIN = [
     # tests/unit/test_stage3e_offmain.py.)
     ("repush_set_frames", lambda: _h.set_frames_repush()),
     ("set_frames_forget", lambda: _h.set_frames_forget()),
+    # THE GLOBALS TABLE (mirror_globals.h; T20 slice 20-I3b commit C5).
+    ("push_globals", lambda: _h.globals_push()),
 ]
 
 
@@ -303,6 +305,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # THE PROFILE TABLE armed: a mapped set (its system's Profile row and
     # its set list).
     profiles = _armed_profiles()
+    # The mirror's globals armed: one no push leaves as it found it.
+    _h.combat_set_globals({"PHASER_MAX_RANGE_GU": 98765.0})
+    globals_ = _h.combat_dump_globals()
     # THE PART STATE armed last (a feed's sweep above would trim it).
     parts = _armed_parts()
     _h.test_set_main_ident(threading.get_ident() + 1)
@@ -328,6 +333,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.test_k4_marked() == marked
     assert _h.test_part_state() == parts
     assert _profiles_read() == profiles
+    assert _h.combat_dump_globals() == globals_
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)
     _armed_parts.ship = None
