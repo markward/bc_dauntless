@@ -632,6 +632,61 @@ def test_a_feed_tally_read_is_the_record_before_any_python_runs(feed):
     assert read()["native"] == 0
 
 
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+@pytest.mark.parametrize("feed", ["beam", "torpedo"])
+def test_a_skip_names_read_is_the_record_before_any_python_runs(
+        feed, monkeypatch):
+    """CPA-66 (T20 slice 20-Xa; 20-I1b review Y M5 / X M-6): a feed's
+    skip-name read copies its names before it builds the list; a
+    collection's callback that runs the feed with a reason the tally has
+    never seen (it grows the names) does not reach the answer. Called
+    bare."""
+    read = getattr(_h, "combat_%s_skip_names" % feed)
+    want = read()
+    point = "beam.feed" if feed == "beam" else "torpedo.feed"
+    novel = {"xa_novel_reason_%s" % feed: 1}
+    if feed == "beam":
+        driver_hooks.hook(monkeypatch, point, lambda ships, ctx: (0, 0, novel))
+    else:
+        driver_hooks.hook(monkeypatch, point, lambda ctx: (0, 0, novel))
+        driver_hooks.hook(monkeypatch, "torpedo.lights", lambda e, c: None)
+    ran = []
+
+    def run_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            if feed == "beam":
+                nc.beam_feed([], {})
+            else:
+                nc.torpedo_feed({}, {}, None)
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        # The list free list emptied first: the read's list is a fresh
+        # (tracked) allocation, so the collection runs inside it.
+        hold_lists = [[] for _ in range(200)]
+        gc.callbacks.append(run_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = read()
+    finally:
+        gc.disable()
+        if run_meanwhile in gc.callbacks:
+            gc.callbacks.remove(run_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold, hold_lists
+    assert ran == ["start"]
+    assert got == want
+    counts = getattr(nc, "%s_feed_counts" % feed)()
+    assert counts["skips"].get(next(iter(novel))) == 1      # it did grow
+
+
 def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
     """THE FEED CONTEXT (render_feeds.h): before configure() the beam feed
     raises naming configure() before its first by-name callout (the part
