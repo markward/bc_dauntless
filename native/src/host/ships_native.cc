@@ -1667,7 +1667,10 @@ PyObject* set_alert_level(PyObject* self, PyObject* v) {
 // Script handlers first, then the ship's own ET_SET_ALERT_LEVEL step, queued
 // for the next tick only when the instance chain passes (the deleted body).
 PyObject* process_event(PyObject* self, PyObject* event) {
-    Ref et(ccall(event, "GetEventType", {}));
+    // The type as the bus reads it (event_bus.h event_type_of; T20 slice
+    // 20-Xa): ccall resolves FIXED entries only, and GetEventType is a SLOT
+    // entry, so it went by attribute (20-L review X M4).
+    Ref et(event_bus::event_type_of(event));
     if (!et) return nullptr;
     Ref want(mod_attr("App", "ET_SET_ALERT_LEVEL"));
     if (!want) return nullptr;

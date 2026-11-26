@@ -2401,6 +2401,15 @@ int filter_table(PyObject* self, Field f, PyObject* test) {
 
 }  // namespace
 
+PyObject* event_type_of(PyObject* event) { return get_event_type(event); }
+
+int stock_py_wrapper(PyObject* w, PyObject** out) {
+    *out = nullptr;
+    if (!is_wrapper(w)) return 0;
+    *out = get_py_wrapper(w);
+    return *out != nullptr ? 1 : -1;
+}
+
 int remove_broadcast_methods_if(PyObject* manager, int (*test)(void*, PyObject*, PyObject*),
                                 void* ctx) {
     return filter_table_with(manager, &Tables::methods, [test, ctx](PyObject* o, PyObject* n) {

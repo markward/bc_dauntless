@@ -2322,7 +2322,12 @@ PyObject* we_get_warp_exit_location(PyObject* self, PyObject*) {
     if (!loc) return nullptr;
     PyRef rot(ncall(placement.get(), "GetWorldRotation", {}));
     if (!rot) return nullptr;
-    PyRef fwd(PyObject_CallMethod(rot.get(), "GetCol", "i", 1));
+    // Option A, as every App call here (20-WE review X m2; T20 slice 20-Xa):
+    // TGMatrix3 declares no C GetCol, so call_native reaches the attribute,
+    // as before.
+    PyRef one(PyLong_FromLong(1));
+    if (!one) return nullptr;
+    PyRef fwd(ncall(rot.get(), "GetCol", {one.get()}));
     if (!fwd) return nullptr;
     PyRef key(PyUnicode_FromString("slide_radii"));
     if (!key) return nullptr;

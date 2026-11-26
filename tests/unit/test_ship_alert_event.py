@@ -227,3 +227,42 @@ def test_missionlib_red_alert_from_green_says_shields_up(monkeypatch):
 
     assert lines == ["RedAlert"]
     assert player.GetAlertLevel() == ShipClass.RED_ALERT
+
+
+def test_the_ship_reads_an_events_type_as_the_bus_does():
+    """ShipClass.ProcessEvent's alert test reads the event's type through
+    TGEvent's own C getter, as the bus does (event_bus.h event_type_of;
+    T20 slice 20-Xa, 20-L review X M4 / Ruling T20-25 L-3 (a)): a subclass's
+    GetEventType override is never asked, so the ship and the bus cannot
+    pick different branches for one event."""
+    base = type(App.TGIntEvent_Create())
+    asked = []
+
+    class _Disguised(base):
+        def GetEventType(self):
+            asked.append(1)
+            return self._answer
+
+    player = _green_player()
+    # A plain event that answers ET_SET_ALERT_LEVEL from its override: not
+    # an alert to the ship.
+    evt = _Disguised()
+    evt.SetDestination(player)
+    evt.SetEventType(App.ET_SET_ALERT_LEVEL + 1)
+    evt.SetInt(ShipClass.RED_ALERT)
+    evt._answer = App.ET_SET_ALERT_LEVEL
+    player.ProcessEvent(evt)
+    assert "_chain_passed" not in vars(evt)
+    GameLoop().tick()
+    assert player.GetAlertLevel() == ShipClass.GREEN_ALERT
+    # A real alert whose override answers another type: an alert.
+    evt = _Disguised()
+    evt.SetDestination(player)
+    evt.SetEventType(App.ET_SET_ALERT_LEVEL)
+    evt.SetInt(ShipClass.RED_ALERT)
+    evt._answer = App.ET_SET_ALERT_LEVEL + 1
+    player.ProcessEvent(evt)
+    assert vars(evt).get("_chain_passed") is True
+    GameLoop().tick()
+    assert player.GetAlertLevel() == ShipClass.RED_ALERT
+    assert asked == []

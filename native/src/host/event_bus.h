@@ -68,6 +68,23 @@ int init_names();
 // SendActivationEvent).
 PyObject* process_event(PyObject* self, PyObject* event);
 
+// `event.GetEventType()` as the bus reads it (T20 slice 20-Xa; Ruling
+// T20-25 L-3 (a)): the SLOT getter's C function the App class declaring it
+// installed (method_table.h resolve_slot, remembered per type version); a
+// patch, a subclass's override or an instance attribute is never asked; a
+// duck (no App class declares it) by attribute. A new reference, or
+// nullptr. ShipClass.ProcessEvent's alert test reads it here, so the ship
+// and the bus never take two branches for one event.
+PyObject* event_type_of(PyObject* event);
+
+// A TGPythonInstanceWrapper's owner as the bus reads it (T20 slice 20-Xa;
+// L-3 (a)): for one (its REAL type's MRO) the stock GetPyWrapper body
+// inline, `ref = self._py_ref`, `ref()` when not None, else
+// `self._py_wrapper` -- a subclass's override never asked -- *out NEW, 1;
+// 0 for anything else (*out nullptr: the caller asks its own way); -1 with
+// a Python error.
+int stock_py_wrapper(PyObject* w, PyObject** out);
+
 // TGEventHandlerObject.CallNextHandler(event=None), METH_FASTCALL |
 // METH_KEYWORDS: run the next hop of the chain dispatching on THIS object
 // (the top frame of `self._dispatch_stack`); the argument is not read. A

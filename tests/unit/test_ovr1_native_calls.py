@@ -681,6 +681,41 @@ def test_silence_matches_an_alias_sharing_an_owners_dict():
         g_kAIManager.Remove(proc)
 
 
+def test_silence_and_the_mission_change_read_a_wrappers_stock_owner():
+    """A TGPythonInstanceWrapper subclass's GetPyWrapper override is never
+    asked: the teardown filter and its Python twin (mission_change's
+    _mission_scoped) read the stock body's owner, as the bus does (T20
+    slice 20-Xa, 20-L review X m5; Ruling T20-25 L-3 (a)). The override
+    answers a decoy that is neither the silenced owner nor of a
+    mission-scoped package."""
+    from engine.appc import ai_teardown
+    from engine.appc.events import TGPythonInstanceWrapper
+    from engine.core import mission_change
+    asked = []
+
+    class _MissionOwner(_Owner):
+        pass
+    _MissionOwner.__module__ = "AI.FakeMissionScript"
+    decoy = _Owner()
+
+    class _Lying(TGPythonInstanceWrapper):
+        def GetPyWrapper(self):
+            asked.append(1)
+            return decoy
+    owner = _MissionOwner()
+    w = _Lying()
+    # Not kept on the owner (`owner.pEventHandler`): the filter would find
+    # the wrapper there without asking for its owner.
+    w.SetPyWrapper(owner)
+    assert mission_change._mission_scoped(w) is True
+    em = App.g_kEventManager
+    em.AddBroadcastPythonMethodHandler(App.ET_OBJECT_DESTROYED, w, "Event")
+    ai_teardown.silence([owner])
+    assert all(e[0] is not w for e in em.GetBroadcastMethodHandlers().get(
+        App.ET_OBJECT_DESTROYED, []))
+    assert asked == []
+
+
 # ── ai_teardown.release_tree and tear_down are C (slice 4e-ii) ────────────
 
 def _released_leaf(ship, name):

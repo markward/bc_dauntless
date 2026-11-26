@@ -126,12 +126,23 @@ int teardown(void* ctx, PyObject* w, PyObject* /*method*/) {
 
 int teardown_body(Frame& f, PyObject* w) {
     if (f.wrapper_ids.count(w) != 0) return 1;
-    static PyObject* const get_name = PyUnicode_InternFromString("GetPyWrapper");
-    Ref get(getattr_or_none(reinterpret_cast<PyObject*>(Py_TYPE(w)), get_name));
-    if (!get) return -1;
-    if (get.get() == Py_None) return 0;
-    Ref py(PyObject_CallOneArg(get.get(), w));
-    if (!py) return -1;
+    // A TGPythonInstanceWrapper's owner is the stock body's, as the bus
+    // reads it (event_bus.h stock_py_wrapper; T20 slice 20-Xa, 20-L review
+    // X m5): a subclass's override is never asked. Anything else (a duck)
+    // by `type(w).GetPyWrapper`, as before. The Python twin is
+    // engine/core/mission_change.py _mission_scoped.
+    PyObject* stock = nullptr;
+    const int is_wrapper = event_bus::stock_py_wrapper(w, &stock);
+    if (is_wrapper < 0) return -1;
+    Ref py(stock);
+    if (is_wrapper == 0) {
+        static PyObject* const get_name = PyUnicode_InternFromString("GetPyWrapper");
+        Ref get(getattr_or_none(reinterpret_cast<PyObject*>(Py_TYPE(w)), get_name));
+        if (!get) return -1;
+        if (get.get() == Py_None) return 0;
+        py.reset(PyObject_CallOneArg(get.get(), w));
+        if (!py) return -1;
+    }
     const int is = owned(f, py.get());
     if (is <= 0) return is;
     f.add_wrapper(w);
