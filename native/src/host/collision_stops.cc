@@ -529,6 +529,9 @@ py::object v3(const cb::Vec3& v) { return py::make_tuple(v[0], v[1], v[2]); }
 
 py::list run(const py::object& dt, const py::object& si,
              const py::object& objects) {
+    // `dt`: the binding's signature, kept (the deleted ASK's argument; the
+    // walk was given its dt at combat_coll_begin).
+    static_cast<void>(dt);
     Env e{si.ptr(), module("engine.appc.native_collisions"),
           module("engine.appc.collisions"),
           module("engine.appc.debris_chunk").attr("DebrisChunk")};
@@ -548,13 +551,9 @@ py::list run(const py::object& dt, const py::object& si,
         if (r->kind == cb::kCollImpact) {
             bump(counts, "impacts");
             hits.append(impact(*r, a.ptr(), b.ptr(), e));
-        } else if (r->kind == cb::kCollGrind) {
+        } else {   // kCollGrind: the walk has no other stop
             bump(counts, "grinds");
             grind(*r, a.ptr(), b.ptr(), e);
-        } else {
-            const py::object hit =
-                e.nc_mod.attr("_ask")(record_dict(*r), a, b, si, dt);
-            if (!hit.is_none()) hits.append(hit);
         }
     }
     return hits;
@@ -563,21 +562,11 @@ py::list run(const py::object& dt, const py::object& si,
 }  // namespace
 
 py::dict record_dict(const cb::CollRecord& r) {
-    static const auto body = [](const cb::CollBody& b) {
-        return py::make_tuple(v3(b.center), b.radius, b.inv_mass, b.movable,
-                              v3(b.velocity), v3(b.angular), b.shrink);
-    };
     py::dict d;
     d["kind"] = r.kind;
     d["i"] = r.i;
     d["k"] = r.k;
     d["b_offset"] = v3(r.b_offset);
-    if (r.kind == cb::kCollAsk) {
-        d["why"] = r.why;
-        d["body_a"] = body(r.body_a);
-        d["body_b"] = body(r.body_b);
-        return d;
-    }
     d["contact"] = v3(r.contact);
     d["normal"] = v3(r.normal);
     d["pen"] = r.pen;
@@ -606,9 +595,8 @@ void install(py::module_& m) {
           py::arg("objects"),
           "The collision walk's stops, natively (collision_stops.h): every "
           "segment released, each stop's event callouts, hull traces and "
-          "damage entries (or native_collisions._ask) in the deleted "
-          "_impact / _grind's order. [(a, b, contact, v_rel)] per impact "
-          "(and per hit an ASK returned).");
+          "damage entries in the deleted _impact / _grind's order. "
+          "[(a, b, contact, v_rel)] per impact.");
     m.def("collisions_stop_counts",
           [] {
               py::dict d;

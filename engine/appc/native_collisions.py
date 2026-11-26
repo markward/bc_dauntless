@@ -48,7 +48,8 @@ native step (native/src/combat/src/collision_step.cc):
   11+12 Task C4, the stage's cut line; native/src/host/collision_stops.h)
   walks every pair (i < k) in roster order, segment by segment
   (``combat_coll_next``'s step), and at each contact with a record performs
-  its side effects in ``_respond_pair``'s order, in C, then resumes:
+  its side effects in the deleted Python pair body's order, in C, then
+  resumes:
     - IMPACT: the callouts, each looked up by name on ``collisions`` at its
       call (SDK-forced posts whose handlers run synchronously; ruling 4):
       ``_emit_planet_collision``; then ``_emit_cloaked_collision`` and
@@ -57,11 +58,7 @@ native step (native/src/combat/src/collision_step.cc):
       pose and the native damage entry (``combat.apply_hit``'s, natively;
       no Python body since C runtime phase 2 Task 12) -- all the events
       before the damage;
-    - GRIND: the trace + damage entry per movable side, as
-      ``_grind_contact``; no event;
-    - ASK: a pair a geometry twin cannot decide: ``_ask`` below (Python,
-      unchanged; ruling 23) with the record as ``combat_coll_next``'s dict.
-      Counted; one stderr line per reason.
+    - GRIND: the trace + damage entry per movable side; no event.
   The native step has already applied the impulse and the de-penetration
   when it stops at an IMPACT; it reads every later pair's live state (the
   disabled ids, positions, shields), so a handler's change is seen exactly
@@ -79,29 +76,56 @@ the whole frame ran the Python loop): it is left out of the frame -- no
 overlay step, no pair -- counted ``refusals()["no_row"]`` and logged once;
 the rest of the frame runs natively.
 
-WHOLE-FRAME PYTHON (counted ``python_frames``): a body the native snapshot
-cannot take runs the frame's pairs in Python
-(``collisions.resolve_collisions``) after the native overlay step, so no
-overlay is applied twice.
+WHAT THE NATIVE STEP CANNOT DECIDE IS A COUNTED REFUSAL (C runtime phase 2
+Task 20, slice 20-J; spec §10 ruling 23 "Delete it": there is no Python
+collision fallback and no ASK path; collision_step.h):
+
+* a BODY the snapshot cannot take (a twin's std::invalid_argument) is left
+  out of its frame (decision J-6): it meets nothing, the rest of the set
+  still collides. The frame counts ``python_frames`` (and not
+  ``native_frames``); one stderr line per reason;
+* a PAIR the step cannot decide (a twin's std::invalid_argument -- a
+  shield generator the mirror cannot name -- a row dropped mid-step, a NaN
+  inverse-mass sum, a zero shield-splash reach, a mover with no valid
+  transform) is skipped with nothing written, and the walk goes on to the
+  next pair in the same order. Counted ``asks`` and by reason
+  ``ask_reasons``; one stderr line per reason.
+
+The counts keep their recorded key set (Ruling T20-23, decision J-4 (a):
+the collision vectors dump ``counts()`` whole in every case's tail), so the
+names are the old ones: ``python_frames`` and ``asks`` / ``ask_reasons``
+now count refusals. The two refusal counters are C
+(``_dauntless_host.combat_coll_refusals``); ``native_frames``, ``impacts``
+and ``grinds`` are this module's (the C stop loop bumps the last two by
+name).
 """
 from __future__ import annotations
 
 import sys
 
-IMPACT, GRIND, ASK = 1, 2, 3
+IMPACT, GRIND = 1, 2
 
-_COUNT_KEYS = ("native_frames", "python_frames", "impacts", "grinds", "asks")
+#: The Python half of counts(): the frames with no refused snapshot body,
+#: the impacts and the grinds (the C stop loop bumps the last two by name).
+_COUNT_KEYS = ("native_frames", "impacts", "grinds")
 _counts: dict = {k: 0 for k in _COUNT_KEYS}
-_ask_reasons: dict = {}
 #: Roster entries refused, by reason (module docstring): "no_row".
 _refusals: dict = {"no_row": 0}
 _logged: set = set()
 
 
 def counts() -> dict:
-    out = dict(_counts)
-    out["ask_reasons"] = dict(_ask_reasons)
-    return out
+    """{"native_frames", "python_frames", "impacts", "grinds", "asks",
+    "ask_reasons"} since the last reset_counts (module docstring: the
+    refusal counters keep the old names)."""
+    from engine.appc import native_combat as nc
+    snapshot_frames, reasons = nc._h.combat_coll_refusals()
+    return {"native_frames": _counts["native_frames"],
+            "python_frames": snapshot_frames,
+            "impacts": _counts["impacts"],
+            "grinds": _counts["grinds"],
+            "asks": sum(reasons.values()),
+            "ask_reasons": reasons}
 
 
 def refusals() -> dict:
@@ -137,8 +161,8 @@ def reset_counts() -> None:
         _counts[k] = 0
     for k in _refusals:
         _refusals[k] = 0
-    _ask_reasons.clear()
     from engine.appc import native_combat as nc
+    nc._h.combat_coll_reset_refusals()
     nc._h.combat_coll_reset_frame_skips()
     nc._h.collisions_reset_stop_counts()
 
@@ -206,10 +230,8 @@ def _refuse(o) -> None:
 
 
 def tick(dt: float, ship_instances=None) -> list:
-    """The collision stage, natively: the same return value as the Python
-    loop (``(a, b, contact, v_rel)`` per impact). See the module
-    docstring."""
-    from engine.appc import collisions as C
+    """The collision stage, natively: ``(a, b, contact, v_rel)`` per
+    impact. See the module docstring."""
     from engine.appc import native_combat as nc
     from engine.dev_combat_cheats import (disable_collisions_active,
                                           disable_npc_shields_active)
@@ -229,22 +251,21 @@ def tick(dt: float, ship_instances=None) -> list:
         # the GIL released (ComputeSite::Collisions), one release each.
         failed = h.combat_coll_begin(
             float(dt), not disable_collisions_active(), npc_off, player)
-        if failed:
-            # A body the native snapshot cannot take: the overlays are
-            # applied; the pairs run in Python, on a fresh snapshot.
-            h.combat_coll_end()
-            _counts["python_frames"] += 1
-            for _i, why in failed:
-                _log_once(("snapshot", why),
-                          "a body the native snapshot cannot take (%s): "
-                          "this frame's pairs run in Python" % why)
-            return C.resolve_collisions(
-                [o for o in objects if C._collisions_enabled(o)],
-                ship_instances=ship_instances, dt=dt)
-        _counts["native_frames"] += 1
+        # A body the native snapshot cannot take is left out of this frame
+        # (counted in C, python_frames); the rest of the frame runs.
+        for _i, why in failed:
+            _log_once(("snapshot", why),
+                      "a body the native snapshot cannot take (%s): left "
+                      "out of this frame" % why)
+        if not failed:
+            _counts["native_frames"] += 1
         # The stops, natively (Stage 11+12 Task C4): each segment released,
-        # each stop's callouts, traces and damage entries in C.
-        return h.collisions_run(dt, ship_instances, objects)
+        # each stop's callouts, traces and damage entries in C. A pair the
+        # walk cannot decide is refused inside it (counted in C, asks).
+        try:
+            return h.collisions_run(dt, ship_instances, objects)
+        finally:
+            _log_refused_pairs(h)
     finally:
         # The released compute's time, every segment of this step, to the
         # profiler's collisions.compute row under sim.collisions (one take
@@ -252,29 +273,13 @@ def tick(dt: float, ship_instances=None) -> list:
         nc.site_compute_taken(nc.TIMER_COLLISIONS)
 
 
-def _body(obj, row):
-    from engine.appc import collisions as C
-    from engine.appc.math import TGPoint3
-    center, radius, inv_mass, movable, vel, ang, shrink = row
-    return C._Body(obj, TGPoint3(*center), radius, inv_mass, movable,
-                   TGPoint3(*vel), TGPoint3(*ang), shrink)
-
-
-def _ask(r, a, b, ship_instances, dt):
-    """A pair the native geometry cannot decide: the Python loop's per-pair
-    body (the mask, then ``_respond_pair``) on the step's snapshot."""
-    from engine.appc import collisions as C
-    why = r["why"]
-    _counts["asks"] += 1
-    _ask_reasons[why] = _ask_reasons.get(why, 0) + 1
-    _log_once(("ask", why), "a pair resolved in Python (%s)" % why)
-    if (b.GetObjID() in C._collision_disabled_ids(a)
-            or a.GetObjID() in C._collision_disabled_ids(b)):
-        return None
-    # A chunk Python moved here (SetTranslateXYZ) moved its record, which
-    # the walk reads when it resumes (Stage 11+12 Task C2: no re-push).
-    return C._respond_pair(_body(a, r["body_a"]), _body(b, r["body_b"]),
-                           ship_instances, dt, b_offset=r["b_offset"])
+def _log_refused_pairs(h) -> None:
+    """One stderr line per reason a pair was ever refused for (the walk
+    counts them in C; module docstring)."""
+    for why in h.combat_coll_refusals()[1]:
+        _log_once(("refused", why),
+                  "a pair the native collision step cannot decide (%s): "
+                  "refused, nothing written" % why)
 
 
 # The native step's constants table, pushed once (Stage 11+12 Task C1).

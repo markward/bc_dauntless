@@ -925,17 +925,18 @@ def test_the_report_says_whether_the_native_feeds_ran(monkeypatch):
 
 
 def test_collisions_native_line_prints_with_the_report():
+    """The counters set by real refusals (T20 slice 20-J: the refusal
+    counters are C): five frames whose duck pair is refused, then two that
+    left a body out of their snapshot."""
     from engine.appc import native_collisions as nco
     from engine.core import frame_profiler
+    from tests.helpers import collision_refusal_scene as crs
     nco.reset_counts()
-    nco._counts["native_frames"] = 5
-    nco._counts["python_frames"] = 2
-    nco._counts["asks"] = 3
-    nco._ask_reasons["blocker"] = 3
     try:
+        crs.refuse(pair_frames=5, snapshot_frames=2)
         (line,) = frame_profiler._collisions_native_lines()
         assert line == ("  collisions native: frames native 5, python 2; "
-                        "asks 3 (blocker 3)")
+                        "asks 5 (%s 5)" % crs.DUCK_WHY)
     finally:
         nco.reset_counts()
 

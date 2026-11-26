@@ -201,9 +201,10 @@ def test_the_constants_push_refuses_off_the_main_thread(monkeypatch):
 
 def _segments(calls):
     """The walk's segments in a stage call: since Task C4 they are taken in
-    C (collisions_run), one per stop and the tail per run."""
+    C (collisions_run), one per stop and the tail per run. (A refused pair
+    is no stop since T20 slice 20-J: the walk goes on inside its segment.)"""
     c = native_collisions.counts()
-    return calls["collisions_run"] + c["impacts"] + c["grinds"] + c["asks"]
+    return calls["collisions_run"] + c["impacts"] + c["grinds"]
 
 
 def test_collisions_compute_released(monkeypatch):

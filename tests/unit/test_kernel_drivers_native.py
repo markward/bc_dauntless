@@ -190,6 +190,8 @@ OFF_MAIN = [
      lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
     ("combat_k1_clear_depleted",
      lambda: _h.combat_k1_clear_depleted(_h.handle_of(_armed_facts.bank))),
+    # (T20 slice 20-J) the collision step's refusal counters' reset.
+    ("combat_coll_reset_refusals", lambda: _h.combat_coll_reset_refusals()),
 ]
 
 
@@ -359,6 +361,17 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     as armed, THE STEP STATE (its scan, its roster read, the native serial)
     as held, THE DRAIN's pending free, queued record and bound as armed."""
     import threading
+    # THE COLLISION REFUSALS armed first (a real refused pair and a frame
+    # that left a body out; the reset door would zero both; T20 slice
+    # 20-J). Its scene's set is deleted before anything below is armed.
+    from tests.helpers import collision_refusal_scene
+    collision_refusal_scene.refuse(pair_frames=1, snapshot_frames=1)
+    # What the scene (and anything collected meanwhile) left pending is
+    # applied now, before THE DRAIN is armed below.
+    gc.collect()
+    nc.drain()
+    refusals = _h.combat_coll_refusals()
+    assert refusals == (1, {collision_refusal_scene.DUCK_WHY: 1})
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
              "beam_sent": 4}
     _h.test_iids_state(set=armed)
@@ -459,6 +472,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.combat_dump_globals() == globals_
     assert _h.combat_dump(_armed_parts.h)["art_detached"] == ["stale"]
     assert _facts_read() == facts
+    assert _h.combat_coll_refusals() == refusals
+    _h.combat_coll_reset_refusals()
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)
     _armed_parts.ship = None

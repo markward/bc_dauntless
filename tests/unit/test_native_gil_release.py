@@ -253,8 +253,9 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         k3_sessions = nc.counts()["k3_records"] - k3_before
         k4_calls = nc.counts()["k4_runs"] - k4_before
         stops_after = native_collisions.counts()
+        # (A refused pair is no stop since T20 slice 20-J.)
         stops = sum(stops_after[k] - stops_before[k]
-                    for k in ("impacts", "grinds", "asks"))
+                    for k in ("impacts", "grinds"))
     print("GIL probe:", got, "binding calls:", spied,
           "K1 sessions:", k1_sessions)
     # Every binding call made one compute call, and each ran released. K1

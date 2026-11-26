@@ -4758,6 +4758,20 @@ bool report_released(const std::uint32_t* anchors, const std::uint32_t* objects,
 // binding. (Declared in collision_stops.h, so defined outside this file's
 // anonymous namespace, which is closed and reopened around it.)
 namespace dauntless::host::collision_stops {
+// THE "coll.snapshot" FAULT POINT (TEST ONLY; T20 slice 20-J): the collision
+// step's snapshot probe (collision_step.h set_snapshot_probe), reached inside
+// the snapshot's try before each body is taken, with the GIL RELEASED (begin
+// runs at ComputeSite::Collisions). Unarmed it is one pointer read; armed
+// (cxx_set_fault("coll.snapshot", what, kind, after)) the GIL is taken for
+// the seam's bookkeeping and its exception thrown there (a
+// std::invalid_argument is the twins' refusal: the body is left out of the
+// frame; any other propagates out of begin).
+void coll_snapshot_probe() {
+    if (cxx_errors::g_fault == nullptr) return;
+    const py::gil_scoped_acquire gil;
+    cxx_errors::fault_point("coll.snapshot");
+}
+
 std::optional<dauntless::combat::CollRecord> coll_next_step() {
     namespace cb = dauntless::combat;
     return released_compute(ComputeSite::Collisions,
@@ -26128,6 +26142,30 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "(tests; the stage's loop is collisions_run).");
         m.def("combat_coll_end", [] { cb::collision_step().end(); },
               "Abandon the collision step's session.");
+        cb::set_snapshot_probe(
+            &dauntless::host::collision_stops::coll_snapshot_probe);
+        // THE REFUSALS (T20 slice 20-J, spec §10 ruling 23; collision_step.h
+        // CollRefusals): native_collisions.counts() merges them under its
+        // recorded keys (decision J-4 (a)). The read copies the counters
+        // before it builds anything (CPA-66).
+        m.def("combat_coll_refusals",
+              [] {
+                  const cb::CollRefusals got = cb::collision_step().refusals();
+                  py::dict pairs;
+                  for (const auto& [why, n] : got.pairs) pairs[py::str(why)] = n;
+                  return py::make_tuple(got.snapshot_frames, pairs);
+              },
+              "(frames that left a body out of their snapshot, {reason: pairs "
+              "refused}) since the last combat_coll_reset_refusals.");
+        m.def("combat_coll_reset_refusals",
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_coll_reset_refusals");
+                  cb::refuse_during_compute("combat_coll_reset_refusals");
+                  cb::collision_step().reset_refusals();
+              },
+              "Zero combat_coll_refusals (native_collisions.reset_counts); "
+              "main thread first, never inside a released compute.");
         m.def("combat_k0_reset_counts",
               [] { cb::k0_session().reset_counts(); });
 

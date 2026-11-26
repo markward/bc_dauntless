@@ -72,15 +72,20 @@ def test_reset_mission_state_clears_collision_store():
 
 def test_reset_mission_state_zeroes_native_collision_counts():
     """The profiler's `collisions native:` line counts per mission, as
-    `ai native:` does: a swap starts it from zero."""
+    `ai native:` does: a swap starts it from zero. The refusal counters are
+    C (T20 slice 20-J): set by real refusals, two refused pairs and one
+    frame that left a body out of its snapshot."""
     from engine import host_loop
     from engine.appc import native_collisions
-    native_collisions._counts["python_frames"] = 3
-    native_collisions._counts["asks"] = 2
-    native_collisions._ask_reasons["test"] = 2
+    from tests.helpers import collision_refusal_scene as crs
+    native_collisions.reset_counts()
+    crs.refuse(pair_frames=2, snapshot_frames=1)
+    c = native_collisions.counts()
+    assert (c["python_frames"], c["asks"], c["native_frames"]) == (1, 2, 2)
+    assert c["ask_reasons"] == {crs.DUCK_WHY: 2}
     host_loop.reset_mission_state()
     c = native_collisions.counts()
-    assert c["python_frames"] == 0 and c["asks"] == 0
+    assert (c["python_frames"], c["asks"], c["native_frames"]) == (0, 0, 0)
     assert c["ask_reasons"] == {}
 
 

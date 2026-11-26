@@ -871,12 +871,18 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
 def test_the_new_writer_doors_refuse_during_a_released_compute():
     """THE COMPUTE TRIPWIRE on T20 slice 20-G5b's two writer doors
     (TEST-ONLY test_set_row_put, the SDK fire routes' combat_k1_clear_depleted;
-    fix round 1, review Y m-1, its probe P3): a released kernel M compute
-    held open, another thread named the main thread calls each door, which
-    refuses "while a released compute", nothing written."""
+    fix round 1, review Y m-1, its probe P3) and T20 slice 20-J's
+    (combat_coll_reset_refusals, the collision refusal counters' reset): a
+    released kernel M compute held open, another thread named the main
+    thread calls each door, which refuses "while a released compute",
+    nothing written."""
     import threading
     import time
     from engine.appc.weapon_subsystems import PhaserBank
+    from tests.helpers import collision_refusal_scene
+    collision_refusal_scene.refuse(pair_frames=1, snapshot_frames=1)
+    refusals = _h.combat_coll_refusals()
+    assert refusals[0] == 1 and refusals[1]
     ship, _ = _ship()
     ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     s = App.SetClass_Create()
@@ -898,7 +904,9 @@ def test_the_new_writer_doors_refuse_during_a_released_compute():
                     ("test_set_row_put",
                      lambda: _h.test_set_row_put(s, set_in_manager=1)),
                     ("combat_k1_clear_depleted",
-                     lambda: _h.combat_k1_clear_depleted(handle_of(bank)))):
+                     lambda: _h.combat_k1_clear_depleted(handle_of(bank))),
+                    ("combat_coll_reset_refusals",
+                     lambda: _h.combat_coll_reset_refusals())):
                 try:
                     call()
                     out[name] = None
@@ -921,11 +929,13 @@ def test_the_new_writer_doors_refuse_during_a_released_compute():
         _h.combat_gil_probe_take()
         _h.combat_compute_take(5)
     assert out.get("depth", 0) >= 1, out
-    for door in ("test_set_row_put", "combat_k1_clear_depleted"):
+    for door in ("test_set_row_put", "combat_k1_clear_depleted",
+                 "combat_coll_reset_refusals"):
         msg = out.get(door) or ""
         assert door in msg and "while a released compute" in msg, (door, out)
     assert _h.combat_dump(handle_of(s)) == row_before
     assert _h.combat_dump(handle_of(bank))["_depleted"] == 1
+    assert _h.combat_coll_refusals() == refusals
 
 
 def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():

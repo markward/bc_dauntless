@@ -256,6 +256,7 @@ _REQUIRED_BINDINGS = (
     # The sets the step's frames table drops for an unresolved frame (Track
     # A+B fix round 1, ruling AB-3; native_collisions.frame_skips).
     "combat_coll_frame_skips", "combat_coll_reset_frame_skips",
+    "combat_coll_refusals", "combat_coll_reset_refusals",
     # The native render feed (native App layer, Stage 2): glow_maps' dark
     # state, items C and D (Task 4), item A (Task 5), item B (Task 6) and
     # item E (Task 7).

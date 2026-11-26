@@ -7,8 +7,10 @@
 // record; this file performs each stop's side effects in the deleted
 // native_collisions._impact / _grind's order and resumes the walk. Python
 // keeps the setup (engine/appc/native_collisions.py tick: the roster, its
-// refusals, begin, the whole-frame Python fallback) and calls
-// collisions_run once.
+// refusals, begin, the refusals' log lines) and calls collisions_run once.
+// A pair the walk cannot decide is a counted refusal inside the walk
+// (collision_step.h; T20 slice 20-J, spec §10 ruling 23): it never stops
+// here.
 //
 // THE LOOP (collisions_run(dt, ship_instances, objects) -> hits): each
 // segment of the pair walk up to the next stop runs RELEASED
@@ -30,10 +32,7 @@
 //           ENTRY (below); the hit (a, b, contact, v_rel) joins the result.
 //   GRIND   native_collisions._counts["grinds"] += 1; the trace and damage
 //           per movable side (grind arguments), no event, no hit.
-//   ASK     native_collisions._ask(record, a, b, ship_instances, dt) BY
-//           NAME (Python, unchanged; ruling 23), the record the dict
-//           combat_coll_next returns (record_dict); a hit it returns joins
-//           the result.
+// (`dt` is the binding's signature only: the deleted ASK stop's argument.)
 // A raise out of a callout (or the damage) propagates, as it did from the
 // Python loop: the session is left as the Python left it.
 //
@@ -150,8 +149,7 @@ PyObject* apply_hit_native(const dauntless::combat::HitInput& in,
                            const dauntless::combat::DamageContext& dc,
                            PyObject* target, PyObject* source, PyObject* ctx);
 
-// A stop as the combat_coll_next binding returns it (the dict
-// native_collisions._ask reads).
+// A stop as the combat_coll_next binding returns it (tests).
 pybind11::dict record_dict(const dauntless::combat::CollRecord& r);
 
 void install(pybind11::module_& m);

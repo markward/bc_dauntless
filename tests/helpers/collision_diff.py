@@ -225,10 +225,11 @@ def observe_damage(mp, calls, label):
     entry's ``(args, kwargs)`` -- the very arguments it passes on (to its
     native hit; there is no Python body since C runtime phase 2 Task 12), in the shape
     ``combat.apply_hit`` was called -- before the entry runs, where the
-    spy recorded. The entries that still ARE ``combat.apply_hit`` calls
-    (an ASK's ``_respond_pair``, the whole-frame Python fallback) are spied
-    as before. Both append the same normalised row to the same stream, so
-    the rows, and their order, are the pre-C4 ones."""
+    spy recorded. ``combat.apply_hit`` itself is still spied (it is
+    entered by no collision since T20 slice 20-J deleted the ASK path and
+    the whole-frame Python fallback; a call would show in the stream).
+    Both append the same normalised row to the same stream, so the rows,
+    and their order, are the pre-C4 ones."""
     from engine.appc import combat
     real = combat.apply_hit
 
@@ -665,7 +666,9 @@ def _v_dev_disable(rng, mp):
 
 class _VDuckShields:
     """A shield generator the mirror cannot name: a rock meeting this ship
-    is a pair the native geometry cannot decide (an ASK)."""
+    is a pair the native geometry cannot decide (a counted refusal, T20
+    slice 20-J; the retired ``ask`` case's scene is
+    tests/unit/test_collision_refusals.py's)."""
 
     def HasShields(self):
         return True
@@ -678,19 +681,6 @@ class _VDuckShields:
 
     def IsDestroyed(self):
         return False
-
-
-def _v_ask(rng, mp):
-    s = _v_set()
-    a = _v_ship(s, "A", (0.0, 0.0, 0.0), (2.0, 0.0, 0.0))
-    b = _v_ship(s, "B", (3.1, 0.0, 0.0), (-2.0, 0.0, 0.0))
-    duck = _v_ship(s, "Duck", (0.0, 20.0, 0.0), radius=2.0)
-    ship_members.put(duck, _shield_subsystem=_VDuckShields())
-    rock = _v_rock(s, "Rock", (2.4, 20.0, 0.0), (-3.0, 0.0, 0.0))
-    c = _v_ship(s, "C", (0.0, 40.0, 0.0), (0.0, 2.0, 0.0))
-    d = _v_ship(s, "D", (0.0, 43.1, 0.0), (0.0, -2.0, 0.0))
-    objs = [a, b, duck, rock, c, d]
-    return Scene(objs, beat=_v_drive(objs))
 
 
 def _v_far_rock(rng, mp):
@@ -886,7 +876,6 @@ VECTOR_CASES = {
     "lethal": (_v_lethal, 30),
     "nan_position": (_v_nan, 20),
     "dev_disable": (_v_dev_disable, 40),
-    "ask": (_v_ask, 30),
     "far_rock": (_v_far_rock, 30),
     "nan_scale": (_v_nan_scale, 10),
     "planet_impact": (_v_planet_impact, 40),

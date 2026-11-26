@@ -1723,6 +1723,14 @@ _KERNEL_SITE_FLOORS = {
     # package's attribute (from_import) and the stock tables' classes off
     # them (attr).
     "native/src/host/class_facts.cc": (25, 0),
+    # THE COLLISION WALK'S STOPS (collision_stops.h): the presentation and
+    # step-memo reads, the developer flag's module, the damage entry's
+    # module reads (native_combat._require_live / _dmg_no_row, the current
+    # game, combat, effect_queue, the cheats), the three SDK event callouts
+    # and native_collisions._counts by name (the stop loop's impacts /
+    # grinds). (T20 slice 20-J: the ASK stop's native_collisions._ask by
+    # name left with the ASK path; a refused pair never stops here.)
+    "native/src/host/collision_stops.cc": (38, 0),
 }
 
 
