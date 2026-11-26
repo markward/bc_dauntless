@@ -17,7 +17,8 @@ from engine.appc import projectiles
 from tests.helpers import native_render_feeds
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.viewed_set import place_in_viewed_set, release_viewed_set
-from engine.appc.native_combat import _color_tuple
+# The colour rule, frozen (the record is C: T20 slice 20-I2a).
+from tests.helpers.oracle_torpedo_visual import _color_tuple
 from engine.host_loop import TORPEDO_BRIGHTNESS
 from tests.helpers import obj_members  # noqa: E402
 

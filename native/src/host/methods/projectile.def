@@ -13,7 +13,7 @@
 METHOD(Torpedo, CreateTorpedoModel, torpedoes::create_torpedo_model, METH_FASTCALL | METH_KEYWORDS)
 DOC(Torpedo, CreateTorpedoModel,
     "The torpedo-style visual fields (textured core + glow + flares quads), then\n"
-    "the cached visual record (native_combat.torpedo_visual_changed).")
+    "the cached visual record (torpedoes_native.cc THE VISUAL RECORD).")
 METHOD(Torpedo, CreateDisruptorModel, torpedoes::create_disruptor_model, METH_FASTCALL | METH_KEYWORDS)
 DOC(Torpedo, CreateDisruptorModel,
     "Populate the bolt's render fields for a disruptor/pulse-weapon shot.\n"

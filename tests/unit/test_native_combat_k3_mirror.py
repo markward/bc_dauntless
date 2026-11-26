@@ -31,6 +31,7 @@ from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import oracle_torpedo_visual  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 
 
@@ -416,7 +417,7 @@ def TGColorA(r, g, b, a):
 
 
 def _col(c):
-    return _hex(*nc._color_tuple(c))
+    return _hex(*oracle_torpedo_visual._color_tuple(c))
 
 
 def _make_photon(num_flares=4):
@@ -433,10 +434,10 @@ def _make_photon(num_flares=4):
 
 def _expect_visual(t, v):
     assert v is not None
-    assert v["core_texture"] == nc._resolve_game_texture(t._core_texture)
-    assert v["glow_texture"] == nc._resolve_game_texture(t._glow_texture)
-    assert v["flares_texture"] == nc._resolve_game_texture(
-        t._flares_texture)
+    resolve = oracle_torpedo_visual._resolve_game_texture
+    assert v["core_texture"] == resolve(t._core_texture)
+    assert v["glow_texture"] == resolve(t._glow_texture)
+    assert v["flares_texture"] == resolve(t._flares_texture)
     for key, c in (("core_color", t._core_color), ("glow_color", t._glow_color),
                    ("flares_color", t._flares_color),
                    ("shell_color", t._shell_color),
@@ -478,11 +479,15 @@ def test_a_created_torpedo_carries_its_visual_record(on):
 
 
 def test_a_torpedo_with_no_model_carries_the_default_record(on):
-    """Torpedo.__init__'s defaults make DEFAULT_TORPEDO_VISUAL, which is
-    what _torp_visual_record reads from them; it is pushed at row-add."""
+    """Torpedo.__init__'s defaults make the bare torpedo's record (C,
+    torpedo_default_visual; the frozen DEFAULT_TORPEDO_VISUAL), which is
+    what the record reads from them; it is pushed at row-add."""
     t = _fire()
-    assert t.__dict__["_vis_native"] == nc.DEFAULT_TORPEDO_VISUAL
-    assert nc._torp_visual_record(Torpedo()) == nc.DEFAULT_TORPEDO_VISUAL
+    default = _h.torpedo_default_visual()
+    assert default == oracle_torpedo_visual.DEFAULT_TORPEDO_VISUAL
+    assert t.__dict__["_vis_native"] == default
+    assert _h.test_torpedo_visual_record(Torpedo()) == default
+    assert oracle_torpedo_visual._torp_visual_record(Torpedo()) == default
     _expect_visual(t, _row(t)["visual"])
 
 
@@ -556,15 +561,18 @@ def test_a_visual_written_after_create_is_not_honoured(on):
     assert before is not None
     a._glow_size_a = 9.0                  # after Create: not honoured
     assert _row(a)["visual"] == before
-    assert b.__dict__.get("_vis_native") == nc.DEFAULT_TORPEDO_VISUAL
+    assert b.__dict__.get("_vis_native") == _h.torpedo_default_visual()
 
 
 def test_a_model_whose_record_cannot_be_read_clears_the_row(
         on, monkeypatch):
-    """A Create*Model whose record `_torp_visual_record` cannot read (here a
-    texture that does not resolve) leaves `t` with no record, and the row
-    must not keep the default it held: it is cleared, so the feed skips the
-    torpedo ("no_visual") rather than draw a stale record."""
+    """A Create*Model whose record cannot be read (here a texture that does
+    not resolve: engine.paths.game_asset raises, called by name from the C
+    record, torpedoes_native.cc THE VISUAL RECORD) leaves `t` with no
+    record, and the row must not keep the default it held: it is cleared,
+    so the feed skips the torpedo ("no_visual") rather than draw a stale
+    record."""
+    from engine import paths
 
     def unresolvable(path):
         raise OSError("no such texture: %r" % path)
@@ -572,7 +580,7 @@ def test_a_model_whose_record_cannot_be_read_clears_the_row(
     t = Torpedo()
     projectiles.register(t)
     assert _row(t)["visual"] is not None          # the default record
-    monkeypatch.setattr(nc, "_resolve_game_texture", unresolvable)
+    monkeypatch.setattr(paths, "game_asset", unresolvable)
     t.CreateTorpedoModel("a.tga", None, 1, 2, "b.tga", None, 7, 5, 1,
                          "c.tga", None, 2, 0.5, 0.25)
     assert "_vis_native" not in t.__dict__

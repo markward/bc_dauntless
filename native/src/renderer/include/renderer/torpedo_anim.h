@@ -44,7 +44,7 @@ struct TorpedoAnimParams {
 //
 // NOT the only interpreter of these floats: the native torpedo feed
 // (native/src/combat/src/torpedo_feed.cc, with the record's `light_base` from
-// engine/appc/native_combat.py _torp_visual_record) ALSO reads glow_size_a /
+// native/src/host/torpedoes_native.cc visual_record) ALSO reads glow_size_a /
 // glow_size_b (light radius base = max(glow_size_a, glow_size_b)) to build
 // the torpedo's dynamic light. A re-pin from RE Q1/Q2 must update BOTH sites.
 inline TorpedoAnimParams map_torpedo_params(const TorpedoDescriptor& d) {

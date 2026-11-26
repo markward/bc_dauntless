@@ -107,6 +107,35 @@ struct Names {
     PyObject* scan_live = nullptr;
     PyObject* id = nullptr;
     PyObject* vis_native = nullptr;
+    // THE VISUAL RECORD's reads (below; T20 slice 20-I2a).
+    PyObject* core_texture = nullptr;
+    PyObject* glow_texture = nullptr;
+    PyObject* flares_texture = nullptr;
+    PyObject* core_color = nullptr;
+    PyObject* glow_color = nullptr;
+    PyObject* flares_color = nullptr;
+    PyObject* shell_color = nullptr;
+    PyObject* bolt_core_color = nullptr;
+    PyObject* core_size_a = nullptr;
+    PyObject* core_size_b = nullptr;
+    PyObject* glow_size_a = nullptr;
+    PyObject* glow_size_b = nullptr;
+    PyObject* glow_size_c = nullptr;
+    PyObject* num_flares = nullptr;
+    PyObject* flares_size_a = nullptr;
+    PyObject* flares_size_b = nullptr;
+    PyObject* is_disruptor = nullptr;
+    PyObject* bolt_length = nullptr;
+    PyObject* bolt_width = nullptr;
+    PyObject* col_r = nullptr;
+    PyObject* col_g = nullptr;
+    PyObject* col_b = nullptr;
+    PyObject* col_a = nullptr;
+    PyObject* get_red = nullptr;
+    PyObject* get_green = nullptr;
+    PyObject* get_blue = nullptr;
+    PyObject* get_alpha = nullptr;
+    PyObject* dunder_dict = nullptr;
     PyObject* xform = nullptr;
     PyObject* x = nullptr;
     PyObject* y = nullptr;
@@ -768,6 +797,170 @@ PyObject* py_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+// ── THE VISUAL RECORD (T20 slice 20-I2a, Ruling T20-9 I2-3) ─────────────────
+// The static visual record a torpedo caches as `_vis_native` (the tuple
+// combat_torp_set_visual takes, minus `_id`): everything the native torpedo
+// feed (torpedo_feed.h) draws from it that is not per-frame state, colours
+// UNDIMMED, textures resolved now. Statement for statement the deleted
+// native_combat._color_tuple / _resolve_game_texture / _torp_visual_record
+// (frozen in tests/helpers/oracle_torpedo_visual.py, the differential's
+// reference): the elements in the tuple's order, each attribute read where
+// the Python read it (the glow sizes twice: their own slots, then max()),
+// engine.paths.game_asset called by name (callout.h).
+
+// The bare torpedo's record (DEFAULT_TORPEDO_VISUAL): every torpedo's from
+// birth, one tuple held for the process (as the Python constant was).
+PyObject* g_default_visual = nullptr;
+
+PyObject* white() { return Py_BuildValue("(dddd)", 1.0, 1.0, 1.0, 1.0); }
+
+int make_default_visual() {
+    Ref w(white());
+    Ref e(PyUnicode_FromString(""));
+    Ref z(PyFloat_FromDouble(0.0));
+    Ref zi(PyLong_FromLong(0));
+    if (!w || !e || !z || !zi) return -1;
+    g_default_visual =
+        PyTuple_Pack(20, e.get(), e.get(), e.get(), w.get(), w.get(), w.get(), w.get(), w.get(),
+                     z.get(), z.get(), z.get(), z.get(), z.get(), zi.get(), z.get(), z.get(),
+                     Py_False, z.get(), z.get(), z.get());
+    return g_default_visual != nullptr ? 0 : -1;
+}
+
+// _resolve_game_texture(path): "" for a false path, else
+// str(engine.paths.game_asset(path)). Steals `path`. NEW, or nullptr.
+PyObject* resolve_texture(PyObject* path) {
+    Ref p(path);
+    if (!p) return nullptr;
+    const int t = PyObject_IsTrue(p.get());
+    if (t < 0) return nullptr;
+    if (!t) return PyUnicode_FromString("");
+    Ref r(mcall("engine.paths", "game_asset", {p.get()}));
+    return r ? PyObject_Str(r.get()) : nullptr;
+}
+
+// `v() if callable(v) else v`. Steals `v`. NEW, or nullptr.
+PyObject* called(PyObject* v) {
+    if (v == nullptr || !PyCallable_Check(v)) return v;
+    PyObject* r = PyObject_CallNoArgs(v);
+    Py_DECREF(v);
+    return r;
+}
+
+// tuple(float(v) for v in (a, b, c, d)). Steals all four (any may be null:
+// nullptr then, the error already set by the read that made it).
+PyObject* floats4(PyObject* a, PyObject* b, PyObject* c, PyObject* d) {
+    Ref ra(a), rb(b), rc(c), rd(d);
+    if (!ra || !rb || !rc || !rd) return nullptr;
+    Ref fa(PyNumber_Float(ra.get()));
+    Ref fb(fa ? PyNumber_Float(rb.get()) : nullptr);
+    Ref fc(fb ? PyNumber_Float(rc.get()) : nullptr);
+    Ref fd(fc ? PyNumber_Float(rd.get()) : nullptr);
+    if (!fd) return nullptr;
+    return PyTuple_Pack(4, fa.get(), fb.get(), fc.get(), fd.get());
+}
+
+// One attribute set's `try:` failed with the pending error: an Exception is
+// the next set's turn (0, cleared); anything else propagates (-1).
+int next_set() {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyErr_Clear();
+    return 0;
+}
+
+// _color_tuple(color): (r, g, b, a) of the r/g/b/a attributes, else of
+// GetRed/GetGreen/GetBlue/GetAlpha, each called when callable, then
+// float()ed; white for None or when neither set reads. Steals `color`.
+// NEW, or nullptr.
+PyObject* color_tuple(PyObject* color) {
+    Ref c(color);
+    if (!c) return nullptr;
+    if (c.get() == Py_None) return white();
+    {
+        PyObject* r = called(PyObject_GetAttr(c.get(), n.col_r));
+        PyObject* g = r ? called(PyObject_GetAttr(c.get(), n.col_g)) : nullptr;
+        PyObject* b = g ? called(PyObject_GetAttr(c.get(), n.col_b)) : nullptr;
+        PyObject* a = b ? called(PyObject_GetAttr(c.get(), n.col_a)) : nullptr;
+        if (a == nullptr) {
+            Py_XDECREF(r);
+            Py_XDECREF(g);
+            Py_XDECREF(b);
+        } else if (PyObject* out = floats4(r, g, b, a)) {
+            return out;
+        }
+        if (next_set() < 0) return nullptr;
+    }
+    {
+        PyObject* r = called(PyObject_GetAttr(c.get(), n.get_red));
+        PyObject* g = r ? called(PyObject_GetAttr(c.get(), n.get_green)) : nullptr;
+        PyObject* b = g ? called(PyObject_GetAttr(c.get(), n.get_blue)) : nullptr;
+        PyObject* a = b ? called(PyObject_GetAttr(c.get(), n.get_alpha)) : nullptr;
+        if (a == nullptr) {
+            Py_XDECREF(r);
+            Py_XDECREF(g);
+            Py_XDECREF(b);
+        } else if (PyObject* out = floats4(r, g, b, a)) {
+            return out;
+        }
+        if (next_set() < 0) return nullptr;
+    }
+    return white();
+}
+
+// _torp_visual_record(t): the 20-tuple, its elements made in order (a read
+// that raises stops it there, as the tuple display did). NEW, or nullptr.
+PyObject* visual_record(PyObject* t) {
+    Ref e[20];
+    int i = 0;
+    auto put = [&](PyObject* v) -> bool {
+        e[i++].reset(v);
+        return v != nullptr;
+    };
+    if (!put(resolve_texture(PyObject_GetAttr(t, n.core_texture))) ||
+        !put(resolve_texture(PyObject_GetAttr(t, n.glow_texture))) ||
+        !put(resolve_texture(PyObject_GetAttr(t, n.flares_texture))) ||
+        !put(color_tuple(PyObject_GetAttr(t, n.core_color))) ||
+        !put(color_tuple(PyObject_GetAttr(t, n.glow_color))) ||
+        !put(color_tuple(PyObject_GetAttr(t, n.flares_color))) ||
+        !put(color_tuple(PyObject_GetAttr(t, n.shell_color))) ||
+        !put(color_tuple(PyObject_GetAttr(t, n.bolt_core_color))) ||
+        !put(PyObject_GetAttr(t, n.core_size_a)) || !put(PyObject_GetAttr(t, n.core_size_b)) ||
+        !put(PyObject_GetAttr(t, n.glow_size_a)) || !put(PyObject_GetAttr(t, n.glow_size_b)) ||
+        !put(PyObject_GetAttr(t, n.glow_size_c)) || !put(PyObject_GetAttr(t, n.num_flares)) ||
+        !put(PyObject_GetAttr(t, n.flares_size_a)) || !put(PyObject_GetAttr(t, n.flares_size_b)))
+        return nullptr;
+    {
+        // (id slots in here) bool(t._is_disruptor)
+        Ref d(PyObject_GetAttr(t, n.is_disruptor));
+        if (!d) return nullptr;
+        const int b = PyObject_IsTrue(d.get());
+        if (b < 0) return nullptr;
+        put(Py_NewRef(b ? Py_True : Py_False));
+    }
+    {
+        // float(t._bolt_length), float(t._bolt_width)
+        Ref l(PyObject_GetAttr(t, n.bolt_length));
+        if (!l || !put(PyNumber_Float(l.get()))) return nullptr;
+        Ref w(PyObject_GetAttr(t, n.bolt_width));
+        if (!w || !put(PyNumber_Float(w.get()))) return nullptr;
+    }
+    {
+        // max(t._glow_size_a, t._glow_size_b): the first unless the second
+        // is greater (builtin max's first-wins).
+        Ref a(PyObject_GetAttr(t, n.glow_size_a));
+        if (!a) return nullptr;
+        Ref b(PyObject_GetAttr(t, n.glow_size_b));
+        if (!b) return nullptr;
+        const int gt = PyObject_RichCompareBool(b.get(), a.get(), Py_GT);
+        if (gt < 0) return nullptr;
+        put(Py_NewRef(gt ? b.get() : a.get()));
+    }
+    PyObject* out = PyTuple_New(20);
+    if (out == nullptr) return nullptr;
+    for (int k = 0; k < 20; ++k) PyTuple_SET_ITEM(out, k, e[k].release());
+    return out;
+}
+
 // torpedo_init(t): the deleted __init__ body's writes, after
 // ObjectClass.__init__: the record's defaults, then the Python-object
 // slots (the scan's generation, the id, the visual fields and the default
@@ -817,8 +1010,9 @@ PyObject* py_init(PyObject*, PyObject* t) {
     };
     for (const Slot& s : slots)
         if (PyObject_SetAttrString(t, s.name, s.v) < 0) return nullptr;
-    Ref vis(mod_attr("engine.appc.native_combat", "DEFAULT_TORPEDO_VISUAL"));
-    if (!vis || dict_set(t, n.vis_native, vis.get()) < 0) return nullptr;
+    // The bare torpedo's visual record (THE VISUAL RECORD, above; T20 slice
+    // 20-I2a: no longer native_combat.DEFAULT_TORPEDO_VISUAL by name).
+    if (dict_set(t, n.vis_native, g_default_visual) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -925,6 +1119,11 @@ PyObject* py_set_next_id(PyObject*, PyObject* v) {
     return PyLong_FromLongLong(prev);
 }
 
+// torpedo_default_visual() / test_torpedo_visual_record(t): THE VISUAL
+// RECORD's TEST-ONLY reads.
+PyObject* py_default_visual(PyObject*, PyObject*) { return Py_NewRef(g_default_visual); }
+PyObject* py_visual_record(PyObject*, PyObject* t) { return visual_record(t); }
+
 PyMethodDef kMethods[] = {
     {"torpedo_install", cxx_errors::meth<&py_install>(),
      METH_FASTCALL, "torpedo_install(Torpedo, LIVE_SET): the class and the sentinel."},
@@ -957,6 +1156,12 @@ PyMethodDef kMethods[] = {
     {"torpedo_expire", cxx_errors::meth<&py_expire>(), METH_O,
      "The torpedo out of flight: out of its set with ET_TORPEDO_EXITED_SET, its ids\n"
      "released. A second call does nothing."},
+    {"torpedo_default_visual", cxx_errors::meth<&py_default_visual>(), METH_NOARGS,
+     "TEST-ONLY: the bare torpedo's visual record (the deleted native_combat."
+     "DEFAULT_TORPEDO_VISUAL), the one tuple every torpedo holds from birth."},
+    {"test_torpedo_visual_record", cxx_errors::meth<&py_visual_record>(), METH_O,
+     "TEST-ONLY: THE VISUAL RECORD of `t` as Create*Model caches it (the deleted "
+     "native_combat._torp_visual_record); raises what its reads raise."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -2075,7 +2280,7 @@ PyObject* py_rows_objects(PyObject*, PyObject* handles) {
     return out.release();
 }
 
-// native_combat.torpedo_visual_changed's push: the record into the
+// THE VISUAL RECORD's push (visual_changed, below): the record into the
 // torpedo's row while it has one and the bindings are current.
 PyObject* py_row_push_visual(PyObject*, PyObject* t) {
     if (entry_main_only("torpedo_row_push_visual") < 0) return nullptr;
@@ -2371,10 +2576,30 @@ int slot_obj(PyObject* self, const char* name, PyObject* v) {
     return PyObject_SetAttrString(self, name, v);
 }
 
+// The deleted native_combat.torpedo_visual_changed (T20 slice 20-I2a):
+// `CreateTorpedoModel` / `CreateDisruptorModel` ran: the visual record cached
+// on `t` (`d = t.__dict__`; its old record popped, the new one stored unless
+// an Exception reading it -- no record then), whatever the mirror, then
+// pushed into the torpedo's row if it has one (torpedo_row_push_visual's
+// body: the main-thread rule there, after the dict writes, as before).
 PyObject* visual_changed(PyObject* self) {
-    Ref r(mcall("engine.appc.native_combat", "torpedo_visual_changed", {self}));
-    if (!r) return nullptr;
-    Py_RETURN_NONE;
+    Ref d(PyObject_GetAttr(self, n.dunder_dict));
+    if (!d) return nullptr;
+    {
+        // d.pop("_vis_native", None)
+        Ref pop(PyObject_GetAttrString(d.get(), "pop"));
+        Ref old(pop ? PyObject_CallFunctionObjArgs(pop.get(), n.vis_native, Py_None, nullptr)
+                    : nullptr);
+        if (!old) return nullptr;
+    }
+    Ref rec(visual_record(self));
+    if (rec) {
+        if (PyObject_SetItem(d.get(), n.vis_native, rec.get()) < 0) return nullptr;
+    } else {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+        PyErr_Clear();  // unreadable: no record; the push below clears the row's
+    }
+    return reg::py_row_push_visual(nullptr, self);
 }
 
 }  // namespace
@@ -2537,7 +2762,24 @@ int install(PyObject* module) {
         intern(n.cset_keep, "_containing_set_keep") < 0 ||
         intern(n.containing_set, "_containing_set") < 0 ||
         intern(n.scan_live, "_scan_live") < 0 || intern(n.id, "_id") < 0 ||
-        intern(n.vis_native, "_vis_native") < 0 || intern(n.xform, "_xform") < 0 || intern(n.x, "x") < 0 ||
+        intern(n.vis_native, "_vis_native") < 0 || intern(n.core_texture, "_core_texture") < 0 ||
+        intern(n.glow_texture, "_glow_texture") < 0 ||
+        intern(n.flares_texture, "_flares_texture") < 0 ||
+        intern(n.core_color, "_core_color") < 0 || intern(n.glow_color, "_glow_color") < 0 ||
+        intern(n.flares_color, "_flares_color") < 0 || intern(n.shell_color, "_shell_color") < 0 ||
+        intern(n.bolt_core_color, "_bolt_core_color") < 0 ||
+        intern(n.core_size_a, "_core_size_a") < 0 || intern(n.core_size_b, "_core_size_b") < 0 ||
+        intern(n.glow_size_a, "_glow_size_a") < 0 || intern(n.glow_size_b, "_glow_size_b") < 0 ||
+        intern(n.glow_size_c, "_glow_size_c") < 0 || intern(n.num_flares, "_num_flares") < 0 ||
+        intern(n.flares_size_a, "_flares_size_a") < 0 ||
+        intern(n.flares_size_b, "_flares_size_b") < 0 ||
+        intern(n.is_disruptor, "_is_disruptor") < 0 || intern(n.bolt_length, "_bolt_length") < 0 ||
+        intern(n.bolt_width, "_bolt_width") < 0 || intern(n.col_r, "r") < 0 ||
+        intern(n.col_g, "g") < 0 || intern(n.col_b, "b") < 0 || intern(n.col_a, "a") < 0 ||
+        intern(n.get_red, "GetRed") < 0 || intern(n.get_green, "GetGreen") < 0 ||
+        intern(n.get_blue, "GetBlue") < 0 || intern(n.get_alpha, "GetAlpha") < 0 ||
+        intern(n.dunder_dict, "__dict__") < 0 || make_default_visual() < 0 ||
+        intern(n.xform, "_xform") < 0 || intern(n.x, "x") < 0 ||
         intern(n.y, "y") < 0 || intern(n.z, "z") < 0)
         return -1;
     for (PyMethodDef* d = kMethods; d->ml_name != nullptr; ++d) {

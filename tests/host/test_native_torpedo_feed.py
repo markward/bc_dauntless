@@ -12,6 +12,7 @@ more.
 Packing and each feed's field order: tests/helpers/native_render_feeds.py.
 """
 from tests.helpers import driver_hooks
+from tests.helpers import oracle_torpedo_visual
 from tests.helpers import sub_members as _sm
 import pytest
 
@@ -403,6 +404,32 @@ def _no_skips():
             and not any(nc.beam_feed_counts()["skips"].values()))
 
 
+def _vis_hex(rec):
+    """A visual record with every float by hex (its types kept)."""
+    if isinstance(rec, tuple):
+        return tuple(_vis_hex(x) for x in rec)
+    return ("float", rec.hex()) if type(rec) is float else (
+        type(rec).__name__, rec)
+
+
+def test_the_scene_visual_records_are_the_frozen_python(torpedo_scene):
+    """THE VISUAL RECORD is C (torpedoes_native.cc; T20 slice 20-I2a,
+    Ruling T20-9 I2-3): for every torpedo of the feed scene the C record,
+    the one cached at its Create*Model and the frozen Python's agree, float
+    for float (the textures resolved against the game root, the colours
+    undimmed, the bolt's)."""
+    from engine.appc import projectiles
+    active = list(projectiles._active)
+    assert len(active) >= 4
+    kinds = set()
+    for t in active:
+        want = _vis_hex(oracle_torpedo_visual._torp_visual_record(t))
+        assert _vis_hex(_h.test_torpedo_visual_record(t)) == want
+        assert _vis_hex(t.__dict__["_vis_native"]) == want
+        kinds.add((t._core_texture, bool(t._is_disruptor)))
+    assert len(kinds) >= 3, kinds          # two torpedo kinds and a bolt
+
+
 def test_a_skipped_torpedo_drops_only_itself_and_its_light(torpedo_scene,
                                                           monkeypatch):
     """The far torpedo's set left out of the frames table: the feed cannot
@@ -497,7 +524,11 @@ def test_a_torpedo_without_create_model_draws_the_default_record(
     from engine.appc import projectiles
     ts = torpedo_scene
     bare = projectiles.Torpedo()
-    default = nc._torp_visual_record(bare)
+    # The record its defaults make (the frozen Python; the C record is
+    # torpedoes_native.cc THE VISUAL RECORD, T20 slice 20-I2a) is the C
+    # default every torpedo holds from birth.
+    default = oracle_torpedo_visual._torp_visual_record(bare)
+    assert default == _h.torpedo_default_visual()
     assert bare.__dict__.get("_vis_native") == default
     here = ts.player.GetWorldLocation()
     TorpedoScene._launch(bare, "Bare", (here.x, here.y, here.z + 30.0),
@@ -973,7 +1004,7 @@ def _edge_frames(ts):
             # No Create*Model ran: the default record (Torpedo.__init__).
             assert bare._core_texture == "" and bare._core_color is None
             assert bare.__dict__.get("_vis_native") == \
-                nc._torp_visual_record(bare)
+                oracle_torpedo_visual._torp_visual_record(bare)
         ts.advance()
         if k in NON_SHIP:
             seen["non_ship_phaser"] += bool(
