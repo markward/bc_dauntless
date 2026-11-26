@@ -156,3 +156,21 @@ def test_the_drive_end_drops_the_placement_it_kept():
     sub._end_dewarp_drive()
     assert sub.GetPlacement() is None
     assert "_placement_keep" not in vars(sub)
+
+
+def test_a_slide_the_native_step_ends_drops_the_placement_it_kept():
+    """The game's own slide end (warp_state.tick_warp_states ->
+    combat_warp_states_step -> warp_in_step's commit, `_placement` -1)
+    drops the keep too, as the deleted `_end_dewarp_drive`'s
+    `self._placement = None` did (T20 slice 20-Xa fix round 1; 20-Xa
+    review Y I-2: only the Python-callable end dropped it)."""
+    keep = []
+    s = _warp_ship(keep, "A", "native-end")
+    sub = s.GetWarpEngineSubsystem()
+    _start_drive(s, 50.0)
+    assert "_placement_keep" in vars(sub)
+    for _ in range(200):
+        warp_state.tick_warp_states(DT)
+    assert not sub.is_dewarp_driving()
+    assert sub.GetPlacement() is None
+    assert "_placement_keep" not in vars(sub)

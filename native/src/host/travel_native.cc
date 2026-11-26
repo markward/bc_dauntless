@@ -2521,9 +2521,9 @@ PyObject* we_is_dewarp_driving(PyObject* self, PyObject*) {
 }
 
 // WarpEngineSubsystem._end_dewarp_drive(): `self._dewarp_drive = None;
-// self._placement = None` (the handle; the keep stays, as the native step's
-// end: the placement lives on until the next write), then the parent's
-// arriving flag.
+// self._placement = None` (the handle, then its keep dropped, as the
+// deleted OwnedRef write did; the native step's end drops it too, in
+// combat_warp_states_step), then the parent's arriving flag.
 PyObject* we_end_dewarp_drive(PyObject* self, PyObject*) {
     static const char* const kWhat = "_end_dewarp_drive";
     {

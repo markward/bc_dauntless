@@ -24423,6 +24423,25 @@ PYBIND11_MODULE(_dauntless_host, m) {
                               cb::mirror(), dauntless::transform_store(),
                               ships.rows, dt);
                       });
+                  // The keep follows the handle: a slide this step ended
+                  // wrote `_placement` -1 with no Python, and the deleted
+                  // _end_dewarp_drive's `self._placement = None` dropped
+                  // `_placement_keep` too (T20 slice 20-Xa fix round 1;
+                  // 20-Xa review Y I-2). Back under the GIL, per roster
+                  // ship, in roster order: its warp engine's keep goes when
+                  // the record's placement is -1 (a -2 referent keeps it).
+                  for (const std::int64_t h : ships.rows) {
+                      const cb::ObjectRow* o = h < 0 ? nullptr : cb::mirror().object(h);
+                      if (o == nullptr || o->_warp_engine_subsystem < 0) continue;
+                      const std::int64_t sub = o->_warp_engine_subsystem;
+                      const cb::SubsystemRow* srow = cb::mirror().subsystem(sub);
+                      if (srow == nullptr || srow->warp()._placement != -1) continue;
+                      PyObject* sobj = dauntless::host::rowobj::get(sub);
+                      if (sobj == nullptr) continue;
+                      const int rc = dauntless::host::subsystems::we_drop_placement_keep(sobj);
+                      Py_DECREF(sobj);
+                      if (rc < 0) throw py::error_already_set();
+                  }
                   py::list refused;
                   for (const wi::WarpStepRefused& x : r)
                       refused.append(py::make_tuple(
