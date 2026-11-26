@@ -332,6 +332,68 @@ def test_the_k1_refresh_closes_the_window_before_the_module_comparison(
     assert _h.test_launch_cache()["stale"] is False
 
 
+def _spy_by_name(monkeypatch, name, seen, gate):
+    """Spy native_combat.<name> (the C drivers call it by name): each call
+    records (the window as it was, gate())."""
+    real = getattr(nc, name)
+
+    def spy(*args, **kw):
+        st = _h.test_launch_cache()
+        seen.append((st["stale"], gate(st)))
+        return real(*args, **kw)
+    monkeypatch.setattr(nc, name, spy)
+
+
+def test_k2_closes_the_window_between_its_drain_and_its_part_resolve(
+        monkeypatch):
+    """THE K2 STEP's step 5 (kernel_drivers.h): with the window open and no
+    K1 entry before it, K2 closes it itself -- after its drain (step 2) and
+    BEFORE its own resolve_stale_part_slots (step 6). Both spied by name;
+    the resolve gated on the C site counter test_part_resolve_sites()["k2"]
+    (K2's own call), the window's close on the refresh's site counter."""
+    nc.refresh_stale_pulse_params()
+    nc.mark_pulse_stale()
+    n = _h.test_launch_cache()["sites"]["refresh_all"]
+    k2_before = _h.test_part_resolve_sites()["k2"]
+    drains, resolves = [], []
+    _spy_by_name(monkeypatch, "drain", drains,
+                 lambda st: st["sites"]["refresh_all"])
+    real = nc.resolve_stale_part_slots
+
+    def resolve(*args, **kw):
+        if _h.test_part_resolve_sites()["k2"] > k2_before:
+            st = _h.test_launch_cache()
+            resolves.append((st["stale"], st["sites"]["refresh_all"]))
+        return real(*args, **kw)
+    monkeypatch.setattr(nc, "resolve_stale_part_slots", resolve)
+    assert nc.k2_phasers([], 1.0 / 60.0, None) is True
+    assert drains[0] == (True, n), drains
+    assert resolves == [(False, n + 1)], resolves
+    assert _h.test_launch_cache()["stale"] is False
+
+
+def test_the_k1_entry_drains_then_refreshes_the_launches_then_resolves(
+        monkeypatch):
+    """THE K1 ENTRY (kernel_session.h entry): its drain, then the launch
+    cache's refresh, then the part resolve -- each only when it has work,
+    all three made to have it here (a pending free, the window open, a
+    bumped part generation). drain and resolve_stale_part_slots spied by
+    name, gated on the refresh's comparison site counter."""
+    nc.refresh_stale_pulse_params()
+    nc.mark_pulse_stale()
+    nc.defer_free()                         # a free naming nothing
+    nc.bump_part_gen()
+    n = _h.test_launch_cache()["sites"]["compare"]
+    drains, resolves = [], []
+    gate = lambda st: st["sites"]["compare"]  # noqa: E731
+    _spy_by_name(monkeypatch, "drain", drains, gate)
+    _spy_by_name(monkeypatch, "resolve_stale_part_slots", resolves, gate)
+    nc._k1_entry([])
+    assert drains == [(True, n)], drains
+    assert resolves == [(False, n + 1)], resolves
+    assert _h.test_launch_cache()["sites"]["compare"] == n + 1
+
+
 # ── Behaviour pins ──────────────────────────────────────────────────────────
 
 def test_an_uncached_launch_is_not_stored_and_is_resolved_again(monkeypatch):
