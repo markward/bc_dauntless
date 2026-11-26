@@ -329,9 +329,9 @@ _REQUIRED_BINDINGS = (
     "combat_warp_in_constants",
     # The 16 Hz event rates' native twins (Stage 4d final fix wave).
     "combat_env_event_hz",
-    # The part-slot sweep's candidates and the tick's ship list as objects
-    # (Stage 4d Task 8).
-    "combat_part_stale_ships", "combat_roster_object_list",
+    # The part-slot sweep (T20 slice 20-I3a: C, part_slots.h) and the
+    # tick's ship list as objects (Stage 4d Task 8).
+    "part_resolve_stale", "combat_roster_object_list",
     # The AI node table's rows (Stage 5c Task 1): the handler kind of a
     # type, and an AI row's object (spec R4; THE ROW OBJECT TABLE since
     # Stage 7e Task 3).
@@ -1646,46 +1646,12 @@ resolve_part_slots = _h.part_resolve
 push_mount_order = _h.part_push_mount_order
 
 
-def resolve_stale_part_slots(ships) -> None:
-    """At a step boundary: resolve every ship of `ships` whose slots were
-    resolved at an older generation (or never). Nothing to do -- no leafed
-    handle maybe stale (THE PENDING SET) -- costs no scan of `ships`.
-    Otherwise ONE native pass over `ships` finds the candidates
-    (combat_part_stale_ships: while the generation has not moved, only the
-    pending ships of the list), and each is tested here as the old Python
-    scan tested every ship, in list order. A resolution that may have made a
-    LATER ship stale (`_part_epoch` moved: a bump, a leaf learned, a cache
-    forgotten) finds the rest again from the next index, as the old scan
-    would have reached them stale. A pending handle already fresh leaves the
-    set (Stage 4d Task 8, our design).
-
-    Cost: the re-scan is from the next index, so the native passes are
-    O(n^2) at worst, if EVERY resolution moved `_part_epoch`. Resolutions
-    that move it are rare (a bump, a leaf learned), so fine today (final
-    review m7)."""
-    if not _h.part_any_stale():
-        return
-    seq = ships if type(ships) is list or type(ships) is tuple \
-        else list(ships)
-    start = 0
-    while True:
-        epoch = _h.part_tx_epoch()
-        found = _h.part_tx_stale_ships(seq, start)
-        for i in found:
-            ship = seq[i]
-            h = _h.handle_of(ship)
-            if h is not None and _h.part_tx_resolved(h) != part_gen():
-                resolve_part_slots(ship)
-            if _h.part_tx_epoch() != epoch:
-                start = i + 1
-                break
-        else:
-            break
-    # A pending handle stamped at this generation is not stale (a leaf
-    # written again over resolved slots): no sweep would resolve it, so it
-    # leaves here, or the set never empties and every call pays the pass
-    # above; a generation not swept before ends in the prune.
-    _h.part_tx_sweep_end()
+# THE SWEEP (resolve_stale_part_slots: at a step boundary, every ship of
+# `ships` whose slots are stale, found by one C pass) is C as well
+# (part_slots.h; T20 slice 20-I3a C3). The K1 entry and the K2, beam-feed
+# and step-scan drivers call it directly; this name stays bound to it for
+# the Python callers and the frozen K1 oracle (CC-1, CC-2).
+resolve_stale_part_slots = _h.part_resolve_stale
 
 
 # ── THE LAUNCH CACHE (native/src/host/launch_cache.h; T20 slice 20-I2a) ─────

@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
     reason="needs the native host module with the step drivers")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 
 
 @pytest.fixture
@@ -142,7 +143,7 @@ def test_a_step_state_read_is_the_record_before_any_python_runs(two_ships):
 def test_the_scan_resolves_the_part_slots_before_it_is_held(two_ships,
                                                            monkeypatch):
     """CC-5 (step_scan's order): the held roster read is resolved
-    (resolve_stale_part_slots, by name) BEFORE the new scan replaces the
+    (the C sweep, spied at its interpose point) BEFORE the new scan replaces the
     held one. The spy sees only the step scan's own call (gated on its C
     site counter)."""
     ships = nc.tick_ships()
@@ -155,7 +156,7 @@ def test_the_scan_resolves_the_part_slots_before_it_is_held(two_ships,
         if _h.test_part_resolve_sites()["step_scan"] > at:
             seen.append((arg is ships, _h.test_step_state()["step"] is old))
         return real(arg)
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", spy)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", spy)
     st = nc.step_scan()
     assert seen == [(True, True)]
     assert _h.test_step_state()["step"] is st is not old

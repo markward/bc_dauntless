@@ -21,6 +21,7 @@
 #include "breakup_native.h"
 #include "callout.h"
 #include "dauntless/combat/mirror.h"
+#include "kernel_drivers.h"
 #include "kernel_session.h"
 #include "native_base.h"
 #include "method_table.h"
@@ -35,6 +36,7 @@ namespace py = pybind11;
 namespace cb = dauntless::combat;
 namespace co = dauntless::host::callout;
 namespace ks = dauntless::host::kernel_session;
+namespace kd = dauntless::host::kernel_drivers;
 
 using ks::borrow;
 using ks::call;
@@ -248,22 +250,18 @@ void write_state(const py::object& set_slot_names, const py::object& add_pending
     release_all(drop);
 }
 
-// ── TRANSITIONAL (T20 slice 20-I3a C1-C2; C3 ports the sweep that calls
-// these, and deletes them): the part-state reads and writes the Python
-// sweep makes ──────────────────────────────────────────────────────────────
+// ── THE SWEEP's pieces (resolve_stale_part_slots; C3) ───────────────────────
 
-// The sweep's candidates (combat_part_stale_ships over the C state): the
-// indexes i >= start of `ships` (a list or tuple) whose handle may be
-// stale: a row handle, not stamped at the generation, and (the generation
-// swept) pending.
-py::list tx_stale_ships(py::handle ships, Py_ssize_t start) {
-    if (!PyList_CheckExact(ships.ptr()) && !PyTuple_CheckExact(ships.ptr()))
-        throw py::type_error("part_tx_stale_ships: ships: a list or tuple");
+// The sweep's candidates (the deleted combat_part_stale_ships over the C
+// state): the indexes i >= start of `seq` (a list or tuple) whose handle
+// may be stale -- a row handle not stamped at the generation and, the
+// generation swept, pending -- by ONE C pass. No Python runs.
+std::vector<Py_ssize_t> stale_candidates(PyObject* seq, Py_ssize_t start) {
     const State& s = st();
     const std::uint64_t gen = s.gen;
     const bool use_pending = s.swept == gen;
-    const Py_ssize_t n = PySequence_Fast_GET_SIZE(ships.ptr());
-    PyObject* const* items = PySequence_Fast_ITEMS(ships.ptr());
+    const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+    PyObject* const* items = PySequence_Fast_ITEMS(seq);
     std::vector<Py_ssize_t> found;
     for (Py_ssize_t i = start < 0 ? 0 : start; i < n; ++i) {
         const std::int64_t h = dauntless::host::native_base::handle_of(items[i]);
@@ -273,15 +271,32 @@ py::list tx_stale_ships(py::handle ships, Py_ssize_t start) {
         if (use_pending && s.pending.count(h) == 0) continue;
         found.push_back(i);
     }
-    py::list out;
-    for (Py_ssize_t i : found) out.append(py::int_(i));
-    return out;
+    return found;
+}
+
+// _part_prune(): after a sweep at a generation not swept before, "every
+// leafed handle is pending" made explicit (the ones still stale, by state).
+void prune() {
+    const std::uint64_t gen = st().gen;
+    std::vector<std::pair<std::int64_t, Ref>> leafed;
+    leafed.reserve(st().leafed.size());
+    for (auto& [h, wr] : st().leafed) leafed.emplace_back(h, borrow(wr));
+    for (auto& [h, wr] : leafed) {
+        Ref obj = referent(wr.p);
+        if (obj.p == nullptr) continue;  // a collected ship: no entry
+        if (dauntless::host::native_base::handle_of(obj.p) != h) continue;
+        auto r = st().resolved.find(h);
+        if (r != st().resolved.end() && r->second == gen) continue;
+        if (leaf_known(obj.p).p == nullptr) continue;
+        st().pending.insert(h);
+    }
+    st().swept = gen;
+    st().epoch += 1;
 }
 
 // The sweep's end: the generation swept, a pending handle stamped at it
-// leaves; else the prune.
-void tx_sweep_end() {
-    main_only("part_tx_sweep_end");
+// leaves (no sweep would resolve it); else the prune.
+void sweep_end() {
     State& s = st();
     if (s.swept == s.gen) {
         const std::uint64_t gen = s.gen;
@@ -294,22 +309,7 @@ void tx_sweep_end() {
         }
         return;
     }
-    // _part_prune(): "every leafed handle is pending" made explicit.
-    const std::uint64_t gen = s.gen;
-    std::vector<std::pair<std::int64_t, Ref>> leafed;
-    leafed.reserve(s.leafed.size());
-    for (auto& [h, wr] : s.leafed) leafed.emplace_back(h, borrow(wr));
-    for (auto& [h, wr] : leafed) {
-        Ref obj = referent(wr.p);
-        if (obj.p == nullptr) continue;  // a collected ship: no entry
-        if (dauntless::host::native_base::handle_of(obj.p) != h) continue;
-        auto r = st().resolved.find(h);
-        if (r != st().resolved.end() && r->second == gen) continue;
-        if (leaf_known(obj.p).p == nullptr) continue;
-        st().pending.insert(h);
-    }
-    st().swept = gen;
-    st().epoch += 1;
+    prune();
 }
 
 // ── THE POSE TABLE, THE RESOLUTION, THE MOUNT ORDER (C2) ──────────────────
@@ -689,6 +689,49 @@ void resolve(PyObject* ship) {
     }
 }
 
+// resolve_stale_part_slots(ships): at a step boundary, every ship of
+// `ships` whose slots were resolved at an older generation (or never). No
+// leafed handle maybe stale (THE PENDING SET) costs no pass; else ONE C
+// pass finds the candidates, each tested as the old Python scan tested it,
+// in list order; a resolution that moved the epoch finds the rest again
+// from the next index. A candidate's resolution is the interpose hook
+// "parts.resolve" when one is armed (TEST ONLY: kernel_drivers.h THE
+// DRIVER HOOKS; fn(ship) in place of the resolution).
+void resolve_stale(PyObject* ships) {
+    main_only("resolve_stale_part_slots");
+    if (!any_stale()) return;
+    Ref seq = PyList_CheckExact(ships) || PyTuple_CheckExact(ships)
+                  ? borrow(ships)
+                  : own(PySequence_List(ships));
+    Py_ssize_t start = 0;
+    while (true) {
+        const std::uint64_t epoch = st().epoch;
+        const std::vector<Py_ssize_t> found = stale_candidates(seq.p, start);
+        bool again = false;
+        for (Py_ssize_t i : found) {
+            Ref ship = own(PySequence_GetItem(seq.p, i));
+            const std::int64_t h = dauntless::host::native_base::handle_of(ship.p);
+            if (h >= 0) {
+                auto r = st().resolved.find(h);
+                const bool fresh = r != st().resolved.end() && r->second == st().gen;
+                if (!fresh) {
+                    if (Ref f = kd::armed(kd::Hook::PartsResolve); f.p != nullptr)
+                        call(f.p, {ship.p});
+                    else
+                        resolve(ship.p);
+                }
+            }
+            if (st().epoch != epoch) {
+                start = i + 1;
+                again = true;
+                break;
+            }
+        }
+        if (!again) break;
+    }
+    sweep_end();
+}
+
 // _mount_order(ship): the ship's subsystems as part_severance.
 // authored_mount_subsystem walks them, as Subsystem handles (-2 for one the
 // mirror cannot name, or whose GetPosition() raises).
@@ -853,6 +896,8 @@ int push_posed_c(PyObject* ship) { return as_c([&] { push_posed(ship); }); }
 
 int push_mount_order_c(PyObject* ship) { return as_c([&] { push_mount_order(ship); }); }
 
+void resolve_stale_parts(PyObject* ships) { resolve_stale(ships); }
+
 void install(py::module_& m) {
     m.def("part_gen", [] { return gen(); },
           "native_combat.part_gen (its alias): the current part-map generation (part_slots.h "
@@ -882,8 +927,6 @@ void install(py::module_& m) {
           "The part-slot bookkeeping of a ship whose leaf was written (the deleted "
           "native_combat._art_leaf_written; articulation_native.cc write_leaf calls the C "
           "body): its row pending, its pose table re-pushed.");
-    m.def("part_any_stale", [] { return any_stale(); },
-          "resolve_stale_part_slots' early out read: a leafed handle may be stale.");
     m.def("part_slot_names",
           [](std::int64_t h) -> py::object {
               PyObject* t = slot_names_of(h);
@@ -993,17 +1036,10 @@ void install(py::module_& m) {
           py::arg("leaf"), py::arg("names"), py::arg("sub"),
           "TEST-ONLY: `sub`'s part slot in `names` (-1 none, None the resolution raised; the "
           "deleted native_combat._part_slot).");
-    // TRANSITIONAL (C1-C2; C3 deletes them with the Python sweep).
-    m.def("part_tx_epoch", [] { return st().epoch; });
-    m.def("part_tx_resolved",
-          [](std::int64_t h) -> py::object {
-              auto it = st().resolved.find(h);
-              if (it == st().resolved.end()) return py::none();
-              return py::int_(it->second);
-          },
-          py::arg("h"));
-    m.def("part_tx_stale_ships", &tx_stale_ships, py::arg("ships"), py::arg("start"));
-    m.def("part_tx_sweep_end", [] { tx_sweep_end(); });
+    m.def("part_resolve_stale", [](py::handle ships) { resolve_stale(ships.ptr()); },
+          py::arg("ships"),
+          "native_combat.resolve_stale_part_slots (its alias): at a step boundary, every ship "
+          "of `ships` whose slots are stale resolved (THE PENDING SET's sweep).");
 }
 
 }  // namespace dauntless::host::part_slots

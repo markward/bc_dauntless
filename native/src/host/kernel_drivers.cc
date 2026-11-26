@@ -29,6 +29,7 @@
 #include "k2_present.h"
 #include "kernel_session.h"
 #include "launch_cache.h"
+#include "part_slots.h"
 #include "native_base.h"
 #include "store_offmain.h"
 
@@ -100,7 +101,8 @@ constexpr const char* kHookNames[] = {"k2.after_part_resolve", "k2.applier_resol
                                       "k0.next",              "beam.feed",
                                       "torpedo.feed",         "torpedo.lights",
                                       "k3.next",              "k3.end",
-                                      "k3.apply_hits"};
+                                      "k3.apply_hits",        "parts.resolve_stale",
+                                      "parts.resolve"};
 static_assert(sizeof(kHookNames) / sizeof(kHookNames[0]) == static_cast<size_t>(Hook::kCount));
 
 PyObject* g_hooks[static_cast<int>(Hook::kCount)] = {};
@@ -585,6 +587,7 @@ PyObject* g_k2_pins = nullptr;
 int64_t g_resolve_k2 = 0;    // test_part_resolve_sites()["k2"]
 int64_t g_resolve_beam = 0;  // test_part_resolve_sites()["beam_feed"]
 int64_t g_resolve_step_scan = 0;  // test_part_resolve_sites()["step_scan"]
+int64_t g_resolve_k1_entry = 0;  // test_part_resolve_sites()["k1_entry"]
 
 // combat_k2_next(), or the armed "k2.next" fn.
 Ref k2_next_rec() {
@@ -698,8 +701,7 @@ PyObject* k2_phasers(PyObject* ships, double dt, PyObject* si, PyObject* planet_
     // 20-I2a: no longer native_combat._pulse_stale and
     // refresh_stale_pulse_params by name).
     if (dauntless::host::launch_cache::window_open()) dauntless::host::launch_cache::refresh_stale();
-    ++g_resolve_k2;                                       // 6
-    call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships});
+    resolve_stale_parts(ResolveSite::K2, ships);          // 6
     if (Ref f = armed(Hook::K2AfterPartResolve); f.p != nullptr) call(f.p, {});
     send_present_constants();                             // 7
     bool plain = false;                                   // 8
@@ -1092,14 +1094,19 @@ void install(py::module_& m) {
           "None key, None UNSENT); `set` writes those named first.");
     m.def("test_part_resolve_sites",
           [] {
+              // The counters copied before anything is allocated (CPA-66).
+              const std::int64_t k2 = g_resolve_k2, beam = g_resolve_beam,
+                                 scan = g_resolve_step_scan, k1 = g_resolve_k1_entry;
               py::dict d;
-              d["k2"] = g_resolve_k2;
-              d["beam_feed"] = g_resolve_beam;
-              d["step_scan"] = g_resolve_step_scan;
+              d["k2"] = k2;
+              d["beam_feed"] = beam;
+              d["step_scan"] = scan;
+              d["k1_entry"] = k1;
               return d;
           },
-          "TEST-ONLY: how often each native driver called resolve_stale_part_slots: {\"k2\": "
-          "n, \"beam_feed\": n, \"step_scan\": n}, since the process started.");
+          "TEST-ONLY: how often each native driver made its step-boundary part resolve: "
+          "{\"k2\": n, \"beam_feed\": n, \"step_scan\": n, \"k1_entry\": n}, since the "
+          "process started.");
 }
 
 // ── Shared with the render feeds (kernel_drivers.h) ─────────────────────────
@@ -1119,14 +1126,34 @@ Ref iids_build(PyObject* si) { return build_table(si); }
 
 std::int64_t player_handle() { return player_handle_now(); }
 
-void count_part_resolve(ResolveSite site) {
+void resolve_stale_parts(ResolveSite site, PyObject* ships) {
     if (site == ResolveSite::K2)
         ++g_resolve_k2;
     else if (site == ResolveSite::BeamFeed)
         ++g_resolve_beam;
-    else
+    else if (site == ResolveSite::StepScan)
         ++g_resolve_step_scan;
+    else
+        ++g_resolve_k1_entry;
+    if (Ref f = armed(Hook::PartsResolveStale); f.p != nullptr) {
+        call(f.p, {ships});
+        return;
+    }
+    dauntless::host::part_slots::resolve_stale_parts(ships);
 }
+
+}  // namespace dauntless::host::kernel_drivers
+
+namespace dauntless::host::kernel_session {
+
+void resolve_stale_from_entry(PyObject* ships) {
+    dauntless::host::kernel_drivers::resolve_stale_parts(
+        dauntless::host::kernel_drivers::ResolveSite::K1Entry, ships);
+}
+
+}  // namespace dauntless::host::kernel_session
+
+namespace dauntless::host::kernel_drivers {
 
 Ref damage_ctx(PyObject* weapon, PyObject* si) { return kdmg_ctx(weapon, si); }
 

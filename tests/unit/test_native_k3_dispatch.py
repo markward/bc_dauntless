@@ -833,7 +833,7 @@ def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
                                    _h.torpedo_table_is_dirty()))
                 return real_resolve(ships)
             mp.setattr(nc, "drain", drain)
-            mp.setattr(nc, "resolve_stale_part_slots", resolve)
+            driver_hooks.hook(mp, "parts.resolve_stale", resolve)
             nc.torpedo_table_mark_dirty()
             assert nc.run_k3(DT, w.listed, None) == []
             assert events == [("drain",), ("resolve", True)], events
@@ -1172,7 +1172,9 @@ def test_a_stale_slot_is_refused_part_stale(monkeypatch):
     part_stale) every guided tick and the torpedo flies on -- never a stale
     part read, never a Python steer. Native only: the Python reference
     steers and hits."""
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", lambda ships: None)
+    # No step boundary resolves: the drivers' sweep replaced at its
+    # interpose point (the C sweep is called directly, T20 slice 20-I3a).
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", lambda ships: None)
 
     def script(w, t):
         v, bop = w.ships["Vorcha"], w.ships["BoP"]

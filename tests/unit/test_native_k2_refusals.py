@@ -38,6 +38,7 @@ from engine import host_loop  # noqa: E402
 from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
 from engine.appc.planet import Planet  # noqa: E402
@@ -263,8 +264,8 @@ def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
     STEP): the driver reads the ships' Object handles (step 4) BEFORE the
     step boundary's part resolve (step 6), as the Python driver did. A
     row-less ship (row-less via forget_rows (3e Task 6)) is given its row
-    INSIDE K2's own call of native_combat.resolve_stale_part_slots (by name
-    until I3a, CC-4; K2's call told from the pump's and the scan's by the
+    INSIDE K2's own part resolve (the C sweep since T20 slice 20-I3a, spied
+    at its interpose point; K2's call told from the pump's and the scan's by the
     driver's TEST-ONLY counter, which moves just before it): it was scanned
     without one, so the walk refuses it (`unslotted_ship`). A scan anywhere
     after the resolve -- before its hook point or after -- would have found
@@ -283,7 +284,7 @@ def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
             _h.native_register(late, "Object")      # K2's resolve: the row
             given.append(nc.slot(late))
         return real(ships, *a, **kw)
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", resolve)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
     scene.tick()
     assert given and given[0] is not None, given
     assert nexts == [_done()], nexts

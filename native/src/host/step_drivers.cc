@@ -188,8 +188,7 @@ Ref take_scan(Host& h) {
     if (ships.p == nullptr || !dauntless::host::kbind::step_roster_held())
         ships = tick_ships_now();
     // A step boundary: K3 (and the kernels after it) read fresh part slots.
-    kd::count_part_resolve(kd::ResolveSite::StepScan);
-    call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships.p});
+    kd::resolve_stale_parts(kd::ResolveSite::StepScan, ships.p);
     Ref scan = new_scan(ships.p);
     replace(state().step, scan.p);
     // The torpedo table is made current BEFORE the native scan reads the

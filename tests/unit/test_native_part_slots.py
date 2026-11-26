@@ -38,6 +38,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
@@ -591,7 +592,8 @@ def resolved(monkeypatch, scene):
         if _h.test_part_leaf_known(ship) is not None:
             calls.append(ship)
         return real(ship)
-    monkeypatch.setattr(nc, "resolve_part_slots", spy)
+    # The C sweep's resolution: its interpose point (T20 slice 20-I3a).
+    driver_hooks.hook(monkeypatch, "parts.resolve", spy)
     return calls
 
 
@@ -637,7 +639,7 @@ def test_a_bump_during_a_sweep_leaves_the_earlier_ships_pending(
     bop, galaxy = scene
     _settle(bop, galaxy)
     resolved.clear()
-    real = nc.resolve_part_slots       # the spy
+    real = driver_hooks.current("parts.resolve")     # the spy
     bumped = []
 
     def bump_on_galaxy(ship):
@@ -645,7 +647,7 @@ def test_a_bump_during_a_sweep_leaves_the_earlier_ships_pending(
         if ship is galaxy and not bumped:
             bumped.append(1)
             nc.bump_part_gen()
-    monkeypatch.setattr(nc, "resolve_part_slots", bump_on_galaxy)
+    driver_hooks.hook(monkeypatch, "parts.resolve", bump_on_galaxy)
     nc.bump_part_gen()
     nc.resolve_stale_part_slots([bop, galaxy])   # bop fresh, then a bump
     nc.resolve_stale_part_slots([bop, galaxy])   # both again
@@ -758,21 +760,23 @@ def test_a_mount_order_push_resolves_its_ship(scene, resolved):
 
 @pytest.fixture
 def visits(monkeypatch):
-    """Every resolve_part_slots call, leafed ship or not, in order."""
+    """Every resolution the sweep makes, leafed ship or not, in order (the
+    C sweep calls the C resolution directly since T20 slice 20-I3a: spied
+    at its interpose point "parts.resolve")."""
     calls = []
     real = nc.resolve_part_slots
 
     def spy(ship):
         calls.append(ship)
         return real(ship)
-    monkeypatch.setattr(nc, "resolve_part_slots", spy)
+    driver_hooks.hook(monkeypatch, "parts.resolve", spy)
     return calls
 
 
 def _sweep_lines(ships):
-    """The Python lines one resolve_stale_part_slots call runs in its own
-    body."""
-    code = nc.resolve_stale_part_slots.__code__
+    """The Python lines one resolve_stale_part_slots call runs, anywhere
+    (the sweep is C since T20 slice 20-I3a: a sweep that finds nothing to
+    resolve runs none at all)."""
     lines = [0]
 
     def local(_f, event, _a):
@@ -781,7 +785,7 @@ def _sweep_lines(ships):
         return local
 
     def tracer(frame, _event, _arg):
-        return local if frame.f_code is code else None
+        return local
     sys.settrace(tracer)
     try:
         nc.resolve_stale_part_slots(ships)
@@ -810,7 +814,7 @@ def test_a_pending_ship_in_no_list_costs_no_python_per_listed_ship(
     few = _sweep_lines([bop, galaxy])
     many = _sweep_lines([bop, galaxy] * 10)
     assert visits == []
-    assert many == few, (few, many)
+    assert many == few == 0, (few, many)
     # Still pending (THE PENDING SET: a later sweep of a list holding it
     # resolves it).
     assert handle_of(held) in _h.test_part_state()["pending"]
@@ -848,13 +852,13 @@ def test_a_ship_made_pending_during_a_sweep_is_resolved_in_it(
     later = _ship("BoP9", "birdofprey", None, at=(0.0, -900.0, 0.0))
     late = _late_bop("BoP8", bop, galaxy, later)
     gen = nc.part_gen()
-    real = nc.resolve_part_slots        # the spy
+    real = driver_hooks.current("parts.resolve")    # the visits spy
 
     def learn_on_late(ship):
         real(ship)
         if ship is late and _h.test_part_leaf_known(later) is None:
             later.SetScript("ships.BirdOfPrey")
-    monkeypatch.setattr(nc, "resolve_part_slots", learn_on_late)
+    driver_hooks.hook(monkeypatch, "parts.resolve", learn_on_late)
     visits.clear()
     nc.resolve_stale_part_slots([bop, galaxy, late, later])
     assert nc.part_gen() == gen         # no bump: the pending set's path

@@ -33,7 +33,9 @@
 // table and its push (`_pose_names`, `_pose_table`, `_push_pose_table`,
 // push_posed_parts), the part-slot resolution (`_slot_subsystems`,
 // `_part_slot`, resolve_part_slots), the mount order (`_mount_order`,
-// push_mount_order) and the articulation step's left-over (art_after_step).
+// push_mount_order), the articulation step's left-over (art_after_step)
+// and, commit C3, the sweep (resolve_stale_part_slots), which the K1 entry
+// and the K2, beam feed and step-scan drivers call directly.
 // What stays Python, called BY NAME at the call (callout.h; Ruling T20-13
 // I3-1): physical_parents.property_of (the mount's property rule),
 // hull_bounds.sync_native_pieces (the collision pieces), native_combat.
@@ -106,6 +108,10 @@ int push_posed_c(PyObject* ship);
 // then a bump (ships_native's slot write, AddChildSubsystem, registration's
 // second pass).
 int push_mount_order_c(PyObject* ship);
+
+// resolve_stale_part_slots(ships): the sweep (the drivers' step-boundary
+// call, kernel_drivers.h resolve_stale_parts; the K1 entry's). Throws.
+void resolve_stale_parts(PyObject* ships);
 
 void install(pybind11::module_& m);
 

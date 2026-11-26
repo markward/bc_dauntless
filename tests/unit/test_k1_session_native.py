@@ -34,6 +34,7 @@ _h = pytest.importorskip("_dauntless_host")
 import App
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
+from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as fp
@@ -617,7 +618,7 @@ def test_the_k1_session_body_runs_under_engine(monkeypatch):
     """D4 review Minor 3: the K1 session body pushes "engine" (Python it
     calls is OUR code, counted by the Stage 4 exit check), observed from
     inside the body and outside any delivery: the part-slot resolve it
-    calls by name when THE PENDING SET holds an entry (the session's entry,
+    makes when THE PENDING SET holds an entry (the session's entry,
     before the kernel). Its ET_WEAPON_FIRED deliveries run under the
     innermost "delivery" (the test above); this pins the body's own push."""
     seen = []
@@ -627,7 +628,9 @@ def test_the_k1_session_body_runs_under_engine(monkeypatch):
         seen.append(_h.native_context())
         return real(ships)
     w = fire_diff.World(monkeypatch)
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", resolve)
+    # The entry calls the C sweep (T20 slice 20-I3a): spied at its
+    # interpose point.
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
     try:
         ph = w.firer.GetPhaserSystem()
         _h.combat_k1_session_system(ph, 0.0)            # any first work

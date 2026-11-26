@@ -243,6 +243,8 @@ PART_DOORS = [
     ("resolve_part_slots", lambda: _h.part_resolve(object())),
     ("push_mount_order", lambda: _h.part_push_mount_order(object())),
     ("part_after_step", lambda: _h.part_after_step(object(), 1, True)),
+    # (commit C3: the sweep.)
+    ("resolve_stale_part_slots", lambda: _h.part_resolve_stale([])),
 ]
 
 
@@ -569,3 +571,126 @@ def test_the_first_detached_read_pushes_the_posed_flag_and_table():
     assert _h.combat_dump(h)["has_posed_parts"] == 0
     assert part_severance.detached_parts(ship) == set()
     assert _h.combat_dump(h)["has_posed_parts"] == 1
+
+
+# ── THE SWEEP (commit C3) ───────────────────────────────────────────────────
+
+def test_the_sweep_is_the_c_entry_and_the_python_scan_is_gone():
+    assert nc.resolve_stale_part_slots is _h.part_resolve_stale
+    for gone in ("part_tx_epoch", "part_tx_stale_ships", "part_tx_resolved",
+                 "part_tx_sweep_end", "combat_part_stale_ships"):
+        assert not hasattr(_h, gone), gone
+
+
+def test_a_ship_listed_twice_is_resolved_once(monkeypatch):
+    """The sweep re-tests each candidate as the old scan did
+    (`_resolved_gen.get(h) != _part_gen`): the second entry of a ship the
+    first entry's resolution stamped is passed over."""
+    from tests.helpers import driver_hooks
+    ship, h = _rigged_with_hull("Twice")
+    nc.bump_part_gen()
+    seen = []
+    real = nc.resolve_part_slots
+
+    def spy(s):
+        seen.append(s)
+        return real(s)
+    driver_hooks.hook(monkeypatch, "parts.resolve", spy)
+    nc.resolve_stale_part_slots([ship, ship])
+    assert seen == [ship]
+    assert _h.test_part_state()["resolved"][h] == nc.part_gen()
+
+
+def test_the_sweep_takes_any_iterable_as_a_list():
+    ship, h = _rigged_with_hull("Iterable")
+    nc.bump_part_gen()
+    nc.resolve_stale_part_slots(iter([ship]))
+    assert _h.test_part_state()["resolved"][h] == nc.part_gen()
+
+
+def test_the_drivers_count_each_resolve_and_the_k1_entry_its_own():
+    """test_part_resolve_sites counts each native driver's step-boundary
+    resolve: the K1 entry's (made only when parts are stale) among them."""
+    nc.bump_part_gen()
+    before = _h.test_part_resolve_sites()
+    nc._k1_entry([])
+    after = _h.test_part_resolve_sites()
+    assert after["k1_entry"] == before["k1_entry"] + 1
+    assert {k: v for k, v in after.items() if k != "k1_entry"} == \
+        {k: v for k, v in before.items() if k != "k1_entry"}
+
+
+def test_a_driver_resolve_is_interposed_and_a_direct_call_is_not(
+        monkeypatch):
+    """The interpose point "parts.resolve_stale" stands in for a DRIVER's
+    sweep (the K1 entry's here) and is never reached from the alias, which
+    the spy calls through."""
+    from tests.helpers import driver_hooks
+    calls = []
+
+    def spy(ships):
+        calls.append(list(ships))
+        return nc.resolve_stale_part_slots(ships)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", spy)
+    nc.bump_part_gen()
+    nc.resolve_stale_part_slots([])
+    assert calls == []
+    nc.bump_part_gen()
+    nc._k1_entry([])
+    assert calls == [[]]
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_a_resolve_sites_read_is_the_record_before_any_python_runs():
+    """CPA-66 (20-I2b review X): test_part_resolve_sites copies every
+    counter before it builds the dict; a collection's callback that moves
+    one meanwhile does not reach the answer. Called bare."""
+    was = _h.test_part_resolve_sites()
+    ran = []
+
+    def resolve_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            nc.bump_part_gen()
+            nc._k1_entry([])           # the K1 entry's counter moves
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.callbacks.append(resolve_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.test_part_resolve_sites()
+    finally:
+        gc.disable()
+        if resolve_meanwhile in gc.callbacks:
+            gc.callbacks.remove(resolve_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold
+    assert ran == ["start"]
+    assert got == was
+    assert _h.test_part_resolve_sites()["k1_entry"] == was["k1_entry"] + 1
+
+
+def test_the_sweep_checks_the_thread_before_its_early_out():
+    """The sweep's thread check is its FIRST statement: off the main thread
+    it refuses even when nothing is stale (its early out would have
+    returned; the Python sweep returned there, with no check)."""
+    nc.resolve_stale_part_slots([])                  # the generation swept
+    for h in list(_h.test_part_state()["pending"]):
+        _h.test_part_state(discard_pending=h)
+    st = _h.test_part_state()
+    assert st["swept"] == st["gen"] and st["pending"] == set()
+    nc.resolve_stale_part_slots([])                  # nothing stale: a no-op
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:
+        with pytest.raises(RuntimeError,
+                           match="^resolve_stale_part_slots: off the main thread"):
+            nc.resolve_stale_part_slots([])
+    finally:
+        _h.test_set_main_ident(None)

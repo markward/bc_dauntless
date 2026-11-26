@@ -34,6 +34,7 @@ except ImportError:
 
 from engine import host_loop
 from engine.appc import native_combat as nc
+from tests.helpers import driver_hooks  # noqa: E402
 from engine.core.loop import GameLoop
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers import host_frame_fight as hff
@@ -65,7 +66,9 @@ def fight(monkeypatch):
     def spy(ship):
         visits.append(ship)
         return real(ship)
-    monkeypatch.setattr(nc, "resolve_part_slots", spy)
+    # The C sweep calls the C resolution directly (T20 slice 20-I3a): its
+    # interpose point "parts.resolve".
+    driver_hooks.hook(monkeypatch, "parts.resolve", spy)
     return ctx, visits
 
 

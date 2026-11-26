@@ -240,6 +240,12 @@ enum class Hook : int {
     K3Next,
     K3End,
     K3ApplyHits,
+    // THE PART STATE's interpose points (part_slots.h; T20 slice 20-I3a):
+    // a driver's step-boundary sweep, fn(ships) in place of the C sweep
+    // (resolve_stale_parts below); the sweep's resolution of one candidate,
+    // fn(ship) in place of the C resolution.
+    PartsResolveStale,
+    PartsResolve,
     kCount
 };
 
@@ -282,10 +288,13 @@ pyhelp::Ref iids_build(PyObject* ship_instances);
 // combat_player_handle(): the player's Object handle, -1 for none.
 std::int64_t player_handle();
 
-// A native driver about to call native_combat.resolve_stale_part_slots
-// (test_part_resolve_sites' counts).
-enum class ResolveSite { K2, BeamFeed, StepScan };
-void count_part_resolve(ResolveSite site);
+// A native driver's step-boundary part resolve (test_part_resolve_sites'
+// counts): the site counted, then the interpose hook "parts.resolve_stale"
+// when one is armed (fn(ships)), else the C sweep (part_slots.h
+// resolve_stale_parts; T20 slice 20-I3a: no longer native_combat.
+// resolve_stale_part_slots by name).
+enum class ResolveSite { K2, BeamFeed, StepScan, K1Entry };
+void resolve_stale_parts(ResolveSite site, PyObject* ships);
 
 // A refusal's (or an exclusion's) one log line: what `name` means.
 struct Text {

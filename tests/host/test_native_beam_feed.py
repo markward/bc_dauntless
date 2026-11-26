@@ -424,7 +424,8 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
 # ── The native driver's statement order (CC-5; render_feeds.h THE BEAM FEED)
 
 def _own_resolve(monkeypatch, then=None):
-    """Spy native_combat.resolve_stale_part_slots by name: `then()` runs on
+    """Spy the feed's part resolve (the C sweep since T20 slice 20-I3a) at its
+    interpose point "parts.resolve_stale": `then()` runs on
     the beam feed's OWN call only (its C call-site counter has moved), and
     the callouts the real resolve makes are not recorded (`inside`)."""
     start = _h.test_part_resolve_sites()["beam_feed"]
@@ -439,7 +440,7 @@ def _own_resolve(monkeypatch, then=None):
             return real(ships)
         finally:
             inside[0] = False
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", spy)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", spy)
     return inside
 
 

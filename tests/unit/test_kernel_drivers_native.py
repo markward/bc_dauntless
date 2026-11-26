@@ -18,6 +18,7 @@ pytestmark = pytest.mark.skipif(
     reason="needs the native host module with the kernel drivers")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 
 
 def test_the_engine_names_are_the_native_drivers():
@@ -143,7 +144,9 @@ OFF_MAIN = [
     ("part_forget_rows", lambda: _h.part_forget_rows()),
     ("part_leaf_written", lambda: _h.part_leaf_written(_armed_parts.ship)),
     ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
-    ("part_tx_sweep_end", lambda: _h.part_tx_sweep_end()),
+    # (commit C3: the sweep.)
+    ("resolve_stale_part_slots",
+     lambda: _h.part_resolve_stale([_armed_parts.ship])),
     # (C2: the pose table, the resolution, the mount order, the after-step.)
     ("push_posed_parts", lambda: _h.part_push_posed(_armed_parts.ship)),
     ("part_push_pose_table",
@@ -416,8 +419,8 @@ def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
     raises naming configure() before its first by-name callout (the part
     resolve) and before it imports host_loop's knobs."""
     called = []
-    monkeypatch.setattr(nc, "resolve_stale_part_slots",
-                        lambda ships: called.append(ships))
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale",
+                      lambda ships: called.append(ships))
     nc._unconfigure()
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         nc.beam_feed([], None)

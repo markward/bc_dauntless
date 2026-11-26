@@ -123,7 +123,6 @@ struct Host {
     // Interned names.
     PyObject *s_enabled;
     PyObject *s_drain;
-    PyObject *s_resolve_stale_part_slots;
     PyObject *s_App, *s_g_kUtopiaModule;
     PyObject *s_GetGameTime, *s_game_time, *s_depth;
     PyObject *s_active, *s_k1_compute, *s_k1_compute_enter;
@@ -187,6 +186,11 @@ bool memo_active(Host& h);
 // The nebula drift clock (sensor_queries.h drift_now).
 double drift_now(Host&);
 
+// The K1 entry's part resolve: test_part_resolve_sites()["k1_entry"]
+// counted, the interpose hook "parts.resolve_stale" asked, else the C sweep
+// (kernel_drivers.cc; part_slots.h).
+void resolve_stale_from_entry(PyObject* ships);
+
 // _k1_entry(ships): `ships_of()` builds the ship list, only when the part
 // slots need it.
 template <class ShipsOf>
@@ -195,7 +199,6 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     // The callees' names interned here, each once (a literal the source
     // guard resolves in this file; Host's are kernel_session.cc's).
     static PyObject* const n_drain = pyhelp::intern("drain");
-    static PyObject* const n_resolve = pyhelp::intern("resolve_stale_part_slots");
     if (drain_due()) call_global(h.nc_d, n_drain, {});
     // The launch cache's check and refresh are C (launch_cache.h; T20 slice
     // 20-I2a: no longer native_combat._pulse_stale / weapon_subsystems.
@@ -203,8 +206,11 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     if (dauntless::host::launch_cache::launches_stale())
         dauntless::host::launch_cache::refresh_stale_launches();
     if (parts_stale(h)) {
+        // The C sweep (part_slots.h; T20 slice 20-I3a: no longer
+        // native_combat.resolve_stale_part_slots by name), its site counted
+        // and its interpose hook asked (kernel_drivers.cc).
         Ref ships = ships_of();
-        call_global(h.nc_d, n_resolve, {ships.p});
+        resolve_stale_from_entry(ships.p);
     }
     Clocks c;
     c.now = weapons_now(h);

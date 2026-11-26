@@ -1619,19 +1619,13 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
     system session (K1, inside gl.ai) and the phaser step (K2). The
     generation is bumped right before each of them, so a missing boundary
     reads part_stale; none may."""
-    callers = []
-    real = nc.resolve_stale_part_slots
-
-    def spy(ships):
-        callers.append(sys._getframe(1).f_code.co_name)
-        return real(ships)
-
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", spy)
     # The K2 driver is C (T20 slice 20-I1a), and so is the step scan (T20
-    # slice 20-I2b): no Python frame names them, so their resolves are
-    # their own TEST-ONLY counters'.
+    # slice 20-I2b), and the K1 entry calls the C sweep (T20 slice 20-I3a):
+    # no Python frame names them, so their resolves are their own TEST-ONLY
+    # counters'.
     k2_before = _h.test_part_resolve_sites()["k2"]
     scan_before = _h.test_part_resolve_sites()["step_scan"]
+    k1_before = _h.test_part_resolve_sites()["k1_entry"]
     update_all = projectiles.update_all
     pump = host_loop._pump_held_weapons
 
@@ -1662,10 +1656,9 @@ def test_resolve_runs_at_step_boundary(monkeypatch):
             cannons.StartFiring(v)
 
     ref, _nat, counts = _both(monkeypatch, LOCK_ON_BOP, script, 120)
-    # K1's entries (the pump, StartFiring's sessions) resolve through
-    # native_combat._k1_entry; the step scan and the phaser step through
-    # their C drivers.
-    assert "_k1_entry" in callers, callers
+    # K1's entries (the pump, StartFiring's sessions), the step scan and the
+    # phaser step each resolve through their C site.
+    assert _h.test_part_resolve_sites()["k1_entry"] > k1_before
     assert _h.test_part_resolve_sites()["step_scan"] > scan_before
     assert _h.test_part_resolve_sites()["k2"] > k2_before
     assert any(c[2] == "BoP" for c in _calls(ref, "beam_contact"))

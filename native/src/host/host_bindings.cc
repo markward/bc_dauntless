@@ -4260,83 +4260,6 @@ PyObject* k2_scan_rows(PyObject* ships, PyObject* obj_kind,
     return handles;
 }
 
-// ── combat_part_stale_ships ──────────────────────────────────────────────────
-// native_combat.resolve_stale_part_slots' candidates (THE PENDING SET there;
-// native App layer Stage 4d Task 8): the indexes i >= start of `ships` (a
-// list or tuple) of the entries the sweep may have to resolve, in list
-// order, by ONE C pass over their instance dicts -- the sweep then runs
-// Python only for those, not for every ship of the list. An entry is left
-// out only when its dict, read here, says the old scan would skip it or
-// call it for nothing:
-//   - no row handle (the scan's `continue`);
-//   - its handle stamped `gen` in `resolved` (native_combat._resolved_gen:
-//     the scan's `_resolved_gen.get(h) != _part_gen` is false);
-//   - with `pending` a dict (the generation has not moved since the last
-//     sweep), its handle not in `pending`: then only a pending handle can be
-//     stale with a known leaf, and resolving one with no leaf does nothing
-//     (the pending set's invariant, the one its no-scan early return already
-//     relies on).
-// The handle is the one the ship's native base carries (native_base.h);
-// anything not decided here (a stamp that is not an exact int) is a
-// candidate: the sweep re-reads every candidate as the old scan read it,
-// so it raises or skips exactly as that scan did. The loop runs no Python
-// code (exact-int keys, dict lookups); it allocates (each handle's int key,
-// the candidate indexes' std::vector).
-PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
-                           PyObject* resolved, PyObject* gen,
-                           PyObject* pending) {
-    if (!PyList_CheckExact(ships) && !PyTuple_CheckExact(ships)) {
-        PyErr_SetString(PyExc_TypeError,
-                        "combat_part_stale_ships: ships: a list or tuple");
-        return nullptr;
-    }
-    if (!PyDict_CheckExact(resolved) ||
-        (pending != Py_None && !PyDict_CheckExact(pending))) {
-        PyErr_SetString(PyExc_TypeError,
-                        "combat_part_stale_ships: resolved (and pending, "
-                        "unless None) must be dicts");
-        return nullptr;
-    }
-    const Py_ssize_t n = PySequence_Fast_GET_SIZE(ships);
-    PyObject* const* items = PySequence_Fast_ITEMS(ships);
-    std::vector<Py_ssize_t> found;
-    for (Py_ssize_t i = start < 0 ? 0 : start; i < n; ++i) {
-        const std::int64_t hv = dauntless::host::native_base::handle_of(items[i]);
-        if (hv < 0) continue;
-        auto hk = py::reinterpret_steal<py::object>(PyLong_FromLongLong(hv));
-        if (!hk) return nullptr;
-        PyObject* h = hk.ptr();
-        PyObject* stamp = PyDict_GetItemWithError(resolved, h);
-        if (stamp == nullptr && PyErr_Occurred()) return nullptr;
-        if (stamp != nullptr) {
-            if (!PyLong_CheckExact(stamp) || !PyLong_CheckExact(gen)) {
-                found.push_back(i);
-                continue;
-            }
-            const int same = PyObject_RichCompareBool(stamp, gen, Py_EQ);
-            if (same < 0) return nullptr;
-            if (same == 1) continue;
-        }
-        if (pending != Py_None) {
-            const int in = PyDict_Contains(pending, h);
-            if (in < 0) return nullptr;
-            if (in == 0) continue;
-        }
-        found.push_back(i);
-    }
-    PyObject* out = PyList_New(static_cast<Py_ssize_t>(found.size()));
-    if (out == nullptr) return nullptr;
-    for (size_t k = 0; k < found.size(); ++k) {
-        PyObject* v = PyLong_FromSsize_t(found[k]);
-        if (v == nullptr) {
-            Py_DECREF(out);
-            return nullptr;
-        }
-        PyList_SET_ITEM(out, static_cast<Py_ssize_t>(k), v);
-    }
-    return out;
-}
-
 // The sets the collision step's frames table left out for an unresolved
 // row frame, summed over its begins (combat_coll_frame_skips; Track A+B fix
 // round 1, ruling AB-3). Main thread, GIL held.
@@ -28059,24 +27982,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
               "[handle, ...]: each ship's Object handle, -1 none (see "
               "k2_scan_rows).");
-        // The part-slot sweep's candidates (part_stale_ships; Stage 4d
-        // Task 8).
-        m.def("combat_part_stale_ships",
-              [](py::handle ships, Py_ssize_t start, py::handle resolved,
-                 py::handle gen, py::handle pending) {
-                  PyObject* r = part_stale_ships(ships.ptr(), start,
-                                                 resolved.ptr(), gen.ptr(),
-                                                 pending.ptr());
-                  if (r == nullptr) throw py::error_already_set();
-                  return py::reinterpret_steal<py::list>(r);
-              },
-              py::arg("ships"), py::arg("start"), py::arg("resolved"),
-              py::arg("gen"), py::arg("pending"),
-              "[index, ...]: the entries of `ships` from `start` that "
-              "resolve_stale_part_slots may have to resolve, in order "
-              "(`resolved` its _resolved_gen, `gen` _part_gen, `pending` "
-              "_part_pending or None while the generation moved; see "
-              "part_stale_ships).");
         m.def("combat_k2_next", &dauntless::host::kbind::k2_next,
               "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",

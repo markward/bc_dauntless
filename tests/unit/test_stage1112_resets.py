@@ -12,6 +12,8 @@ import threading
 
 import _dauntless_host as _h
 
+from tests.helpers import driver_hooks
+
 
 def _in_flight_resets():
     from tests.helpers.in_flight import IN_FLIGHT_RESETS
@@ -311,7 +313,7 @@ def test_a_raising_step_scan_leaves_no_held_roster(monkeypatch):
     def boom(_ships):
         raise RuntimeError("scan failed")
 
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", boom)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", boom)
     try:
         with pytest.raises(RuntimeError, match="scan failed"):
             host_loop._advance_combat_step(ships, 1.0 / 60.0,

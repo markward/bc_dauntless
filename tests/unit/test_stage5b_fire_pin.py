@@ -131,7 +131,6 @@ FIVE_B_NAMES = frozenset({
     (_NC, "_k1_clocks"),
     (_NC, "now"),
     (_NC, "drain"),
-    (_NC, "resolve_stale_part_slots"),
     (_NC, "_k1_compute_enter"),
     (_NC, "_k1_compute_exit"),
     (_EQ, "session"),

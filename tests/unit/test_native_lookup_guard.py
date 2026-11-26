@@ -1613,18 +1613,21 @@ _KERNEL_SITE_FLOORS = {
     # `_pulse_stale` read and refresh_stale_pulse_params call, the K1
     # entry's `_pulse_stale` / `_pulse_modules` reads and its
     # _refresh_stale_launches call left these three files.)
-    "native/src/host/kernel_drivers.cc": (50, 12),
+    # (T20 slice 20-I3a: K2's step-6 resolve_stale_part_slots by name left
+    # here, kernel_session.h's K1 entry one and render_feeds.cc's and
+    # step_drivers.cc's below: each driver calls the C sweep directly.)
+    "native/src/host/kernel_drivers.cc": (49, 11),
     # (T20 slice 20-I3a: the K1 entry's part check is C, part_slots.h --
     # its `_part_swept` / `_part_gen` / `_part_pending` reads left.)
     "native/src/host/kernel_session.cc": (27, 11),
-    "native/src/host/kernel_session.h": (2, 2),
+    "native/src/host/kernel_session.h": (1, 1),
     # The render feeds (T20 slice 20-I1b): native_combat._log_once and
     # resolve_stale_part_slots by name, and the three feeds' callouts.
     # (T20 slice 20-I2b: the `_k3_proj` read left with the Python K3
     # driver, and the beam context's head -- its map's `version` read and
     # the cheat callout -- is kernel_drivers.cc's context_head, shared
     # with K2 and K3.)
-    "native/src/host/render_feeds.cc": (29, 2),
+    "native/src/host/render_feeds.cc": (28, 1),
     # The launch cache (T20 slice 20-I2a): native_combat._weapon_kind and
     # _enabled by name, the SDK resolves and weapon_subsystems.
     # _projectile_modules, properties.WeaponSystemProperty, App's property
@@ -1637,7 +1640,7 @@ _KERNEL_SITE_FLOORS = {
     # step_memo.forget_tables), K4's (damage_eligibility, its three
     # constants, set_current), the player's GetContainingSet (c_call0) and
     # the scan's attribute reads.
-    "native/src/host/step_drivers.cc": (22, 6),
+    "native/src/host/step_drivers.cc": (21, 5),
     # THE PART STATE (T20 slice 20-I3a): native_combat._enabled by name
     # (the bump's push); the pose table's part_pose.IDENTITY, `_parts_
     # detached` and the poses' dict methods; native_combat._log_once,
@@ -1676,7 +1679,7 @@ def test_the_kernel_sessions_and_drivers_sites_are_judged(tree_scan):
 # unqualified call: a literal naming a _dauntless_host export is R1, a
 # non-literal name is UNRESOLVED.
 _RF = "native/src/host/render_feeds.cc"
-_RF_ANCHOR = '    call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships.p});\n'
+_RF_ANCHOR = '    kd::resolve_stale_parts(kd::ResolveSite::BeamFeed, ships.p);\n'
 _REEXPORT_PLANTS = [
     ('        Ref p1 = ks::global(h.nc_d, nm("combat_beam_feed"));\n',
      '"combat_beam_feed" (R1)'),

@@ -26,6 +26,7 @@ pytestmark = pytest.mark.skipif(
     reason="needs the native host module with the launch cache")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 
 PHOTON = "Tactical.Projectiles.PhotonTorpedo"
@@ -68,6 +69,9 @@ def test_the_frozen_k1_entry_calls_the_c_refresh():
     assert "_refresh_stale_launches" in dict.keys(g)
     assert g["drain"] is nc.drain
     assert g["resolve_stale_part_slots"] is nc.resolve_stale_part_slots
+    # (bound in the overlay to the C sweep: T20 slice 20-I3a, CC-2)
+    assert g["resolve_stale_part_slots"] is _h.part_resolve_stale
+    assert "resolve_stale_part_slots" in dict.keys(g)
     assert "drain" not in dict.keys(g)
     # The overlay reads the live name at the call, a patch included.
     with pytest.MonkeyPatch.context() as mp:
@@ -365,7 +369,7 @@ def test_k2_closes_the_window_between_its_drain_and_its_part_resolve(
             st = _h.test_launch_cache()
             resolves.append((st["stale"], st["sites"]["refresh_all"]))
         return real(*args, **kw)
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", resolve)
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
     assert nc.k2_phasers([], 1.0 / 60.0, None) is True
     assert drains[0] == (True, n), drains
     assert resolves == [(False, n + 1)], resolves
@@ -387,7 +391,14 @@ def test_the_k1_entry_drains_then_refreshes_the_launches_then_resolves(
     drains, resolves = [], []
     gate = lambda st: st["sites"]["compare"]  # noqa: E731
     _spy_by_name(monkeypatch, "drain", drains, gate)
-    _spy_by_name(monkeypatch, "resolve_stale_part_slots", resolves, gate)
+    real = nc.resolve_stale_part_slots
+
+    def resolve(ships):
+        st = _h.test_launch_cache()
+        resolves.append((st["stale"], gate(st)))
+        return real(ships)
+    # The entry's sweep is C (T20 slice 20-I3a): its interpose point.
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
     nc._k1_entry([])
     assert drains == [(True, n)], drains
     assert resolves == [(False, n + 1)], resolves

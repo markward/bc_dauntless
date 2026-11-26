@@ -287,8 +287,7 @@ PyObject* beam_feed(PyObject* ships_in, PyObject* si, PyObject* planet_instances
     Host& h = ks::host();
     if (!ready(h)) Py_RETURN_FALSE;
     Ref ships = PyList_CheckExact(ships_in) ? borrow(ships_in) : own(PySequence_List(ships_in));
-    kd::count_part_resolve(kd::ResolveSite::BeamFeed);
-    call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships.p});
+    kd::resolve_stale_parts(kd::ResolveSite::BeamFeed, ships.p);
     own(co::module("engine.core.step_memo"));
     View view = view_of(h, &beam(), kBeamFeed);
     bool plain = false;
