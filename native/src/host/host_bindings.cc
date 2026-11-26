@@ -4503,25 +4503,27 @@ private:
 // compute:
 //   [x] the record members' and watchers' writes (the C setters): each
 //       checks the main thread first and refuses off it;
-//   [x] the module-level pushes with no real off-main caller
-//       (push_mount_order, push_set_members, reclassify,
-//       push_posed_parts, push_pulse_params, resolve_part_slots,
-//       push_globals, push_ammo_launch, _push_ammo_row, push_slot0_launch,
-//       _push_slot0_row: native_combat._main_only; bump_part_gen,
-//       _leaf_learned, push_player, push_art_detached: an explicit check):
-//       off the main thread each REFUSES, RuntimeError, the check first,
-//       nothing written (T20 slice 20-F1, Ruling T20-3 F-5; ruling AB-2.
-//       Stage 3e queued them); push_arriving is C and refuses too;
+//   [x] the pushes with no real off-main caller -- the part state's
+//       (part_slots.h), the launch cache's (launch_cache.h), the set
+//       frames' re-push (set_frames.h), the globals and the player
+//       (mirror_globals.h), push_arriving -- are C and check the main
+//       thread first; native_combat._main_only guards the one Python push
+//       left (reclassify): off the main thread each REFUSES, RuntimeError,
+//       the check first, nothing written (T20 slice 20-F1, Ruling T20-3
+//       F-5; ruling AB-2. Stage 3e queued them);
 //   [x] the writes with a REAL off-main caller are recorded in THE
 //       OFF-MAIN QUEUE (offmain_queue.h) and applied by the main thread's
-//       drain: the Set row's contact ids (an off-main door or hide), the
-//       id registry's findable write (a finalizer), SetCollisionsOn /
-//       EnableCollisionsWith, the set's frame (push_set_frame: a mod
-//       thread's AddSet renames the set) and the damage entries below;
+//       drain (THE DRAIN, combat_drain.h): the Set row's contact ids (an
+//       off-main door or hide), the id registry's findable write (a
+//       finalizer), SetCollisionsOn / EnableCollisionsWith
+//       (native_combat._main_or_queue), the set's frame (push_set_frame: a
+//       mod thread's AddSet renames the set) and the damage entries below;
+//       no Python push queue is left (T20 slice 20-F2);
 //   [x] a queued record that meets a stale handle at the drain is logged
-//       once there and the drain carries on (drain()), not raised: the
-//       thread that made it is gone;
-//   [x] row frees (finalizers): deferred to the drain;
+//       once there and the drain carries on (combat_drain.h), not raised:
+//       the thread that made it is gone;
+//   [x] row frees (finalizers): recorded in the pending-free list
+//       (native_base.h) and applied by THE DRAIN (combat_drain.h);
 //   [x] the four non-kernel damage entries (apply_hit, set_condition,
 //       damage_system, set_max_condition): an off-main call is deferred
 //       whole to the drain, before it installs the process-wide applier
@@ -4567,8 +4569,8 @@ private:
 //       compute (THE COMPUTE TRIPWIRE), and the SDK doors with a real
 //       off-main caller (a mod thread's SetCollisionsOn /
 //       EnableCollisionsWith) are @_main_or_queue in collision_state.py,
-//       so such a call is queued for the drain and never reaches them off
-//       the main thread;
+//       so such a call is queued for THE DRAIN (combat_drain.h) and never
+//       reaches them off the main thread;
 //   [x] B1's state writers (final review W-5): combat_defensive_cloak_set
 //       / _reset (the controller state released Cloak reads),
 //       combat_nebula_reset (the tracker released Nebula reads),

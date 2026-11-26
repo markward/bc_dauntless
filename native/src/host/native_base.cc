@@ -189,7 +189,7 @@ bool ready_type() {
     g_type.tp_doc =
         "The native base of every App object: carries its combat-mirror row "
         "handle and transform slot (native/src/host/native_base.h). Its "
-        "dealloc records their free for native_combat.drain().";
+        "dealloc records their free for THE DRAIN (native_combat.drain).";
     g_type.tp_new = cxx_errors::guarded<&nb_new>;
     g_type.tp_dealloc = cxx_errors::guarded<&nb_dealloc>;
     g_type.tp_traverse = cxx_errors::nothrow<&nb_traverse>;

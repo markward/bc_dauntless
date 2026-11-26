@@ -31,8 +31,9 @@
 // LIFETIME stays Python's reference count (spec §5.1): the shadow owns its
 // native records. Its dealloc records the free of its row and transform
 // slot in the PENDING-FREE LIST below, running no Python, on whatever
-// thread the death or the collection happened; native_combat.drain()
-// applies it at the drain points (never mid-kernel). A row's object is
+// thread the death or the collection happened; THE DRAIN (combat_drain.h;
+// native_combat.drain is its binding) applies it at the drain points
+// (never mid-kernel). A row's object is
 // found again through THE ROW OBJECT TABLE (combat_write_apply.h, namespace
 // rowobj), whose entry is a back-pointer to the shadow that owns nothing --
 // a callback-less weak reference the collector does not track -- cleared
@@ -153,7 +154,7 @@ void drop_handle(PyObject* o, std::int64_t h);
 
 // ── THE PENDING-FREE LIST (was rowtok, Stage 7e Task 2) ─────────────────────
 // (row handle, transform slot index, its generation), -1 for none: what a
-// dealloc records and drain() applies, in recorded order. Thread safety
+// dealloc records and THE DRAIN applies, in recorded order. Thread safety
 // (platform: CPython 3.11, the GIL): every touch -- a dealloc,
 // combat_defer_free, a take, a read -- runs with the GIL held and never
 // releases it partway, so a plain vector needs no lock; growing it is C++

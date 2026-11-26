@@ -1110,15 +1110,18 @@ def forget_rows() -> None:
 #   the Set row's contact ids an off-main door or hide left unwritten
 #   (set_index._defer), an id leaving the id registry in a finalizer
 #   (object_ids.h THE FINDABLE WRITE), SetCollisionsOn / EnableCollisionsWith
-#   (collision_state, _main_or_queue), the set's frame (push_set_frame: a
-#   mod thread's AddSet renames the set) and the damage entries queued
-#   whole (_dmg_defer). A queued write lands what the object holds AT THE DRAIN,
-#   or is dropped when a later main-thread write superseded it: a
-#   main-thread write in between must not be undone. EVERY OTHER mirror
-#   push REFUSES off the main thread (_main_only here; the C doors --
-#   bump_part_gen, the part state's, push_globals, push_player,
-#   push_art_detached, repush_set_frames -- check first themselves):
-#   RuntimeError, the check first, nothing written or counted.
+#   (collision_state, _main_or_queue), the set's frame (set_frames.h
+#   push_set_frame, C: a mod thread's AddSet renames the set) and the
+#   damage entries queued whole (_dmg_defer). A queued write lands what the
+#   object holds AT THE DRAIN, or is dropped when a later main-thread write
+#   superseded it: a main-thread write in between must not be undone.
+#   EVERY OTHER mirror push REFUSES off the main thread (the C doors --
+#   bump_part_gen, the part state's, the launch cache's, push_globals,
+#   push_player, push_art_detached, repush_set_frames -- check first
+#   themselves; _main_only here guards reclassify): RuntimeError, the check
+#   first, nothing written or counted. (T20 slice 20-F2: no Python push
+#   queue is left; the Python deque, _queue_push, _NoObject and the Python
+#   session check are gone.)
 #
 # drain() applies them, frees first, each in recorded order. It is C, THE
 # DRAIN (native/src/host/combat_drain.h; T20 slice 20-F2), as are
@@ -1230,7 +1233,8 @@ def _main_only(label):
     caller (T20 slice 20-F1, Ruling T20-3 F-5; our design): off the main
     thread it raises RuntimeError before anything is read or written, where
     a released compute may be reading the rows. Its C callers refuse first;
-    this guards a direct Python caller."""
+    this guards a direct Python caller. (Its last user is `reclassify`,
+    which T20 slice 20-X deletes; every other push it guarded is C.)"""
     def wrap(fn):
         @functools.wraps(fn)
         def push(*args):
@@ -1243,8 +1247,8 @@ def _main_only(label):
 def _main_or_queue(label, replay=None):
     """Decorator for a write with a REAL off-main caller whose body is
     still Python (collision_state's SetCollisionsOn / EnableCollisionsWith,
-    SDK calls a mod's own thread can make, ruling C-2; push_set_frame,
-    which a mod thread's SetManager.AddSet reaches through SetName): called
+    SDK calls a mod's own thread can make, ruling C-2; their typed native
+    records are T20 slice 20-J's, Ruling CPA-83): called
     on the main thread it runs; called off it, it writes nothing there and
     `replay(obj, *rest)` -- the write itself when no replay is given -- is
     recorded in THE OFF-MAIN QUEUE under `label`, held by `obj` weakly (a
@@ -1284,12 +1288,6 @@ def _queued_push_raised(site_name, label, e) -> None:
                   "drain: %r; the drain carries on"
                   % (site_name, label, e))
         traceback.print_exception(e, file=sys.stderr)
-
-
-def _session_open() -> bool:
-    return bool(available() and (
-        _h.combat_k0_open() or _h.combat_k1_depth() or _h.combat_k2_open()
-        or _h.combat_k3_open()))
 
 
 # THE DRAIN (combat_drain.h, statement for statement with the deleted

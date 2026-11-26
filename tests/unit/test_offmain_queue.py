@@ -47,8 +47,13 @@ def _on_thread(fn):
 
 
 def test_the_python_queue_is_gone():
+    # (T20 slice 20-F2: the drain is C, combat_drain.h, and with it went
+    # the Python session check, the frees' appliers and their bound.)
     for name in ("_pending_pushes", "_queue_push", "_NO_OBJECT", "_NoObject",
-                 "_obj_id_findable", "_push_obj_id_findable"):
+                 "_obj_id_findable", "_push_obj_id_findable",
+                 "_session_open", "_apply_free", "_apply_batch",
+                 "_free_entry", "_discard_pending_rows",
+                 "_warn_pending_frees", "PENDING_FREES_WARN"):
         assert not hasattr(nc, name), name
     assert not hasattr(_h, "ids_set_findable_hook")
 

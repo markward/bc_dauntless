@@ -42,8 +42,9 @@
 // leaves the queue consistent and propagates.
 //
 // The GIL is held by every caller (the queue is not locked). Emptied
-// unapplied by clear(): native_combat's forget_rows (the mirror was
-// rebuilt) and tests/helpers/in_flight.py.
+// unapplied by clear(): forget_rows' discard (combat_drain.h
+// combat_discard_pending_rows: the mirror was rebuilt) and
+// tests/helpers/in_flight.py.
 //
 // Bindings (install):
 //   offmain_pending() -> [(owner | None, label)]   in recorded order
