@@ -16,6 +16,7 @@
 #include <pybind11/pybind11.h>
 
 #include "callout.h"
+#include "cxx_errors.h"
 #include "combat_drain.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
@@ -628,9 +629,7 @@ PyObject* replay_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
-PyMethodDef g_replay_def = {"push_set_frame", reinterpret_cast<PyCFunction>(
-                                                  reinterpret_cast<void (*)()>(&replay_fn)),
-                            METH_FASTCALL,
+PyMethodDef g_replay_def = {"push_set_frame", cxx_errors::meth<&replay_fn>(), METH_FASTCALL,
                             "THE OFF-MAIN QUEUE's replay of a set's frame push (set_frames.h)."};
 
 PyObject* replay_callable() {

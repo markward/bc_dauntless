@@ -265,8 +265,14 @@ def test_the_off_main_drains_run_while_a_session_is_open(monkeypatch):
 
 def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
         monkeypatch):
+    # Only the drain's own line is this test's: the step scan below may log
+    # its own once-lines about a world earlier tests left (a set kept in
+    # g_kSetManager by design -- tests/conftest.py -- whose ships' rows the
+    # per-test forget_rows dropped: `scan_excluded no_row`). T20 slice
+    # 20-G5a fix round 1.
     logged = []
-    _spy(monkeypatch, "_log_once", lambda key, msg: logged.append((key, msg)))
+    _spy(monkeypatch, "_log_once", lambda key, msg: logged.append((key, msg))
+         if key == "boundary_session" else None)
     applied = []
     driver_hooks.hook(monkeypatch, "drain.applied", lambda: applied.append(1))
     h = _dead_object()

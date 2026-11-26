@@ -105,35 +105,31 @@ def test_bad_module_still_raises():
 
 def test_warp_silences_looping_weapon_sfx():
     # A phaser bank firing at the moment of warp must be StopFiring()'d so its
-    # looped SFX doesn't carry into the new system.
-    class _Bank:
-        def __init__(self):
-            self.stopped = False
-        def StopFiring(self):
-            self.stopped = True
-
-    class _WSys:
-        def __init__(self, banks):
-            self._b = banks
-        def GetNumChildSubsystems(self):
-            return len(self._b)
-        def GetChildSubsystem(self, i):
-            return self._b[i]
-
+    # looped SFX doesn't carry into the new system. (T20 slice 20-G5a fix
+    # round 1: the silence is C and, by option A, walks only a real
+    # ShipSubsystem's banks -- travel_native.h silence_ship_weapons; the
+    # duck system this test used to install was skipped, so the test was
+    # re-anchored on a real PhaserSystem with a real PhaserBank, its stop
+    # seen as the bank's firing state.)
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
     import types, sys
     src = _make_set("SrcW")
     player = App.ShipClass_Create()
     player.SetName("player")
     src.AddObjectToSet(player, "player")
-    bank = _Bank()
-    ship_members.put(player, _phaser_system=_WSys([bank]))
+    system = PhaserSystem("Phasers")
+    bank = PhaserBank("Phaser bank")
+    system.AddChildSubsystem(bank)
+    ship_members.put(player, _phaser_system=system)
+    _sm.put(bank, _firing=True)
+    assert bank.IsFiring()
 
     mod = types.ModuleType("FakeSys.DestW")
     mod.Initialize = lambda: _make_set("DestW")
     sys.modules["FakeSys.DestW"] = mod
 
     warp.WarpSequence_Create(player, "FakeSys.DestW", 0.0, "Player Start").Play()
-    assert bank.stopped is True  # phaser loop silenced on warp out
+    assert not bank.IsFiring()  # phaser loop silenced on warp out
 
 
 def test_depart_parks_player_in_transit_and_leaves_source_standing(monkeypatch):

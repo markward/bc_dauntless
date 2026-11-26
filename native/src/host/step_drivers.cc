@@ -84,7 +84,7 @@ PyMemberDef kScanMembers[] = {
     {nullptr, 0, 0, 0, nullptr},
 };
 
-int scan_traverse(PyObject* self, visitproc visit, void* arg) {
+int scan_traverse(PyObject* self, visitproc visit, void* arg) noexcept {
     auto* s = reinterpret_cast<ScanObject*>(self);
     Py_VISIT(s->ships);
     Py_VISIT(s->sets);
@@ -111,9 +111,9 @@ PyType_Slot kScanSlots[] = {
     {Py_tp_doc, const_cast<char*>(
                     "One step's scan, as K4 and K3 read it (native/src/host/step_drivers.h).")},
     {Py_tp_members, kScanMembers},
-    {Py_tp_traverse, reinterpret_cast<void*>(&scan_traverse)},
-    {Py_tp_clear, reinterpret_cast<void*>(&scan_clear)},
-    {Py_tp_dealloc, reinterpret_cast<void*>(&scan_dealloc)},
+    {Py_tp_traverse, reinterpret_cast<void*>(cxx_errors::nothrow<&scan_traverse>)},
+    {Py_tp_clear, reinterpret_cast<void*>(cxx_errors::guarded<&scan_clear>)},
+    {Py_tp_dealloc, reinterpret_cast<void*>(cxx_errors::guarded<&scan_dealloc>)},
     {0, nullptr},
 };
 
