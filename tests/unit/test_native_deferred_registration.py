@@ -451,16 +451,47 @@ def test_configure_pushes_the_sets_first_and_keeps_each_groups_order(monkeypatch
     assert all(a is b for a, b in zip(made, objs)) and len(made) == len(objs)
 
 
-# (test_a_pending_object_dying_while_the_rows_are_made_is_skipped is
-# retired with T20 slice 20-I3a: it killed an object from inside the walk
-# through the walk's one Python callout, native_combat._part_registered,
-# which is C now (part_slots.h registered_c). No Python runs in the walk
-# any more but a collection an allocation may start, which is not
-# deterministic (a gc-callback version passed alone and saw no collection
-# in the walk after other tests). Covers: the entry holds its object weakly
-# and leaves with it (test_a_pending_objects_entry_goes_when_it_dies,
-# below), and the walk reads a copy of the list and skips an entry whose
-# referent is gone (row_register.cc register_pending's first statement).)
+def test_a_pending_object_dying_while_the_rows_are_made_is_skipped():
+    """The walk reads its own copy of the list: an entry whose object dies
+    while an earlier row is being made is passed over, and nothing reads a
+    dropped entry. The death runs inside the walk, deterministically: the
+    walk reads each object's `__dict__` (row_register.cc register_pending),
+    which is Python for a class whose `__dict__` is a property -- the first
+    object's read kills the next pending one. (The walk's former Python
+    callout, native_combat._part_registered, is C since T20 slice 20-I3a.)"""
+    import weakref
+    from engine.appc.objects import PhysicsObjectClass
+    from engine.core import ids
+    held = {}
+    real = next(vars(k)["__dict__"] for k in PhysicsObjectClass.__mro__
+                if type(vars(k).get("__dict__")).__name__ == "getset_descriptor")
+    read = []
+
+    class Killer(PhysicsObjectClass):
+        @property
+        def __dict__(self):
+            read.append(handle_of(self))
+            victim = held.pop("doomed", None)
+            if victim is not None:
+                ids.unregister(victim.GetObjID())
+                del victim
+            return real.__get__(self)
+
+    nc._unconfigure()
+    first = Killer()
+    doomed = PhysicsObjectClass()
+    last = PhysicsObjectClass()
+    gone = weakref.ref(doomed)
+    held["doomed"] = doomed
+    del doomed
+    read.clear()
+    nc.configure({})
+    # Killed at the first object's own read, before its row was made, with
+    # the victim's entry still in the walk's copy.
+    assert read and read[0] is None, read
+    assert "doomed" not in held and gone() is None
+    assert handle_of(first) is not None and handle_of(last) is not None
+    assert _h.test_pending_rows() == []
 
 
 def test_a_pending_objects_entry_goes_when_it_dies():
