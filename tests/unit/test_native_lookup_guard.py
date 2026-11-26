@@ -1272,10 +1272,8 @@ ALLOW = {
     (_HB + "ships_native.cc", "ships::resolve_torpedo_ammo"): [
         (("GetTorpedoScript", "GetMaxTorpedoes"), _PROBE),
         (("GetName", "GetLaunchSpeed", "GetPowerCost"), _TORP_MOD)],
-    (_HB + "ships_native.cc", "ships::target_from_menu"): [
-        (("GetName",), "honour: method_table.h's honour list -- the target menu fallback's UI "
-                       "walk, owner T20"),
-        (("GetShip",), "python callee: the target menu's children are Python UI objects")],
+    (_HB + "ships_native.cc", "ships::target_from_menu"): (
+        ("GetShip",), "python callee: the target menu's children are Python UI objects"),
     (_HB + "ships_native.cc", "ships::get_target_offset_tg"): (("GetPositionTG",), _PROBE),
     (_HB + "ships_native.cc", "ships::attach_subsystem"): (("SetParentShip",), _PROBE),
     (_HB + "ships_native.cc", "ships::set_tractor"): (("TurnOn",), _PROBE),

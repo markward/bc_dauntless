@@ -1133,3 +1133,42 @@ def test_set_target_by_name_reads_a_menu_rows_get_ship_as_native_code_does(
     ours.SetTarget("Them")
     assert seen == ["_Row"]
     assert ours.GetTarget() is them
+
+
+def test_set_target_by_name_reads_the_candidates_name_as_native_code_does(
+        monkeypatch):
+    """The menu fallback's name test reads each candidate's GetName through
+    call_native (ships_native.cc target_from_menu; T20 slice 20-L, commit
+    L-A-C1): a ship's GetName is ObjectClass's C function, so a class patch
+    of ShipClass.GetName changes Python callers only -- the fallback still
+    finds the ship by its own name, and the App-call observer sees the
+    call."""
+    from engine.appc import target_menu
+    them = ShipClass()
+    them.SetName("Them")
+    ours = ShipClass()
+
+    class _Row:
+        def GetShip(self):
+            return them
+
+    class _Menu:
+        def GetFirstChild(self):
+            return _Row()
+
+        def GetNextChild(self, child):
+            return None
+    monkeypatch.setattr(target_menu, "STTargetMenu_GetTargetMenu",
+                        lambda: _Menu())
+    monkeypatch.setattr(ShipClass, "GetName", lambda self: "Nobody")
+    assert them.GetName() == "Nobody"                # a Python caller: the patch
+    seen = []
+
+    def observe(obj, name, args, body):
+        if name == "GetName" and obj is them:
+            seen.append(type(obj).__name__)
+        return body(obj, *args)
+    _h.method_table_set_call_observer(observe)   # the conftest reset clears it
+    ours.SetTarget("Them")
+    assert seen == ["ShipClass"]
+    assert ours.GetTarget() is them

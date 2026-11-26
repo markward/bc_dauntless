@@ -62,7 +62,11 @@
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
-//   ships_native.cc  the target menu fallback's GetName (a UI walk)  T20
+// (T20 slice 20-L, commit L-A-C1, removed the target menu fallback's
+// `cand.GetName()` attribute call: a candidate ship's GetName is
+// ObjectClass's C function through call_native, ships_native.cc
+// target_from_menu; only an object no App class declares it on is asked by
+// attribute.)
 // (T19b part B slice S5 removed the contact refresh's GetTranslate honour:
 // an ObjectClass observer's position is the transform store's, GetTranslate's
 // C body; contacts_refresh.cc observer_position.)

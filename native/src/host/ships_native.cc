@@ -1803,7 +1803,15 @@ PyObject* target_from_menu(PyObject* name) {
                                                                     get_ship, nullptr, 0));
                 if (!cand) return nullptr;
                 if (cand.get() != Py_None) {
-                    Ref cn(call_attr(cand.get(), "GetName", {}));
+                    // The candidate's GetName as native code calls it
+                    // (call_native; T20 slice 20-L, commit L-A-C1): a
+                    // ship's is ObjectClass's C function, a patch or
+                    // override never consulted; an object no App class
+                    // declares it on, by attribute.
+                    static PyObject* const get_name = PyUnicode_InternFromString("GetName");
+                    if (get_name == nullptr) return nullptr;
+                    Ref cn(dauntless::host::method_table::call_native(cand.get(), "GetName",
+                                                                      get_name, nullptr, 0));
                     if (!cn) return nullptr;
                     const int eq = PyObject_RichCompareBool(cn.get(), name, Py_EQ);
                     if (eq < 0) return nullptr;
