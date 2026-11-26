@@ -141,3 +141,18 @@ def test_warp_walk_visits_only_active_ships():
     for _ in range(130):
         warp_state.tick_warp_states(DT)
     assert _admitted() == []
+
+
+def test_the_drive_end_drops_the_placement_it_kept():
+    """_end_dewarp_drive writes `_placement = None` as the deleted body did:
+    the handle AND its keep go, so the placement the slide ended on is no
+    longer kept alive by the engine (T20 slice 20-Xa; 20-WE review X m1:
+    the keep stayed until the next SetPlacement)."""
+    keep = []
+    s = _warp_ship(keep, "A", "s")
+    sub = s.GetWarpEngineSubsystem()
+    _start_drive(s, 50.0)
+    assert sub.GetPlacement() is not None and "_placement_keep" in vars(sub)
+    sub._end_dewarp_drive()
+    assert sub.GetPlacement() is None
+    assert "_placement_keep" not in vars(sub)

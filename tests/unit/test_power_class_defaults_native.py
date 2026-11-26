@@ -216,3 +216,25 @@ def test_only_a_powered_record_answers_the_power_members():
     sensors = SensorSubsystem("S")
     with pytest.raises(KeyError):
         _h.subsystem_member(sensors, "CLOAK_RESERVE_DRAIN_PER_SECOND")
+
+
+@pytest.mark.parametrize("cls, name, value", [
+    (ss.HullSubsystem, "POWER_MODE", 1),
+    (ss.HullSubsystem, "DRAWS_DIRECT_FROM_MAIN", True),
+    (ss.HullSubsystem, "CLOAK_RESERVE_DRAIN_PER_SECOND", 5.0),
+    (ss.PoweredSubsystem, "CLOAK_RESERVE_DRAIN_PER_SECOND", 5.0),
+])
+def test_a_raw_write_never_types_a_row_its_record_does_not_hold(
+        cls, name, value):
+    """The raw write refuses a member the row's record does not hold, as
+    the read does: a hull gets no Powered piece, a kind-less row no Cloak
+    record (T20 slice 20-Xa; 20-NC review X m5)."""
+    sub = cls("NoSuchPart")
+    kind = _h.subsystem_record_kind(sub)
+    before = repr(_h.combat_dump(_h.handle_of(sub)))
+    with pytest.raises(AttributeError, match=name):
+        _sm.put(sub, **{name: value})
+    assert _h.subsystem_record_kind(sub) == kind
+    assert repr(_h.combat_dump(_h.handle_of(sub))) == before
+    with pytest.raises(AttributeError):
+        _sm.get(sub, name)

@@ -2534,6 +2534,9 @@ PyObject* we_end_dewarp_drive(PyObject* self, PyObject*) {
         w->_placement = -1;
         sb::wrote(row);
     }
+    // `self._placement = None` dropped its keep too (the deleted OwnedRef
+    // write; 20-WE review X m1, T20 slice 20-Xa), before GetParentShip.
+    if (sb::we_drop_placement_keep(self) < 0) return nullptr;
     PyRef ship(sb::get_parent_ship(self, nullptr));
     if (!ship) return nullptr;
     if (push_arriving(ship.get()) < 0) return nullptr;

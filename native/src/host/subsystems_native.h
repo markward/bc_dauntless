@@ -93,6 +93,10 @@ const dauntless::combat::SubsystemRow* record_of(PyObject* o);
 // nothing written; the handle, then the keep), 0 or -1. No side effect.
 PyObject* we_placement(PyObject* sub);
 int we_write_placement(PyObject* sub, const char* method, PyObject* value);
+// The placement's keep dropped (`_placement_keep` out of the instance), for
+// a writer that has already written the handle -1 into the record (T20
+// slice 20-Xa: _end_dewarp_drive). 0, or -1.
+int we_drop_placement_keep(PyObject* sub);
 
 // `o` is a ShipSubsystem / a CloakingSubsystem (a type check against the
 // installed class): 1, 0.
