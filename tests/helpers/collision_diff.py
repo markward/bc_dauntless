@@ -39,13 +39,11 @@ class Scene:
     frame does."""
 
     def __init__(self, objects=(), beat=None, ship_instances=None,
-                 boundary=True, expect_python_frames=0, expect_asks=0):
+                 boundary=True):
         self.objects = list(objects)
         self.beat = beat
         self.ship_instances = ship_instances
         self.boundary = boundary
-        self.expect_python_frames = expect_python_frames
-        self.expect_asks = expect_asks
 
 
 # ── Encoding ─────────────────────────────────────────────────────────────────

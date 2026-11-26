@@ -66,6 +66,10 @@ ENTRIES = {
     "run_k3": lambda: nc.run_k3(DT, [], None),
     "tractor_force_step": lambda: nc.tractor_force_step([], DT),
     "beam_feed": lambda: nc.beam_feed([], None),
+    # The torpedo and VFX feeds (render_feeds.h; T20 slice 20-Xa, 20-I1b
+    # review Y M1): configure first, as the beam feed.
+    "torpedo_feed": lambda: nc.torpedo_feed(None, {}, None),
+    "vfx_feed": lambda: nc.vfx_feed(),
     "apply_hit": lambda: nc.apply_hit(None, 1.0, None, None),
     "set_condition": lambda: nc.set_condition(None, 1.0),
     "damage_system": lambda: nc.damage_system(None, None, 1.0),
@@ -90,6 +94,29 @@ def test_an_entry_before_configure_raises(name):
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         ENTRIES[name]()
     assert not nc._enabled
+
+
+def test_the_torpedo_feed_refuses_before_it_prepares_the_table(monkeypatch):
+    """Before configure() the torpedo feed raises before the table is made
+    current for the frame (render_feeds.cc: `ready` before
+    torpedo_table_feed_prepare, which reads projectiles._active): the
+    active list is never read (20-I1b review Y M1)."""
+    from engine.appc import projectiles
+    read = []
+
+    class _Unread(list):
+        def __len__(self):
+            read.append("len")
+            return 0
+
+        def __iter__(self):
+            read.append("iter")
+            return iter(())
+    monkeypatch.setattr(projectiles, "_active", _Unread())
+    nc._unconfigure()
+    with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
+        nc.torpedo_feed(None, {}, None)
+    assert read == []
 
 
 class _TruthyFlag:

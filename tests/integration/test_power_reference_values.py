@@ -81,13 +81,11 @@ def _galaxy_with_authored_power():
     power.SetProperty(prop)
     ship.SetPowerSubsystem(power)
 
-    def _consumer(name, draw, mode=None, is_on=True):
+    def _consumer(name, draw, is_on=True):
+        # Every consumer keeps its class's draw mode (T20 slice 20-Xa: the
+        # never-used `mode` put dropped, 20-NC review Y m-4).
         c = PoweredSubsystem(name)
         c.SetNormalPowerPerSecond(draw)
-        if mode is not None:
-            # The record's member (T20 slice 20-NC: no instance override
-            # is read; the test-only raw write).
-            _sm.put(c, POWER_MODE=mode)
         if is_on:
             c.TurnOn()
         ship.AddPoweredConsumer(c)

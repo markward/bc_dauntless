@@ -1349,6 +1349,12 @@ class World:
         self.outside_insert_any()
 
     def _op_toggle_gone(self):
+        # INERT since T20 slice 20-L: the bus never calls W6's _owner_gone
+        # override (a wrapper's stock body is inline), so the flag is read
+        # by nothing; the truthy-flag path is the named cases' (the flip
+        # duck) and the constant-time test's. Kept, op and trace, so every
+        # seed's op stream (its RNG draws) is unchanged (T20 slice 20-Xa;
+        # 20-L review Y M-4).
         w6 = self.W[6]
         w6._gone = not vars(w6)["_gone"]
         self.trace.append(("toggle_gone", vars(w6)["_gone"]))

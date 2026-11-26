@@ -47,8 +47,6 @@ back to back on one game clock; the tubes credit the whole frame in the
 first session and nothing in the next two, exactly as Python.
 """
 from tests.helpers import sub_members as _sm
-from tests.helpers import watcher_members
-from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -135,8 +133,6 @@ class _K0Scene(k1d._Scene):
         self.k0_produced = []
         self._pending = []
         self.held_lists = {}    # id(weapon) -> (timers, advanced, watcher)
-        self.watch_checked = 0  # native arm: watchers compared with the row
-        self.watch_mismatch = []
         self.odd = {}           # odd charges written, by repr
         self._spy_producers(mp)
 
@@ -217,21 +213,11 @@ class _K0Scene(k1d._Scene):
     def record(self):
         self._settle("step")
         super().record()
-        if self.native:
-            # K0's WATCH carries old = the mirrored `_watch_value`: every
-            # tick it must be the owned watcher's committed `_value`.
-            for w in self.weapons:
-                watcher = w.__dict__.get("_charge_watcher")
-                h = handle_of(w)
-                if h is None or watcher is None or \
-                        watcher_members.get(watcher)["owner"] is not w:
-                    continue
-                self.watch_checked += 1
-                got = _h.combat_dump(h)["_watch_value"]
-                value = watcher.GetWatchedVariable()
-                if float(got).hex() != value.hex():
-                    self.watch_mismatch.append(
-                        (self.tick, self.label(w), value, got))
+        # (No per-tick "watcher value == its row's `_watch_value`" check:
+        # an adopted watcher's GetWatchedVariable() reads that same
+        # `_watch_value`, so it compared one record with itself (T20 slice
+        # 20-Xa; 20-W review Y M-7). The watcher's value is compared ACROSS
+        # the arms in k0_state, every tick.)
         row = []
         for w in self.weapons:
             d = AttrView(w)
@@ -402,10 +388,6 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     # playing, and those stops compared.
     assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
     assert c["k0_records"]["DONE"] == ticks, c["k0_records"]
-    # Every owned watcher's value equalled its row's `_watch_value`, every
-    # tick (the old value K0's WATCH carries).
-    assert nat.watch_checked >= ticks, nat.watch_checked
-    assert nat.watch_mismatch == [], nat.watch_mismatch[:5]
     # K0 returns only DONE (Stage 3b; combat fire events Task 4): the
     # stops, reloads and watcher lines are logged with their entries, and
     # nothing was refused.

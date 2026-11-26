@@ -425,15 +425,16 @@ def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
     old entry leaves (CPA-53; fix round 1, review X m-3): a push that loses
     the main thread before its replace refuses it (RuntimeError) with
     nothing written -- the old entry still in the table, no free recorded
-    (THE DRAIN's pending-free list unchanged), no Profile row made, no
-    other set pushed."""
+    (THE DRAIN's pending-free list unchanged), no row object made, no
+    other set pushed. (A Profile row has no object, so the row-object count
+    cannot see one; the old entry kept and no unregister are what pin the
+    replace's order. T20 slice 20-Xa: the clause that read a Profile-kind
+    count no binding has, so never ran, is gone; 20-I3b re-review N-3.)"""
     first, second = _mapped(), _mapped()
     _drop_maps()
     old = _h.test_profiles(True)["profiles"]["Vesuvi"]
     assert not _freeing(old[1])
     rows = len(_h.combat_row_objects())
-    profile_rows = _h.combat_kind_count(nc._kind("Profile")) \
-        if hasattr(_h, "combat_kind_count") else None
     real = frames.frame_of
     calls = []
     armed = _pushes()
@@ -457,8 +458,6 @@ def test_the_replace_re_push_is_the_main_threads_only(monkeypatch):
     assert got[1] == old[1] and got[0] is old[0]
     assert not _freeing(old[1])
     assert len(_h.combat_row_objects()) == rows
-    if profile_rows is not None:
-        assert _h.combat_kind_count(nc._kind("Profile")) == profile_rows
 
 
 def test_the_stale_profile_retry_checks_the_thread_before_the_entry_leaves(

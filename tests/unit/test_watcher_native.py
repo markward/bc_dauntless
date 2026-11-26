@@ -382,8 +382,21 @@ def test_the_fire_observer_can_raise():
 
 
 def test_the_fire_observer_is_a_cleared_test_seam():
+    """The seam clear between tests disarms it: armed, cleared, a crossing
+    then delivers with no observer (T20 slice 20-Xa; 20-W review Y M-4:
+    the list-membership check alone never saw a clear)."""
     from tests.helpers import in_flight
-    assert ("watcher_set_fire_observer", (None,)) in in_flight.TEST_SEAMS
+    mgr = _Mgr()
+    w = FloatRangeWatcher(1.0, event_manager=mgr)
+    w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
+    seen = []
+    _h.watcher_set_fire_observer(lambda ww, o, n, body: seen.append(n))
+    try:
+        in_flight.clear_test_seams()
+        w._update(0.25)
+    finally:
+        _h.watcher_set_fire_observer(None)
+    assert seen == [] and mgr.fired == [("e", 0.25)]
 
 
 # ── The main-thread rule ────────────────────────────────────────────────────

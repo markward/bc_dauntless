@@ -49,7 +49,14 @@ def test_the_keys_are_the_python_dicts_in_its_order():
     assert _expanded(_h.test_globals_keys()) == list(oracle_globals._globals())
 
 
-def _patch_every_source(monkeypatch):
+#: The three bits (the --developer flag, occlusion enabled, the enhanced
+#: sensor contest): no one pass can make three bits pairwise distinct, so
+#: two passes do, between them (T20 slice 20-Xa; 20-I3b re-review N-3: a
+#: row reading ENHANCED_SENSOR_CONTEST from the dev flag passed (1, 0, 1)).
+BITS = ((True, False, True), (True, True, False))
+
+
+def _patch_every_source(monkeypatch, bits=BITS[0]):
     """Every source a globals row reads (test_globals_keys(rows=True))
     patched to a value no other row's source holds: each float constant and
     dotted class constant, each dial (the getter answers per name), each
@@ -103,9 +110,10 @@ def _patch_every_source(monkeypatch):
     # The --developer flag itself (the dev_mode row reads the C flag, Ruling
     # OVR-1 slice 4f; the frozen Python's dev_mode.is_enabled() reads the
     # same attribute).
-    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
-    monkeypatch.setattr(occ, "enabled", lambda: False)
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", True)
+    dev, occ_on, enhanced = bits
+    monkeypatch.setattr(_h, "developer_mode", dev, raising=False)
+    monkeypatch.setattr(occ, "enabled", lambda: occ_on)
+    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", enhanced)
     g = game.Game()
     g.__dict__["_player"] = ShipClass()
     monkeypatch.setattr(game, "_current_game", g)
@@ -128,11 +136,12 @@ def _assert_stores(frozen, native):
             assert int(v) == got and type(got) is int, (k, v, got)
 
 
-def test_the_push_stores_what_the_frozen_python_stores(monkeypatch):
+@pytest.mark.parametrize("bits", BITS, ids=["dev_enhanced", "dev_occ"])
+def test_the_push_stores_what_the_frozen_python_stores(monkeypatch, bits):
     """Every source patched to a distinct value, read at the push: the C
     push leaves the mirror's globals exactly as storing the frozen Python's
-    dict does."""
-    _patch_every_source(monkeypatch)
+    dict does (the bits in two patterns: BITS)."""
+    _patch_every_source(monkeypatch, bits)
     try:
         frozen = oracle_globals._globals()
         floats = [v for k, v in frozen.items() if isinstance(v, float)]

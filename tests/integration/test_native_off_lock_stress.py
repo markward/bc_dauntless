@@ -629,13 +629,15 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     assert [(t, f) for t, f, _l in st.drained] == queued, (
         st.drained[:10], queued[:10])
     # A dropped one was superseded: the main thread wrote the same key
-    # after it was issued (the pushers' main-thread collections). Some
+    # after it was issued and BY that record's drain (its tick: a main
+    # write after the drain cannot have superseded it; T20 slice 20-Xa,
+    # 20-J re-review N-2), the pushers' main-thread collections. Some
     # landed (the carrier counts only those as written).
     order = [(i, f) for i, (_t, f, off) in enumerate(c.issued) if off]
-    for (i, f), (_t, _f, landed) in zip(order, st.drained):
+    for (i, f), (drained_at, _f, landed) in zip(order, st.drained):
         if not landed:
-            assert any(not off and g == f for _t, g, off in c.issued[i + 1:]), (
-                i, f)
+            assert any(not off and g == f and t <= drained_at
+                       for t, g, off in c.issued[i + 1:]), (i, f)
     assert any(landed for _t, _f, landed in st.drained), st.drained[:10]
     # The reference queued none of its own on that ship.
     assert ref.drained == []

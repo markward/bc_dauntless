@@ -105,7 +105,6 @@ ALLOWLIST = {
     "test_feed_ctx": "a read",
     "test_globals_keys": "a read of the static table",
     "test_globals_pushes": "a counter read",
-    "test_k2_context": "a read (builds the context, sends nothing)",
     "test_k2_present_constants": "a read",
     "test_k4_marked": "a read",
     "test_kdmg_ctx": "a read",
@@ -124,6 +123,9 @@ ALLOWLIST = {
     # Writers of state another reset owns:
     "test_iids_state": "THE IIDS CACHE: native_combat.reset()'s "
                        "combat_iids_forget clears it",
+    "test_k2_context": "THE IIDS CACHE (it fills it: k2_delta's stage "
+                       "through cached_table, though it sends nothing): "
+                       "native_combat.reset()'s combat_iids_forget clears it",
     "test_k2_session_pin": "an open K2 run's pin set: gone with the run "
                            "(native_combat.reset abandons it)",
     "test_k4_mark": "K4's marks: forget_rows' combat_k4_forget_marks "

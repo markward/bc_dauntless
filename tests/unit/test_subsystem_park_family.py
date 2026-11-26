@@ -192,6 +192,51 @@ def test_every_row_field_is_walked_or_named():
     assert set(KIND_RECORD) <= seen
 
 
+_ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
+
+
+def _subsystem_field_storage():
+    """mirror.cc's Subsystem field accessors (`*_sub`), parsed: the Field
+    names read through a KIND RECORD (`&kp<W>(r, ...).<member>`), and the
+    direct row members (`&r.<member>`, Field -> member)."""
+    import re
+    src = (_ROOT / "native/src/combat/src/mirror.cc").read_text()
+    bodies = re.findall(
+        r"\n[^\n]*?\b\w+_sub\((?:R& r|const SubsystemRow& r|SubsystemRow& r),"
+        r" Field f\) \{(.*?)\n\}\n", src, re.S)
+    assert len(bodies) >= 5, "mirror.cc's *_sub accessors not found"
+    kind, direct = set(), {}
+    for body in bodies:
+        for m in re.finditer(r"case Field::(\w+):\s*return\s+([^;]*);",
+                             body, re.S):
+            field, expr = m.groups()
+            if "kp<" in expr:
+                kind.add(field)
+            else:
+                member = re.search(r"&r\.(\w+)", expr)
+                assert member, (field, expr)
+                direct[field] = member.group(1)
+    return kind, direct
+
+
+def test_the_kind_record_list_and_the_family_lines_match_the_storage():
+    """KIND_RECORD names only kind-record fields, and every direct row
+    member mirror.cc reads is a copy_family line (subsystems_native.cc
+    DAUNTLESS_FAMILY) or REDERIVED: a wrong KIND_RECORD entry, or a family
+    line dropped for a field no walk can write, fails here (T20 slice 20-Xa;
+    20-G5b re-review concern 2). A structural parse of the sources, as the
+    drift tests do."""
+    import re
+    kind, direct = _subsystem_field_storage()
+    assert set(KIND_RECORD) <= kind, set(KIND_RECORD) - kind
+    family = set(re.findall(
+        r"DAUNTLESS_FAMILY\((\w+)\);",
+        (_ROOT / "native/src/host/subsystems_native.cc").read_text()))
+    left = {f: m for f, m in direct.items()
+            if m not in family and f not in REDERIVED and m not in REDERIVED}
+    assert left == {}, left
+
+
 def test_every_rederived_name_is_a_subsystem_field():
     row = _h.combat_dump(_h.handle_of(ss.HullSubsystem("Rederived")))
     for key in REDERIVED:

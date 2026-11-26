@@ -78,10 +78,16 @@ def test_backup_only_mode_never_touches_main():
     # The record's member (T20 slice 20-NC), the test-only raw write.
     sub_members.put(consumer, POWER_MODE=PSM_BACKUP_ONLY)
     _tick(power, 1.05)                        # budgets seeded
+    # No recharge from here (T20 slice 20-Xa; 20-NC review Y m-1: with the
+    # output on, its refill hid a draw from main in either mode): the
+    # 100 pw/s draw shows where it is taken from.
+    power.GetProperty().SetPowerOutput(0.0)
     main_before = power.GetMainBatteryPower()
+    backup_before = power.GetBackupBatteryPower()
     _tick(power, 1.0)
-    # Consumer drew only from backup; main moved only by recharge (capped: 0 delta)
-    assert power.GetMainBatteryPower() >= main_before
+    # The consumer drew only from backup: main untouched.
+    assert power.GetMainBatteryPower() == main_before
+    assert power.GetBackupBatteryPower() < backup_before
 
 
 def test_draws_deplete_battery_and_dispensed_counter():

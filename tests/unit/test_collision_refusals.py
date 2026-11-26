@@ -216,15 +216,20 @@ def test_a_mover_with_no_valid_transform_is_refused_and_the_walk_goes_on(
     seen = _damaged(monkeypatch)
     done = _during_first_impact(monkeypatch,
                                 lambda: get_store().free(*slot))
-    a_overlay = []
+    a_overlay, a_after_ab = [], []
     real_emit = collisions._emit_object_collision
 
     def emit(o1, o2, *args, **kw):
-        # A's overlay as each later impact begins: X's refused pair, met in
-        # between, must not have written it.
+        # A's overlay at the A-E emit (A-E's own impulse already in: the
+        # step writes a pair's overlay before its stop is emitted) and right
+        # after A-B's: X's refused pair, walked in between, must not have
+        # written A's side (T20 slice 20-Xa; 20-J re-review N-1).
         if o2 is e:
             a_overlay.append(collision_state.overlay(a))
-        return real_emit(o1, o2, *args, **kw)
+        r = real_emit(o1, o2, *args, **kw)
+        if o2 is b:
+            a_after_ab.append(collision_state.overlay(a))
+        return r
     monkeypatch.setattr(collisions, "_emit_object_collision", emit)
     hits = [(h[0], h[1]) for h in collisions.tick_collisions(DT)]
     assert done == [1]
@@ -232,6 +237,11 @@ def test_a_mover_with_no_valid_transform_is_refused_and_the_walk_goes_on(
     assert nco.counts()["ask_reasons"] == {"a mover has no valid transform": 1}
     assert x not in seen and seen.count(a) == 2
     assert collision_state.overlay(x) is None        # nothing written
+    # A-B and X's pair push A along x, A-E along y only (E sits on A's y
+    # axis): A-B wrote A's x, A-E its y, X's refused pair nothing.
+    (ab,), (ae,) = a_after_ab, a_overlay
+    assert ab.x != 0.0 and ab.y == 0.0 and ae.y != 0.0
+    assert ae.x == ab.x
     App.g_kSetManager._sets.clear()
 
 
@@ -480,6 +490,24 @@ def test_the_refusals_read_is_the_record_before_any_python_runs():
 
 
 # ── The stage helper fails on every refusal (tests/helpers/collision_stage) ─
+
+def test_the_stage_helper_fails_on_a_frame_skip(monkeypatch):
+    """The stage helper's fourth check (20-J re-review N-3): a set the
+    frames table leaves out (an unresolved row frame, counted in
+    frame_skips) is a refusal, never "no contact"."""
+    from tests.helpers import collision_stage as stage
+    from tests.helpers.unresolved_frame import unresolve_frame
+    s = cd._v_set("Refusals")
+    cd._v_ship(s, "Skipped", (0.0, 0.0, 0.0))
+    stage.frame()                           # resolved: no refusal
+    unresolve_frame(monkeypatch, s)
+    before = nco.frame_skips()
+    with pytest.raises(AssertionError, match="the collision stage refused"):
+        stage.frame()
+    assert nco.frame_skips() == before + 1
+    stage.frame(refusals=True)              # the opt-out still runs
+    App.g_kSetManager._sets.clear()
+
 
 def test_the_stage_helper_fails_on_a_row_less_roster_entry():
     """Fix round 1 (reviews Y m-7 / X M-6): a negative re-anchored test must
