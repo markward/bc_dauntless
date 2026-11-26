@@ -738,3 +738,58 @@ def test_k4_reuses_a_fresh_scan_once_then_takes_its_own(pool):
     again = _h.test_step_state()["step"]
     assert again is not st and again.ships is st.ships
     assert again.k4_fresh is False
+
+
+def _log_then_set(monkeypatch, gate):
+    """Spy native_combat._log_once (at a `k4_refusal` line) and
+    damage_eligibility.set_current by name, each gated on `gate()` having
+    moved: the order they ran in."""
+    order = []
+    start = gate()
+    real_log, real_set = nc._log_once, de.set_current
+
+    def log_once(key, message):
+        if key[0] == "k4_refusal" and gate() > start:
+            order.append(("log", key[1]))
+        return real_log(key, message)
+
+    def set_current(ids):
+        if gate() > start:
+            order.append(("set", frozenset(ids)))
+        return real_set(ids)
+    monkeypatch.setattr(nc, "_log_once", log_once)
+    monkeypatch.setattr(de, "set_current", set_current)
+    return order
+
+
+def test_k4_driver_refusal_logs_before_it_stores_the_empty_set(
+        pool, monkeypatch):
+    """CC-5 (THE K4 STEP, fix round 1): a driver refusal (`player`) logs its
+    line BEFORE the empty set is stored. Gated on the driver's own refusal
+    counter."""
+    sets, _every = pool
+    a = _ship(sets["K4SysA1"], "LA", at=(1.0, 0.0, 0.0))
+    _stage([a])
+    order = _log_then_set(
+        monkeypatch,
+        lambda: _h.combat_step_driver_counts()["k4_refusals"]["player"])
+    nc.k4_update(_Rowless(), [a])
+    assert order == [("log", "player"), ("set", frozenset())], order
+
+
+def test_k4_kernel_refusal_logs_before_it_stores_the_empty_set(
+        pool, monkeypatch):
+    """CC-5 (THE K4 STEP, fix round 1): the kernel's refusal counted for the
+    first time (`nonfinite`) logs its line BEFORE the empty set is stored.
+    Gated on the kernel's run counter."""
+    sets, _every = pool
+    pSet = sets["K4SysA1"]
+    player = _ship(pSet, "KPlayer")
+    ships = [player] + [_ship(pSet, "K%d" % i, at=(float(i), 0.0, 0.0))
+                        for i in range(3)]
+    ships[2].SetRadius(math.nan)
+    _stage(ships)
+    order = _log_then_set(monkeypatch,
+                          lambda: _h.combat_k4_counts()["k4_runs"])
+    nc.k4_update(player, ships)
+    assert order == [("log", "nonfinite"), ("set", frozenset())], order

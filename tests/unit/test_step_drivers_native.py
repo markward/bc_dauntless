@@ -325,3 +325,28 @@ def test_a_plain_mapping_leaves_k3s_key_unsent(two_ships):
     assert _h.test_iids_state()["k3_sent"] is None
     nc.run_k3(1.0 / 60.0, [], None)
     assert _h.test_iids_state()["k3_sent"] == -1
+
+
+def test_the_scan_logs_its_exclusions_before_it_is_marked_taken(
+        two_ships, monkeypatch):
+    """CC-5 (step_scan's order, fix round 1): the exclusions' lines
+    (native_combat._log_once, by name) run while the held scan is not yet
+    marked taken: `ok` False and `serial` -1, then set after. A ship listed
+    twice (in its set under a second name) is the `duplicate` exclusion.
+    The spy is gated on the step scan's C site counter."""
+    ship = two_ships[0]
+    ship.GetContainingSet().AddObjectToSet(ship, "ProbeDup")
+    seen = []
+    real = nc._log_once
+    at = _h.test_part_resolve_sites()["step_scan"]
+
+    def log_once(key, message):
+        if key == ("scan_excluded", "duplicate") and \
+                _h.test_part_resolve_sites()["step_scan"] > at:
+            st = _h.test_step_state()["step"]
+            seen.append((st.ok, st.serial))
+        return real(key, message)
+    monkeypatch.setattr(nc, "_log_once", log_once)
+    st = nc.step_scan()
+    assert seen == [(False, -1)], seen
+    assert st.ok is True and st.serial == _h.combat_step_serial()
