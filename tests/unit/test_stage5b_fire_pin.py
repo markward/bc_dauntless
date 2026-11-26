@@ -206,6 +206,12 @@ _NOW_C_T20K = frozenset({
     ("engine.appc.sensor_detection", "is_hidden_by_cloak"),
     ("engine.appc.sensor_detection", "concealment_at"),
 })
+#: C runtime phase 2 Task 20 slice 20-I2a: the K1 entry's launch refresh is
+#: THE LAUNCH CACHE's (native/src/host/launch_cache.h); the name is bound to
+#: its C door for the frozen K1 oracle until the slice's commit 3.
+_NOW_C_T20I2A = frozenset({
+    (_NC, "_refresh_stale_launches"),
+})
 #: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
 #: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
 #: builds the ship list _k1_system_ships built (Task 2).
@@ -497,6 +503,13 @@ def test_every_name_is_spelled_as_the_code_spells_it():
         if key in _NOW_C_T11F:
             assert getattr(obj, "__code__", None) is None, (
                 "C runtime phase 2 Task 11 fix round 1 replaced this Python "
+                "def with C", key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
+            continue
+        if key in _NOW_C_T20I2A:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 20 slice 20-I2a replaced this Python "
                 "def with C", key)
             assert getattr(_h, obj.__name__, None) is obj, (
                 "a host function", key, obj)

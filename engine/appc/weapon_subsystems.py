@@ -306,90 +306,37 @@ def _reset_projectile_module_cache() -> None:
     mod install can change what resolves, so a cached failure must not outlive
     either."""
     _projectile_modules.clear()
-    _pulse_params_cache.clear()
-    _pulse_modules.clear()
-    _tube_launch_cache.clear()
+    # The push-side caches -- a pulse script's (module_ok, launch_speed,
+    # lifetime) and its module, a torpedo script's (launch state, launch
+    # speed) -- are THE LAUNCH CACHE's, C (native/src/host/launch_cache.h;
+    # T20 slice 20-I2a, Ruling T20-9 I2-1): emptied there.
+    _host_mod.launch_cache_clear()
     # Not re-resolved here (mid mission-swap teardown): banks and ammo types
     # already built re-read their module on the next native push or K1 entry.
     native_combat.mark_pulse_stale()
 
 
-# script name -> (module_ok, launch_speed, lifetime) for the native mirror
-# (ruling P6). Cleared with _projectile_modules.
-_pulse_params_cache: dict = {}
-
-# script name -> the module those params were read from (module_ok 1 only):
-# the module a cannon's native launch carries (native_combat.
-# push_pulse_params; launch deferral, Task 3). Every K1 entry checks each
-# entry against sys.modules and re-pushes a re-imported one
-# (native_combat._refresh_stale_launches; fire control native only, M8.3).
-_pulse_modules: dict = {}
-
-# script name -> (launch state, launch speed) of a torpedo script, the per-
-# type launch cache K1's native tube launch reads (P6 extended to tubes;
-# spec 2026-11-02-combat-launch-deferral §4.1): read when an ammo type of the
-# script is loaded (native_combat.push_ammo_launch), and pushed to every
-# ammo type of that script. Cleared with _projectile_modules.
-_tube_launch_cache: dict = {}
-
-# The launch states (mirror.h ammo_launch_state).
+# The launch states (mirror.h ammo_launch_state; the launch cache's,
+# launch_cache.h: tube_launch_params is its C port, T20 slice 20-I2a).
 LAUNCH_UNCACHED, LAUNCH_CACHED, LAUNCH_UNRESOLVED = range(3)
-
-
-def tube_launch_params(mod) -> tuple:
-    """(state, launch speed) of a resolved torpedo module: LAUNCH_UNRESOLVED
-    for None (no module: the launch does not fire), else LAUNCH_CACHED
-    and the speed the kernel's launch uses (GetLaunchSpeed(), 0.0 without
-    one). What its Create does decides nothing: every launch inside the
-    deferral runs it at the boundary (rulings L1, L6). A GetLaunchSpeed that
-    raises stays uncached: its launches do not fire (a counted no-fire,
-    launch_uncached)."""
-    if mod is None:
-        return (LAUNCH_UNRESOLVED, 0.0)
-    try:
-        speed = (float(mod.GetLaunchSpeed()) if hasattr(mod, "GetLaunchSpeed")
-                 else 0.0)
-    except Exception:       # noqa: BLE001 - uncached: a no-fire
-        return (LAUNCH_UNCACHED, 0.0)
-    return (LAUNCH_CACHED, speed)
 
 
 def pulse_module_script(bank) -> str:
     """The projectile script PulseWeapon.Fire would import for `bank`: its
     property's GetModuleName(), or "" (Fire then refuses). `_property` is
     row-owned (Stage 7b): read by attribute, None when never set, so it is
-    safe while the bank is still being constructed."""
+    safe while the bank is still being constructed. (The launch cache's own
+    read is C, weapons_native.h module_script, which asks both App methods
+    as native code does; no engine code calls this one.)"""
     prop = bank.GetProperty() if hasattr(bank, "GetProperty") else None
     script = prop.GetModuleName() if (
         prop is not None and hasattr(prop, "GetModuleName")) else ""
     return script or ""
 
 
-def pulse_module_params(script) -> tuple:
-    """(module_ok, launch_speed, lifetime) for the pulse projectile `script`,
-    the values native fire control's pulse decision and launch direction
-    read (pushed to the cannon's row; missing GetLaunchSpeed reads 0.0,
-    missing GetLifetime the 8 s default). module_ok is 0 when the script is
-    empty or does not import: that cannon does not fire (k1_no_fire
-    pulse_module). Cached once per script, with the module itself
-    (_pulse_modules)."""
-    hit = _pulse_params_cache.get(script)
-    if hit is None:
-        mod, hit = _resolve_pulse_module(script)
-        _pulse_params_cache[script] = hit
-        if mod is not None:
-            _pulse_modules[script] = mod
-    return hit
-
-
-def pulse_module(script):
-    """The module `script`'s cached params were read from
-    (pulse_module_params), or None (not resolved, or not importable)."""
-    return _pulse_modules.get(script)
-
-
 def resolve_pulse_module_params(script) -> tuple:
-    """pulse_module_params without the cache: a fresh resolve."""
+    """A pulse script's (module_ok, launch_speed, lifetime), freshly
+    resolved (the launch cache's params, uncached)."""
     return _resolve_pulse_module(script)[1]
 
 

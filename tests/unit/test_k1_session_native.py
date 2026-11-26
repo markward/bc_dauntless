@@ -174,17 +174,28 @@ def test_pending_push_and_free_are_drained_first():
 
 
 def test_stale_cannon_module_is_repushed():
+    """The K1 entry's launch refresh (THE LAUNCH CACHE's, launch_cache.h;
+    T20 slice 20-I2a): a cannon module re-imported since its params were
+    read -- sys.modules no longer holds the cached one -- is re-read and the
+    cache then holds sys.modules' module; a stale window is closed by the
+    next entry."""
     def act(w, mp):
         import types
         pulse = w.firer.GetPulseWeaponSystem()
-        (script, real), = ws._pulse_modules.items()
-        mp.setitem(ws._pulse_modules, script, types.ModuleType(script))
+        (script, real), = _h.test_launch_cache()["pulse_modules"].items()
+        # Re-imported the real way: a new module object in sys.modules (the
+        # real one's functions, so the cannons still launch).
+        again = types.ModuleType(script)
+        again.__dict__.update({k: v for k, v in vars(real).items()
+                               if not k.startswith("__")})
+        mp.setitem(sys.modules, script, again)
         pulse.StartFiring(w.target)
-        fresh = ws._pulse_modules.get(script) is sys.modules.get(script)
+        fresh = (_h.test_launch_cache()["pulse_modules"].get(script)
+                 is sys.modules.get(script) is again)
         nc.mark_pulse_stale()
-        stale = nc._pulse_stale
+        stale = _h.test_launch_cache()["stale"]
         pulse.StartFiring(w.target)
-        return fresh, stale, nc._pulse_stale
+        return fresh, stale, _h.test_launch_cache()["stale"]
     run = _pair(_world(kinds=("Vorcha", "Galaxy")), act)
     assert _result(run)[0] == (("bool", True), ("bool", True),
                                ("bool", False))

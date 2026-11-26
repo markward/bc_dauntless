@@ -28,6 +28,7 @@
 #include "dauntless/combat/mirror.h"
 #include "k2_present.h"
 #include "kernel_session.h"
+#include "launch_cache.h"
 #include "native_base.h"
 #include "store_offmain.h"
 
@@ -723,10 +724,10 @@ PyObject* k2_phasers(PyObject* ships, double dt, PyObject* si, PyObject* planet_
     call_global(h.nc_d, nm("drain"), {});                   // 2
     own(co::module("engine.host_loop"));                  // 3
     Ref handles = own(dauntless::host::kbind::k2_ship_handles(ships));   // 4
-    {                                                     // 5
-        Ref stale = global(h.nc_d, nm("_pulse_stale"));
-        if (truth(stale.p)) call_global(h.nc_d, nm("refresh_stale_pulse_params"), {});
-    }
+    // 5: THE P6 WINDOW closed (the launch cache's, launch_cache.h; T20 slice
+    // 20-I2a: no longer native_combat._pulse_stale and
+    // refresh_stale_pulse_params by name).
+    if (dauntless::host::launch_cache::window_open()) dauntless::host::launch_cache::refresh_stale();
     ++g_resolve_k2;                                       // 6
     call_global(h.nc_d, nm("resolve_stale_part_slots"), {ships});
     if (Ref f = armed(Hook::K2AfterPartResolve); f.p != nullptr) call(f.p, {});

@@ -1344,6 +1344,10 @@ ALLOW = {
         ("IsAimedWeapon",), "fallback: resolve_fixed(prop, \"IsAimedWeapon\") is null"),
     (_HB + "weapons_native.cc", "weapons::pu_get_launch_speed"): (
         ("GetLaunchSpeed",), _TORP_MOD),
+    # launch_cache.cc (T20 slice 20-I2a, Ruling T20-9 I2-2): tube_launch_params'
+    # hasattr and call of the RESOLVED module object's GetLaunchSpeed.
+    (_HB + "launch_cache.cc", "launch_cache::tube_launch_params"): (
+        ("GetLaunchSpeed",), _TORP_MOD),
     (_HB + "weapons_native.cc", "weapons::b_fire_sound"): (
         ("SetPriority",), "python callee: the sound object (engine Python, plan P)"),
     (_HB + "weapons_native.cc", "weapons::py_set_register_observer"): (
@@ -1390,7 +1394,7 @@ UNRESOLVED_ALLOW = {
     (_HB + "hit_present.cc", "hit_present::dispatch"): (
         ("st().py->play_audio",), "a callout table entry (module, attribute) installed from "
                                   "Python, read at use"),
-    (_HB + "kernel_session.cc", "kernel_session::launches_stale"): (
+    (_HB + "launch_cache.cc", "launch_cache::launches_stale"): (
         ("script",), "the pulse-module table's keys (data), looked up in sys.modules"),
     (_HB + "method_getters.cc", "method_getters::install_slot"): (
         ("s",), "a SLOT row's attribute (the getter pool's data)"),
@@ -1603,13 +1607,22 @@ def test_the_parser_still_finds_the_lookups(tree_scan):
 # through `using` declarations. A file move or a lost derivation that drops
 # them fails here, not silently.
 _KERNEL_SITE_FLOORS = {
-    "native/src/host/kernel_drivers.cc": (52, 14),
-    "native/src/host/kernel_session.cc": (33, 15),
-    "native/src/host/kernel_session.h": (3, 3),
+    # (T20 slice 20-I2a: the launch cache is C, launch_cache.h -- K2's
+    # `_pulse_stale` read and refresh_stale_pulse_params call, the K1
+    # entry's `_pulse_stale` / `_pulse_modules` reads and its
+    # _refresh_stale_launches call left these three files.)
+    "native/src/host/kernel_drivers.cc": (50, 12),
+    "native/src/host/kernel_session.cc": (30, 14),
+    "native/src/host/kernel_session.h": (2, 2),
     # The render feeds (T20 slice 20-I1b): native_combat._log_once,
     # resolve_stale_part_slots and _k3_proj by name, and the three feeds'
     # callouts.
     "native/src/host/render_feeds.cc": (32, 3),
+    # The launch cache (T20 slice 20-I2a): native_combat._weapon_kind and
+    # _enabled by name, the SDK resolves and weapon_subsystems.
+    # _projectile_modules, properties.WeaponSystemProperty, App's property
+    # manager and its stores, a module's GetLaunchSpeed.
+    "native/src/host/launch_cache.cc": (16, 2),
 }
 
 

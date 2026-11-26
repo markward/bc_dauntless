@@ -249,9 +249,10 @@ def test_an_off_main_push_with_no_real_caller_is_refused():
     """T20 slice 20-F1 (Ruling T20-3 F-5): a mirror push with no real
     off-main caller is REFUSED there -- RuntimeError, nothing written or
     queued -- so the main thread's value stands. (Until 20-F1 it was queued
-    and re-read at the drain; pinned on a template's slot-0 launch,
-    push_slot0_launch.) A template's own setters refuse off the main thread
-    too (Task 7 fix round 1: tests/unit/test_properties_native.py)."""
+    and re-read at the drain; pinned on a template's slot-0 launch, the
+    launch cache's push_slot0 since T20 slice 20-I2a, launch_cache.h.) A
+    template's own setters refuse off the main thread too (Task 7 fix
+    round 1: tests/unit/test_properties_native.py)."""
     from engine.appc.properties import TorpedoSystemProperty
     nc.configure({})
     prop = TorpedoSystemProperty("Torpedoes")
@@ -262,11 +263,11 @@ def test_an_off_main_push_with_no_real_caller_is_refused():
 
     def push():
         try:
-            nc.push_slot0_launch(prop)
+            _h.launch_push_slot0(prop)
         except RuntimeError as e:
             errs.append(str(e))
     _in_thread(push)
-    assert len(errs) == 1 and "push_slot0_launch" in errs[0]
+    assert len(errs) == 1 and "launch_push_slot0" in errs[0]
     assert "off the main thread" in errs[0]
     assert nc.pending_pushes() == []
     assert _h.combat_dump(h)["slot0_launch_speed"] == before

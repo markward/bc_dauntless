@@ -271,7 +271,7 @@ def _ship_scene():
     tsys = TorpedoSystem("Queued tubes")
     tsys.SetProperty(tprop)
     tprop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
-    # A pulse cannon: push_pulse_params writes a pulse weapon's record.
+    # A pulse cannon (its launch push is C since T20 slice 20-I2a).
     from engine.appc.weapon_subsystems import PulseWeapon
     cannon = PulseWeapon("Queued cannon")
     return ship, sub, prop, pSet, ammo, tprop, cannon
@@ -295,13 +295,14 @@ _PUSHES = [
     # members.
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
-    ("push_pulse_params", lambda s: (s[6],)),
     ("resolve_part_slots", lambda s: (s[0],)),
     ("push_globals", lambda s: ()),
-    ("push_ammo_launch", lambda s: (s[4],)),
-    ("_push_ammo_row", lambda s: (s[4],)),
-    ("push_slot0_launch", lambda s: (s[5],)),
-    ("_push_slot0_row", lambda s: (s[5],)),
+    # (push_pulse_params, push_ammo_launch, _push_ammo_row,
+    # push_slot0_launch and _push_slot0_row left with T20 slice 20-I2a: the
+    # launch cache is C, launch_cache.h, and each of its doors refuses off
+    # the main thread first --
+    # tests/unit/test_kernel_drivers_native.py
+    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
 ]
 
 
@@ -312,7 +313,6 @@ def test_each_listed_push_is_refused_off_the_main_thread(monkeypatch, name,
     off-main caller (its C callers refuse first), so called off the main
     thread it raises RuntimeError before anything is written or queued.
     (Until 20-F1 each was queued and re-run at the drain.)"""
-    monkeypatch.setattr(nc, "_pulse_params", lambda _b: (0, 0.0, 0.0))
     scene = _ship_scene()
     try:
         fn = getattr(nc, name)

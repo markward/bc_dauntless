@@ -575,7 +575,9 @@ def test_pulse_cache_reset_is_lazy_and_a_fresh_resolve_sees_the_module(
     # A reset only clears and marks stale: nothing is re-resolved mid-teardown.
     from engine.appc import weapon_subsystems as ws
     ws._reset_projectile_module_cache()
-    assert ws._pulse_params_cache == {}
+    # The params cache is THE LAUNCH CACHE's (launch_cache.h; T20 slice
+    # 20-I2a): emptied by the reset.
+    assert _h.test_launch_cache()["pulse_params"] == {}
     assert float(_dump(cannon)["launch_speed"]).hex() == real.hex()
     nc.refresh_stale_pulse_params()
     assert float(_dump(cannon)["launch_speed"]).hex() == (real + 1.0).hex()
@@ -621,12 +623,14 @@ def _fresh_tube(script):
     from engine.appc import weapon_subsystems as ws
     if not script:
         return (ws.LAUNCH_UNRESOLVED, 0.0)
-    return ws.tube_launch_params(ws._resolve_projectile_module(script))
+    # tube_launch_params is C (launch_cache.h; T20 slice 20-I2a, Ruling
+    # T20-9 I2-2): its TEST-ONLY binding, over a fresh resolve.
+    return _h.test_tube_launch_params(ws._resolve_projectile_module(script))
 
 
 def _k1_entry(ships):
     """One K1 session over `ships` (a K1 entry: it re-reads a stale launch
-    cache first, native_combat._refresh_stale_launches)."""
+    cache first, the launch cache's refresh, launch_cache.h)."""
     from engine.appc import effect_queue as eq
     from engine.core import step_memo
     with eq.scope(), step_memo.combat_step():

@@ -224,7 +224,8 @@ def test_tube_without_ammo_type_fires_slot0_script(tmp_path, monkeypatch):
 # ── M8.3: a stale launch cache ───────────────────────────────────────────────
 # No Python runs inside a K1 session (fire control native only, M3), so a
 # cache goes stale only between sessions: the next K1 entry re-pushes it
-# (_refresh_stale_launches) -- never a hand-back, never a no-fire.
+# (the launch cache's refresh, launch_cache.h) -- never a hand-back, never a
+# no-fire.
 
 def _pump(ships):
     """One pump session over `ships` in the tick's scope."""
@@ -263,7 +264,9 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
             cannons.SetForceUpdate(1)       # the walk tries this tick
             _h.combat_k1_reset_counts()
             _pump([galaxy, vorcha])
-            assert ws.pulse_module(script) is new
+            # THE LAUNCH CACHE's module of the script (launch_cache.h; T20
+            # slice 20-I2a): the re-imported one.
+            assert _h.test_launch_cache()["pulse_modules"].get(script) is new
             c = nc.counts()
             assert c["k1_logged"]["pulse_launch"] >= 1, c["k1_logged"]
             assert created and set(created) == {"new"}, created
@@ -290,7 +293,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             script = ammo.GetTorpedoScript()
             torps.StartFiring(ahead)
             ws._reset_projectile_module_cache()     # between sessions
-            assert script not in ws._tube_launch_cache
+            assert script not in _h.test_launch_cache()["tube"]
             row = _h.combat_dump(handle_of(ammo))
             assert row["ammo_launch_state"] == ws.LAUNCH_CACHED  # as it was
             w.clock[0] += 1.0
@@ -300,7 +303,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             _h.combat_k1_reset_counts()
             fired = len(launches.torps)
             _pump([galaxy])
-            assert script in ws._tube_launch_cache  # re-read at the entry
+            assert script in _h.test_launch_cache()["tube"]  # re-read at the entry
             row = _h.combat_dump(handle_of(ammo))
             assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
             c = nc.counts()

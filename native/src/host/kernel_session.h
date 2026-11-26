@@ -13,7 +13,8 @@
 //   * the entry's pieces (_k1_entry): require_configured (native_combat.
 //     _require_live's RuntimeError and text), drain_due (a recorded row
 //     free, native_base.h, or a non-empty off-main queue, offmain_queue.h),
-//     launches_stale, parts_stale, and `entry` itself;
+//     launches_stale (the launch cache's, launch_cache.h; T20 slice 20-I2a),
+//     parts_stale, and `entry` itself;
 //   * the clocks (_k1_clocks' replicas): weapons_now, memo_active,
 //     drift_now;
 //   * the K1 compute stack (_k1_compute_enter / _exit): compute_enter,
@@ -38,6 +39,7 @@
 
 #include "dauntless/combat/mirror.h"
 #include "effect_drain.h"
+#include "launch_cache.h"
 #include "pyhelp.h"
 
 namespace dauntless::host::kernel_session {
@@ -162,7 +164,8 @@ void require_configured(Host& h);
 // non-empty off-main queue (offmain_queue.h).
 bool drain_due();
 
-// Whether _refresh_stale_launches() has anything to do.
+// Whether the launch cache's K1 refresh has anything to do (launch_cache.h
+// launches_stale).
 bool launches_stale(Host& h);
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
@@ -197,10 +200,10 @@ Clocks entry(Host& h, ShipsOf&& ships_of) {
     // The callees' names interned here, each once (a literal the source
     // guard resolves in this file; Host's are kernel_session.cc's).
     static PyObject* const n_drain = pyhelp::intern("drain");
-    static PyObject* const n_refresh = pyhelp::intern("_refresh_stale_launches");
     static PyObject* const n_resolve = pyhelp::intern("resolve_stale_part_slots");
     if (drain_due()) call_global(h.nc_d, n_drain, {});
-    if (launches_stale(h)) call_global(h.nc_d, n_refresh, {});
+    // The launch cache's refresh is C (launch_cache.h; T20 slice 20-I2a).
+    if (launches_stale(h)) dauntless::host::launch_cache::refresh_stale_launches();
     if (parts_stale(h)) {
         Ref ships = ships_of();
         call_global(h.nc_d, n_resolve, {ships.p});

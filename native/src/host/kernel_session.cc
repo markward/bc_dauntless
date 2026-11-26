@@ -11,6 +11,7 @@
 
 #include "combat_write_apply.h"
 #include "effect_drain.h"
+#include "launch_cache.h"
 #include "native_base.h"
 #include "offmain_queue.h"
 #include "sensor_queries.h"
@@ -176,26 +177,11 @@ void require_configured(Host& h) {
     throw py::error_already_set();
 }
 
-// Whether _refresh_stale_launches() has anything to do.
-bool launches_stale(Host& h) {
-    Ref stale = global(h.nc_d, h.s_pulse_stale);
-    if (stale.p != Py_False) return true;
-    Ref mods = own(PyObject_GetAttr(h.ws, h.s_pulse_modules));
-    PyObject* sys_modules = PySys_GetObject("modules");  // borrowed
-    if (!PyDict_CheckExact(mods.p) || sys_modules == nullptr || !PyDict_CheckExact(sys_modules))
-        return true;
-    Py_ssize_t pos = 0;
-    PyObject *script, *mod;
-    while (PyDict_Next(mods.p, &pos, &script, &mod)) {
-        PyObject* cur = PyDict_GetItemWithError(sys_modules, script);  // borrowed
-        if (cur == nullptr) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            cur = Py_None;
-        }
-        if (cur != mod) return true;
-    }
-    return false;
-}
+// Whether the launch cache's K1 refresh has anything to do: THE LAUNCH
+// CACHE's own check (launch_cache.h launches_stale; T20 slice 20-I2a: its
+// state is C, no longer native_combat._pulse_stale and weapon_subsystems.
+// _pulse_modules read in place).
+bool launches_stale(Host&) { return dauntless::host::launch_cache::launches_stale(); }
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
 // early outs, read in place). Called past require_configured.

@@ -48,8 +48,8 @@
 // the C function the method table installed (resolve_fixed); a patch or
 // subclass override changes Python callers only. SDK-forced and not-yet-
 // native Python is called out to, by name at each call: native_combat's K1
-// SDK routes (k1_can_fire, k1_fire, k1_dumb_fire, push_pulse_params,
-// push_ammo_launch; the bridge, Task 20), weapon_subsystems' module helpers
+// SDK routes (k1_can_fire, k1_fire, k1_dumb_fire; the bridge, Task 20; the
+// launch pushes are C, launch_cache.h), weapon_subsystems' module helpers
 // (_game_time, the projectile module resolution), the sound manager,
 // projectiles.register (a charge watcher's crossings are its C walk,
 // watcher_native.h fire_crossed), dev_mode, subsystems.subsystem_world_position
@@ -217,6 +217,13 @@ PyObject* tt_reload_slot_progress(PyObject* self, PyObject*);
 // geometry's dict). NEW / 0, or nullptr / -1.
 PyObject* member_get(PyObject* sub, const char* name);
 int member_set(PyObject* sub, const char* name, PyObject* value);
+
+// The projectile script PulseWeapon.Fire would import for a pulse cannon
+// (weapon_subsystems.pulse_module_script as native code reads it; the launch cache's
+// read, launch_cache.h): its property's GetModuleName(), or "" -- both App
+// methods as native code calls them (a patch is not honoured; a test
+// double is asked by attribute). NEW, or nullptr with the error.
+PyObject* module_script(PyObject* bank);
 
 // ── Shared with host_bindings.cc's StartFiring (namespace startfire) ──────
 // The engage's writes, on a ShipSubsystem's record (refused off the main

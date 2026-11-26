@@ -9,7 +9,7 @@
 //
 //   THE AMMO RECORD. Its counts -- `_unlimited`, `_available`,
 //   `_max_torpedoes` -- and its launch cache (`ammo_launch_state`,
-//   `ammo_launch_speed`, native_combat.push_ammo_launch's) are its Ammo
+//   `ammo_launch_speed`, the launch cache's: launch_cache.h) are its Ammo
 //   mirror row's (dauntless/combat/mirror.h AmmoRow) while it has one: what
 //   K1 reads and writes (a launch's AddAvailable(-1), the fire gate's
 //   finite check). The deleted native_combat.OwnedScalar descriptors held
@@ -29,9 +29,9 @@
 //   `_script` stay Python objects in the instance dict (the SDK's own
 //   values); the C methods read and write them there.
 //
-// Engine Python called out, by name at call time: native_combat.
-// push_ammo_launch (the launch cache's resolve of the projectile module),
-// the module found in sys.modules (imported only when absent).
+// SetTorpedoScript's launch push is the launch cache's C push_ammo
+// (launch_cache.h; T20 slice 20-I2a), which calls the SDK projectile
+// module's resolve out by name.
 //
 // THREADS -- THE MAIN-THREAD RULE (as objects_native.h): every write of the
 // record -- each C setter, ammo_init, the raw test writer -- is refused off

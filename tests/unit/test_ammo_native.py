@@ -183,24 +183,35 @@ def test_an_off_main_add_on_an_unlimited_type_is_refused():
 
 
 def test_set_torpedo_script_runs_no_import(monkeypatch):
-    """SetTorpedoScript reaches native_combat.push_ammo_launch through
-    sys.modules (fix round 2, T11-R3 extended): no builtins.__import__ of
-    the module per call. The push still runs, by name at call time."""
+    """SetTorpedoScript pushes the type's launch through THE LAUNCH CACHE's
+    C push (launch_cache.h push_ammo; T20 slice 20-I2a: no longer
+    native_combat.push_ammo_launch by name), so no builtins.__import__ of
+    native_combat runs per call (fix round 2, T11-R3 extended). The push
+    still runs: the new script is resolved (one SDK resolve callout, by
+    name), cached, and the row reads it cached at its launch speed."""
+    import importlib
+    script = "Tactical.Projectiles.QuantumTorpedo"
     a = TorpedoAmmoType("Photon", max_torpedoes=4)
-    seen, pushed = [], []
-    real_import, real_push = builtins.__import__, nc.push_ammo_launch
+    h = _h.handle_of(a)
+    assert _h.combat_dump(h)["ammo_launch_state"] == ws.LAUNCH_UNRESOLVED
+    resolves = _h.test_launch_cache()["resolves"]
+    seen = []
+    real_import = builtins.__import__
 
     def spy(name, *args, **kw):
         seen.append(name)
         return real_import(name, *args, **kw)
-    monkeypatch.setattr(nc, "push_ammo_launch",
-                        lambda x: pushed.append(x) or real_push(x))
     monkeypatch.setattr(builtins, "__import__", spy)
-    a.SetTorpedoScript("Tactical.Projectiles.QuantumTorpedo")
+    a.SetTorpedoScript(script)
     monkeypatch.setattr(builtins, "__import__", real_import)
     assert "engine.appc.native_combat" not in seen
-    assert pushed == [a]
-    assert a.GetTorpedoScript() == "Tactical.Projectiles.QuantumTorpedo"
+    assert _h.test_launch_cache()["resolves"] == resolves + 1
+    assert script in _h.test_launch_cache()["tube"]
+    row = _h.combat_dump(h)
+    assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
+    speed = float(importlib.import_module(script).GetLaunchSpeed())
+    assert float(row["ammo_launch_speed"]).hex() == speed.hex()
+    assert a.GetTorpedoScript() == script
 
 
 def test_a_member_write_lands_in_the_row_its_conversion_registered():

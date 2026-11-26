@@ -7,6 +7,7 @@
 // A record pointer is never held across a call into Python (any Python may
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
+#include "launch_cache.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "torpedoes_native.h"
@@ -1271,14 +1272,51 @@ PyObject* pb_can_hit(PyObject* self, PyObject* point) {
 }
 
 // PulseWeapon.SetProperty: ShipSubsystem's, then the projectile module's
-// launch values for the native mirror (native_combat.push_pulse_params).
+// launch values for the native mirror (the launch cache's push_pulse,
+// launch_cache.h; T20 slice 20-I2a: a C call, no longer
+// native_combat.push_pulse_params by name).
 PyObject* pu_set_property(PyObject* self, PyObject* prop) {
     // sub::set_property checks the main thread first (nothing written or
     // pushed off it).
     Ref r(sub::set_property(self, prop));
     if (!r) return nullptr;
-    Ref p(mcall(NC, "push_pulse_params", {self}));
-    return p ? none() : nullptr;
+    return launch_cache::push_pulse_c(self) < 0 ? nullptr : none();
+}
+
+// The projectile script PulseWeapon.Fire would import for `bank`
+// (weapons_native.h module_script; weapon_subsystems.pulse_module_script
+// read as native code reads it): `bank.GetProperty() if hasattr(bank, "GetProperty")
+// else None`, then `prop.GetModuleName()` when the property is not None and
+// has one, else "", then `script or ""`. Both are App methods asked as
+// native code asks them (THE RULE: ncall0 / has, method_table::
+// resolve_fixed; a test double's by attribute): a patched GetModuleName is
+// not honoured (Ruling T20-9 I2-4, Option A). NEW, or nullptr.
+PyObject* module_script(PyObject* bank) {
+    Ref prop;
+    const int hp = has(bank, "GetProperty");
+    if (hp < 0) return nullptr;
+    if (hp) {
+        prop.reset(ncall0(bank, "GetProperty"));
+        if (!prop) return nullptr;
+    } else {
+        prop.reset(Py_NewRef(Py_None));
+    }
+    Ref script;
+    int hm = 0;
+    if (prop.get() != Py_None) {
+        hm = has(prop.get(), "GetModuleName");
+        if (hm < 0) return nullptr;
+    }
+    if (hm) {
+        script.reset(ncall0(prop.get(), "GetModuleName"));
+        if (!script) return nullptr;
+    } else {
+        script.reset(PyUnicode_FromString(""));
+        if (!script) return nullptr;
+    }
+    const int t = PyObject_IsTrue(script.get());
+    if (t < 0) return nullptr;
+    return t ? script.release() : PyUnicode_FromString("");
 }
 
 // PulseWeapon.GetLaunchSpeed: the projectile module's GetLaunchSpeed().

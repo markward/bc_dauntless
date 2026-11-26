@@ -17,8 +17,9 @@
 //      point, ruling R2: its off-main drains run before its early-out);
 //   3. engine.host_loop imported when it is not;
 //   4. the ships' Object handles (combat_k2_scan_rows: -1 no row);
-//   5. native_combat.refresh_stale_pulse_params(), by name, while
-//      native_combat._pulse_stale is truthy;
+//   5. THE P6 WINDOW closed while it is open (launch_cache.h
+//      refresh_stale, a C call; native_combat.refresh_stale_pulse_params
+//      by name until T20 slice 20-I2a);
 //   6. native_combat.resolve_stale_part_slots(ships), by name (a step
 //      boundary), then the TEST-ONLY hook "k2.after_part_resolve";
 //   7. the drain's presentation constants (hit_feedback.shield_impact_
@@ -172,6 +173,9 @@ pybind11::tuple beam_feed(pybind11::handle ships, const pybind11::dict& ctx);
 pybind11::tuple torpedo_feed(const pybind11::dict& ctx);
 std::size_t set_dynamic_lights_budgeted(const pybind11::list& emitters,
                                         const pybind11::tuple& caps);
+// combat_set_launch_module(row, module): None drops the row's module; a
+// row no longer live is ignored (the launch cache, launch_cache.h).
+void set_launch_module(std::int64_t row, PyObject* module);
 
 }  // namespace dauntless::host::kbind
 

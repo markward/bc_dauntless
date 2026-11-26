@@ -36,8 +36,11 @@ def spawned(monkeypatch):
 def _launch_speed():
     """The stock photon's launch speed (the fixture tubes' slot-0 script),
     as the launch cache holds it."""
+    import _dauntless_host as _h
     mod = ws._resolve_projectile_module("Tactical.Projectiles.PhotonTorpedo")
-    return ws.tube_launch_params(mod)[1]
+    # tube_launch_params is C (launch_cache.h; T20 slice 20-I2a, Ruling
+    # T20-9 I2-2): its TEST-ONLY binding.
+    return _h.test_tube_launch_params(mod)[1]
 
 
 def _fire_and_capture(spawned, tube_direction, tube_right, ship_vel,

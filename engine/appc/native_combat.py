@@ -614,19 +614,11 @@ def reset() -> None:
     for k in _dmg_refusals:
         _dmg_refusals[k] = 0
     _dmg_ctx[0] = None
-    global _pulse_stale
-    if _pulse_stale and _enabled is True:
-        # The stale window is closed with no refresh (a test's reset): every
-        # property template, which outlives the reset (C runtime phase 2
-        # Task 7), reads the launch cache as it stands, resolving nothing
-        # (a script the cache has not learned again reads uncached until
-        # _cache_tube_launch learns it: _push_slot0_rows_of).
-        for h, obj in row_objects():
-            if ((h >> _KIND_SHIFT) == _kind("Property")
-                    and _h.handle_of(obj) == h
-                    and _is_weapon_system_property(obj)):
-                _push_slot0_row(obj)
-    _pulse_stale = False
+    # THE P6 WINDOW closed with no refresh (a test's reset; the launch
+    # cache's, launch_cache.h): with the mirror live, every property
+    # template, which outlives the reset (C runtime phase 2 Task 7), reads
+    # the launch cache as it stands, resolving nothing.
+    _h.launch_close_window()
     # Unconditional, as counts() reads them: the sensor counts are C's own
     # and need no other binding.
     _h.sensor_reset_counts()
@@ -2086,232 +2078,24 @@ def push_mount_order(ship) -> None:
     bump_part_gen()
 
 
-@_main_only("push_pulse_params")
-def push_pulse_params(bank) -> None:
-    """A pulse weapon's projectile module, resolved by Python (ruling P6):
-    module_ok, launch_speed and lifetime, cached per script in
-    weapon_subsystems (cleared with the projectile module cache), and the
-    module itself, which a kernel SPAWN of the cannon's carries (launch
-    deferral, Task 3)."""
-    if _pulse_stale:
-        refresh_stale_pulse_params()
-    h = _h.handle_of(bank)
-    if h is None:
-        return
-    ok, speed, life = _pulse_params(bank)
-    # Set before module_ok, the state that lets the kernel launch.
-    from engine.appc import weapon_subsystems as ws
-    _h.combat_set_launch_module(
-        h, ws.pulse_module(ws.pulse_module_script(bank)) if ok else None)
-    _call(bank, _h.combat_set_i, h, _fid("module_ok"), ok)
-    if _h.handle_of(bank) is not None:
-        _call(bank, _h.combat_set_f, h, _fid("launch_speed"), speed)
-    if _h.handle_of(bank) is not None:
-        _call(bank, _h.combat_set_f, h, _fid("lifetime"), life)
-
-
-def _pulse_params(bank) -> tuple:
-    from engine.appc import weapon_subsystems as ws
-    return ws.pulse_module_params(ws.pulse_module_script(bank))
-
-
-#: The projectile module cache was reset (mission swap) and the pulse banks
-#: already built have not re-read their module yet.
-_pulse_stale = False
-
-
-def mark_pulse_stale() -> None:
-    """weapon_subsystems._reset_projectile_module_cache ran. Nothing is
-    resolved now (the SDK tree may be half reloaded); the next push, the
-    next K1 entry (_refresh_stale_launches: a K1 decision reads the params,
-    and Python's Fire would read the module at that moment) or
-    refresh_stale_pulse_params (GameLoop.tick) re-reads every built bank,
-    ammo type and torpedo property. Until then -- a reset made by Python
-    run in the middle of a K1 session, THE P6 WINDOW -- every row keeps the
-    launch it holds and the kernel launches from it (fire control native
-    only, M8.3: the cache is out of date, the shot is not impossible: not a
-    hand-back, not a no-fire)."""
-    global _pulse_stale
-    _pulse_stale = True
-
-
-# ── The per-type launch cache (launch deferral; P6 extended to tubes) ────────
-# Spec docs/superpowers/specs/2026-11-02-combat-launch-deferral-design.md
-# §4.1. K1 makes a tube's launch natively only from an ammo type whose
-# script's launch Python has cached (weapon_subsystems._tube_launch_cache):
-# its state (cached / unresolved) and launch speed, pushed to every
-# Ammo row of that script. Read when the type is loaded (push_ammo_launch:
-# its creation, SetTorpedoScript, the re-read after a cache reset) through
-# weapon_subsystems._resolve_projectile_module and tube_launch_params. A
-# type not cached does not fire (K1LaunchWhy::Uncached, a no-fire): a
-# GetLaunchSpeed that raises. Forgotten with the projectile module cache
-# (mark_pulse_stale) and re-read at the next K1 entry.
-
-def _ammo_launch(ammo) -> tuple:
-    """(ammo_launch_state, ammo_launch_speed) for an ammo type: its
-    script's cached launch, (0, 0.0) not cached yet, unresolved when it has
-    no script (its launch then does not fire: a no-fire, M6)."""
-    from engine.appc import weapon_subsystems as ws
-    script = ammo.__dict__.get("_script")
-    if not script:
-        return (ws.LAUNCH_UNRESOLVED, 0.0)
-    return ws._tube_launch_cache.get(script, (ws.LAUNCH_UNCACHED, 0.0))
-
-
-def _ammo_module(ammo, state):
-    """The module a cached ammo type's launches use (the one Python's launch
-    of its script resolved), else None."""
-    from engine.appc import weapon_subsystems as ws
-    if state != ws.LAUNCH_CACHED:
-        return None
-    return ws._projectile_modules.get(ammo.__dict__.get("_script"))
-
-
-@_main_only("push_ammo_launch")
-def push_ammo_launch(ammo) -> None:
-    """Push the ammo type's launch (_ammo_launch) at its creation, a new
-    script, a cache re-read: its script's launch is cached first
-    (_cache_tube_launch), so the row is pushed cached."""
-    # A type built mid-swap (_pulse_stale: the SDK tree half reloaded)
-    # resolves its module now, memoizing a failed import earlier than its
-    # first launch would; the next swap's reset clears it.
-    if _pulse_stale:
-        refresh_stale_pulse_params()    # re-pushes every type, this one too
-    _cache_tube_launch(ammo.__dict__.get("_script"))
-    _push_ammo_row(ammo)
-
-
-def _cache_tube_launch(script) -> None:
-    """Cache torpedo `script`'s launch, resolved as Python's launch resolves
-    it (_resolve_projectile_module: an unimportable script is the stock
-    photon, None when that fails too; it catches every import error itself,
-    and tube_launch_params a raising GetLaunchSpeed, so loading never
-    breaks). An uncached answer (that raise) is not stored, so the next
-    re-read tries again."""
-    from engine.appc import weapon_subsystems as ws
-    if script and script not in ws._tube_launch_cache:
-        launch = ws.tube_launch_params(ws._resolve_projectile_module(script))
-        if launch[0] != ws.LAUNCH_UNCACHED:
-            ws._tube_launch_cache[script] = launch
-            _push_slot0_rows_of(script)
-
-
-def _push_slot0_rows_of(script) -> None:
-    """The cache learned `script`'s launch: every live weapon system
-    template whose slot 0 names it reads it now (C runtime phase 2 Task 7:
-    a template outlives a cache reset, so one left uncached by it --
-    forget_rows, a session's earlier cache -- follows the cache, as each
-    fresh row of it was pushed from the cache before)."""
-    for h, obj in row_objects():
-        if ((h >> _KIND_SHIFT) == _kind("Property")
-                and _h.handle_of(obj) == h
-                and _is_weapon_system_property(obj)
-                and _h.property_torpedo_script(obj, 0) == script):
-            _push_slot0_row(obj)
-
-
-@_main_only("_push_ammo_row")
-def _push_ammo_row(ammo) -> None:
-    """Push the ammo type's launch as cached now, resolving nothing."""
-    h = _h.handle_of(ammo)
-    if h is None:
-        return
-    state, speed = _ammo_launch(ammo)
-    # The module a kernel SPAWN of this type carries (its fire-time
-    # module), set before the state that lets the kernel launch.
-    _h.combat_set_launch_module(h, _ammo_module(ammo, state))
-    _call(ammo, _h.combat_set_i, h, _fid("ammo_launch_state"), state)
-    if _h.handle_of(ammo) is not None:
-        _call(ammo, _h.combat_set_f, h, _fid("ammo_launch_speed"),
-              float(speed))
-
-
-def _is_weapon_system_property(prop) -> bool:
-    from engine.appc.properties import WeaponSystemProperty
-    return isinstance(prop, WeaponSystemProperty)
-
-
-def _slot0_launch(prop) -> tuple:
-    """(slot0_launch_state, slot0_launch_speed, module) of a weapon system
-    property: its slot-0 script's cached launch -- the script the kernel
-    launches for a tube with no ammo type
-    (`parent.GetProperty().GetTorpedoScript(0)`; fire control native only,
-    M8.2) -- unresolved when it has none (the launch does not fire). The
-    script is read from the template's record (property_torpedo_script: no
-    patch of GetTorpedoScript is consulted)."""
-    from engine.appc import weapon_subsystems as ws
-    script = _h.property_torpedo_script(prop, 0)
-    if not script:
-        return (ws.LAUNCH_UNRESOLVED, 0.0, None)
-    state, speed = ws._tube_launch_cache.get(script,
-                                             (ws.LAUNCH_UNCACHED, 0.0))
-    mod = (ws._projectile_modules.get(script)
-           if state == ws.LAUNCH_CACHED else None)
-    return (state, speed, mod)
-
-
-@_main_only("push_slot0_launch")
-def push_slot0_launch(prop) -> None:
-    """Resolve a weapon system property's slot-0 launch (_slot0_launch) and
-    write it into the template's record, its script's launch cached first
-    (_cache_tube_launch, as an ammo type's): SDK-forced Python -- the
-    resolve imports the SDK projectile module. Called by the template's C
-    SetTorpedoScript(0, ...) (properties_native.h) and by a cache re-read
-    (refresh_pulse_params)."""
-    if not _is_weapon_system_property(prop):
-        return
-    _cache_tube_launch(_h.property_torpedo_script(prop, 0))
-    _push_slot0_row(prop)
-
-
-@_main_only("_push_slot0_row")
-def _push_slot0_row(prop) -> None:
-    """Write the property's slot-0 launch as cached now, resolving nothing."""
-    h = _h.handle_of(prop)
-    if h is None:
-        return
-    state, speed, mod = _slot0_launch(prop)
-    # The module a kernel SPAWN of this launch carries, set before the
-    # state that lets the kernel launch.
-    _h.combat_set_launch_module(h, mod)
-    # The template's own record (C runtime phase 2 Task 7 fix round 2):
-    # written through its property binding, never the mirror's generic
-    # setters -- the mirror's push channel, silent while it is off.
-    _h.property_set_slot0(prop, state, float(speed))
-
-
-def _refresh_stale_launches() -> None:
-    """Every K1 entry's re-push of a stale launch cache (fire control native
-    only, M8.3): the projectile-cache reset's re-read
-    (refresh_stale_pulse_params), and a cannon module re-imported since its
-    params were read -- `sys.modules` no longer holds the module the
-    cannons' launches carry (the cannon decision imported its script
-    at every shot) -- whose script is read again and pushed to every cannon
-    of it. Between the staleness and this (Python run in the middle of a
-    session) the kernel launches from the cache it has. Neither is a
-    no-fire, and neither is counted."""
-    if _pulse_stale:
-        refresh_stale_pulse_params()
-    from engine.appc import weapon_subsystems as ws
-    modules = sys.modules
-    stale = None
-    for script, mod in ws._pulse_modules.items():
-        if modules.get(script) is not mod:
-            if stale is None:
-                stale = []
-            stale.append(script)
-    if stale is None:
-        return
-    for script in stale:
-        ws._pulse_modules.pop(script, None)
-        ws._pulse_params_cache.pop(script, None)
-    stale = set(stale)
-    for h, obj in row_objects():
-        if (_h.handle_of(obj) == h
-                and (h >> _KIND_SHIFT) == _kind("Subsystem")
-                and _weapon_kind(obj) == 6
-                and ws.pulse_module_script(obj) in stale):
-            push_pulse_params(obj)
+# ── THE LAUNCH CACHE (native/src/host/launch_cache.h; T20 slice 20-I2a) ─────
+# The per-type launch cache K1's native launches read (launch deferral, P6
+# extended to tubes; spec docs/superpowers/specs/2026-11-02-combat-launch-
+# deferral-design.md §4.1) is C: its three caches (the deleted
+# weapon_subsystems._tube_launch_cache, _pulse_params_cache, _pulse_modules),
+# THE P6 WINDOW (the deleted _pulse_stale) and every push of it. The SDK
+# projectile import stays Python (weapon_subsystems._resolve_projectile_module
+# / _resolve_pulse_module), called out by name only on a cache miss. These
+# names stay bound to the C doors (CC-1): weapon_subsystems, GameLoop.tick
+# and _push_extras call them by attribute.
+push_ammo_launch = _h.launch_push_ammo
+mark_pulse_stale = _h.launch_mark_stale
+refresh_stale_pulse_params = _h.launch_refresh_stale
+# The K1 entry's refresh is C (kernel_session.h entry calls it directly);
+# the name stays bound for the frozen K1 oracle, which reads native_combat's
+# live globals (tests/helpers/start_firing_oracle.py _k1_entry), until
+# 20-I2a commit 3 binds it in the oracle's own globals (CC-2).
+_refresh_stale_launches = _h.launch_refresh_stale_launches
 
 
 # The ship row's `arriving` flag (Weapon.FireDumb's warp-in hold) is C since
@@ -2320,61 +2104,6 @@ def _refresh_stale_launches() -> None:
 # MAIN-THREAD RULE first (refused off it, nothing queued). This name stays as
 # the alias ships_native.cc's slot write calls by name (20-I3 repoints it).
 push_arriving = _h.warp_push_arriving
-
-
-def refresh_stale_pulse_params() -> None:
-    global _pulse_stale
-    if _pulse_stale:
-        _pulse_stale = False
-        refresh_pulse_params()
-
-
-def refresh_pulse_params() -> None:
-    """Every pulse bank, ammo type and torpedo property already built
-    re-reads its module -- a property template only while the game can
-    still reach it (_reachable_templates)."""
-    rows = row_objects()
-    reachable = _reachable_templates(rows)
-    for h, obj in rows:
-        if _h.handle_of(obj) != h:
-            continue
-        k = h >> _KIND_SHIFT
-        if k == _kind("Subsystem") and _weapon_kind(obj) == 6:
-            push_pulse_params(obj)
-        elif k == _kind("Ammo"):
-            push_ammo_launch(obj)
-        elif k == _kind("Property") and h in reachable:
-            push_slot0_launch(obj)
-
-
-def _reachable_templates(rows) -> set:
-    """The handles of the property templates the game can still reach: the
-    `_property` of every live subsystem row, and every template the property
-    manager holds (local and global). C runtime phase 2 Task 7 fix round 3:
-    a template is a native object that lives as long as Python holds it,
-    and the SDK holds the last load's templates of every hardpoint script in
-    that script's cached module (loadspacehelper.CreateShip reload()s it
-    after ClearLocalTemplates) -- an orphan nothing can launch from. Its
-    slot-0 script is not re-resolved (a re-import, and a missing-module
-    announcement, for an earlier mission's ship); a reachable template
-    always is. A template that becomes reachable again only through the
-    manager (a later FindByName) is in the manager's set, so it is covered."""
-    out = set()
-    sub = _kind("Subsystem")
-    fid = _fid("_property")
-    for h, obj in rows:
-        if (h >> _KIND_SHIFT) == sub and _h.handle_of(obj) == h:
-            t = _h.combat_get_ref(h, fid)
-            if t >= 0:
-                out.add(t)
-    import App
-    mgr = getattr(App, "g_kModelPropertyManager", None)
-    for store in (getattr(mgr, "_local", None), getattr(mgr, "_global", None)):
-        for prop in (store or {}).values():
-            t = _h.handle_of(prop)
-            if t is not None:
-                out.add(t)
-    return out
 
 
 def _push_extras(obj, h) -> None:
@@ -2443,7 +2172,7 @@ def _push_all(obj, h) -> None:
     if (_h.handle_of(obj) is not None and (h >> _KIND_SHIFT) not in _ai_kinds()
             and (h >> _KIND_SHIFT) == _kind("Subsystem")
             and _weapon_kind(obj) == 6):
-        push_pulse_params(obj)
+        _h.launch_push_pulse(obj)
 
 
 @_main_only("reclassify")
@@ -3290,8 +3019,9 @@ def _k1_entry(ships) -> tuple:
     boundary: hits, deaths and damage may have bumped the generation; a
     resolution that raised is retried, M8.4). Returns the clocks. A call
     before configure() fails loudly. C since Stage 5b Task 2: each step is
-    called only when it has work (drain, _refresh_stale_launches,
-    resolve_stale_part_slots), the clocks are _k1_clocks' replicas."""
+    called only when it has work (drain, the launch cache's refresh --
+    launch_cache.h, T20 slice 20-I2a -- resolve_stale_part_slots), the
+    clocks are _k1_clocks' replicas."""
     return _h.combat_k1_session_entry(ships)
 
 

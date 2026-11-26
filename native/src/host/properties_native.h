@@ -83,6 +83,12 @@ int install(PyObject* module);
 // property template (the caller makes the Python call); -1 with an error.
 int max_condition_value(PyObject* prop, PyObject** out);
 
+// property_set_slot0(prop, state, speed)'s body: the template's slot-0
+// launch written into its record (TypeError for a non-template; the main-
+// thread rule, THE COMPUTE TRIPWIRE). The launch cache's write
+// (launch_cache.h; T20 slice 20-I2a). None (NEW), or nullptr with the error.
+PyObject* set_slot0(PyObject* prop, PyObject* state, PyObject* speed);
+
 // ── The method table's C functions (methods/property.def) ───────────────────
 // Declared by the templates and functions in properties_native.cc; the .def
 // names them as properties::<fn>. Calling conventions: METH_NOARGS getters

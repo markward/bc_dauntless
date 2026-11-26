@@ -32,6 +32,7 @@
 #include "kernel_session.h"
 #include "kernel_drivers.h"
 #include "render_feeds.h"
+#include "launch_cache.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
 #include "objects_native.h"
@@ -16726,6 +16727,23 @@ std::size_t set_dynamic_lights_budgeted(const py::list& emitters, const py::tupl
     return g_dynamic_lights.size();
 }
 
+// combat_set_launch_module(row, module): the module a row's launch resolved
+// to (k1_launch_modules), None dropping it; a handle no longer live is
+// ignored (nothing would ever release its entry: combat_unregister has
+// run). The launch cache (launch_cache.h) calls this body directly (T20
+// slice 20-I2a).
+void set_launch_module(std::int64_t row, PyObject* module) {
+    if (!cb::mirror().valid(row)) return;
+    auto& t = k1_launch_modules();
+    PyObject* old = nullptr;
+    if (auto it = t.find(row); it != t.end()) {
+        old = it->second;
+        t.erase(it);
+    }
+    if (module != Py_None) t[row] = Py_NewRef(module);
+    Py_XDECREF(old);
+}
+
 }  // namespace dauntless::host::kbind
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -22455,6 +22473,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::kernel_drivers::install(m);
     // THE RENDER FEEDS (render_feeds.h; T20 slice 20-I1b).
     dauntless::host::render_feeds::install(m);
+    // THE LAUNCH CACHE (launch_cache.h; T20 slice 20-I2a).
+    dauntless::host::launch_cache::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -25745,18 +25765,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "the system's _held_offset.");
         m.def("combat_set_launch_module",
               [](std::int64_t row, py::handle module) {
-                  // A handle no longer live is ignored: nothing would ever
-                  // release its entry (combat_unregister has run).
-                  if (!cb::mirror().valid(row)) return;
-                  auto& t = k1_launch_modules();
-                  PyObject* old = nullptr;
-                  if (auto it = t.find(row); it != t.end()) {
-                      old = it->second;
-                      t.erase(it);
-                  }
-                  if (!module.is_none())
-                      t[row] = Py_NewRef(module.ptr());
-                  Py_XDECREF(old);
+                  dauntless::host::kbind::set_launch_module(row, module.ptr());
               },
               py::arg("row"), py::arg("module"),
               "The module a row's launch resolved to -- an Ammo row's cached "

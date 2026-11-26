@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "dauntless/combat/mirror.h"
+#include "launch_cache.h"
 #include "native_base.h"
 #include "objects_native.h"
 
@@ -348,18 +349,10 @@ PyObject* set_torpedo_script(PyObject* self, PyObject* script) {
     // written and nothing pushed.
     if (objects::main_only(self, "SetTorpedoScript") < 0) return nullptr;
     if (dict_set(self, n.script, script) < 0) return nullptr;
-    // native_combat from sys.modules, imported only when absent (sys_module
-    // .h's rule; fix round 2): no builtins.__import__ per call.
-    PyObject* name = PyUnicode_FromString("engine.appc.native_combat");
-    if (name == nullptr) return nullptr;
-    PyObject* nc = PyImport_GetModule(name);
-    if (nc == nullptr && !PyErr_Occurred()) nc = PyImport_Import(name);
-    Py_DECREF(name);
-    if (nc == nullptr) return nullptr;
-    PyObject* r = PyObject_CallMethod(nc, "push_ammo_launch", "O", self);
-    Py_DECREF(nc);
-    if (r == nullptr) return nullptr;
-    Py_DECREF(r);
+    // The type's launch, its script's cached first: the launch cache's C
+    // push (launch_cache.h push_ammo; T20 slice 20-I2a: no longer
+    // native_combat.push_ammo_launch by name).
+    if (launch_cache::push_ammo_c(self) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 

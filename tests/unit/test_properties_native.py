@@ -213,10 +213,10 @@ def test_a_template_frees_its_record_with_its_shadow():
 
 def test_a_templates_slot0_launch_follows_the_launch_cache():
     """The slot-0 launch is a cache of Python's projectile resolve (SetTorpedo
-    Script(0) calls out to native_combat.push_slot0_launch): a template that
-    outlives a cache reset reads uncached once the stale window closes (a
-    test's nc.reset), and follows the cache again when it learns the script
-    (another template's resolve: _push_slot0_rows_of)."""
+    Script(0) pushes it through the launch cache, launch_cache.h push_slot0):
+    a template that outlives a cache reset reads uncached once the stale
+    window closes (a test's nc.reset), and follows the cache again when it
+    learns the script (another template's resolve: push_slot0_rows_of)."""
     from engine.appc import weapon_subsystems as ws
     photon = "Tactical.Projectiles.PhotonTorpedo"
     old = P.TorpedoSystemProperty("Old")
@@ -323,8 +323,8 @@ def test_an_off_main_construction_is_refused_every_time():
 # loadspacehelper.CreateShip imports ships.Hardpoints.<x>, ClearLocalTemplates
 # and reload()s it, and the cached module's globals bind the last load's
 # templates (one generation per hardpoint script, as before Task 7). Such an
-# orphan is unreachable by the game, so refresh_pulse_params (a cache reset's
-# re-read) skips it.
+# orphan is unreachable by the game, so the launch cache's refresh (a cache
+# reset's re-read, launch_cache.h refresh_all) skips it.
 
 _PHOTON = "Tactical.Projectiles.PhotonTorpedo"
 
@@ -370,14 +370,27 @@ def test_a_cache_reset_rereads_only_the_templates_the_game_can_reach(
     glob = P.TorpedoSystemProperty("Global")
     glob.SetTorpedoScript(0, "Tactical.Projectiles._Global")
     mgr.RegisterGlobalTemplate(glob)
+    # The re-read is THE LAUNCH CACHE's (launch_cache.h; T20 slice 20-I2a):
+    # each script it re-resolves is a by-name call of weapon_subsystems.
+    # _resolve_projectile_module (spied there, as the C calls it), and each
+    # one it learns is in its tube cache.
     seen = []
-    monkeypatch.setattr(nc, "_cache_tube_launch", seen.append)
+    real = ws._resolve_projectile_module
+    monkeypatch.setattr(ws, "_resolve_projectile_module",
+                        lambda script: (seen.append(script), real(script))[1])
+    want = {"Tactical.Projectiles._Used", "Tactical.Projectiles._Local",
+            "Tactical.Projectiles._Global"}
     try:
         ws._reset_projectile_module_cache()
+        assert _h.test_launch_cache()["tube"] == {}
+        before = _h.test_launch_cache()["resolves"]
         nc.refresh_stale_pulse_params()
         assert "Tactical.Projectiles._Orphan" not in seen
-        assert {"Tactical.Projectiles._Used", "Tactical.Projectiles._Local",
-                "Tactical.Projectiles._Global"} <= set(seen)
+        assert want <= set(seen)
+        tube = _h.test_launch_cache()["tube"]
+        assert "Tactical.Projectiles._Orphan" not in tube
+        assert want <= set(tube)
+        assert _h.test_launch_cache()["resolves"] - before == len(seen)
     finally:
         mgr.RemoveTemplate(glob)
         mgr.ClearLocalTemplates()

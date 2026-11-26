@@ -109,7 +109,36 @@ OFF_MAIN = [
     ("combat_vfx_feed_frame", lambda: _h.combat_vfx_feed_frame()),
     ("combat_vfx_feed_reset_counts",
      lambda: _h.combat_vfx_feed_reset_counts()),
+    # THE LAUNCH CACHE's doors and its TEST-ONLY setter (launch_cache.h;
+    # T20 slice 20-I2a).
+    ("launch_push_pulse", lambda: _h.launch_push_pulse(object())),
+    ("launch_push_ammo", lambda: _h.launch_push_ammo(object())),
+    ("launch_push_slot0", lambda: _h.launch_push_slot0(object())),
+    ("launch_mark_stale", lambda: _h.launch_mark_stale()),
+    ("launch_refresh_stale", lambda: _h.launch_refresh_stale()),
+    ("launch_refresh_stale_launches",
+     lambda: _h.launch_refresh_stale_launches()),
+    ("launch_close_window", lambda: _h.launch_close_window()),
+    ("launch_cache_clear", lambda: _h.launch_cache_clear()),
+    ("test_launch_cache", lambda: _h.test_launch_cache(set=_launch_state(
+        False))),
 ]
+
+
+def _launch_state(stale):
+    """A launch cache state no door leaves as it found it: an entry in each
+    cache (a cleared one is empty), and the window as `stale` (the open
+    door sets it True, the closing doors False)."""
+    return {"tube": {"door.tube": (1, 2.5)},
+            "pulse_params": {"door.pulse": (1, 3.0, 8.0)},
+            "pulse_modules": {"door.pulse": sys},
+            "stale": stale}
+
+
+def _launch_read():
+    got = _h.test_launch_cache()
+    return {k: got[k] for k in ("tube", "pulse_params", "pulse_modules",
+                                "stale", "resolves", "sites")}
 
 
 def _feed_counts():
@@ -134,7 +163,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     """CPA-53: off the main thread each refuses with ITS door's RuntimeError
     before anything is written or run: THE IIDS CACHE and every sent key
     unchanged, the armed hook still armed, the drivers' first callout
-    (native_combat.drain, by name) never reached, no session counted."""
+    (native_combat.drain, by name) never reached, no session counted, THE
+    LAUNCH CACHE (its caches, its window, its counts) as armed."""
     import threading
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
              "beam_sent": 4}
@@ -149,6 +179,8 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _count_a_skip()
     feeds = _feed_counts()
     resolved = _h.test_part_resolve_sites()
+    _h.test_launch_cache(set=_launch_state(door != "launch_mark_stale"))
+    launch = _launch_read()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -163,7 +195,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert (counts["k2_records"], counts["k0_records"]["DONE"]) == before
     assert _feed_counts() == feeds
     assert _h.test_part_resolve_sites() == resolved
+    assert _launch_read() == launch
     _h.combat_iids_forget()
+    _h.test_launch_cache(set=_launch_state(False) | {
+        "tube": {}, "pulse_params": {}, "pulse_modules": {}})
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

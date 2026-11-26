@@ -12,6 +12,7 @@
 #include <structmember.h>
 
 #include "gil_guard.h"
+#include "launch_cache.h"
 #include "native_base.h"
 #include "store_offmain.h"
 
@@ -47,7 +48,6 @@ PyObject* n_g = nullptr;
 PyObject* n_b = nullptr;
 PyObject* n_a = nullptr;
 PyObject* n_get_cstring = nullptr;
-PyObject* n_push_slot0 = nullptr;
 PyObject* n_bump_part_gen = nullptr;
 PyObject* n_record = nullptr;
 PyObject* n_tracker = nullptr;
@@ -952,12 +952,12 @@ PyObject* property_torpedo_script(PyObject*, PyObject* const* args, Py_ssize_t n
 }
 
 // property_set_slot0(prop, state, speed): the template's slot-0 launch, as
-// native_combat.push_slot0_launch resolved it (Task 7 fix round 2): a
+// the launch cache resolved it (launch_cache.h; Task 7 fix round 2): a
 // member of the template's own record, written here like every other --
 // never through the mirror's generic setters (combat_set_i / _f), which
 // are the mirror's push channel and must stay silent while the mirror is
 // off (test_native_k0_mirror.test_mirror_off_never_pushes). The main-thread
-// rule first (the caller, push_slot0_launch, refuses off the main thread, so
+// rule first (the caller, the launch cache's push_slot0, refuses off the main thread, so
 // off it nothing gets here).
 PyObject* property_set_slot0(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3) {
@@ -1007,7 +1007,7 @@ PyMethodDef kDefs[] = {
      "read from the record."},
     {"property_set_slot0", cxx_errors::meth<&property_set_slot0>(), METH_FASTCALL,
      "property_set_slot0(prop, state, speed): the template's slot-0 launch "
-     "(native_combat.push_slot0_launch's resolve), written into its record."},
+     "(the launch cache's resolve, launch_cache.h), written into its record."},
     {"property_color_tracking", cxx_errors::meth<&property_color_tracking>(), METH_O,
      "property_color_tracking(on): the dev colour tracker's state."},
     {nullptr, nullptr, 0, nullptr},
@@ -1026,7 +1026,6 @@ int intern_all() {
                  {&n_b, "b"},
                  {&n_a, "a"},
                  {&n_get_cstring, "GetCString"},
-                 {&n_push_slot0, "push_slot0_launch"},
                  {&n_bump_part_gen, "bump_part_gen"},
                  {&n_record, "record"},
                  {&n_tracker, "_color_consumer_tracker"}};
@@ -1510,8 +1509,9 @@ PyObject* ws_set_torpedo_script(PyObject* self, PyObject* const* args, Py_ssize_
     m->torpedo_scripts[slot] = std::move(s);
     // The script a tube with no ammo type launches: its launch, resolved
     // (the SDK projectile module imported) and written into the record by
-    // the callout (fire control native only, M8.2).
-    if (slot == 0 && callout(n_push_slot0, self) < 0) return nullptr;
+    // the launch cache (launch_cache.h push_slot0; fire control native
+    // only, M8.2).
+    if (slot == 0 && launch_cache::push_slot0_c(self) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -1526,6 +1526,13 @@ PyObject* ws_get_torpedo_script(PyObject* self, PyObject* slot) {
     if (it == m->torpedo_scripts.end()) Py_RETURN_NONE;
     return PyUnicode_FromStringAndSize(it->second.data(),
                                        static_cast<Py_ssize_t>(it->second.size()));
+}
+
+// property_set_slot0's body (the launch cache's slot-0 write, launch_cache.h;
+// T20 slice 20-I2a): None, or nullptr with the error.
+PyObject* set_slot0(PyObject* prop, PyObject* state, PyObject* speed) {
+    PyObject* const args[3] = {prop, state, speed};
+    return property_set_slot0(nullptr, args, 3);
 }
 
 PyObject* ws_set_firing_chain_string(PyObject* self, PyObject* v) {
