@@ -1212,7 +1212,7 @@ PyObject* set_emit_position_and_direction(PyObject* self, PyObject* const* args,
 
 PyObject* set_up_random_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                  PyObject* kwnames) {
-    if (main_first("AnimTSParticleController.SetUpRandomVelocity") < 0) return nullptr;
+    if (main_first("ExplosionPlumeController.SetUpRandomVelocity") < 0) return nullptr;
     Self me(self);
     if (me.rec == nullptr) return nullptr;
     double cone = 0.0, speed = 0.0;

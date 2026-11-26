@@ -103,8 +103,6 @@ _IN_C = {
         "fixed:TGEventManager.AddBroadcastPythonMethodHandler",
     "TGEventManager.RemoveBroadcastHandler":
         "fixed:TGEventManager.RemoveBroadcastHandler",
-    "TGEventManager.RemoveBroadcastHandlerForInstance":
-        "fixed:TGEventManager.RemoveBroadcastHandlerForInstance",
     "events._owner_gone": None,
     "events._weak_filter": None,
     "events._filter_dead": None,

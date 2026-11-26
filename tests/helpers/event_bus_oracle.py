@@ -86,7 +86,6 @@ PORTED = frozenset({
     "TGEventManager.AddBroadcastPythonFuncHandler",
     "TGEventManager.AddBroadcastPythonMethodHandler",
     "TGEventManager.RemoveBroadcastHandler",
-    "TGEventManager.RemoveBroadcastHandlerForInstance",
     "events._owner_gone",
     "events._weak_filter",
     "events._filter_dead",
@@ -149,8 +148,6 @@ INSTALL_PLAN = (
     ("TGEventManager", "AddBroadcastPythonMethodHandler",
      "TGEventManager.AddBroadcastPythonMethodHandler"),
     ("TGEventManager", "RemoveBroadcastHandler",
-     "TGEventManager.RemoveBroadcastHandler"),
-    ("TGEventManager", "RemoveBroadcastHandlerForInstance",
      "TGEventManager.RemoveBroadcastHandler"),
     ("TGEventManager", "AddEvent", "TGEventManager.AddEvent"),
     ("TGEventManager", "_dispatch", "TGEventManager._dispatch"),
@@ -936,5 +933,3 @@ class TGEventManager:
             file=sys.stderr,
         )
         traceback.print_exc(file=sys.stderr)
-
-    RemoveBroadcastHandlerForInstance = RemoveBroadcastHandler

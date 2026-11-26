@@ -697,9 +697,10 @@ def _activation_runs(monkeypatch):
 
 # ── the particle records (particle_records.cc) ─────────────────────────────
 
-def _controller(spark=False):
+def _controller(spark=False, plume=False):
     from engine.appc import particles
     c = (particles.SparkParticleController() if spark
+         else particles.ExplosionPlumeController() if plume
          else particles.AnimTSParticleController())
     c.SetEffectLifeTime(5.0)
     c.AddColorKey(0.0, 1.0, 1.0, 1.0)
@@ -745,7 +746,8 @@ PARTICLE_METHODS = {
 
 @pytest.mark.parametrize("name", sorted(PARTICLE_METHODS))
 def test_particle_record_methods_refuse_off_main(monkeypatch, name):
-    c = _controller(spark=name in ("SetDamping", "SetTailLength"))
+    c = _controller(spark=name in ("SetDamping", "SetTailLength"),
+                    plume=name == "SetUpRandomVelocity")
     args = PARTICLE_METHODS[name]
     before = _record_readback(c)
     with _off_main(monkeypatch):

@@ -22,8 +22,9 @@
 //                   (identity). A process-wide root, as the module list was.
 //
 // The SDK setters, the key adders and the analytic lifecycle are C method
-// descriptors on AnimTSParticleController / SparkParticleController,
-// installed through the generated method table (methods/particle.def;
+// descriptors on AnimTSParticleController / SparkParticleController (and
+// SetUpRandomVelocity on ExplosionPlumeController, the class BC declares
+// it on: T20 slice 20-L), installed through the generated method table (methods/particle.def;
 // method_table.h). Ordinary class
 // attributes (the Appc contract, our design): no switch, no gate. The
 // tolerant __getattr__ (any other Set* / Add* a no-op) stays Python, on the

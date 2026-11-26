@@ -309,15 +309,20 @@ def AnimTSParticleController_Create():
     return AnimTSParticleController()
 
 
-def ExplosionPlumeController_Create():
-    """Stand-in for the SDK's ExplosionPlumeController.
+class ExplosionPlumeController(AnimTSParticleController):
+    """BC's ExplosionPlumeController: an AnimTSParticleController with
+    SetUpRandomVelocity, a C method descriptor (methods/particle.def; T20
+    slice 20-L, decision L-4: BC declares it here, not on the base). Its
+    other BC methods (SetEmitterVelocity, and SetDetachEmitObject, which
+    SDK Effects.CreateExplosionPlumeHigh calls) are the base's tolerant
+    Set*/Add* no-op."""
 
-    The real engine type has SetUpRandomVelocity / SetDetachEmitObject on top
-    of the AnimTSParticleController API.  Our AnimTSParticleController's
-    __getattr__ no-ops any unknown Set*/Add* call, so returning one here lets
-    Effects.CreateExplosionPlumeHigh run without crashing while the full
-    ExplosionPlumeController implementation is deferred to A2."""
-    return AnimTSParticleController()
+
+_c_getters.install(ExplosionPlumeController)
+
+
+def ExplosionPlumeController_Create():
+    return ExplosionPlumeController()
 
 
 class SparkParticleController(AnimTSParticleController):

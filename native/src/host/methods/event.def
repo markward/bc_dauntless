@@ -1,8 +1,8 @@
 // native/src/host/methods/event.def -- the event family's App methods.
 //
 // X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
-// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
-// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// c_function, flags), DOC(Class, Name, "text"), EXTENSION(Class, Name,
+// "why"). The registry (method_table.cc) is generated from it; c_getters.install
 // asks for a class's entries. Edit here only; tests/unit/test_method_table.py
 // checks it against BC's surface.
 
@@ -136,17 +136,6 @@ DOC(TGEventManager, RemoveBroadcastHandler,
     "tries the method-handler list. The object is compared by identity\n"
     "(`_Stub.__eq__` is type-based), the name with ==; the first match\n"
     "goes (native/src/host/event_bus.h).")
-METHOD(TGEventManager, RemoveBroadcastHandlerForInstance, event_bus::remove_handler, METH_FASTCALL | METH_KEYWORDS)
-DOC(TGEventManager, RemoveBroadcastHandlerForInstance,
-    "Remove a previously-added broadcast handler.\n"
-    "\n"
-    "Supports both `(eType, dest, qualified_name)` (func handler, legacy)\n"
-    "and `(eType, wrapper, method_name[, target])` (method handler, new).\n"
-    "Falls through to the func-handler list first; if not found there,\n"
-    "tries the method-handler list. The object is compared by identity\n"
-    "(`_Stub.__eq__` is type-based), the name with ==; the first match\n"
-    "goes (native/src/host/event_bus.h).")
-ENGINE(TGEventManager, RemoveBroadcastHandlerForInstance, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
 
 // ── TGEventHandlerObject ────────────────────────────────────────────────────
 METHOD(TGEventHandlerObject, AddPythonFuncHandlerForInstance, event_bus::add_instance_handler, METH_FASTCALL | METH_KEYWORDS)
@@ -167,21 +156,21 @@ DOC(TGEventHandlerObject, AddOldestPythonFuncHandlerForInstance,
     "chain runs it last), moving an earlier registration of it there.\n"
     "The engine's warp step sits at the bottom of the Warp button's chain\n"
     "this way (engine/appc/warp_button.py).")
-ENGINE(TGEventHandlerObject, AddOldestPythonFuncHandlerForInstance, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventHandlerObject, AddOldestPythonFuncHandlerForInstance, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventHandlerObject, GetInstanceHandlers, event_bus::get_instance_handlers, METH_O)
 DOC(TGEventHandlerObject, GetInstanceHandlers,
     "A new list of this object's handler names for `event_type`, oldest\n"
     "first ([] for none).")
-ENGINE(TGEventHandlerObject, GetInstanceHandlers, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventHandlerObject, GetInstanceHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventHandlerObject, GetAllInstanceHandlers, event_bus::get_all_instance_handlers, METH_NOARGS)
 DOC(TGEventHandlerObject, GetAllInstanceHandlers,
     "A copy of this object's instance handlers: {event_type: [qualified\n"
     "name, ...]}, in registration order.")
-ENGINE(TGEventHandlerObject, GetAllInstanceHandlers, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventHandlerObject, GetAllInstanceHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventHandlerObject, GetDispatchDepth, event_bus::get_dispatch_depth, METH_NOARGS)
 DOC(TGEventHandlerObject, GetDispatchDepth,
     "How many ProcessEvent dispatches are in flight on this object.")
-ENGINE(TGEventHandlerObject, GetDispatchDepth, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventHandlerObject, GetDispatchDepth, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 
 // ── TGPythonInstanceWrapper ─────────────────────────────────────────────────
 METHOD(TGPythonInstanceWrapper, AddPythonMethodHandlerForInstance, event_bus::add_wrapper_method_handler, METH_FASTCALL | METH_KEYWORDS)
@@ -193,7 +182,7 @@ METHOD(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers, event_bus::get_all
 DOC(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers,
     "A copy of the wrapper's own method handlers: {event_type: [method\n"
     "name, ...]}.")
-ENGINE(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 
 // ── TGEventManager ──────────────────────────────────────────────────────────
 METHOD(TGEventManager, GetBroadcastHandlers, event_bus::get_broadcast_handlers, METH_NOARGS)
@@ -201,25 +190,25 @@ DOC(TGEventManager, GetBroadcastHandlers,
     "A copy of the func broadcast handlers: {event_type: [(dest, qualified_name,\n"
     "filter), ...]}, oldest first. `filter` is None, a weakref.ref to the\n"
     "filter object, or the object itself when it cannot be weakly referenced.")
-ENGINE(TGEventManager, GetBroadcastHandlers, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventManager, GetBroadcastHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventManager, GetBroadcastMethodHandlers, event_bus::get_broadcast_method_handlers, METH_NOARGS)
 DOC(TGEventManager, GetBroadcastMethodHandlers,
     "A copy of the method broadcast handlers: {event_type: [(wrapper,\n"
     "method_name, filter), ...]}, oldest first.")
-ENGINE(TGEventManager, GetBroadcastMethodHandlers, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventManager, GetBroadcastMethodHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventManager, GetBroadcastMethodIndex, event_bus::get_broadcast_method_index, METH_O)
 DOC(TGEventManager, GetBroadcastMethodIndex,
     "The dedupe index of `event_type`'s method handlers, `(length, {key:\n"
     "entry}, length at last prune)` (a copy), or None. Tests and the\n"
     "differential only.")
-ENGINE(TGEventManager, GetBroadcastMethodIndex, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventManager, GetBroadcastMethodIndex, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventManager, RemoveAllBroadcastHandlers, event_bus::remove_all_broadcast_handlers, METH_FASTCALL | METH_KEYWORDS)
 DOC(TGEventManager, RemoveAllBroadcastHandlers,
     "RemoveAllBroadcastHandlers(*event_types, funcs=True, methods=True)\n"
     "\n"
     "With no type, remove every broadcast handler; with types, those\n"
     "types' handlers. funcs=False / methods=False leaves that table alone.")
-ENGINE(TGEventManager, RemoveAllBroadcastHandlers, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventManager, RemoveAllBroadcastHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGEventManager, RemoveBroadcastHandlersIf, event_bus::remove_broadcast_handlers_if, METH_FASTCALL | METH_KEYWORDS)
 DOC(TGEventManager, RemoveBroadcastHandlersIf,
     "RemoveBroadcastHandlersIf(funcs=None, methods=None)\n"
@@ -227,4 +216,4 @@ DOC(TGEventManager, RemoveBroadcastHandlersIf,
     "Remove every func handler for which funcs(dest, qualified_name) is\n"
     "true and every method handler for which methods(wrapper, method_name)\n"
     "is true, in place (a dispatch in progress keeps its snapshot).")
-ENGINE(TGEventManager, RemoveBroadcastHandlersIf, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGEventManager, RemoveBroadcastHandlersIf, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")

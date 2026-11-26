@@ -99,7 +99,7 @@ _SETTERS = ("AddColorKey", "AddAlphaKey", "AddSizeKey", "SetEmitVelocity",
             "SetEmitFrequency", "SetEffectLifeTime", "SetInheritsVelocity",
             "SetDrawOldToNew", "SetTextureCells", "SetEmitFromObject",
             "AttachEffect", "SetEmitPositionAndDirection", "SetEmitRadius",
-            "SetUpRandomVelocity", "SetTargetAlphaBlendModes",
+            "SetTargetAlphaBlendModes",
             "stop_emitting", "is_emitting", "has_live_particles",
             "_effective_stop_age")
 
@@ -115,6 +115,16 @@ def test_the_sdk_setters_are_c_method_descriptors():
     # (it stays Python, on the class).
     assert "SetDamping" not in own
     assert P.AnimTSParticleController().SetDamping(0.3) is None
+    # SetUpRandomVelocity is BC's ExplosionPlumeController's (T20 slice
+    # 20-L, decision L-4): the plume's C method, not the base's; the SDK's
+    # ExplosionPlumeController_Create makes a plume.
+    assert "SetUpRandomVelocity" not in own
+    plume = vars(P.ExplosionPlumeController)["SetUpRandomVelocity"]
+    assert type(plume).__name__ == "method_descriptor"
+    c = P.ExplosionPlumeController_Create()
+    assert type(c) is P.ExplosionPlumeController
+    c.SetUpRandomVelocity(30.0, 2.0)
+    assert (c._rv_cone, c._rv_speed) == (30.0, 2.0)
 
 
 def test_the_record_is_native_and_not_tracked_by_the_collector():

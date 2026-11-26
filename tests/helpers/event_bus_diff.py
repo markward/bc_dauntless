@@ -1028,8 +1028,11 @@ class World:
                     self.pick(NAMES + METHODS)]
         if rng.random() < 0.3:
             args[2] = _EqSpy(args[2])
-        method = "RemoveBroadcastHandlerForInstance" if rng.random() < 0.2 \
-            else "RemoveBroadcastHandler"
+        # The draw that once chose the RemoveBroadcastHandlerForInstance
+        # alias (deleted: T20 slice 20-L, decision L-5) is kept, so every
+        # seed's stream is unchanged.
+        rng.random()
+        method = "RemoveBroadcastHandler"
         self.trace.append(("remove", method) + tuple(self.tok(a) for a in args))
         getattr(_mgr(), method)(*args)
 

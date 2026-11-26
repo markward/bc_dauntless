@@ -15,10 +15,11 @@ What is pinned here:
   global call or C function, spelled as BASE's kFixed spelled it), same
   calling convention (the docstring is text, not identity: not pinned);
 - the table matches BC's measured surface (`surface_of`), or the `.def`
-  marks the entry ENGINE with the task that removes it (none at the END),
-  or EXTENSION: a permanent Dauntless extension of the class's surface the
-  engine relies on (C runtime phase 2 Task 7: the property family's hoisted
-  accessors), pinned below so adding one is deliberate;
+  marks the entry EXTENSION: a permanent Dauntless extension of the class's
+  surface the engine relies on (C runtime phase 2 Task 7: the property
+  family's hoisted accessors), pinned below so adding one is deliberate.
+  The ENGINE mark (an entry with a removal task) is still accepted by the
+  macro, but T20 slice 20-L left none: ENGINE below is empty;
 - a Python-level patch or subclass override changes Python callers only:
   native code calls the C function (programme spec §3.2);
 - the property data bag masks every public TGObject name, however late it
@@ -344,9 +345,18 @@ BASE = (
 RENAMED = {
     ("TGPythonInstanceWrapper", "CallNextHandler"):
         "TGEventHandlerObject.CallNextHandler",
-    ("TGEventManager", "RemoveBroadcastHandlerForInstance"):
-        "TGEventManager.RemoveBroadcastHandler",
 }
+
+#: The BASE entries T20 slice 20-L deleted (decision L-5): the
+#: RemoveBroadcastHandler alias, no BC surface, with no engine, SDK or test
+#: caller but the event-bus fuzz's own (tests/helpers/event_bus_diff.py,
+#: which now calls RemoveBroadcastHandler, the same C function).
+DELETED = {("TGEventManager", "RemoveBroadcastHandlerForInstance")}
+
+#: The BASE entries T20 slice 20-L moved to the class BC declares them on
+#: (decision L-4): the same C function, its row on the named class.
+MOVED = {("AnimTSParticleController", "SetUpRandomVelocity"):
+         "ExplosionPlumeController"}
 
 _FLAGS = {"METH_NOARGS": 0x0004, "METH_O": 0x0008, "METH_FASTCALL": 0x0080,
           "METH_FASTCALL | METH_KEYWORDS": 0x0080 | 0x0002}
@@ -361,25 +371,11 @@ RETIRED = {("DebrisChunk", n) for n in (
     "GetContainingSet")}
 
 #: The ENGINE entries today: names not on BC's surface, each with the task
-#: that removes it (the END state has none). A new one is added here and in
-#: its `.def` deliberately.
-ENGINE = {
-    **{("TGEventHandlerObject", n): "T20" for n in (
-        "AddOldestPythonFuncHandlerForInstance", "GetInstanceHandlers",
-        "GetAllInstanceHandlers", "GetDispatchDepth")},
-    ("TGPythonInstanceWrapper", "GetAllInstanceMethodHandlers"): "T20",
-    **{("TGEventManager", n): "T20" for n in (
-        "RemoveBroadcastHandlerForInstance", "GetBroadcastHandlers",
-        "GetBroadcastMethodHandlers", "GetBroadcastMethodIndex",
-        "RemoveAllBroadcastHandlers", "RemoveBroadcastHandlersIf")},
-    ("TGTimerManager", "tick"): "T20",
-    ("TGTimerManager", "get_time"): "T20",
-    **{("TimeSliceProcessManager", n): "T20" for n in (
-        "Add", "Remove", "clear", "_live", "count", "tick")},
-    **{("AnimTSParticleController", n): "T20" for n in (
-        "SetTextureCells", "SetUpRandomVelocity", "stop_emitting",
-        "is_emitting", "has_live_particles", "_effective_stop_age")},
-}
+#: that removes it. The END state has none: T20 slice 20-L made the last 25
+#: EXTENSIONs (23, below), a METHOD on the BC class that declares it
+#: (ExplosionPlumeController.SetUpRandomVelocity) or deleted
+#: (TGEventManager.RemoveBroadcastHandlerForInstance).
+ENGINE = {}
 
 
 #: The entries the tasks after Task 6 added, per family (C runtime phase 2
@@ -604,6 +600,26 @@ EXTENSIONS = {
     # T20 slice 20-W: FloatRangeWatcher's value push, where the deleted
     # Python method sat.
     ("FloatRangeWatcher", "_update"),
+    # T20 slice 20-L (Ruling T20-1 D3, decision L-1): the engine- and
+    # test-facing entry points that were ENGINE "T20" -- the event bus's
+    # registration and introspection, the timer and time-slice managers'
+    # ticks and queues, the particle controller's sheet setter and
+    # emission reads.
+    *{("TGEventHandlerObject", n) for n in (
+        "AddOldestPythonFuncHandlerForInstance", "GetInstanceHandlers",
+        "GetAllInstanceHandlers", "GetDispatchDepth")},
+    ("TGPythonInstanceWrapper", "GetAllInstanceMethodHandlers"),
+    *{("TGEventManager", n) for n in (
+        "GetBroadcastHandlers", "GetBroadcastMethodHandlers",
+        "GetBroadcastMethodIndex", "RemoveAllBroadcastHandlers",
+        "RemoveBroadcastHandlersIf")},
+    ("TGTimerManager", "tick"),
+    ("TGTimerManager", "get_time"),
+    *{("TimeSliceProcessManager", n) for n in (
+        "Add", "Remove", "clear", "_live", "count", "tick")},
+    *{("AnimTSParticleController", n) for n in (
+        "SetTextureCells", "stop_emitting", "is_emitting",
+        "has_live_particles", "_effective_stop_age")},
     # C runtime phase 2 Task 16: ArticulatedPartProperty is ours (BC has no
     # articulation surface), every method an extension.
     *{("ArticulatedPartProperty", n) for n in (
@@ -704,6 +720,20 @@ def test_the_136_base_entries_resolve_identically():
     lines = _def_lines()
     for module, qualname, meth, kind, reads, fn, flags in BASE:
         cls = _cls(module, qualname)
+        if (qualname, meth) in DELETED:
+            # No entry, no attribute: the name is gone.
+            assert meth not in vars(cls), (qualname, meth)
+            assert (qualname, meth) not in lines, (qualname, meth)
+            assert meth not in dict(_h.method_table(qualname)), (qualname, meth)
+            continue
+        if (qualname, meth) in MOVED:
+            # The same C function, its row on the BC class that declares it;
+            # the BASE class keeps no entry of the name.
+            assert (qualname, meth) not in lines, (qualname, meth)
+            assert meth not in dict(_h.method_table(qualname)), (qualname, meth)
+            qualname = MOVED[(qualname, meth)]
+            cls = c_getters.class_of(qualname)
+            reads = "%s.%s" % (qualname, meth)
         if (qualname, meth) in RETIRED:
             # The native type's own method; no entry.
             d = vars(_h.DebrisChunkBase)[meth]
@@ -742,13 +772,15 @@ def test_the_136_base_entries_resolve_identically():
         by_family[info["family"]] = by_family.get(info["family"], 0) + 1
     base_families = {}
     for module, qualname, meth, *_rest in BASE:
-        if (qualname, meth) in RETIRED:
+        if (qualname, meth) in RETIRED or (qualname, meth) in DELETED:
             continue
+        qualname = MOVED.get((qualname, meth), qualname)
         fam = _h.method_table_info(_id(qualname, meth))["family"]
         base_families[fam] = base_families.get(fam, 0) + 1
     assert {f: n - base_families.get(f, 0) for f, n in by_family.items()
             if n != base_families.get(f, 0)} == ADDED
-    assert len(_entries()) == 136 - len(RETIRED) + sum(ADDED.values())
+    assert len(_entries()) == (136 - len(RETIRED) - len(DELETED) +
+                               sum(ADDED.values()))
     assert len(c_getters.INSTALLED) == len(_entries())
 
 
@@ -768,8 +800,9 @@ def _bc_surface(cls_name):
 
 def test_method_table_matches_surface():
     """Every entry's name is on its class's BC surface, or its `.def` marks
-    it ENGINE with the task that removes it (ruling: none at the END), or
-    EXTENSION (ours, permanent, pinned: EXTENSIONS)."""
+    it EXTENSION (ours, permanent, pinned: EXTENSIONS), or ENGINE with the
+    task that removes it (ruling: none at the END; ENGINE is empty since T20
+    slice 20-L)."""
     marked = {}
     extended = set()
     for cls_name, info in _entries():

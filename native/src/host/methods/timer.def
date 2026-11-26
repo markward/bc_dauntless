@@ -1,8 +1,8 @@
 // native/src/host/methods/timer.def -- the timer family's App methods.
 //
 // X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
-// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
-// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// c_function, flags), DOC(Class, Name, "text"), EXTENSION(Class, Name,
+// "why"). The registry (method_table.cc) is generated from it; c_getters.install
 // asks for a class's entries. Edit here only; tests/unit/test_method_table.py
 // checks it against BC's surface.
 
@@ -73,8 +73,8 @@ DOC(TGTimerManager, tick,
     "`delta` must be a real number (a float, int, Decimal, Fraction:\n"
     "__float__ or __index__); anything else, a str or bytes included,\n"
     "raises TypeError here (nothing is parsed).")
-ENGINE(TGTimerManager, tick, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGTimerManager, tick, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TGTimerManager, get_time, timers::get_time, METH_NOARGS)
 DOC(TGTimerManager, get_time,
     "The manager's clock, in seconds (game time for g_kTimerManager).")
-ENGINE(TGTimerManager, get_time, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TGTimerManager, get_time, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")

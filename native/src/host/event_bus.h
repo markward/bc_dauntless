@@ -176,11 +176,12 @@ PyObject* add_method_handler(PyObject* self, PyObject* const* args, Py_ssize_t n
                              PyObject* kwnames);
 
 // TGEventManager.RemoveBroadcastHandler(event_type, dest_or_wrapper,
-// qualified_name_or_method, target=None), also installed as
-// RemoveBroadcastHandlerForInstance: the FIRST func entry whose object IS
-// `dest_or_wrapper` and whose name `==` the given one, else the first
-// method entry with that wrapper, an `==` method name and a live filter
-// that IS `target`; the scan walks the live list (an `==` may run Python).
+// qualified_name_or_method, target=None) (T20 slice 20-L deleted its
+// RemoveBroadcastHandlerForInstance alias, decision L-5): the FIRST func
+// entry whose object IS `dest_or_wrapper` and whose name `==` the given
+// one, else the first method entry with that wrapper, an `==` method name
+// and a live filter that IS `target`; the scan walks the live list (an
+// `==` may run Python).
 // Identity, not ==, for the object (SDK-forced: `_Stub.__eq__` is
 // type-based). A removed method entry leaves the dedupe index in step when
 // it was in step.

@@ -1,8 +1,8 @@
 // native/src/host/methods/particle.def -- the particle family's App methods.
 //
 // X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
-// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
-// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// c_function, flags), DOC(Class, Name, "text"), EXTENSION(Class, Name,
+// "why"). The registry (method_table.cc) is generated from it; c_getters.install
 // asks for a class's entries. Edit here only; tests/unit/test_method_table.py
 // checks it against BC's surface.
 
@@ -37,7 +37,7 @@ METHOD(AnimTSParticleController, SetTextureCells, particles::set_texture_cells, 
 DOC(AnimTSParticleController, SetTextureCells,
     "SetTextureCells(cols, rows): the target texture as a sprite sheet\n"
     "of `cols` frames by `rows` variants (each at least 1).")
-ENGINE(AnimTSParticleController, SetTextureCells, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(AnimTSParticleController, SetTextureCells, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(AnimTSParticleController, SetEmitFromObject, particles::set_emit_from_object, METH_O)
 DOC(AnimTSParticleController, SetEmitFromObject,
     "The object (or bare point) to emit from. An object with a render\n"
@@ -53,10 +53,6 @@ DOC(AnimTSParticleController, SetEmitPositionAndDirection,
     "direction (body frame on an attached emitter), copied; None: unset.")
 METHOD(AnimTSParticleController, SetEmitRadius, particles::set_emit_radius, METH_O)
 DOC(AnimTSParticleController, SetEmitRadius, "Particles are born within this sphere.")
-METHOD(AnimTSParticleController, SetUpRandomVelocity, particles::set_up_random_velocity, METH_FASTCALL | METH_KEYWORDS)
-DOC(AnimTSParticleController, SetUpRandomVelocity,
-    "SetUpRandomVelocity(cone, speed): a random launch velocity.")
-ENGINE(AnimTSParticleController, SetUpRandomVelocity, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
 METHOD(AnimTSParticleController, SetTargetAlphaBlendModes, particles::set_target_alpha_blend_modes, METH_FASTCALL | METH_KEYWORDS)
 DOC(AnimTSParticleController, SetTargetAlphaBlendModes,
     "Any call selects the additive blend (the SDK only ever asks\n"
@@ -64,22 +60,32 @@ DOC(AnimTSParticleController, SetTargetAlphaBlendModes,
 METHOD(AnimTSParticleController, stop_emitting, particles::stop_emitting, METH_NOARGS)
 DOC(AnimTSParticleController, stop_emitting,
     "Stop emitting now (the effect lives on until its last particle).")
-ENGINE(AnimTSParticleController, stop_emitting, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(AnimTSParticleController, stop_emitting, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(AnimTSParticleController, is_emitting, particles::is_emitting, METH_NOARGS)
 DOC(AnimTSParticleController, is_emitting,
     "Whether stop_emitting has not been called since the last start.")
-ENGINE(AnimTSParticleController, is_emitting, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(AnimTSParticleController, is_emitting, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(AnimTSParticleController, has_live_particles, particles::has_live_particles, METH_NOARGS)
 DOC(AnimTSParticleController, has_live_particles,
     "Whether any particle may still be alive: the emission's end\n"
     "(stop, effect life or a spark's duration) plus the longest particle\n"
     "life is past the age.")
-ENGINE(AnimTSParticleController, has_live_particles, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(AnimTSParticleController, has_live_particles, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(AnimTSParticleController, _effective_stop_age, particles::effective_stop_age, METH_NOARGS)
 DOC(AnimTSParticleController, _effective_stop_age,
     "When emission ends: the explicit stop, the effect life or a\n"
     "spark's duration, whichever is first.")
-ENGINE(AnimTSParticleController, _effective_stop_age, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(AnimTSParticleController, _effective_stop_age, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+
+// ── ExplosionPlumeController ────────────────────────────────────────────────
+// BC declares SetUpRandomVelocity here, not on AnimTSParticleController
+// (engine/appc/app_surface_generated.py; SDK Effects.CreateExplosionPlumeHigh
+// calls it on ExplosionPlumeController_Create's controller). T20 slice 20-L
+// (decision L-4) moved the row here from AnimTSParticleController's ENGINE
+// row; the record field it writes is the base's.
+METHOD(ExplosionPlumeController, SetUpRandomVelocity, particles::set_up_random_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(ExplosionPlumeController, SetUpRandomVelocity,
+    "SetUpRandomVelocity(cone, speed): a random launch velocity.")
 
 // ── SparkParticleController ─────────────────────────────────────────────────
 METHOD(SparkParticleController, SetDamping, particles::set_damping, METH_O)

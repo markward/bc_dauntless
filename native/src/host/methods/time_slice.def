@@ -1,8 +1,8 @@
 // native/src/host/methods/time_slice.def -- the time_slice family's App methods.
 //
 // X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
-// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
-// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// c_function, flags), DOC(Class, Name, "text"), EXTENSION(Class, Name,
+// "why"). The registry (method_table.cc) is generated from it; c_getters.install
 // asks for a class's entries. Edit here only; tests/unit/test_method_table.py
 // checks it against BC's surface.
 
@@ -47,27 +47,27 @@ DOC(TimeSliceProcessManager, Add,
     "ConditionIncomingTorps starts a process per instance per torpedo\n"
     "launch). Dead entries go at the next walk. A process with no record\n"
     "is a TypeError.")
-ENGINE(TimeSliceProcessManager, Add, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TimeSliceProcessManager, Add, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TimeSliceProcessManager, Remove, timeslice::manager_remove, METH_O)
 DOC(TimeSliceProcessManager, Remove,
     "Drop every entry for `proc` and every dead entry; clear `proc`'s mark,\n"
     "whichever manager set it. A process in the running tick's due list\n"
     "still runs.")
-ENGINE(TimeSliceProcessManager, Remove, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TimeSliceProcessManager, Remove, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TimeSliceProcessManager, clear, timeslice::manager_clear, METH_NOARGS)
 DOC(TimeSliceProcessManager, clear,
     "Forget every process. One that outlives this can be added again\n"
     "(its mark is from an older epoch); its next fire time is kept.")
-ENGINE(TimeSliceProcessManager, clear, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TimeSliceProcessManager, clear, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TimeSliceProcessManager, _live, timeslice::manager_live, METH_NOARGS)
 DOC(TimeSliceProcessManager, _live,
     "Drop the dead entries; a new list of the live processes, in order.\n"
     "The only way to read the queue.")
-ENGINE(TimeSliceProcessManager, _live, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TimeSliceProcessManager, _live, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TimeSliceProcessManager, count, timeslice::manager_count, METH_NOARGS)
 DOC(TimeSliceProcessManager, count,
     "How many live entries the table holds (dead ones dropped).")
-ENGINE(TimeSliceProcessManager, count, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TimeSliceProcessManager, count, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
 METHOD(TimeSliceProcessManager, tick, timeslice::manager_tick, METH_FASTCALL | METH_KEYWORDS)
 DOC(TimeSliceProcessManager, tick,
     "tick(game_time, real_time): fire every due process in priority order.\n"
@@ -79,4 +79,4 @@ DOC(TimeSliceProcessManager, tick,
     "run stable-sorted by priority; an Update that raises stops the tick\n"
     "(it is not restamped). Each Update runs under the \"delivery\" native\n"
     "context (native/src/host/time_slice_bindings.h).")
-ENGINE(TimeSliceProcessManager, tick, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+EXTENSION(TimeSliceProcessManager, tick, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")

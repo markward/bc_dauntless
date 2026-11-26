@@ -409,7 +409,6 @@ def _engine_def_rows(text, rel):
             for m in re.finditer(r"^ENGINE\(", text, re.M)]
 
 
-@_slice("20-L")
 def test_method_table_has_no_engine_entry():
     """Clause 4: every method-table entry is BC surface or a pinned
     EXTENSION; no `.def` holds an ENGINE row."""
