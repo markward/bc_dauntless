@@ -601,8 +601,8 @@ PyObject* install_fixed_getter(PyObject*, PyObject* const* args, Py_ssize_t narg
 // fixed getters and roster reads, so it never reports it; slot_getter_path
 // is that path's test surface.
 const char* const kFastSiteNames[] = {
-    "slot_dict",   "xform_dict",    "store_read",     "owned_fast",
-    "dict_field",  "ship_dict",     "bag_read",       "own_body",
+    "slot_dict",   "xform_dict",    "store_read",     "ship_dict",
+    "bag_read",    "own_body",
     "reaches_fixed", "point_doubles", "relpos_doubles", "hidden_body",
     "children_row",
 };

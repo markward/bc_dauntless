@@ -39,6 +39,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import row_read  # noqa: E402
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition")
 # The kinds the mirror's wipe and the Python register() path still own;
@@ -117,13 +118,13 @@ def _pending(h):
 
 def _assert_recorded_not_applied(h, xform):
     assert _pending(h)
-    assert nc._live(h)
+    assert row_read.live(h)
     if xform is not None:
         assert _slot_live(xform)
 
 
 def _assert_freed(h, xform):
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert not _pending(h)
     if xform is not None:
         assert not _slot_live(xform)
@@ -168,7 +169,7 @@ def test_a_cycle_death_records_at_the_collection(kind, no_auto_gc):
     del obj
     assert not _pending(h)                  # cyclic: no refcount death
     nc.drain()
-    assert nc._live(h)
+    assert row_read.live(h)
     gc.collect()
     _assert_recorded_not_applied(h, xform)
     nc.drain()
@@ -183,7 +184,7 @@ def test_a_live_object_keeps_its_row():
     _forget_id(obj)
     gc.collect()
     nc.drain()
-    assert nc._live(h) and _slot_live(xform)
+    assert row_read.live(h) and _slot_live(xform)
     assert not _pending(h)
 
 
@@ -220,10 +221,10 @@ def test_a_frozen_cycle_frees_only_after_the_thaw(kind, frozen, no_auto_gc):
     del obj
     gc.collect()
     nc.drain()
-    assert nc._live(h) and not _pending(h)
+    assert row_read.live(h) and not _pending(h)
     frozen.thaw()
     nc.drain()
-    assert nc._live(h)                      # the thaw alone collects nothing
+    assert row_read.live(h)                      # the thaw alone collects nothing
     gc.collect()
     _assert_recorded_not_applied(h, xform)
     nc.drain()
@@ -325,7 +326,7 @@ def test_after_forget_rows_a_death_frees_no_row_of_the_rebuilt_mirror(kind):
     del old
     gc.collect()
     nc.drain()
-    assert all(nc._live(h) for h in handles)
+    assert all(row_read.live(h) for h in handles)
     if xform is not None:
         assert not _slot_live(xform)        # the store was not cleared
 
@@ -341,7 +342,7 @@ def test_a_record_outlives_the_wipe_and_frees_at_its_death(kind):
     nc.forget_rows()
     _h.combat_clear()
     nc.configure({})
-    assert handle_of(obj) == h and nc._live(h)
+    assert handle_of(obj) == h and row_read.live(h)
     del obj
     gc.collect()
     nc.drain()
@@ -404,7 +405,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     main, off = _applied()
     nc.drain()
     assert _applied() == (main + len(pending), off)
-    assert not nc._live(h_after)
+    assert not row_read.live(h_after)
     assert store.live_count() == before
 
 
@@ -460,7 +461,7 @@ def test_a_c_init_raising_after_the_record_frees_it():
     del gone
     gc.collect()
     nc.drain()
-    assert not nc._live(dead)
+    assert not row_read.live(dead)
 
     class Stale(NativeBase):
         pass
@@ -470,7 +471,7 @@ def test_a_c_init_raising_after_the_record_frees_it():
     with pytest.raises(ValueError, match="stale"):
         node.__init__(ship)
     h = handle_of(node)
-    assert h is not None and nc._live(h)    # made before the raise
+    assert h is not None and row_read.live(h)    # made before the raise
     del node
     gc.collect()
     nc.drain()

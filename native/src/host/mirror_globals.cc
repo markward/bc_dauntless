@@ -105,7 +105,7 @@ std::int64_t player_handle() {
 
 // push_player(): THE MAIN-THREAD RULE first; nothing before configure()
 // (native_combat._enabled is True, by name); the player's handle into the
-// mirror's player global (combat_set_player's check: -1 or an Object row).
+// mirror's player global (-1 or an Object row's handle).
 void push_player() {
     main_only("push_player");
     Ref nc = own(co::module("engine.appc.native_combat"));
@@ -113,7 +113,7 @@ void push_player() {
     if (enabled.p != Py_True) return;
     const std::int64_t h = player_handle();
     if (h != -1 && (h < 0 || cb::Mirror::kind_of(h) != cb::Kind::Object)) {
-        PyErr_SetString(PyExc_ValueError, "combat_set_player: not an Object handle or -1");
+        PyErr_SetString(PyExc_ValueError, "push_player: not an Object handle or -1");
         throw py::error_already_set();
     }
     cb::mirror().set_global_i(cb::Global::player_handle, h);
@@ -370,8 +370,9 @@ Ref read_globals() {
     return g;
 }
 
-// combat_set_globals(d)'s store: every key checked before any value is
-// stored, then each value cast as the binding cast it.
+// The globals' store (push_globals' body; the deleted combat_set_globals'
+// too): every key checked before any value is stored, then each value cast
+// as the binding cast it.
 void store_globals(const py::dict& d) {
     std::vector<std::pair<cb::Global, py::handle>> parsed;
     for (auto item : d)
@@ -443,9 +444,6 @@ py::list globals_keys(bool rows) {
 }  // namespace
 
 void install(py::module_& m) {
-    m.def("combat_set_globals", [](const py::dict& d) { store_globals(d); },
-          "Dials, flags and constants by Python name; an unknown name raises ValueError "
-          "(every key checked before any value is stored).");
     m.def("globals_push", [] { push_globals(); },
           "native_combat.push_globals (its alias): every dial, flag and constant read BY NAME "
           "from its Python home and pushed (mirror_globals.h THE GLOBALS TABLE). The main "

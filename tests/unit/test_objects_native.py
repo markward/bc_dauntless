@@ -170,11 +170,12 @@ def test_a_non_ship_parks_and_unparks_without_the_ship_references():
         assert {k: d[k] for k in _SHIP_FIELDS} == {
             "ship_target": -1, "has_target": 0, "_target_subsystem": -1,
             "ai_root": -1, "has_ai": 0, "_powered_consumers": []}
-        # Its row's ship reference, then its row released while the
-        # referent's row is live (native_release parks first): no keep.
+        # Its row released (native_release parks first): no keep. (Its half
+        # with a ship reference poked into the non-ship row went with the
+        # generic combat_set_ref, T20 slice 20-G5b: the ship references are
+        # a ShipClass's record members, which no writer sets on another
+        # object's row.)
         del o.__dict__["_target_keep"]
-        _h.combat_set_ref(_h.handle_of(o), native_combat._fid("ship_target"),
-                          _h.handle_of(ship))
         _h.native_release(o)
         assert _h.handle_of(o) is None
         assert "_target_keep" not in vars(o)
@@ -382,60 +383,14 @@ def test_an_off_main_construction_is_refused_every_time():
     assert isinstance(DamageableObject(), DamageableObject)  # main: fine
 
 
-# ── The generic mirror writers cannot bypass the C setters (fix round 1 I3) ─
-# The Object mirror field ids of the family's members stay until Task 20
-# deletes the generic combat_get_* / combat_set_* bindings: the kernels
-# (motion_step, warp_in_step, tractor_force) write `_velocity`,
-# `_angular_velocity` and `_angular_space` by Field id in C, and the test
-# dump names every field by id. A generic Python write of one of those ids
-# takes the family setters' checks: THE MAIN-THREAD RULE first, THE COMPUTE
-# TRIPWIRE, and the epoch bump (Mirror::set_*).
-
-_GENERIC = (
-    ("combat_set_f", "_radius", 9.0, lambda o: o.GetRadius()),
-    ("combat_set_i", "_hidden", 1, lambda o: o.IsHidden()),
-    ("combat_set_fv", "_velocity", [1.0, 2.0, 3.0], _m("_velocity")),
-    ("combat_set_ref", "_containing_set", -1,
-     lambda o: _h.combat_dump(_h.handle_of(o))["_containing_set"]),
-    ("combat_push_scalar", "_life_time", 2.5, lambda o: o.GetLifeTime()),
-)
-
-
-def _generic(fn, h, field, value):
-    if fn == "combat_push_scalar":
-        return _h.combat_push_scalar(h, native_combat._fid(field),
-                                     _h.combat_push_codes()["PUSH_FLOAT"],
-                                     value)
-    return getattr(_h, fn)(h, native_combat._fid(field), value)
-
-
-@pytest.mark.parametrize("fn,field,value,read", _GENERIC,
-                         ids=[g[0] for g in _GENERIC])
-def test_a_generic_family_write_off_main_is_refused(fn, field, value, read):
-    o = _ship()
-    s = App.SetClass_Create()
-    s.AddObjectToSet(o, "G")
-    h = _h.handle_of(o)
-    before, epoch = read(o), _h.combat_epoch()
-    for _ in range(3):
-        how, err = _in_thread(lambda: _generic(fn, h, field, value))
-        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
-        assert field in str(err) and "main thread" in str(err), err
-        assert read(o) == before
-    assert _h.combat_epoch() == epoch
-    _generic(fn, h, field, value)               # the main-thread control
-    assert read(o) != before
-    assert _h.combat_epoch() > epoch
-
-
-def test_a_generic_write_of_another_field_is_unchanged():
-    """Only the family's member ids are guarded: a ship's own field (here
-    `_hurtable`) keeps the generic path's behaviour on any thread."""
-    o = _ship()
-    h = _h.handle_of(o)
-    how, err = _in_thread(
-        lambda: _h.combat_set_i(h, native_combat._fid("_hurtable"), 0))
-    assert how == "ok", (how, err)
+# ── (The generic mirror writers' off-main refusals, fix round 1 I3) ─────────
+# test_a_generic_family_write_off_main_is_refused and
+# test_a_generic_write_of_another_field_is_unchanged retired with the
+# generic combat_get_* / combat_set_* / combat_push_scalar bindings (T20
+# slice 20-G5b; tests/unit/test_p2_exit.py clause 2): no Python writer takes
+# a field id any more. The family's own writers' off-main refusals are
+# test_an_off_main_record_write_is_refused_every_time and
+# test_the_raw_record_writers_are_refused_off_main above.
 
 
 # ── ids, casts and deletion bookkeeping are C (fix round 1 I2) ──────────────
@@ -543,6 +498,7 @@ def test_deletion_is_marked_noticed_then_forgotten_in_order():
 # moved, and the write must land on the moved row (no use-after-free).
 
 from tests.helpers import row_growth
+from tests.helpers import ship_members
 
 
 def _row_unpushed(obj, kind="Object"):
@@ -708,11 +664,15 @@ def test_park_reads_the_moved_row_after_a_keep_store():
 
     def hook():
         mover._move()
-        _h.combat_set_ref(h, native_combat._fid("_target_subsystem"),
-                          _h.handle_of(sub))
+        # The moved row names the subsystem; its keep is dropped, so only
+        # the park's own read of the row can keep it (T20 slice 20-G5b: the
+        # family put, not the deleted generic combat_set_ref, writes it).
+        ship_members.put(ship, _target_subsystem=sub)
+        ship.__dict__.pop("_target_subsystem_keep", None)
+    # The row names the target (the family put keeps it); then the keep is
+    # the hook, whose drop the park's own keep store makes.
+    ship_members.put(ship, _target=target)
     ship.__dict__["_target_keep"] = _DyingHook(hook)
-    _h.combat_set_ref(h, native_combat._fid("ship_target"),
-                      _h.handle_of(target))
     native_combat._take_back_rows([h])
     native_combat.drain()
     assert mover.moved and _h.handle_of(ship) is None
@@ -729,9 +689,7 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
     from engine.appc.subsystems import ShipSubsystem
     ship, sub, pset = ShipClass(), ShipSubsystem("P"), SetClass()
     _h.object_set_containing_set(ship, pset)
-    _h.combat_set_ids(_h.handle_of(ship),
-                      native_combat._fid("_powered_consumers"),
-                      [_h.handle_of(sub)])
+    ship_members.put(ship, _powered_consumers=(sub,))
     native_combat._take_back_rows([_h.handle_of(ship)])
     native_combat.drain()
     # The Mover is made BEFORE the native call (A9d fix round 1 re-review):
@@ -749,7 +707,13 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
         state["held"] = _h.combat_row_address(h)
         mover._move()
         state["now"] = _h.combat_row_address(h)
-        _h.combat_set_ref(h, native_combat._fid("_containing_set"), -2)
+        # The moved row's set handle -2 (a set with no row: the set doors'
+        # own write), the keep left pset: unpark re-derives from the keep
+        # (T20 slice 20-G5b: the generic combat_set_ref is gone).
+        from engine.appc.sets import SetClass as _Set
+        _h.object_set_containing_set(ship, _Set.__new__(_Set))
+        ship.__dict__["_containing_set_keep"] = pset
+        assert _h.combat_dump(h)["_containing_set"] == -2
     side = ship.__dict__["_powered_consumers_unnamed"]
     ship.__dict__["_powered_consumers_unnamed"] = [object(), _DyingHook(hook)]
     del side
@@ -781,9 +745,7 @@ def test_unpark_writes_the_moved_row_after_the_targets_truth_test():
 
     ship, target, sub = ShipClass(), Target(), ShipSubsystem("Aimed")
     h = _h.handle_of(ship)
-    _h.combat_set_ref(h, native_combat._fid("ship_target"),
-                      _h.handle_of(target))
-    _h.combat_set_i(h, native_combat._fid("has_target"), 1)
+    ship_members.put(ship, _target=target)    # ship_target, has_target 1
     native_combat._take_back_rows([h])
     native_combat.drain()
     assert ship.__dict__["_target_keep"] is target
@@ -812,9 +774,7 @@ def _parked_ship_with_target(target_cls_body):
 
     ship, target = ShipClass(), Target()
     h = _h.handle_of(ship)
-    _h.combat_set_ref(h, native_combat._fid("ship_target"),
-                      _h.handle_of(target))
-    _h.combat_set_i(h, native_combat._fid("has_target"), 1)
+    ship_members.put(ship, _target=target)    # ship_target, has_target 1
     native_combat._take_back_rows([h])
     native_combat.drain()
     assert ship.__dict__["_target_keep"] is target

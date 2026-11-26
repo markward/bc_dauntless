@@ -622,19 +622,16 @@ def test_each_class_holds_its_own_kind_record_only(cls, kind, powered):
 
 def test_a_row_is_one_kind():
     """A sensor row holds no shield faces: it reads the shield defaults,
-    and a write of a shield member is refused (TypeError raw, ValueError on
-    the mirror's generic surface), nothing written."""
+    and a write of a shield member is refused (TypeError raw), nothing
+    written. (Its ValueError on the mirror's generic surface went with that
+    surface, T20 slice 20-G5b.)"""
     native_combat.configure({})
     sensor = SensorSubsystem("Sensors")
     assert _sm.get(sensor, "_max_shields") == ()
     with pytest.raises(TypeError):
         _sm.put(sensor, _max_shields=[1.0] * 6)
     assert _h.subsystem_record_kind(sensor) == ("sensors", True)
-    h = _h.handle_of(sensor)
-    assert h is not None
-    with pytest.raises(ValueError):
-        _h.combat_set_floats(h, native_combat._fid("_max_shields"),
-                             [1.0] * 6)
+    assert _h.handle_of(sensor) is not None
     assert _sm.get(sensor, "_max_shields") == ()
 
 
@@ -763,10 +760,16 @@ def test_rederive_reads_the_moved_row_after_the_target_side_list():
     h = _h.handle_of(ps)
     mover = _grows(ps)
 
+    # The raw writes as the deleted generic combat_set_ref / _ids made
+    # them (T20 slice 20-G5b): the record's member write of a referent with
+    # no row reads -2; the keeps and side lists are then set by hand.
     def hook():
         mover._move()
-        _h.combat_set_ref(h, native_combat._fid("_parent_ship"), -2)
-    _h.combat_set_ids(h, native_combat._fid("_target_list"), [-2])
+        _sm.put(ps, _parent_ship=object())
+        ps.__dict__["_parent_ship_keep"] = ship
+        assert _h.combat_dump(h)["_parent_ship"] == -2
+    _sm.put(ps, _target_list=[object()])
+    assert _h.combat_dump(h)["_target_list"] == [-2]
     ps.__dict__["_parent_ship_keep"] = ship
     ps.__dict__["_target_list_unnamed"] = [object(), _DyingHook(hook)]
     _h.subsystem_refresh_refs(ps)
@@ -780,7 +783,10 @@ def _torps_with_two_slots():
     a1 = TorpedoAmmoType("Quantum", launch_speed=1.0, power_cost=30.0,
                          max_torpedoes=5)
     h = _h.handle_of(torps)
-    _h.combat_set_ids(h, native_combat._fid("_ammo_by_slot"), [0, -2, 1, -2])
+    # Two slots whose ammo has no row (-2), as the deleted generic
+    # combat_set_ids wrote them (T20 slice 20-G5b: the member write).
+    _sm.put(torps, _ammo_by_slot={0: object(), 1: object()})
+    assert _h.combat_dump(h)["_ammo_by_slot"] == [0, -2, 1, -2]
     return torps, h, a1, TorpedoAmmoType
 
 
@@ -788,7 +794,7 @@ def test_rederive_reads_the_moved_row_after_the_target_list_for_the_ammo():
     torps, h, a1, _ammo = _torps_with_two_slots()
     a0 = _ammo("Photon", launch_speed=1.0, power_cost=30.0, max_torpedoes=5)
     mover = _grows(torps)
-    _h.combat_set_ids(h, native_combat._fid("_target_list"), [-2])
+    _sm.put(torps, _target_list=[object()])
     torps.__dict__["_target_list_unnamed"] = [object(),
                                               _DyingHook(mover._move)]
     torps.__dict__["_ammo_by_slot_unnamed"] = {0: a0, 1: a1}

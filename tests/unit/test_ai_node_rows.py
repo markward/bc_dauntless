@@ -12,7 +12,8 @@ it walks or writes anything.
 
 Helpers shared with Tasks 2-8: slot(o) is the row handle, read(o, key) a
 field of its row, ids(o, key) an Ids field of it, live(h) whether a handle
-names a live row, fid(key) a field id.
+names a live row. (fid(key), a field id, went with the field ids: T20 slice
+20-G5b.)
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
@@ -44,10 +45,8 @@ def ids(o, key):
 
 
 def live(h) -> bool:
-    return native_combat._live(h)
-
-
-fid = native_combat._fid
+    from tests.helpers import row_read
+    return row_read.live(h)
 
 
 CLASSES = [(PlainAI, 1), (PriorityListAI, 2), (SequenceAI, 3),

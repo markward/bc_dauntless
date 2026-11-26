@@ -167,8 +167,15 @@ def test_fire_wrapper_native(monkeypatch):
             galaxy.GetTractorBeamSystem().TurnOn()
             ahead.SetTarget(galaxy)
         elif t == 1:
+            w.kept = []
             for bank in k1._weapons(galaxy.GetPhaserSystem()):
-                w.fired.append(_t(bank.Fire(ahead)))
+                fired = bank.Fire(ahead)
+                w.fired.append(_t(fired))
+                # A fire's stamped `_target` keeps its referent alive
+                # (native_combat.k1_fire's keep, read off the row by
+                # combat_k1_weapon_target since T20 slice 20-G5b).
+                w.kept.append((bool(fired), bank.__dict__.get(
+                    "_target_keep") is ahead))
             for beam in k1._weapons(galaxy.GetTractorBeamSystem()):
                 w.fired.append(_t(beam.Fire(ahead, TGPoint3(0.5, 0.0, 0.0))))
         elif t == 2:
@@ -186,6 +193,8 @@ def test_fire_wrapper_native(monkeypatch):
     (rw, rl, _), (nw, nl, counts) = arms
     assert k1._norm(nw.fired) == rw.recorded["fired"]
     assert ("bool", True) in nw.fired and ("bool", False) in nw.fired
+    assert any(f for f, _k in nw.kept), nw.kept
+    assert all(k for f, k in nw.kept if f), nw.kept
     assert len(nl.spawned) >= 3, rl.events
     logged = counts["k1_logged"]
     assert logged.get("sdk_fire", 0) == len(nw.fired), logged

@@ -11,10 +11,10 @@ per family, on the real classes:
 - each kind's read shape and type, after a raw write;
 - a returned value is FRESH: editing it in place writes nothing, and the
   next read is the record's;
-- the five raw read bindings (`combat_get_floats`, `combat_get_ids`,
-  `combat_ids_contains`, `combat_get_vec`, `combat_get_spheres`) are raw
-  C-API functions, answer the row, and raise ValueError for a stale handle
-  and for a field of another storage type;
+- the test-only row dump (`combat_dump`) answers the row and raises
+  ValueError for a stale handle (the five raw read bindings it replaced,
+  `combat_get_floats` ... `combat_get_spheres`, went with the generic path
+  in T20 slice 20-G5b: no binding takes a field id);
 - the part-slot walk (part_slots.h slot_subsystems) walks a subsystem's
   record `_children`.
 
@@ -220,18 +220,11 @@ def test_a_row_less_record_reads_the_same_aggregates():
     assert _sm.get(top, "_children") == (kid,)
 
 
-# ── the raw read bindings ─────────────────────────────────────────────────
-
-_RAW = ("combat_get_floats", "combat_get_ids", "combat_ids_contains",
-        "combat_get_vec", "combat_get_spheres")
-
-
-def test_the_read_bindings_are_raw_c_api():
-    """A pybind11 function carries its record capsule as `__self__`; a raw
-    PyCFunction made with no self has None (combat_row_object's way)."""
-    for name in _RAW:
-        assert getattr(_h, name).__self__ is None, name
-
+# ── the row dump (T20 slice 20-G5b: the raw read bindings retired) ───────
+# test_the_read_bindings_are_raw_c_api and
+# test_a_raw_binding_refuses_a_field_of_another_storage_type retired with the
+# five raw bindings they pinned: the dump reads each field by its own type,
+# so no read of another storage type exists.
 
 def _filled():
     sh = ShieldSubsystem("Shields")
@@ -247,31 +240,15 @@ def _filled():
 
 def test_the_raw_bindings_answer_the_row():
     sh, bank, se, neb = _filled()
-    assert _h.combat_get_floats(
-        handle_of(sh), nc._fid("_charge_per_second")) == (
-            1.0, -0.0, 2.5, 0.0, 0.0, 0.0)
-    assert _h.combat_get_ids(handle_of(se), nc._fid("_probe_ids")) == (5, 4)
-    assert _h.combat_get_vec(
-        handle_of(bank), nc._fid("_outer_shell_color")) == (
-            1.0, 0.5, 0.25, 1.0)
-    assert _h.combat_get_spheres(handle_of(neb)) == (
-        (0.0, 1.0, 2.0, 3.0), (4.0, 5.0, 6.0, 7.0))
-    fid = nc._fid("_known_objects")
-    assert _h.combat_ids_contains(handle_of(se), fid, 12345) is False
-
-
-def test_a_raw_binding_refuses_a_field_of_another_storage_type():
-    sh, bank, se, neb = _filled()
-    h, hs = handle_of(sh), handle_of(se)
-    for fn, args in ((_h.combat_get_floats, (hs, nc._fid("_probe_ids"))),
-                     (_h.combat_get_ids, (h, nc._fid("_charge_per_second"))),
-                     (_h.combat_get_vec, (h, nc._fid("_charge_per_second")))):
-        with pytest.raises(ValueError):
-            fn(*args)
-    with pytest.raises(ValueError):
-        _h.combat_get_spheres(h)    # not an Object row
-    with pytest.raises(TypeError):
-        _h.combat_get_ids("not a handle", 1)
+    assert [x.hex() for x in _h.combat_dump(handle_of(sh))[
+        "_charge_per_second"]] == [x.hex() for x in (
+            1.0, -0.0, 2.5, 0.0, 0.0, 0.0)]
+    assert _h.combat_dump(handle_of(se))["_probe_ids"] == [5, 4]
+    assert _h.combat_dump(handle_of(bank))["_outer_shell_color"] == (
+        1.0, 0.5, 0.25, 1.0)
+    assert _h.combat_dump(handle_of(neb))["spheres"] == [
+        (0.0, 1.0, 2.0, 3.0), (4.0, 5.0, 6.0, 7.0)]
+    assert 12345 not in _h.combat_dump(handle_of(se))["_known_objects"]
 
 
 def test_a_raw_binding_raises_value_error_for_a_stale_handle():
@@ -280,16 +257,9 @@ def test_a_raw_binding_raises_value_error_for_a_stale_handle():
     for name, o in (("sh", sh), ("bank", bank), ("se", se), ("neb", neb)):
         stale[name] = handle_of(o)
         forget_row(o)
-    with pytest.raises(ValueError):
-        _h.combat_get_floats(stale["sh"], nc._fid("_charge_per_second"))
-    with pytest.raises(ValueError):
-        _h.combat_get_ids(stale["se"], nc._fid("_probe_ids"))
-    with pytest.raises(ValueError):
-        _h.combat_ids_contains(stale["se"], nc._fid("_known_objects"), 1)
-    with pytest.raises(ValueError):
-        _h.combat_get_vec(stale["bank"], nc._fid("_outer_shell_color"))
-    with pytest.raises(ValueError):
-        _h.combat_get_spheres(stale["neb"])
+    for name in ("sh", "se", "bank", "neb"):
+        with pytest.raises(ValueError):
+            _h.combat_dump(stale[name])
 
 
 # ── the part-slot walk reads the record's children ────────────────────────

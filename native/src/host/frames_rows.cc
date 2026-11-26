@@ -298,15 +298,6 @@ void install(py::module_& m) {
           py::arg("name"),
           "The process-interned id of a frame key's system name "
           "(frames_rows.h): equal ids are one system.");
-    m.def("combat_set_system_frame",
-          [](std::int64_t h, std::int64_t sys,
-             const std::array<double, 3>& anchor) {
-              cb::mirror().set_system_frame(h, sys, anchor);
-          },
-          py::arg("set_handle"), py::arg("sys"), py::arg("anchor"),
-          "A set's frames.frame_of on its row (native_combat."
-          "push_set_frame): sys an interned system id, -1 its own frame, "
-          "-2 unresolved; anchor its anchor_gu.");
     m.def("frame_of_set",
           [](std::int64_t h) {
               const Frame f = frame_of(h);

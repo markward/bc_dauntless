@@ -10,3 +10,13 @@ import _dauntless_host as _h
 
 def get(handle, name):
     return _h.combat_dump(handle)[name]
+
+
+def live(handle) -> bool:
+    """Whether `handle` names a live row (the dump answers it): the deleted
+    native_combat._live probe, a test's own (T20 slice 20-G5b)."""
+    try:
+        _h.combat_dump(handle)
+    except ValueError:
+        return False
+    return True

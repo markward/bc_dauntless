@@ -168,21 +168,19 @@ bool of_kind(std::int64_t h, cb::Kind k) {
     return (h >> cb::kHandleKindShift) == static_cast<std::int64_t>(k);
 }
 
-// combat_set_i / combat_set_f's bodies (the generic writes: the family
-// guard, then the mirror; a stale handle the mirror's ValueError).
+// A launch field's write (the int / float conversion, then the mirror; a
+// stale handle the mirror's ValueError). The launch fields are no object's
+// record member, so the deleted generic writers' family guard passed them
+// (T20 slice 20-G5b).
 void set_i(std::int64_t h, cb::Field f, PyObject* v) {
     const long long x = PyLong_AsLongLong(v);
     if (x == -1 && PyErr_Occurred()) throw py::error_already_set();
-    if (dauntless::host::objects::guard_generic_write(f, "combat_set_i") < 0)
-        throw py::error_already_set();
     cb::mirror().set_i(h, f, static_cast<std::int64_t>(x));
 }
 
 void set_f(std::int64_t h, cb::Field f, PyObject* v) {
     const double x = PyFloat_AsDouble(v);
     if (x == -1.0 && PyErr_Occurred()) throw py::error_already_set();
-    if (dauntless::host::objects::guard_generic_write(f, "combat_set_f") < 0)
-        throw py::error_already_set();
     cb::mirror().set_f(h, f, x);
 }
 

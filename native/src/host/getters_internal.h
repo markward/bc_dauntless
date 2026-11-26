@@ -50,8 +50,8 @@ enum FastSite : int {
     kFastSlotDict,       // a slot getter read the instance dict (from_dict)
     kFastXformDict,      // `self._xform` read from the instance dict
     kFastStoreRead,      // the transform store read directly (a valid handle)
-    kFastOwnedFast,      // (no site reports it: the owned replicas went, T20 20-G1)
-    kFastDictField,      // (no site reports it: no NativeField is left, T20 20-G1)
+    // (owned_fast and dict_field, which no site reported since T20 slice
+    // 20-G1, are deleted: T20 slice 20-G5b, review X M-4.)
     kFastShipDict,       // `self.__dict__` is the instance dict
     kFastBagRead,        // the property template's max read by its C function
     kFastOwnBody,        // `self.GetMaxCondition()` ran this getter's body

@@ -13,6 +13,7 @@ import _dauntless_host as _h
 
 from engine.appc import collision_state
 from engine.appc import native_combat as nc
+from tests.helpers import row_read  # noqa: E402
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def test_ghost_peer_row_recycled_is_gone(rocks_set):
     h = handle_of(a)
     nc.defer_free(h)        # freed behind the live object's back: stale
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert handle_of(a) == h        # stale: names a freed row
     c = _rock(rocks_set, "C", 0.25)         # alive, in the set, overlapping
     hc = handle_of(c)

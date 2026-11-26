@@ -41,45 +41,28 @@ def _row(obj):
     return handle_of(obj)
 
 
-def test_get_scalar_raises_on_a_stale_handle():
+def test_the_row_read_raises_on_a_stale_handle():
+    """The test-only dump (T20 slice 20-G5b: the generic combat_get_scalar
+    it read through is gone) refuses a stale handle."""
     o = ShipSubsystem("Stale")
     h = _row(o)
     assert h is not None
-    fid, code = nc._fid("_charge_accum"), nc._push_code("PUSH_FLOAT")
-    assert _h.combat_get_scalar(h, fid, code) == 0.0
+    assert _h.combat_dump(h)["_charge_accum"] == 0.0
     nc.forget_rows()
     _h.combat_clear()
     with pytest.raises(ValueError):
-        _h.combat_get_scalar(h, fid, code)
+        _h.combat_dump(h)
 
 
-def test_get_scalar_is_a_required_binding():
-    """A .so older than the module must fail configure(), not the first read."""
-    assert "combat_get_scalar" in nc._REQUIRED_BINDINGS
+# (test_get_scalar_is_a_required_binding, test_new_bindings_are_required and
+# test_get_floats_and_push_float_at_bindings retired with the generic
+# combat_get_scalar / combat_get_floats / combat_push_float_at /
+# combat_get_ids bindings they pinned, T20 slice 20-G5b: no binding takes a
+# field id (tests/unit/test_p2_exit.py clause 2). A tube's `_reload_timers`
+# member round trip is the family put's: test_subsystems_native.py.)
 
 
 # ── Task 2: owned lists, sets and watcher values ──────────────────────────
-
-def _fl(key):
-    return nc._fid(key)
-
-
-def test_new_bindings_are_required():
-    for name in ("combat_get_floats", "combat_push_float_at",
-                 "combat_get_ids"):
-        assert name in nc._REQUIRED_BINDINGS
-
-
-def test_get_floats_and_push_float_at_bindings():
-    from engine.appc.weapon_subsystems import TorpedoTube
-    o = TorpedoTube("Tube")
-    fid = _fl("_reload_timers")
-    _h.combat_set_floats(_row(o), fid, [1.0, 2.0])
-    assert _h.combat_get_floats(_row(o), fid) == (1.0, 2.0)
-    _h.combat_push_float_at(_row(o), fid, 1, 7.0)
-    assert _h.combat_get_floats(_row(o), fid) == (1.0, 7.0)
-    with pytest.raises(IndexError):
-        _h.combat_push_float_at(_row(o), fid, 5, 7.0)
 
 
 def _shield():
@@ -95,7 +78,12 @@ def test_adopted_watcher_value_reads_owner_row():
     w = s.GetShieldWatcher(1)
     assert watcher_members.get(w)["watch_owner"] is s
     assert not watcher_members.get(w)["has_value"]
-    _h.combat_push_float_at(_row(s), _fl("shield_watch_values"), 1, 0.375)
+    # The value lands in the owner's row (T20 slice 20-G5b: written through
+    # the watcher, the generic combat_push_float_at being gone), and the
+    # watcher holds none of its own.
+    w._update(0.375)
+    assert not watcher_members.get(w)["has_value"]
+    assert _h.combat_dump(_row(s))["shield_watch_values"][1] == 0.375
     assert w.GetWatchedVariable() == 0.375
 
 
@@ -104,8 +92,7 @@ def test_adopted_watcher_write_goes_to_the_owner_row():
     w = s.GetShieldWatcher(2)
     w._update(0.25)
     assert not watcher_members.get(w)["has_value"]
-    assert _h.combat_get_floats(
-        _row(s), _fl("shield_watch_values"))[2] == 0.25
+    assert _h.combat_dump(_row(s))["shield_watch_values"][2] == 0.25
     assert w.GetWatchedVariable() == 0.25
 
 
@@ -143,7 +130,9 @@ def test_power_battery_watcher_reads_owner_row():
     w = p._backup_battery_watcher
     assert watcher_members.get(w)["watch_owner"] is p and watcher_members.get(w)["watch_index"] == 1
     assert not watcher_members.get(w)["has_value"]
-    _h.combat_push_float_at(_row(p), _fl("power_watch_values"), 1, 0.625)
+    w._update(0.625)
+    assert not watcher_members.get(w)["has_value"]
+    assert _h.combat_dump(_row(p))["power_watch_values"][1] == 0.625
     assert w.GetWatchedVariable() == 0.625
 
 
@@ -244,9 +233,8 @@ def test_stage_writes_are_read_back():
 from engine.appc.math import TGPoint3  # noqa: E402
 
 
-def test_ref_and_offset_read_bindings_are_required():
-    for name in ("combat_get_ref", "combat_get_offset"):
-        assert name in nc._REQUIRED_BINDINGS
+# (test_ref_and_offset_read_bindings_are_required retired with the generic
+# combat_get_ref / combat_get_offset, T20 slice 20-G5b.)
 
 
 # ── Task 7 fix round 1 ─────────────────────────────────────────────────────
@@ -407,8 +395,8 @@ def test_unnameable_target_reads_back_on_the_real_classes():
         assert system.GetNumTargets() == 2
         assert system.IsInTargetList(ghost) and system.IsInTargetList(foe)
         assert _sm.get(system, '_target_list') == (foe, ghost)
-        assert _h.combat_get_ids(_row(system), nc._fid("_target_list")) \
-            == (_row(foe), nc.REF_UNREPRESENTABLE)
+        assert _h.combat_dump(_row(system))["_target_list"] \
+            == [_row(foe), nc.REF_UNREPRESENTABLE]
         # A tick of the pump: the walk cannot name the ghost, so it does not
         # fire (a counted no-fire) and never rewrites the list.
         from engine import host_loop
@@ -478,8 +466,7 @@ def test_pulse_watcher_value_reads_the_row():
         w = cannon._charge_watcher
         assert watcher_members.get(w)["owner"] is cannon
         assert not watcher_members.get(w)["has_value"]
-        fid = nc._fid("_watch_value")
-        _h.combat_set_f(_row(cannon), fid, 0.375)
+        _sm.put(cannon, _watch_value=0.375)
         assert w.GetWatchedVariable() == 0.375
         w._update(0.5)
         assert not watcher_members.get(w)["has_value"]

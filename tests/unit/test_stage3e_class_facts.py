@@ -218,9 +218,15 @@ def test_a_patched_has_shields_does_not_move_the_row(monkeypatch):
 
 
 def test_has_shields_is_not_writable_from_python():
+    """No Python writer names the fact: it is no record member (the raw
+    member write cannot reach it) and no generic row writer is left (T20
+    slice 20-G5b; tests/unit/test_p2_exit.py clause 2). Only the shield
+    setters write it."""
     s = _shields()
-    with pytest.raises(ValueError):
-        _h.combat_set_i(handle_of(s), nc._fid("has_shields"), 1)
+    assert "has_shields" not in _h.subsystem_member_names()
+    assert not [n for n in dir(_h)
+                if n.startswith(("combat_set_", "combat_get_"))]
+    assert _dump(s)["has_shields"] == 0
 
 
 def test_a_bad_max_shields_write_still_raises_and_changes_nothing():

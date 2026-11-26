@@ -31,6 +31,7 @@ import _dauntless_host as _h
 
 import App
 from engine.appc import native_combat as nc
+from tests.helpers import row_read  # noqa: E402
 from tests.helpers import ship_members
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -199,7 +200,7 @@ def test_a_held_ship_dropped_by_the_engine_keeps_answering():
         gc.collect()
         nc.drain()
         gc.collect()
-        assert nc._live(h)                       # the shadow still owns it
+        assert row_read.live(h)                       # the shadow still owns it
         assert _h.handle_of(held) == h
         assert held.IsDead() == 1 and was_dead == 0
         assert held.GetName() == "Stale"
@@ -208,9 +209,9 @@ def test_a_held_ship_dropped_by_the_engine_keeps_answering():
         del held
         gc.collect()
         assert ref() is None
-        assert _pending(h) or not nc._live(h)
+        assert _pending(h) or not row_read.live(h)
         nc.drain()
-        assert not nc._live(h)
+        assert not row_read.live(h)
     finally:
         App.g_kSetManager._sets.pop("Base Stale", None)
 
@@ -234,7 +235,7 @@ def test_a_held_node_of_a_retired_ai_tree_keeps_answering():
     del root
     gc.collect()
     nc.drain()
-    assert nc._live(h) and _h.handle_of(leaf) == h
+    assert row_read.live(h) and _h.handle_of(leaf) == h
     assert leaf.GetName() == "Retired Leaf"
     assert leaf.GetID() == nid and leaf.GetObject() is ship
     assert _h.aitree_object_of(h) is leaf
@@ -244,7 +245,7 @@ def test_a_held_node_of_a_retired_ai_tree_keeps_answering():
     gc.collect()
     assert ref() is None
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
 
 
 def test_a_held_template_after_clear_local_templates_keeps_answering():
@@ -259,13 +260,13 @@ def test_a_held_template_after_clear_local_templates_keeps_answering():
     mgr.RegisterLocalTemplate(prop)
     nc.register(prop, "Property")
     h = _h.handle_of(prop)
-    assert h is not None and nc._live(h)
+    assert h is not None and row_read.live(h)
     mgr.ClearLocalTemplates()
     assert mgr.FindByName("Base Held Shields",
                           mgr.LOCAL_TEMPLATES) is None
     gc.collect()
     nc.drain()
-    assert nc._live(h) and _h.handle_of(prop) == h
+    assert row_read.live(h) and _h.handle_of(prop) == h
     assert prop.GetName() == "Base Held Shields"
     assert prop.GetMaxCondition() == 4000.0
     assert _h.combat_row_object(h) is prop
@@ -274,7 +275,7 @@ def test_a_held_template_after_clear_local_templates_keeps_answering():
     gc.collect()
     assert ref() is None
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -287,10 +288,10 @@ def test_free_deferred_to_drain(kind, no_auto_gc):
     _forget_id(obj)
     del obj
     assert _pending(h)
-    assert nc._live(h)                           # not freed under a kernel
+    assert row_read.live(h)                           # not freed under a kernel
     assert _h.combat_row_object(h) is None       # the shadow is gone
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert not _pending(h)
 
 
@@ -319,11 +320,11 @@ def test_free_is_not_applied_while_a_kernel_session_is_open(no_auto_gc):
     _h.combat_k0_begin([], 0.0, 0.0)
     try:
         nc.drain()
-        assert nc._live(h) and _pending(h)
+        assert row_read.live(h) and _pending(h)
     finally:
         _h.combat_k0_abandon()
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
 
 
 class _ScriptInstance:
@@ -383,7 +384,7 @@ def test_cycle_through_python_slot_is_collected():
     gc.collect()
     nc.drain()
     assert [r() for r in refs if r() is not None] == []
-    assert not any(nc._live(h) for h in hs)
+    assert not any(row_read.live(h) for h in hs)
 
 
 # ── Copy and pickle (r0 A.2 traps) ──────────────────────────────────────────
@@ -403,7 +404,7 @@ def test_copy_and_pickle_of_a_row_owner_are_explicit_errors(kind):
     for fn in (copy.copy, copy.deepcopy, pickle.dumps):
         with pytest.raises(TypeError):
             fn(obj)
-    assert _h.handle_of(obj) == h and nc._live(h)
+    assert _h.handle_of(obj) == h and row_read.live(h)
 
 
 @pytest.mark.parametrize("kind", ("AiNode", "Condition"))
@@ -422,8 +423,8 @@ def test_a_pickle_round_trip_of_an_ai_row_makes_its_own_row(kind):
         del dup
         gc.collect()
         nc.drain()
-        assert not nc._live(ch)
-    assert nc._live(h) and _h.combat_row_object(h) is obj
+        assert not row_read.live(ch)
+    assert row_read.live(h) and _h.combat_row_object(h) is obj
 
 
 def test_a_second_object_init_keeps_the_live_row_and_slot():
@@ -441,7 +442,7 @@ def test_a_second_object_init_keeps_the_live_row_and_slot():
     assert _h.handle_of(obj) == h and _h.native_xform_of(obj) == xform
     assert not _pending(h)
     nc.drain()
-    assert nc._live(h)
+    assert row_read.live(h)
     assert store.live_count() == live
     from engine.core import ids
     ids.unregister(first_id)        # the second init took a second id
@@ -449,7 +450,7 @@ def test_a_second_object_init_keeps_the_live_row_and_slot():
     del obj
     gc.collect()
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert store.live_count() == live - 1
 
 

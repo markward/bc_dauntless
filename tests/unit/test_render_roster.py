@@ -25,6 +25,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers import row_read  # noqa: E402
 from engine.appc import native_render_feed as nrf
 from engine.appc.ships import ShipClass
 from engine.core import tracked_instances as ti
@@ -70,7 +71,7 @@ def _want(m):
     out = []
     for k, v in dict.items(m):
         h = nc.slot(k)
-        out.append((-1 if h is None or not nc._live(h) else h, v))
+        out.append((-1 if h is None or not row_read.live(h) else h, v))
     return out
 
 

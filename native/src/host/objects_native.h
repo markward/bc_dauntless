@@ -176,17 +176,9 @@ PyObject* write_velocity(PyObject* self, double x, double y, double z, const cha
 // write of a kernel-read value on a row bumps the mirror's epoch after.
 dauntless::combat::ObjectRow* record_for_write(PyObject* o, const char* method, bool* row);
 
-// THE GENERIC WRITERS' GUARD (Task 8 fix round 1, I3). The family's
-// members keep their Object mirror field ids until Task 20 deletes the
-// generic combat_get_* / combat_set_* bindings (the kernels write
-// _velocity / _angular_velocity / _angular_space by id; the test dump names
-// fields by id). A generic Python write of one of those ids (combat_set_f,
-// _i, _ref, _fv, combat_push_scalar) calls this first: off the main thread
-// RuntimeError "<binding>: <field> is an object's record member, written on
-// the main thread only", then THE COMPUTE TRIPWIRE; Mirror::set_* bumps the
-// epoch. 0, or -1 with the error. Any other field: 0.
-bool is_family_field(dauntless::combat::Field f);
-int guard_generic_write(dauntless::combat::Field f, const char* binding);
+// (THE GENERIC WRITERS' GUARD, is_family_field / guard_generic_write, is
+// deleted with the generic combat_get_* / combat_set_* bindings it guarded:
+// T20 slice 20-G5b.)
 
 // 1 when `o` is an ObjectClass (so its App methods are this family's C
 // functions, called directly by native readers: THE BLOCKER's planet rows,

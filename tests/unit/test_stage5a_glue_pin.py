@@ -91,12 +91,8 @@ ALLOWED = {
     # runs in C, and the hook op (Python's own method lookup) runs only for
     # a class or instance with a hook of its own. This scene's stock trees
     # have none, so the walk enters none of the four.
-    # Not in the plan's list: the native death check (Task 1) reads the
-    # ship's `_dying` / `_life_time` / `_dead` row fields, and the C getters
-    # resolve each field's id ONCE per process through the descriptor's own
-    # `native_combat._fid` (getters_owned.cc resolve_field; our design). A
-    # test that runs first in its process sees those three calls on tick 0.
-    ("engine.appc.native_combat", "_fid"): "once per process per row field",
+    # (`native_combat._fid`, the row field ids' once-per-process resolve,
+    # left this list with the field ids: T20 slice 20-G5b.)
     # (The owned descriptors' once-per-process `OwnedField._arm` left this
     # list with the descriptors: T20 slice 20-G1.)
     # The C FireScript Update (5b Task 5, host_bindings.cc fireupd): the
@@ -110,7 +106,6 @@ ALLOWED = {
 
 _SELECT = ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper")
 _GROWTH = ("engine.core.gc_freeze", "note_growth")
-_FID = ("engine.appc.native_combat", "_fid")
 _MEMO_FILLS = frozenset({
     ("engine.appc.ai_native", "preprocessor_is_stock"),
     ("engine.appc.ai_native", "is_stock_sdk_function"),
@@ -125,7 +120,7 @@ _MEMOS_LIVE = bool(_dauntless_host.ai_memo_status()["enabled"])
 #: Asked at most once per process (the memo fills; see ALLOWED), so not in
 #: the exact per-ship counts: a test that runs first in its process sees
 #: them on its first FireScript step.
-_ONCE = frozenset({_FID}) | _MEMO_FILLS
+_ONCE = _MEMO_FILLS
 #: The SDK's FireScript steps in this scene, per ship: the one in range
 #: steps every 0.2 s (12 ticks), over the whole run and from SETTLED.
 FIRE_STEPS = 20
@@ -302,11 +297,8 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     assert all(ai_fields.attr(b, "_activated") and b.GetContainedAI() is not None
                for b in builders)
     assert direct[_GROWTH] == len(builders)
-    # Each row field id is resolved at most once (once per process: 0 calls
-    # when an earlier test resolved them, so no exact count here); each memo
-    # fill of the C FireScript Update likewise.
-    fids = args[_FID]
-    assert len(fids) == len(set(fids)) <= 3
+    # Each memo fill of the C FireScript Update is made at most once (once
+    # per process: 0 calls when an earlier test made it).
     if _MEMOS_LIVE:
         for key in _MEMO_FILLS:
             assert direct[key] <= 1, (key, direct[key])

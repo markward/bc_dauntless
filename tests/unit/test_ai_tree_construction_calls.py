@@ -128,7 +128,6 @@ _ID_CALLS = ("ai_id_init", "condition_script_id_bind")
 
 
 def _normalise(calls):
-    fields = {v: k for k, v in nc._field_ids.items()}
     kinds = {v: k for k, v in nc._kind_ids.items()}
     handles = {}
 
@@ -267,19 +266,11 @@ def _normalise(calls):
         elif name in ("combat_set_art_leaf", "combat_set_art_detached"):
             norm[0] = handle(args[0])
         elif name.startswith(_FIELD_CALLS):
-            norm[0] = handle(args[0])
-            norm[1] = fields[args[1]]
-            if name == "combat_set_ref":
-                norm[2] = handle(args[2])
-            elif name == "combat_set_i" and \
-                    norm[1] == "ain_pre_method_id" and args[2] >= 0:
-                # An index into the process-wide, append-only method-name
-                # table: which id a name gets depends on what interned
-                # names earlier in the process, so the pin names it.
-                norm[2] = "method:" + _host._test_method_name(args[2])
-            elif name == "combat_set_ids" and \
-                    not norm[1].endswith("_priority"):
-                norm[2] = tuple(handle(x) for x in args[2])
+            # (A generic field-id call -- combat_set_i (h, field id, v) and
+            # its kin -- cannot be made any more: the bindings and the field
+            # ids went in T20 slice 20-G5b. The pinned sequence's such calls
+            # are the class facts' expansion above.)
+            raise AssertionError("a generic field call %s" % name)
         else:
             raise AssertionError("unclassified host call %s" % name)
         out.append((name,) + tuple(norm) + (value(result),))
@@ -537,7 +528,7 @@ def test_available_decides_again_for_another_host_object(monkeypatch):
 
 
 def test_available_sees_a_binding_deleted_from_the_same_host(monkeypatch):
-    """tests/unit/test_native_fast_push.py deletes a binding from the real
+    """tests/unit/test_native_configure.py deletes a binding from the real
     module in place (a stale .so): the same object, judged again."""
     import types
     host = types.SimpleNamespace(

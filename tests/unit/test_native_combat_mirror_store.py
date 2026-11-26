@@ -40,76 +40,47 @@ def test_kinds_name_every_row_kind():
     assert sorted(kinds.values()) == list(range(len(kinds)))
 
 
-def test_field_names_round_trip():
-    names = _h.combat_field_names()
-    assert names
-    assert len(set(names.values())) == len(names)
-    assert all(isinstance(v, int) for v in names.values())
-    for k in ("_dead", "_known_objects", "MaxCondition_set", "ships", "rows",
-              "_hull"):
-        assert k in names
+# (T20 slice 20-G5b retired the generic field-id cases here with the
+# bindings they tested -- combat_field_names / combat_set_f / _i / _ref /
+# _fv / _ids / combat_set_spheres / combat_set_profile_rows: no binding
+# takes a field id any more (tests/unit/test_p2_exit.py clause 2). Each
+# member's write and read back is its family's: test_objects_native.py
+# (the Object members, their epoch bump: test_a_member_write_bumps_the_
+# epoch_once), test_subsystems_native.py / test_record_member_reads.py
+# (the Subsystem members, the id lists), test_native_combat_world.py (the
+# Profile rows and full_concealment the engine pushes, read back by
+# combat_dump). The wrong-kind write's refusal is unreachable: no writer
+# takes a field of another kind.)
 
-
-def test_dump_reflects_setters():
-    f = _h.combat_field_names()
+def test_dump_reads_a_registered_row():
     o = _h.combat_register(OBJECT, 3, 4, 99)
     s = _h.combat_register(SUBSYSTEM)
     st = _h.combat_register(SET)
-    _h.combat_set_f(o, f["_life_time"], 1.5)
-    _h.combat_set_i(o, f["_dead"], 1)
-    _h.combat_set_ref(o, f["_sensor_subsystem"], s)
-    _h.combat_set_fv(o, f["_seed"], [1.0, 2.0, 3.0])
-    _h.combat_set_spheres(o, [(0.0, 1.0, 2.0, 3.0)])
-    _h.combat_set_ids(s, f["_known_objects"], [9, 3, 9])
-    _h.combat_set_ids(s, f["_probe_ids"], [7, 1])
-    _h.combat_set_ids(st, f["ships"], [o])
     d = _h.combat_dump(o)
-    assert d["_life_time"] == 1.5
-    assert d["_dead"] == 1
     assert d["obj_id"] == 99 and d["xform_index"] == 3 and d["xform_gen"] == 4
-    assert d["_sensor_subsystem"] == s
-    assert d["_cloaking_subsystem"] == -1
-    assert d["_seed"] == (1.0, 2.0, 3.0)
+    assert d["_sensor_subsystem"] == -1 and d["_cloaking_subsystem"] == -1
     assert d["_fbm"] is None
-    assert d["spheres"] == [(0.0, 1.0, 2.0, 3.0)]
+    assert d["spheres"] == []
     sd = _h.combat_dump(s)
-    assert sd["_known_objects"] == [3, 9]
-    assert sd["_probe_ids"] == [7, 1]
-    assert _h.combat_dump(st)["ships"] == [o]
+    assert sd["_known_objects"] == [] and sd["_probe_ids"] == []
+    assert _h.combat_dump(st)["ships"] == []
     assert _h.combat_find_by_obj_id(99) == o
-    pr = _h.combat_register(PROFILE)
-    # (distance_gu, sensors, radiation): the radiation column is Stage 4d
-    # Task 2's (the native radiation driver).
-    _h.combat_set_profile_rows(pr, [(10.0, 0.5, 0.75), (20.0, 1.0, 0.0)],
-                               0.25)
-    pd = _h.combat_dump(pr)
-    assert pd["rows"] == [(10.0, 0.5, 0.75), (20.0, 1.0, 0.0)]
-    assert pd["full_concealment"] == 0.25
+    pd = _h.combat_dump(_h.combat_register(PROFILE))
+    assert pd["rows"] == []
 
 
 def test_epoch_rises():
     e = _h.combat_epoch()
-    s = _h.combat_register(SUBSYSTEM)
-    _h.combat_set_f(s, _h.combat_field_names()["_condition"], 1.0)
+    _h.combat_register(SUBSYSTEM)
     assert _h.combat_epoch() > e
 
 
 def test_unregister_then_stale_handle_raises_value_error():
-    f = _h.combat_field_names()
     s = _h.combat_register(SUBSYSTEM)
     _h.combat_unregister(s)
     with pytest.raises(ValueError):
-        _h.combat_set_f(s, f["_condition"], 1.0)
-    with pytest.raises(ValueError):
         _h.combat_dump(s)
     assert _h.combat_find_by_obj_id(12345) == -1
-
-
-def test_wrong_kind_field_raises_value_error():
-    f = _h.combat_field_names()
-    p = _h.combat_register(PROPERTY)
-    with pytest.raises(ValueError):
-        _h.combat_set_f(p, f["_life_time"], 1.0)
 
 
 def test_detect_bindings_answer_from_rows():
@@ -117,11 +88,15 @@ def test_detect_bindings_answer_from_rows():
     defaults, the latch and caches they own, and ValueError as "ask the
     Python" (a -2 ref the query reaches, a row with no transform). The
     native-vs-Python answers are compared in Task 6/7."""
-    f = _h.combat_field_names()
-    _h.combat_set_globals({
-        "sensorless_range_gu": 2000.0, "occ_enabled": 1,
-        "enhanced_sensor_contest": 1, "CONCEAL_K": 0.9, "LOCK_BREAK_T": 0.28,
-        "HYSTERESIS": 0.08})
+    # The globals the answers below rest on, as the engine pushes them (the
+    # dial defaults; the deleted combat_set_globals stored the same values).
+    from engine.appc import native_combat as nc
+    nc.reset()
+    nc.configure({})
+    g = _h.combat_dump_globals()
+    assert (g["sensorless_range_gu"], g["occ_enabled"],
+            g["enhanced_sensor_contest"], g["CONCEAL_K"], g["LOCK_BREAK_T"],
+            g["HYSTERESIS"]) == (2000.0, 1, 1, 0.9, 0.28, 0.08)
     o = _h.combat_register(OBJECT, -1, -1, 1)
     t = _h.combat_register(OBJECT, -1, -1, 2)
     assert _h.sensor_kernel_effective_sensor_range(o) == 2000.0
@@ -145,10 +120,29 @@ def test_detect_bindings_answer_from_rows():
     # Positions come from the TransformStore: none here, so Python answers.
     with pytest.raises(ValueError):
         _h.sensor_kernel_in_reach(o, t)
-    # An unrepresentable sensor ref is never read as None.
-    _h.combat_set_i(o, f["is_ship_class"], 1)
-    _h.combat_set_ref(o, f["_sensor_subsystem"], -2)
+
+
+def test_an_unrepresentable_sensor_ref_is_never_read_as_none():
+    """A ship whose sensor slot names a subsystem the mirror cannot name
+    (-2: the subsystem is row-less, via forget_rows) is refused, never read
+    as no sensor (re-anchored on a real ship by T20 slice 20-G5b; the raw
+    row writes it used went with the generic bindings)."""
+    from engine.appc import native_combat as nc
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import SensorSubsystem
+    from tests.helpers import ship_members
+    from tests.helpers.rowless import forget_row
+    nc.reset()
+    nc.configure({})
+    ship = ShipClass()
+    ship.SetName("Sensed")
+    sensor = SensorSubsystem("Sensors")
+    forget_row(sensor)
+    ship_members.put(ship, _sensor_subsystem=sensor)
+    h = _h.handle_of(ship)
+    assert _h.combat_dump(h)["_sensor_subsystem"] == -2
+    t = _h.combat_register(OBJECT, -1, -1, 2)
     with pytest.raises(ValueError):
-        _h.sensor_kernel_effective_sensor_range(o)
+        _h.sensor_kernel_effective_sensor_range(h)
     with pytest.raises(ValueError):
-        _h.sensor_kernel_can_detect(o, t, 1.0, True)
+        _h.sensor_kernel_can_detect(h, t, 1.0, True)

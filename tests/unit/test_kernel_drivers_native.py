@@ -184,9 +184,11 @@ OFF_MAIN = [
     ("object_set_iid", lambda: _h.object_set_iid(_armed_facts.ship, 5)),
     ("test_travel_store_flight",
      lambda: _h.test_travel_store_flight(_armed_facts.ship, None)),
-    # (T20 slice 20-G5b) the Set rows' TEST-ONLY family put.
+    # (T20 slice 20-G5b) the Set rows' TEST-ONLY family put, and the SDK
+    # fire routes' latch clear.
     ("test_set_row_put",
      lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
+    ("combat_k1_clear_depleted", lambda: _h.combat_k1_clear_depleted(-1)),
 ]
 
 

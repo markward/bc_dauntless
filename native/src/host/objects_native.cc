@@ -1094,48 +1094,6 @@ cb::ObjectRow* record_for_write(PyObject* o, const char* method, bool* row) {
     return rec(o);
 }
 
-bool is_family_field(cb::Field f) {
-    switch (f) {
-        case cb::Field::_dead: case cb::Field::_dying: case cb::Field::_hidden:
-        case cb::Field::_life_time: case cb::Field::_containing_set:
-        case cb::Field::o_radius: case cb::Field::_scale: case cb::Field::_velocity:
-        case cb::Field::_velocity_state: case cb::Field::_splash_damage:
-        case cb::Field::_splash_damage_radius: case cb::Field::_mass:
-        case cb::Field::_angular_velocity: case cb::Field::_angular_velocity_state:
-        case cb::Field::_angular_space: case cb::Field::_angular_space_set:
-        case cb::Field::_static: case cb::Field::obj_deleted:
-        // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
-        case cb::Field::nebula_sensor_saved: case cb::Field::nebula_sensor_base:
-        // A MetaNebula's (T20 slice 20-NC).
-        case cb::Field::spheres: case cb::Field::_fbm: case cb::Field::_seed:
-        case cb::Field::_damage:
-            return true;
-        default:
-            return false;
-    }
-}
-
-int guard_generic_write(cb::Field f, const char* binding) {
-    if (!is_family_field(f)) return 0;
-    const char* name = cb::field_name(f);
-    const int main = so::on_main_thread();
-    if (main < 0) return -1;
-    if (!main) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "%s: %s is an object's record member, written on the main thread "
-                     "only (the main thread); nothing was written",
-                     binding, name);
-        return -1;
-    }
-    try {
-        cb::refuse_during_compute(binding);
-    } catch (const std::logic_error& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return -1;
-    }
-    return 0;
-}
-
 cb::ObjectRow* damageable_record(PyObject* o, bool* row) {
     *row = false;
     if (g_damageable_cls == nullptr || !native_base::check(o)) return nullptr;

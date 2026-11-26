@@ -463,29 +463,12 @@ def test_an_off_main_raw_write_is_refused_first():
     assert [type(e) for e in errs] == [RuntimeError]
 
 
-# ── The generic writes of the four fields: the family's guard ──────────────
-
-@pytest.mark.parametrize("write", ["spheres", "_fbm", "_seed", "_damage",
-                                   "_damage_at"])
-def test_an_off_main_generic_write_of_a_nebula_field_is_refused(write):
-    neb = _neb()
-    h = _h.handle_of(neb)
-    f = _h.combat_field_names()
-
-    def go():
-        if write == "spheres":
-            _h.combat_set_spheres(h, [(1.0, 2.0, 3.0, 4.0)])
-        elif write == "_damage":
-            _h.combat_set_floats(h, f["_damage"], [1.0, 2.0])
-        elif write == "_damage_at":         # Ruling CPA-78
-            _h.combat_push_float_at(h, f["_damage"], 0, 9.0)
-        else:
-            _h.combat_set_fv(h, f[write], [1.0, 2.0, 3.0])
-    errs = _off_main(go)
-    assert [type(e) for e in errs] == [RuntimeError], errs
-    assert "main thread" in str(errs[0])
-    assert _row(neb)["spheres"] == []
-    assert _row(neb)["_damage"] == [0.0, 0.0]
+# ── (The generic writes of the four fields: the family's guard) ───────────
+# test_an_off_main_generic_write_of_a_nebula_field_is_refused retired with
+# the generic combat_set_spheres / _floats / _fv / combat_push_float_at it
+# drove (T20 slice 20-G5b; tests/unit/test_p2_exit.py clause 2): the four
+# fields' one Python writer is the family put, whose off-main refusal is
+# test_an_off_main_raw_write_is_refused_first above.
 
 
 # ── CPA-66: a read copies the record before it allocates ───────────────────

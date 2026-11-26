@@ -387,7 +387,8 @@ def test_no_baked_offset_field(on):
     native table carries `_baked_offset` any more."""
     assert "_baked_offset" not in vars(Torpedo)
     assert "_baked_offset" not in _h.torpedo_member_names()
-    assert "_baked_offset" not in dict(_h.combat_torp_field_names())
+    # (The table's field-id names went with its field-id accessors, T20
+    # slice 20-G5b: the table dump names every field it holds.)
     assert "baked" not in _row(_fire())
 
 

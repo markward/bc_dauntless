@@ -601,13 +601,11 @@ bool k4_player_frame(PyObject* scan, PyObject* player) {
 
 // _k4_mark(handles): obj_eligible 0 on each row marked before and not now
 // (a row freed since its mark is skipped), then 1 on each of `handles`;
-// the marks then are `handles`. combat_set_i's body (the family guard,
-// then the mirror) for each write.
+// the marks then are `handles`. Each write the mirror's (obj_eligible is
+// no object's record member, so the deleted generic writers' family guard
+// passed it: T20 slice 20-G5b).
 void k4_mark(const std::vector<std::int64_t>& handles) {
     auto set = [](std::int64_t h, std::int64_t v) {
-        if (dauntless::host::objects::guard_generic_write(cb::Field::obj_eligible,
-                                                          "combat_set_i") < 0)
-            throw py::error_already_set();
         cb::mirror().set_i(h, cb::Field::obj_eligible, v);
     };
     // Copied first (CPA-66: nothing below runs Python, but the list is the

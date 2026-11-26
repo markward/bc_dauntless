@@ -45,8 +45,8 @@ def _clean():
     object_lifetime.reset()
     subsystem_cascade.reset()
     rock_death.reset()
-    # The first walk in a process resolves the lifetime field once
-    # (native_combat._fid, Python); every later one is C.
+    # A first walk warms the process (it resolved the lifetime field id
+    # once through native_combat._fid until T20 slice 20-G5b deleted it).
     warm = DamageableObject()
     warm.SetLifeTime(5.0)
     object_lifetime.advance(0.25)

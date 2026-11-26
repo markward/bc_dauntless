@@ -37,6 +37,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import row_read  # noqa: E402
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition")
 _INDEX = 0xFFFFFFFF
@@ -104,11 +105,11 @@ def test_a_dead_object_is_not_found_before_the_drain(kind):
     del obj
     gc.collect()
     assert ref() is None
-    assert nc._live(h)                      # the row waits for the drain
+    assert row_read.live(h)                      # the row waits for the drain
     assert _h.combat_row_object(h) is None
     assert h not in [e[0] for e in nc.row_objects()]
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert _h.combat_row_object(h) is None
 
 
@@ -122,9 +123,9 @@ def test_a_freed_row_of_a_living_object_is_not_found(kind):
     h = _h_of(obj)
     _h.native_release(obj)
     assert _h.combat_row_object(h) is None  # recorded, not yet applied
-    assert nc._live(h)
+    assert row_read.live(h)
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert _h.combat_row_object(h) is None
     assert h not in [e[0] for e in nc.row_objects()]
 
@@ -400,5 +401,5 @@ def test_a_row_taken_back_is_not_found_at_once(kind):
     assert handle_of(obj) is None
     assert _h.combat_row_object(h) is None
     nc.drain()
-    assert not nc._live(h)
+    assert not row_read.live(h)
     assert _h.combat_row_object(h) is None

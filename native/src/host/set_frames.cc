@@ -163,7 +163,9 @@ void mirror_write(F&& f) {
 }
 
 // The binding's std::array<double, 3> conversion: a sequence of another
-// length is refused (TypeError) where the Python's binding call refused it.
+// length is refused (TypeError) where the Python's binding call refused it,
+// with pybind's text naming the binding the deleted Python called (those
+// bindings are deleted too, T20 slice 20-G5b; the text is kept as it was).
 cb::Vec3 vec3(const Floats& v, const char* binding) {
     if (v.size() != 3) {
         PyErr_Format(PyExc_TypeError, "%s(): incompatible function arguments", binding);
@@ -570,7 +572,7 @@ void add_to_list(PyObject* system, PyObject* set) {
     for (PyObject* o : drop) Py_DECREF(o);
 }
 
-// The set's resolved profile frame onto its row (combat_set_frame).
+// The set's resolved profile frame onto its row.
 void write_frame(std::int64_t h, std::int64_t ph, const Floats& anchor, const Floats& star) {
     const cb::Vec3 a = vec3(anchor, "combat_set_frame");
     const cb::Vec3 s = vec3(star, "combat_set_frame");

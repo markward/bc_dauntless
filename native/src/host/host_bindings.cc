@@ -24,7 +24,6 @@
 #include "proximity_pass.h"
 #include "set_members.h"
 #include "set_iteration.h"
-#include "combat_raw_reads.h"
 #include "refusals.h"
 #include "getters_internal.h"  // str_keys_only (cset::read)
 #include "native_context.h"
@@ -5284,280 +5283,6 @@ void damage_point(const py::object& o, bool& has, dauntless::combat::Vec3& v) {
     }
 }
 
-// ── The one-call scalar push (combat_push_scalar; spec 2026-11-02 §4.2) ───
-// NativeField._encode's scalar branches, in C++: float(value), int(value),
-// truthiness, `is True`, None -> -1. The codes are combat_push_codes().
-enum class PushCode : int {
-    kFloat, kInt, kBool, kIsTrue, kOptInt, kCount
-};
-
-constexpr const char* kPushCodeNames[] = {
-    "PUSH_FLOAT", "PUSH_INT", "PUSH_BOOL", "PUSH_IS_TRUE", "PUSH_OPT_INT"};
-static_assert(sizeof(kPushCodeNames) / sizeof(kPushCodeNames[0]) ==
-              static_cast<size_t>(PushCode::kCount));
-
-// int(value) as an int64 into *out: false with int(value)'s own exception
-// set, or OverflowError for an int the int64 row cannot hold.
-bool push_int(PyObject* value, std::int64_t* out) {
-    PyObject* r = PyNumber_Long(value);
-    if (r == nullptr) return false;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(r, &overflow);
-    Py_DECREF(r);
-    if (v == -1 && PyErr_Occurred()) return false;
-    if (overflow != 0) {
-        PyErr_SetString(PyExc_OverflowError,
-                        "combat_push_scalar: int does not fit the int64 row");
-        return false;
-    }
-    *out = v;
-    return true;
-}
-
-// combat_push_scalar(h, fid, code, value): NativeField._push for a scalar
-// field in one call. A raw METH_FASTCALL function, not an m.def: pybind11's
-// argument dispatch cost more than the encode and the store together (the
-// push runs ~244 times a tick). Encodes FIRST, exactly as _push, so an
-// encoding error raises before the handle is looked at; then the store,
-// whose std::invalid_argument (stale handle, unknown or mistyped field) is
-// pybind's ValueError. A CALLER bug -- the wrong argument count, an unknown
-// push code, a field id out of range -- raises SystemError instead: never
-// one of the three _push_scalar turns into a silent row drop.
-PyObject* combat_push_scalar(PyObject*, PyObject* const* args,
-                             Py_ssize_t nargs) {
-    namespace cb = dauntless::combat;
-    if (nargs != 4) {
-        PyErr_Format(PyExc_SystemError,
-                     "combat_push_scalar() takes 4 arguments (%zd given)",
-                     nargs);
-        return nullptr;
-    }
-    const long long h = PyLong_AsLongLong(args[0]);
-    if (h == -1 && PyErr_Occurred()) return nullptr;
-    const long f = PyLong_AsLong(args[1]);
-    if (f == -1 && PyErr_Occurred()) return nullptr;
-    const long code = PyLong_AsLong(args[2]);
-    if (code == -1 && PyErr_Occurred()) return nullptr;
-    PyObject* v = args[3];
-    bool is_float = false;
-    double d = 0.0;
-    std::int64_t i = 0;
-    switch (static_cast<PushCode>(code)) {
-        case PushCode::kFloat: {                    // float(value)
-            PyObject* r = PyNumber_Float(v);
-            if (r == nullptr) return nullptr;
-            d = PyFloat_AS_DOUBLE(r);
-            Py_DECREF(r);
-            is_float = true;
-            break;
-        }
-        case PushCode::kInt:                        // int(value)
-            if (!push_int(v, &i)) return nullptr;
-            break;
-        case PushCode::kBool: {                     // 1 if value else 0
-            const int t = PyObject_IsTrue(v);
-            if (t < 0) return nullptr;
-            i = t;
-            break;
-        }
-        case PushCode::kIsTrue:                     // 1 if value is True
-            i = v == Py_True ? 1 : 0;
-            break;
-        case PushCode::kOptInt:                     // -1 for None, int()
-            if (v == Py_None) i = -1;
-            else if (!push_int(v, &i)) return nullptr;
-            break;
-        default:
-            PyErr_Format(PyExc_SystemError,
-                         "combat_push_scalar: unknown push code %ld", code);
-            return nullptr;
-    }
-    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) {
-        PyErr_Format(PyExc_SystemError,
-                     "combat_push_scalar: unknown field id %ld", f);
-        return nullptr;
-    }
-    const auto field = static_cast<cb::Field>(f);
-    // THE GENERIC WRITERS' GUARD (objects_native.h): a family member's id.
-    if (dauntless::host::objects::guard_generic_write(field, "combat_push_scalar") < 0)
-        return nullptr;
-    try {
-        if (is_float) cb::mirror().set_f(h, field, d);
-        else cb::mirror().set_i(h, field, i);
-    } catch (const std::invalid_argument& e) {
-        PyErr_SetString(PyExc_ValueError, e.what());
-        return nullptr;
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
-    Py_RETURN_NONE;
-}
-
-PyMethodDef g_push_scalar_def = {
-    "combat_push_scalar",
-    cxx_errors::meth<&combat_push_scalar>(),
-    METH_FASTCALL,
-    "combat_push_scalar(h, fid, code, value): NativeField._push for a "
-    "scalar field in one call. Encodes `value` by `code` "
-    "(combat_push_codes) with _encode's rules and raises where it raises "
-    "(TypeError / ValueError / OverflowError, and OverflowError for an int "
-    "beyond int64); a stale handle raises ValueError. A wrong argument "
-    "count, an unknown code or a field id out of range raises "
-    "SystemError."};
-
-// combat_get_scalar(h, fid, code): the read twin of combat_push_scalar, for
-// a C++-owned field (OwnedField, native App layer Stage 3a). The push code
-// picks the Python type returned: PUSH_FLOAT -> float (an F field);
-// PUSH_INT / PUSH_OPT_INT -> int, PUSH_BOOL / PUSH_IS_TRUE -> bool (an I
-// field). A stale handle or a field of the other storage type raises
-// ValueError (the mirror's invalid_argument); a caller bug (argument count,
-// unknown code, field id out of range) raises SystemError, as the push does.
-PyObject* combat_get_scalar(PyObject*, PyObject* const* args,
-                            Py_ssize_t nargs) {
-    namespace cb = dauntless::combat;
-    if (nargs != 3) {
-        PyErr_Format(PyExc_SystemError,
-                     "combat_get_scalar() takes 3 arguments (%zd given)",
-                     nargs);
-        return nullptr;
-    }
-    const long long h = PyLong_AsLongLong(args[0]);
-    if (h == -1 && PyErr_Occurred()) return nullptr;
-    const long f = PyLong_AsLong(args[1]);
-    if (f == -1 && PyErr_Occurred()) return nullptr;
-    const long code = PyLong_AsLong(args[2]);
-    if (code == -1 && PyErr_Occurred()) return nullptr;
-    if (code < 0 || code >= static_cast<long>(PushCode::kCount)) {
-        PyErr_Format(PyExc_SystemError,
-                     "combat_get_scalar: unknown push code %ld", code);
-        return nullptr;
-    }
-    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) {
-        PyErr_Format(PyExc_SystemError,
-                     "combat_get_scalar: unknown field id %ld", f);
-        return nullptr;
-    }
-    const auto field = static_cast<cb::Field>(f);
-    const auto pc = static_cast<PushCode>(code);
-    try {
-        if (pc == PushCode::kFloat)
-            return PyFloat_FromDouble(cb::mirror().get_f(h, field));
-        const std::int64_t v = cb::mirror().get_i(h, field);
-        if (pc == PushCode::kBool || pc == PushCode::kIsTrue)
-            return PyBool_FromLong(v != 0);
-        return PyLong_FromLongLong(v);
-    } catch (const std::invalid_argument& e) {
-        PyErr_SetString(PyExc_ValueError, e.what());
-        return nullptr;
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
-}
-
-PyMethodDef g_get_scalar_def = {
-    "combat_get_scalar",
-    cxx_errors::meth<&combat_get_scalar>(),
-    METH_FASTCALL,
-    "combat_get_scalar(h, fid, code): read a scalar field of a mirror row, "
-    "typed by the push code (float, int or bool). A stale handle or a "
-    "field of another storage type raises ValueError; a caller bug raises "
-    "SystemError."};
-
-// The (h, fid) argument pair of combat_get_ref / combat_get_offset, checked
-// as combat_get_scalar checks it: false with a SystemError set for a caller
-// bug (argument count, a field id out of range).
-bool owned_get_args(const char* name, PyObject* const* args,
-                    Py_ssize_t nargs, long long* h,
-                    dauntless::combat::Field* field) {
-    namespace cb = dauntless::combat;
-    if (nargs != 2) {
-        PyErr_Format(PyExc_SystemError, "%s() takes 2 arguments (%zd given)",
-                     name, nargs);
-        return false;
-    }
-    *h = PyLong_AsLongLong(args[0]);
-    if (*h == -1 && PyErr_Occurred()) return false;
-    const long f = PyLong_AsLong(args[1]);
-    if (f == -1 && PyErr_Occurred()) return false;
-    if (f < 0 || f >= static_cast<long>(cb::Field::kCount)) {
-        PyErr_Format(PyExc_SystemError, "%s: unknown field id %ld", name, f);
-        return false;
-    }
-    *field = static_cast<cb::Field>(f);
-    return true;
-}
-
-// combat_get_ref(h, fid): a ref field of a mirror row as an int, for a
-// C++-owned ref (OwnedRef, native App layer Stage 3b): the referent's
-// handle, -1 for none (or a referent whose row is gone, as get_ref reads
-// it), -2 for a referent the mirror cannot name. A stale handle or a field
-// that is not a ref raises ValueError; a caller bug raises SystemError.
-PyObject* combat_get_ref(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    namespace cb = dauntless::combat;
-    long long h = 0;
-    cb::Field field{};
-    if (!owned_get_args("combat_get_ref", args, nargs, &h, &field))
-        return nullptr;
-    try {
-        return PyLong_FromLongLong(cb::mirror().get_ref(h, field));
-    } catch (const std::invalid_argument& e) {
-        PyErr_SetString(PyExc_ValueError, e.what());
-        return nullptr;
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
-}
-
-PyMethodDef g_get_ref_def = {
-    "combat_get_ref",
-    cxx_errors::meth<&combat_get_ref>(),
-    METH_FASTCALL,
-    "combat_get_ref(h, fid): a ref field as an int (a handle, -1 none, -2 "
-    "a referent the mirror cannot name). A stale handle or a non-ref field "
-    "raises ValueError; a caller bug raises SystemError."};
-
-// combat_get_offset(h, fid): an aim offset field (the OFFSET encoding:
-// _target_offset, _held_offset) as an (x, y, z) tuple of floats, or None
-// when unset; the Python getter builds the TGPoint3 (OwnedOffset). A field
-// that reads neither 0 nor 3 doubles is not an offset: ValueError, as for a
-// stale handle; a caller bug raises SystemError.
-PyObject* combat_get_offset(PyObject*, PyObject* const* args,
-                            Py_ssize_t nargs) {
-    namespace cb = dauntless::combat;
-    long long h = 0;
-    cb::Field field{};
-    if (!owned_get_args("combat_get_offset", args, nargs, &h, &field))
-        return nullptr;
-    std::vector<double> v;
-    try {
-        v = cb::mirror().get_fv(h, field);
-    } catch (const std::invalid_argument& e) {
-        PyErr_SetString(PyExc_ValueError, e.what());
-        return nullptr;
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
-    if (v.empty()) Py_RETURN_NONE;
-    if (v.size() != 3) {
-        PyErr_SetString(PyExc_ValueError,
-                        "combat_get_offset: not an offset field");
-        return nullptr;
-    }
-    return Py_BuildValue("(ddd)", v[0], v[1], v[2]);
-}
-
-PyMethodDef g_get_offset_def = {
-    "combat_get_offset",
-    cxx_errors::meth<&combat_get_offset>(),
-    METH_FASTCALL,
-    "combat_get_offset(h, fid): an offset field as (x, y, z), or None when "
-    "unset. A stale handle or a non-offset field raises ValueError; a "
-    "caller bug raises SystemError."};
-
 // ── Instance-dict reads (K0's and K2's scans) ─────────────────────────────
 // These scans run no Python bytecode and allocate nothing GC-tracked (a
 // GC-tracked allocation can run cyclic GC, whose weakref.finalize ->
@@ -6308,66 +6033,6 @@ static PyMethodDef g_point_copy_def = {
     "point_copy",
     cxx_errors::meth<&point_copy_fn>(),
     METH_FASTCALL, "point_copy(p): a fresh TGPoint3 copy of p."};
-
-// combat_get_point(h, fid): an owned point field (native_combat.OwnedPoint,
-// native App layer Stage 3c: `_velocity`, `_current_angular_velocity`, ...)
-// as a FRESH TGPoint3 built here (make_point: no __init__ runs, programme
-// spec section 5.4), or None when the row holds it unset. A point-or-none
-// in state 2 (unrepresentable) raises TypeError; a stale handle, or a field
-// that is not a point, raises ValueError; a caller bug raises SystemError.
-// Raw METH_FASTCALL.
-static PyObject* combat_get_point_fn(PyObject*, PyObject* const* args,
-                                     Py_ssize_t nargs) {
-    namespace cb = dauntless::combat;
-    long long h = 0;
-    cb::Field field{};
-    if (!owned_get_args("combat_get_point", args, nargs, &h, &field))
-        return nullptr;
-    std::vector<double> v;
-    try {
-        v = cb::mirror().get_fv(h, field);
-    } catch (const std::invalid_argument& e) {
-        PyErr_SetString(PyExc_ValueError, e.what());
-        return nullptr;
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
-        return nullptr;
-    }
-    if (v.empty()) Py_RETURN_NONE;
-    if (v.size() == 4) {
-        // A point-or-none in state 2: a row value no Python point stands
-        // for (the owned setter never writes one; only a direct native
-        // write can). Not a stale handle: said so, as its own error.
-        PyErr_SetString(PyExc_TypeError,
-                        "combat_get_point: the row holds an unrepresentable "
-                        "point (state 2)");
-        return nullptr;
-    }
-    if (v.size() != 3) {
-        PyErr_SetString(PyExc_ValueError,
-                        "combat_get_point: not a point field");
-        return nullptr;
-    }
-    try {
-        return make_point(v[0], v[1], v[2]);
-    } catch (py::error_already_set& e) {
-        e.restore();
-        return nullptr;
-    } catch (const std::bad_alloc&) {
-        return PyErr_NoMemory();
-    } catch (const std::exception& e) {
-        PyErr_SetString(PyExc_SystemError, e.what());
-        return nullptr;
-    }
-}
-static PyMethodDef g_get_point_def = {
-    "combat_get_point",
-    cxx_errors::meth<&combat_get_point_fn>(),
-    METH_FASTCALL,
-    "combat_get_point(h, fid): an owned point field as a fresh TGPoint3, or "
-    "None when unset. An unrepresentable (state 2) point raises TypeError; "
-    "a stale handle or a non-point field raises ValueError; a caller bug "
-    "raises SystemError."};
 
 // ── The native set index (engine/appc/set_index.py) ─────────────────────────
 // One SetIndex (native/src/combat/.../set_index.h) holds every
@@ -23634,11 +23299,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // raises ValueError (std::invalid_argument).
     {
         namespace cb = dauntless::combat;
-        auto fld = [](int f) {
-            if (f < 0 || f >= static_cast<int>(cb::Field::kCount))
-                throw std::invalid_argument("combat mirror: unknown field");
-            return static_cast<cb::Field>(f);
-        };
         m.def("combat_register",
               [](int kind, std::int64_t xi, std::int64_t xg, std::int64_t id,
                  std::uint64_t py_id) {
@@ -23693,167 +23353,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Free row `handle` now, with its launch module, collision, "
               "render-feed and row object entries (the drain's free calls the "
               "same C body: combat_drain.h).");
-        m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
-            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_f") < 0) throw py::error_already_set();
-            cb::mirror().set_f(h, fld(f), v);
-        });
-        m.def("combat_set_i", [fld](std::int64_t h, int f, std::int64_t v) {
-            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_i") < 0) throw py::error_already_set();
-            cb::mirror().set_i(h, fld(f), v);
-        });
-        m.def("combat_push_codes", [] {
-            py::dict d;
-            for (int i = 0; i < static_cast<int>(PushCode::kCount); ++i)
-                d[kPushCodeNames[i]] = i;
-            return d;
-        });
-        m.add_object("combat_push_scalar",
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         &g_push_scalar_def, nullptr,
-                         m.attr("__name__").ptr())));
-        m.add_object("combat_get_scalar",
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         &g_get_scalar_def, nullptr,
-                         m.attr("__name__").ptr())));
-        m.add_object("combat_get_ref",
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         &g_get_ref_def, nullptr,
-                         m.attr("__name__").ptr())));
-        m.add_object("combat_get_offset",
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         &g_get_offset_def, nullptr,
-                         m.attr("__name__").ptr())));
-        m.add_object("combat_get_point",
-                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                         &g_get_point_def, nullptr,
-                         m.attr("__name__").ptr())));
-        m.def("combat_set_ref", [fld](std::int64_t h, int f, std::int64_t t) {
-            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_ref") < 0) throw py::error_already_set();
-            cb::mirror().set_ref(h, fld(f), t);
-        });
-        m.def("combat_set_ids",
-              [fld](std::int64_t h, int f, const std::vector<std::int64_t>& v) {
-                  cb::mirror().set_ids(h, fld(f), v);
-              });
-        m.def("combat_set_fv",
-              [fld](std::int64_t h, int f, const std::vector<double>& v) {
-                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_fv") < 0)
-                      throw py::error_already_set();
-                  cb::mirror().set_fv(h, fld(f), v);
-              });
-        m.def("combat_set_floats",
-              [fld](std::int64_t h, int f, const std::vector<double>& v) {
-                  // A MetaNebula's `_damage` is an object's record member
-                  // (T20 slice 20-NC): the family's guard.
-                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_floats") < 0)
-                      throw py::error_already_set();
-                  cb::mirror().set_floats(h, fld(f), v);
-              },
-              py::arg("handle"), py::arg("field"), py::arg("values"),
-              "A FloatList field (a tube's _reload_timers / "
-              "_reload_advanced_at): the whole list, every bit kept.");
-        // The read twins for a row's list or set (native App layer Stage
-        // 3a). Tuples, so an
-        // in-place write on the result raises. A stale handle raises
-        // ValueError; an index past the list raises IndexError.
-        // combat_get_floats, combat_get_ids, combat_ids_contains,
-        // combat_get_vec, combat_get_spheres: raw C-API functions (Stage 7b
-        // Task 6b: the pybind11 dispatch was most of an aggregate read's
-        // cost), combat_raw_reads.cc (T20 slice 20-G5 deletes them).
-        for (PyMethodDef* def = dauntless::host::combat_raw_reads::defs();
-             def->ml_name != nullptr; ++def)
-            m.add_object(def->ml_name,
-                         py::reinterpret_steal<py::object>(PyCFunction_NewEx(
-                             def, nullptr, m.attr("__name__").ptr())));
-        m.def("combat_push_float_at",
-              [fld](std::int64_t h, int f, std::int64_t i, double v) {
-                  // A MetaNebula's `_damage` is an object's record member
-                  // (Ruling CPA-78): the family's guard, as set_floats.
-                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_push_float_at") < 0)
-                      throw py::error_already_set();
-                  if (i < 0) throw std::out_of_range("negative index");
-                  cb::mirror().set_float_at(h, fld(f),
-                                            static_cast<size_t>(i), v);
-              },
-              py::arg("handle"), py::arg("field"), py::arg("index"),
-              py::arg("value"),
-              "Set ONE element of a FloatList field; IndexError past the "
-              "end.");
-        m.def("combat_set_id_lists",
-              [fld](std::int64_t h, int f,
-                    const std::vector<std::vector<std::int64_t>>& v) {
-                  cb::mirror().set_id_lists(h, fld(f), v);
-              });
-        m.def("combat_set_spheres",
-              [](std::int64_t h,
-                 const std::vector<std::tuple<double, double, double, double>>& sp) {
-                  // An object's record member (T20 slice 20-NC): the
-                  // family's guard.
-                  if (dauntless::host::objects::guard_generic_write(cb::Field::spheres,
-                                                                    "combat_set_spheres") < 0)
-                      throw py::error_already_set();
-                  std::vector<cb::Sphere> v;
-                  v.reserve(sp.size());
-                  for (const auto& [x, y, z, r] : sp) v.push_back({x, y, z, r});
-                  cb::mirror().set_spheres(h, std::move(v));
-              });
-        m.def("combat_set_profile_rows",
-              [](std::int64_t h,
-                 const std::vector<std::tuple<double, double, double>>& rows,
-                 double fc) {
-                  // (distance_gu, sensors, radiation): profile._profile_rows
-                  std::vector<cb::ProfileRow> v;
-                  v.reserve(rows.size());
-                  for (const auto& [d, s, rad] : rows) v.push_back({d, s, rad});
-                  cb::mirror().set_profile_rows(h, std::move(v), fc);
-              });
-        m.def("combat_set_frame",
-              [](std::int64_t h, std::int64_t profile,
-                 const std::array<double, 3>& anchor,
-                 const std::array<double, 3>& star) {
-                  cb::mirror().set_frame(h, profile, anchor, star);
-              },
-              py::arg("set_handle"), py::arg("profile"), py::arg("anchor"),
-              py::arg("star"),
-              "A set's RESOLVED profile frame: profile handle (-1 unmapped, "
-              "-2 unrepresentable), anchor_gu and star position_gu.");
-        // Posed parts (spec 2026-11-01 §4.1): a ship's pose table, a
-        // subsystem's part slot, a ship's mount order and the global
-        // part-map generation. Pushed by engine/appc/native_combat.py.
-        m.def("combat_set_part_poses",
-              [](std::int64_t h,
-                 const std::vector<std::tuple<std::array<double, 9>,
-                                              std::array<double, 3>, bool,
-                                              bool>>& entries) {
-                  std::vector<cb::PartPose> v;
-                  v.reserve(entries.size());
-                  for (const auto& [r, t, identity, detached] : entries) {
-                      cb::PartPose p;
-                      for (int i = 0; i < 9; ++i) p.r[i] = r[i];
-                      for (int i = 0; i < 3; ++i) p.t[i] = t[i];
-                      p.identity = identity;
-                      p.detached = detached;
-                      v.push_back(p);
-                  }
-                  cb::mirror().set_part_poses(h, std::move(v));
-              },
-              py::arg("handle"), py::arg("entries"),
-              "A ship's pose table: one (r9 row-major, t3, identity, "
-              "detached) per articulation.posed_part_names name, in order.");
-        m.def("combat_set_part_slot",
-              [](std::int64_t h, std::int32_t slot, std::uint64_t gen) {
-                  cb::mirror().set_part_slot(h, slot, gen);
-              },
-              py::arg("handle"), py::arg("slot"), py::arg("gen"),
-              "A subsystem's part slot (-1: no posable part) and the "
-              "part-map generation it was resolved at.");
-        m.def("combat_set_mount_order",
-              [](std::int64_t h, const std::vector<std::int64_t>& order) {
-                  cb::mirror().set_mount_order(h, order);
-              },
-              py::arg("handle"), py::arg("order"),
-              "A ship's subsystems in combat._iter_subsystems order "
-              "(-2 for one the mirror cannot name).");
         m.def("combat_push_part_gen",
               [](std::uint64_t gen) { cb::mirror().set_part_gen(gen); },
               py::arg("gen"));
@@ -23864,51 +23363,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // push_art_detached) and, since C runtime phase 2 Task 16, by
         // articulation_native.cc (the rig store, the dev override, a
         // ship's leaf); these generic bindings stay for the tests.
-        m.def("combat_set_rig",
-              [](const std::string& leaf, const py::list& parts) {
-                  // Every part is parsed before the rig is stored.
-                  cb::Rig rig;
-                  rig.reserve(parts.size());
-                  for (auto item : parts) {
-                      auto t = py::cast<py::tuple>(item);
-                      if (t.size() != 5)
-                          throw std::invalid_argument(
-                              "combat_set_rig: a part is (name, anchor, "
-                              "transition_seconds, poses, spreads)");
-                      cb::RigPart p;
-                      p.name = py::cast<std::string>(t[0]);
-                      if (!t[1].is_none()) {
-                          auto a = py::cast<std::array<double, 3>>(t[1]);
-                          p.has_anchor = true;
-                          p.anchor = {a[0], a[1], a[2]};
-                      }
-                      p.transition_seconds = py::cast<double>(t[2]);
-                      for (auto kv : py::cast<py::dict>(t[3])) {
-                          const auto st = cb::art_state_by_name(
-                              py::cast<std::string>(kv.first));
-                          if (st < 0)
-                              throw std::invalid_argument(
-                                  "combat_set_rig: unknown state " +
-                                  py::cast<std::string>(kv.first));
-                          auto [r, tr] = py::cast<std::tuple<
-                              std::array<double, 9>, std::array<double, 3>>>(
-                              kv.second);
-                          cb::RigPose& pose = p.poses[st];
-                          for (int i = 0; i < 9; ++i) pose.r[i] = r[i];
-                          for (int i = 0; i < 3; ++i) pose.t[i] = tr[i];
-                      }
-                      auto sp = py::cast<std::array<double, 2>>(t[4]);
-                      p.rot_spread = sp[0];
-                      p.trans_spread = sp[1];
-                      rig.push_back(std::move(p));
-                  }
-                  cb::mirror().set_rig(leaf, std::move(rig));
-              },
-              py::arg("leaf"), py::arg("parts"),
-              "A leaf's rig by value: per part, in rig order, (name, anchor "
-              "xyz or None, transition_seconds, {state: (r9 row-major, t3)}, "
-              "(rotation spread, anchor-travel spread)); a state left out is "
-              "identity. An empty list: no rig.");
         // TEST ONLY: the rig the store pushed for a leaf (named off the
         // generic combat_get_ prefix by T20 slice 20-G5b; it reads a
         // leaf's rig, not a row field, so it is no combat_dump read).
@@ -23943,52 +23397,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "rig order, (name, anchor xyz or None, transition_seconds, "
               "{state: (r9 row-major, t3)}, (rotation spread, anchor-travel "
               "spread)), every state present; None for none.");
-        m.def("combat_set_player",
-              [](std::int64_t h) {
-                  if (h != -1 &&
-                      (h < 0 || cb::Mirror::kind_of(h) != cb::Kind::Object))
-                      throw std::invalid_argument(
-                          "combat_set_player: not an Object handle or -1");
-                  cb::mirror().set_global_i(cb::Global::player_handle, h);
-              },
-              py::arg("handle"),
-              "The current game's player as its Object handle, -1 for none.");
-        m.def("combat_set_art_dev_override",
-              [](const std::optional<std::string>& state) {
-                  std::int64_t v = -1;
-                  if (state) {
-                      v = cb::art_state_by_name(*state);
-                      if (v < 0)
-                          throw std::invalid_argument(
-                              "combat_set_art_dev_override: unknown state " +
-                              *state);
-                  }
-                  cb::mirror().set_global_i(cb::Global::art_dev_override, v);
-              },
-              py::arg("state"),
-              "articulation's dev override: a state name, or None.");
-        m.def("combat_set_art_leaf",
-              [](std::int64_t h, const std::optional<std::string>& leaf) {
-                  cb::mirror().set_art_leaf(h, leaf ? &*leaf : nullptr);
-              },
-              py::arg("handle"), py::arg("leaf"),
-              "An Object row's hardpoint leaf (lowercase), None: not "
-              "resolved yet.");
-        m.def("combat_set_art_detached",
-              [](std::int64_t h, std::vector<std::string> names) {
-                  cb::mirror().set_art_detached(h, std::move(names));
-              },
-              py::arg("handle"), py::arg("names"),
-              "An Object row's severed part names.");
         // ── The articulation step's state (Stage 3c Task 12; mirror.h
         // ArtShipState, articulation_step.h) ─────────────────────────────
-        m.def("combat_set_rig_unrepresentable",
-              [](const std::string& leaf) {
-                  cb::mirror().set_rig_unrepresentable(leaf);
-              },
-              py::arg("leaf"),
-              "A leaf whose rig Python could not encode: its ships are "
-              "refused (articulation_refusals 'rig') until combat_set_rig.");
         // The audit's read: a lookup that never interns a leaf it has not
         // seen (leaf_id would add one, and a slot in the rig store).
         m.def("combat_rig_unrepresentable",
@@ -24014,59 +23424,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // members since C runtime phase 2 Task 16: articulation_native.h is
         // their engine reader / writer). A whole-value write of one dict,
         // parsed before anything is stored; None: the attribute is absent.
-        m.def("combat_set_art_poses",
-              [](std::int64_t h, const py::object& poses) {
-                  using R9 = std::array<double, 9>;
-                  using T3 = std::array<double, 3>;
-                  std::vector<cb::ArtPoseEntry> out;
-                  if (!poses.is_none()) {
-                      for (auto item : py::cast<py::list>(poses)) {
-                          auto [name, r, t] = py::cast<
-                              std::tuple<std::string, R9, T3>>(item);
-                          cb::ArtPoseEntry e;
-                          e.name = std::move(name);
-                          for (int i = 0; i < 9; ++i) e.pose.r[i] = r[i];
-                          for (int i = 0; i < 3; ++i) e.pose.t[i] = t[i];
-                          out.push_back(std::move(e));
-                      }
-                  }
-                  cb::mirror().set_art_poses(h, !poses.is_none(),
-                                             std::move(out));
-              },
-              py::arg("handle"), py::arg("poses"),
-              "A ship's `_articulation_poses`, whole: [(name, r9 row-major, "
-              "t3)] in dict order, or None for an absent dict.");
-        m.def("combat_set_art_transitions",
-              [](std::int64_t h, const py::object& transitions) {
-                  using R9 = std::array<double, 9>;
-                  using T3 = std::array<double, 3>;
-                  std::vector<cb::ArtTransition> out;
-                  if (!transitions.is_none()) {
-                      for (auto item : py::cast<py::list>(transitions)) {
-                          auto [name, r, t, state, u, dur] = py::cast<
-                              std::tuple<std::string, R9, T3, std::string,
-                                         double, double>>(item);
-                          cb::ArtTransition e;
-                          e.name = std::move(name);
-                          for (int i = 0; i < 9; ++i) e.pose0.r[i] = r[i];
-                          for (int i = 0; i < 3; ++i) e.pose0.t[i] = t[i];
-                          e.state = cb::art_state_by_name(state);
-                          if (e.state < 0)
-                              throw std::invalid_argument(
-                                  "combat_set_art_transitions: unknown "
-                                  "state " + state);
-                          e.u = u;
-                          e.duration = dur;
-                          out.push_back(std::move(e));
-                      }
-                  }
-                  cb::mirror().set_art_transitions(
-                      h, !transitions.is_none(), std::move(out));
-              },
-              py::arg("handle"), py::arg("transitions"),
-              "A ship's `_articulation_transitions`, whole: [(name, r9, t3, "
-              "state, u, duration)] in dict order, or None for an absent "
-              "dict.");
         // The reads: a fresh dict in dict order, values built here as
         // Python's tick_ship stored them -- a pose ((R rows), (t)), a
         // transition (pose0, state, u, duration) -- or None for an absent
@@ -24097,19 +23454,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("handle"),
               "A ship's articulation transitions: None (absent) or a fresh "
               "{name: (pose0, state, u, duration)}.");
-        m.def("combat_set_art_state_unrepresentable",
-              [](std::int64_t h) {
-                  // The last representable state is kept (the ship holds
-                  // it); only the mark is set.
-                  cb::mirror().art_state_mut(h).unrepresentable = true;
-              },
-              py::arg("handle"),
-              "A direct native write only (a counted guard: mirror.h "
-              "ArtShipState::unrepresentable): a whole-value write (articulation_native.cc) "
-              "raises TypeError for a value it cannot encode, so no Python "
-              "write makes one. The step refuses the ship ('state') until "
-              "a representable write; the last representable state is "
-              "kept.");
         m.def("combat_art_state",
               [](std::int64_t h) {
                   const cb::ArtShipState& st = cb::mirror().art_state(h);
@@ -24173,13 +23517,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_find_by_obj_id",
               [](std::int64_t id) { return cb::mirror().find_by_obj_id(id); },
               "The live Object handle for a Python object id, or -1.");
-        m.def("combat_set_obj_id_findable",
-              [](std::int64_t h, bool findable) {
-                  cb::mirror().set_obj_id_findable(h, findable);
-              },
-              "Whether combat_find_by_obj_id finds Object row h: off while "
-              "its Python id is unregistered (engine.core.ids), on again at "
-              "ids.register. ValueError for a stale or non-Object handle.");
         m.def("combat_kinds", [] {
             // Row kind name -> the int combat_register takes.
             static constexpr const char* kNames[] = {
@@ -24190,21 +23527,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
             py::dict d;
             for (int i = 0; i < static_cast<int>(cb::Kind::kCount); ++i)
                 d[py::str(kNames[i])] = i;
-            return d;
-        });
-        m.def("combat_field_names", [] {
-            // Python attribute name -> field id. Subsystem._radius shares the
-            // name of Object._radius, so it is keyed "Subsystem._radius";
-            // Object._invincible shares Subsystem._invincible's, so it is
-            // keyed "Object._invincible".
-            py::dict d;
-            for (int i = 0; i < static_cast<int>(cb::Field::kCount); ++i) {
-                auto f = static_cast<cb::Field>(i);
-                std::string n = cb::field_name(f);
-                if (f == cb::Field::s_radius) n = "Subsystem._radius";
-                if (f == cb::Field::o_invincible) n = "Object._invincible";
-                d[py::str(n)] = i;
-            }
             return d;
         });
         m.def("combat_dump", [](std::int64_t h) {
@@ -24304,22 +23626,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // ── The K3 torpedo table (torpedo_table.h) ───────────────────────
         // One row per in-flight torpedo in projectiles._active order, synced
         // by engine/appc/native_combat.py (torpedo_row_add /
-        // torpedo_row_drop / torpedo_table_rebuild). Fields are named by the Python attribute
-        // (combat_torp_field_names). A stale handle raises ValueError.
+        // torpedo_row_drop / torpedo_table_rebuild); read back by the
+        // test-only combat_torp_dump. A stale handle raises ValueError.
         {
-            auto tfld = [](int f) {
-                if (f < 0 || f >= static_cast<int>(cb::TorpField::kCount))
-                    throw std::invalid_argument("torpedo table: unknown field");
-                return static_cast<cb::TorpField>(f);
-            };
-            m.def("combat_torp_field_names", [] {
-                py::dict d;
-                for (int i = 0; i < static_cast<int>(cb::TorpField::kCount);
-                     ++i)
-                    d[py::str(cb::torp_field_name(
-                        static_cast<cb::TorpField>(i)))] = i;
-                return d;
-            });
             m.def("combat_torp_add",
                   [](std::int64_t xi, std::int64_t xg,
                      std::optional<std::int64_t> scan_id) {
@@ -24340,74 +23649,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
             m.def("combat_torp_handles",
                   [] { return cb::mirror().torpedoes().handles(); },
                   "Live row handles, in table (= _active) order.");
-            m.def("combat_torp_set_f",
-                  [tfld](std::int64_t h, int f, double v) {
-                      cb::mirror().torpedoes().set_f(h, tfld(f), v);
-                  });
-            m.def("combat_torp_set_v",
-                  [tfld](std::int64_t h, int f, bool is_set, double x,
-                         double y, double z) {
-                      cb::mirror().torpedoes().set_v(h, tfld(f), is_set,
-                                                     {x, y, z});
-                  });
-            m.def("combat_torp_set_ref",
-                  [tfld](std::int64_t h, int f, std::int64_t ref) {
-                      cb::mirror().set_torpedo_ref(h, tfld(f), ref);
-                  });
             // `_mount_key` (owned, Stage 3c): set False for None; target
             // an Object handle, sub a Subsystem handle (each -1 None or
             // -2). The row decides the attributed flag.
-            m.def("combat_torp_set_mount",
-                  [](std::int64_t h, bool set, std::int64_t target,
-                     std::int64_t sub, double x, double y, double z) {
-                      cb::mirror().set_torpedo_mount(h, set, target, sub,
-                                                     {x, y, z});
-                  });
             // None, or (attributed, target, x, y, z, sub): the handles
             // re-checked (a since-freed row reads -2). ValueError: a stale
             // torpedo handle.
-            m.def("combat_torp_get_mount", [](std::int64_t h) -> py::object {
-                auto& mi = cb::mirror();
-                const cb::TorpedoRow& r = mi.torpedoes().checked(h);
-                if (!r.mount_set) return py::none();
-                return py::make_tuple(
-                    r.mount_attributed, mi.torpedo_mount_target(r),
-                    r.mount_offset[0], r.mount_offset[1], r.mount_offset[2],
-                    mi.torpedo_ref(r, cb::TorpField::_mount_key));
-            });
-            m.def("combat_torp_set_unrepresentable",
-                  [tfld](std::int64_t h, int f) {
-                      cb::mirror().torpedoes().set_unrepresentable(h, tfld(f));
-                  });
             // The owned fields' getters (native App layer Stage 3c): the
             // row is the only copy of `_age`, `_velocity` and the guide
             // points while the torpedo has one. ValueError: a stale handle
             // or a field of another type.
-            m.def("combat_torp_get_f",
-                  [tfld](std::int64_t h, int f) {
-                      return cb::mirror().torpedoes().get_f(h, tfld(f));
-                  });
-            m.def("combat_torp_get_v",
-                  [tfld](std::int64_t h, int f) -> py::object {
-                      auto v = cb::mirror().torpedoes().get_v(h, tfld(f));
-                      if (!v) return py::none();
-                      return py::make_tuple((*v)[0], (*v)[1], (*v)[2]);
-                  });
             // A ref field (`_target_ship`, owned since Stage 7b Task 5;
             // `_source_ship`, `_containing_set`): its handle re-checked as
             // combat_torp_dump's (a since-freed referent row reads -2),
             // -1 for None. ValueError: a stale torpedo handle or a field
             // that is no ref (`_mount_key` is read by combat_torp_get_mount).
-            m.def("combat_torp_get_ref",
-                  [tfld](std::int64_t h, int f) {
-                      const cb::TorpField tf = tfld(f);
-                      if (tf == cb::TorpField::_mount_key)
-                          throw std::invalid_argument(
-                              "torpedo table: not a ref field (field "
-                              "_mount_key)");
-                      auto& mi = cb::mirror();
-                      return mi.torpedo_ref(mi.torpedoes().checked(h), tf);
-                  });
             // A reshape of `_active`: the table becomes exactly `handles`
             // in that order, every kept row with its data; rows not named
             // are dropped. New torpedoes are added (combat_torp_add)
@@ -25876,6 +25132,39 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("weapon"), py::arg("now"),
               "weapon.CanFire() from the mirror: (ok, clear_depleted). "
               "ValueError when the mirror cannot answer.");
+        // CanFire's latch clear (native_combat.k1_can_fire): the weapon
+        // row's `_depleted` := 0, the deleted generic combat_set_i(h,
+        // _fid("_depleted"), 0)'s write (T20 slice 20-G5b). THE MAIN-THREAD
+        // RULE first (RuntimeError, nothing written), then a released
+        // compute's refusal; a stale or non-Subsystem handle, or a row of
+        // no energy weapon, is the mirror's ValueError.
+        m.def("combat_k1_clear_depleted",
+              [](std::int64_t weapon) {
+                  const int main = dauntless::host::store_offmain::on_main_thread();
+                  if (main < 0) throw py::error_already_set();
+                  if (main == 0)
+                      throw std::runtime_error(
+                          "combat_k1_clear_depleted: off the main thread (the main "
+                          "thread only); nothing was written");
+                  cb::refuse_during_compute("combat_k1_clear_depleted");
+                  cb::mirror().set_i(weapon, cb::Field::_depleted, 0);
+              },
+              py::arg("weapon"),
+              "CanFire's latch clear: the weapon row's `_depleted` 0. The main "
+              "thread only.");
+        // weapon.Fire's reads of the weapon row's stamped target
+        // (native_combat.k1_fire): its `_target` as an int, the deleted
+        // generic combat_get_ref(h, _fid("_target"))'s read (T20 slice
+        // 20-G5b): a handle, -1 none (or a referent whose row is gone), -2
+        // a referent the mirror cannot name. A stale or non-Subsystem
+        // handle is the mirror's ValueError. A read: writes nothing.
+        m.def("combat_k1_weapon_target",
+              [](std::int64_t weapon) {
+                  return cb::mirror().get_ref(weapon, cb::Field::_target);
+              },
+              py::arg("weapon"),
+              "The weapon row's stamped `_target` handle (-1 none, -2 "
+              "unnamed).");
         m.def("combat_k1_next", [] {
             // k1_step: the released compute and the entry appends (THE GIL
             // RELEASE; shared with the C K1 session, Stage 5b).
@@ -25896,14 +25185,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "THE WALK OFFSET: the Manual Aim pick the top session's walk "
               "`walk` took its offset from, (x, y, z), or None when it was "
               "the system's _held_offset.");
-        m.def("combat_set_launch_module",
-              [](std::int64_t row, py::handle module) {
-                  dauntless::host::kbind::set_launch_module(row, module.ptr());
-              },
-              py::arg("row"), py::arg("module"),
-              "The module a row's launch resolved to -- an Ammo row's cached "
-              "launch, a pulse cannon's P6 module -- (a kernel SPAWN carries "
-              "it); None drops it. Released when the row is unregistered.");
         m.def("combat_k1_walk_offset",
               [](std::int64_t system) -> py::object {
                   const cb::Mirror& mm = cb::mirror();
@@ -28215,20 +27496,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 "a target with no row, nothing ran. Raises what the deleted "
                 "Python body raised for None, and a RuntimeError when the "
                 "native hit cannot answer.");
-            m.def(
-                "combat_set_condition",
-                [](std::int64_t sub, double value, std::int64_t killer_h,
-                   std::int64_t ship, py::object killer) {
-                    namespace cb = dauntless::combat;
-                    return damage_run(
-                        [&](cb::DamageOut& out) {
-                            cb::set_condition(cb::mirror(), sub, value,
-                                              killer_h, ship, out);
-                        },
-                        killer.ptr());
-                },
-                "Native damage: ShipSubsystem._set_condition(value, killer, "
-                "ship) natively (`ship` -1 for None). False: fell back.");
             m.def(
                 "combat_damage_system",
                 [](std::int64_t ship, std::int64_t sub, double amount,

@@ -191,4 +191,10 @@ def test_the_built_module_has_no_python_hand_back():
                  "k1_fire_ask_reasons"):
         assert gone not in counts, gone
     assert "launch_patched" not in counts["k1_launch_reasons"]
-    assert "k1_overridden" not in _h.combat_field_names()
+    # No Subsystem row field of that name (the field-name table went with
+    # the field ids, T20 slice 20-G5b: a bare row's dump lists them).
+    h = _h.combat_register(_h.combat_kinds()["Subsystem"])
+    try:
+        assert "k1_overridden" not in _h.combat_dump(h)
+    finally:
+        _h.combat_unregister(h)

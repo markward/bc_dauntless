@@ -306,7 +306,6 @@ def _generic_mirror_bindings(names):
                   or n in _NAMED_FIELD_ACCESSORS)
 
 
-@_slice("20-G5")
 def test_no_generic_mirror_bindings():
     """Clause 2: the host module has no generic field-id accessor: no
     combat_get_* / combat_set_* entry, none on another table (the torpedo
@@ -336,29 +335,6 @@ def test_the_binding_filter_takes_the_generic_shapes_only():
         "combat_torp_get_v", "combat_torp_set_f", "combat_torp_set_mount",
         "combat_torp_set_ref", "combat_torp_set_unrepresentable",
         "combat_torp_set_v"]
-
-
-def test_the_named_field_accessors_are_live_bindings():
-    """Each of the three named accessors exists today (a misspelt name in
-    the set would match nothing and let the binding outlive 20-G5). Slice
-    20-G5 deletes this test with the bindings and the clause's marker."""
-    assert _NAMED_FIELD_ACCESSORS <= set(dir(_h))
-    assert set(_generic_mirror_bindings(
-        n for n in dir(_h) if n.startswith(("combat_push_", "combat_ids_"))
-    )) == _NAMED_FIELD_ACCESSORS
-
-
-def test_the_binding_filter_sees_the_live_torpedo_accessors():
-    """The torpedo table's field-id accessors exist today and the filter
-    finds exactly them among the table's bindings (a filter that matched
-    none would let them outlive 20-G5). Slice 20-G5 deletes this test with
-    the bindings and the clause's marker."""
-    live = [n for n in dir(_h) if n.startswith("combat_torp_")]
-    assert set(_generic_mirror_bindings(live)) == {
-        "combat_torp_get_f", "combat_torp_set_f", "combat_torp_get_v",
-        "combat_torp_set_v", "combat_torp_get_ref", "combat_torp_set_ref",
-        "combat_torp_get_mount", "combat_torp_set_mount",
-        "combat_torp_set_unrepresentable"}
 
 
 # ── Clause 3: no row-less sensor query in a stock fight ─────────────────────

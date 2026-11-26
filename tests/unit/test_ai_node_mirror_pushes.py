@@ -427,20 +427,15 @@ def test_set_ai_and_clear_ai_write_ai_root_and_has_ai():
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)
 
 
-def test_the_root_write_sets_the_ref_and_has_ai_in_the_record(monkeypatch):
+def test_the_root_write_sets_the_ref_and_has_ai_in_the_record():
     """Task 3 review i2's pin, since C runtime phase 2 Task 13: SetAI is C
-    and writes the ship's row itself, ai_root and has_ai together, through
-    no generic binding (the deleted owned write's combat_set_ref /
-    combat_set_i pair)."""
+    and writes the ship's row itself, ai_root and has_ai together. (Its
+    "through no generic binding" half went with the generic bindings, T20
+    slice 20-G5b: tests/unit/test_p2_exit.py clause 2 pins that none
+    exists.)"""
     ship = _ship()
     a = PlainAI(ship)
-    seen = []
-    for name in ("combat_set_ref", "combat_set_i"):
-        real = getattr(_h, name)
-        monkeypatch.setattr(_h, name, lambda *args, _n=name, _r=real:
-                            (seen.append(_n), _r(*args))[1])
     ship.SetAI(a)
-    assert seen == []
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (slot(a), 1)
 
 

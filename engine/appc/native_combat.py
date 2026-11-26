@@ -144,7 +144,6 @@ def row_objects() -> list:
     return _h.combat_row_objects()
 
 
-_field_ids: dict = {}
 _kind_ids: dict = {}
 
 # (THE PROFILE TABLE -- system -> (the map's Profile object, its Profile
@@ -155,15 +154,13 @@ _kind_ids: dict = {}
 # handle's kind is `h >> _KIND_SHIFT` (7 bits at 56; bit 63 is the sign).
 _KIND_SHIFT = _h.COMBAT_KIND_SHIFT
 
-_push_codes: dict = {}
 
-
-# ── Required bindings and push codes ─────────────────────────────────────────
+# ── Required bindings ────────────────────────────────────────────────────────
 
 #: Every binding a current build has; one missing means the .so is older
 #: than this module (a stale build: configure raises, naming it).
 _REQUIRED_BINDINGS = (
-    "combat_register", "handle_of", "combat_push_scalar",
+    "combat_register", "handle_of",
     "combat_applier_install",
     # ROW REGISTRATION and THE PENDING LIST (row_register.h; T20 slice 20-E).
     "native_register", "combat_register_pending", "combat_push_pending",
@@ -172,7 +169,9 @@ _REQUIRED_BINDINGS = (
     "class_facts_write", "weapon_kind_of_class", "class_facts_forget",
     # The row iid's family setter (T20 slice 20-G5a commit C2).
     "object_set_iid",
-    "combat_set_floats", "combat_get_scalar",
+    # The weapon row reads and writes of the SDK fire routes (T20 slice
+    # 20-G5b: the generic field-id bindings they used are gone).
+    "combat_k1_weapon_target", "combat_k1_clear_depleted",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
     "combat_torp_add", "combat_step_scan", "combat_step_serial",
@@ -182,12 +181,12 @@ _REQUIRED_BINDINGS = (
     # The step scan over the tick's Ships roster read (Stage 11+12 Task B2).
     "combat_step_roster", "combat_step_roster_held",
     # The frames table on the Set row (Stage 11+12 Task A3, frames_rows.h).
-    "frame_system_id", "combat_set_system_frame", "frame_of_set",
+    "frame_system_id", "frame_of_set",
     "frame_offset", "frame_view_set", "frame_view_handle",
     "set_index_member_push",
     # ... and can_detect skips a set member it cannot name, counted.
     "combat_sensor_skip_counts",
-    "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
+    "combat_k4_eligible", "combat_k3_begin",
     "combat_k0_begin", "combat_effect_take",
     "combat_apply_hit", "combat_dmg_set_condition",
     # Stage 3d: native SetMaxCondition, and the fast entries' reasons.
@@ -204,15 +203,8 @@ _REQUIRED_BINDINGS = (
     # follow-up 1b, torpedo_feed).
     "combat_torp_set_visual", "combat_torpedo_feed",
     "set_dynamic_lights_budgeted",
-    # The torpedo table's owned fields and its reorder (native App layer
-    # Stage 3c, Task 2).
-    "combat_torp_get_f", "combat_torp_get_v", "combat_torp_reorder",
-    # ... and its owned `_mount_key` (Task 3).
-    "combat_torp_get_mount",
-    # ... and its owned `_target_ship` (Stage 7b Task 5).
-    "combat_torp_get_ref",
-    # ... and the owned motion points, built as TGPoint3 natively (Task 5).
-    "combat_get_point",
+    # The torpedo table's reorder (native App layer Stage 3c, Task 2).
+    "combat_torp_reorder",
     # The native rosters: the motion walk over the set index, its set order
     # (Task 7; combat_motion_step's old explicit-rows form is _rows now).
     "combat_roster", "combat_motion_step_rows", "set_index_set_order",
@@ -229,13 +221,12 @@ _REQUIRED_BINDINGS = (
     # Its roster, the native one a set at a time (Stage 3e Task 8).
     "combat_subsys_roster",
     # The native articulation step (Stage 3c Task 12).
-    "combat_art_state", "combat_set_rig_unrepresentable",
+    "combat_art_state",
     "combat_rig_unrepresentable", "combat_rig_leaves",
     "combat_art_refusal_names",
     # The pose state owned by the row (Stage 3c Task 13; the record's
     # members since C runtime phase 2 Task 16).
-    "combat_art_poses", "combat_art_transitions", "combat_set_art_poses",
-    "combat_set_art_transitions",
+    "combat_art_poses", "combat_art_transitions",
     # The skips (Task 8: the four pieces are native only).
     "combat_subsys_skips", "combat_subsys_skip_counts",
     "combat_subsys_skip_counts_reset",
@@ -290,18 +281,11 @@ _REQUIRED_BINDINGS = (
     "hide_reasons", "hide_begin_frame", "hide_set", "hide_warp",
     "hide_flush", "hide_last_flush", "hide_hidden_iids", "hide_hidden_for",
     "hide_clear", "cloak_last_push",
-    # Owned lists, sets and watcher values (Stage 3a Task 2).
-    "combat_get_floats", "combat_push_float_at", "combat_get_ids",
-    # Owned refs and offsets (Stage 3b Task 7).
-    "combat_get_ref", "combat_get_offset",
-    "combat_get_vec", "combat_get_spheres", "combat_ids_contains",
     # The C counters (T20 slice 20-G1): the setter refusals and the
     # children generation.
     "setter_refusals", "setter_refusals_clear", "children_gen",
-    # Articulation's inputs, pushed by value (Stage 3c Task 11).
-    "combat_set_rig", "art_rig_pushed", "combat_set_player",
-    "combat_set_art_dev_override", "combat_set_art_leaf",
-    "combat_set_art_detached",
+    # Articulation's pushed rig, read back (Stage 3c Task 11; TEST ONLY).
+    "art_rig_pushed",
     # The Stage 4c rosters: the planet / sun / delete-me kinds, read whole
     # or lazily, and SetDeleteMe's flag push.
     "combat_roster_objects", "combat_roster_iter", "set_index_set_delete_me",
@@ -882,22 +866,6 @@ def _self_check():
 
 # ── Ids ──────────────────────────────────────────────────────────────────────
 
-def _fid(key: str) -> int:
-    fid = _field_ids.get(key)
-    if fid is None:
-        _field_ids.update(_h.combat_field_names())
-        fid = _field_ids[key]
-    return fid
-
-
-def _push_code(name: str) -> int:
-    code = _push_codes.get(name)
-    if code is None:
-        _push_codes.update(_h.combat_push_codes())
-        code = _push_codes[name]
-    return code
-
-
 def _kind(name: str) -> int:
     k = _kind_ids.get(name)
     if k is None:
@@ -935,14 +903,6 @@ def _slot_of(value):
     """The row handle `value` carries (its native base:
     native/src/host/native_base.h), or None (no row, or no NativeBase)."""
     return _h.handle_of(value)
-
-
-def _live(h: int) -> bool:
-    try:
-        _h.combat_dump(h)
-    except ValueError:
-        return False
-    return True
 
 
 # Every value a setter refused (Stage 7b, spec 2026-11-18 §5.2, the Q4
@@ -2011,7 +1971,7 @@ def k1_fire(weapon, target, offset) -> bool:
     # The cannon decision's `ship.GetTarget()` fallback (target None, no
     # stamped _target): SDK state the mirror does not hold, read here.
     ship_target = None
-    if (target is None and _h.combat_get_ref(h, _fid("_target")) == REF_NONE
+    if (target is None and _h.combat_k1_weapon_target(h) == REF_NONE
             and ships and hasattr(ships[0], "GetTarget")):
         st = ships[0].GetTarget()
         ship_target = REF_NONE if st is None else _handle_of(st, "Object")
@@ -2026,7 +1986,7 @@ def k1_fire(weapon, target, offset) -> bool:
         # referent alive as a Python write would (OwnedRef's `_keep`; spec
         # §3.3, the Task 7 ruling). Liveness only, never read.
         try:
-            if _h.combat_get_ref(h, _fid("_target")) == th:
+            if _h.combat_k1_weapon_target(h) == th:
                 weapon.__dict__["_target_keep"] = target
         except ValueError:
             pass
@@ -2035,8 +1995,9 @@ def k1_fire(weapon, target, offset) -> bool:
 
 def k1_can_fire(weapon) -> int:
     """weapon.CanFire() from the mirror (M8.6): the native rule's answer as
-    an int, its `_depleted = False` made through the field's own setter (so
-    the mirror, already answering as if it were made, agrees). 0 for a
+    an int, its `_depleted = False` made in the weapon's row
+    (combat_k1_clear_depleted: the main thread only), so the mirror, already
+    answering as if it were made, agrees. 0 for a
     weapon with no row or one the mirror cannot answer for (a counted
     no-fire)."""
     h = _sdk_leaf(weapon, (5, 6, 7, 8))
@@ -2052,7 +2013,7 @@ def k1_can_fire(weapon) -> int:
         return 0
     if clear:
         # The latch clear, in the record (the weapon's C methods' member).
-        _h.combat_set_i(h, _fid("_depleted"), 0)
+        _h.combat_k1_clear_depleted(h)
     return 1 if ok else 0
 
 

@@ -31,6 +31,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import row_read  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import art_members
@@ -81,7 +82,7 @@ def _assert_kept(obj, h):
     object's back names nothing (until then the Python `_registry` kept
     its entry either way)."""
     assert handle_of(obj) == h      # no drop
-    assert nc.row_object(h) is (obj if nc._live(h) else None)
+    assert nc.row_object(h) is (obj if row_read.live(h) else None)
 
 
 # ── A stale handle raises (spec §2.2) ────────────────────────────────────────

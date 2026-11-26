@@ -38,9 +38,8 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # sensor entries' int -> double bound for dist_sq_gu, T20 slice 20k-c;
 # sensor_contacts_native.cc: the contact manager's due time and glimpse
 # age, T19b part B slice S3; perception_native.cc: perception's squared
-# distances, T19b part B slice S5; combat_raw_reads.cc: no arithmetic, the
-# five raw read bindings moved out of the deleted owned_descr.cc, listed
-# for the Debug -O2 as that file was, T20 slice 20-G1; row_register.cc: no
+# distances, T19b part B slice S5 (combat_raw_reads.cc, T20 slice 20-G1's
+# five raw read bindings, is deleted: T20 slice 20-G5b); row_register.cc: no
 # arithmetic, every object's construction runs it, listed for the Debug
 # -O2, T20 slice 20-E; kernel_session.cc: no arithmetic, the kernel
 # sessions' shared pieces moved out of host_bindings.cc (Debug -O2 as it),
@@ -58,7 +57,7 @@ _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
     r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present"
     r"|properties_native|promotion_native|shuttle_native|sensor_queries|sensor_contacts_native|perception_native"
-    r"|watcher_native|combat_raw_reads|row_register|kernel_session|kernel_drivers|render_feeds"
+    r"|watcher_native|row_register|kernel_session|kernel_drivers|render_feeds"
     r"|launch_cache|step_drivers|part_slots|set_frames|mirror_globals"
     r"|combat_drain|class_facts)\.cc$")
 

@@ -27,7 +27,10 @@ from engine.appc.properties import SubsystemProperty
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShipSubsystem
 
-_SITES = ("slot_dict", "xform_dict", "store_read", "owned_fast", "dict_field",
+# (owned_fast and dict_field, which no site reported since T20 slice 20-G1,
+# are deleted with the asserts that they were absent, which could no longer
+# fail: T20 slice 20-G5b, review X M-4.)
+_SITES = ("slot_dict", "xform_dict", "store_read",
           "ship_dict", "bag_read", "own_body", "reaches_fixed",
           "point_doubles", "relpos_doubles", "hidden_body", "children_row")
 
@@ -75,8 +78,6 @@ def test_get_radius_reads_the_record():
     ship.SetRadius(2.5)
     ship.SetScale(2.0)
     out, sites = _sites(ship, "ObjectClass.GetRadius")
-    assert "owned_fast" not in sites
-    assert "dict_field" not in sites
     assert out == ship.GetRadius() == 5.0
 
 
@@ -88,8 +89,6 @@ def test_get_acceleration_tg_reads_the_record():
     ship = _ship()
     ship_members.put(ship, _acceleration=(1.5, -2.0, 0.25))
     out, sites = _sites(ship, "PhysicsObjectClass.GetAccelerationTG")
-    assert "owned_fast" not in sites
-    assert "dict_field" not in sites
     got = ship.GetAccelerationTG()
     assert (out.x, out.y, out.z) == (got.x, got.y, got.z) == (1.5, -2.0, 0.25)
 
@@ -106,7 +105,6 @@ def test_record_reads_take_no_replica(getter_id):
     ship = _ship()
     method = getter_id.split(".")[1]
     out, sites = _sites(ship, getter_id)
-    assert "owned_fast" not in sites and "dict_field" not in sites
     assert out == getattr(ship, method)()
 
 
@@ -117,7 +115,6 @@ def test_is_doing_in_system_warp_reads_both_dicts():
     ship = _ship()
     out, sites = _sites(ship, "ShipClass.IsDoingInSystemWarp")
     assert "ship_dict" in sites
-    assert "dict_field" not in sites
     assert out == ship.IsDoingInSystemWarp()
 
 
@@ -149,7 +146,7 @@ def test_the_radius_filter_reaches_get_radius():
     ship.SetRadius(1.0)
     out, sites = _sites(ship, "radius_positive")
     # The record's radius (Task 8): never the method, never a replica.
-    assert not ({"reaches_fixed", "owned_fast", "dict_field"} & sites)
+    assert "reaches_fixed" not in sites
     assert out is True
 
 
@@ -163,10 +160,8 @@ def test_the_planet_rows_take_their_fast_paths():
     assert {"xform_dict", "store_read"} <= sites
     assert out == (7.0, 8.0, 9.0)
     out, sites = _sites(p, "k2_planet_world_radius")
-    assert not ({"owned_fast", "dict_field"} & sites)
     assert out == float(p.GetRadius())
     out, sites = _sites(p, "k2_planet_hidden")
-    assert not ({"owned_fast", "dict_field"} & sites)
     assert out is False
 
 
@@ -212,7 +207,6 @@ def test_a_dict_with_a_non_str_key_is_reported_generic():
     ship.SetRadius(3.0)
     ship.__dict__[1] = "a non-str key"
     out, sites = _sites(ship, "ObjectClass.GetRadius")
-    assert not {"dict_field", "owned_fast"} & sites
     assert out == ship.GetRadius() == 3.0
 
 
