@@ -593,5 +593,8 @@ def Game_SetCurrentPlayer(player) -> None:
     # dropped — otherwise Game_GetCurrentPlayer() would return None and the
     # warp executor's player lookup would no-op.
     if _current_game is None:
+        # The switch's rule FIRST, before the Game is built (an id-registry
+        # entry): T20 slice 20-Xa, 20-F1 re-review O-3.
+        _require_main("the current game's switch")
         _set_current_game(Game())
     _current_game.SetCurrentPlayer(player)

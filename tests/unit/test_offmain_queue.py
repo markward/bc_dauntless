@@ -356,6 +356,25 @@ def test_the_current_game_switch_off_main_is_refused_first(monkeypatch):
     game._set_current_game(g)
 
 
+def test_setting_the_first_player_off_main_builds_no_game(monkeypatch):
+    """Game_SetCurrentPlayer with no current game makes one: off the main
+    thread it refuses BEFORE the Game is built (T20 slice 20-Xa; 20-F1
+    re-review O-3: it built one, an id-registry entry, then the switch
+    refused)."""
+    from engine.core import game
+    monkeypatch.setattr(game, "_current_game", None)
+    built = []
+    real = game.Game
+    monkeypatch.setattr(game, "Game", lambda: built.append(1) or real())
+    ship = App.ShipClass_Create("First Player")
+    out = _on_thread(lambda: game.Game_SetCurrentPlayer(ship))
+    assert type(out.get("error")) is RuntimeError, out
+    assert "off the main thread" in str(out["error"]), out
+    assert built == [] and game.Game_GetCurrentGame() is None
+    game.Game_SetCurrentPlayer(ship)            # the main thread still can
+    assert built == [1] and game.Game_GetCurrentPlayer() is ship
+
+
 # ── far_tier's field pushes (Ruling CPA-85): C refuses, the check first ─────
 
 def _field_dump():
