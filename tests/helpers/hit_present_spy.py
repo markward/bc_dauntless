@@ -169,7 +169,8 @@ def mark_eligible(*ships) -> None:
     from engine.appc import damage_eligibility
     from engine.appc import native_combat as nc
     damage_eligibility.set_current(id(s) for s in ships)
-    nc._k4_mark([nc.slot(s) for s in ships])
+    # The K4 driver's marks (C since T20 slice 20-I2b).
+    _h.test_k4_mark([nc.slot(s) for s in ships])
 
 
 class _Presented:

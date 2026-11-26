@@ -120,13 +120,15 @@ SHIPS = {
 
 def set_eligible(w, labels) -> None:
     """The eligible ships: the stored id set AND their rows' obj_eligible,
-    as K4's verdict marks them (native_combat._k4_mark; D5 reads the row,
-    A1 concern 3). damage_eligibility.reset() clears both."""
+    as K4's verdict marks them (the K4 driver's marks, C since T20 slice
+    20-I2b: its TEST-ONLY test_k4_mark; D5 reads the row, A1 concern 3).
+    damage_eligibility.reset() clears both."""
+    import _dauntless_host as _h
     from engine.appc import damage_eligibility
     from engine.appc import native_combat as nc
     ships = [w.ships[lb] for lb in labels]
     damage_eligibility.set_current(id(s) for s in ships)
-    nc._k4_mark([nc.slot(s) for s in ships])
+    _h.test_k4_mark([nc.slot(s) for s in ships])
 
 
 @contextlib.contextmanager

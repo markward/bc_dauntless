@@ -151,7 +151,7 @@ def test_a_marked_row_freed_since_is_skipped(ships):
     nc.drain()                              # its row is freed here
     with pytest.raises(ValueError):
         _get_i(h, nc._fid("obj_eligible"))
-    assert h in nc._k4_marked
+    assert h in _h.test_k4_marked()
     nc.k4_update(player, ships)             # the stale mark: no raise
-    assert h not in nc._k4_marked
+    assert h not in _h.test_k4_marked()
     _rows_equal_the_set(ships)

@@ -344,7 +344,9 @@ def test_k4_cpython_stays_outside_the_release(source):
     _s, e = _call_span(code, at)
     for token in ("k4_counts()", "PyList_New(", "py::make_tuple("):
         assert code.index(token, e) > e, token
-    head = code[:at].split("-> py::object {", 1)[1]
+    # The body before the release (its first `{`: the lambda's, or since
+    # T20 slice 20-I2b the kbind function's the binding is).
+    head = code[:at].split("{", 1)[1]
     assert "py::" not in head and "Py" not in head, head
 
 

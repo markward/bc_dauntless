@@ -13,17 +13,24 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #include "callout.h"
 #include "combat_write_apply.h"
 #include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
+#include "frames_rows.h"
 #include "kernel_drivers.h"
 #include "kernel_session.h"
+#include "native_base.h"
+#include "objects_native.h"
 #include "store_offmain.h"
+#include "subsystems_native.h"
 #include "torpedoes_native.h"
 
 namespace dauntless::host::step_drivers {
@@ -515,6 +522,238 @@ PyObject* k3_run(double dt, PyObject* si) {
     return k3_walk(h, si, pins.p);
 }
 
+// ── THE K4 STEP (the deleted k4_update / _k4_player_frame / _k4_weight /
+// _k4_refused / _k4_mark / k4_clear_marks / k4_snapshot_stock) ────────────
+
+// What each K4 refusal means (the deleted _K4_REFUSAL_TEXT).
+constexpr kd::Text kK4Text[] = {
+    {"player", "the player has no mirror row"},
+    {"nonfinite", "a ship's radius, position or score is not finite"},
+    {"frame", "a set it must compare has no frame"},
+    {"set", "a set it must compare has no mirror row"},
+};
+
+// The driver's own refusals (the deleted _k4_refusals_py), summed into
+// counts()["k4_refusals"] with the kernel's.
+enum K4PyRefusal : int { kK4Player = 0, kK4Frame = 1, kK4PyRefusals = 2 };
+constexpr const char* kK4PyNames[kK4PyRefusals] = {"player", "frame"};
+std::int64_t g_k4_refusals[kK4PyRefusals] = {};
+
+// The Object rows K4 last marked eligible (obj_eligible = 1): the rows the
+// next verdict, a refusal or damage_eligibility.reset() clears.
+std::vector<std::int64_t>& k4_marked() {
+    static auto* v = new std::vector<std::int64_t>();   // never destroyed
+    return *v;
+}
+
+// `slot(obj)`: obj's Object row handle, or -1 (no row, or another kind).
+std::int64_t object_slot(PyObject* obj) {
+    return dauntless::host::native_base::handle_of(obj, cb::Kind::Object);
+}
+
+// _k4_refused(why): its one log line, through native_combat._log_once.
+void k4_refused(Host& h, PyObject* why) {
+    Ref key = own(Py_BuildValue("(sO)", "k4_refusal", why));
+    Ref text = kd::text_of(kK4Text, sizeof(kK4Text) / sizeof(kK4Text[0]), why);
+    Ref msg = own(PyUnicode_FromFormat(
+        "damage eligibility: %S -- no ship's subsystems are eligible this step, hull only "
+        "(k4_refusal %S)",
+        text.p, why));
+    call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+}
+
+// `player.GetContainingSet()` as native code calls an App method (Option
+// A; subsystems_native.h shared::c_call0, the property call rule): the C
+// function of the first App class on its MRO that declares it (call_fixed:
+// the old caller made a plain attribute call), else (a test double) by
+// attribute.
+Ref containing_set(PyObject* player) {
+    return own(dauntless::host::subsystems::shared::c_call0(player, nm("GetContainingSet")));
+}
+
+// _k4_player_frame(st, player): a player outside the scan's ships may sit
+// in a set the scan never met: it joins the step's sets, or false when
+// that set's frame is unresolved (K4 refuses `frame`). A set the scan met
+// is the kernel's to refuse.
+bool k4_player_frame(PyObject* scan, PyObject* player) {
+    Ref pset = player != Py_None ? containing_set(player) : borrow(Py_None);
+    const std::int64_t h = dauntless::host::native_base::handle_of(pset.p);
+    pset = Ref();
+    if (h < 0) return true;
+    Ref sets = own(PyObject_GetAttr(scan, nm("sets")));
+    Ref hk = own(PyLong_FromLongLong(h));
+    const int in = PySequence_Contains(sets.p, hk.p);
+    if (in < 0) throw py::error_already_set();
+    if (in == 1) return true;
+    if ((h >> cb::kHandleKindShift) != static_cast<std::int64_t>(cb::Kind::Set)) return true;
+    std::optional<std::int64_t> sys_id;
+    try {
+        sys_id = dauntless::host::frames_rows::frame_of(h).sys;
+    } catch (const std::invalid_argument&) {
+        // no live row: the kernel's own refusal (set)
+    }
+    if (sys_id && *sys_id == cb::kFrameUnresolved) return false;
+    if (PyList_Append(sets.p, hk.p) < 0) throw py::error_already_set();
+    return true;
+}
+
+// _k4_mark(handles): obj_eligible 0 on each row marked before and not now
+// (a row freed since its mark is skipped), then 1 on each of `handles`;
+// the marks then are `handles`. combat_set_i's body (the family guard,
+// then the mirror) for each write.
+void k4_mark(const std::vector<std::int64_t>& handles) {
+    auto set = [](std::int64_t h, std::int64_t v) {
+        if (dauntless::host::objects::guard_generic_write(cb::Field::obj_eligible,
+                                                          "combat_set_i") < 0)
+            throw py::error_already_set();
+        cb::mirror().set_i(h, cb::Field::obj_eligible, v);
+    };
+    // Copied first (CPA-66: nothing below runs Python, but the list is the
+    // state the last line replaces).
+    const std::vector<std::int64_t> before = k4_marked();
+    for (const std::int64_t h : before) {
+        bool keep = false;
+        for (const std::int64_t k : handles)
+            if (k == h) {
+                keep = true;
+                break;
+            }
+        if (keep) continue;
+        try {
+            set(h, 0);
+        } catch (const std::invalid_argument&) {
+            // freed since its mark (its ship collected, or forget_rows):
+            // nothing left to clear (the ValueError the Python swallowed)
+        }
+    }
+    for (const std::int64_t h : handles) ks::kernel([&] { set(h, 1); });
+    k4_marked() = handles;
+}
+
+// k4_clear_marks(): every row K4 marked back to 0.
+void k4_clear_marks() {
+    if (!k4_marked().empty()) k4_mark({});
+}
+
+// damage_eligibility.set_current(ids), by name.
+void set_current(PyObject* ids) {
+    own(co::call_mod("engine.appc.damage_eligibility", "set_current", {ids}));
+}
+
+// _k4_weight(w): a weight as the double Python's `w * x` uses, or nullopt
+// (not a float, or an int a double holds exactly).
+std::optional<double> k4_weight(PyObject* w) {
+    if (PyFloat_CheckExact(w)) return PyFloat_AS_DOUBLE(w);
+    if (PyLong_CheckExact(w)) {
+        int overflow = 0;
+        const long long v = PyLong_AsLongLongAndOverflow(w, &overflow);
+        if (v == -1 && PyErr_Occurred()) throw py::error_already_set();
+        constexpr long long kExact = 1LL << 53;
+        if (overflow == 0 && -kExact <= v && v <= kExact) return static_cast<double>(v);
+    }
+    return std::nullopt;
+}
+
+// k4_update(player, ships): damage_eligibility.update's body through K4.
+// `ships` is not read (the kernel decides over the step's scan).
+void k4_update(PyObject* player) {
+    Host& h = ks::host();
+    ks::require_configured(h);
+    // `from engine.appc import damage_eligibility` (its constants and
+    // set_current are read by name at each use).
+    own(co::module("engine.appc.damage_eligibility"));
+    // A scan K4 has already used is re-taken (of the same held read).
+    Ref st = state().step != nullptr ? borrow(state().step) : Ref();
+    if (st.p == nullptr || !scan_of(st.p)->k4_fresh)
+        st = take_scan(h);
+    else
+        st = current_scan(h);
+    scan_of(st.p)->k4_fresh = 0;
+    int why = -1;
+    std::int64_t ph = -1;
+    if (player != Py_None) {
+        ph = object_slot(player);
+        if (ph < 0)
+            why = kK4Player;
+        else if (!k4_player_frame(st.p, player))
+            why = kK4Frame;
+    }
+    if (why >= 0) {
+        ++g_k4_refusals[why];
+        Ref name = own(PyUnicode_FromString(kK4PyNames[why]));
+        k4_refused(h, name.p);
+        Ref none = own(PyFrozenSet_New(nullptr));
+        set_current(none.p);
+        k4_clear_marks();
+        return;
+    }
+    Ref max_count = own(co::mod_attr("engine.appc.damage_eligibility", "DEFAULT_MAX_ELIGIBLE"));
+    Ref prox = own(co::mod_attr("engine.appc.damage_eligibility", "PROX_WEIGHT"));
+    const std::optional<double> pw = k4_weight(prox.p);
+    Ref size = own(co::mod_attr("engine.appc.damage_eligibility", "SIZE_WEIGHT"));
+    const std::optional<double> sw = k4_weight(size.p);
+    if (!PyLong_CheckExact(max_count.p) || !pw || !sw) {
+        // Our own module's constants: a value no stock code can produce.
+        PyErr_SetString(PyExc_TypeError,
+                        "damage_eligibility: max_count must be an int and the weights plain "
+                        "numbers (K4)");
+        throw py::error_already_set();
+    }
+    // `len(eligible) >= max_count`: any value past the list's length (or
+    // below 0) decides the same as this clamp: max(-1, min(n, 1 << 62)).
+    std::int64_t cut;
+    {
+        int overflow = 0;
+        const long long v = PyLong_AsLongLongAndOverflow(max_count.p, &overflow);
+        if (v == -1 && PyErr_Occurred()) throw py::error_already_set();
+        constexpr long long kCap = 1LL << 62;
+        if (overflow > 0)
+            cut = kCap;
+        else if (overflow < 0)
+            cut = -1;
+        else
+            cut = v > kCap ? kCap : (v < -1 ? -1 : v);
+    }
+    // Raise or not (the compute is released), the timer never carries a
+    // call into the next one's row.
+    py::object r = with_finally(
+        [&] {
+            return ks::kernel([&] {
+                return dauntless::host::kbind::k4_eligible(ph, cut, *pw, *sw);
+            });
+        },
+        [&] { kd::report_compute(h, 4); });
+    std::vector<Ref> got = unpack(r.ptr(), 2);
+    r = py::object();
+    if (got[1].p != Py_None) k4_refused(h, got[1].p);
+    if (got[0].p == Py_None) {   // refused (counted by the kernel)
+        Ref none = own(PyFrozenSet_New(nullptr));
+        set_current(none.p);
+        k4_clear_marks();
+        return;
+    }
+    Ref ids = own(PySet_New(nullptr));
+    std::vector<std::int64_t> marks;
+    if (player != Py_None) {
+        Ref id = own(PyLong_FromVoidPtr(player));
+        if (PySet_Add(ids.p, id.p) < 0) throw py::error_already_set();
+        marks.push_back(ph);
+    }
+    Ref scanned = own(PyObject_GetAttr(st.p, nm("ships")));
+    Ref it = own(PyObject_GetIter(got[0].p));
+    while (PyObject* x = PyIter_Next(it.p)) {
+        Ref i(x);
+        Ref ship = own(PyObject_GetItem(scanned.p, i.p));
+        Ref id = own(PyLong_FromVoidPtr(ship.p));
+        if (PySet_Add(ids.p, id.p) < 0) throw py::error_already_set();
+        const std::int64_t sh = object_slot(ship.p);
+        if (sh >= 0) marks.push_back(sh);
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+    set_current(ids.p);
+    k4_mark(marks);
+}
+
 }  // namespace
 
 void install(py::module_& m) {
@@ -550,6 +789,7 @@ void install(py::module_& m) {
               require_main("combat_step_drivers_reset");
               replace(state().step, nullptr);
               replace(state().tick_ships, nullptr);
+              for (std::int64_t& n : g_k4_refusals) n = 0;
               g_k3_view_skips = 0;
           },
           "native_combat.reset's statements for the step drivers: the step's scan and the "
@@ -564,28 +804,73 @@ void install(py::module_& m) {
           "native_combat.run_k3 (its alias): projectiles.update_all's body through K3 as one "
           "native call -- always [] (the step's hits applied after its expiries). "
           "native/src/host/step_drivers.h, THE K3 STEP.");
+    m.def("combat_k4_update",
+          [](py::handle player, py::handle /*ships*/) {
+              require_main("combat_k4_update");
+              k4_update(player.ptr());
+          },
+          py::arg("player"), py::arg("ships"),
+          "native_combat.k4_update (its alias): damage_eligibility.update's body through K4 "
+          "as one native call -- the eligible set always stored (a refusal stores the empty "
+          "set). native/src/host/step_drivers.h, THE K4 STEP.");
+    m.def("combat_k4_clear_marks",
+          [] {
+              require_main("combat_k4_clear_marks");
+              k4_clear_marks();
+          },
+          "native_combat.k4_clear_marks (its alias): every row K4 marked eligible back to 0 "
+          "(damage_eligibility.reset).");
+    m.def("combat_k4_forget_marks",
+          [] {
+              require_main("combat_k4_forget_marks");
+              // Moved out first and dropped after: nothing here runs Python.
+              std::vector<std::int64_t> old;
+              old.swap(k4_marked());
+          },
+          "K4's marks forgotten, no row written (native_combat.forget_rows: no row it "
+          "marked is left).");
     m.def("combat_step_driver_counts",
           [] {
               // The counts copied before anything is allocated (CPA-66).
               const std::int64_t skips = g_k3_view_skips;
-              py::dict d;
+              std::int64_t k4[kK4PyRefusals];
+              for (int i = 0; i < kK4PyRefusals; ++i) k4[i] = g_k4_refusals[i];
+              py::dict d, why;
+              for (int i = 0; i < kK4PyRefusals; ++i) why[kK4PyNames[i]] = k4[i];
+              d["k4_refusals"] = why;
               d["k3_view_offset_skips"] = skips;
               return d;
           },
-          "The step drivers' own counts: {\"k3_view_offset_skips\": n} (counts()).");
-    m.def("combat_current_scan",
-          [] {
-              require_main("combat_current_scan");
-              return as_obj(current_scan(ks::host()));
+          "The step drivers' own counts: {\"k4_refusals\": {\"player\": n, \"frame\": n}, "
+          "\"k3_view_offset_skips\": n} (counts() sums the K4 ones with the kernel's).");
+    m.def("test_k4_mark",
+          [](const std::vector<std::int64_t>& handles) {
+              require_main("test_k4_mark");
+              k4_mark(handles);
           },
-          "THE CURRENT SCAN: the held step scan, re-taken when there is none or its serial "
-          "is not the native state's (until K3 and K4 are C).");
-    m.def("combat_held_scan",
+          py::arg("handles"),
+          "TEST-ONLY: K4's verdict onto the rows (the deleted _k4_mark): obj_eligible 0 on "
+          "each row marked before and not now, then 1 on each of `handles`.");
+    m.def("test_k4_marked",
           [] {
-              PyObject* s = state().step;
-              return s != nullptr ? py::reinterpret_borrow<py::object>(s) : py::object(py::none());
+              // Copied before anything is allocated (CPA-66).
+              const std::vector<std::int64_t> v = k4_marked();
+              py::list out;
+              for (const std::int64_t h : v) out.append(h);
+              return out;
           },
-          "The held step scan, or None (until K4 is C).");
+          "TEST-ONLY: the Object rows K4 last marked eligible, in mark order.");
+    m.def("test_k4_player_frame",
+          [](py::handle player) {
+              require_main("test_k4_player_frame");
+              PyObject* st = state().step;
+              if (st == nullptr) throw py::value_error("test_k4_player_frame: no step scan held");
+              Ref scan = borrow(st);
+              return k4_player_frame(scan.p, player.ptr());
+          },
+          py::arg("player"),
+          "TEST-ONLY: the deleted _k4_player_frame over the held step scan (its sets may "
+          "gain the player's).");
     m.def("test_step_state",
           [] {
               // The record copied (held) before anything is allocated

@@ -41,11 +41,16 @@ def test_the_engine_names_are_the_native_step_drivers():
     assert nc.step_scan is _h.combat_take_step_scan
     assert nc.clear_step is _h.combat_clear_step
     assert nc.run_k3 is _h.combat_k3_run
+    assert nc.k4_update is _h.combat_k4_update
+    assert nc.k4_clear_marks is _h.combat_k4_clear_marks
     for gone in ("_StepScan", "_step", "_tick_ships", "_current_scan",
                  "_SCAN_EXCLUDED_TEXT", "_K3Context", "_k3_walk",
                  "_k3_apply_hits", "_kernel_hits_landed", "_k3_proj",
                  "_k3_view_skips", "_K3_REFUSAL_TEXT", "_k3_log_refusals",
-                 "k3_snapshot_stock"):
+                 "k3_snapshot_stock", "_K4_PY_REFUSALS", "_k4_refusals_py",
+                 "_K4_REFUSAL_TEXT", "_k4_de", "_K4_EXACT", "_k4_marked",
+                 "k4_snapshot_stock", "_k4_weight", "_k4_player_frame",
+                 "_k4_refused", "_k4_mark"):
         assert not hasattr(nc, gone), gone
 
 
@@ -71,8 +76,10 @@ DOORS = [
     ("combat_take_step_scan", lambda: _h.combat_take_step_scan()),
     ("combat_clear_step", lambda: _h.combat_clear_step()),
     ("combat_step_drivers_reset", lambda: _h.combat_step_drivers_reset()),
-    ("combat_current_scan", lambda: _h.combat_current_scan()),
     ("combat_k3_run", lambda: _h.combat_k3_run(1.0 / 60.0, [], None)),
+    ("combat_k4_update", lambda: _h.combat_k4_update(None, [])),
+    ("combat_k4_clear_marks", lambda: _h.combat_k4_clear_marks()),
+    ("combat_k4_forget_marks", lambda: _h.combat_k4_forget_marks()),
 ]
 
 
@@ -251,3 +258,70 @@ def test_a_driver_counts_read_is_the_record_before_any_python_runs(
     assert ran == ["start"]
     assert got == was
     assert _h.combat_step_driver_counts()["k3_view_offset_skips"] == 0
+
+
+def test_forget_rows_forgets_the_k4_marks():
+    """native_combat.forget_rows: no row K4 marked is left, so its marks are
+    forgotten (combat_k4_forget_marks: no row written)."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    _h.test_k4_mark([nc.slot(ship)])
+    assert _h.test_k4_marked() == [nc.slot(ship)]
+    nc.forget_rows()
+    assert _h.test_k4_marked() == []
+    nc.configure({})
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 12),
+                    reason="3.12+ runs a collection at the eval breaker, "
+                           "never inside an allocation")
+def test_a_k4_marks_read_is_the_record_before_any_python_runs():
+    """CPA-66: test_k4_marked copies K4's marks before it allocates; a
+    collection's callback that forgets them meanwhile does not reach the
+    answer."""
+    from engine.appc.ships import ShipClass
+    ships = [ShipClass() for _ in range(3)]
+    _h.test_k4_mark([nc.slot(s) for s in ships])
+    was = _h.test_k4_marked()
+    assert len(was) == 3
+    ran = []
+
+    def forget_meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(phase)
+            _h.combat_k4_forget_marks()
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        hold_ints = [10 ** 20 + i for i in range(5000)]
+        # The list free list emptied (held), so the read's list is a fresh
+        # GC allocation (a reused one counts nothing toward a collection).
+        hold_lists = [[] for _ in range(200)]
+        gc.callbacks.append(forget_meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = _h.test_k4_marked()
+    finally:
+        gc.disable()
+        if forget_meanwhile in gc.callbacks:
+            gc.callbacks.remove(forget_meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold, hold_ints, hold_lists
+    assert ran == ["start"]
+    assert got == was
+    assert _h.test_k4_marked() == []
+
+
+def test_a_plain_mapping_leaves_k3s_key_unsent(two_ships):
+    """THE K3 STEP: a plain mapping's table is built and sent every step and
+    K3's key of THE IIDS CACHE reads UNSENT after (as K2's), so the next
+    step with no map sends {} again; with no map the None key is sent and
+    committed."""
+    nc.run_k3(1.0 / 60.0, [], {two_ships[0]: 3})
+    assert _h.test_iids_state()["k3_sent"] is None
+    nc.run_k3(1.0 / 60.0, [], None)
+    assert _h.test_iids_state()["k3_sent"] == -1

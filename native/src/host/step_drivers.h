@@ -85,16 +85,44 @@
 // entered (the Python driver entered none). A patch of projectiles.expire
 // or native_combat._applier_context is not seen (the C bodies are called).
 //
+// THE K4 STEP, combat_k4_update(player, ships) (native_combat.k4_update,
+// its alias; damage_eligibility.update calls it; `ships` unread: the kernel
+// decides over the step's scan), in this order: off the main thread
+// RuntimeError; require_configured; engine.appc.damage_eligibility imported
+// when it is not; the scan -- a fresh one (combat_take_step_scan's body)
+// when none is held or K4 has used the held one, else THE CURRENT SCAN --
+// then marked used (k4_fresh False); the player: None is -1; else its
+// Object row (none: the `player` refusal) and, for a player in a set the
+// scan never met, that set joins the scan's sets (its GetContainingSet()
+// by the C function of its class, Option A; an unresolved frame: the
+// `frame` refusal); a driver refusal is counted, logged once, the empty
+// set stored (damage_eligibility.set_current(frozenset()), by name) and
+// the marks cleared; then damage_eligibility's DEFAULT_MAX_ELIGIBLE,
+// PROX_WEIGHT and SIZE_WEIGHT read by name at each call (Ruling T20-9
+// I2-5; TypeError unless an exact int and two plain numbers), the cut
+// clamped to [-1, 2**62]; combat_k4_eligible's body, its compute taken
+// after it raised or not (_compute_taken(4)); a refusal counted for the
+// first time logged; refused: the empty set stored and the marks cleared;
+// else the ids (the player's first, then each scanned ship's by index)
+// stored with set_current BEFORE the marks are written (obj_eligible 0 on
+// each row marked before and not now -- a freed one skipped -- then 1 on
+// each). Each refusal line goes through native_combat._log_once((
+// "k4_refusal", why), text), by name.
+//
 // Bindings (install): combat_tick_ships, combat_take_step_scan,
-// combat_clear_step, combat_k3_run, combat_step_driver_counts()
-// ({"k3_view_offset_skips": n}: counts()), combat_step_drivers_reset()
-// (native_combat.reset's statements: the scan and the read dropped, the
-// driver's counts zeroed), and until K4 is C combat_current_scan() /
-// combat_held_scan() (its Python's reads of THE CURRENT SCAN and of the
-// held scan); TEST ONLY: test_step_state() ->
-// {"held": the native roster held, "ships": the held read or None, "step":
-// the held scan or None, "serial": the native serial}. Main thread, GIL
-// held; every writer checks the main thread first.
+// combat_clear_step, combat_k3_run, combat_k4_update,
+// combat_k4_clear_marks() (native_combat.k4_clear_marks:
+// damage_eligibility.reset), combat_k4_forget_marks() (the marks forgotten,
+// no row written: native_combat.forget_rows), combat_step_driver_counts() ({"k4_refusals":
+// {"player": n, "frame": n}, "k3_view_offset_skips": n}: counts()),
+// combat_step_drivers_reset() (native_combat.reset's statements: the scan
+// and the read dropped, the drivers' counts zeroed); TEST ONLY:
+// test_step_state() -> {"held": the native roster held, "ships": the held
+// read or None, "step": the held scan or None, "serial": the native
+// serial}, test_k4_mark(handles) (the deleted _k4_mark), test_k4_marked()
+// (the rows last marked, in order), test_k4_player_frame(player) (the
+// deleted _k4_player_frame over the held scan). Main thread, GIL held;
+// every writer checks the main thread first.
 #pragma once
 
 #include <pybind11/pybind11.h>

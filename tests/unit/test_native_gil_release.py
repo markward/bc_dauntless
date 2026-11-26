@@ -225,6 +225,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         k2_before = nc.counts()["k2_records"]
         k0_before = nc.counts()["k0_records"]["DONE"]
         k3_before = nc.counts()["k3_records"]
+        k4_before = nc.counts()["k4_runs"]
         tractor_calls = [0]
         tractor_step = nc.tractor_force_step
 
@@ -250,6 +251,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         k2_sessions = nc.counts()["k2_records"] - k2_before
         k0_sessions = nc.counts()["k0_records"]["DONE"] - k0_before
         k3_sessions = nc.counts()["k3_records"] - k3_before
+        k4_calls = nc.counts()["k4_runs"] - k4_before
         stops_after = native_collisions.counts()
         stops = sum(stops_after[k] - stops_before[k]
                     for k in ("impacts", "grinds", "asks"))
@@ -276,12 +278,15 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # its apply_hits calls counted at the driver's hook point.
     assert spied["combat_k3_next"] == 0, spied
     assert spied["combat_k3_apply_hits"] == 0, spied
+    # ... and K4's: each of its calls counted by the kernel (k4_runs).
+    assert spied["combat_k4_eligible"] == 0, spied
     want = [spied[SITE_BINDING[n]] if n in LIVE else 0 for n in SITES]
     want[K1] = k1_sessions
     want[K2] = k2_sessions
     want[K0] = k0_sessions
     want[K3] = k3_sessions
     want[K3_HITS] = k3_hit_calls["combat_k3_apply_hits"]
+    want[K4] = k4_calls
     want[TRACTORS] = tractor_calls[0]
     # The proximity pass: one released report per report its observer saw
     # (each pass at least one).

@@ -203,6 +203,11 @@ pybind11::tuple k3_apply_hits(const pybind11::dict& pulse);
 void k3_abandon();
 bool k3_open();
 pybind11::dict k3_counts();
+// The K4 kernel's (k4_eligibility.h; the K4 driver, step_drivers.h):
+// combat_k4_eligible(player_handle, max_count, prox_w, size_w) ->
+// (indices or None, the refusal's name when first counted, or None).
+pybind11::object k4_eligible(std::int64_t player, std::int64_t max_count, double prox_w,
+                             double size_w);
 
 }  // namespace dauntless::host::kbind
 

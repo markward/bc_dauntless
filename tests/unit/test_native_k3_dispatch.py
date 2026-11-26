@@ -889,6 +889,66 @@ def test_the_k3_driver_expires_before_it_applies_the_hits(monkeypatch):
     assert counts["k3_native_hits"] == 1, counts
 
 
+def test_every_expired_handle_is_read_before_any_expire(monkeypatch):
+    """CC-5 (THE K3 STEP): every expired handle is turned into its torpedo
+    BEFORE the first expire(). Two shots expire on one tick; the first's
+    ET_TORPEDO_EXITED_SET (seen as posted, a stand-in for a handler)
+    expires the second itself, which frees its row: the driver still holds
+    the second torpedo, whose own expire() is then a no-op, and the step
+    completes."""
+    log = []
+
+    def setup(w, mp):
+        def exited(evt, _orig):
+            r = _orig(evt)
+            if evt.GetEventType() == App.ET_TORPEDO_EXITED_SET:
+                t = evt.GetDestination()
+                log.append((w.n, w.label(t)))
+                if w.label(t) == "T1" and w.torps[1] in projectiles._active:
+                    projectiles.expire(w.torps[1])
+            return r
+        event_posts.observe(mp, exited)
+
+    def script(w, t):
+        g = w.ships["Galaxy"]
+        if t == 0:
+            w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 2.5)
+            w.fire(g, (-60.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 2.5)
+
+    _nat, counts = _native_only(monkeypatch, script, 5, setup=setup)
+    assert [e for e in log if e[1] in ("T1", "T2")] == [(3, "T1"), (3, "T2")]
+    assert counts["k3_runs"] >= 3, counts
+
+
+def test_the_walks_refusals_are_logged_before_the_expiries(monkeypatch):
+    """CC-5 (THE K3 STEP): the walk's refusals counted for the first time
+    are logged (native_combat._log_once, by name) BEFORE the step's
+    expiries: at the `table` refusal's line (a torpedo listed twice) the
+    shot expiring on that same step is still in flight."""
+    seen = []
+
+    def setup(w, mp):
+        real = nc._log_once
+
+        def log_once(key, message):
+            if key == ("k3_refusal", "table"):
+                seen.append(w.ttl in projectiles._active)
+            return real(key, message)
+        mp.setattr(nc, "_log_once", log_once)
+
+    def script(w, t):
+        g = w.ships["Galaxy"]
+        if t == 0:
+            w.dup = w.fire(g, (40.0, 0.0, 0.0), (0.0, 0.0, 30.0))
+            projectiles._active.append(w.dup)
+            w.ttl = w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0),
+                           ttl=DT * 0.5)
+
+    _nat, counts = _native_only(monkeypatch, script, 2, setup=setup)
+    assert seen == [True], seen
+    assert counts["k3_refusals"]["table"] >= 1, counts
+
+
 def test_step_scan_cleared_after_the_step(monkeypatch):
     """The step's scan (holding ships_list) does not outlive the step."""
     with monkeypatch.context() as mp:

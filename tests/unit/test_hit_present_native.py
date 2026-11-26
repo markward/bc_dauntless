@@ -626,7 +626,7 @@ def test_severance_reads_eligibility_after_a_callout_that_grows_the_table(
             born.extend(ObjectClass() for _ in range(5000))
             if flip:
                 damage_eligibility.reset()
-                nc._k4_mark([])
+                _h.test_k4_mark([])
         monkeypatch.setattr(hit_feedback, "_play_audio", audio)
         part_check.record_hit(
             monkeypatch, lambda ship, *a: hits.append(w.labels.get(ship)))

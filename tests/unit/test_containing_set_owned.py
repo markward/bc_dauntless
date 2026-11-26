@@ -201,11 +201,11 @@ def test_k4_player_frame_reads_the_row(monkeypatch):
         st = nc.step_scan()
         assert all(o is not player for o in st.ships)
         assert nc._slot_of(s) not in st.sets
-        assert nc._k4_player_frame(st, player)
+        assert _h.test_k4_player_frame(player)
         assert nc._slot_of(s) in st.sets
         unresolve_frame(monkeypatch, s)
         st = nc.step_scan()
-        assert not nc._k4_player_frame(st, player)
+        assert not _h.test_k4_player_frame(player)
         assert nc._slot_of(s) not in st.sets
     finally:
         nc.clear_step()

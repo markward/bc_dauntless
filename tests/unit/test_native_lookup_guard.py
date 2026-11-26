@@ -1627,11 +1627,13 @@ _KERNEL_SITE_FLOORS = {
     # manager and its stores, a module's GetLaunchSpeed.
     "native/src/host/launch_cache.cc": (16, 2),
     # The step drivers (T20 slice 20-I2b): the step scan's
-    # resolve_stale_part_slots and _log_once, K3's drain and _log_once by
-    # name; K3's module reads (projectiles, its `_active`, TrackedInstances,
-    # host_io._h, frames.view_offset, step_memo.forget_tables) and the
-    # scan's attribute reads.
-    "native/src/host/step_drivers.cc": (13, 5),
+    # resolve_stale_part_slots and _log_once, K3's drain and K3's and K4's
+    # _log_once by name; K3's module reads (projectiles, its `_active`,
+    # TrackedInstances, host_io._h, frames.view_offset,
+    # step_memo.forget_tables), K4's (damage_eligibility, its three
+    # constants, set_current), the player's GetContainingSet (c_call0) and
+    # the scan's attribute reads.
+    "native/src/host/step_drivers.cc": (22, 6),
 }
 
 

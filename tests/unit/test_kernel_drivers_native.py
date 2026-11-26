@@ -127,9 +127,14 @@ OFF_MAIN = [
     ("combat_take_step_scan", lambda: _h.combat_take_step_scan()),
     ("combat_clear_step", lambda: _h.combat_clear_step()),
     ("combat_step_drivers_reset", lambda: _h.combat_step_drivers_reset()),
-    ("combat_current_scan", lambda: _h.combat_current_scan()),
-    # The K3 driver (step_drivers.h; T20 slice 20-I2b).
+    # The K3 and K4 drivers and K4's marks (step_drivers.h; T20 slice
+    # 20-I2b).
     ("combat_k3_run", lambda: _h.combat_k3_run(_DT, [], None)),
+    ("combat_k4_update", lambda: _h.combat_k4_update(None, [])),
+    ("combat_k4_clear_marks", lambda: _h.combat_k4_clear_marks()),
+    ("combat_k4_forget_marks", lambda: _h.combat_k4_forget_marks()),
+    ("test_k4_mark", lambda: _h.test_k4_mark([])),
+    ("test_k4_player_frame", lambda: _h.test_k4_player_frame(object())),
 ]
 
 
@@ -141,6 +146,16 @@ def _launch_state(stale):
             "pulse_params": {"door.pulse": (1, 3.0, 8.0)},
             "pulse_modules": {"door.pulse": sys},
             "stale": stale}
+
+
+def _armed_marks():
+    """K4's marks set to one live Object row (a ship made for it), so a
+    door that clears or rewrites them is seen."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    _armed_marks.ship = ship          # alive until the next arming
+    _h.test_k4_mark([nc.slot(ship)])
+    return _h.test_k4_marked()
 
 
 def _launch_read():
@@ -188,9 +203,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     nc.tick_ships()
     nc.step_scan()
     step = _h.test_step_state()
+    # K4's marks held (a mark no door may clear): a live row of the scene's.
+    marked = _armed_marks()
     counts = nc.counts()
     before = (counts["k2_records"], counts["k0_records"]["DONE"],
-              counts["k3_runs"])
+              counts["k3_runs"], counts["k4_runs"])
     _count_a_skip()
     feeds = _feed_counts()
     resolved = _h.test_part_resolve_sites()
@@ -208,13 +225,15 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert drained == []
     counts = nc.counts()
     assert (counts["k2_records"], counts["k0_records"]["DONE"],
-            counts["k3_runs"]) == before
+            counts["k3_runs"], counts["k4_runs"]) == before
     assert _feed_counts() == feeds
     assert _h.test_part_resolve_sites() == resolved
     assert _launch_read() == launch
     after = _h.test_step_state()
     assert after["step"] is step["step"] and after["ships"] is step["ships"]
     assert after == step
+    assert _h.test_k4_marked() == marked
+    _h.test_k4_mark([])
     nc.clear_step()
     _h.combat_iids_forget()
     _h.test_launch_cache(set=_launch_state(False) | {

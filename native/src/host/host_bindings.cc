@@ -16918,6 +16918,40 @@ py::dict k3_counts() {
     return d;
 }
 
+// combat_k4_eligible(player, max_count, prox_w, size_w) (k4_eligibility.h;
+// moved out of its lambda unchanged, T20 slice 20-I2b): (indices or None,
+// the refusal's name the first time it is counted or None).
+py::object k4_eligible(std::int64_t player, std::int64_t max_count, double prox_w,
+                       double size_w) {
+    const cb::K4Result r = released_compute(ComputeSite::K4, [&] {
+        return cb::k4_eligible(cb::mirror(), cb::step_scan(), player, max_count, prox_w, size_w);
+    });
+    auto& c = cb::k4_counts();
+    ++c.runs;
+    if (!r.ok) {
+        // A refusal: nothing eligible (hull only), indices None. The reason
+        // as a str the first time it is counted, else None.
+        const auto i = static_cast<size_t>(r.why);
+        ++c.refusals[i];
+        const std::uint32_t bit = std::uint32_t{1} << i;
+        const bool first = !(c.reported & bit);
+        c.reported |= bit;
+        return py::make_tuple(py::none(), first ? py::object(py::str(cb::k4_refusal_name(r.why)))
+                                                : py::object(py::none()));
+    }
+    PyObject* l = PyList_New(static_cast<Py_ssize_t>(r.indices.size()));
+    if (l == nullptr) throw py::error_already_set();
+    for (size_t i = 0; i < r.indices.size(); ++i) {
+        PyObject* v = PyLong_FromLongLong(r.indices[i]);
+        if (v == nullptr) {
+            Py_DECREF(l);
+            throw py::error_already_set();
+        }
+        PyList_SET_ITEM(l, static_cast<Py_ssize_t>(i), v);
+    }
+    return py::make_tuple(py::reinterpret_steal<py::object>(l), py::none());
+}
+
 }  // namespace dauntless::host::kbind
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -28512,46 +28546,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // the GIL released (native App layer Stage 11+12 Task B2, spec
         // 2026-11-20 §5.2 B2); its counts and the result list are made
         // after, under the GIL.
-        m.def("combat_k4_eligible",
-              [](std::int64_t player, std::int64_t max_count, double prox_w,
-                 double size_w) -> py::object {
-                  const cb::K4Result r =
-                      released_compute(ComputeSite::K4, [&] {
-                          return cb::k4_eligible(cb::mirror(),
-                                                 cb::step_scan(), player,
-                                                 max_count, prox_w, size_w);
-                      });
-                  auto& c = cb::k4_counts();
-                  ++c.runs;
-                  if (!r.ok) {
-                      // A refusal: nothing eligible (hull only), indices
-                      // None. The reason as a str the first time it is
-                      // counted, else None.
-                      const auto i = static_cast<size_t>(r.why);
-                      ++c.refusals[i];
-                      const std::uint32_t bit = std::uint32_t{1} << i;
-                      const bool first = !(c.reported & bit);
-                      c.reported |= bit;
-                      return py::make_tuple(
-                          py::none(),
-                          first ? py::object(py::str(
-                                      cb::k4_refusal_name(r.why)))
-                                : py::object(py::none()));
-                  }
-                  PyObject* l = PyList_New(
-                      static_cast<Py_ssize_t>(r.indices.size()));
-                  if (l == nullptr) throw py::error_already_set();
-                  for (size_t i = 0; i < r.indices.size(); ++i) {
-                      PyObject* v = PyLong_FromLongLong(r.indices[i]);
-                      if (v == nullptr) {
-                          Py_DECREF(l);
-                          throw py::error_already_set();
-                      }
-                      PyList_SET_ITEM(l, static_cast<Py_ssize_t>(i), v);
-                  }
-                  return py::make_tuple(py::reinterpret_steal<py::object>(l),
-                                        py::none());
-              },
+        m.def("combat_k4_eligible", &dauntless::host::kbind::k4_eligible,
               py::arg("player_handle"), py::arg("max_count"),
               py::arg("prox_w"), py::arg("size_w"),
               "select_eligible over the step scan: (indices into ships_list "

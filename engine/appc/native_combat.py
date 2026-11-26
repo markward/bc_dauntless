@@ -631,8 +631,6 @@ def reset() -> None:
     # The step's scan and the tick's roster read (step_drivers.h; T20
     # slice 20-I2b).
     _h.combat_step_drivers_reset()
-    for k in _K4_PY_REFUSALS:
-        _k4_refusals_py[k] = 0
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
     reset_vfx_feed_counts()
@@ -805,14 +803,14 @@ def counts() -> dict:
             why[k] = why.get(k, 0) + n
         c.update(k1)
         c.update(_h.combat_k2_counts())
+        drivers = _h.combat_step_driver_counts()
         k4 = _h.combat_k4_counts()
         why = k4["k4_refusals"]
-        for k, n in _k4_refusals_py.items():
+        for k, n in drivers["k4_refusals"].items():
             why[k] = why.get(k, 0) + n
         c.update(k4)
         c.update(_h.combat_k3_counts())
-        c["k3_view_offset_skips"] = _h.combat_step_driver_counts()[
-            "k3_view_offset_skips"]
+        c["k3_view_offset_skips"] = drivers["k3_view_offset_skips"]
         c.update(_h.combat_step_counts())
         c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
         c["fire_fallbacks"] = _h.fire_fallback_counts()
@@ -1077,7 +1075,9 @@ def forget_rows() -> None:
     _part_pending.clear()
     _part_leafed.clear()
     bump_part_gen()     # the cleared mirror's generation is back at 1
-    _k4_marked.clear()      # no row it marked is left (Stage 9+10 A1)
+    # No row K4 marked is left (Stage 9+10 A1): its marks forgotten, no
+    # row written (step_drivers.h; T20 slice 20-I2b).
+    _h.combat_k4_forget_marks()
     # Every handle changes (THE IIDS CACHE is keyed on the map and its
     # version only): the kernels' iids tables, which combat_clear empties,
     # are built afresh and sent again (kernel_drivers.h).
@@ -3359,168 +3359,16 @@ def _frames():
 # do-nothing outcome). A ship the step scan left out is never eligible.
 # damage_eligibility's DEFAULT_MAX_ELIGIBLE and weights are read at each call.
 
-#: The driver's own refusals (the kernel counts the rest: k4_eligibility.h
-#: K4Refusal), summed into counts()["k4_refusals"].
-_K4_PY_REFUSALS = ("player", "frame")
-_k4_refusals_py = dict.fromkeys(_K4_PY_REFUSALS, 0)
-#: What each K4 refusal means, for its one log line.
-_K4_REFUSAL_TEXT = {
-    "player": "the player has no mirror row",
-    "nonfinite": "a ship's radius, position or score is not finite",
-    "frame": "a set it must compare has no frame",
-    "set": "a set it must compare has no mirror row",
-}
-_k4_de = None
-_K4_EXACT = float(2 ** 53)
-#: The Object rows k4_update last marked eligible (obj_eligible = 1; native
-#: App layer Stage 9+10 Task A1, spec 2026-11-19 §4.2 A1; our design): the
-#: rows the next verdict, a refusal or damage_eligibility.reset() clears.
-_k4_marked: list = []
-
-
-def k4_snapshot_stock(de_module) -> None:
-    """Called by engine.appc.damage_eligibility once it is defined: the
-    module k4_update reads its cap (DEFAULT_MAX_ELIGIBLE) and weights
-    from."""
-    global _k4_de
-    _k4_de = de_module
-
-
-def _k4_weight(w):
-    """A weight as the double Python's `w * x` uses, or None (not a float or
-    an int a double holds exactly)."""
-    t = type(w)
-    if t is float:
-        return w
-    if t is int and -_K4_EXACT <= w <= _K4_EXACT:
-        return float(w)
-    return None
-
-
-def _k4_player_frame(st, player) -> bool:
-    """A player outside ships_list may sit in a set the scan never met: it
-    joins the step's sets (K3's view offsets cover it too, step_drivers.h), or
-    False when that set's frame is unresolved (frames.frame_of raised at
-    its door), and K4 refuses (`frame`), as it did when the set's frame
-    could not be added to the step's table. A set the scan met is the
-    kernel's to refuse. Its set is read through the descriptor: the row's
-    handle (C-owned since Stage 7d Task 5), a -2 from the keep, a row-less
-    object's dict."""
-    h = _slot_of(player.GetContainingSet() if player is not None else None)
-    if h is None or h in st.sets or (h >> _KIND_SHIFT) != _kind("Set"):
-        return True
-    try:
-        sys_id = _h.frame_of_set(h)[0]
-    except ValueError:
-        sys_id = None   # no live row: the kernel's own refusal (set)
-    if sys_id == FRAME_UNRESOLVED:
-        return False
-    st.sets.append(h)
-    return True
-
-
-def _k4_refused(why: str) -> None:
-    """The kernel refused (or the driver did): nothing eligible, hull only.
-    `why` is logged the first time it is counted."""
-    _log_once(("k4_refusal", why), "damage eligibility: %s -- no ship's "
-              "subsystems are eligible this step, hull only (k4_refusal %s)"
-              % (_K4_REFUSAL_TEXT.get(why, why), why))
-
-
-def _k4_mark(handles) -> None:
-    """K4's verdict onto the rows (Stage 9+10 Task A1): obj_eligible 0 on
-    each row marked before and not now, then 1 on each of `handles` (Object
-    row handles, in the stored set). A row freed since its mark (its ship
-    collected, or a test's forget_rows) raises ValueError and is skipped:
-    there is nothing left to clear."""
-    fid = _fid("obj_eligible")
-    keep = set(handles)
-    for h in _k4_marked:
-        if h not in keep:
-            try:
-                _h.combat_set_i(h, fid, 0)
-            except ValueError:
-                pass
-    for h in handles:
-        _h.combat_set_i(h, fid, 1)
-    _k4_marked[:] = handles
-
-
-def k4_clear_marks() -> None:
-    """Every row k4_update marked eligible back to 0
-    (damage_eligibility.reset: the stored set is empty)."""
-    if _k4_marked:
-        _k4_mark(())
-
-
-def k4_update(player, ships) -> None:
-    """damage_eligibility.update's body through K4: the eligible set is
-    always stored (counts()["k4_runs"]); a refusal stores the empty set.
-    The kernel decides over the step's scan (the tick's Ships roster read,
-    Stage 11+12 Task B2), so `ships` -- the caller's list, in the host the
-    same read -- is not read here; it is K4's frozen oracle's input
-    (tests/helpers/oracle_k4.install)."""
-    _require_live()
-    if _k4_de is None:
-        from engine.appc import damage_eligibility  # noqa: F401 (snapshot)
-    de = _k4_de
-    # A scan K4 has already used is re-taken (of the same held read).
-    st = _h.combat_held_scan()
-    if st is None or not st.k4_fresh:
-        st = step_scan()
-    else:
-        st = _h.combat_current_scan()
-    st.k4_fresh = False
-    why = None
-    if player is None:
-        ph = REF_NONE
-    else:
-        ph = slot(player)
-        if ph is None:
-            why = "player"
-        elif not _k4_player_frame(st, player):
-            why = "frame"
-    if why is not None:
-        _k4_refusals_py[why] += 1
-        _k4_refused(why)
-        de.set_current(frozenset())
-        k4_clear_marks()
-        return
-    max_count = de.DEFAULT_MAX_ELIGIBLE
-    pw, sw = _k4_weight(de.PROX_WEIGHT), _k4_weight(de.SIZE_WEIGHT)
-    if type(max_count) is not int or pw is None or sw is None:
-        # Our own module's constants: a value no stock code can produce.
-        raise TypeError("damage_eligibility: max_count must be an int and "
-                        "the weights plain numbers (K4)")
-    # `len(eligible) >= max_count`: any value past the list's length (or
-    # below 0) decides the same as this clamp.
-    max_count = max(-1, min(max_count, 1 << 62))
-    try:
-        idx, fresh = _h.combat_k4_eligible(ph, max_count, pw, sw)
-    finally:
-        # Raise or not (the compute is released: Stage 11+12 Task B2), so
-        # the timer never carries a call into the next one's row.
-        _compute_taken(4)
-    if fresh is not None:
-        _k4_refused(fresh)
-    if idx is None:             # refused (counted by the kernel)
-        de.set_current(frozenset())
-        k4_clear_marks()
-        return
-    ids = set()
-    marks = []
-    if player is not None:
-        ids.add(id(player))
-        marks.append(ph)
-    scanned = st.ships
-    for i in idx:
-        ship = scanned[i]
-        ids.add(id(ship))
-        h = slot(ship)
-        if h is not None:
-            marks.append(h)
-    de.set_current(ids)
-    _k4_mark(marks)
+# The driver is C since T20 slice 20-I2b (native/src/host/step_drivers.h,
+# THE K4 STEP): the scan reuse rule, the player's row and frame (its own
+# refusals counted in counts()["k4_refusals"] with the kernel's), the
+# constants read by name at each call, the verdict stored with
+# damage_eligibility.set_current BEFORE the rows are marked (obj_eligible:
+# native App layer Stage 9+10 Task A1). Its names stay bound here (CC-1),
+# so damage_eligibility calls `_native_combat.k4_update(...)` and K4's
+# frozen oracle installs over it.
+k4_update = _h.combat_k4_update
+k4_clear_marks = _h.combat_k4_clear_marks
 
 # ── K3: the native torpedo kernel's driver (phase 3) ────────────────────────
 #
