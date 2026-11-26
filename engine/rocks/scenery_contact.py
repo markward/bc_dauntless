@@ -105,7 +105,7 @@ def respond(player, contact: dict, ship_instances=None):
     v = ship.velocity
     v_rel = _dot((v.x, v.y, v.z), n)
     if v_rel >= 0.0:
-        return None      # receding: the debounce, as _respond_pair
+        return None      # receding: the debounce, as the collision step's
 
     k = -(1.0 + collisions.COLLISION_RESTITUTION) * v_rel
     impulse = (k * n[0], k * n[1], k * n[2])
@@ -123,7 +123,7 @@ def respond(player, contact: dict, ship_instances=None):
     pt, hit_n = collisions._trace_own_hull(
         ship_instances, ship, point, n_out_ship,
         2.0 * (ship.contact + rock_r))
-    # Slip direction, as _respond_pair's tan_a ("how b moves across a"):
+    # Slip direction, as the collision step's tan_a ("how b moves across a"):
     # the rock's velocity relative to the ship, normal part removed -- the
     # rock is still, so minus the ship's own tangential velocity.
     tv = (v_rel * n[0] - v.x, v_rel * n[1] - v.y, v_rel * n[2] - v.z)

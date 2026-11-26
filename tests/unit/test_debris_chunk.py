@@ -209,9 +209,13 @@ def test_chunks_are_collidable_and_take_impulses():
     # ship sits at x=0.7, not 0.8: with both radii 0.5 and
     # COLLISION_RADIUS_SCALE 0.8 the effective boundary is 0.8, and
     # dist2 >= sum_r*sum_r at exactly 0.8 is NOT an overlap.
+    # (The production stage since T20 slice 20-J: the ship in the chunk's
+    # set -- its parent's, the viewed set -- one tick_collisions frame. The
+    # chunks are the roster's tail, so the ship is the pair's A side.)
     from engine.appc.ships import ShipClass
     from engine.appc import debris_chunk as dc
-    from engine.appc.collisions import _resolve_body, _respond_pair
+    from tests.helpers import collision_stage as stage
+    from tests.helpers.viewed_set import place_in_viewed_set
     c = _spawn(dc, centroid=(0.0, 0.0, 0.0))
     c.SetTranslateXYZ(0.0, 0.0, 0.0)
     _h.chunk_set(c, "vel", (+2.0, 0.0, 0.0))
@@ -220,8 +224,9 @@ def test_chunks_are_collidable_and_take_impulses():
     ship.SetRadius(0.5)
     ship.SetMass(120.0)
     ship.SetVelocity(TGPoint3(-2.0, 0.0, 0.0))
-    hit = _respond_pair(_resolve_body(c), _resolve_body(ship))
-    assert hit is not None
+    place_in_viewed_set(ship)
+    hits = stage.frame()
+    assert [(h[0], h[1]) for h in hits] == [(ship, c)]
     assert collision_state.overlay(c) is not None   # impulse landed
 
 
@@ -313,18 +318,39 @@ def _real_parent():
     return p
 
 
+def _registered_parent():
+    """_real_parent in a set the set manager holds: the production stage's
+    roster reads registered sets only (T20 slice 20-J)."""
+    from engine.appc.ships import ShipClass
+    from tests.helpers import collision_stage as stage
+    p = ShipClass()
+    p.SetTranslateXYZ(0.0, 0.0, 0.0)
+    p.SetRadius(3.0)
+    p.SetMass(120.0)
+    p.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+    stage.register(p)
+    return p
+
+
 def test_fresh_chunk_never_grinds_its_parent(monkeypatch):
     # I2: a chunk spawns INSIDE the parent's sphere and recedes at 0.15 GU/s,
     # so without a mask the grind channel abrades the parent for ~20 s.
-    from engine.appc import debris_chunk as dc, collisions, combat
+    # (The production stage since T20 slice 20-J; its damage entries
+    # observed at native_collisions._damage_observer.)
+    from engine.appc import debris_chunk as dc, native_collisions
+    from tests.helpers import collision_stage as stage
     hits = []
-    monkeypatch.setattr(combat, "apply_hit", lambda *a, **k: hits.append(a))
-    parent = _real_parent()
+    monkeypatch.setattr(native_collisions, "_damage_observer",
+                        lambda args, kw: hits.append(args))
+    parent = _registered_parent()
     c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     assert parent.GetObjID() in collision_state.disabled_ids(c)
-    for _ in range(120):
-        collisions.resolve_collisions([parent, c], dt=1.0 / 60.0)
+    try:
+        for _ in range(120):
+            stage.frame(1.0 / 60.0)
+    finally:
+        stage.forget_sets()
     assert hits == []
 
 
@@ -382,7 +408,12 @@ def test_a_chunk_impact_posts_no_collision_event(monkeypatch):
     # DebrisChunk casts to None, so an ET_OBJECT_COLLISION with a chunk party
     # is a traceback in every friendly-fire mission. The impact still lands
     # (impulse + damage) -- only the event is withheld.
+    # (The production stage since T20 slice 20-J. The chunks are the
+    # roster's tail, so a ship-chunk pair always has the chunk as B: the
+    # deleted Python loop's chunk-as-A order is unreachable in play.)
     from engine.appc import debris_chunk as dc, collisions
+    from tests.helpers import collision_stage as stage
+    from tests.helpers.viewed_set import place_in_viewed_set
     posted = []
     monkeypatch.setattr(collisions, "_emit_object_collision",
                         lambda *a, **k: posted.append(a))
@@ -390,21 +421,16 @@ def test_a_chunk_impact_posts_no_collision_event(monkeypatch):
     monkeypatch.setattr(collisions, "_emit_cloaked_collision",
                         lambda *a, **k: cloaked.append(a))
     ship, c = _impacting_ship_and_chunk(dc)
-    hit = collisions._respond_pair(collisions._resolve_body(c),
-                                   collisions._resolve_body(ship))
-    assert hit is not None
-    assert posted == [] and cloaked == []
-    # ...and with the chunk on the B side too
-    ship2, c2 = _impacting_ship_and_chunk(dc)
-    hit = collisions._respond_pair(collisions._resolve_body(ship2),
-                                   collisions._resolve_body(c2))
-    assert hit is not None
+    place_in_viewed_set(ship)
+    hits = stage.frame()
+    assert [(h[0], h[1]) for h in hits] == [(ship, c)]
     assert posted == [] and cloaked == []
 
 
 def test_a_ship_ship_impact_still_posts_the_collision_event(monkeypatch):
     from engine.appc.ships import ShipClass
     from engine.appc import collisions
+    from tests.helpers import collision_stage as stage
     posted = []
     monkeypatch.setattr(collisions, "_emit_object_collision",
                         lambda *a, **k: posted.append(a))
@@ -412,9 +438,10 @@ def test_a_ship_ship_impact_still_posts_the_collision_event(monkeypatch):
     a.SetMass(120.0); a.SetVelocity(TGPoint3(+2.0, 0.0, 0.0))
     b = ShipClass(); b.SetTranslateXYZ(0.7, 0.0, 0.0); b.SetRadius(0.5)
     b.SetMass(120.0); b.SetVelocity(TGPoint3(-2.0, 0.0, 0.0))
-    hit = collisions._respond_pair(collisions._resolve_body(a),
-                                   collisions._resolve_body(b))
-    assert hit is not None
+    try:
+        assert stage.collide(a, b)
+    finally:
+        stage.forget_sets()
     assert len(posted) == 1
 
 

@@ -35,6 +35,7 @@ from tests.helpers.bc_assets import require_game_asset
 from tests.helpers.mapped_regions import load_region
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import collision_stage as stage  # noqa: E402
 
 ARRIVAL = (0.0, 5236.0, 1.5)   # the measured XiEntrades4 arrival point
 
@@ -116,7 +117,9 @@ def world():
 
 def test_collisions_never_pair_across_frames(world):
     sets, sentinels, bodies = world
-    hits = collisions.resolve_collisions(list(collision_diff.iter_collidables()))
+    # The production stage over every registered set (T20 slice 20-J
+    # deleted the Python pair loop this drove with iter_collidables()).
+    hits = stage.frame()
     for a_obj, b_obj, _c, _v in hits:
         assert frames.same_frame(a_obj, b_obj), (
             "a collision paired two objects in different frames")
@@ -137,7 +140,7 @@ def test_collisions_inside_one_system_compare_by_system_position(world):
     must NOT collide: their regions' anchors put them far apart in the
     system. The Ona2 one is nudged 1 GU along x (still overlapping by raw
     numbers: two radius-1 hulls) and made to close on s1, because at exactly
-    identical numbers _respond_pair's concentric skip (degenerate normal)
+    identical numbers the step's concentric skip (degenerate normal)
     would hide a raw compare -- a zero-offset mutation passed this test until
     the nudge. Positive control: two ships at the same SYSTEM position
     (Ona2's placed at Ona1's point shifted by the anchor offset) DO."""
@@ -165,7 +168,7 @@ def test_collisions_inside_one_system_compare_by_system_position(world):
     b.SetVelocity(TGPoint3(-1.0, 0.0, 0.0))
     ona2.AddObjectToSet(b, "SysB")
 
-    hits = collisions.resolve_collisions([s1, s2, a, b])
+    hits = stage.frame()
     pairs = [{id(x), id(y)} for x, y, _c, _v in hits]
     assert {id(a), id(b)} in pairs, (
         "two ships at the same SYSTEM position in Ona1/Ona2 did not collide")
@@ -466,8 +469,10 @@ def test_a_setless_object_does_not_interact_in_collisions_or_eligibility(world):
     loose.SetVelocity(TGPoint3(-1.0, 0.7, 0.0))
     assert loose.GetContainingSet() is None
 
-    collidables = list(collision_diff.iter_collidables()) + [loose]
-    hits = collisions.resolve_collisions(collidables)
+    # The production stage (T20 slice 20-J): its roster is the registered
+    # sets' members, so a setless object is never a body there.
+    assert loose not in list(collision_diff.iter_collidables())
+    hits = stage.frame()
     for a_obj, b_obj, _c, _v in hits:
         assert a_obj is not loose and b_obj is not loose
 

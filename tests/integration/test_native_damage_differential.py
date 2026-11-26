@@ -12,8 +12,7 @@ app-stage3b-weapons-design.md §4.5; Stage 3b, Task 5: no longer
 ``DAUNTLESS_NATIVE_COMBAT=0``) and native -- run the same script of steps,
 each step one tick: its calls, then the tick boundary
 (``effect_queue.boundary``). The callers are the real ones: ``combat.apply_hit`` called directly (weapon, collision and
-splash keyword shapes), ``AddDamage``, the collision pass
-(``collisions.resolve_collisions``), the death splash at its SPLASH delivery
+splash keyword shapes), ``AddDamage``, the death splash at its SPLASH delivery
 (a chain: one death's splash kills a neighbour, whose splash lands too),
 the death cascade's AddDamage and the hull's subsystem cascade
 (DestroySystem) in the deaths' later ticks,
@@ -58,7 +57,6 @@ try:
 except ImportError:
     _h = None
 
-from engine.appc import collisions
 from engine.appc import combat
 from engine.appc import effect_queue as eq
 from engine.appc import native_combat as nc
@@ -446,13 +444,15 @@ def _radiation(w):
     sh.TurnOn()
 
 
-def _collide(w):
-    a, b = w.ships["Charlie"], w.ships["Delta"]
-    for s in (a, b):
-        s.SetMass(10.0)
-    a.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
-    b.SetVelocity(TGPoint3(-1.5, 0.0, 0.0))
-    collisions.resolve_collisions([a, b], None, 1.0 / 60.0)
+# (The "collision" step -- the collision pass, collisions.resolve_collisions,
+# which called combat.apply_hit in Python -- is RETIRED, T20 slice 20-J,
+# decision J-3 (iii): the pass is the native stage, whose damage entries are
+# C in BOTH arms (collision_stops.h THE DAMAGE ENTRY; no Python body since C
+# runtime phase 2 Task 12), so the step no longer compared a Python
+# reference with native. The C entry is pinned against the weapon paths'
+# builder by tests/unit/test_collision_damage_entry.py::
+# test_the_c_entry_matches_the_weapon_paths_builder, and its arguments by
+# the collision vectors.)
 
 
 def _new_ship(w):
@@ -597,7 +597,6 @@ STEPS = [
                           source="Charlie")),
     ("same-tick repair writes", _call(_twice_below_max)),
     ("pow, not sqrt", _call(_sqrt_edge)),
-    ("collision", _call(_collide)),
     ("light phaser", _hit("Charlie", 90.0, (0.0, 1.0, 0.0), shield=False,
                           bypass_shields=True, damage_hull=False,
                           weapon_type="phaser")),
@@ -649,9 +648,6 @@ def test_native_damage_matches_python_for_every_non_kernel_caller(
     assert kinds == set(eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS), kinds
     deaths = [o for s, k, o in ref.entries if k == "SPLASH"]
     assert len(deaths) >= 2, "the splash chain killed a second ship"
-    collided = [o for s, k, o in ref.entries
-                if s == "collision" and k == "WEAPON_HIT"]
-    assert collided, "the collision pass applied a hit"
     # The reference never reached the native hit or DamageSystem (its
     # condition writes are the native chain's: C runtime phase 2 Task 9).
     counts = ref.damage_counts

@@ -244,6 +244,11 @@ def test_e3m1_a_knocked_out_ship_is_repaired_and_nobody_dies():
     assert _alive(geronimo) and geronimo.IsInvincible()
 
 
+# The native arm only (T20 slice 20-J): the collision stage's damage entries
+# are C in every arm (collision_stops.h THE DAMAGE ENTRY; no Python body), so
+# a Python-reference arm cannot take them. Before, the deleted Python pair
+# loop called combat.apply_hit, which the reference arm's oracles answered.
+@pytest.mark.parametrize("arm", ["native"], indirect=True)
 def test_e3m1_a_collision_damages_the_invincible_player():
     """StartSimulation makes the player invincible and installs
     PlayerCollisionHandler. A crash still damages the player (the original
@@ -264,7 +269,10 @@ def test_e3m1_a_collision_damages_the_invincible_player():
     player.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
     hull = player.GetHull()
     before = hull.GetCondition()
-    collisions.resolve_collisions([player, rammer])
+    # The production stage over the mission's sets (T20 slice 20-J deleted
+    # the Python pair loop): the player and the rammer meet.
+    hits = collisions.tick_collisions(0.0)
+    assert {player, rammer} in [{h[0], h[1]} for h in hits]
     headless_mission.tick(1.0 / 60.0)
     assert hull.GetCondition() < before
     assert player.IsInvincible()                       # the handler re-armed it

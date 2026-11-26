@@ -4,11 +4,29 @@ import pytest
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.planet import Planet_Create
-from tests.helpers.one_set import share_one_set
+from tests.helpers.collision_stage import collide, frame, register
+
+# T20 slice 20-J (spec §10 ruling 23): the Python pair loop
+# (resolve_collisions / _respond_pair / _apply_overlay_all) is deleted. The
+# tests that drove it directly run the PRODUCTION stage now
+# (tests/helpers/collision_stage.collide: the objects in one registered set,
+# one collisions.tick_collisions frame), asserting what they asserted
+# (decision J-3 (i)); the stage's damage entries are observed through
+# native_collisions._damage_observer, never combat.apply_hit (C since native
+# App layer Stage 11+12 Task C4).
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
+
+
+def _observe_damage(monkeypatch):
+    """[(ship, damage)] per native damage entry of the stage."""
+    from engine.appc import native_collisions
+    calls = []
+    monkeypatch.setattr(native_collisions, "_damage_observer",
+                        lambda args, kw: calls.append((args[0], args[1])))
+    return calls
 
 
 @pytest.fixture(autouse=True)
@@ -90,12 +108,10 @@ def test_ke_damage_scales_with_velocity_squared():
 
 
 def test_symmetric_head_on_equal_opposite_impulse():
-    from engine.appc.collisions import _resolve_body, _respond_pair
     a = _ship(0.0, 1000.0, +10.0)
     b = _ship(1.5, 1000.0, -10.0)  # overlapping (dist 1.5 < r 1 + r 1)
-    ba, bb = _resolve_body(a), _resolve_body(b)
-    hit = _respond_pair(ba, bb)
-    assert hit is not None
+    hits = collide(a, b)
+    assert [(h[0], h[1]) for h in hits] == [(a, b)]
     # Equal masses -> equal & opposite overlays along +/-x.
     assert collision_state.overlay(a).x == pytest.approx(-collision_state.overlay(b).x)
     assert collision_state.overlay(a).x < 0.0   # A (left) pushed further left
@@ -103,146 +119,109 @@ def test_symmetric_head_on_equal_opposite_impulse():
 
 
 def test_mismatched_mass_light_ship_recoils_more():
-    from engine.appc.collisions import _resolve_body, _respond_pair
     light = _ship(0.0, 1000.0, +10.0)
     heavy = _ship(1.5, 5000.0, -10.0)
-    _respond_pair(_resolve_body(light), _resolve_body(heavy))
+    assert collide(light, heavy)
     assert abs(collision_state.overlay(light).x) > abs(collision_state.overlay(heavy).x)
 
 
 def test_ship_vs_immovable_planet_bounces_planet_fixed():
-    from engine.appc.collisions import _resolve_body, _respond_pair, _overlay_vec
+    from engine.appc.collisions import _overlay_vec
     ship = _ship(0.0, 1000.0, +10.0)
     planet = Planet_Create(2.0, "")
     planet.SetTranslateXYZ(2.3, 0.0, 0.0)  # dist 2.3 < 0.8*(1+2) = 2.4 scaled boundary
     pre = planet.GetTranslate().x
-    _respond_pair(_resolve_body(ship), _resolve_body(planet))
+    assert collide(ship, planet)
     assert collision_state.overlay(ship).x < 0.0          # ship recoils
     assert planet.GetTranslate().x == pytest.approx(pre)  # planet unmoved
     assert _overlay_vec(planet) is None              # planet got no impulse
 
 
 def test_receding_pair_is_ignored():
-    from engine.appc.collisions import _resolve_body, _respond_pair, _overlay_vec
+    from engine.appc.collisions import _overlay_vec
     a = _ship(0.0, 1000.0, -10.0)   # moving away from b
     b = _ship(1.5, 1000.0, +10.0)
-    hit = _respond_pair(_resolve_body(a), _resolve_body(b))
-    assert hit is None
+    assert collide(a, b) == []
     assert _overlay_vec(a) is None and _overlay_vec(b) is None
 
 
 def test_non_overlapping_pair_is_ignored():
-    from engine.appc.collisions import _resolve_body, _respond_pair
     a = _ship(0.0, 1000.0, +10.0)
     b = _ship(50.0, 1000.0, -10.0)  # far apart
-    assert _respond_pair(_resolve_body(a), _resolve_body(b)) is None
+    assert collide(a, b) == []
+    assert collision_state.overlay(a) is None
 
 
 def test_radius_scale_allows_closer_approach_before_trigger():
     """Inside the raw bounding-sphere sum (2.0) but outside the scaled
     boundary (0.8 * 2.0 = 1.6) -> no collision yet. Pins the 20% grace
     window that compensates for generous bounding spheres."""
-    from engine.appc.collisions import _resolve_body, _respond_pair, _overlay_vec
+    from engine.appc.collisions import _overlay_vec
     a = _ship(0.0, 1000.0, +10.0)
     b = _ship(1.7, 1000.0, -10.0)  # 1.6 < dist 1.7 < 2.0
-    hit = _respond_pair(_resolve_body(a), _resolve_body(b))
-    assert hit is None
+    assert collide(a, b) == []
     assert _overlay_vec(a) is None and _overlay_vec(b) is None
 
 
-def test_respond_pair_invokes_apply_hit_for_both_ships(monkeypatch):
-    import engine.appc.combat as combat
-    calls = []
-    monkeypatch.setattr(combat, "apply_hit",
-                        lambda ship, dmg, *a, **k: calls.append((ship, dmg)))
-    from engine.appc.collisions import _resolve_body, _respond_pair
+def test_an_impact_makes_a_damage_entry_for_both_ships(monkeypatch):
+    calls = _observe_damage(monkeypatch)
     a = _ship(0.0, 1000.0, +10.0)
     b = _ship(1.5, 1000.0, -10.0)
-    _respond_pair(_resolve_body(a), _resolve_body(b))
+    collide(a, b)
     assert len(calls) == 2
     assert {id(a), id(b)} == {id(calls[0][0]), id(calls[1][0])}
     assert all(dmg > 0.0 for _, dmg in calls)
 
 
-def test_contact_point_refined_to_mesh_when_host_present(monkeypatch):
-    """With renderer instance ids, each ship's collision damage lands on ITS
-    OWN mesh surface (via host_io.ray_trace_mesh) with the mesh normal, not the
-    bounding-sphere point — mirroring the weapons hit path. Task 4: the mesh
-    trace routes through host_io, so we patch host_io.ray_trace_mesh."""
-    from engine import host_io
-    import engine.appc.combat as combat
-    captured = []
-    monkeypatch.setattr(
-        combat, "apply_hit",
-        lambda ship, dmg, hit_point, source=None, *, normal=None, **k:
-            captured.append((ship, hit_point, normal)))
-
-    def _fake_trace(iid, origin, direction, max_dist):
-        # Encode which ship was traced in the surface point's x (= iid),
-        # and return a distinctive mesh normal.
-        return ((float(iid), 7.0, 7.0), (0.0, 0.0, 1.0), 0.5)
-
-    monkeypatch.setattr(host_io, "ray_trace_mesh", _fake_trace)
-
-    from engine.appc.collisions import _resolve_body, _respond_pair
-    a = _ship(0.0, 1000.0, +10.0)
-    b = _ship(1.5, 1000.0, -10.0)
-    insts = {a: 11, b: 22}
-    _respond_pair(_resolve_body(a), _resolve_body(b),
-                  ship_instances=insts)
-
-    pts = {id(ship): hp for ship, hp, _n in captured}
-    # Each ship's contact point came from its OWN mesh trace (iid-encoded x).
-    assert pts[id(a)].x == 11.0 and pts[id(a)].y == 7.0
-    assert pts[id(b)].x == 22.0 and pts[id(b)].y == 7.0
-    # Mesh surface normal propagated to apply_hit for both ships.
-    for _ship_obj, _hp, n in captured:
-        assert (n.x, n.y, n.z) == (0.0, 0.0, 1.0)
+# RETIRED (T20 slice 20-J, decision J-3 (iii)):
+# test_contact_point_refined_to_mesh_when_host_present patched
+# host_io.ray_trace_mesh, the deleted Python loop's trace route; the C stop
+# loop traces natively (collision_stops.h THE HULL TRACE: mesh_queries on
+# the instance's hit pose) and never calls it. Its behaviour -- each ship's
+# damage lands on ITS OWN mesh with the mesh normal -- is covered by the
+# collision vectors' mesh scenes (tests/unit/test_collision_vectors.py:
+# test_case_replays[mesh_ram] / [mesh_rock] and the mesh-normal check in
+# test_the_file_covers_every_collision_path).
 
 
 def test_apply_overlay_moves_and_decays():
-    from engine.appc.collisions import _apply_overlay_all, COLLISION_DECAY_TAU
+    from engine.appc.collisions import COLLISION_DECAY_TAU
     import math
     s = _ship(0.0, 1000.0, 0.0)
     collision_state.set_overlay(s, TGPoint3(6.0, 0.0, 0.0))
     dt = 1.0 / 60.0
-    _apply_overlay_all([s], dt)
+    register(s)
+    frame(dt)
     assert s.GetTranslate().x == pytest.approx(6.0 * dt)
     assert collision_state.overlay(s).x == pytest.approx(6.0 * math.exp(-dt / COLLISION_DECAY_TAU))
 
 
 def test_apply_overlay_skips_objects_without_overlay():
-    from engine.appc.collisions import _apply_overlay_all
     s = _ship(3.0, 1000.0, 0.0)
-    _apply_overlay_all([s], 1.0 / 60.0)
+    register(s)
+    frame(1.0 / 60.0)
     assert s.GetTranslate().x == pytest.approx(3.0)        # unmoved
     assert collision_state.overlay(s) is None    # not created
 
 
-def test_resolve_collisions_returns_one_hit_per_overlapping_pair():
-    from engine.appc.collisions import resolve_collisions
+def test_the_stage_returns_one_hit_per_overlapping_pair():
     a = _ship(0.0, 1000.0, +10.0)
     b = _ship(1.5, 1000.0, -10.0)
     c = _ship(50.0, 1000.0, 0.0)   # isolated
-    share_one_set(a, b, c)
-    hits = resolve_collisions([a, b, c])
+    hits = collide(a, b, c)
     assert len(hits) == 1
 
 
 def test_overlap_persistence_applies_damage_once(monkeypatch):
-    import engine.appc.combat as combat
-    calls = []
-    monkeypatch.setattr(combat, "apply_hit", lambda *a, **k: calls.append(1))
-    from engine.appc.collisions import resolve_collisions
+    calls = _observe_damage(monkeypatch)
     a = _ship(0.0, 1000.0, +10.0)
     b = _ship(1.5, 1000.0, -10.0)
-    share_one_set(a, b)
-    resolve_collisions([a, b])   # approaching: 2 hits
+    collide(a, b)   # approaching: 2 hits
     n_after_first = len(calls)
-    # After the first resolve, de-penetration separates the pair to exactly
-    # touching (dist == sum_r), so the second resolve finds no overlap and
+    # After the first frame, de-penetration separates the pair to exactly
+    # touching (dist == sum_r), so the second frame finds no overlap and
     # applies no further damage — verifying no repeat-damage across frames.
-    resolve_collisions([a, b])
+    frame()
     assert n_after_first == 2
     assert len(calls) == 2
 
@@ -320,12 +299,11 @@ def test_resolve_body_immobile_ship_is_treated_as_immovable():
 def test_ship_vs_immobile_ship_bounces_mover_leaves_anchor_fixed():
     # Mirror of test_ship_vs_immovable_planet_bounces_planet_fixed, but the
     # fixed body is a SetStatic ship instead of a planet.
-    from engine.appc.collisions import _resolve_body, _respond_pair
     anchor = _ship(0.0, 500.0, 0.0, radius=2.0)
     anchor.SetStationary(1)
     mover = _ship(3.0, 100.0, -10.0, radius=2.0)  # approaching along -x
     anchor_pos_before = anchor.GetTranslate()
-    _respond_pair(_resolve_body(anchor), _resolve_body(mover))
+    assert collide(anchor, mover)
     # Anchor unmoved (de-penetration only shoves the mover).
     ap = anchor.GetTranslate()
     assert (ap.x, ap.y, ap.z) == pytest.approx(
@@ -446,7 +424,7 @@ def test_tick_collisions_disabled_still_decays_existing_overlay():
 
 
 def test_enable_collisions_with_disables_and_reenables_pair():
-    from engine.appc.collisions import _collision_disabled_ids
+    _collision_disabled_ids = collision_state.disabled_ids
     a = _ship(0.0, 100.0, 0.0)
     b = _ship(1.0, 100.0, 0.0)
 
@@ -461,7 +439,7 @@ def test_enable_collisions_with_disables_and_reenables_pair():
 
 
 def test_enable_collisions_with_is_idempotent():
-    from engine.appc.collisions import _collision_disabled_ids
+    _collision_disabled_ids = collision_state.disabled_ids
     a = _ship(0.0, 100.0, 0.0)
     b = _ship(1.0, 100.0, 0.0)
     a.EnableCollisionsWith(b, 0)
@@ -472,23 +450,20 @@ def test_enable_collisions_with_is_idempotent():
     assert _collision_disabled_ids(a) == set()
 
 
-def test_resolve_collisions_skips_disabled_pair_either_direction():
-    from engine.appc.collisions import resolve_collisions
+def test_the_stage_skips_a_disabled_pair_either_direction():
     # Two overlapping, approaching ships that WOULD collide.
     a = _ship(0.0, 100.0, +10.0, radius=2.0)
     b = _ship(1.5, 100.0, -10.0, radius=2.0)
 
     # Disable from a's side only; skip must still be symmetric.
     a.EnableCollisionsWith(b, 0)
-    share_one_set(a, b)        # else the set gate, not the mask, skips them
-    hits = resolve_collisions([a, b])
+    hits = collide(a, b)
     assert hits == []
     assert collision_state.overlay(a) is None
     assert collision_state.overlay(b) is None
 
 
-def test_resolve_collisions_disabled_pair_leaves_other_pairs_colliding():
-    from engine.appc.collisions import resolve_collisions
+def test_a_disabled_pair_leaves_other_pairs_colliding():
     # radius 2 each: boundary 0.8*(2+2)=3.2. Positions 0/1.6/3.2 make a-b and
     # b-c overlap (dist 1.6 < 3.2) while a-c sits exactly on the boundary
     # (dist 3.2, excluded), so only the two adjacent pairs are candidates.
@@ -497,8 +472,7 @@ def test_resolve_collisions_disabled_pair_leaves_other_pairs_colliding():
     b = _ship(1.6, 100.0, 0.0, radius=2.0)
     c = _ship(3.2, 100.0, -10.0, radius=2.0)
     a.EnableCollisionsWith(b, 0)               # only a<->b disabled
-    share_one_set(a, b, c)
-    hits = resolve_collisions([a, b, c])
+    hits = collide(a, b, c)
     pairs = {frozenset((id(x), id(y))) for (x, y, *_rest) in hits}
     assert frozenset((id(a), id(b))) not in pairs   # skipped
     assert frozenset((id(b), id(c))) in pairs        # still collides
@@ -568,18 +542,17 @@ def test_planet_stays_collidable_the_stub_trap():
 def test_warping_ship_is_excluded_from_pair_resolution():
     # Head-on overlap that WOULD collide: a warping ship generates no contact,
     # while the same pair out of warp does.
-    from engine.appc.collisions import _collisions_enabled, resolve_collisions
+    from engine.appc.collisions import _collisions_enabled
     from engine.appc.subsystems import WarpEngineSubsystem
     a = _warping_ship(0.0, 1000.0, 10.0, radius=5.0,
                       state=WarpEngineSubsystem.WES_WARPING)
     b = _ship(4.0, 1000.0, -10.0, radius=5.0)
-    share_one_set(a, b)
     live = [o for o in (a, b) if _collisions_enabled(o)]
     assert live == [b]
-    assert resolve_collisions(live) == []
+    assert collide(a, b) == []
 
     a.GetWarpEngineSubsystem().SetWarpState(WarpEngineSubsystem.WES_NOT_WARPING)
-    assert resolve_collisions([a, b]) != []
+    assert frame() != []
 
 
 # ── Narrow phase: a hull is its PIECES, not one model-wide sphere ────────────
@@ -609,13 +582,10 @@ def test_overlapping_root_spheres_with_no_overlapping_pieces_do_not_collide():
     """THE false positive. Root spheres of radius 10 at 15 apart overlap, but
     each hull's actual mass is a small piece at its own centre, 15 apart and
     only 1 across — nowhere near touching."""
-    from engine.appc.collisions import _resolve_body, _respond_pair
     a = _piece_ship(0.0, 1000.0, +10.0, radius=10.0, pieces=[(0.0, 1.0)])
     b = _piece_ship(15.0, 1000.0, -10.0, radius=10.0, pieces=[(0.0, 1.0)])
 
-    hit = _respond_pair(_resolve_body(a), _resolve_body(b))
-
-    assert hit is None
+    assert collide(a, b) == []
     assert collision_state.overlay(a) is None
     assert collision_state.overlay(b) is None
 
@@ -624,13 +594,10 @@ def test_overlapping_pieces_still_collide():
     """The guard: descending to pieces must not switch collisions off. Same
     root spheres, but now each hull's piece is big enough to actually meet.
     Centres 15 apart, effective reach (10+10)*COLLISION_RADIUS_SCALE = 16."""
-    from engine.appc.collisions import _resolve_body, _respond_pair
     a = _piece_ship(0.0, 1000.0, +10.0, radius=10.0, pieces=[(0.0, 10.0)])
     b = _piece_ship(15.0, 1000.0, -10.0, radius=10.0, pieces=[(0.0, 10.0)])
 
-    hit = _respond_pair(_resolve_body(a), _resolve_body(b))
-
-    assert hit is not None
+    assert collide(a, b) != []
     assert collision_state.overlay(a).x < 0.0
     assert collision_state.overlay(b).x > 0.0
 
@@ -644,36 +611,34 @@ def test_an_offset_piece_is_what_decides_contact():
     5 apart with an effective reach of (4+4)*COLLISION_RADIUS_SCALE = 6.4, so
     they meet. The only thing that changes below is A's offset.
     """
-    from engine.appc.collisions import _resolve_body, _respond_pair
     facing_b = [(-5.0, 4.0)]                       # B's mass toward A: world 10
 
     near = _piece_ship(0.0, 1000.0, +10.0, radius=10.0, pieces=[(5.0, 4.0)])
     b1 = _piece_ship(15.0, 1000.0, -10.0, radius=10.0, pieces=facing_b)
-    assert _respond_pair(_resolve_body(near), _resolve_body(b1)) is not None
+    assert collide(near, b1) != []
 
     # Same everything, but A's mass is on its FAR side: world -5 vs 10, 15
     # apart against the same 6.4 reach -> nothing touches.
+    _reset_app_state()
     away = _piece_ship(0.0, 1000.0, +10.0, radius=10.0, pieces=[(-5.0, 4.0)])
     b2 = _piece_ship(15.0, 1000.0, -10.0, radius=10.0, pieces=facing_b)
-    assert _respond_pair(_resolve_body(away), _resolve_body(b2)) is None
+    assert collide(away, b2) == []
 
 
 def test_objects_without_pieces_keep_the_root_sphere_behaviour():
     """Fall back, don't fail open. Planets, asteroids and anything unrealized
     have no authored pieces and must still collide on their bounds."""
-    from engine.appc.collisions import _resolve_body, _respond_pair
     a = _ship(0.0, 1000.0, +10.0, radius=10.0)
     b = _ship(15.0, 1000.0, -10.0, radius=10.0)
 
-    assert _respond_pair(_resolve_body(a), _resolve_body(b)) is not None
+    assert collide(a, b) != []
 
 
 def test_one_sided_pieces_still_fall_back_to_the_root_sphere():
     """A ship with pieces hitting a planet without them: we cannot descend a
     hierarchy that only one side has, so the pair keeps the broad-phase
     answer rather than silently never colliding."""
-    from engine.appc.collisions import _resolve_body, _respond_pair
     a = _piece_ship(0.0, 1000.0, +10.0, radius=10.0, pieces=[(0.0, 1.0)])
     b = _ship(15.0, 1000.0, -10.0, radius=10.0)
 
-    assert _respond_pair(_resolve_body(a), _resolve_body(b)) is not None
+    assert collide(a, b) != []

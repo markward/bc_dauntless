@@ -10,6 +10,9 @@ hits and the death-splash reach all use the scaled GetRadius().
 Rocks are also exempt from COLLISION_RADIUS_SCALE (0.8): that shrink
 compensates for a SHIP hull sitting well inside its generous bounding sphere,
 while a rock's sphere is its surface.
+
+The contact tests run the PRODUCTION stage (tests/helpers/collision_stage;
+T20 slice 20-J deleted the Python pair loop they drove).
 """
 from tests.helpers import sub_members as _sm
 import App
@@ -19,8 +22,15 @@ import pytest
 from engine.appc import collisions
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
-from tests.helpers.one_set import share_one_set
+from tests.helpers import collision_stage as stage
 from tests.helpers import obj_members  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate():
+    stage.forget_sets()
+    yield
+    stage.forget_sets()
 
 
 def _rock(radius, scale, x=0.0, vx=0.0, name="R"):
@@ -72,8 +82,7 @@ def test_two_rocks_collide_exactly_when_they_touch_visually(gap, collide):
     """Rock A draws at 1 x 3 = 3 GU, rock B at 2 x 2 = 4 GU: they touch at 7."""
     a = _rock(1.0, 3.0, x=0.0, vx=1.0, name="A")
     b = _rock(2.0, 2.0, x=7.0 + gap, vx=-1.0, name="B")
-    share_one_set(a, b)
-    hits = collisions.resolve_collisions([a, b])
+    hits = stage.collide(a, b)
     assert bool(hits) is collide
 
 
@@ -82,8 +91,7 @@ def test_a_ship_keeps_the_boundary_shrink(gap, collide):
     """Two r=10 ships: boundary 0.8 x 20 = 16, unchanged."""
     a = _ship(10.0, x=0.0, vx=1.0)
     b = _ship(10.0, x=16.0 + gap, vx=-1.0)
-    share_one_set(a, b)
-    assert bool(collisions.resolve_collisions([a, b])) is collide
+    assert bool(stage.collide(a, b)) is collide
 
 
 @pytest.mark.parametrize("gap, collide", [(-1e-3, True), (1e-3, False)])
@@ -91,8 +99,7 @@ def test_a_scaled_ship_shrinks_its_scaled_radius(gap, collide):
     """r=10 at scale 2 draws at 20: boundary with an r=10 ship is 0.8 x 30."""
     a = _ship(10.0, x=0.0, vx=1.0, scale=2.0)
     b = _ship(10.0, x=24.0 + gap, vx=-1.0)
-    share_one_set(a, b)
-    assert bool(collisions.resolve_collisions([a, b])) is collide
+    assert bool(stage.collide(a, b)) is collide
 
 
 @pytest.mark.parametrize("gap, collide", [(-1e-3, True), (1e-3, False)])
@@ -100,17 +107,16 @@ def test_rock_ship_boundary_shrinks_only_the_ship(gap, collide):
     """Rock 1 x 5 = 5 (no shrink) + ship 0.8 x 10 = 8: contact at 13."""
     rock = _rock(1.0, 5.0, x=0.0, vx=1.0)
     ship = _ship(10.0, x=13.0 + gap, vx=-1.0)
-    share_one_set(rock, ship)
-    assert bool(collisions.resolve_collisions([rock, ship])) is collide
+    assert bool(stage.collide(rock, ship)) is collide
 
 
-def test_broadphase_pairs_a_scaled_rock_it_would_otherwise_drop():
-    """The spatial hash's cell comes from the largest radius; an unscaled
-    radius made the cell too small for a scaled rock's reach."""
+def test_a_scaled_rock_pair_meets_at_its_drawn_radius():
+    """Two rocks drawn at 8 (radius 1 x scale 8) meet at 16: the scaled
+    radius is the contact (the deleted Python broadphase's cell size, which
+    an unscaled radius made too small, went with it: T20 slice 20-J)."""
     a = _rock(1.0, 8.0, x=0.0, vx=1.0, name="A")     # draws at 8
     b = _rock(1.0, 8.0, x=15.9, vx=-1.0, name="B")   # touching at 16
-    share_one_set(a, b)
-    assert collisions.resolve_collisions([a, b])
+    assert stage.collide(a, b)
 
 
 def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
@@ -155,6 +161,7 @@ def test_splash_reach_uses_the_scaled_target_radius(monkeypatch):
     hits = []
     monkeypatch.setattr(combat, "apply_hit",
                         lambda target, dmg, *a, **k: hits.append((target, dmg)))
+    from tests.helpers.one_set import share_one_set
     src = _ship(1.0, x=0.0)
     tgt = _ship(1.0, x=6.0, scale=5.0)
     share_one_set(src, tgt)

@@ -225,7 +225,8 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
     the grind-rate cutoff would otherwise hide those noise grinds too.
 
     The grind is the native collision stop's (collision_stops.cc), which
-    never calls collisions._grind_contact or the Python hit_vfx.spawn, so
+    never calls the Python hit_vfx.spawn (nor any Python grind body: T20
+    slice 20-J deleted the Python pair loop), so
     the live signal is the native step's own GRIND count
     (native_collisions.counts()["grinds"]; nothing else is within reach of
     the pieces). The unghosted twin (the ghosting a no-op) must grind

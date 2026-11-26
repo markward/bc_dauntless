@@ -22,7 +22,6 @@ from engine import host_loop
 from engine.appc import combat, effect_queue
 from engine.appc.math import TGPoint3
 from tests.helpers import headless_mission
-from tests.helpers.one_set import share_one_set
 from tests.helpers import host_frame_source
 from tests.helpers import event_posts
 
@@ -95,8 +94,8 @@ def test_e3m5_the_clamp_holds_after_two_same_tick_hits():
 
 def test_a_collision_reports_at_the_boundary_right_after_its_damage(
         monkeypatch):
-    from engine.appc.collisions import resolve_collisions
     from engine.appc.ships import ShipClass_Create
+    from tests.helpers import collision_stage as stage
     from engine.rocks.rock import RockClass_Create
     effect_queue.reset()
     ship = ShipClass_Create("Galaxy")
@@ -106,7 +105,7 @@ def test_a_collision_reports_at_the_boundary_right_after_its_damage(
     rock = RockClass_Create(10.0, name="Held Rock", hull=1.0, mass=100.0)
     rock.SetTranslateXYZ(12.0, 0.0, 0.0)
     rock.SetVelocity(TGPoint3(-5.0, 0.0, 0.0))
-    share_one_set(ship, rock)
+    stage.register(ship, rock)          # its set's events before the spy
     seen = []
     real = App.g_kEventManager.AddEvent
 
@@ -117,7 +116,11 @@ def test_a_collision_reports_at_the_boundary_right_after_its_damage(
 
     event_posts.observe(monkeypatch, spy)
 
-    resolve_collisions([ship, rock])
+    # The production stage (T20 slice 20-J deleted the Python pair loop).
+    try:
+        assert stage.frame()
+    finally:
+        stage.forget_sets()
 
     assert rock.GetHull().GetCondition() == 0.0         # the damage, at once
     assert seen == [App.ET_OBJECT_COLLISION]            # its effects held

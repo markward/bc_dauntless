@@ -1,5 +1,9 @@
 """The native contact geometry (native App layer, Stage 1, Task 4) is
-bit-exact with the per-pair Python helpers in engine/appc/collisions.py.
+bit-exact with the per-pair Python helpers: the ones engine/appc/
+collisions.py keeps (the snapshot body, the bubble, the ellipsoid, the
+radii) and the frozen copies of the deleted pair geometry in
+tests/helpers/oracle_collisions.py (the piece narrow phase, the hull and
+shield contacts; T20 slice 20-J).
 
 Each test builds real objects, then compares the native twin
 (`combat_test_coll_*`) with the Python function over seeded random cases,
@@ -22,6 +26,7 @@ import pytest
 import _dauntless_host as _h
 from engine.appc import collision_state
 from engine.appc import collisions as C
+from tests.helpers import oracle_collisions as O
 from engine.appc import hull_bounds as hb
 from engine.appc import native_collisions
 from engine.appc import native_combat as nc
@@ -230,7 +235,8 @@ def _offset(rng):
 
 
 def _bodies(a, b, off):
-    """_respond_pair's view: B's centre shifted into A's frame."""
+    """The deleted pair body's view (oracle_collisions): B's centre shifted
+    into A's frame."""
     ba, bb = C._resolve_body(a), C._resolve_body(b)
     if off != C._NO_OFFSET:
         bb = replace(bb, center=shifted(bb.center, off))
@@ -289,7 +295,7 @@ def _piece_answer(ans):
 
 
 def _check_overlap(a, b, off, tag):
-    want = _piece_answer(C._deepest_piece_overlap(a, b, off))
+    want = _piece_answer(O._deepest_piece_overlap(a, b, off))
     got = _h.combat_test_coll_piece_overlap(*_key(a), *_key(b), off, _k())
     assert _same(want, got), (tag, want, got)
     return want
@@ -452,13 +458,13 @@ def test_hull_contact_matches(monkeypatch):
     rng = random.Random(1234)
     seen = set()
     narrowed = {"none": 0, "miss": 0, "hit": 0}
-    real = C._deepest_piece_overlap
+    real = O._deepest_piece_overlap
 
     def _counted(*args):
         r = real(*args)
         narrowed["none" if r is None else "miss" if r == () else "hit"] += 1
         return r
-    monkeypatch.setattr(C, "_deepest_piece_overlap", _counted)
+    monkeypatch.setattr(O, "_deepest_piece_overlap", _counted)
     for i in range(N):
         a = _any_body(rng, _r3(rng, -2.0, 2.0))
         u = rng.random()
@@ -477,7 +483,7 @@ def test_hull_contact_matches(monkeypatch):
                 hb.cache_hull_bound_spheres(a, _nif([(0.0, 0.0, 0.0, 1.0)]))
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = _hull_answer(C._hull_contact(ba, bb, off))
+        want = _hull_answer(O._hull_contact(ba, bb, off))
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), off, _k())
         assert _same(want, got), (i, want, got)
         seen.add(want is None)
@@ -490,11 +496,11 @@ def test_hull_contact_coincident_piece_centres():
     distance, but their deepest pieces share one centre."""
     a = _plain_ship((0.0, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     b = _plain_ship((0.5, 0.0, 0.0), 2.0, [(-0.5, 0.0, 0.0, 1.0)])
-    over = C._deepest_piece_overlap(a, b, ZERO)
+    over = O._deepest_piece_overlap(a, b, ZERO)
     assert over and _p(over[0]) == _p(over[2])     # coincident centres
     _check_overlap(a, b, ZERO, "coincident")
     ba, bb = _bodies(a, b, ZERO)
-    want = _hull_answer(C._hull_contact(ba, bb, ZERO))
+    want = _hull_answer(O._hull_contact(ba, bb, ZERO))
     assert want is None
     got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO, _k())
     assert _same(want, got), got
@@ -515,10 +521,10 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     assert hb.has_hull_bounds(ship)
     other = _plain_ship((0.5, 0.0, 0.0), 2.0, [(0.0, 0.0, 0.0, 1.0)])
     for a, b in ((ship, other), (other, ship)):
-        assert C._deepest_piece_overlap(a, b, ZERO) == ()
+        assert O._deepest_piece_overlap(a, b, ZERO) == ()
         _check_overlap(a, b, ZERO, "severed")
         ba, bb = _bodies(a, b, ZERO)
-        want = _hull_answer(C._hull_contact(ba, bb, ZERO))
+        want = _hull_answer(O._hull_contact(ba, bb, ZERO))
         assert want is None
         got = _h.combat_test_coll_hull_contact(*_key(a), *_key(b), ZERO,
                                                _k())
@@ -559,7 +565,7 @@ def test_shield_contact_matches():
         a, b = (ship, other) if rng.random() < 0.5 else (other, ship)
         off = _offset(rng)
         ba, bb = _bodies(a, b, off)
-        want = _shield_answer(C._shield_contact(ba, bb))
+        want = _shield_answer(O._shield_contact(ba, bb))
         got = _h.combat_test_coll_shield_contact(*_key(a), *_key(b), off, _k(),
                                                  False, -1)
         assert _same(want, got), (i, want, got)

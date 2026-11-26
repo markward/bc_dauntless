@@ -33,6 +33,7 @@ from tests.helpers.mapped_regions import load_region
 from tests.helpers import oracle_k3
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import collision_stage as stage  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -79,25 +80,22 @@ def _ona_planet():
 def test_player_in_another_set_does_not_strike_a_left_behind_planet():
     """Plain (unmapped) sets are each their own frame, so the left-behind
     planet is in a DIFFERENT frame from the player -- no contact."""
-    from engine.appc.collisions import resolve_collisions, tick_collisions
     ona, xi = _set("Ona1"), _set("XiEntrades4")
     planet = _ona_planet()
     ona.AddObjectToSet(planet, "Ona 1")
     player = _arriving_player()
     xi.AddObjectToSet(player, "Player")
     assert frames.offset_between(ona, xi) is None
-    assert resolve_collisions([planet, player]) == []
-    assert tick_collisions(1.0 / 60.0) == []
+    assert stage.frame(1.0 / 60.0) == []
 
 
 def test_the_same_pair_in_one_set_does_collide():
-    from engine.appc.collisions import resolve_collisions
     ona = _set("Ona1")
     planet = _ona_planet()
     ona.AddObjectToSet(planet, "Ona 1")
     player = _arriving_player()
     ona.AddObjectToSet(player, "Player")
-    assert len(resolve_collisions([planet, player])) == 1
+    assert len(stage.frame()) == 1
 
 
 # ── (b) splash damage ────────────────────────────────────────────────────────
@@ -258,15 +256,14 @@ def test_a_chunk_is_in_its_parents_set(_no_chunks):
 
 
 def test_a_chunk_is_struck_by_a_ship_in_its_own_set(_no_chunks):
-    from engine.appc.collisions import resolve_collisions
     chunk, rammer, _ = _chunk_scene(other_in_same_set=True)
-    assert len(resolve_collisions([chunk, rammer])) == 1
+    hits = stage.frame()
+    assert [(h[0], h[1]) for h in hits] == [(rammer, chunk)]
 
 
 def test_a_chunk_is_not_struck_by_a_ship_in_another_set(_no_chunks):
-    from engine.appc.collisions import resolve_collisions
     chunk, rammer, _ = _chunk_scene(other_in_same_set=False)
-    assert resolve_collisions([chunk, rammer]) == []
+    assert stage.frame() == []
 
 
 # ── (d) collisions pair by FRAME: two regions of one star system ────────────
@@ -288,8 +285,8 @@ def test_cross_region_pair_at_the_same_system_position_collides():
     off = frames.offset_between(ona1, ona2)         # add to Ona2-local -> Ona1-local
     a = _closing_ship(ona1, "A", (0.0, 0.0, 0.0), 0.0)
     b = _closing_ship(ona2, "B", (-off[0] + 60, -off[1], -off[2]), -1.0)  # 60 GU from a in the system
-    hits = collisions.resolve_collisions([a, b])
-    assert len(hits) == 1
+    hits = stage.frame()
+    assert [(h[0], h[1]) for h in hits] == [(a, b)]
 
 
 def test_cross_region_pair_with_equal_local_numbers_does_not_collide():
@@ -297,37 +294,35 @@ def test_cross_region_pair_with_equal_local_numbers_does_not_collide():
     ona2 = load_region("Ona", "Ona2")
     a = _closing_ship(ona1, "A", (0.0, 0.0, 0.0), 0.0)
     b = _closing_ship(ona2, "B", (60.0, 0.0, 0.0), -1.0)    # near only numerically
-    assert collisions.resolve_collisions([a, b]) == []
+    assert stage.frame() == []
 
 
-def test_resolve_collisions_resolves_each_set_pair_offset_once(monkeypatch):
-    """M1 (Plan 2 final review): offset_between is resolved once per distinct
-    (set_a, set_b) per resolve_collisions call, not once per object PAIR --
-    mirroring projectiles.update_all's per-call cache. Six objects spread
-    over two regions give 15 pairs but only three distinct set pairs
-    (Ona1/Ona1, Ona1/Ona2, Ona2/Ona2).
+# Re-anchored (T20 slice 20-J, decision J-3): the deleted
+# test_resolve_collisions_resolves_each_set_pair_offset_once counted
+# frames.offset_between calls -- the deleted Python loop's per-call offset
+# cache, which the native step never calls (its frames are the Set rows';
+# collision_step.cc CollisionStep::offset keeps its own per-step cache,
+# keyed by the set pair). What that cache must get right is the behaviour
+# below: two DIFFERENT cross-region set pairs in one frame, each pair
+# compared through ITS OWN pair's offset.
 
-    Positions are 10 GU apart (not 1000, as before the broadphase spatial
-    hash landed): a same-set pair with no broadphase candidate never reaches
-    offset_between at all (correctly -- there is nothing to resolve), so the
-    within-set ships must stay close enough to share a hash cell for this
-    test to keep exercising the per-key cache rather than the broadphase
-    cull."""
+def test_each_cross_region_set_pair_uses_its_own_offset_in_one_frame():
     ona1 = load_region("Ona", "Ona1")
     ona2 = load_region("Ona", "Ona2")
-    objs = [_closing_ship(ona1, "A%d" % i, (i * 10.0, 0.0, 0.0), 0.0)
-            for i in range(3)]
-    objs += [_closing_ship(ona2, "B%d" % i, (i * 10.0, 0.0, 0.0), 0.0)
-             for i in range(3)]
-    calls = []
-    real = frames.offset_between
-
-    def _counting(a, b):
-        calls.append((a, b))
-        return real(a, b)
-    monkeypatch.setattr(frames, "offset_between", _counting)
-    collisions.resolve_collisions(objs)
-    assert len(calls) == 3
+    ona3 = load_region("Ona", "Ona3")
+    off12 = frames.offset_between(ona1, ona2)
+    off13 = frames.offset_between(ona1, ona3)
+    assert off12 != off13
+    # Two Ona1 ships far apart; an Ona2 ship 60 GU (system) from the first,
+    # an Ona3 ship 60 GU (system) from the second, each closing on it.
+    a = _closing_ship(ona1, "A", (0.0, 0.0, 0.0), 0.0)
+    c = _closing_ship(ona1, "C", (0.0, 20000.0, 0.0), 0.0)
+    b = _closing_ship(ona2, "B", (-off12[0] + 60, -off12[1], -off12[2]),
+                      -1.0)
+    d = _closing_ship(ona3, "D", (-off13[0] + 60, 20000.0 - off13[1],
+                                  -off13[2]), -1.0)
+    pairs = [(h[0], h[1]) for h in stage.frame()]
+    assert (a, b) in pairs and (c, d) in pairs, pairs
 
 
 def test_cross_region_depenetration_writes_each_set_local():
@@ -339,7 +334,7 @@ def test_cross_region_depenetration_writes_each_set_local():
     off = frames.offset_between(ona1, ona2)
     a = _closing_ship(ona1, "A", (0.0, 0.0, 0.0), 0.0)
     b = _closing_ship(ona2, "B", (-off[0] + 60, -off[1], -off[2]), -1.0)
-    collisions.resolve_collisions([a, b], dt=1.0 / 60.0)
+    stage.frame(1.0 / 60.0)
     bx, by, bz = frames.local_in(ona1, b)
     # b was pushed AWAY from a along +x in the shared frame, and is still
     # within a few hundred GU of a -- not teleported by an anchor's worth.
@@ -348,12 +343,14 @@ def test_cross_region_depenetration_writes_each_set_local():
     assert bx > 61.0
 
 
-# ── (e) _respond_pair is translation-invariant under b_offset ───────────────
-# The same physical pair, once with B stored in A's coordinates (offset 0)
-# and once with B stored in its own frame (-OFF) and b_offset=OFF, must give
-# the same contact, the same A outcome, and B's outcome shifted by -OFF.
-
-_OFF = (1000.0, -250.0, 37.5)
+# ── (e) the pair is translation-invariant across regions ────────────────────
+# The same physical pair, once with both in one set (offset 0) and once with
+# B in another region of the system (stored in its own frame, -OFF, OFF the
+# regions' offset), must give the same contact, the same A outcome, and B's
+# outcome shifted by -OFF. (Re-anchored on the production stage by T20 slice
+# 20-J: the deleted _respond_pair took the offset as an argument; the native
+# step reads it from the Set rows. Its trace-origin assertions went with the
+# Python loop's host_io trace route: the C trace never calls it.)
 
 
 def _pair_ship(x, y, vx, vy, radius=1.0, pieces=None, spin=None):
@@ -369,38 +366,38 @@ def _pair_ship(x, y, vx, vy, radius=1.0, pieces=None, spin=None):
     return s
 
 
-def _run_pair(monkeypatch, b_shift, b_offset, *, b_vx, b_vy=0.0, a_vx=0.0,
+def _run_pair(monkeypatch, cross, *, b_vx, b_vy=0.0, a_vx=0.0,
               a_vy=0.0, pieces=False, spin=None):
-    """Resolve one A/B pair with B stored at its A-frame position + b_shift.
-    Returns (hit, {ship-key: (hit_point, trace_origin)}, a_pos, b_pos, damage)."""
-    from engine import host_io
-    import engine.appc.combat as combat
-    traces = {}
-    monkeypatch.setattr(host_io, "ray_trace_mesh",
-                        lambda iid, o, d, m: traces.__setitem__(iid, o) or None)
+    """One frame of the stage over an A/B pair: both in one plain set, or
+    (cross) A in Ona1 and B in Ona2 at the same SYSTEM position. Returns
+    (hit, {key: hit_point}, a_pos, b_pos, {key: damage}, off)."""
+    from engine.appc import native_collisions
+    App.g_kSetManager._sets.clear()
+    if cross:
+        set_a, set_b = load_region("Ona", "Ona1"), load_region("Ona", "Ona2")
+        off = frames.offset_between(set_a, set_b)
+    else:
+        set_a = set_b = _set("Same")
+        off = (0.0, 0.0, 0.0)
     points, dmg = {}, {}
 
-    def _hit(ship, damage, hit_point, *a_, **k):
+    def _hit(args, kw):
+        ship, damage, hit_point = args[:3]
         points[ship._key] = (hit_point.x, hit_point.y, hit_point.z)
         dmg[ship._key] = damage
-    monkeypatch.setattr(combat, "apply_hit", _hit)
-    sx, sy, sz = b_shift
+    monkeypatch.setattr(native_collisions, "_damage_observer", _hit)
     a = _pair_ship(0.0, 0.0, a_vx, a_vy,
                    pieces=[(0.2, 0.1, 0.9)] if pieces else None)
-    b = _pair_ship(1.5 + sx, 0.3 + sy, b_vx, b_vy,
+    b = _pair_ship(1.5, 0.3, b_vx, b_vy,
                    pieces=[(-0.2, 0.0, 0.9)] if pieces else None, spin=spin)
-    b.SetTranslateXYZ(1.5 + sx, 0.3 + sy, 0.0 + sz)
+    b.SetTranslateXYZ(1.5 - off[0], 0.3 - off[1], 0.0 - off[2])
     a._key, b._key = "a", "b"
-    hit = collisions._respond_pair(collisions._resolve_body(a),
-                                   collisions._resolve_body(b),
-                                   {a: 1, b: 2}, 1.0 / 60.0,
-                                   b_offset=b_offset)
+    set_a.AddObjectToSet(a, "PairA")
+    set_b.AddObjectToSet(b, "PairB")
+    hits = [h for h in stage.frame(1.0 / 60.0) if h[0] is a or h[1] is a]
+    hit = hits[0] if hits else None
     pa, pb = a.GetTranslate(), b.GetTranslate()
-    return (hit, points, traces, (pa.x, pa.y, pa.z), (pb.x, pb.y, pb.z), dmg)
-
-
-def _neg(v):
-    return tuple(-c for c in v)
+    return (hit, points, (pa.x, pa.y, pa.z), (pb.x, pb.y, pb.z), dmg, off)
 
 
 def _minus(p, off):
@@ -413,12 +410,13 @@ def _minus(p, off):
     dict(b_vx=0.0, b_vy=1.0, spin=(0.0, 0.0, 3.0)),   # rotating grind
     dict(b_vx=0.0, b_vy=1.0, pieces=True),            # piece grind
 ])
-def test_respond_pair_is_translation_invariant_under_b_offset(monkeypatch, case):
-    same = _run_pair(monkeypatch, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), **case)
-    cross = _run_pair(monkeypatch, _neg(_OFF), _OFF, **case)
-    s_hit, s_pts, s_tr, s_pa, s_pb, s_dmg = same
-    c_hit, c_pts, c_tr, c_pa, c_pb, c_dmg = cross
+def test_the_pair_is_translation_invariant_across_regions(monkeypatch, case):
+    same = _run_pair(monkeypatch, False, **case)
+    cross = _run_pair(monkeypatch, True, **case)
+    s_hit, s_pts, s_pa, s_pb, s_dmg, _ = same
+    c_hit, c_pts, c_pa, c_pb, c_dmg, off = cross
     assert s_pts, "fixture produced no contact"
+    assert off != (0.0, 0.0, 0.0)
     # Contact (and hence the ET_OBJECT_COLLISION point) is in A's frame.
     assert (s_hit is None) == (c_hit is None)
     if s_hit is not None:
@@ -429,12 +427,10 @@ def test_respond_pair_is_translation_invariant_under_b_offset(monkeypatch, case)
     assert c_dmg == pytest.approx(s_dmg)
     # A's side is untouched by the offset.
     assert c_pts["a"] == pytest.approx(s_pts["a"])
-    assert c_tr[1] == pytest.approx(s_tr[1])
     assert c_pa == pytest.approx(s_pa)
-    # B's hit point, trace origin and stored position stay in B's OWN frame.
-    assert c_pts["b"] == pytest.approx(_minus(s_pts["b"], _OFF))
-    assert c_tr[2] == pytest.approx(_minus(s_tr[2], _OFF))
-    assert c_pb == pytest.approx(_minus(s_pb, _OFF))
+    # B's hit point and stored position stay in B's OWN frame.
+    assert c_pts["b"] == pytest.approx(_minus(s_pts["b"], off), abs=1e-6)
+    assert c_pb == pytest.approx(_minus(s_pb, off), abs=1e-6)
 
 
 # ── (f) each collision event carries its point in its DESTINATION's frame ──
@@ -464,7 +460,7 @@ def test_cross_region_collision_event_point_is_in_each_destinations_frame(monkey
     a = _closing_ship(ona1, "A", (0.0, 0.0, 0.0), 0.0)
     b = _closing_ship(ona2, "B", (-off[0] + 60, -off[1], -off[2]), -1.0)
     posted = _capture_events(monkeypatch)
-    hits = collisions.resolve_collisions([a, b])
+    hits = stage.frame()
     assert len(hits) == 1
     c = hits[0][2]                                   # A's set-local contact
     pts = _collision_points_by_dest(posted)
@@ -480,7 +476,7 @@ def test_same_set_collision_events_carry_the_identical_point(monkeypatch):
     ona.AddObjectToSet(a, "A")
     ona.AddObjectToSet(b, "B")
     posted = _capture_events(monkeypatch)
-    hits = collisions.resolve_collisions([a, b])
+    hits = stage.frame()
     c = hits[0][2]
     pts = _collision_points_by_dest(posted)
     assert pts[id(a)] == (c.x, c.y, c.z)

@@ -156,7 +156,7 @@ def _set_pairs(objs, on) -> None:
 
     An object whose class has no EnableCollisionsWith (a Planet is not a
     DamageableObject) is masked from the other side only -- calling it on
-    the instance would hit TGObject's silent _Stub. resolve_collisions reads
+    the instance would hit TGObject's silent _Stub. The collision step reads
     the mask symmetrically, so one side is enough."""
     for i, a in enumerate(objs):
         for b in objs[i + 1:]:

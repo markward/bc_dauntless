@@ -106,10 +106,10 @@ class _Spy:
     def __init__(self, monkeypatch):
         self.calls = []
         # The Python motion, drift and articulation bodies are deleted
-        # (Stage 3e Task 11): nothing of them is left to reach.
+        # (Stage 3e Task 11): nothing of them is left to reach. (The Python
+        # collision loop, resolve_collisions, too: T20 slice 20-J.)
         for mod, name in (
                 (collisions, "_tick_python"),
-                (collisions, "resolve_collisions"),
                 (combat, "_apply_hit"),
                 (host_loop, "_cloak_decision_python"),
                 (host_loop, "_running_level_python"),

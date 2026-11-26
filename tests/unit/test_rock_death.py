@@ -382,9 +382,12 @@ def test_rock_killed_during_advance_is_still_retired(monkeypatch):
 
 
 def _pair_masked(x, y):
-    from engine.appc.collisions import _collision_disabled_ids
-    return (y.GetObjID() in _collision_disabled_ids(x)
-            or x.GetObjID() in _collision_disabled_ids(y))
+    # collision_state owns the EnableCollisionsWith mask (the deleted
+    # collisions._collision_disabled_ids was its one-line reader: T20 slice
+    # 20-J).
+    from engine.appc.collision_state import disabled_ids
+    return (y.GetObjID() in disabled_ids(x)
+            or x.GetObjID() in disabled_ids(y))
 
 
 def _majors_of(pSet, name, radius):

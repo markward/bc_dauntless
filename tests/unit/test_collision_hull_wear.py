@@ -2,7 +2,7 @@
 
 WHY THIS FILE EXISTS. Live report 2026-09-09: ramming a ship left no visible
 damage, and nothing in the suite covered the collision -> hull-damage path at
-all: ``test_collisions.py::test_respond_pair_invokes_apply_hit_for_both_ships``
+all: ``test_collisions.py::test_an_impact_makes_a_damage_entry_for_both_ships``
 MONKEYPATCHES ``combat.apply_hit``, so coverage stopped exactly at the
 boundary in question. This pins the whole chain -- collisions ->
 combat.apply_hit -> HIT_PRESENT (native, Stage 9+10 D5) -> the wear -- end to
@@ -11,6 +11,10 @@ record per hit) rather than the old voxel carve.
 
 The wear THRESHOLD a collision must clear (hull_wear.COLLISION_MIN_HULL_DAMAGE,
 an impact, never a scrape) is pinned by tests/unit/test_hull_wear.py.
+
+The collision is the PRODUCTION stage (tests/helpers/collision_stage; T20
+slice 20-J deleted the Python pair loop this drove): its damage entries are
+C (native/src/host/collision_stops.h THE DAMAGE ENTRY).
 """
 import pytest
 
@@ -81,9 +85,6 @@ def test_a_hard_collision_wears_both_hulls(wear_boundary):
     wear stops forwarding: a swallowed exception in the body,
     absorbed_hull never being set, or allow_structural_wear going False.
     """
-    from engine.appc import hit_feedback, damage_eligibility as de
-    from engine.appc.collisions import _resolve_body, _respond_pair
-
     import _dauntless_host
     iid_a = _dauntless_host.create_instance(0)
     iid_b = _dauntless_host.create_instance(0)
@@ -96,8 +97,7 @@ def test_a_hard_collision_wears_both_hulls(wear_boundary):
 
 def _run_collision(wear_boundary, iid_a, iid_b):
     from engine.appc import hit_feedback, damage_eligibility as de
-    from engine.appc.collisions import _resolve_body, _respond_pair
-
+    from tests.helpers import collision_stage as stage
     from tests.helpers import fake_instances
     hit_feedback.reset_decal_throttle()
     de.reset()
@@ -110,8 +110,10 @@ def _run_collision(wear_boundary, iid_a, iid_b):
 
     # The session map's door: each ship row's obj_iid (the body reads it).
     instances = fake_instances.make({a: iid_a, b: iid_b})
-    _respond_pair(_resolve_body(a), _resolve_body(b),
-                  ship_instances=instances)
+    try:
+        assert stage.collide(a, b, ship_instances=instances)
+    finally:
+        stage.forget_sets()
     effect_queue.boundary()             # the tick boundary
 
     # positional signature: (instance_id, point, normal, radius, wear, kind)

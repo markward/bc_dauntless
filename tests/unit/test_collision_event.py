@@ -32,12 +32,22 @@ yields exactly one contact, so there would be no longer list to reduce and
 "greatest separation" would be meaningless. Our own detection is still a single
 sphere pair and supplies one point; the cap is implemented now so it is correct
 by construction when per-mesh bounds land.
+
+The delivery tests run the PRODUCTION stage (tests/helpers/collision_stage;
+T20 slice 20-J deleted the Python pair loop they drove).
 """
 import App
 import pytest
 
 from engine.appc.math import TGPoint3
-from tests.helpers.one_set import share_one_set
+from tests.helpers import collision_stage as stage
+
+
+@pytest.fixture(autouse=True)
+def _isolate():
+    stage.forget_sets()
+    yield
+    stage.forget_sets()
 
 
 def _pt(x, y=0.0, z=0.0):
@@ -145,7 +155,6 @@ def _colliding_pair():
     b.SetTranslateXYZ(12.0, 0.0, 0.0)
     a.SetVelocity(TGPoint3(5.0, 0.0, 0.0))     # closing
     b.SetVelocity(TGPoint3(-5.0, 0.0, 0.0))
-    share_one_set(a, b)     # only objects in one FRAME meet (engine.systems.frames)
     return a, b
 
 
@@ -165,24 +174,22 @@ def test_a_collision_posts_one_event_per_object_with_source_and_destination_swap
     """MissionLib.py:3906 relies on this exactly: it reads GetDestination() as
     the colliding ship and GetSource() as the collidee, and says an event is
     sent for each."""
-    from engine.appc.collisions import resolve_collisions
 
     received = _capture_collision_events()
     a, b = _colliding_pair()
 
-    resolve_collisions([a, b])
+    stage.collide(a, b)
 
     pairs = {(id(e.GetDestination()), id(e.GetSource())) for e in received}
     assert pairs == {(id(a), id(b)), (id(b), id(a))}
 
 
 def test_the_posted_event_carries_a_contact_point_and_a_force():
-    from engine.appc.collisions import resolve_collisions
 
     received = _capture_collision_events()
     a, b = _colliding_pair()
 
-    resolve_collisions([a, b])
+    stage.collide(a, b)
 
     assert received, "no collision event posted"
     for evt in received:
@@ -191,15 +198,15 @@ def test_the_posted_event_carries_a_contact_point_and_a_force():
 
 
 def test_a_non_collision_posts_nothing():
-    """Receding ships are debounced by _respond_pair and must stay silent."""
-    from engine.appc.collisions import resolve_collisions
+    """Receding ships are debounced by the collision step and must stay
+    silent."""
 
     received = _capture_collision_events()
     a, b = _colliding_pair()
     a.SetVelocity(TGPoint3(-5.0, 0.0, 0.0))    # receding
     b.SetVelocity(TGPoint3(5.0, 0.0, 0.0))
 
-    resolve_collisions([a, b])
+    stage.collide(a, b)
 
     assert received == []
 
@@ -210,7 +217,6 @@ def test_collision_event_precedes_the_impact_damage():
     victim's ET_OBJECT_EXPLODING handlers first (E1M2.ObjectDestroyed deleted
     the asteroid's name, and ObjectCollision's AsteroidHitStation never fired).
     Same ruling as ET_PLANET_COLLISION (test_planet_collision_event.py)."""
-    from engine.appc.collisions import resolve_collisions
     from engine.rocks.rock import RockClass_Create
 
     order = []
@@ -236,10 +242,9 @@ def test_collision_event_precedes_the_impact_damage():
     rock = RockClass_Create(10.0, name="Order Rock", hull=1.0, mass=100.0)
     rock.SetTranslateXYZ(12.0, 0.0, 0.0)
     rock.SetVelocity(TGPoint3(-5.0, 0.0, 0.0))
-    share_one_set(a, rock)
     full = rock.GetHull().GetCondition()
 
-    resolve_collisions([a, rock])
+    stage.collide(a, rock)
     from engine.appc import effect_queue
     effect_queue.boundary()                     # the death check's boundary (M5)
 
