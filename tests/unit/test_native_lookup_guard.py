@@ -824,6 +824,11 @@ HELPERS = {
     # mirror_globals.cc (T20 slice 20-I3b): `o.name` of a module, a class
     # or the current game (engine Python data), the globals table's reads.
     (_HB + "mirror_globals.cc", "mirror_globals::attr"): H(obj=0, name=1),
+    # THE CLASS FACTS (class_facts.cc; T20 slice 20-G5a): `o.name` of a
+    # module (an engine class), and `from engine.appc import <module>` as
+    # the import statement binds it (the deleted per-class functions').
+    (_HB + "class_facts.cc", "class_facts::attr"): H(obj=0, name=1),
+    (_HB + "class_facts.cc", "class_facts::from_import"): H(mod=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
     (_HB + "kernel_drivers.cc", "kernel_drivers::call_mod"): H(mod=0, name=1),
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
@@ -1401,6 +1406,9 @@ UNRESOLVED_ALLOW = {
         ("full.p",), "the submodule `<pkg>.<name>` a from-import names (its caller's literal "
                      "package and name, or a globals table row's), imported when the "
                      "package has no such attribute"),
+    (_HB + "class_facts.cc", "class_facts::from_import"): (
+        ("full.p",), "the submodule `<pkg>.<name>` a from-import names (its caller's literal "
+                     "package and name), imported when the package has no such attribute"),
     (_HB + "mirror_globals.cc", "mirror_globals::read_globals"): (
         ("r.mod", "r.attr"), "a globals table row's module / attribute (kRows data)"),
     (_HB + "mirror_globals.cc", "mirror_globals::dotted"): (
@@ -1662,11 +1670,13 @@ _KERNEL_SITE_FLOORS = {
     # the cheat callout -- is kernel_drivers.cc's context_head, shared
     # with K2 and K3.)
     "native/src/host/render_feeds.cc": (28, 1),
-    # The launch cache (T20 slice 20-I2a): native_combat._weapon_kind and
-    # _enabled by name, the SDK resolves and weapon_subsystems.
-    # _projectile_modules, properties.WeaponSystemProperty, App's property
-    # manager and its stores, a module's GetLaunchSpeed.
-    "native/src/host/launch_cache.cc": (16, 2),
+    # The launch cache (T20 slice 20-I2a): native_combat._enabled by name,
+    # the SDK resolves and weapon_subsystems._projectile_modules,
+    # properties.WeaponSystemProperty, App's property manager and its
+    # stores, a module's GetLaunchSpeed. (T20 slice 20-G5a: the pulse
+    # cannon test's native_combat._weapon_kind by name left: it is THE
+    # CLASS FACTS' C weapon kind, class_facts.h.)
+    "native/src/host/launch_cache.cc": (15, 1),
     # The step drivers (T20 slice 20-I2b): the step scan's
     # resolve_stale_part_slots and _log_once, K3's drain and K3's and K4's
     # _log_once by name; K3's module reads (projectiles, its `_active`,
@@ -1706,6 +1716,13 @@ _KERNEL_SITE_FLOORS = {
     # _queued_push_raised by name, and engine.appc.transform_store.get_store
     # (pending_frees' store), through callout.h.
     "native/src/host/combat_drain.cc": (5, 0),
+    # THE CLASS FACTS (T20 slice 20-G5a, class_facts.h): the classes the
+    # deleted `_flags` and per-class functions read -- MetaNebula,
+    # DamageableObject, ShipClass, WeaponSystem and RepairSubsystem through
+    # callout.h; engine.appc's weapon_subsystems / subsystems as the
+    # package's attribute (from_import) and the stock tables' classes off
+    # them (attr).
+    "native/src/host/class_facts.cc": (25, 0),
 }
 
 

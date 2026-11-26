@@ -199,6 +199,26 @@ ALLOW = {
      's.ptr(), set_cls.ptr()'):
         (1, "frames.py's isinstance(s, SetClass), a Python class: the set's row is by "
             "frames_rows::handle_of, which answers 'no row'"),
+    # THE CLASS FACTS (class_facts.cc; T20 slice 20-G5a, decision G5-1): the
+    # deleted `_flags`' isinstance facts, asked of Python as it asked them
+    # (the same order; tests/helpers/oracle_class_facts.py). Each answer IS
+    # the fact written; the only read after one is has_posed_parts' posed
+    # flag, whose pose state is found by articulation's own record lookup of
+    # the ship (srec: its real type), never by this test.
+    (_H + "class_facts.cc", "instance", "PyObject_IsInstance", 'obj, klass'):
+        (1, "the class facts' isinstance (Python's, as the deleted `_flags` asked it): "
+            "its answer is the fact written into the row, no record read is gated by it"),
+    (_H + "class_facts.cc", "object_facts", "instance", 'obj, meta.p'):
+        (2, "a wrapper call: is_meta_nebula and nebula_stock, isinstance(obj, MetaNebula) "
+            "each (the deleted dict's two entries); written as the facts"),
+    (_H + "class_facts.cc", "object_facts", "instance", 'obj, damageable.p'):
+        (1, "a wrapper call: is_damageable, isinstance(obj, DamageableObject); written as "
+            "the fact"),
+    (_H + "class_facts.cc", "object_facts", "instance", 'obj, ship_class.p'):
+        (3, "a wrapper call: has_posed_parts' gate (its posed flag reads the pose state "
+            "through articulation's own record lookup, srec: the real type), "
+            "is_ship_class and warp_hold_stock, isinstance(obj, ShipClass) each, in the "
+            "deleted dict's order"),
     # THE LAUNCH CACHE (launch_cache.cc; T20 slice 20-I2a; Ruling T20-15).
     (_H + "launch_cache.cc", "is_weapon_system_property", "PyObject_IsInstance",
      'prop, cls.p'):

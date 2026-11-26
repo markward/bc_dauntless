@@ -91,6 +91,7 @@ from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
 import _dauntless_host as _host  # the real one (`nc._h` is recorded)
+from tests.helpers import oracle_class_facts
 from tests.helpers import sdk_ai_world
 from tests.helpers import ai_fields
 
@@ -169,6 +170,25 @@ def _normalise(calls):
                 names = args[0].__dict__.get("_parts_detached") or ()
                 out.append(("combat_set_art_detached", handle(h),
                             tuple(str(n) for n in names), value(result)))
+            continue
+        if name == "class_facts_write":
+            # T20 slice 20-G5a: the class facts are C (class_facts.h), ONE
+            # entry in `_push_extras`' first statement; put back as the
+            # deleted `_flags` made them: an Object row's arriving read,
+            # then one combat_set_i per fact, the frozen oracle's dict in
+            # its order (an AI row's dict was empty: no call). No ShipClass
+            # row is built here (its posed read would come first).
+            o, h = args
+            facts = oracle_class_facts._flags(o, h)
+            if "arriving" in facts:
+                assert not facts["is_ship_class"], facts
+                out.append(("warp_arriving_flag", obj(o),
+                            value(facts["arriving"])))
+            for k, v in facts.items():
+                out.append(("combat_set_i", handle(h), k, value(v), None))
+            continue
+        if name == "weapon_kind_of_class":
+            # T20 slice 20-G5a: the deleted `_weapon_kind` made no host call.
             continue
         if name in _ID_CALLS:
             out.append((name, obj(args[0]), value(result)))

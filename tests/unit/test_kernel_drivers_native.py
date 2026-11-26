@@ -174,6 +174,11 @@ OFF_MAIN = [
     # it returns, nothing run -- tests/unit/test_combat_drain_native.py.)
     ("combat_discard_pending_rows", lambda: _h.combat_discard_pending_rows()),
     ("test_set_pending_frees_warn", lambda: _h.test_set_pending_frees_warn(0)),
+    # THE CLASS FACTS (class_facts.h; T20 slice 20-G5a): the row write and
+    # the memo's clear.
+    ("class_facts_write",
+     lambda: _h.class_facts_write(_armed_facts.sub, _h.handle_of(_armed_facts.sub))),
+    ("class_facts_forget", lambda: _h.class_facts_forget()),
 ]
 
 
@@ -194,6 +199,30 @@ class _Owner:
 # THE DRAIN's armed state: the queued record's owner (the queue holds it
 # weakly), released at the test's end.
 _armed_drain = types.SimpleNamespace(owner=None)
+
+
+def _armed_facts():
+    """THE CLASS FACTS armed so neither door leaves them as it found them: a
+    HullSubsystem's row whose object is now a PhaserSystem (the write would
+    change every fact the swap moves), and an answer the memo holds (the
+    forget would drop it: the next ask decides again). Returns (the row's
+    facts, the decisions count after a remembered ask)."""
+    from engine.appc.subsystems import HullSubsystem
+    from engine.appc.weapon_subsystems import PhaserSystem
+    sub = HullSubsystem("Armed facts")
+    sub.__class__ = PhaserSystem
+    _armed_facts.sub = sub            # released at the test's end
+    _h.weapon_kind_of_class(PhaserSystem)
+    return _facts_read()
+
+
+def _facts_read():
+    from engine.appc.weapon_subsystems import PhaserSystem
+    row = _h.combat_dump(_h.handle_of(_armed_facts.sub))
+    _h.weapon_kind_of_class(PhaserSystem)       # remembered: no decision
+    return ({k: row[k] for k in ("weapon_kind", "dmg_class", "power_kind",
+                                 "is_repair_bay", "warp_in_kind")},
+            _h.test_class_facts_counts()["decided"])
 
 
 def _armed_marks():
@@ -332,6 +361,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
                            "player_handle": -1})
     globals_ = _h.combat_dump_globals()
     assert globals_["player_handle"] == -1
+    # THE CLASS FACTS armed (a subsystem's registration bumps the part
+    # generation: before the part state).
+    facts = _armed_facts()
+    assert facts[0]["weapon_kind"] == 0     # the HullSubsystem's, not 1
     # THE PART STATE armed last (a feed's sweep above would trim it); its
     # ship's severed names armed in its row (no door may rewrite them).
     parts = _armed_parts()
@@ -380,6 +413,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _profiles_read() == profiles
     assert _h.combat_dump_globals() == globals_
     assert _h.combat_dump(_armed_parts.h)["art_detached"] == ["stale"]
+    assert _facts_read() == facts
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)
     _armed_parts.ship = None
@@ -393,6 +427,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.test_set_pending_frees_warn(None)
     _h.offmain_queue_clear()
     _armed_drain.owner = None
+    _armed_facts.sub = None
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 12),

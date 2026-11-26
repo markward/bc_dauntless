@@ -36,6 +36,7 @@
 #include "part_slots.h"
 #include "set_frames.h"
 #include "mirror_globals.h"
+#include "class_facts.h"
 #include "step_drivers.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
@@ -22662,6 +22663,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // THE MIRROR'S GLOBALS AND THE PLAYER (mirror_globals.h; T20 slice
     // 20-I3b).
     dauntless::host::mirror_globals::install(m);
+    // THE CLASS FACTS (class_facts.h; T20 slice 20-G5a).
+    dauntless::host::class_facts::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);

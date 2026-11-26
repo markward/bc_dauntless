@@ -109,7 +109,7 @@
 //                                         else whether it dropped something
 //                                         (the test reset)
 //   aitree_kind_of(type) -> int           the handler kind of a node type
-//                                         (below; native_combat._flags)
+//                                         (below; ai_native_objects.cc)
 //   aitree_object_of(handle) -> object    an AI row's live object (THE ROW
 //                                         TABLE, below)
 //   aitree_owned_counts() -> tuple        (row reads, row writes, descriptor

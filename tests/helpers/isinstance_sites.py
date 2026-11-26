@@ -40,6 +40,7 @@ WRAPPERS = {
     ("native/src/host/ships_native.cc", "isa"),
     ("native/src/host/collision_stops.cc", "is_chunk"),
     ("native/src/host/host_bindings.cc", "is_instance"),
+    ("native/src/host/class_facts.cc", "instance"),
 }
 
 

@@ -304,18 +304,40 @@ def test_a_cannon_push_closes_the_window_before_its_own_resolve(monkeypatch):
 def test_the_k1_refresh_closes_the_window_before_the_module_comparison(
         monkeypatch):
     """_refresh_stale_launches: the stale window's refresh runs FIRST (each
-    cannon re-pushed from the cache, its old module), THEN the sys.modules
-    comparison, which drops the re-imported script and re-pushes its
-    cannons. Spied by name on native_combat._weapon_kind (the C calls it per
-    Subsystem row), gated on the C site counters: a cannon is classified in
-    the refresh before the comparison has begun."""
+    cannon re-pushed from the cache, its cached params), THEN the
+    sys.modules comparison, which drops the re-imported script and re-pushes
+    its cannons, resolving it again. (T20 slice 20-G5a: the cannon test is
+    the C class facts' weapon kind, no longer native_combat._weapon_kind by
+    name, so the by-name spy there saw nothing. Re-anchored on the by-name
+    weapon_subsystems._resolve_pulse_module, gated on the C site counters:
+    a second cannon whose script the cache has forgotten resolves in the
+    REFRESH, before the comparison has begun; the cache's params for the
+    first are armed with a launch speed no module has, so the refresh's
+    re-push of it is seen in its ROW when the comparison's re-push resolves
+    its script again.)"""
     from engine.appc.properties import PulseWeaponProperty
     from engine.appc.weapon_subsystems import PulseWeapon
+    nosuch = "Tactical.Projectiles.NoSuchBolt"
     prop = PulseWeaponProperty("Pin cannon")
     prop.SetModuleName(DISRUPTOR)
     cannon = PulseWeapon("Pin cannon")
     cannon.SetProperty(prop)
-    real = _h.test_launch_cache()["pulse_modules"][DISRUPTOR]
+    prop2 = PulseWeaponProperty("Pin cannon 2")
+    prop2.SetModuleName(nosuch)
+    cannon2 = PulseWeapon("Pin cannon 2")
+    cannon2.SetProperty(prop2)
+    state = _h.test_launch_cache()
+    real = state["pulse_modules"][DISRUPTOR]
+    ok, speed, life = state["pulse_params"][DISRUPTOR]
+    armed = 123.25
+    assert ok and speed != armed and nosuch in state["pulse_params"]
+    params = {k: v for k, v in state["pulse_params"].items() if k != nosuch}
+    params[DISRUPTOR] = (ok, armed, life)
+    _h.test_launch_cache(set={
+        "tube": state["tube"], "pulse_modules": state["pulse_modules"],
+        "stale": state["stale"], "pulse_params": params})
+    row = _h.handle_of(cannon)
+    assert _h.combat_dump(row)["launch_speed"] == speed     # not yet pushed
     again = types.ModuleType(DISRUPTOR)
     again.__dict__.update({k: v for k, v in vars(real).items()
                            if not k.startswith("__")})
@@ -323,17 +345,21 @@ def test_the_k1_refresh_closes_the_window_before_the_module_comparison(
     nc.mark_pulse_stale()
     sites = _h.test_launch_cache()["sites"]
     calls = []
-    real_kind = nc._weapon_kind
+    real_resolve = ws._resolve_pulse_module
 
-    def kind(obj):
+    def resolve(script):
         s = _h.test_launch_cache()["sites"]
-        calls.append((obj is cannon, s["refresh_all"] - sites["refresh_all"],
-                      s["compare"] - sites["compare"]))
-        return real_kind(obj)
-    monkeypatch.setattr(nc, "_weapon_kind", kind)
+        calls.append((script, s["refresh_all"] - sites["refresh_all"],
+                      s["compare"] - sites["compare"],
+                      _h.combat_dump(row)["launch_speed"]))
+        return real_resolve(script)
+    monkeypatch.setattr(ws, "_resolve_pulse_module", resolve)
     _h.launch_refresh_stale_launches()
-    assert (True, 1, 0) in calls, calls          # the refresh, first
-    assert (True, 1, 1) in calls, calls          # the comparison's re-push
+    # The refresh first (the forgotten script resolved, the comparison not
+    # yet begun, the first cannon already re-pushed from the cache), then
+    # the comparison's re-push resolving the re-imported script again.
+    assert calls == [(nosuch, 1, 0, armed), (DISRUPTOR, 1, 1, armed)], calls
+    assert _h.combat_dump(row)["launch_speed"] == speed     # the real module's
     assert _h.test_launch_cache()["pulse_modules"][DISRUPTOR] is again
     assert _h.test_launch_cache()["stale"] is False
 

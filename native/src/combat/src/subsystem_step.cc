@@ -236,7 +236,7 @@ void shield_piece(SubsystemSession& s, Mirror& m, size_t i) {
 
 // ── The power piece (subsystem_step.h THE POWER PIECE) ───────────────────
 
-constexpr int64_t kPlant = 3;          // native_combat._power_kind
+constexpr int64_t kPlant = 3;          // class_facts.h power_kind
 constexpr int64_t kConsumerBase = 0;   // PoweredSubsystem's rules
 constexpr int64_t kConsumerTractor = 1;
 constexpr int64_t kConsumerCloak = 2;

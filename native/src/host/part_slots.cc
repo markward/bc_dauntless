@@ -934,6 +934,16 @@ int push_posed_c(PyObject* ship) { return as_c([&] { push_posed(ship); }); }
 
 int push_mount_order_c(PyObject* ship) { return as_c([&] { push_mount_order(ship); }); }
 
+int posed_flag_c(PyObject* ship) {
+    int flag = 0;
+    if (as_c([&] { flag = posed_flag(ship); }) < 0) return -1;
+    return flag;
+}
+
+int push_pose_table_c(PyObject* ship, std::int64_t h, int flag) {
+    return as_c([&] { push_pose_table(ship, h, flag, nullptr); });
+}
+
 int push_art_detached_c(PyObject* ship) { return as_c([&] { push_art_detached(ship); }); }
 
 void resolve_stale_parts(PyObject* ships) { resolve_stale(ships); }

@@ -290,7 +290,7 @@ def _glow_predicates_native(sub, depth=0) -> bool:
             if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
                     != native_combat._kind("Subsystem"):
                 return False
-    if 1 <= native_combat._weapon_kind_of_class(type(sub)) <= 7:
+    if 1 <= _h.weapon_kind_of_class(type(sub)) <= 7:
         if depth > 32:
             return False
         return all(_glow_predicates_native(c, depth + 1)

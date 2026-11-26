@@ -104,6 +104,17 @@ PyObject* slot_names_of(std::int64_t h);
 // severance's pushes).
 int push_posed_c(PyObject* ship);
 
+// The posed flag (the deleted `_posed_flag`): 1 while some part of `ship`
+// is drawn off its NIF pose, 0, or -1 with the error (class_facts.h's
+// has_posed_parts).
+int posed_flag_c(PyObject* ship);
+
+// _push_pose_table(ship, h, flag): row `h`'s pose table pushed (empty while
+// `flag` is 0), its names recorded (class_facts.h: `_push_extras`' step
+// after the class facts). No thread check of its own: its caller checked
+// first. 0, or -1 with the error.
+int push_pose_table_c(PyObject* ship, std::int64_t h, int flag);
+
 // push_art_detached(ship): the ship's severed part names (part_severance's
 // `_parts_detached`, None or a set of names) into its Object row (the
 // deleted native_combat.push_art_detached; T20 slice 20-I3b): THE

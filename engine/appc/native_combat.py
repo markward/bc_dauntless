@@ -167,6 +167,8 @@ _REQUIRED_BINDINGS = (
     # ROW REGISTRATION and THE PENDING LIST (row_register.h; T20 slice 20-E).
     "native_register", "combat_register_pending", "combat_push_pending",
     "combat_pending_clear",
+    # THE CLASS FACTS (class_facts.h; T20 slice 20-G5a).
+    "class_facts_write", "weapon_kind_of_class", "class_facts_forget",
     "combat_set_floats", "combat_get_scalar",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
@@ -600,11 +602,9 @@ def reset() -> None:
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
     _h.part_forget()
-    # Per-class caches: a class patched or re-based since must recompute.
-    _kind_by_type.clear()
-    _repair_bay_by_type.clear()
-    _power_kind_by_type.clear()
-    _dmg_classes.clear()
+    # Per-class answers: a class patched or re-based since must recompute
+    # (THE CLASS FACTS' memo, class_facts.h; T20 slice 20-G5a).
+    _h.class_facts_forget()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
     for k in _dmg_python:
@@ -905,8 +905,8 @@ def _kind(name: str) -> int:
 
 # The AiNode and Condition kind ids, resolved once (Stage 6a Task 2; our
 # design): a kind's id is the build's, fixed for the process (_kind_ids is
-# never cleared). _flags and _push_extras test these first, so an AI row
-# skips the Object-side kinds' lookups.
+# never cleared). _push_extras tests these first, so an AI row skips the
+# Object-side kinds' lookups.
 _ai_row_kinds: list = []
 
 
@@ -940,14 +940,6 @@ def _live(h: int) -> bool:
     except ValueError:
         return False
     return True
-
-
-def _call(obj, fn, *args) -> None:
-    """A mirror write: `fn(*args)`. A stale handle raises the binding's
-    ValueError (Stage 3e spec §2.2; our design): it is a test's bug (a
-    combat_clear without forget_rows), never a reason to drop `obj`'s
-    row. `obj` names the object the write is for."""
-    fn(*args)
 
 
 # Every value a setter refused (Stage 7b, spec 2026-11-18 §5.2, the Q4
@@ -1306,152 +1298,14 @@ drain = _h.combat_drain
 # The deleted _obj_id_findable hook was here.)
 
 
-#: Subsystem.weapon_kind by class, in isinstance order (a bank is not a
-#: system: PhaserBank derives from WeaponSystem, not PhaserSystem).
-_WEAPON_KINDS = None
-_kind_by_type: dict = {}
-
-
-def _weapon_kind(obj) -> int:
-    return _weapon_kind_of_class(type(obj))
-
-
-def _weapon_kind_of_class(cls) -> int:
-    global _WEAPON_KINDS
-    k = _kind_by_type.get(cls)
-    if k is None:
-        if _WEAPON_KINDS is None:
-            from engine.appc import weapon_subsystems as ws
-            _WEAPON_KINDS = ((ws.PhaserSystem, 1), (ws.PulseWeaponSystem, 2),
-                             (ws.TractorBeamSystem, 3), (ws.TorpedoSystem, 4),
-                             (ws.PhaserBank, 5), (ws.PulseWeapon, 6),
-                             (ws.TractorBeam, 7), (ws.TorpedoTube, 8))
-        k = 0
-        for klass, kind in _WEAPON_KINDS:
-            if issubclass(cls, klass):
-                k = kind
-                break
-        _kind_by_type[cls] = k
-    return k
-
-
-# THE POSED FLAG (the deleted `_posed_flag`: 1 while some part of the ship
-# is drawn off its NIF pose) is C: native/src/host/part_slots.h,
-# `_h.part_posed_flag(ship)` (T20 slice 20-I3a).
-
-
-def _flags(obj, h) -> dict:
-    k = h >> _KIND_SHIFT
-    if k == _kind("Object"):
-        from engine.appc.nebula import MetaNebula
-        from engine.appc.objects import DamageableObject
-        from engine.appc.ships import ShipClass
-        # Class facts, by what the class IS (Stage 3e spec §3; the Appc
-        # contract: no override and no patch is obeyed, and nothing here
-        # calls Python). They stand in for the old implements() flags,
-        # which in the engine reduced to these (the class scan,
-        # tests/unit/test_stage3e_class_facts.py): GetSensorSubsystem,
-        # GetCloakingSubsystem and GetShields are ShipClass's alone, and
-        # IsDead is DamageableObject's.
-        # The rock flag is no class fact: the record's own (rocks_native.h
-        # THE FLAG; C runtime phase 2 Task 12), written by C, never here.
-        return {
-            "is_meta_nebula": int(isinstance(obj, MetaNebula)),
-            # The native nebula tracker visits every MetaNebula (its own
-            # body; Ruling OVR-1 retired R5's override check, AUD-3).
-            "nebula_stock": int(isinstance(obj, MetaNebula)),
-            # 0: the target reads dead in K1/K2/K3 (a Planet's IsDead is
-            # TGObject's truthy stub in Python); the firing ship hands back.
-            "is_damageable": int(isinstance(obj, DamageableObject)),
-            "has_posed_parts": (_h.part_posed_flag(obj)
-                                if isinstance(obj, ShipClass) else 0),
-            # K2's shields_block, the sensor getters, the render feed's
-            # items and the native hit all answer for a ShipClass only.
-            "is_ship_class": int(isinstance(obj, ShipClass)),
-            # Weapon.FireDumb's warp-in hold (K1's native dumb fire).
-            "arriving": _h.warp_arriving_flag(obj),
-            # The native radiation driver's and warp-state step's warp
-            # engine lookup and the native defensive-cloak controller's
-            # getters read the record, whatever the class overrides
-            # (Ruling OVR-1 retired R5's override checks, AUD-3): always 1.
-            "warp_lookup_stock": 1,
-            "def_ship_stock": 1,
-            # The native warp-state step's hold and guards read the record
-            # and write the store for any ShipClass, whatever its class
-            # overrides (Ruling OVR-1/OVR-3 retired R5's override check).
-            "warp_hold_stock": int(isinstance(obj, ShipClass)),
-        }
-    if k == _kind("Subsystem"):
-        # has_shields is not here: the mirror derives it from _max_shields.
-        return {"weapon_kind": _weapon_kind(obj),
-                # The condition chain's rules for this class (damage).
-                "dmg_class": _dmg_class(type(obj)),
-                # The native power piece's rules for this class.
-                "power_kind": _power_kind(type(obj)),
-                # The native repair piece runs this class's Update.
-                "is_repair_bay": _is_repair_bay(type(obj)),
-                # The native radiation driver's IsWarping reads the record
-                # (Ruling OVR-1, AUD-3): always 1.
-                "is_warping_stock": 1,
-                # The native warp-state step's bodies: what the class IS.
-                "warp_in_kind": _warp_in_kind(type(obj))}
-    return {}
-
-
-def _warp_in_kind(cls) -> int:
-    """The native warp-state step's class fact for a subsystem class (native
-    App layer Stage 4d Task 5): 0 for a class that is not a
-    WarpEngineSubsystem (the step's isinstance check passes it over), 1 for
-    one. By what the class IS: the step runs its own C body and constants,
-    whatever a subclass overrides or a patch assigns (Ruling OVR-1 retired
-    R5's override check and its value 2, AUD-3)."""
-    from engine.appc import subsystems
-    return int(issubclass(cls, subsystems.WarpEngineSubsystem))
-
-
-_repair_bay_by_type: dict = {}
-
-
-def _is_repair_bay(cls) -> int:
-    """1 for a RepairSubsystem class (the native repair piece,
-    subsystem_step.h THE REPAIR PIECE), by what the class IS: a subclass's
-    own override is not honoured (spec §3 "Mods and patches (Part A)")."""
-    k = _repair_bay_by_type.get(cls)
-    if k is None:
-        from engine.appc.subsystems import RepairSubsystem
-        k = _repair_bay_by_type[cls] = int(issubclass(cls, RepairSubsystem))
-    return k
-
-
-_POWER_KINDS = None
-_power_kind_by_type: dict = {}
-
-
-def _power_kind(cls) -> int:
-    """Which power rules a subsystem class has, for the native power piece
-    (subsystem_step.h THE POWER PIECE): 3 a plant (PowerSubsystem.Update),
-    2 the cloak's rules (draw from the reserve while trying to cloak), 1 the
-    tractor's (a firing beam wanted, then PoweredSubsystem's draw), 0
-    PoweredSubsystem's draw,
-    -1 none (not a consumer: the pump hands such a ship's piece to Python).
-    By what the class IS: a subclass's own override of those methods is not
-    honoured (spec §3 "Mods and patches (Part A)")."""
-    global _POWER_KINDS
-    k = _power_kind_by_type.get(cls)
-    if k is None:
-        if _POWER_KINDS is None:
-            from engine.appc import subsystems as ss
-            from engine.appc import weapon_subsystems as ws
-            _POWER_KINDS = ((ss.PowerSubsystem, 3), (ss.CloakingSubsystem, 2),
-                            (ws.TractorBeamSystem, 1),
-                            (ss.PoweredSubsystem, 0))
-        k = -1
-        for klass, kind in _POWER_KINDS:
-            if issubclass(cls, klass):
-                k = kind
-                break
-        _power_kind_by_type[cls] = k
-    return k
+# THE CLASS FACTS are C since T20 slice 20-G5a (native/src/host/
+# class_facts.h; decision G5-1): the deleted `_flags` (an Object row's
+# isinstance facts, a Subsystem row's per-type answers) and its per-class
+# functions (`_weapon_kind_of_class`, `_warp_in_kind`, `_is_repair_bay`,
+# `_power_kind`, `_dmg_class`) with their caches, frozen in
+# tests/helpers/oracle_class_facts.py. `_push_extras`' first statement
+# writes them; `_h.weapon_kind_of_class(cls)` answers a class's weapon kind;
+# reset() empties their memo (`_h.class_facts_forget`).
 
 
 # push_posed_parts (the ship's has_posed_parts flag and its pose table,
@@ -1555,16 +1409,14 @@ push_arriving = _h.warp_push_arriving
 
 
 def _push_extras(obj, h) -> None:
-    flags = _flags(obj, h)
-    for name, v in flags.items():
-        _call(obj, _h.combat_set_i, h, _fid(name), v)
+    # The row's class facts, then a ship's pose table (C: class_facts.h;
+    # the deleted `_flags` loop and its pose table push, T20 slice 20-G5a).
+    _h.class_facts_write(obj, h)
     k = h >> _KIND_SHIFT
     ai_node, condition = _ai_kinds()
     if k == ai_node or k == condition:
         return      # an AI row has no extras past its flags
     if k == _kind("Object"):
-        if flags.get("is_ship_class") and _h.handle_of(obj) is not None:
-            _h.part_push_pose_table(obj, h, flags["has_posed_parts"])
         # Articulation's inputs (Stage 3c Task 11): the severed parts, and
         # the player handle when this row is the player's. The leaf and the
         # pose state are the record's members (C runtime phase 2 Task 16):
@@ -1621,7 +1473,7 @@ def _push_all(obj, h) -> None:
     # (Stage 5c, spec §3.2 item 3; test_ai_tree_construction_calls).
     if (_h.handle_of(obj) is not None and (h >> _KIND_SHIFT) not in _ai_kinds()
             and (h >> _KIND_SHIFT) == _kind("Subsystem")
-            and _weapon_kind(obj) == 6):
+            and _h.weapon_kind_of_class(type(obj)) == 6):
         _h.launch_push_pulse(obj)
 
 
@@ -2103,7 +1955,7 @@ def _sdk_leaf(weapon, kinds):
     _require_live()
     h = _h.handle_of(weapon)
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem") \
-            or _weapon_kind_of_class(type(weapon)) not in kinds:
+            or _h.weapon_kind_of_class(type(weapon)) not in kinds:
         _k1_no_fire("no_row", "a weapon with no mirror row")
         return None
     return h
@@ -2123,7 +1975,7 @@ def k1_dumb_fire(tube) -> None:
     hold, its own Fire(None, None): native for every fire-control kind, and
     a Weapon subclass that never implemented Fire still raises
     NotImplementedError (loud)."""
-    if _weapon_kind_of_class(type(tube)) != 8:
+    if _h.weapon_kind_of_class(type(tube)) != 8:
         from engine.appc import weapon_subsystems as ws
         if not ws._dewarp_blocks_fire(tube):    # the warp-in hold, as a tube's
             tube.Fire(target=None, offset=None)
@@ -2188,7 +2040,8 @@ def k1_can_fire(weapon) -> int:
     if h is None:
         return 0
     from engine.appc import weapon_subsystems as ws
-    now = ws._game_time() if _weapon_kind(weapon) == 8 else 0.0
+    now = ws._game_time() if _h.weapon_kind_of_class(type(weapon)) == 8 \
+        else 0.0
     try:
         ok, clear = _h.combat_k1_can_fire(h, now)
     except ValueError:
@@ -2531,39 +2384,15 @@ run_k3 = _h.combat_k3_run
 # (no ship rules: damage.h THE SHIP RULES, C runtime phase 2 Task 12; the
 # kernels K2/K3 refuse such a target). Only ShipSubsystem and WeaponSystem define
 # the predicates. No instance attribute is looked for either (Stage 3d spec
-# §4.3, the Appc contract: the instance-patch gate is deleted).
-
-_dmg_stock = None
-_dmg_classes: dict = {}
-
-
-def _dmg_snapshot() -> dict:
-    """The stock classes the class flags are read against, imported once."""
-    global _dmg_stock
-    if _dmg_stock is None:
-        from engine.appc.weapon_subsystems import WeaponSystem
-        _dmg_stock = {"aggregate": WeaponSystem}
-    return _dmg_stock
+# §4.3, the Appc contract: the instance-patch gate is deleted). The flags
+# are THE CLASS FACTS, C (class_facts.h; T20 slice 20-G5a).
 
 
 def damage_snapshot_stock() -> None:
-    """host_loop: import the stock classes the
-    damage class flags are read against."""
-    _dmg_snapshot()
-
-
-def _dmg_class(cls) -> int:
-    """dmg_class for a ShipSubsystem class: DMG_LEAF or DMG_AGGREGATE
-    (cached per class until reset())."""
-    hit = _dmg_classes.get(("sub", cls))
-    if hit is None:
-        hit = _dmg_classes[("sub", cls)] = _dmg_class_of(cls)
-    return hit
-
-
-def _dmg_class_of(cls) -> int:
-    st = _dmg_snapshot()
-    return DMG_AGGREGATE if issubclass(cls, st["aggregate"]) else DMG_LEAF
+    """host_loop: import the stock classes the damage class facts are read
+    against (THE CLASS FACTS read the aggregate class, WeaponSystem, once
+    per process at their first decision: class_facts.h)."""
+    from engine.appc import weapon_subsystems  # noqa: F401
 
 
 # ── Native damage: the callers (spec 2026-11-02-native-damage §3 goal 4) ─────

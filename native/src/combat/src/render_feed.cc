@@ -30,7 +30,7 @@ constexpr double kFlickerFloor = 0.05;
 constexpr int64_t kCloakDecloaked = 0;
 constexpr int64_t kCloakCloaking = 1;
 constexpr int64_t kCloakCloaked = 2;
-// native_combat._power_kind: the class flags this file accepts.
+// class_facts.h power_kind (the host's class facts): the values this file accepts.
 constexpr int64_t kPowerKindCloak = 2;
 constexpr int64_t kPowerKindPlant = 3;
 
@@ -361,7 +361,7 @@ double glow_edge(int8_t prev, int8_t cur, double prev_time, double now) {
 // "GetPowerPercentageWanted") and sub.GetPowerPercentageWanted() == 0.0`.
 // Only PoweredSubsystem defines that getter (the getter gate sends a class
 // defining its own to Python), so it is implemented exactly by the
-// PoweredSubsystem classes: native_combat._power_kind 0-2 (3 is
+// PoweredSubsystem classes: class_facts.h power_kind 0-2 (3 is
 // PowerSubsystem, a ShipSubsystem; -1 not a consumer). The stock getter
 // returns _power_percentage_wanted.
 bool power_off(const SubsystemRow& sub) {

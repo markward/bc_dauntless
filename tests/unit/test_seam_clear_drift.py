@@ -98,6 +98,9 @@ ALLOWLIST = {
     "art_force_state_poses": "the SPV's forced poses: per ship record",
     # The bare `test_` bindings (T20 slice 20-F2 fix round 1, review Y I-2).
     # Reads and pure calls:
+    "test_class_facts_counts": "a counter read",
+    "test_class_facts_of_class": "a read (the class facts' per-type answers; their "
+                                 "memo is a cache, emptied by native_combat.reset())",
     "test_drain_sites": "a counter read",
     "test_feed_ctx": "a read",
     "test_globals_keys": "a read of the static table",

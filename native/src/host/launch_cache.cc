@@ -15,6 +15,7 @@
 #include <pybind11/pybind11.h>
 
 #include "callout.h"
+#include "class_facts.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
 #include "kernel_drivers.h"
@@ -201,11 +202,13 @@ Row row_at(PyObject* rows, Py_ssize_t i) {
     return Row{static_cast<std::int64_t>(h), std::move(hv[1])};
 }
 
-// native_combat._weapon_kind(obj) == 6 (a pulse cannon), by name.
-bool is_pulse_cannon(Host& h, PyObject* obj) {
-    Ref k = call_global(h.nc_d, nm("_weapon_kind"), {obj});
-    Ref six = int_of(6);
-    return rich(k.p, six.p, Py_EQ);
+// The weapon kind of obj's type is 6 (a pulse cannon): THE CLASS FACTS'
+// per-type answer, C (class_facts.h; T20 slice 20-G5a: no longer
+// native_combat._weapon_kind by name).
+bool is_pulse_cannon(PyObject* obj) {
+    const int k = dauntless::host::class_facts::weapon_kind_of(obj);
+    if (k < 0) throw py::error_already_set();
+    return k == 6;
 }
 
 // isinstance(prop, engine.appc.properties.WeaponSystemProperty), the class
@@ -350,7 +353,7 @@ void refresh_all(Host& h) {
     for (Py_ssize_t i = 0; i < n; ++i) {
         Row r = row_at(rows.p, i);
         if (handle_of(r.obj.p) != r.h) continue;
-        if (of_kind(r.h, cb::Kind::Subsystem) && is_pulse_cannon(h, r.obj.p))
+        if (of_kind(r.h, cb::Kind::Subsystem) && is_pulse_cannon(r.obj.p))
             push_pulse_body(h, r.obj.p);
         else if (of_kind(r.h, cb::Kind::Ammo))
             push_ammo_body(h, r.obj.p);
@@ -553,7 +556,7 @@ void refresh_stale_launches_body(Host& h) {
     for (Py_ssize_t i = 0; i < n; ++i) {
         Row r = row_at(rows.p, i);
         if (handle_of(r.obj.p) != r.h || !of_kind(r.h, cb::Kind::Subsystem)) continue;
-        if (!is_pulse_cannon(h, r.obj.p)) continue;
+        if (!is_pulse_cannon(r.obj.p)) continue;
         Ref script = module_script(r.obj.p);
         const int in = PySet_Contains(stale_set.p, script.p);
         if (in < 0) throw py::error_already_set();

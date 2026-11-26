@@ -77,6 +77,7 @@ set(HOST_BINDINGS_SOURCES
     part_slots.cc
     set_frames.cc
     mirror_globals.cc
+    class_facts.cc
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc
@@ -311,6 +312,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     part_slots.cc
     set_frames.cc
     mirror_globals.cc
+    class_facts.cc
     combat_drain.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)

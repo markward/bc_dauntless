@@ -27,8 +27,8 @@
 // import, its photon fallback, its own memo `_projectile_modules` and its
 // once-log gate) and _resolve_pulse_module(script); the module a cached
 // launch carries is read from weapon_subsystems._projectile_modules by
-// name. Also by name: native_combat._weapon_kind(obj) (the pulse cannon
-// test, the class rule and its per-class cache), engine.appc.properties.
+// name. (The pulse cannon test is THE CLASS FACTS' weapon kind, C:
+// class_facts.h; T20 slice 20-G5a.) Also by name: engine.appc.properties.
 // WeaponSystemProperty (the slot-0 isinstance), App.g_kModelPropertyManager
 // (its `_local` / `_global` stores) and native_combat._enabled (read in
 // place). A pulse cannon's script is weapons_native.h module_script

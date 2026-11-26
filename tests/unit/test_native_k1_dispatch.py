@@ -724,21 +724,28 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
 
 def test_reset_clears_the_per_class_caches(monkeypatch):
     """nc.reset() forgets every per-class answer (the weapon kind), so a
-    class re-based between two runs is judged afresh."""
-    assert nc._weapon_kind_of_class(ws.PhaserBank) == 5
-    assert ws.PhaserBank in nc._kind_by_type
+    class re-based between two runs is judged afresh. (T20 slice 20-G5a:
+    the answers are THE CLASS FACTS' memo, C -- class_facts.h; a decision
+    is counted by test_class_facts_counts.)"""
+    def decided():
+        return _h.test_class_facts_counts()["decided"]
+    assert _h.weapon_kind_of_class(ws.PhaserBank) == 5
+    d = decided()
+    assert _h.weapon_kind_of_class(ws.PhaserBank) == 5
+    assert decided() == d                   # remembered
     nc.reset()
-    assert ws.PhaserBank not in nc._kind_by_type
+    assert _h.weapon_kind_of_class(ws.PhaserBank) == 5
+    assert decided() == d + 1               # forgotten: decided again
 
 
 def test_reset_lets_go_of_a_class_the_field_caches_saw():
-    """nc.reset() drops the class-keyed caches (`_repair_bay_by_type`,
-    `_power_kind_by_type`; the descriptor field caches went with the
-    descriptors, T20 slice 20-G1) too, so a class a test defined
-    is freed once the test is done with it. A strong key there kept a
+    """No per-class answer keeps a class alive, so a class a test defined
+    is freed once the test is done with it. A strong key there (the deleted
+    `_repair_bay_by_type` / `_power_kind_by_type`, until reset()) kept a
     test-local PhaserSystem subclass alive for the rest of the process,
     where every later `WeaponSystem.__subclasses__()` walk saw it
-    (tests/unit/test_subsystem_obj_type.py's classification check)."""
+    (tests/unit/test_subsystem_obj_type.py's classification check). (T20
+    slice 20-G5a: THE CLASS FACTS' memo holds no class at all.)"""
     import gc
     import weakref
 
@@ -746,8 +753,7 @@ def test_reset_lets_go_of_a_class_the_field_caches_saw():
         pass
 
     # The subsystem stage's per-class answers (phase 6 A1) key it too.
-    nc._is_repair_bay(Local)
-    nc._power_kind(Local)
+    _h.test_class_facts_of_class(Local)
     gone = weakref.ref(Local)
     del Local
     nc.reset()

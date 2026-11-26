@@ -247,10 +247,12 @@ def _seq(calls):
 # The bindings that write native state (the rest -- dumps, gets, the
 # drain's session checks -- only read, and reads are not this file's topic).
 # set_index_write_contacts: the Set row's ids, written natively (Stage 7d
-# Task 3; push_set_members' only binding call).
+# Task 3; push_set_members' only binding call). class_facts_write: a row's
+# class facts, written natively (T20 slice 20-G5a: the deleted `_flags`
+# loop's combat_set_i calls).
 _WRITE_PREFIXES = ("combat_set", "combat_push", "combat_register",
                    "combat_unregister", "combat_coll_set", "combat_torp_set",
-                   "set_index_write_contacts")
+                   "set_index_write_contacts", "class_facts_write")
 
 
 def _writes(calls):
