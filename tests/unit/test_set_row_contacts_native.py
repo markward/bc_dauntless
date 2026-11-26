@@ -147,7 +147,10 @@ def test_the_written_ids_equal_the_old_members_output():
         pSet.AddObjectToSet(s, "W%d" % i)
     pSet.AddObjectToSet(ships[0], "again")     # a second identifier
     pSet.AddObjectToSet(_nebula("WN"), "WN")
-    _h.combat_set_ids(_slot(pSet), nc._fid("ships"), [])
+    # (The row is not emptied first any more: the generic id-list writer
+    # that did is gone, T20 slice 20-G5b, and the Set rows' test put names
+    # no id list. The doors above wrote the contacts; the explicit write
+    # below must leave them equal.)
     _h.set_index_write_contacts(pSet)
     assert _row(pSet) == _expected(pSet)
     assert _row(pSet)[0] == [_slot(s) for s in ships]

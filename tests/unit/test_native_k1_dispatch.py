@@ -990,17 +990,16 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         check(torps, _hexes3(held))
 
         # A firing ship that is not a ShipClass: Python's probe found no
-        # is_using_target_offset, so it read the held offset -- even when
-        # the row's manual-aim fields say otherwise.
+        # is_using_target_offset, so it read the held offset. (The "even
+        # when the row's manual-aim fields say otherwise" half poked them
+        # through the deleted generic writers, T20 slice 20-G5b: they are a
+        # ShipClass's record members, which no writer sets on another
+        # object's row.)
         hulk = DamageableObject()
         assert handle_of(hulk) is not None
         system = ws.TorpedoSystem("hulk torps")
         _sm.put(system, _parent_ship=hulk)
         assert system.GetParentShip() is hulk
-        hh = handle_of(hulk)
-        _h.combat_set_i(hh, nc._fid("_use_target_offset"), 1)
-        _h.combat_set_fv(hh, nc._fid("_manual_target_offset"),
-                         [9.0, 9.0, 9.0])
         _sm.put(system, _held_offset=held)
         check(system, _hexes3(held))
         _sm.put(system, _held_offset=None)
@@ -1798,9 +1797,10 @@ def test_launch_modules_are_released_when_their_rows_go(monkeypatch):
         h = handle_of(row)
         forget_row(row)
         assert sys.getrefcount(mod) == held - 1, row
-        # A handle no longer live takes no module: nothing would free it.
-        _h.combat_set_launch_module(h, mod)
-        assert sys.getrefcount(mod) == held - 1, row
+        # (A handle no longer live took no module through the deleted
+        # TEST-ONLY combat_set_launch_module; T20 slice 20-G5b: the engine
+        # hands the store a live row's handle only, so that guard is
+        # unreachable.)
 
 
 def test_native_dumb_fire_matches_python(monkeypatch):

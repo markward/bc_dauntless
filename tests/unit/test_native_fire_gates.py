@@ -575,13 +575,14 @@ def test_stub_is_dead_ship_falls_back(world):
     bank = w.phasers[0]
     parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
-    _h.combat_set_i(_slot(w.galaxy), nc._fid("is_damageable"), 0)
+    from tests.helpers import class_fact_patch
+    class_fact_patch.write_without(w.galaxy, "is_damageable")
     with pytest.raises(ValueError):
         _native(bank, 1.0)
     # Parent off returns before the ship is read, as in Python.
     parent.TurnOff()
     assert tuple(_native(bank, 1.0)) == (False, False)
-    _h.combat_set_i(_slot(w.galaxy), nc._fid("is_damageable"), 1)
+    class_fact_patch.write(w.galaxy)
     parent.TurnOn()
     _native(bank, 1.0)
 

@@ -186,18 +186,10 @@ def test_a_row_less_ship_is_refused_and_left_out():
     _assert_all_fields(a, buf)
 
 
-def test_a_non_tgpoint3_velocity_row_is_skipped():
-    """A row whose _velocity is not a TGPoint3 (state 2) has no velocity the
-    buffer can hold, so it is left out; its neighbours stay. Python can no
-    longer write one (the owned field's setter raises TypeError, Stage 3c),
-    so the state is set in the row directly."""
-    pSet, a, b = _scene()
-    ship_members.put(b, _stationary=True)        # immobile: motion passes it over untouched
-    _h.combat_set_i(handle_of(b), nc._fid("_velocity_state"), 2)
-    native_motion.tick_all_ship_motion(DT)
-    _, buf = _published()
-    assert handle_of(b) not in buf
-    assert handle_of(a) in buf
+# (test_a_non_tgpoint3_velocity_row_is_skipped retired, T20 slice 20-G5b:
+# its state-2 velocity row was made only by the deleted generic combat_set_i;
+# no writer makes one (the velocity setters and the member write refuse what
+# the row cannot hold), so the publish's skip of it is unreachable.)
 
 
 def test_reset_clears_the_buffer():

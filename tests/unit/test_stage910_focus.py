@@ -426,15 +426,14 @@ def test_dispatch_lost_focus_off_the_main_thread_is_refused(monkeypatch):
     leaf = _leaf(_Hooks("leaf", log), "leaf")
     ai_driver.tick_ai(leaf, 0.0)
     del log[:]
-    fid = nc._fid("ain_has_focus")
-    code = nc._push_code("PUSH_INT")
+    key = "ain_has_focus"
     main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         ai_driver._dispatch_lost_focus(leaf)
     assert log == []
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1
+    assert _h.combat_dump(handle_of(leaf))[key] == 1
     assert leaf.HasFocus()
 
 

@@ -317,7 +317,7 @@ def test_set_frame_rejects_a_bad_profile_handle():
     nc.configure({})
     pSet = _set()
     with pytest.raises(ValueError):
-        _h.combat_set_frame(_slot(pSet), _slot(pSet), ZERO, ZERO)
+        _h.test_set_row_put(pSet, profile_frame=(_slot(pSet), ZERO, ZERO))
 
 
 # ── Dials and constants ──────────────────────────────────────────────────────
@@ -381,9 +381,10 @@ def test_dials_push_on_step_and_reset(monkeypatch):
     _assert_globals_match_python()
 
 
-def test_set_globals_rejects_unknown_keys():
-    with pytest.raises(ValueError):
-        _h.combat_set_globals({"no_such_dial": 1.0})
+# (test_set_globals_rejects_unknown_keys retired with combat_set_globals,
+# T20 slice 20-G5b: the globals' one store is the engine's push, whose
+# unknown-key refusal test_mirror_globals_native.py's
+# test_every_key_is_checked_after_every_read_before_any_store pins.)
 
 
 # ── Resync ───────────────────────────────────────────────────────────────────

@@ -217,11 +217,20 @@ def test_an_unattributable_steer_point_is_refused(world):
     offset -- unattributed): refused (steer_point), named once in DONE's
     refused_new; the torpedo flies on its own velocity with no guide write
     and no `_mount_key`."""
+    # The entry: a mounted subsystem with no row (row-less via forget_rows,
+    # 3e Task 6), pushed by the engine's own mount-order push (T20 slice
+    # 20-G5b: the generic combat_set_mount_order is gone).
+    from engine.appc.subsystems import SensorSubsystem
+    from tests.helpers.rowless import forget_row
     w = world
+    sensor = SensorSubsystem("Unnamed")
+    w.x.SetSensorSubsystem(sensor)
+    forget_row(sensor)
+    nc.push_mount_order(w.x)
+    assert _h.combat_dump(_slot(w.x))["mount_order"][0] == \
+        nc.REF_UNREPRESENTABLE
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.x)
     t.SetTargetOffset(TGPoint3(1.0, 0.0, 0.0))
-    order = _h.combat_dump(_slot(w.x))["mount_order"]
-    _h.combat_set_mount_order(_slot(w.x), [-2] + list(order))
     assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)

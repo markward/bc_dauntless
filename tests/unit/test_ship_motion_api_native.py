@@ -414,24 +414,33 @@ class _MovesThenWrites:
 def test_set_velocity_reads_the_drift_of_the_moved_row():
     ship = ShipClass()
     h = _h.handle_of(ship)
-    v = _MovesThenWrites(ship, lambda: _h.combat_set_fv(
-        _h.handle_of(ship), _nc._fid("_drift_velocity"), [9.0, 9.0, 9.0]),
-        xyz=(1.0, 2.0, 3.0))
+    v = _MovesThenWrites(ship, lambda: ship_members.put(
+        ship, _drift_velocity=TGPoint3(9.0, 9.0, 9.0)), xyz=(1.0, 2.0, 3.0))
     ship.SetVelocity(v)
     assert v.mover.moved and _h.handle_of(ship) == h
     # The drift snapshot stood (written after the move): it takes the vector.
-    assert _h.combat_get_vec(h, _nc._fid("_drift_velocity")) == (1.0, 2.0, 3.0)
+    assert _h.combat_dump(h)["_drift_velocity"] == (1.0, 2.0, 3.0)
+
+
+def _put_seen(ship, **members):
+    """ship_members.put, each member then read back from the row: a write
+    the put skipped would leave the re-fetch it serves unseen."""
+    ship_members.put(ship, **members)
+    row = _h.combat_dump(_h.handle_of(ship))
+    for k, v in members.items():
+        got = row[k]
+        want = list(v) if k == "_motion_vel" else (v.x, v.y, v.z)
+        assert (list(got) if k == "_motion_vel" else got) == want, (k, got)
 
 
 def test_no_thrust_drops_the_motion_vector_of_the_moved_row():
     ship = ShipClass()
     h = _h.handle_of(ship)
-    fid = _nc._fid("_motion_vel")
-    drop = _MovesThenWrites(ship, lambda: _h.combat_set_floats(
-        _h.handle_of(ship), fid, [1.0, 0.0, 0.0, 1.0]))
+    drop = _MovesThenWrites(ship, lambda: _put_seen(
+        ship, _motion_vel=(1.0, 0.0, 0.0, 1.0)))
     _h.motion_no_thrust(ship, drop)
     assert drop.mover.moved
-    assert _h.combat_get_floats(h, fid) == ()
+    assert _h.combat_dump(h)["_motion_vel"] == []
 
 
 # ── A6-1 fix round 1 (I1, I3): every re-fetch site of ship_motion_native.cc
@@ -482,11 +491,9 @@ def _twin(cav=None, motion_vel=None):
     ship = ShipClass()
     ship.SetImpulseEngineSubsystem(_engine(**_SLOW))
     if cav is not None:
-        _h.combat_set_fv(_h.handle_of(ship), _nc._fid("_current_angular_velocity"),
-                         list(cav))
+        _put_seen(ship, _current_angular_velocity=TGPoint3(*cav))
     if motion_vel is not None:
-        _h.combat_set_floats(_h.handle_of(ship), _nc._fid("_motion_vel"),
-                             list(motion_vel))
+        _put_seen(ship, _motion_vel=tuple(motion_vel))
     return ship
 
 
@@ -497,20 +504,18 @@ def _moving_write(ship, cav=None, motion_vel=None, switch=True):
 
     def hook():
         mover._move()
-        h = _h.handle_of(ship)
         if switch:
             ship.SetImpulseEngineSubsystem(_engine(**_SLOW))
         if cav is not None:
-            _h.combat_set_fv(h, _nc._fid("_current_angular_velocity"), list(cav))
+            _put_seen(ship, _current_angular_velocity=TGPoint3(*cav))
         if motion_vel is not None:
-            _h.combat_set_floats(h, _nc._fid("_motion_vel"), list(motion_vel))
+            _put_seen(ship, _motion_vel=tuple(motion_vel))
     return mover, hook
 
 
 def _motion_state(ship):
-    h = _h.handle_of(ship)
-    return (_h.combat_get_vec(h, _nc._fid("_current_angular_velocity")),
-            _h.combat_get_floats(h, _nc._fid("_motion_vel")))
+    row = _h.combat_dump(_h.handle_of(ship))
+    return (row["_current_angular_velocity"], row["_motion_vel"])
 
 
 _CAV = (0.01, 0.0, 0.0)
@@ -560,7 +565,7 @@ def test_helm_fly_reads_the_moved_motion_vector_after_the_rotation_write():
     assert mover.moved
     twin = ShipClass()
     twin.SetImpulseEngineSubsystem(_engine(0.28, 0.12, 6.3, 1.5))
-    _h.combat_set_floats(_h.handle_of(twin), _nc._fid("_motion_vel"), list(mv))
+    _put_seen(twin, _motion_vel=tuple(mv))
     assert out == _h.helm_fly(twin, 1.0 / 60.0, *_FLY)
     assert _motion_state(ship) == _motion_state(twin)
 

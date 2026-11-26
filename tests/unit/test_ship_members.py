@@ -500,20 +500,12 @@ def test_a_law_value_the_record_cannot_hold_raises_and_writes_nothing(case):
     assert (_texts(ship), repr(sorted(_dump(ship).items()))) == before
 
 
-def test_an_unset_body_rate_reads_attribute_error_and_an_odd_point_type_error():
-    """The record's point states only a direct native write makes: an unset
-    body rate reads AttributeError (it is not optional; an unset drift or
-    fraction is None), an unrepresentable point TypeError, saying so."""
-    ship = ShipClass_Create("Probe")
-    h = _h.handle_of(ship)
-    _h.combat_set_fv(h, native_combat._fid("_current_angular_velocity"), [])
-    with pytest.raises(AttributeError, match="_current_angular_velocity"):
-        ship_members.get(ship, "_current_angular_velocity")
-    for name in _MOTION2[:3]:
-        _h.combat_set_fv(h, native_combat._fid(name), [0.0, 0.0, 0.0, 0.0])
-        with pytest.raises(TypeError,
-                           match="%s is unrepresentable" % name):
-            ship_members.get(ship, name)
+# (test_an_unset_body_rate_reads_attribute_error_and_an_odd_point_type_error
+# retired, T20 slice 20-G5b: only the deleted generic combat_set_fv made
+# those row states; no writer makes them for a ship -- its row starts the
+# rate set, its member write refuses None for the rate and anything the
+# record cannot hold for every point -- so the reads' refusals are
+# unreachable.)
 
 
 def test_a_law_write_lands_on_its_row_after_the_value_moved_it():

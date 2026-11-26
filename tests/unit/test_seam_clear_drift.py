@@ -141,6 +141,8 @@ ALLOWLIST = {
                                 "and its row's transit flag: no process "
                                 "state; gone with the ship and its row "
                                 "(forget_rows)",
+    "test_set_row_put": "one Set row's own members: no process state; gone "
+                        "with the set and its row (forget_rows)",
 }
 
 

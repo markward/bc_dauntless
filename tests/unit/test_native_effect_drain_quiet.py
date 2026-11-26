@@ -37,7 +37,8 @@ pytestmark = pytest.mark.skipif(_h is None, reason="native module not built")
 
 from engine.appc import effect_queue as eq  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from tests.helpers.row_read import get_i  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers.row_read import get as get_row  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -220,7 +221,7 @@ def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     _stub_all(monkeypatch, log)     # FIRE_SOUND's body is native (Task 11)
     ship = _ship()
     h = handle_of(ship)
-    _h.combat_set_i(h, nc._fid("obj_deleted"), 1)
+    obj_members.put(ship, obj_deleted=1)
     assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
     eq.post(eq.SUBSYS_EVENT, ship.GetSensorSubsystem(), 1)
@@ -241,7 +242,7 @@ def test_a_parked_mark_carries_into_the_next_row(monkeypatch):
     forget_row(ship)
     _h.object_mark_deleted(ship)
     nc.register(ship, "Object")
-    assert get_i(handle_of(ship), nc._fid("obj_deleted")) == 1
+    assert get_row(handle_of(ship), "obj_deleted") == 1
     assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
     eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())   # subsystem subject

@@ -33,7 +33,7 @@ import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
 from tests.helpers import method_flag_oracle as oracle
-from tests.helpers.row_read import get_i as _get_i
+from tests.helpers.row_read import get as _get_row
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
                             TGCondition, _AIScriptInstance)
 from tests.helpers import ai_fields
@@ -53,7 +53,7 @@ def _live():
 
 
 def _get(obj, key):
-    return _get_i(handle_of(obj), nc._fid(key))
+    return _get_row(handle_of(obj), key)
 
 
 # ── the flag ──────────────────────────────────────────────────────────────

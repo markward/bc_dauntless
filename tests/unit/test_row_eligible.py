@@ -21,7 +21,7 @@ import _dauntless_host as _h
 import App
 from engine.appc import damage_eligibility as de
 from engine.appc import native_combat as nc
-from tests.helpers.row_read import get_i as _get_i
+from tests.helpers.row_read import get as _get_row
 from engine.appc import objects
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
@@ -64,7 +64,7 @@ def ships():
 
 
 def _bit(obj) -> int:
-    return _get_i(handle_of(obj), nc._fid("obj_eligible"))
+    return _get_row(handle_of(obj), "obj_eligible")
 
 
 def _rows_equal_the_set(objs) -> set:
@@ -150,7 +150,7 @@ def test_a_marked_row_freed_since_is_skipped(ships):
     gc.collect()
     nc.drain()                              # its row is freed here
     with pytest.raises(ValueError):
-        _get_i(h, nc._fid("obj_eligible"))
+        _get_row(h, "obj_eligible")
     assert h in _h.test_k4_marked()
     nc.k4_update(player, ships)             # the stale mark: no raise
     assert h not in _h.test_k4_marked()

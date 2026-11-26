@@ -138,15 +138,15 @@ def test_a_patch_of_pose_for_reaches_python_callers_only(monkeypatch):
 def test_the_store_pushes_every_change_to_the_mirror():
     p = _part(angle=10.0)
     art_members.set_rig(LEAF, (p,))
-    got = _h.combat_get_rig(LEAF)
+    got = _h.art_rig_pushed(LEAF)
     assert [e[0] for e in got] == ["native wing"]
     before = got[0][3]["warp"]
     p.SetStatePose("warp", 0.0, 0.0, 0.0, 0.0, 80.0, 0.0)  # held: re-pushed
-    assert _h.combat_get_rig(LEAF)[0][3]["warp"] != before
+    assert _h.art_rig_pushed(LEAF)[0][3]["warp"] != before
     gen = articulated_part.generation()
     articulated_part.restore({})
     assert articulated_part.generation() == gen + 1
-    assert _h.combat_get_rig(LEAF) is None
+    assert _h.art_rig_pushed(LEAF) is None
     assert articulated_part.parts_for_leaf(LEAF) == ()
 
 

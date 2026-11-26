@@ -23909,7 +23909,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "xyz or None, transition_seconds, {state: (r9 row-major, t3)}, "
               "(rotation spread, anchor-travel spread)); a state left out is "
               "identity. An empty list: no rig.");
-        m.def("combat_get_rig",
+        // TEST ONLY: the rig the store pushed for a leaf (named off the
+        // generic combat_get_ prefix by T20 slice 20-G5b; it reads a
+        // leaf's rig, not a row field, so it is no combat_dump read).
+        m.def("art_rig_pushed",
               [](const std::string& leaf) -> py::object {
                   const cb::Rig* rig = cb::mirror().rig(leaf);
                   if (!rig) return py::none();
@@ -23936,8 +23939,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return out;
               },
               py::arg("leaf"),
-              "The rig combat_set_rig stored for `leaf`, same shape, every "
-              "state present; None for none.");
+              "TEST ONLY: the rig the store pushed for `leaf`: per part, in "
+              "rig order, (name, anchor xyz or None, transition_seconds, "
+              "{state: (r9 row-major, t3)}, (rotation spread, anchor-travel "
+              "spread)), every state present; None for none.");
         m.def("combat_set_player",
               [](std::int64_t h) {
                   if (h != -1 &&

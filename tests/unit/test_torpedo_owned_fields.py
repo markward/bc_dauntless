@@ -86,10 +86,6 @@ def _hex(v):
     return float(v).hex()
 
 
-def _fid(name):
-    return _h.combat_torp_field_names()[name]
-
-
 def test_age_reads_row(src):
     t = _fire(src)
     _step()
@@ -114,11 +110,13 @@ def test_reshape_keeps_owned_values(src):
     torps = [_fire(src, (0.0, 10.0 + i, 0.0)) for i in range(3)]
     _step()
     a, b, c = torps
-    # Values that exist only in the rows (as the kernel writes them).
+    # Values that exist only in the rows (as the kernel writes them),
+    # written by the record's raw member write (T20 slice 20-G5b: the
+    # torpedo table's field-id writers are gone).
     for i, t in enumerate((b, c)):
-        h = t.__dict__["_k3_row"]
-        _h.combat_torp_set_f(h, _fid("_age"), 2.5 + i)
-        _h.combat_torp_set_v(h, _fid("_velocity"), True, 1.0, 2.0 + i, 3.0)
+        _sm.put(t, _age=2.5 + i, _velocity=TGPoint3(1.0, 2.0 + i, 3.0))
+        row = _h.combat_torp_dump(t.__dict__["_k3_row"])
+        assert float(row["age"]).hex() == float(2.5 + i).hex(), row
     handles = {id(t): t.__dict__["_k3_row"] for t in (b, c)}
     before = {id(t): (_hex(_sm.get(t, '_age')), _hex(_sm.get(t, '_velocity'))) for t in (b, c)}
     del projectiles._active[0]          # a reshape: the table goes dirty
@@ -139,8 +137,8 @@ def test_reshape_keeps_owned_values(src):
 def test_forget_rows_hands_back(src):
     t = _fire(src, (0.0, 4.0, 0.0))
     _step()
-    h = t.__dict__["_k3_row"]
-    _h.combat_torp_set_f(h, _fid("_age"), 4.5)      # the row's last value
+    _sm.put(t, _age=4.5)                            # the row's last value
+    assert _h.combat_torp_dump(t.__dict__["_k3_row"])["age"] == 4.5
     _sm.put(t, _last_target_vel=TGPoint3(0.5, 0.25, 0.125))
     nc.forget_rows()
     _h.combat_clear()

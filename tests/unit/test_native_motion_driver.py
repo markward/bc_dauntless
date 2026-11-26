@@ -958,7 +958,7 @@ def test_dropped_pod_property_is_refused():
         """A `_property` that is no property template (a mod's object)."""
 
     pod.SetProperty(_NoTemplate())
-    assert _h.combat_get_ref(handle_of(pod), nc._fid("_property")) \
+    assert _h.combat_dump(handle_of(pod))["_property"] \
         == nc.REF_UNREPRESENTABLE
     counts = _held_still(ship)
     assert _refusals(counts) == {"dropped_ref": 30}, counts

@@ -233,11 +233,11 @@ def test_configure_after_combat_clear_pushes_the_mirror_state_again():
     nc.bump_part_gen()
     nc.forget_rows()
     _h.combat_clear()
-    assert _h.combat_get_rig("birdofprey") is None
+    assert _h.art_rig_pushed("birdofprey") is None
     assert _h.combat_part_gen() == 1
     assert _h.combat_dump_globals()["TRACTOR_MAX_RANGE_GU"] == 0.0
     nc.configure({})
-    assert _h.combat_get_rig("birdofprey") is not None
+    assert _h.art_rig_pushed("birdofprey") is not None
     assert _h.combat_part_gen() == nc.part_gen()
     assert _h.combat_dump_globals()["TRACTOR_MAX_RANGE_GU"] == \
         float(ws.TRACTOR_MAX_RANGE_GU)

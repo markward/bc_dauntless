@@ -24,7 +24,7 @@ import _dauntless_host as _h
 from engine.appc import native_combat as nc
 from engine.appc.ai import PreprocessingAI
 from tests.helpers import ai_fields
-from tests.helpers.row_read import get_i as _get_i
+from tests.helpers.row_read import get as _get_row
 from _dauntless_host import handle_of
 
 
@@ -38,7 +38,7 @@ def _live():
 
 
 def _pre_id(node):
-    return _get_i(handle_of(node), nc._fid("ain_pre_method_id"))
+    return _get_row(handle_of(node), "ain_pre_method_id")
 
 
 def _fresh():

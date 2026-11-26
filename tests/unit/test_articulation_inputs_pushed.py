@@ -8,16 +8,16 @@ where it changes, never polled per tick (the Python `tick_ship` is gone since
 Stage 3e Task 11; the native step reads these pushes); these
 tests pin only the pushes:
 
-* the per-leaf RIG (`combat_set_rig`): part names in rig order, anchor,
+* the per-leaf RIG (read back through `art_rig_pushed`): part names in rig order, anchor,
   transition seconds, the four state poses precomputed (unset = identity)
   and the full-swing spreads, pushed by every writer of the snapshot store
   AND by every pose-shaping setter of a template the store holds (a setter
   on a snapshotted template changes live behaviour today: like for like);
 * the NPC rule's has-target bit (`_target` truthiness) and the player rule's
   alert level, on the ship's row, by every writer;
-* the player handle (`combat_set_player`), on SetPlayer, on a game switch and
+* the player handle (the `player_handle` global), on SetPlayer, on a game switch and
   when the player's row (re)registers;
-* the dev override (`combat_set_art_dev_override`);
+* the dev override (the `art_dev_override` global);
 * the ship's hardpoint LEAF, resolved at the edge where its script becomes
   known (SetScript), so a ship has it before its first subsystem stage;
 * the severed (detached) part names.
@@ -116,7 +116,7 @@ def _expected_part(part):
 
 def _pushed(leaf):
     """The rig C++ holds for `leaf`, in the same float.hex shape, or None."""
-    rig = _h.combat_get_rig(leaf)
+    rig = _h.art_rig_pushed(leaf)
     if rig is None:
         return None
     out = []
@@ -160,11 +160,11 @@ def test_every_writer_of_the_snapshot_store_pushes():
     fixture's seed) all reach C++: the store pushes on write."""
     snap = articulated_part.snapshot()
     articulated_part.reset()
-    assert _h.combat_get_rig(LEAF) is None
+    assert _h.art_rig_pushed(LEAF) is None
     articulated_part.restore(snap)
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
     art_members.drop_rig(LEAF)
-    assert _h.combat_get_rig(LEAF) is None
+    assert _h.art_rig_pushed(LEAF) is None
     art_members.set_rig(LEAF, snap[LEAF])
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
 
@@ -178,21 +178,21 @@ def test_a_write_the_push_refuses_leaves_the_store_unchanged(leaf):
     configure's push_all_rigs does not raise on it. (Kept, it failed every
     later test's reset: the full gate's cascade, test_qb_stats' sentinel.)"""
     before = articulated_part.snapshot()
-    rig_before = _h.combat_get_rig(leaf)
+    rig_before = _h.art_rig_pushed(leaf)
     with pytest.raises(TypeError):
         art_members.set_rig(leaf, (object(),))
     assert articulated_part.snapshot() == before
-    assert _h.combat_get_rig(leaf) == rig_before
+    assert _h.art_rig_pushed(leaf) == rig_before
     nc.reset()
     _h.combat_clear()
     nc.configure({})
-    assert _h.combat_get_rig(leaf) == rig_before
+    assert _h.art_rig_pushed(leaf) == rig_before
 
 
 def test_rigs_are_pushed_when_the_mirror_goes_live():
     nc.reset()
     _h.combat_clear()
-    assert _h.combat_get_rig(LEAF) is None
+    assert _h.art_rig_pushed(LEAF) is None
     nc.configure({})
     assert _pushed(LEAF) == [_expected_part(p)
                              for p in articulated_part.parts_for_leaf(LEAF)]
@@ -226,16 +226,17 @@ def test_every_set_target_writes_has_target(scene):
     measured 0.02 writes/tick). So a sentinel poked into the row is
     overwritten by every call, the same target's included."""
     bop, galaxy = scene
-    h = handle_of(bop)
-    fid = nc._fid("has_target")
     bop.SetTarget(galaxy)
     assert _row(bop)["has_target"] == 1
+    # (The sentinel this test poked into the row between calls went with the
+    # generic row writer, T20 slice 20-G5b: no writer left sets has_target
+    # apart from ship_target -- SetTarget and the raw ship_members write
+    # both write the two in one statement -- so the row can no longer
+    # disagree with its target for a call to repair.)
     for again in (galaxy, "Galaxy1", bop):  # the same, by name, another
-        _h.combat_set_i(h, fid, 7)
         bop.SetTarget(again)
         assert _row(bop)["has_target"] == 1, again
     for none in (None, "NoSuchShip"):       # resolves to None
-        _h.combat_set_i(h, fid, 7)
         bop.SetTarget(none)
         assert _row(bop)["has_target"] == 0, none
     bop.SetTarget(galaxy)

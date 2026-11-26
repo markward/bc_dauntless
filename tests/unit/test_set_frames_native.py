@@ -173,7 +173,8 @@ def test_the_row_frame_is_written_between_the_two_frame_of_calls(monkeypatch):
     h = handle_of(pSet)
     want = _h.frame_of_set(h)
     assert want[0] >= 0
-    _h.combat_set_system_frame(h, nc.FRAME_UNRESOLVED, ZERO)
+    _h.test_set_row_put(pSet, frame=(nc.FRAME_UNRESOLVED, ZERO))
+    assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
     seen = []
     _spy(monkeypatch, frames, "frame_of", seen, lambda: _h.frame_of_set(h)[0])
     nc.push_set_frame(pSet)
@@ -188,7 +189,8 @@ def test_the_bodies_are_pushed_inside_the_row_frame_before_the_resolve(
     h = handle_of(pSet)
     sys_id = _h.frame_of_set(h)[0]
     _h.warp_set_system_bodies(sys_id, [])
-    _h.combat_set_system_frame(h, nc.FRAME_UNRESOLVED, ZERO)
+    _h.test_set_row_put(pSet, frame=(nc.FRAME_UNRESOLVED, ZERO))
+    assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
     seen = []
     bodies = len(resolve.map_of("Vesuvi").bodies)
     assert bodies > 0
@@ -207,7 +209,8 @@ def test_the_membership_is_pushed_after_the_row_write_before_the_resolve(
     try:
         h = handle_of(pSet)
         assert _row(pSet)["set_in_manager"] == 1
-        _h.combat_set_i(h, nc._fid("set_in_manager"), 0)
+        _h.test_set_row_put(pSet, set_in_manager=0)
+        assert _row(pSet)["set_in_manager"] == 0
         seen = []
         _spy(monkeypatch, frames, "frame_of", seen,
              lambda: _row(pSet)["set_in_manager"])
@@ -584,7 +587,8 @@ def test_a_body_position_that_is_no_3_vector_unresolves_the_row_frame(
     App.g_kSetManager.AddSet(pSet, "Vesuvi4")      # the name kept: mapped
     try:
         h = handle_of(pSet)
-        _h.combat_set_i(h, nc._fid("set_in_manager"), 0)
+        _h.test_set_row_put(pSet, set_in_manager=0)
+        assert _row(pSet)["set_in_manager"] == 0
         real = resolve.map_of("Vesuvi")
         odd = types.SimpleNamespace(name="Odd", position_gu=(1.0, 2.0),
                                     radius_gu=1.0, orbits=None)
@@ -616,7 +620,8 @@ def test_the_membership_is_not_pushed_when_the_row_write_raises(monkeypatch):
     App.g_kSetManager.AddSet(pSet, "Vesuvi4")      # the name kept: mapped
     try:
         h = handle_of(pSet)
-        _h.combat_set_i(h, nc._fid("set_in_manager"), 0)
+        _h.test_set_row_put(pSet, set_in_manager=0)
+        assert _row(pSet)["set_in_manager"] == 0
         real = frames.frame_of
 
         class _Short:

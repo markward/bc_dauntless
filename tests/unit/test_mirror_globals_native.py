@@ -113,6 +113,21 @@ def _patch_every_source(monkeypatch):
     return g
 
 
+def _assert_stores(frozen, native):
+    """`native` (the mirror's globals after the C push) holds exactly what
+    storing the frozen Python's dict `frozen` stored: every key of it, its
+    value of the stored type (a float bit for bit). The deleted
+    combat_set_globals' store-and-compare, without the store (T20 slice
+    20-G5b): the store wrote each key's value and nothing else."""
+    assert set(frozen) <= set(native), set(frozen) - set(native)
+    for k, v in frozen.items():
+        got = native[k]
+        if isinstance(got, float):
+            assert float(v).hex() == got.hex(), (k, v, got)
+        else:
+            assert int(v) == got and type(got) is int, (k, v, got)
+
+
 def test_the_push_stores_what_the_frozen_python_stores(monkeypatch):
     """Every source patched to a distinct value, read at the push: the C
     push leaves the mirror's globals exactly as storing the frozen Python's
@@ -128,8 +143,7 @@ def test_the_push_stores_what_the_frozen_python_stores(monkeypatch):
         nc.push_globals()
         native = _h.combat_dump_globals()
         assert native["PHASER_DISCHARGE_LEN"] == 3
-        _h.combat_set_globals(frozen)
-        assert _h.combat_dump_globals() == native
+        _assert_stores(frozen, native)
     finally:
         _h.art_set_dev_override(None)
 
@@ -140,8 +154,7 @@ def test_a_short_phaser_table_reads_zero_past_its_end(monkeypatch):
     native = _h.combat_dump_globals()
     assert (native["PHASER_DISCHARGE_2"], native["PHASER_DISCHARGE_LEN"]) == \
         (0.0, 2)
-    _h.combat_set_globals(oracle_globals._globals())
-    assert _h.combat_dump_globals() == native
+    _assert_stores(oracle_globals._globals(), native)
 
 
 def test_nothing_is_read_before_configure(monkeypatch):
@@ -194,8 +207,10 @@ def test_every_key_is_checked_after_every_read_before_any_store(monkeypatch):
     before = _h.combat_dump_globals()
     with pytest.raises(ValueError):
         nc.push_globals()
-    with pytest.raises(ValueError):
-        _h.combat_set_globals(oracle_globals._globals())
+    # (The frozen Python's own dict, stored, raised the same ValueError
+    # through the deleted combat_set_globals: T20 slice 20-G5b. Its key the
+    # mirror lacks is still listed.)
+    assert set(oracle_globals._globals()) - set(before)
     assert _h.combat_dump_globals() == before
 
 

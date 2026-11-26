@@ -234,9 +234,8 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
         for _ in range(5):                  # the kernel's StopFiring clear
             w.clock[0] += 0.2
             nc.k1_pump(w.ships, 0.2)
-        cleared = (_h.combat_get_ids(
-            handle_of(ph),
-            nc._fid("_target_list")) == (),     # the record's member (Task 11)
+        cleared = (_h.combat_dump(
+            handle_of(ph))["_target_list"] == [],  # the record's member (Task 11)
             "_target_list_keep" in ph.__dict__)
         ph.StartFiring(None)
         return kept, cleared, "_target_list_keep" in ph.__dict__

@@ -111,14 +111,17 @@ def test_del_returns_the_space_to_absent():
 # ── the C++ side sees a write the same tick, and Python sees C++'s ──────────
 
 def test_a_native_write_is_what_python_reads():
+    """The record's raw write (the family put: its native row, T20 slice
+    20-G5b; the generic row writer is gone) is what the reads see."""
     s = _ship()
-    h = _slot(s)
-    _h.combat_set_fv(h, nc._fid("_angular_velocity"), [1.5, 0.0, -0.25])
+    obj_members.put(s, _angular_velocity=TGPoint3(1.5, 0.0, -0.25))
+    assert _dump(s)["_angular_velocity"] == (1.5, 0.0, -0.25)
     assert _xyz(obj_members.get(s, "_angular_velocity")) == (1.5, 0.0, -0.25)
-    _h.combat_set_fv(h, nc._fid("_angular_velocity"), [])
+    obj_members.put(s, _angular_velocity=None)
+    assert _dump(s)["_angular_velocity"] is None
     assert obj_members.get(s, "_angular_velocity") is None
-    # A native write of the space is a write: it is present from then on.
-    _h.combat_set_i(h, nc._fid("_angular_space"), 0)
+    # A write of the space is a write: it is present from then on.
+    obj_members.put(s, _angular_space=0)
     assert _dump(s)["_angular_space_set"] == 1
     assert obj_members.get(s, "_angular_space") == MODEL
 

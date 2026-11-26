@@ -213,15 +213,12 @@ def test_a_falsy_instance_is_present():
     assert _dump(pre)["ain_pre_inst_set"] == 1
 
 
-def test_an_instance_write_clears_the_select_latch():
-    pre = PreprocessingAI()
-    ai_fields.set(pre, "_preprocessing_instance", _Inst())
-    _h.combat_set_i(_row(pre), nc._fid("ain_select_latched"), 1)
-    ai_fields.set(pre, "_preprocessing_instance", _Inst())
-    assert _dump(pre)["ain_select_latched"] == 0
-    _h.combat_set_i(_row(pre), nc._fid("ain_select_latched"), 1)
-    ai_fields.set(pre, "_preprocessing_instance", None)
-    assert _dump(pre)["ain_select_latched"] == 0
+# (test_an_instance_write_clears_the_select_latch retired, T20 slice 20-G5b:
+# it set the latch through the deleted generic combat_set_i. The latch is
+# set only by the walk's SelectTarget gate (aitree.cc); its clear on an
+# instance write is pinned on the walk-set latch by test_ai_node_memos.py's
+# test_select_target_latches_after_init_and_clears_on_a_new_instance and
+# test_a_latched_node_reads_nothing.)
 
 
 @pytest.mark.parametrize("value,row", [

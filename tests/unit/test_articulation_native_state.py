@@ -149,21 +149,11 @@ def test_an_unencodable_write_raises_and_changes_nothing(bop):
     assert _native(bop)[2] is False
 
 
-def test_an_unrepresentable_state_is_a_counted_refusal(bop):
-    """Only a direct native write can mark the state unrepresentable (the
-    setter raises first): the step refuses the ship, counted, until a
-    representable write."""
-    _stage(2)
-    held = _hex_native(bop)[0]
-    _h.combat_set_art_state_unrepresentable(handle_of(bop))
-    assert _native(bop)[2] is True              # unrepresentable
-    _stage(4)
-    assert native_subsystems.articulation_refusals()["state"] == 4
-    assert _hex_native(bop)[0] == held          # held its pose
-    articulation.force_pose(bop, None)          # representable again
-    _stage(1)
-    assert native_subsystems.articulation_refusals()["state"] == 4
-    assert native_subsystems.counts()["articulation"] == 3
+# (test_an_unrepresentable_state_is_a_counted_refusal retired, T20 slice
+# 20-G5b: only the deleted TEST-ONLY combat_set_art_state_unrepresentable
+# could set the state's unrepresentable mark -- every whole-value write
+# raises TypeError for a value it cannot encode, pinned above -- so the
+# step's 'state' refusal is unreachable: no writer of the mark remains.)
 
 
 def test_an_unencodable_rig_is_a_counted_refusal(bop):

@@ -210,16 +210,14 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
 def test_a_never_set_velocity_row_reads_the_rows_zeros():
     """`_velocity` is not a point-or-none field: a row always holds a point
     (zeros until written), so a row whose velocity was never set reads
-    (0, 0, 0), and `_velocity_state` 2 is not read by it. The unset and
-    state-2 cases of a point-or-none field are the owned-read tests below."""
+    (0, 0, 0). (Its `_velocity_state` 2 case went with the generic row
+    writer, T20 slice 20-G5b: no writer makes state 2.) The unset case of a
+    point-or-none field is the owned-read tests below."""
     def make():
         o = PhysicsObjectClass.__new__(PhysicsObjectClass)
         o.__dict__["_obj_id"] = -12345  # what register reads (GetObjID)
         nc.register(o, "Object")        # a row, its _velocity never set
-        p = PhysicsObjectClass()
-        p.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
-        _h.combat_set_i(handle_of(p), nc._fid("_velocity_state"), 2)
-        return [o, p]
+        return [o]
     for o in make():
         for name in ("GetVelocityTG", "GetVelocity"):
             out = _assert_same(o, ("PhysicsObjectClass", name), "configured")

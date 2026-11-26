@@ -474,6 +474,27 @@ def _fake_mod(speed, lifetime):
                                  GetLifetime=lambda: lifetime)
 
 
+def _launch(cannon, ok, speed=0.0, lifetime=0.0):
+    """The cannon's launch params (module_ok, launch_speed, lifetime)
+    through the launch cache's own push (launch_cache.h push_pulse), its SDK
+    resolve (weapon_subsystems._resolve_pulse_module, read by name)
+    answering with them: T20 slice 20-G5b deleted the generic combat_set_i /
+    combat_set_f writes these tests made."""
+    real = ws._resolve_pulse_module
+    mod = _fake_mod(speed, lifetime) if ok else None
+    ws._resolve_pulse_module = lambda script: (mod, (ok, speed, lifetime))
+    try:
+        _h.launch_cache_clear()
+        _h.launch_push_pulse(cannon)
+    finally:
+        ws._resolve_pulse_module = real
+        _h.launch_cache_clear()
+    d = _h.combat_dump(_slot(cannon))
+    assert (d["module_ok"], float(d["launch_speed"]).hex(),
+            float(d["lifetime"]).hex()) == (
+        ok, float(speed).hex(), float(lifetime).hex())
+
+
 def test_pulse_launch_matches(world):
     w, rng = world, random.Random(SEED + 9)
     outcomes = {"none": 0, "dir": 0}
@@ -492,9 +513,7 @@ def test_pulse_launch_matches(world):
             _sm.put(cannon, _target_offset=None)
         speed = rng.choice((0.0, -1.0, rng.uniform(0.5, 30.0), 3.0))
         lifetime = rng.choice((8.0, rng.uniform(0.01, 20.0), 100.0))
-        _h.combat_set_f(_slot(cannon), nc._fid("launch_speed"), speed)
-        _h.combat_set_f(_slot(cannon), nc._fid("lifetime"), lifetime)
-        _h.combat_set_i(_slot(cannon), nc._fid("module_ok"), 1)
+        _launch(cannon, 1, speed, lifetime)
         mod = _fake_mod(speed, lifetime)
         if i % 41 == 0:                      # target on the muzzle: dist < 1e-6
             m = ss.subsystem_world_position(cannon)
@@ -535,9 +554,7 @@ def test_pulse_launch_edges(world):
     kinds = set()
     for speed, lifetime, vy in cases:
         w.warbird.SetVelocity(TGPoint3(0.0, vy, 0.0))
-        _h.combat_set_f(_slot(cannon), nc._fid("launch_speed"), speed)
-        _h.combat_set_f(_slot(cannon), nc._fid("lifetime"), lifetime)
-        _h.combat_set_i(_slot(cannon), nc._fid("module_ok"), 1)
+        _launch(cannon, 1, speed, lifetime)
         want = ref._solve_pulse_launch_direction(
             cannon, w.vorcha, w.warbird, _fake_mod(speed, lifetime))
         got = _h.combat_test_solve_pulse_launch_direction(
@@ -550,7 +567,7 @@ def test_pulse_launch_edges(world):
 def test_pulse_launch_without_a_resolved_module_falls_back(world):
     w = world
     cannon = w.cannons[0]
-    _h.combat_set_i(_slot(cannon), nc._fid("module_ok"), 0)
+    _launch(cannon, 0)
     with pytest.raises(ValueError):
         _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
@@ -559,7 +576,7 @@ def test_pulse_launch_without_a_resolved_module_falls_back(world):
 def test_pulse_launch_no_target_is_none(world):
     w = world
     cannon = w.cannons[0]
-    _h.combat_set_i(_slot(cannon), nc._fid("module_ok"), 1)
+    _launch(cannon, 1)
     assert _h.combat_test_solve_pulse_launch_direction(
         _slot(cannon), _slot(w.vorcha), -1, False) is None
 
@@ -668,9 +685,7 @@ def test_weapon_constants_are_pushed_from_python(world):
 def test_pulse_launch_with_no_ship_uses_zero_velocity(world):
     w, rng = world, random.Random(SEED + 11)
     cannon = w.cannons[0]
-    _h.combat_set_i(_slot(cannon), nc._fid("module_ok"), 1)
-    _h.combat_set_f(_slot(cannon), nc._fid("launch_speed"), 7.0)
-    _h.combat_set_f(_slot(cannon), nc._fid("lifetime"), 50.0)
+    _launch(cannon, 1, 7.0, 50.0)
     got_dirs = 0
     for _ in range(200):
         _place(rng, w.vorcha, spread=100.0)
@@ -692,7 +707,6 @@ def test_pulse_launch_n_below_epsilon_is_none(world):
     so the earlier dist < 1e-6 gate does not fire)."""
     w = world
     cannon = w.cannons[0]
-    _h.combat_set_i(_slot(cannon), nc._fid("module_ok"), 1)
     w.vorcha.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.vorcha.SetMatrixRotation(TGMatrix3())
     w.vorcha.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
@@ -705,8 +719,7 @@ def test_pulse_launch_n_below_epsilon_is_none(world):
     kinds = set()
     for speed, vy in ((0.0, -10.0), (0.0, -20.0), (5.0, -10.0), (10.0, -1.0)):
         w.warbird.SetVelocity(TGPoint3(0.0, vy, 0.0))
-        _h.combat_set_f(_slot(cannon), nc._fid("launch_speed"), speed)
-        _h.combat_set_f(_slot(cannon), nc._fid("lifetime"), 100.0)
+        _launch(cannon, 1, speed, 100.0)
         want = ref._solve_pulse_launch_direction(
             cannon, w.vorcha, w.warbird, _fake_mod(speed, 100.0))
         got = _h.combat_test_solve_pulse_launch_direction(

@@ -350,22 +350,24 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         # (a set apart, so the rosters above never see the planet).
         from engine.appc.planet import Planet
         pkeep = FakeSet()
+        # The step's ship: its containing set is read from its Object row,
+        # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
+        # ObjectClass's OwnedRef does: written through the set doors' own
+        # write (object_set_containing_set) while pkeep has no handle yet,
+        # so the row holds -2 and the keep is pkeep (T20 slice 20-G5b: the
+        # generic combat_set_ref is gone).
+        from engine.appc import native_combat as nc
+        carrier = ShipClass.__new__(ShipClass)
+        ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
+        native_set_handle(carrier, ch)
+        _h.object_set_containing_set(carrier, pkeep)
+        assert _h.combat_dump(ch)["_containing_set"] == nc.REF_UNREPRESENTABLE
         native_set_handle(pkeep, 3 << _h.COMBAT_KIND_SHIFT)  # a Set handle
         planet = Planet.__new__(Planet)
         planet._xform = _h.transform_alloc()
         _h.object_set_members(planet, _radius=3.0, _scale=1.0, _hidden=False)
         _h.object_set_containing_set(planet, pkeep)
         _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
-        # The step's ship: its containing set is read from its Object row,
-        # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
-        # ObjectClass's OwnedRef does (pkeep's handle names no live row).
-        from engine.appc import native_combat as nc
-        carrier = FakeSet()
-        ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
-        _h.combat_set_ref(ch, nc._fid("_containing_set"),
-                          nc.REF_UNREPRESENTABLE)
-        native_set_handle(carrier, ch)
-        carrier.__dict__.update(_containing_set_keep=pkeep)
 
         def k2_planets():
             sets, rows = _h.combat_k2_planets([carrier], None)

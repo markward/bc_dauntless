@@ -9,8 +9,9 @@ writes, so the write half is deleted. What stays resolves the handles a
 damage call's (or a kernel's) queue entries name into the objects the
 entries hold: the context's pins first, then native_combat's registry,
 checked by the handle the object carries, pinning what it finds. These tests drive
-it through a native condition write (combat_set_condition) under a context
-of their own, and check the context install, its reset, and that the
+it through a native damage write (combat_damage_system: 90 of the sensor's
+100, its condition 10; T20 slice 20-G5b deleted the test-only
+combat_set_condition they wrote it with) under a context of their own, and check the context install, its reset, and that the
 kernels' records carry no write.
 """
 from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
@@ -64,8 +65,9 @@ def _disable(sensor, ctx):
     queued, as (kind name, operands)."""
     prev = _h.combat_applier_install(ctx)
     try:
-        assert _h.combat_set_condition(handle_of(sensor), 10.0, -1,
-                                       -1, None) is True
+        assert _h.combat_damage_system(handle_of(sensor.GetParentShip()),
+                                       handle_of(sensor), 90.0, -1,
+                                       None) is True
     finally:
         _h.combat_applier_install(prev)
     return [(eq.KIND_NAMES[k], ops) for k, _native, ops

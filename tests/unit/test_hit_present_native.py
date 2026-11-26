@@ -233,8 +233,7 @@ def test_a_bad_instance_keeps_the_old_swallow_scope(monkeypatch):
                             lambda *a: events.append("audio"))
         presentation_observer.add(monkeypatch,
                                   lambda kind, *a: events.append(kind))
-        fid = nc._fid("obj_iid")
-        _h.combat_set_i(nc.slot(w.ships["P"]), fid, -2)
+        _h.object_set_iid(w.ships["P"], -2)
         _deliver(_hit(w, "P", "hull", "torpedo"))
         assert logged == [("hit_feedback.dispatch", "TypeError")]
         assert events == ["hit_present", "hit_present_done"], events

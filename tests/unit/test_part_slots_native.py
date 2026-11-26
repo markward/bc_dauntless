@@ -612,7 +612,17 @@ def _spy_pieces(monkeypatch, h, seen):
 def test_the_first_detached_read_pushes_the_severed_names():
     from engine.appc import part_severance
     ship, h = _rigged("DetachedNames")
-    _h.combat_set_art_detached(h, ["stale"])
+    # The row's names made stale through the engine's own push (T20 slice
+    # 20-G5b: the generic combat_set_art_detached is gone).
+    had = "_parts_detached" in ship.__dict__
+    prev = ship.__dict__.get("_parts_detached")
+    ship.__dict__["_parts_detached"] = {"stale"}
+    _h.part_push_art_detached(ship)
+    if had:
+        ship.__dict__["_parts_detached"] = prev
+    else:
+        del ship.__dict__["_parts_detached"]
+    assert _h.combat_dump(h)["art_detached"] == ["stale"]
     before = _pushes_of_names()
     assert part_severance.detached_parts(ship) == set()
     assert _pushes_of_names() == before + 1

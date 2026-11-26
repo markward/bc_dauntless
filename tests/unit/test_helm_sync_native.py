@@ -51,18 +51,13 @@ def _cav(ship):
     return (p.x, p.y, p.z)
 
 
-def _unset_cav(ship):
-    """The body rate's row state 0 (unset: the non-optional point reads
-    AttributeError), as only a direct native write makes it."""
-    _h.combat_set_fv(_h.handle_of(ship), nc._fid("_current_angular_velocity"), [])
-    with pytest.raises(AttributeError):
-        ship_members.get(ship, '_current_angular_velocity')
-
-
-def _unrepresentable_cav(ship):
-    _h.combat_set_fv(_h.handle_of(ship), nc._fid("_current_angular_velocity"),
-                     [0.0, 0.0, 0.0, 0.0])
-    assert _dump(ship)["_current_angular_velocity_state"] == 2
+# (The body rate's unset and unrepresentable row states, _unset_cav /
+# _unrepresentable_cav here, were made by the generic combat_set_fv, gone
+# with T20 slice 20-G5b. No writer makes either for a ship: its row starts
+# the rate set (state 1, objects_native.cc's ShipClass init), its member
+# write refuses None ("not optional") and refuses what the record cannot
+# hold. The tests that reached the seed's and the sync's answers for those
+# states are retired: the branches are unreachable.)
 
 
 # ── helm_seed_ship: the manual -> AI seed ────────────────────────────────────
@@ -77,20 +72,6 @@ def test_the_seed_writes_the_speed_and_the_rate_as_pitch_minus_roll_minus_yaw():
     assert [str(c) for c in _cav(ship)] == ["0.0", "-0.0", "-0.0"]
 
 
-def test_the_seed_skips_an_unset_rate_and_raises_on_an_unrepresentable_one():
-    ship = _ship()
-    _unset_cav(ship)
-    _h.helm_seed_ship(ship, 3.0, 1.0, 1.0, 1.0)
-    assert ship_members.get(ship, "_current_speed") == 3.0
-    assert _dump(ship)["_current_angular_velocity_state"] == 0
-    _unrepresentable_cav(ship)
-    with pytest.raises(TypeError, match="unrepresentable"):
-        _h.helm_seed_ship(ship, 5.0, 1.0, 1.0, 1.0)
-    # The speed was written first, as `player._current_speed = ...` was.
-    assert ship_members.get(ship, "_current_speed") == 5.0
-    assert _dump(ship)["_current_angular_velocity_state"] == 2
-
-
 def test_the_seed_lands_on_its_row_after_an_argument_moved_it():
     ship = _ship()
     roll = row_growth.Mover(0.75, _h.handle_of(ship), DamageableObject)
@@ -100,27 +81,10 @@ def test_the_seed_lands_on_its_row_after_an_argument_moved_it():
     assert _cav(ship) == (0.5, -0.75, -0.25)
 
 
-def test_the_seed_reads_the_rate_from_the_row_as_it_is_after_the_arguments():
-    """The row is fetched again after the conversions (each may run Python):
-    a roll whose __float__ moves the row AND unsets the live body rate
-    leaves the rate unset (`getattr(player, "_current_angular_velocity",
-    None) is not None` read it after the arguments were evaluated). A read
-    through the row pointer held from before would still see the old, set
-    rate and write (pitch, -roll, -yaw) over the unset one."""
-    ship = _ship()
-
-    class UnsettingMover(row_growth.Mover):
-        def __float__(self):
-            value = super().__float__()
-            _unset_cav(ship)
-            return value
-
-    roll = UnsettingMover(0.75, _h.handle_of(ship), DamageableObject)
-    assert _dump(ship)["_current_angular_velocity_state"] == 1
-    _h.helm_seed_ship(ship, 2.0, 0.5, 0.25, roll)
-    assert roll.moved
-    assert ship_members.get(ship, "_current_speed") == 2.0
-    assert _dump(ship)["_current_angular_velocity_state"] == 0
+# (test_the_seed_reads_the_rate_from_the_row_as_it_is_after_the_arguments
+# retired with the unset state, T20 slice 20-G5b: the re-fetch after the
+# argument conversions is pinned by
+# test_the_seed_lands_on_its_row_after_an_argument_moved_it.)
 
 
 # ── helm_sync_from_ship: the AI -> manual resume ─────────────────────────────
@@ -172,13 +136,6 @@ def test_the_sync_reads_what_the_python_read_and_clears_both_setpoints(
     assert repr(ship_members.get(ship, "_turn_goal")) == repr(goal)  # kept
 
 
-def test_the_sync_answers_no_rates_for_an_unset_rate():
-    ship = _ship()
-    _unset_cav(ship)
-    speed, rates = _h.helm_sync_from_ship(ship)
-    assert rates is None and speed == 0.0
-
-
 def test_the_helm_takes_the_sync_and_keeps_its_rates_with_none():
     """_PlayerControl._sync_control_from_ship assigns the C result: the
     speed always, the three rates only when the ship has a body rate."""
@@ -186,10 +143,6 @@ def test_the_helm_takes_the_sync_and_keeps_its_rates_with_none():
     pc = _PlayerControl()
     pc._current_pitch_rate, pc._current_yaw_rate = 9.0, 8.0
     pc._current_roll_rate = 7.0
-    _unset_cav(ship)
-    pc._sync_control_from_ship(ship)
-    assert (pc._current_pitch_rate, pc._current_yaw_rate,
-            pc._current_roll_rate) == (9.0, 8.0, 7.0)
     ship_members.put(ship, _current_angular_velocity=TGPoint3(0.5, 0.25, 0.125))
     ship_members.put(ship, _motion_vel=(0.0, 1.5, 0.0, 1.5))
     pc._sync_control_from_ship(ship)

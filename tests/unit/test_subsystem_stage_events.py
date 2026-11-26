@@ -598,8 +598,12 @@ def test_unfinishable_repair_item_is_skipped():
         a, b, c = subs[:3]
         for sub in (a, b, c):
             sub.SetCondition(sub.GetMaxCondition() * 0.5)
-        nc._h.combat_set_ref(handle_of(b), nc._fid("_property"),
-                             nc.REF_UNREPRESENTABLE)
+        # A `_property` that is no property template (a mod's object):
+        # the record's raw member write (T20 slice 20-G5b: the generic
+        # combat_set_ref is gone) names it -2.
+        _sm.put(b, _property=object())
+        assert nc._h.combat_dump(handle_of(b))["_property"] == \
+            nc.REF_UNREPRESENTABLE
         effect_queue.boundary()
         _sm.put(bay, _queue=(a, b, c))          # owned (Stage 7b): a whole write
         bay.GetProperty().SetNumRepairTeams(3)

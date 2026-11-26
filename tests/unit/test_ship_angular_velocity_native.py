@@ -204,22 +204,10 @@ def test_the_comparison_is_the_spaces_own_and_the_rate_is_read_after_it():
     assert _bits(got) == _bits(TGPoint3(0.25, -0.5, 1.5))    # read before
 
 
-def test_an_unset_rate_raises_attribute_error_and_an_odd_one_type_error():
-    ship = _ship()
-    h = _h.handle_of(ship)
-    _h.combat_set_fv(h, nc._fid("_current_angular_velocity"), [])
-    for call in (ship.GetAngularVelocityTG, ship.GetAngularVelocity,
-                 lambda: ship.GetAngularVelocity(MODEL)):
-        with pytest.raises(AttributeError) as e:
-            call()
-        assert str(e.value) == "_current_angular_velocity"
-    assert _h.motion_body_rate(ship) is None
-    _h.combat_set_fv(h, nc._fid("_current_angular_velocity"),
-                     [0.0, 0.0, 0.0, 0.0])
-    for call in (ship.GetAngularVelocityTG, ship.GetAngularVelocity,
-                 lambda: _h.motion_body_rate(ship)):
-        with pytest.raises(TypeError, match="unrepresentable"):
-            call()
+# (test_an_unset_rate_raises_attribute_error_and_an_odd_one_type_error
+# retired, T20 slice 20-G5b: the unset and unrepresentable body-rate states
+# were made only by the deleted generic combat_set_fv; no writer makes them
+# for a ship, so the getters' refusals are unreachable.)
 
 
 @pytest.mark.parametrize("args,kwargs", [((1, 2), {}), ((), {"bad": 1}),

@@ -293,8 +293,12 @@ def test_push_player_is_refused_off_main_before_any_read(monkeypatch):
     from engine.core import game
     ship = App.ShipClass_Create("Pushed player")
     g = _CountedGame(ship)
+    # The player global -1 first (the push with no current game; T20 slice
+    # 20-G5b: the generic combat_set_player is gone).
+    monkeypatch.setattr(game, "_current_game", None)
+    nc.push_player()
+    assert _h.combat_dump_globals()["player_handle"] == -1
     monkeypatch.setattr(game, "_current_game", g)
-    _h.combat_set_player(-1)
     out = _on_thread(nc.push_player)
     assert type(out.get("error")) is RuntimeError, out
     assert str(out["error"]).startswith("push_player: off the main thread")

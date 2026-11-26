@@ -222,13 +222,18 @@ def test_a_foreign_subsystem_class_is_not_honoured():
 
 def test_a_refused_hit_changes_nothing_natively(monkeypatch):
     """A hit the native entry refuses (here the walk would meet a subsystem
-    the mirror cannot name) raises and leaves the mirror and the queue as
-    they were, and the audit agrees (the rollback of a fallback met part-way
-    is damage_test.cc's AFallbackRestoresEveryWriteAndKeepsWhatOutHeld)."""
+    the mirror cannot name: the sensors row-less via forget_rows, 3e Task 6,
+    and the mount order pushed by the engine's own push -- T20 slice 20-G5b
+    deleted the generic combat_set_mount_order this test wrote it with)
+    raises and leaves the mirror and the queue as they were, and the audit
+    agrees (the rollback of a fallback met part-way is damage_test.cc's
+    AFallbackRestoresEveryWriteAndKeepsWhatOutHeld)."""
     ship = _ship()
     nc.configure({})
-    _h.combat_set_mount_order(handle_of(ship),
-                              [nc.REF_UNREPRESENTABLE])
+    forget_row(ship.GetSensorSubsystem())
+    nc.push_mount_order(ship)
+    assert nc.REF_UNREPRESENTABLE in _h.combat_dump(
+        handle_of(ship))["mount_order"]
     with pytest.raises(RuntimeError):
         _hit(ship, 30.0)
     assert nc.damage_counts() == {"hits": 0, "conditions": 0,

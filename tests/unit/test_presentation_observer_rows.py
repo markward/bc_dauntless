@@ -302,8 +302,7 @@ def test_an_unpresentable_rest_is_logged_once(monkeypatch, capsys):
     def before_drain(run):
         if run.w.n == 1:        # ticks 2 and 3 rest at level 5
             system = run.w.ships["Galaxy"].GetPhaserSystem()
-            _h.combat_set_i(handle_of(system), nc._fid("_power_level"),
-                            5)
+            _sm.put(system, _power_level=5)
 
     capsys.readouterr()
     run = Run(monkeypatch, scenes.CASES["unshielded"], 3,

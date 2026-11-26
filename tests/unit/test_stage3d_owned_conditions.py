@@ -189,9 +189,8 @@ def _watch_row(sub, which):
     """The row's (checks, value) for `sub`'s condition watcher `which`."""
     cf, vf = (("cond_watch_checks", "cond_watch_value") if which == 0
               else ("comb_watch_checks", "comb_watch_value"))
-    h = handle_of(sub)
-    return (_h.combat_get_scalar(h, nc._fid(cf), nc._push_code("PUSH_INT")),
-            _h.combat_get_scalar(h, nc._fid(vf), nc._push_code("PUSH_FLOAT")))
+    row = _h.combat_dump(handle_of(sub))
+    return (row[cf], row[vf])
 
 
 def _sensor_on_ship(name):

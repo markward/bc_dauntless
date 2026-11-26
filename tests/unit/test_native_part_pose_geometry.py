@@ -483,7 +483,14 @@ def test_slot_past_the_table_raises_part_stale(scene):
     nc.resolve_stale_part_slots([bop])
     sub, _point = next((s, p) for s, p in _mounted(bop)
                        if _row(s)["part_slot"] >= 0)
-    _h.combat_set_part_slot(_slot(sub), 7, _h.combat_part_gen())
+    # The table emptied under the slots (the TEST-ONLY pose-table push with
+    # no names; T20 slice 20-G5b deleted the generic combat_set_part_slot
+    # that moved the slot past the table instead): the slot, current, now
+    # indexes past it.
+    gen = _h.combat_part_gen()
+    _h.test_push_pose_table(bop, _slot(bop), 1, ())
+    assert _row(bop)["part_poses"] == []
+    assert _row(sub)["part_slot"] >= 0 and _row(sub)["part_gen"] == gen
     with pytest.raises(ValueError, match="part_stale"):
         _h.combat_test_mount_position(_slot(sub), -1)
 
@@ -493,15 +500,18 @@ def test_slot_past_the_table_raises_part_stale(scene):
 def test_unposed_path_unchanged(scene):
     bop, galaxy = scene
     rng = random.Random(SEED + 2)
+    # The slots resolved, CURRENT, while the table is empty (unposed): read,
+    # they would be stale (past the empty table) and raise. (T20 slice
+    # 20-G5b: written so by the engine's own resolve, the generic
+    # combat_set_part_slot gone.)
     articulation.force_pose(bop, None)
+    _h.part_resolve(bop)
     assert _h.part_posed_flag(bop) == 0 and _h.part_posed_flag(galaxy) == 0
     assert _row(bop)["part_poses"] == []
     gen = _h.combat_part_gen()
-    # Garbage, CURRENT slots everywhere: read, they would be stale (past the
-    # empty table) and raise.
     subs = _walk(bop) + _walk(galaxy)
-    for sub in subs:
-        _h.combat_set_part_slot(_slot(sub), 5, gen)
+    assert [s for s in _walk(bop)
+            if _row(s)["part_slot"] >= 0 and _row(s)["part_gen"] == gen]
     mounts = _mounted(bop) + _mounted(galaxy)
     for case in range(CASES):
         ship = rng.choice((bop, galaxy))

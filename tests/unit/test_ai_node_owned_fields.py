@@ -31,9 +31,6 @@ from engine.appc.ai import (ArtificialIntelligence, PlainAI,
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_fields
 
-fid = native_combat._fid
-
-
 OWNED = [(PlainAI, "_status", 0), (PlainAI, "_has_focus", False),
          (PlainAI, "_got_focus_called", False),
          (PlainAI, "_next_update_time", 0.0),
@@ -45,7 +42,7 @@ OWNED = [(PlainAI, "_status", 0), (PlainAI, "_has_focus", False),
 
 def test_a_row_write_is_what_python_reads():
     n = PlainAI()
-    _h.combat_set_i(handle_of(n), fid("ain_status"), 2)
+    ai_fields.put(n, "_status", 2)
     assert ai_fields.attr(n, "_status") == 2 and n.IsActive() == 0
 
 
@@ -139,7 +136,7 @@ def test_the_harness_snapshot_sees_a_row_change(monkeypatch):    # risk 1
     s.SetAI(plain)
     rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [s]))
     snap0 = rec.snapshot()
-    _h.combat_set_i(handle_of(plain), fid("ain_status"), 2)
+    ai_fields.put(plain, "_status", 2)
     assert rec.snapshot() != snap0
 
 

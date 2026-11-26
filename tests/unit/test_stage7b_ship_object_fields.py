@@ -84,8 +84,7 @@ def _row(o):
 
 
 def _arriving(ship):
-    return _h.combat_get_scalar(_row(ship), nc._fid("arriving"),
-                                nc._push_code("PUSH_INT"))
+    return _h.combat_dump(_row(ship))["arriving"]
 
 
 class _MountPushes:
@@ -257,7 +256,7 @@ def test_powered_consumers_is_a_whole_write():
     extra = SensorSubsystem("Extra")
     ship.AddPoweredConsumer(extra)
     assert ship_members.get(ship, "_powered_consumers") == before + (extra,)
-    ids = _h.combat_get_ids(_row(ship), nc._fid("_powered_consumers"))
+    ids = _h.combat_dump(_row(ship))["_powered_consumers"]
     assert ids[-1] == _row(extra)
     ship.AddPoweredConsumer(extra)          # already listed: unchanged
     assert ship_members.get(ship, "_powered_consumers") == before + (extra,)

@@ -294,21 +294,21 @@ def test_a_point_offset_the_row_cannot_hold_is_refused():
 
 
 def test_the_torpedo_ref_binding_reads_the_row():
+    """The torpedo row's `_target_ship`, read through the test-only table
+    dump (T20 slice 20-G5b: the field-id read combat_torp_get_ref, and its
+    refusal of a field that is no ref, went with the generic path)."""
     t = _fire()
     target = App.ShipClass_Create("B7Binding")
-    fid = _h.combat_torp_field_names()["_target_ship"]
     h = t.__dict__["_k3_row"]
-    assert _h.combat_torp_get_ref(h, fid) == -1
+    assert _h.combat_torp_dump(h)["target"] == -1
     _sm.put(t, _target_ship=target)
-    assert _h.combat_torp_get_ref(h, fid) == handle_of(target)
+    assert _h.combat_torp_dump(h)["target"] == handle_of(target)
     forget_row(target)                  # the wipe: a new torpedo row too
     h = t.__dict__["_k3_row"]
-    assert _h.combat_torp_get_ref(h, fid) == nc.REF_UNREPRESENTABLE
-    with pytest.raises(ValueError):
-        _h.combat_torp_get_ref(h, _h.combat_torp_field_names()["_ttl"])
+    assert _h.combat_torp_dump(h)["target"] == nc.REF_UNREPRESENTABLE
     projectiles.expire(t)
     with pytest.raises(ValueError):
-        _h.combat_torp_get_ref(h, fid)
+        _h.combat_torp_dump(h)
 
 
 # ── B8: MetaNebula ───────────────────────────────────────────────────────────

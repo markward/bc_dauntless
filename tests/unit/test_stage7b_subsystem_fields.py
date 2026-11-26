@@ -191,10 +191,8 @@ def test_an_added_child_is_a_whole_write_and_bumps_children_gen():
     parent.AddChildSubsystem(b)
     assert _h.children_gen() == g + 2
     assert _sm.get(parent, '_children') == (a, b)
-    h = handle_of(parent)
-    fid = nc._fid("_children")
-    assert _h.combat_get_ids(h, fid) == (handle_of(a),
-                                         handle_of(b))
+    assert _h.combat_dump(handle_of(parent))["_children"] == [
+        handle_of(a), handle_of(b)]
     assert _sm.get(a, '_parent_subsystem') is parent and b.GetParentSubsystem() is parent
 
 

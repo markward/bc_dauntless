@@ -667,17 +667,18 @@ def test_guide_unvouched_inputs_need_guide(world):
     _sm.put(t, _source_ship=object())                 # a source the mirror cannot name
     assert ask() == "guide"
     _sm.put(t, _source_ship=w.src_a1)
-    # An owned field refuses such a value at the setter (Stage 3c); the
-    # kernel's rule for a field flagged unrepresentable still holds.
+    # An owned field refuses such a value at the setter (Stage 3c). (The
+    # kernel's rule for a field flagged unrepresentable is unreachable since
+    # T20 slice 20-G5b: its only writer was the deleted TEST-ONLY
+    # combat_torp_set_unrepresentable.)
     with pytest.raises(TypeError):
         _sm.put(t, _last_seen_target_pos=(1.0, 2.0, 3.0))  # neither None nor a point
-    _h.combat_torp_set_unrepresentable(
-        _row(t), _h.combat_torp_field_names()["_last_seen_target_pos"])
-    assert ask() == "guide"
     _sm.put(t, _last_seen_target_pos=None)
-    _h.combat_set_i(_slot(w.tgt_a1), nc._fid("is_damageable"), 0)
+    from tests.helpers import class_fact_patch
+    class_fact_patch.write_without(w.tgt_a1, "is_damageable")
     assert ask() == "done"
-    _h.combat_set_i(_slot(w.tgt_a1), nc._fid("is_damageable"), 1)
+    class_fact_patch.write(w.tgt_a1)
+    assert _h.combat_dump(_slot(w.tgt_a1))["is_damageable"] == 1
     assert ask() == "done"
     _sm.put(t, _target_ship=object())
     assert ask() == "guide"

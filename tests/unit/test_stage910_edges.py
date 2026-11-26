@@ -326,19 +326,16 @@ def test_a_patched_stock_hook_never_reaches_a_rows_hook(monkeypatch):
     never calls the patch."""
     from engine.appc import native_combat as nc
     gate = _gated([TGCondition()])
-    assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
-                                nc._push_code("PUSH_INT")) == 1
+    assert _h.combat_dump(handle_of(gate))["ain_hook"] == 1
     called = []
     monkeypatch.setattr(ConditionalAI, "_on_activated",
                         lambda self: called.append(self))
     fresh = ConditionalAI_Create(None, "fresh")
-    assert _h.combat_get_scalar(handle_of(fresh), nc._fid("ain_hook"),
-                                nc._push_code("PUSH_INT")) == 1
+    assert _h.combat_dump(handle_of(fresh))["ain_hook"] == 1
     ai_driver.tick_ai(gate, 0.0)
     assert called == []
     assert gate.GetConditions()[0].IsActive() == 1
-    assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
-                                nc._push_code("PUSH_INT")) == 1
+    assert _h.combat_dump(handle_of(gate))["ain_hook"] == 1
 
 
 # ── B1 review I-1, re-anchored on Ruling OVR-1: ConditionScript's super()
@@ -476,15 +473,14 @@ def test_off_the_main_thread_the_active_write_is_refused(monkeypatch):
     from engine.appc import native_combat as nc
     log = []
     cond = _script_cond(log)
-    fid = nc._fid("cond_active")
-    code = nc._push_code("PUSH_INT")
+    key = "cond_active"
     main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         cond.SetActive()
     assert log == []
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(handle_of(cond), fid, code) == 0
+    assert _h.combat_dump(handle_of(cond))[key] == 0
     assert cond.IsActive() == 0
 
 
@@ -961,15 +957,14 @@ def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
     leaf = _focus_leaf("leaf", log)
     ai_driver.tick_ai(leaf, 0.0)
     del log[:]
-    fid = nc._fid("ain_has_focus")
-    code = nc._push_code("PUSH_INT")
+    key = "ain_has_focus"
     main_thread.name_main(monkeypatch, threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
         _h.aitree_deactivate_tree(leaf)
     assert log == []
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1
+    assert _h.combat_dump(handle_of(leaf))[key] == 1
 
 
 # ── the attribute body (B4 review m-2) ──────────────────────────────────────
@@ -1292,8 +1287,7 @@ def test_a_done_installed_root_is_cleared_and_its_flag_is_the_row(
     assert s.GetAI() is None
     assert ai_fields.attr(root, "_done_event_fired") is True
     assert "_done_event_fired" not in root.__dict__  # owned-guard: the row is the only copy
-    assert _h.combat_get_scalar(handle_of(root), nc._fid("ain_done_fired"),
-                                nc._push_code("PUSH_INT")) == 1
+    assert _h.combat_dump(handle_of(root))["ain_done_fired"] == 1
     assert log[-1] == ("LostFocus", "IL")     # ClearAI's detach
     s.ClearAI()                               # a Python caller
     assert patched == [()]

@@ -113,8 +113,8 @@ def test_a_row_registered_after_its_set_was_added_is_a_member():
     at the door that pushes its frame."""
     s = SetClass_Create()
     App.g_kSetManager.AddSet(s, "Late")
-    h = native_combat._slot_of(s)
-    _h.combat_set_i(h, native_combat._fid("set_in_manager"), 0)
+    _h.test_set_row_put(s, set_in_manager=0)
+    assert _member(s) == 0
     native_combat.push_set_frame(s)
     assert _member(s) == 1
 

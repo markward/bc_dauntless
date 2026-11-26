@@ -473,8 +473,9 @@ def test_posed_parts_flag_follows_force_pose(arena):
 
 
 def test_reclassify_repushes_the_flags(arena):
+    from tests.helpers import class_fact_patch
     galaxy, _, _ = arena
-    _h.combat_set_i(_slot(galaxy), nc._fid("is_damageable"), 0)
+    class_fact_patch.write_without(galaxy, "is_damageable")
     nc.reclassify(galaxy)
     assert _dump(galaxy)["is_damageable"] == 1
 

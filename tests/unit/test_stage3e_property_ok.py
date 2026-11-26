@@ -132,27 +132,11 @@ def test_bad_groups_property_is_refused_not_dropped(monkeypatch):
         w.close()
 
 
-def test_bad_firing_chain_property_is_refused_not_dropped(monkeypatch):
-    """A system's firing chains the record could not hold (chains_ok 0,
-    stored empty): the system does not fire, counted."""
-    w = k1.World(monkeypatch, True, _TUBES, "prop_ok_chains",
-                 player="Galaxy")
-    try:
-        torps, tubes = _armed(w)
-        prop = torps.GetProperty()
-        assert _row(prop)["chains_ok"] == 1
-        # Through the surface a chain is always representable (the C parser
-        # keeps single digits; C runtime phase 2 Task 7): the record's flag
-        # is written as a mod's unholdable chain would leave it.
-        h = handle_of(prop)
-        _h.combat_set_id_lists(h, nc._fid("_firing_chains"), [])
-        _h.combat_set_i(h, nc._fid("chains_ok"), 0)
-        row = _row(prop)
-        assert row["chains_ok"] == 0 and list(row["_firing_chains"]) == []
-        _refused_once(torps)
-        assert tubes[0].GetNumReady() == 1 and tubes[1].GetNumReady() == 1
-    finally:
-        w.close()
+# (test_bad_firing_chain_property_is_refused_not_dropped retired, T20 slice
+# 20-G5b: through the surface a chain is always representable (the C parser
+# keeps single digits; C runtime phase 2 Task 7), and the record's
+# chains_ok 0 was written only by the deleted generic combat_set_i, so the
+# refusal of an unholdable chain is unreachable.)
 
 
 def test_stock_properties_set_every_ok_flag(monkeypatch):

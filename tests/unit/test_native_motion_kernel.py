@@ -747,25 +747,17 @@ def test_rows_python_raises_on_are_refused_untouched():
             oracle_motion._step_ship_motion(ship, DT)
 
 
-def _unrepresentable_cav(ship):
-    """State 2 in the row (Python can no longer write it: the owned
-    setter raises TypeError, Stage 3c)."""
-    with pytest.raises(TypeError):
-        ship_members.put(ship, _current_angular_velocity=(0.1, 0.2, 0.3))
-    _h.combat_set_fv(_slot(ship), nc._fid("_current_angular_velocity"),
-                     [0.0, 0.0, 0.0, 0.0])
-    assert _h.combat_dump(_slot(ship))[
-        "_current_angular_velocity_state"] == 2
-
-
-def test_unrepresentable_angular_velocity_is_refused_and_writes_nothing():
-    ship, _ = _ship()
-    ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    _unrepresentable_cav(ship)
-    row = _row_dump(ship)
-    assert _native([ship]) == (nm.DONE, 1,
-                               [(0, "Unrepresentable")])
-    assert _row_dump(ship) == row
+def _dropped_impulse_ref(ship):
+    """The ship's impulse engine row-less (via forget_rows: native App layer
+    Stage 3e Task 6), so its slot reads -2: kernel M's DroppedRef refusal.
+    (T20 slice 20-G5b: the refused row these tests used, an unrepresentable
+    body rate, was made only by the deleted generic combat_set_fv; no writer
+    makes one, so test_unrepresentable_angular_velocity_is_refused_and_
+    writes_nothing is retired: the branch is unreachable.)"""
+    from tests.helpers.rowless import forget_row
+    forget_row(ship.GetImpulseEngineSubsystem())
+    assert _h.combat_dump(_slot(ship))["_impulse_engine_subsystem"] == \
+        nc.REF_UNREPRESENTABLE
 
 
 def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
@@ -806,11 +798,11 @@ def test_a_refused_row_is_passed_over_and_the_walk_goes_on():
     for s in (a, b, c):
         s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         s.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
-    _unrepresentable_cav(b)
+    _dropped_impulse_ref(b)
     snap_a, snap_c = _Snap(a), _Snap(c)
     row_b = _row_dump(b)
     assert _native([a, b, c]) == (nm.DONE, 3,
-                                  [(1, "Unrepresentable")])
+                                  [(1, "DroppedRef")])
     got = [_state(a), _state(c)]
     assert got[0] != snap_a.state and got[1] != snap_c.state  # committed
     assert _row_dump(b) == row_b
@@ -983,18 +975,14 @@ def test_store_doors_refuse_and_an_effect_post_lands_during_a_compute():
 
 def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
     """`_velocity` is owned since Stage 3c: a tuple raises TypeError at the
-    setter (the row keeps its TGPoint3). A row in state 2 (only C++ can
-    write one now) is refused for a drifter -- the one branch that READS
-    `_velocity` -- with nothing written."""
+    setter (the row keeps its TGPoint3). (Its state-2 half, a drifter whose
+    row velocity is unrepresentable, went with the generic row writer that
+    made it, T20 slice 20-G5b: no writer makes state 2, so kernel M's
+    refusal of one is unreachable.)"""
     drifter = App.ShipClass_Create("TupleV")
     with pytest.raises(AttributeError):     # the setter's point reads
         drifter.SetVelocity((1.0, 2.0, 3.0))
     assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
-    _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
-    row = _row_dump(drifter)
-    assert _native([drifter]) == (nm.DONE, 1,
-                                  [(0, "Unrepresentable")])
-    assert _row_dump(drifter) == row
 
 
 def test_large_angle_drift_differential():

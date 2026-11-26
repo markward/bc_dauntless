@@ -172,18 +172,12 @@ def test_no_drain_while_a_kernel_session_is_open():
 
 # ── With their row: the launch module, the part caches, the transform slot ───
 
-def test_the_launch_module_is_released_with_its_row():
-    obj = _object()
-    h = handle_of(obj)
-    mod = types.ModuleType("_t_launch")
-    _h.combat_set_launch_module(h, mod)
-    held = sys.getrefcount(mod)
-    _forget(obj)
-    del obj
-    gc.collect()
-    assert sys.getrefcount(mod) == held
-    nc.drain()
-    assert sys.getrefcount(mod) == held - 1
+# (test_the_launch_module_is_released_with_its_row retired, T20 slice
+# 20-G5b: it put a module on a bare row through the deleted TEST-ONLY
+# combat_set_launch_module. A row's launch module released with its row is
+# pinned on the engine's own launch push by test_native_k1_dispatch.py's
+# test_launch_modules_are_released_when_their_rows_go; the free waiting for
+# the drain, by this section's part-cache and transform-slot tests.)
 
 
 def test_the_part_caches_are_forgotten_with_their_row():

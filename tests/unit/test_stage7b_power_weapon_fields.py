@@ -97,17 +97,19 @@ def _row(o):
     return handle_of(o)
 
 
+# The row reads through the test-only dump (T20 slice 20-G5b: the generic
+# field-id reads are gone), the id and float lists as the tuples the
+# deleted reads returned.
 def _ids(o, key):
-    return _h.combat_get_ids(_row(o), nc._fid(key))
+    return tuple(_h.combat_dump(_row(o))[key])
 
 
 def _floats(o, key):
-    return _h.combat_get_floats(_row(o), nc._fid(key))
+    return tuple(_h.combat_dump(_row(o))[key])
 
 
 def _int(o, key):
-    return _h.combat_get_scalar(_row(o), nc._fid(key),
-                                nc._push_code("PUSH_INT"))
+    return _h.combat_dump(_row(o))[key]
 
 
 def _owned_in_dict(o):

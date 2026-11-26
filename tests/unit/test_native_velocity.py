@@ -51,8 +51,7 @@ def test_velocity_copy_equals_the_old_body(name):
     nc.configure({})
     try:
         o = PhysicsObjectClass()
-        _h.combat_set_fv(handle_of(o), nc._fid("_velocity"),
-                         [4.0, 5.0, 6.0])
+        obj_members.put(o, _velocity=TGPoint3(4.0, 5.0, 6.0))
         assert "_velocity" not in o.__dict__  # owned-guard: the record owns it
         new = getattr(o, name)()
         assert (new.x, new.y, new.z) == (4.0, 5.0, 6.0)

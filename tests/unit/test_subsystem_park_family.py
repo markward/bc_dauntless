@@ -5,12 +5,14 @@ subsystems_native.cc `copy_family` is a hand-kept list of the row's fields
 (the kind records are copied whole). `park` copies the row into the parked
 record when the row goes (a reset's forget_rows / combat_clear), `unpark`
 copies it back into the next row. This walks EVERY Subsystem field id the
-mirror names (combat_field_names), writes each a value it does not hold,
-round-trips the row, and compares: a field added to the row but not to
-copy_family comes back at its default and fails here, unless it is one of
+record member the family put writes (`subsystem_member_names`, through
+tests/helpers/sub_members.py: T20 slice 20-G5b deleted the generic field-id
+writers the walk used), writes each a value it does not hold, round-trips
+the row, and compares the WHOLE row dump: a member added to the row but not
+to copy_family comes back at its default and fails here, unless it is one of
 the named re-derived fields below.
 
-The field-id walk writes numbers and float lists only. The record's
+The member walk writes numbers, points and float lists only. The record's
 REFERENCES and its other lists (the parent ship and subsystem, the
 property, the children, a bay's queue, a sensor's probe ids and known
 objects, a weapon's targets, offsets, slot table and reload timers) are
@@ -59,43 +61,45 @@ REDERIVED = {
 _NOT_FIELDS = {"part_slot", "part_gen"}
 
 
-def _fid(names, key):
-    if key == "_radius":
-        return names["Subsystem._radius"]
-    return names[key]
-
-
 def _other(cur, i):
-    """A value of `cur`'s shape that `cur` is not, and the writer for it."""
+    """A value of `cur`'s shape that `cur` is not, or None for a reference
+    or a reference list (the second test's)."""
+    if isinstance(cur, bool):
+        return not cur
     if isinstance(cur, int):
-        return (0 if cur else 1), _h.combat_set_i
+        return 0 if cur else 1
     if isinstance(cur, float):
-        return cur + 1000.25 + i, _h.combat_set_f
-    if isinstance(cur, tuple):
-        return [c + 10.5 + i for c in cur], _h.combat_set_fv
-    if isinstance(cur, list) and all(isinstance(c, float) for c in cur):
-        return [c + 20.5 + i for c in cur] or [20.5 + i], _h.combat_set_floats
-    return None, None          # a reference or a reference list: re-derived
+        return cur + 1000.25 + i
+    if isinstance(cur, TGPoint3):
+        return TGPoint3(cur.x + 10.5 + i, cur.y + 10.5, cur.z + 10.5)
+    if isinstance(cur, tuple) and all(type(c) is float for c in cur):
+        return tuple(c + 20.5 + i for c in cur) or (20.5 + i,)
+    return None
 
 
-def _write_every_field(h):
-    """Every Subsystem field this row takes a write of, written; the
-    written names. A reference, a read-only field or one of another kind's
-    record refuses the write and is skipped."""
-    names = _h.combat_field_names()
+def _write_every_member(sub):
+    """Every record member of a number, point or float-list shape this
+    record takes a raw write of (the family put), written; the written
+    names. A member of another kind's record, a read-only one or a value
+    the record refuses is skipped."""
+    h = _h.handle_of(sub)
     written = []
-    for i, (key, cur) in enumerate(sorted(_h.combat_dump(h).items())):
-        if key in _NOT_FIELDS:
-            continue
-        value, writer = _other(cur, i)
-        if writer is None:
-            continue
+    for i, name in enumerate(sorted(_sm.names())):
         try:
-            writer(h, _fid(names, key), value)
-        except (ValueError, TypeError, IndexError):
+            cur = _h.subsystem_member(sub, name)
+        except (KeyError, TypeError, AttributeError, ValueError):
             continue
-        if _h.combat_dump(h)[key] != cur:
-            written.append(key)
+        value = _other(cur, i)
+        if value is None:
+            continue
+        before = _h.combat_dump(h)
+        try:
+            _sm.put(sub, **{name: value})
+        except (ValueError, TypeError, IndexError, AttributeError, KeyError,
+                OverflowError):
+            continue
+        if _h.combat_dump(h) != before:
+            written.append(name)
     return written
 
 
@@ -103,9 +107,10 @@ def _write_every_field(h):
 def test_a_parked_and_unparked_row_keeps_every_field(cls):
     sub = cls("ParkFamily")
     h = _h.handle_of(sub)
-    written = _write_every_field(h)
-    # Not vacuous: most of the row took a write, the family's core included.
-    assert len(written) >= 60, written
+    written = _write_every_member(sub)
+    # Not vacuous: most of the record took a write, the family's core
+    # included.
+    assert len(written) >= 45, written
     assert {"_condition", "_max_condition", "_critical", "_position",
             "_threshold_state"} <= set(written)
     before = _h.combat_dump(h)
@@ -116,15 +121,16 @@ def test_a_parked_and_unparked_row_keeps_every_field(cls):
     assert _h.handle_of(sub) is None
     nc.register(sub, "Subsystem")
     after = _h.combat_dump(_h.handle_of(sub))
-    lost = {k: (before[k], after[k]) for k in written
-            if k not in REDERIVED and after[k] != before[k]}
+    lost = {k: (before[k], after[k]) for k in before
+            if k not in REDERIVED and k not in _NOT_FIELDS
+            and after[k] != before[k]}
     assert lost == {}, lost
 
 
 def test_every_rederived_name_is_a_subsystem_field():
-    names = _h.combat_field_names()
+    row = _h.combat_dump(_h.handle_of(ss.HullSubsystem("Rederived")))
     for key in REDERIVED:
-        assert key in names, key
+        assert key in row, key
 
 
 # ── The reference half: members the field-id walk cannot write ──────────────

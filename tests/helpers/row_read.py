@@ -1,11 +1,12 @@
-"""Read one int field of a mirror row through the existing binding.
+"""Read one field of a mirror row by its NAME, through the test-only dump.
 
-combat_get_scalar(h, fid, PUSH_INT) is the one int-field read (Stage 9+10
-cleanup: the duplicate `combat_get_i` is gone)."""
+``combat_dump(h)`` is THE test-only read of a row (spec §10: "golden harness
+and oracles read state through a test-only native dump"; T20 slice 20-G5b
+deleted the generic field-id reads, combat_get_scalar among them, and the
+field ids with them). A stale handle raises ValueError (the dump's); a name
+the row's kind does not have raises KeyError."""
 import _dauntless_host as _h
 
-from engine.appc import native_combat as nc
 
-
-def get_i(handle, fid):
-    return _h.combat_get_scalar(handle, fid, nc._push_code("PUSH_INT"))
+def get(handle, name):
+    return _h.combat_dump(handle)[name]

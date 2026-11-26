@@ -184,6 +184,9 @@ OFF_MAIN = [
     ("object_set_iid", lambda: _h.object_set_iid(_armed_facts.ship, 5)),
     ("test_travel_store_flight",
      lambda: _h.test_travel_store_flight(_armed_facts.ship, None)),
+    # (T20 slice 20-G5b) the Set rows' TEST-ONLY family put.
+    ("test_set_row_put",
+     lambda: _h.test_set_row_put(_armed_profiles.set, set_in_manager=7)),
 ]
 
 
@@ -367,14 +370,19 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # The mirror's globals armed: one no push leaves as it found it; the
     # player global -1 while the current game's player has an Object row,
     # so push_player's write would show (fix round 1, review Y M-4).
+    # (Armed through the engine's own push, T20 slice 20-G5b: the generic
+    # combat_set_globals is gone. The push reads the player while the game
+    # has none (-1); the player is given after it, unpushed.)
+    from engine.appc import weapon_subsystems as ws
     from engine.appc.ships import ShipClass
     from engine.core import game
     game_now = game.Game()
-    game_now.__dict__["_player"] = ShipClass()
     monkeypatch.setattr(game, "_current_game", game_now)
-    _h.combat_set_globals({"PHASER_MAX_RANGE_GU": 98765.0,
-                           "player_handle": -1})
+    monkeypatch.setattr(ws, "PHASER_MAX_RANGE_GU", 98765.0)
+    nc.push_globals()
+    game_now.__dict__["_player"] = ShipClass()
     globals_ = _h.combat_dump_globals()
+    assert globals_["PHASER_MAX_RANGE_GU"] == 98765.0
     assert globals_["player_handle"] == -1
     # THE CLASS FACTS armed (a subsystem's registration bumps the part
     # generation: before the part state).
@@ -384,8 +392,13 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # THE PART STATE armed last (a feed's sweep above would trim it); its
     # ship's severed names armed in its row (no door may rewrite them).
     parts = _armed_parts()
+    # (The row's names armed through the engine's own push, T20 slice
+    # 20-G5b: the generic combat_set_art_detached is gone.)
+    _armed_parts.ship.__dict__["_parts_detached"] = {"stale"}
+    _h.part_push_art_detached(_armed_parts.ship)
     _armed_parts.ship.__dict__["_parts_detached"] = {"armed wing"}
-    _h.combat_set_art_detached(_armed_parts.h, ["stale"])
+    assert _h.combat_dump(_armed_parts.h)["art_detached"] == ["stale"]
+    parts = _h.test_part_state()            # the arming push counted
     # THE DRAIN armed (combat_drain.h): a pending free and a queued record
     # (the discard would drop both), and the bound at 1000 (the setter's
     # door writes 0, which would log the next free).

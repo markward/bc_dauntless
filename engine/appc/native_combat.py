@@ -299,7 +299,7 @@ _REQUIRED_BINDINGS = (
     # children generation.
     "setter_refusals", "setter_refusals_clear", "children_gen",
     # Articulation's inputs, pushed by value (Stage 3c Task 11).
-    "combat_set_rig", "combat_get_rig", "combat_set_player",
+    "combat_set_rig", "art_rig_pushed", "combat_set_player",
     "combat_set_art_dev_override", "combat_set_art_leaf",
     "combat_set_art_detached",
     # The Stage 4c rosters: the planet / sun / delete-me kinds, read whole

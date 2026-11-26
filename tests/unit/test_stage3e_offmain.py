@@ -374,9 +374,10 @@ def test_push_set_frame_is_queued_off_the_main_thread():
         nc.push_set_frame(pSet)
         main = _frames_row(pSet)
         # The row disturbed, so only a body that runs can restore it.
-        _h.combat_set_system_frame(h, nc.FRAME_UNRESOLVED, (0.0, 0.0, 0.0))
-        _h.combat_set_frame(h, nc.REF_UNREPRESENTABLE, (0.0, 0.0, 0.0),
-                            (0.0, 0.0, 0.0))
+        _h.test_set_row_put(
+            pSet, frame=(nc.FRAME_UNRESOLVED, (0.0, 0.0, 0.0)),
+            profile_frame=(nc.REF_UNREPRESENTABLE, (0.0, 0.0, 0.0),
+                           (0.0, 0.0, 0.0)))
         disturbed = _frames_row(pSet)
         assert disturbed != main
         counts = _h.test_set_frame_counts()
