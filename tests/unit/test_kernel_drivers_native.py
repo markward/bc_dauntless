@@ -5,6 +5,7 @@ behaviour is pinned by the K2 dispatch, refusal and differential tests and
 the vectors; this file holds what is the seam's own."""
 import gc
 import sys
+import types
 
 import pytest
 
@@ -190,9 +191,9 @@ class _Owner:
     pass
 
 
-def _armed_drain():
-    """THE DRAIN's armed state's holder: the queued record's owner (the
-    queue holds it weakly), released at the test's end."""
+# THE DRAIN's armed state: the queued record's owner (the queue holds it
+# weakly), released at the test's end.
+_armed_drain = types.SimpleNamespace(owner=None)
 
 
 def _armed_marks():

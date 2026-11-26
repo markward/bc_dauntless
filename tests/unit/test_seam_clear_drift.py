@@ -22,8 +22,11 @@ import _dauntless_host as _h
 
 from tests.helpers import in_flight
 
+# (T20 slice 20-F2 fix round 1, review Y I-2: a bare `test_` prefix too --
+# the TEST-ONLY setters the T20 slices add, test_set_main_ident,
+# test_set_pending_frees_warn, were invisible to the drift check.)
 _PATTERN = re.compile(
-    r"observer|_fault|^_test_|_test_|_script$|_set_log$|stub_|force_|"
+    r"observer|_fault|^_test_|_test_|^test_|_script$|_set_log$|stub_|force_|"
     r"phase_key|set_next|outage_timing|_set_rng$|gil_probe|_spy$|_stream$")
 
 # name -> why it needs no clear (stateless, a readback, per-object state, a
@@ -93,6 +96,44 @@ ALLOWLIST = {
     "art_force_pose": "the SPV's forced poses: per ship record",
     "art_force_part_pose": "the SPV's forced poses: per ship record",
     "art_force_state_poses": "the SPV's forced poses: per ship record",
+    # The bare `test_` bindings (T20 slice 20-F2 fix round 1, review Y I-2).
+    # Reads and pure calls:
+    "test_drain_sites": "a counter read",
+    "test_feed_ctx": "a read",
+    "test_globals_keys": "a read of the static table",
+    "test_globals_pushes": "a counter read",
+    "test_k2_context": "a read (builds the context, sends nothing)",
+    "test_k2_present_constants": "a read",
+    "test_k4_marked": "a read",
+    "test_kdmg_ctx": "a read",
+    "test_part_leaf_known": "a read",
+    "test_part_pose_table": "a read",
+    "test_part_resolve_sites": "a counter read",
+    "test_part_slot": "pure (the slot of a subsystem in names)",
+    "test_pending_rows": "a read",
+    "test_profiles": "a read",
+    "test_set_frame_counts": "a counter read",
+    "test_slot_subsystems": "a read",
+    "test_step_state": "a read",
+    "test_torpedo_visual_record": "a read",
+    "test_tube_launch_params": "pure",
+    "test_warp_system_bodies": "a read",
+    # Writers of state another reset owns:
+    "test_iids_state": "THE IIDS CACHE: native_combat.reset()'s "
+                       "combat_iids_forget clears it",
+    "test_k2_session_pin": "an open K2 run's pin set: gone with the run "
+                           "(native_combat.reset abandons it)",
+    "test_k4_mark": "K4's marks: forget_rows' combat_k4_forget_marks "
+                    "clears them",
+    "test_k4_player_frame": "the held step scan: IN_FLIGHT_RESETS' "
+                            "combat_step_reset clears it",
+    "test_launch_cache": "THE LAUNCH CACHE: the per-test reset's "
+                         "_reset_projectile_module_cache (launch_cache_clear) "
+                         "and native_combat.reset's launch_close_window",
+    "test_offmain_enqueue": "THE OFF-MAIN QUEUE: IN_FLIGHT_RESETS' "
+                            "offmain_queue_clear clears it",
+    "test_push_pose_table": "a row's pose table (per row) and the part "
+                            "state (native_combat.reset's part_forget)",
 }
 
 

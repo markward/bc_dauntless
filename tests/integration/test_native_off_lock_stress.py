@@ -383,6 +383,7 @@ def _arm(monkeypatch, churn):
         # stressed arm holds it and lets the churn thread write; then the
         # write is due at the first drain that applies (nc.drain's rule).
         scene.rate_tick = scene.k0_seen = False
+        scene.injected_frees = 0        # the rate checks' empty frees
         scene.rate_due = None           # (bank, new rate, old rate)
         scene.rate_checks = []
         scene.rate_late = 0
@@ -404,8 +405,11 @@ def _arm(monkeypatch, churn):
                 # A free naming nothing, so the first drain with no session
                 # open is an applying one (its "drain.applied" point runs):
                 # the drain the check is due at, as when every drain was a
-                # Python call.
+                # Python call. Counted: the applied count's real frees are
+                # what is left once these are taken off (fix round 1,
+                # review Y I-1).
                 nc.defer_free()
+                scene.injected_frees += 1
             return rec
         # The K0 driver is C (T20 slice 20-I1a): its next() is seen
         # through the TEST-ONLY "k0.next" hook point.
@@ -594,7 +598,10 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     # freed: recorded there, applied at a drain on the main thread, never
     # where recorded.
     assert st.off_main_frees > 0
-    assert st.applied_frees[False] > 0
+    # (Less the empty frees the rate checks recorded, applied on the main
+    # thread too: only real row and slot frees count here.)
+    assert st.applied_frees[False] - st.injected_frees > 0, (
+        st.applied_frees, st.injected_frees)
     assert st.applied_frees[True] == 0, st.applied_frees
     assert c.failed == [], c.failed[:5]
     queued = [(t, f) for t, f, off in c.issued if off]

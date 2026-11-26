@@ -19,6 +19,7 @@
 #include "articulation_native.h"
 #include "callout.h"
 #include "dauntless/combat/mirror.h"
+#include "dev_log.h"
 #include "kernel_session.h"
 #include "native_base.h"
 #include "store_offmain.h"
@@ -137,6 +138,12 @@ enum class Op {
                  //   g[key % "LEN"-row] = len(table)
     kPlayer,     // g[key] = _player_handle()
     kArtOverride,  // g[key] = _h.art_dev_override_code()
+    kDevFlag,    // g[key] = 1 if the --developer flag else 0: the C
+                 //   dev_log::developer_mode() (Ruling OVR-1 slice 4f, which
+                 //   refines I3-2 here: native code never asks
+                 //   dev_mode.is_enabled() by name, so a patch of it is not
+                 //   followed; a test sets _dauntless_host.developer_mode;
+                 //   T20 slice 20-F2 fix round 1, review X I-1)
 };
 
 struct Row {
@@ -148,12 +155,11 @@ struct Row {
                        // kTable3; kTable3's length key is the next field)
     const char* len_key = nullptr;
     // A kImport row's package (the import statement binds the package's
-    // attribute: `import engine.dev_mode as dev_mode`, `from engine.appc
+    // attribute: `from engine import dev_nebula_dials`, `from engine.appc
     // import tractor`).
     const char* pkg = nullptr;
 };
 
-constexpr const char* kDevMode = "engine.dev_mode";
 constexpr const char* kNebulaDials = "engine.dev_nebula_dials";
 constexpr const char* kSd = "engine.appc.sensor_detection";
 constexpr const char* kSensorDials = "engine.appc.sensor_dials";
@@ -167,7 +173,6 @@ constexpr const char* kShips = "engine.appc.ships";
 
 // The deleted _globals(), row for row, in its dict's insertion order.
 const Row kRows[] = {
-    {Op::kImport, kDevMode, "dev_mode", nullptr, nullptr, "engine"},
     {Op::kImport, kNebulaDials, "dev_nebula_dials", nullptr, nullptr, "engine"},
     {Op::kImport, kSd, "sensor_detection", nullptr, nullptr, "engine.appc"},
     {Op::kImport, kSensorDials, "sensor_dials", nullptr, nullptr, "engine.appc"},
@@ -180,7 +185,7 @@ const Row kRows[] = {
     {Op::kDial, kSensorDials, "field_unknown_threshold", "field_unknown_threshold"},
     {Op::kDial, kSensorDials, "nebula_unknown_threshold", "nebula_unknown_threshold"},
     {Op::kCallFloat, kNebulaDials, "conceal_cap", "conceal_cap"},
-    {Op::kCallBit, kDevMode, "is_enabled", "dev_mode"},
+    {Op::kDevFlag, nullptr, nullptr, "dev_mode"},
     {Op::kCallBit, kOcc, "enabled", "occ_enabled"},
     {Op::kAttrBit, kSd, "ENHANCED_SENSOR_CONTEST", "enhanced_sensor_contest"},
     // _CONSTANTS
@@ -354,6 +359,12 @@ Ref read_globals() {
             put(g.p, r.key,
                 own(PyLong_FromLong(dauntless::host::articulation::dev_override_code())).p);
             break;
+        case Op::kDevFlag: {
+            const int on = dauntless::host::dev_log::developer_mode();
+            if (on < 0) throw py::error_already_set();
+            put(g.p, r.key, own(PyLong_FromLong(on)).p);
+            break;
+        }
         }
     }
     return g;
@@ -405,6 +416,7 @@ const char* op_name(Op op) {
     case Op::kTable3: return "table3";
     case Op::kPlayer: return "player";
     case Op::kArtOverride: return "art_override";
+    case Op::kDevFlag: return "dev_flag";
     }
     return "?";
 }

@@ -98,10 +98,12 @@ void warn_pending_frees(std::size_t count) {
 
 // The entry's transform slot freed: transform_free's body (off the main
 // thread it is queued, store_offmain.h; on it, the compute tripwire, then
-// the store's free). Any error swallowed: a store reset (tests) or
+// the store's free). An Exception swallowed: a store reset (tests) or
 // interpreter teardown can invalidate the handle first (the deleted
-// _apply_free's `except Exception: pass`; no BaseException can come from
-// here).
+// _apply_free's `except Exception: pass`); any other Python error (a
+// BaseException, reachable only through the main-thread test's own error)
+// propagates, as there (fix round 1, review X m-7). A C++ exception is an
+// Exception at the binding.
 void free_slot(const nb::PendingFree& e) {
     if (e.xi < 0) return;
     constexpr std::int64_t kMax = std::numeric_limits<std::uint32_t>::max();
@@ -118,6 +120,8 @@ void free_slot(const nb::PendingFree& e) {
         }
         cb::refuse_during_compute("transform_free");
         dauntless::transform_store().free(i, g);
+    } catch (py::error_already_set& x) {
+        if (!x.matches(PyExc_Exception)) throw;
     } catch (...) {
     }
 }

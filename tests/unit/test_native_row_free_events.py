@@ -394,9 +394,16 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
     h_after = handle_of(after)
     del after
     gc.collect()
+    # Exactly one ROW free is pending, h_after's (the refused registration
+    # recorded only its transform slot), and the drain applies exactly the
+    # pending entries, on the main thread (THE DRAIN is C since T20 slice
+    # 20-F2: a spy on native_combat._h logged the one unregister before;
+    # fix round 1, review Y m-5).
+    pending = nc.pending_frees()
+    assert [e[0] for e in pending if e[0] is not None] == [h_after]
+    main, off = _applied()
     nc.drain()
-    # (THE DRAIN is C since T20 slice 20-F2: the probe row freed is the
-    # pin, where a spy on native_combat._h logged its unregister.)
+    assert _applied() == (main + len(pending), off)
     assert not nc._live(h_after)
     assert store.live_count() == before
 

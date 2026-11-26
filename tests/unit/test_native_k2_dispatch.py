@@ -517,12 +517,14 @@ def test_shields_drop_mid_volley(monkeypatch):
     bubble (K2 reads the cheat at its begin). At tick 150 it is off again;
     at 160 the shields go off for good."""
     import engine.dev_combat_cheats as cheats
-    import engine.dev_mode as dev_mode
 
     def setup(w, mp):
         ship_members.put(w.ships["Vorcha"], _shield_hull_box=((0.0, 0.5, 0.0),
                                               (1.2, 2.5, 0.6)))
-        mp.setattr(dev_mode, "is_enabled", lambda: True)
+        # The --developer flag (the mirror's dev_mode global reads the C
+        # flag, Ruling OVR-1 slice 4f; the cheat's dev_mode.is_enabled()
+        # reads the same attribute).
+        mp.setattr(_h, "developer_mode", True, raising=False)
         mp.setattr(cheats, "_disable_npc_shields", False)
         nc.push_globals()       # the mirror's dev_mode global follows it
         w.cheat_at = None

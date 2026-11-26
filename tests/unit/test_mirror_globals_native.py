@@ -98,10 +98,12 @@ def _patch_every_source(monkeypatch):
     monkeypatch.setattr(sensor_dials, "get",
                         lambda name: dials[name] if name in dials
                         else real_get(name))
-    import engine.dev_mode as dev_mode
     from engine.appc import sensor_detection as sd
     from engine.appc import sensor_occlusion as occ
-    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
+    # The --developer flag itself (the dev_mode row reads the C flag, Ruling
+    # OVR-1 slice 4f; the frozen Python's dev_mode.is_enabled() reads the
+    # same attribute).
+    monkeypatch.setattr(_h, "developer_mode", True, raising=False)
     monkeypatch.setattr(occ, "enabled", lambda: False)
     monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", True)
     g = game.Game()
@@ -228,7 +230,9 @@ def test_the_phaser_table_is_read_as_the_python_read_it(monkeypatch, values):
 def test_the_dials_then_the_modules_are_read_in_the_python_order(
         monkeypatch):
     """By-name spies on the getters the table calls: the dials first, in
-    order, then conceal_cap, then is_enabled, then enabled."""
+    order, then conceal_cap, then enabled. dev_mode.is_enabled is never
+    asked (the dev_mode row reads the C --developer flag: Ruling OVR-1
+    slice 4f, T20 slice 20-F2 fix round 1)."""
     import engine.dev_mode as dev_mode
     from engine import dev_nebula_dials
     from engine.appc import sensor_occlusion as occ
@@ -249,7 +253,23 @@ def test_the_dials_then_the_modules_are_read_in_the_python_order(
     spy(occ, "enabled", "occ.enabled")
     nc.push_globals()
     assert seen == list(oracle_globals._SENSOR_DIALS) + [
-        "conceal_cap", "is_enabled", "occ.enabled"]
+        "conceal_cap", "occ.enabled"]
+
+
+def test_the_dev_mode_global_is_the_flag_never_a_patch_of_is_enabled(
+        monkeypatch):
+    """The dev_mode row reads the C --developer flag
+    (dev_log::developer_mode(); Ruling OVR-1 slice 4f refines I3-2 here): a
+    patch of dev_mode.is_enabled is not followed; the flag is."""
+    import engine.dev_mode as dev_mode
+    monkeypatch.setattr(_h, "developer_mode", False, raising=False)
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: True)
+    nc.push_globals()
+    assert _h.combat_dump_globals()["dev_mode"] == 0
+    monkeypatch.setattr(dev_mode, "is_enabled", lambda: False)
+    monkeypatch.setattr(_h, "developer_mode", True)
+    nc.push_globals()
+    assert _h.combat_dump_globals()["dev_mode"] == 1
 
 
 def test_the_player_is_the_games_field_not_getplayer(monkeypatch):

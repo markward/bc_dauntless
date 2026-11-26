@@ -205,11 +205,23 @@ def test_off_the_main_thread_the_drain_runs_nothing_not_even_its_off_main_drains
 
 
 def test_a_real_other_thread_applies_and_counts_nothing():
+    """On a real other thread the drain RETURNS (its own thread check, step
+    1): no raise there either -- without the check its step 2's set order
+    drain would refuse that thread with a RuntimeError (fix round 1, review
+    Y m-1: the raise is captured, not left to the thread's excepthook)."""
     h = _dead_object()
     counts = _h.combat_row_free_counts()
-    t = threading.Thread(target=nc.drain)
+    out = {}
+
+    def run():
+        try:
+            out["value"] = nc.drain()
+        except BaseException as e:  # noqa: BLE001 -- asserted below
+            out["error"] = e
+    t = threading.Thread(target=run)
     t.start()
     t.join()
+    assert out == {"value": None}, out
     assert _row_live(h)
     after = _h.combat_row_free_counts()
     assert after["applied_main"] == counts["applied_main"]
@@ -259,8 +271,8 @@ def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
     driver_hooks.hook(monkeypatch, "drain.applied", lambda: applied.append(1))
     h = _dead_object()
     t, use_memo, drift = nc._k1_clocks()
-    # Four distinct values (K2 has none of its own here: K0 1, K1 depth 2,
-    # K3 1, K2 0), so a value in the wrong place is seen.
+    # K0 1, K1 depth 2, K2 0, K3 1, then K3 0: every value in the wrong
+    # place is seen in one of the two lines.
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     _h.combat_k0_begin([], 0.0, 0.0)
@@ -270,14 +282,20 @@ def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
         nc.drain()                          # mid-tick: no line
         assert logged == []
         nc.drain(boundary=True)
-        assert logged == [(
-            "boundary_session",
-            "a drain at the tick boundary was skipped: a kernel session is "
-            "still open (K0 1, K1 depth 2, K2 0, K3 1); frees and queued "
-            "pushes wait until it closes")]
+        # K3 then closed, K0 still open: K0 and K3 differ in one of the two
+        # lines (fix round 1, review X m-1: three booleans cannot all
+        # differ in one line).
+        _h.combat_k3_abandon()
+        nc.drain(boundary=True)
+        line = ("a drain at the tick boundary was skipped: a kernel session "
+                "is still open (K0 %d, K1 depth 2, K2 0, K3 %d); frees and "
+                "queued pushes wait until it closes")
+        assert logged == [("boundary_session", line % (1, 1)),
+                          ("boundary_session", line % (1, 0))]
         assert _row_live(h) and applied == []
     finally:
-        _h.combat_k3_abandon()
+        if _h.combat_k3_open():
+            _h.combat_k3_abandon()
         nc.clear_step()
         _h.combat_k0_abandon()
         _h.combat_k1_abandon()
@@ -327,16 +345,21 @@ def test_the_applied_hook_runs_past_the_session_check_before_the_frees(
 def test_a_batch_over_the_bound_is_logged_once_before_it_is_applied(
         monkeypatch):
     """The drain's own warning (no Python ran where the deallocs recorded
-    them): the batch's size, before any of it is freed."""
-    hs = [_dead_object() for _ in range(3)]
+    them): the batch's size, before any of it is freed; a batch exactly AT
+    the bound is no stall and logs nothing (fix round 1, review Y I-3)."""
     _h.test_set_pending_frees_warn(2)
+    at_bound = [_dead_object() for _ in range(2)]
     before = _sites()["binding"]
     seen = []
+    hs = []
 
     def log(key, msg):
         if _sites()["binding"] > before:
             seen.append((key, msg, [_row_live(h) for h in hs]))
     _spy(monkeypatch, "_log_once", log)
+    nc.drain()
+    assert seen == [] and not any(_row_live(h) for h in at_bound)
+    hs.extend(_dead_object() for _ in range(3))
     nc.drain()
     assert seen == [("pending_frees",
                      "3 mirror frees pending, more than 2: nothing has "
@@ -399,6 +422,7 @@ def test_a_raising_entry_puts_the_tail_back_in_front_and_propagates(
             main_thread.set_ident(threading.get_ident() + 1)
             nc.defer_free()                 # recorded meanwhile: behind
     _spy(monkeypatch, "_log_once", move)
+    applied = _h.combat_row_free_counts()["applied_main"]
     try:
         with pytest.raises(RuntimeError,
                            match="^part_forget: off the main thread"):
@@ -409,10 +433,48 @@ def test_a_raising_entry_puts_the_tail_back_in_front_and_propagates(
     assert [e[0] for e in nc.pending_frees()] == [hs[1], hs[2], None]
     assert all(_row_live(h) for h in hs)
     assert seen == [] and len(nc.pending_pushes()) == 1
+    # The consumed, raising entry is not counted applied (fix round 1,
+    # review Y m-2); the three left are, at the next drain.
+    assert _h.combat_row_free_counts()["applied_main"] == applied
     nc.drain()
+    assert _h.combat_row_free_counts()["applied_main"] == applied + 3
     assert _row_live(hs[0])                 # consumed, never freed
     assert not _row_live(hs[1]) and not _row_live(hs[2])
     assert nc.pending_frees() == [] and seen == [1]
+
+
+def test_a_raising_entry_has_freed_its_slot_first(monkeypatch):
+    """Per entry the transform slot comes FIRST, then the part forget (fix
+    round 1, review Y I-4): an Object entry whose forget raises has already
+    had its slot freed -- here off the "main" thread, the free the store's
+    door queues there (store_offmain.h), applied by the next drain -- so a
+    consumed entry leaks no slot."""
+    from engine.appc.transform_store import get_store
+    store = get_store()
+    hs = [_dead_object() for _ in range(3)]     # rows with transform slots
+    held = store.live_count()                   # their slots still live
+    _h.test_set_pending_frees_warn(2)
+    before, moved = _sites()["binding"], []
+
+    def move(key, msg):
+        if _sites()["binding"] > before and not moved:
+            moved.append(key)
+            main_thread.set_ident(threading.get_ident() + 1)
+    _spy(monkeypatch, "_log_once", move)
+    try:
+        with pytest.raises(RuntimeError,
+                           match="^part_forget: off the main thread"):
+            nc.drain()
+    finally:
+        main_thread.restore()
+    assert moved == ["pending_frees"]
+    # The consumed entry's slot free was made (queued off "main"), before
+    # its forget raised; the two left wait in the list.
+    assert _h.transform_offmain_pending() == 1
+    assert [e[0] for e in nc.pending_frees()] == hs[1:]
+    nc.drain()
+    assert _h.transform_offmain_pending() == 0
+    assert store.live_count() == held - 3
 
 
 def test_an_unregister_that_raises_is_swallowed_and_the_drain_carries_on():

@@ -342,8 +342,9 @@ def test_each_listed_push_is_refused_off_the_main_thread(monkeypatch, name,
         assert rec.calls == [], "%s reached the bindings on the thread" % name
         assert _h.offmain_pending() == []
         nc.drain()
-        assert [c for c in _writes(rec.calls)
-                if c[1] != "combat_unregister"] == []
+        # (THE DRAIN is C, T20 slice 20-F2: its frees' unregisters never
+        # pass through native_combat._h, so no filter is needed.)
+        assert _writes(rec.calls) == []
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
