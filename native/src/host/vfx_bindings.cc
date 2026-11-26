@@ -29,6 +29,7 @@
 #include "frames_rows.h"
 #include "presentation_observer.h"
 #include "scenegraph/instance.h"
+#include "store_offmain.h"
 #include "vfx_tables.h"
 
 namespace py = pybind11;
@@ -542,9 +543,16 @@ void explosion_light_descriptors(
 
 // ── The bodies a native caller calls directly (vfx_bindings.h) ─────────────
 
-py::dict push_feeds(const py::dict& ctx) { return feed(ctx); }
+// CPA-53: each body's main-thread check FIRST, before the ctx is read or
+// a tally zeroed (T20 slice 20-Xa P4; the frame entries check their own
+// door before, render_feeds.h).
+py::dict push_feeds(const py::dict& ctx) {
+    store_offmain::require_main("vfx_feed");
+    return feed(ctx);
+}
 
 py::dict take_explosion_skips() {
+    store_offmain::require_main("vfx_take_explosion_skips");
     py::dict d;
     add_skips(d, "explosion", st().explosion_skips);
     st().explosion_skips = FeedSkips{};

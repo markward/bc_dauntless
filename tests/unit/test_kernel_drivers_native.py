@@ -111,6 +111,16 @@ OFF_MAIN = [
     ("combat_vfx_feed_frame", lambda: _h.combat_vfx_feed_frame()),
     ("combat_vfx_feed_reset_counts",
      lambda: _h.combat_vfx_feed_reset_counts()),
+    # The four raw feed bindings the frame entries call (T20 slice 20-Xa P4;
+    # 20-I1b review X M-4, the CPA-53 sweep): each refuses before it reads
+    # its arguments (ships that are no list, a ctx missing every key), and
+    # the torpedo feed's held lights stay held (_armed_torpedo_lights).
+    ("combat_beam_feed", lambda: _h.combat_beam_feed(object(), {})),
+    ("combat_torpedo_feed", lambda: _h.combat_torpedo_feed({})),
+    ("set_dynamic_lights_budgeted",
+     lambda: _h.set_dynamic_lights_budgeted([], (1, 1, 1, 1))),
+    ("vfx_feed", lambda: _h.vfx_feed({})),
+    ("vfx_take_explosion_skips", lambda: _h.vfx_take_explosion_skips()),
     # THE LAUNCH CACHE's doors and its TEST-ONLY setter (launch_cache.h;
     # T20 slice 20-I2a).
     ("launch_push_pulse", lambda: _h.launch_push_pulse(object())),
@@ -332,6 +342,17 @@ def _unscanned_player():
     assert nc._slot_of(pset) not in _h.test_step_state()["step"].sets
 
 
+def _armed_torpedo_lights():
+    """THE TORPEDO FEED's lights held for the budget (the raw feed run on
+    the main thread with a view of no set), so a door that drops the held
+    flag is seen."""
+    got = _h.combat_torpedo_feed({
+        "view": -1, "origin": (0.0, 0.0, 0.0), "brightness": 1.0,
+        "light_radius_scale": 1.0, "light_intensity": 1.0,
+        "fade_start": 1.0, "cull": 2.0, "eye": None, "expected_rows": 0})
+    assert got[:2] == (0, 0), got
+
+
 def _launch_read():
     got = _h.test_launch_cache()
     return {k: got[k] for k in ("tube", "pulse_params", "pulse_modules",
@@ -448,6 +469,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     frees, pushes = nc.pending_frees(), nc.pending_pushes()
     assert frees and pushes and len(frees) < 999
     drains = _h.test_drain_sites()
+    _armed_torpedo_lights()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -455,6 +477,12 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
             call()
     finally:
         _h.test_set_main_ident(None)
+    # The torpedo feed's lights still held (combat_torpedo_feed's and
+    # set_dynamic_lights_budgeted's first write is the held flag): the
+    # budget takes them, and then holds none.
+    assert _h.set_dynamic_lights_budgeted([], (1, 1, 1, 1)) == 0
+    with pytest.raises(ValueError, match="no torpedo feed pending"):
+        _h.set_dynamic_lights_budgeted([], (1, 1, 1, 1))
     assert _h.test_iids_state() == armed
     assert _h.test_set_driver_hook("k2.next", None) is _noop
     assert _h.test_drain_sites() == drains
@@ -617,8 +645,11 @@ def test_the_beam_feed_requires_configure_before_any_callout(monkeypatch):
     assert called == []
 
 
-FEED_DOORS = [d for d in OFF_MAIN if d[0].startswith("combat_")
-              and "feed" in d[0]]
+_RAW_FEED_DOORS = ("combat_beam_feed", "combat_torpedo_feed",
+                   "set_dynamic_lights_budgeted", "vfx_feed",
+                   "vfx_take_explosion_skips")
+FEED_DOORS = [d for d in OFF_MAIN if (d[0].startswith("combat_")
+              and "feed" in d[0]) or d[0] in _RAW_FEED_DOORS]
 
 
 @pytest.mark.parametrize("door, call", FEED_DOORS,

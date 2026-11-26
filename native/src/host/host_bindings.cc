@@ -16134,6 +16134,9 @@ py::tuple tractor_force_step(const std::optional<std::vector<std::int64_t>>& han
 // The native per-frame beam feed (the binding combat_beam_feed; its ctx
 // at the binding).
 py::tuple beam_feed(py::handle ships, const py::dict& ctx) {
+    // CPA-53: the main-thread check FIRST, before any argument is read or
+    // anything written (T20 slice 20-Xa P4).
+    dauntless::host::store_offmain::require_main("combat_beam_feed");
     static std::unordered_map<std::int64_t,
                               cb::K2Context::Iid> iids;
     std::vector<std::int64_t> handles;
@@ -16219,6 +16222,8 @@ py::tuple beam_feed(py::handle ships, const py::dict& ctx) {
 // The native per-frame torpedo feed (the binding combat_torpedo_feed; its
 // ctx at the binding).
 py::tuple torpedo_feed(const py::dict& ctx) {
+    // CPA-53: the main-thread check FIRST (T20 slice 20-Xa P4).
+    dauntless::host::store_offmain::require_main("combat_torpedo_feed");
     g_torpedo_lights_ready = false;
     dauntless::host::frames_rows::sync_manager();
     cb::TorpedoFeedCtx c;
@@ -16311,6 +16316,8 @@ py::tuple torpedo_feed(const py::dict& ctx) {
 // The per-category light budget + set_dynamic_lights (the binding
 // set_dynamic_lights_budgeted; its contract at the binding).
 std::size_t set_dynamic_lights_budgeted(const py::list& emitters, const py::tuple& caps) {
+    // CPA-53: the main-thread check FIRST (T20 slice 20-Xa P4).
+    dauntless::host::store_offmain::require_main("set_dynamic_lights_budgeted");
     if (!g_torpedo_lights_ready)
         throw py::value_error(
             "set_dynamic_lights_budgeted: no torpedo feed "
