@@ -172,12 +172,24 @@ def test_no_drain_while_a_kernel_session_is_open():
 
 # ── With their row: the launch module, the part caches, the transform slot ───
 
-# (test_the_launch_module_is_released_with_its_row retired, T20 slice
-# 20-G5b: it put a module on a bare row through the deleted TEST-ONLY
-# combat_set_launch_module. A row's launch module released with its row is
-# pinned on the engine's own launch push by test_native_k1_dispatch.py's
-# test_launch_modules_are_released_when_their_rows_go; the free waiting for
-# the drain, by this section's part-cache and transform-slot tests.)
+def test_the_launch_module_is_released_with_its_row():
+    """A row's launch module is released when its row is FREED (the drain),
+    not when the object goes. Re-anchored by T20 slice 20-G5b on the launch
+    cache's own push (an ammo type's resolved projectile module: the row's
+    owned reference), the deleted TEST-ONLY combat_set_launch_module gone."""
+    from engine.appc import weapon_subsystems as ws
+    script = "Tactical.Projectiles.PhotonTorpedo"
+    ammo = ws.TorpedoAmmoType("Launch", launch_speed=1.0, power_cost=1.0,
+                              max_torpedoes=5, script=script)
+    assert handle_of(ammo) is not None
+    nc.push_ammo_launch(ammo)
+    mod = ws._projectile_modules[script]
+    held = sys.getrefcount(mod)
+    del ammo
+    gc.collect()
+    assert sys.getrefcount(mod) == held      # the free waits for the drain
+    nc.drain()
+    assert sys.getrefcount(mod) == held - 1
 
 
 def test_the_part_caches_are_forgotten_with_their_row():
