@@ -1634,6 +1634,49 @@ def test_the_kernel_sessions_and_drivers_sites_are_judged(tree_scan):
             if s.name is None and not s.param]
 
 
+# A namespace-qualified call of a helper a `using` declaration re-exports
+# (T20 slice 20-I1b fix round 1, review X I-1): `ks::global` is
+# kernel_session.h's `using pyhelp::global;`. Planted in memory into
+# render_feeds.cc (no file is touched), each must be judged like the
+# unqualified call: a literal naming a _dauntless_host export is R1, a
+# non-literal name is UNRESOLVED.
+_RF = "native/src/host/render_feeds.cc"
+_RF_ANCHOR = '        Ref k3_proj = global(h.nc_d, nm("_k3_proj"));\n'
+_REEXPORT_PLANTS = [
+    ('        Ref p1 = ks::global(h.nc_d, nm("combat_beam_feed"));\n',
+     '"combat_beam_feed" (R1)'),
+    ('        PyObject* p2 = nullptr;\n'
+     '        ks::lookup_attr(h.nc_d, nm("combat_beam_feed"), &p2);\n',
+     '"combat_beam_feed" (R1)'),
+    ('        Ref p3 = kernel_session::global(h.nc_d, nm("combat_beam_feed"));\n',
+     '"combat_beam_feed" (R1)'),
+    ('        Ref nn = own(PyUnicode_FromString("x"));\n'
+     '        Ref p4 = ks::global(h.nc_d, nn.p);\n',
+     "UNRESOLVED name"),
+]
+
+
+def _guard_with(rel, text):
+    """The tree's guard verdicts with `rel`'s text replaced (in memory)."""
+    srcs = [cl.Source(rel, text) if s.rel == rel else s for s in cl.sources()]
+    return _check(cl.scan(srcs), helpers=HELPERS, allow=ALLOW, transitional=TRANSITIONAL,
+                  unresolved_allow=UNRESOLVED_ALLOW, honour_outside=HONOUR_OUTSIDE,
+                  transitional_unflagged=TRANSITIONAL_UNFLAGGED, **_context())
+
+
+@pytest.mark.parametrize("plant, verdict", _REEXPORT_PLANTS,
+                         ids=["ks_global", "ks_lookup_attr", "kernel_session_global",
+                              "ks_global_unresolved"])
+def test_a_qualified_call_of_a_reexported_helper_is_judged(plant, verdict):
+    src = next(s for s in cl.sources() if s.rel == _RF)
+    # Scope offsets index `bt` and the re-export map reads `st`: one length.
+    assert len(src.bt) == len(src.st)
+    assert src.raw.count(_RF_ANCHOR) == 1, "the plant's anchor moved"
+    bad = _guard_with(_RF, src.raw.replace(_RF_ANCHOR, _RF_ANCHOR + plant))
+    mine = [b for b in bad if b.startswith(_RF) and verdict in b]
+    assert len(mine) == 1 and len(bad) == 1, bad
+
+
 _TABLES = ("HELPERS", "ALLOW", "TRANSITIONAL", "TRANSITIONAL_UNFLAGGED", "UNRESOLVED_ALLOW",
            "HONOUR_OUTSIDE", "ALLOW_FACADES")
 

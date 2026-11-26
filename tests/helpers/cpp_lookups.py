@@ -404,6 +404,18 @@ class Source:
         # kernel_session::call_global through them).
         self.usings = {f: q for q, f in
                        re.findall(r"\busing\s+((?:\w+::)*\w+)::(\w+)\s*;", self.st)}
+        # The same declarations keyed by the namespace that DECLARES them
+        # (its qualified name, dauntless / host / anonymous dropped):
+        # kernel_session.h's `using pyhelp::global;` makes
+        # `kernel_session::global` -- and so `ks::global` -- pyhelp::global
+        # (T20 slice 20-I1b fix round 1, review X I-1). Scope offsets index
+        # `bt`, which `_blank_pp` keeps the length of `st`.
+        self.ns_usings = {}
+        for m in re.finditer(r"\busing\s+((?:\w+::)*\w+)::(\w+)\s*;", self.st):
+            ns = "::".join(p for sc in self.chain(m.start()) if sc.kind == "ns"
+                           for p in sc.name.split("::")
+                           if p and p not in ("dauntless", "host"))
+            self.ns_usings[(ns, m.group(2))] = m.group(1)
         self.problems: list[str] = []
 
     @classmethod
@@ -1221,13 +1233,16 @@ class _Scanner:
                 todo.append(rel)
         return [self.by_rel[r] for r in seen]
 
-    def helper_for(self, src: Source, fname: str, pos: int, qualified):
+    def helper_for(self, src: Source, fname: str, pos: int, qualified, _hops=0):
         """The helper `fname` names at `pos` in `src`, as (key, H, scope), or
         None. Unqualified: a named lambda of the same function, else the
         nearest preceding function of that name in the file, else one of a
         header the file includes. Qualified (`callout::mod_attr`,
         `mt::call_native`, aliases resolved): a helper whose qualified name
-        ends so, in the file, an included header or the .cc behind one."""
+        ends so, in the file, an included header or the .cc behind one; else
+        the helper a visible `using a::fname;` in that namespace re-exports
+        (`ks::global` is kernel_session.h's `using pyhelp::global;`),
+        followed at most four hops."""
         cands = self._helpers.get(fname, [])
         if not cands:
             return None
@@ -1246,13 +1261,28 @@ class _Scanner:
         if q:
             parts = q.split("::")
             parts[0] = src.aliases.get(parts[0], parts[0])
-            want = "::".join(p for p in parts if p not in ("dauntless", "host", "")) + "::" + fname
-            want = want.lstrip(":")
+            ns = "::".join(p for p in parts if p not in ("dauntless", "host", ""))
+            want = (ns + "::" + fname).lstrip(":")
             partners = {v[:-2] + ".cc" for v in vis if v.endswith(".h")}
             ok = [c for c in cands if c[2].kind == "fn" and
                   (c[0][1] == want or c[0][1].endswith("::" + want))
                   and (c[0][0] in vis or c[0][0] in partners)]
-            return ok[0] if len(ok) == 1 else (self._nearest(ok, src, pos) if ok else None)
+            if ok:
+                return ok[0] if len(ok) == 1 else self._nearest(ok, src, pos)
+            # No helper of that name there: the namespace's re-export, if a
+            # visible file declares one (`using a::fname;` inside it).
+            if _hops < 4:
+                for v in self.visible(src):
+                    tgt = v.ns_usings.get((ns, fname))
+                    if tgt is None:
+                        continue
+                    t = tgt.split("::")
+                    t[0] = v.aliases.get(t[0], t[0])   # the DECLARING file's alias
+                    got = self.helper_for(src, fname, pos, "::".join(t) + "::",
+                                          _hops=_hops + 1)
+                    if got is not None:
+                        return got
+            return None
         local = [c for c in cands if c[0][0] == src.rel]
         for c in local:
             if c[2].kind != "lambda":
