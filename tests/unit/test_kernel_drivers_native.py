@@ -157,6 +157,12 @@ OFF_MAIN = [
     ("push_mount_order", lambda: _h.part_push_mount_order(_armed_parts.ship)),
     ("part_after_step",
      lambda: _h.part_after_step(_armed_parts.ship, _armed_parts.h, True)),
+    # THE SET FRAMES AND THE PROFILE TABLE (set_frames.h; T20 slice
+    # 20-I3b): the re-push and the tables' clear. (push_set_frame itself is
+    # QUEUED off the main thread, not refused -- Ruling CPA-82 --
+    # tests/unit/test_stage3e_offmain.py.)
+    ("repush_set_frames", lambda: _h.set_frames_repush()),
+    ("set_frames_forget", lambda: _h.set_frames_forget()),
 ]
 
 
@@ -198,6 +204,25 @@ def _armed_parts():
     assert st["resolved"][h] == st["gen"] == st["swept"]
     assert st["slot_names"][h] == ("armed",)
     return st
+
+
+def _armed_profiles():
+    """THE PROFILE TABLE armed (set_frames.h): a mapped set, so its
+    system's Profile row and set list are there for a door to drop."""
+    from engine.appc.sets import SetClass
+    from engine.systems import region_hooks
+    pset = SetClass()
+    pset.SetName("Vesuvi4")
+    region_hooks.mark_mapped(pset)
+    _armed_profiles.set = pset        # released at the test's end
+    got = _profiles_read()
+    assert got[0]["Vesuvi"][1] >= 0 and pset in got[1]["Vesuvi"]
+    return got
+
+
+def _profiles_read():
+    got = _h.test_profiles(True)
+    return got["profiles"], {k: tuple(v) for k, v in got["sets"].items()}
 
 
 def _unscanned_player():
@@ -275,6 +300,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     resolved = _h.test_part_resolve_sites()
     _h.test_launch_cache(set=_launch_state(door != "launch_mark_stale"))
     launch = _launch_read()
+    # THE PROFILE TABLE armed: a mapped set (its system's Profile row and
+    # its set list).
+    profiles = _armed_profiles()
     # THE PART STATE armed last (a feed's sweep above would trim it).
     parts = _armed_parts()
     _h.test_set_main_ident(threading.get_ident() + 1)
@@ -299,9 +327,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert list(after["step"].sets) == sets
     assert _h.test_k4_marked() == marked
     assert _h.test_part_state() == parts
+    assert _profiles_read() == profiles
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)
     _armed_parts.ship = None
+    _armed_profiles.set = None
     _armed_marks.ship = None
     _unscanned_player.player = _unscanned_player.set = None
     nc.clear_step()

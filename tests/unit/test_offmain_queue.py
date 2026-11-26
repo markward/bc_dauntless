@@ -335,14 +335,14 @@ def test_a_field_push_off_main_is_refused_and_writes_nothing(which):
     tiles, belt = [], []
     _h.combat_field_clear()
     _h.combat_field_push_tiles(tiles)
-    _h.combat_field_push_belt("OffMainSystem", -1, belt)
+    _h.combat_field_push_belt("OffMainSystem", belt)
     before = _field_dump()
     assert _h.combat_field_dump()["tiles"] is tiles
     assert _h.combat_field_dump()["belt"] is belt
     calls = {
         "tiles": lambda: _h.combat_field_push_tiles([]),
         "tiles_none": lambda: _h.combat_field_push_tiles(None),
-        "belt": lambda: _h.combat_field_push_belt("Another", -1, []),
+        "belt": lambda: _h.combat_field_push_belt("Another", []),
         "clear": _h.combat_field_clear,
     }
     try:

@@ -40,6 +40,12 @@ namespace dauntless::host::travel {
 // The planner's and the flight's module functions and types.
 void install(pybind11::module_& m);
 
+// A mapped system's bodies onto the flights' obstacle table, by its interned
+// id (frames_rows::system_id): `bodies` is [(name, (x, y, z), radius)] in map
+// order (set_frames.cc's push, the deleted native_combat._push_system_bodies;
+// the warp_set_system_bodies binding's body). Throws py::error_already_set.
+void set_system_bodies(std::int64_t sys, PyObject* bodies);
+
 // ── The ship's in-system warp (the deleted ShipClass bodies) ───────────────
 // METHODS (methods/ship.def): InSystemWarp(target, distance), StopInSystemWarp().
 PyObject* in_system_warp(PyObject* self, PyObject* const* args, Py_ssize_t nargs,

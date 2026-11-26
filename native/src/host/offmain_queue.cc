@@ -186,7 +186,7 @@ py::list pending() {
     return out;
 }
 
-void defer_call(py::handle owner, py::handle fn, py::handle arg, py::handle label) {
+void defer_call_binding(py::handle owner, py::handle fn, py::handle arg, py::handle label) {
     if (!PyUnicode_Check(label.ptr()))
         throw py::type_error("offmain_defer_call(owner, fn, arg, label: str)");
     if (append(Kind::Call, owner.ptr(), fn.ptr(), arg.ptr(), label.ptr()) < 0)
@@ -213,6 +213,14 @@ int push(Kind kind, PyObject* owner) {
     return rc;
 }
 
+int defer_call(PyObject* owner, PyObject* fn, PyObject* arg, const char* label) {
+    PyObject* l = PyUnicode_FromString(label);
+    if (l == nullptr) return -1;
+    const int rc = append(Kind::Call, owner, fn, arg, l);
+    Py_DECREF(l);
+    return rc;
+}
+
 bool nonempty() { return !queue().empty(); }
 
 void install(py::module_& m) {
@@ -234,7 +242,7 @@ void install(py::module_& m) {
           "the drain carries on.");
     m.def("offmain_queue_clear", &clear,
           "Drop the off-main queue's records unapplied (forget_rows; tests).");
-    m.def("offmain_defer_call", &defer_call,
+    m.def("offmain_defer_call", &defer_call_binding,
           "Record fn(owner, arg) for the main thread's drain, the owner held "
           "weakly (a collected owner's call is skipped).");
     m.def("set_index_defer_contacts",
@@ -243,7 +251,7 @@ void install(py::module_& m) {
           },
           "Record the Set row's contact ids for the main thread's drain (an "
           "off-main door or hide wrote none: set_index's DEFERRED).");
-    m.def("test_offmain_enqueue", &defer_call,
+    m.def("test_offmain_enqueue", &defer_call_binding,
           "TEST ONLY: a Call record fn(owner, arg) under `label`, from any "
           "thread (the damage entries' kind).");
 }

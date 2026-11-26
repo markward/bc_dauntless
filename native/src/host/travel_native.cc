@@ -175,6 +175,15 @@ std::unordered_map<std::int64_t, std::vector<wp::Obstacle>>& system_bodies() {
     return *t;
 }
 
+}  // namespace
+
+void set_system_bodies(std::int64_t sys, PyObject* bodies) {
+    std::vector<wp::Obstacle> obs = obstacles_of(py::handle(bodies));
+    system_bodies()[sys] = std::move(obs);
+}
+
+namespace {
+
 // ── The ship's frame (frames.containing_set / frame_of / offset_between) ────
 
 // Routed by TYPE (Ruling CPA-17 OD-A1): an ObjectClass, with a row, a
@@ -2726,11 +2735,24 @@ void install(py::module_& m) {
 
     m.def(
         "warp_set_system_bodies",
-        [](std::int64_t sys, py::object bodies) { system_bodies()[sys] = obstacles_of(bodies); },
+        [](std::int64_t sys, py::object bodies) { set_system_bodies(sys, bodies.ptr()); },
         py::arg("system_id"), py::arg("bodies"),
         "A mapped system's bodies, [(name, (x, y, z), radius)] in map order, by its interned "
-        "id (native_combat._push_row_frame: resolve.map_of(system).bodies): the flights' "
+        "id (set_frames.h's frame push: resolve.map_of(system).bodies): the flights' "
         "obstacles.");
+    m.def(
+        "test_warp_system_bodies",
+        [](std::int64_t sys) -> py::object {
+            const auto it = system_bodies().find(sys);
+            if (it == system_bodies().end()) return py::none();
+            const std::vector<wp::Obstacle> obs = it->second;  // copied first (CPA-66)
+            py::list out;
+            for (const wp::Obstacle& o : obs) out.append(py::make_tuple(o.name, tup(o.center), o.radius_gu));
+            return out;
+        },
+        py::arg("system_id"),
+        "TEST-ONLY: the bodies pushed for the system id, [(name, (x, y, z), radius)], or None "
+        "(none pushed).");
     m.def(
         "warp_flight_of",
         [](py::object ship) { return flight_obj(ship); },

@@ -88,6 +88,15 @@ def test_set_ship_order_matches_contact_index():
     assert _dump(pSet)["ships"] == []
 
 
+def _list_entry(obj) -> int:
+    """The deleted native_combat._list_entry, frozen (T20 slice 20-I3b):
+    the Object handle, or -2 for an object the mirror cannot name."""
+    t = _h.handle_of(obj)
+    if t is None or (t >> nc._KIND_SHIFT) != nc._kind("Object"):
+        return nc.REF_UNREPRESENTABLE
+    return t
+
+
 def test_set_row_lists_equal_contact_index_after_add_remove_kill():
     """A set's record ships and nebulae lists are exactly
     contact_index.ships_in / nebulae_in (the order occlusion iterates) after
@@ -99,9 +108,9 @@ def test_set_row_lists_equal_contact_index_after_add_remove_kill():
 
     def check():
         row = _dump(pSet)
-        assert row["ships"] == [nc._list_entry(o) for o in
+        assert row["ships"] == [_list_entry(o) for o in
                                 contact_index.ships_in(pSet)]
-        assert row["nebulae"] == [nc._list_entry(o) for o in
+        assert row["nebulae"] == [_list_entry(o) for o in
                                   contact_index.nebulae_in(pSet)]
         return row
 

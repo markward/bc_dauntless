@@ -34,6 +34,7 @@
 #include "render_feeds.h"
 #include "launch_cache.h"
 #include "part_slots.h"
+#include "set_frames.h"
 #include "step_drivers.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
@@ -6610,7 +6611,8 @@ bool contact_nonempty(Host& h, Key set) {
 // The Set row's contact ids (spec section 2.3): a door whose contact view
 // changed writes them itself (write_contacts), on the main thread only; off
 // it (a finaliser on another thread) no mirror write is made, and the door
-// returns DEFERRED for Python's queued native_combat.push_set_members.
+// returns DEFERRED, and set_index._defer records a native SetContacts record
+// for the drain (offmain_queue.h).
 constexpr int kNtChanged = 1;  // set_index.NT_CHANGED: proximity_cache.bump()
 constexpr int kContact = 2;    // set_index.CONTACT: the contact view changed
 constexpr int kDeferred = 4;   // set_index.DEFERRED: the Set row left to Python
@@ -8725,6 +8727,15 @@ int set_target(PyObject* ship, long long target_id) {
     try {
         ::si::host().ix.set_target(::si::key_of(py::handle(ship)),
                                    static_cast<std::int64_t>(target_id));
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+int member_push(PyObject* set) {
+    try {
+        dauntless::host::frames_rows::refresh_member(py::handle(set), ::si::host().order);
         return 0;
     } catch (...) {
         cxx_errors::set_from_current();
@@ -14571,7 +14582,6 @@ struct Host {
     PyObject *nc_d, *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
-    PyObject* s_profiles;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
@@ -14604,7 +14614,6 @@ Host& host() {
         p->DiscSource = cls("engine.rocks.density", "DiscSource");
         p->UNSET = need(PyDict_GetItemString(p->ft_d, "_UNSET"));
         Py_INCREF(p->UNSET);
-        p->s_profiles = intern("_profiles");
         p->s_subsystems_hidden = intern("subsystems_hidden");
         p->s_tiles = intern("_tiles");
         p->s_belt_cache = intern("_belt_cache");
@@ -14974,25 +14983,15 @@ void swallow_raise(Host& h, const cb::FieldRaises& e) {
 }
 
 // The system name whose frame key is `profile`: the pushed belt's, else
-// native_combat._profiles' (system -> (Profile, handle)); nullptr: none.
-PyObject* system_named(Host& h, std::int64_t profile) {
+// THE PROFILE TABLE's (set_frames.h: system -> (Profile, handle); T20
+// slice 20-I3b); nullptr: none. A str key only, as the deleted read of
+// native_combat._profiles took. No Python runs.
+PyObject* system_named(Host&, std::int64_t profile) {
     State& st = state();
     if (st.belt_system != nullptr && st.belt_profile == profile) return st.belt_system;
-    PyObject* profiles = glob(h.nc_d, h.s_profiles);
-    if (profiles == nullptr || !PyDict_CheckExact(profiles)) return nullptr;
-    Py_ssize_t pos = 0;
-    PyObject *k, *v;
-    while (PyDict_Next(profiles, &pos, &k, &v)) {
-        if (!PyUnicode_CheckExact(k) || !PyTuple_CheckExact(v) || PyTuple_GET_SIZE(v) != 2)
-            continue;
-        PyObject* ph = PyTuple_GET_ITEM(v, 1);
-        if (!PyLong_CheckExact(ph)) continue;
-        int overflow = 0;
-        const long long x = PyLong_AsLongLongAndOverflow(ph, &overflow);
-        if (overflow == 0 && x == profile) return k;
-        PyErr_Clear();
-    }
-    return nullptr;
+    PyObject* k = dauntless::host::set_frames::system_named(profile);
+    if (k == nullptr || !PyUnicode_CheckExact(k)) return nullptr;
+    return k;
 }
 
 // `if system not in _belt_cache: <fill>` then `_belt_cache[system]`, for the
@@ -15272,21 +15271,24 @@ PyObject* push_tiles_fn(PyObject*, PyObject* tiles) {
 PyObject* push_belt_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return boundary([&]() -> PyObject* {
         dauntless::host::store_offmain::require_main("combat_field_push_belt");
-        if (nargs != 3) {
+        if (nargs != 2) {
             PyErr_Format(PyExc_TypeError,
-                         "combat_field_push_belt() takes 3 arguments (%zd given)", nargs);
+                         "combat_field_push_belt() takes 2 arguments (%zd given)", nargs);
             return nullptr;
         }
         if (!PyUnicode_CheckExact(args[0])) {
             PyErr_SetString(PyExc_TypeError, "combat_field_push_belt: system must be a str");
             return nullptr;
         }
-        const long long ph = PyLong_AsLongLong(args[1]);
-        if (ph == -1 && PyErr_Occurred()) return nullptr;
+        // The system's Profile row (its set rows' `profile`): THE PROFILE
+        // TABLE's (set_frames.h), REF_NONE while no set of the system has
+        // resolved one -- read at the push, as the deleted forwarder read
+        // native_combat._profiles.
+        const long long ph = dauntless::host::set_frames::profile_of(args[0]);
         State& st = state();
         Py_XSETREF(st.belt_system, Py_NewRef(args[0]));
         st.belt_profile = ph;
-        st.belt.store(args[2]);
+        st.belt.store(args[1]);
         Py_RETURN_NONE;
     });
 }
@@ -15378,9 +15380,9 @@ PyMethodDef push_tiles_def = {
 PyMethodDef push_belt_def = {
     "combat_field_push_belt",
     cxx_errors::meth<&push_belt_fn>(), METH_FASTCALL,
-    "combat_field_push_belt(system, profile_handle, sources): far_tier._belt_cache[system] "
-    "was filled with `sources` (kept by identity); profile_handle is native_combat."
-    "_profiles[system][1], or REF_NONE."};
+    "combat_field_push_belt(system, sources): far_tier._belt_cache[system] was filled with "
+    "`sources` (kept by identity); the system's Profile row handle (THE PROFILE TABLE's, "
+    "set_frames.h; REF_NONE for none) is read at the push."};
 PyMethodDef clear_def = {"combat_field_clear", cxx_errors::meth<&clear_fn>(), METH_NOARGS,
                          "combat_field_clear(): far_tier.reset: no tiles (_UNSET), no belt."};
 PyMethodDef counts_def = {
@@ -22611,6 +22613,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::step_drivers::install(m);
     // THE PART STATE (part_slots.h; T20 slice 20-I3a).
     dauntless::host::part_slots::install(m);
+    // THE SET FRAMES AND THE PROFILE TABLE (set_frames.h; T20 slice 20-I3b).
+    dauntless::host::set_frames::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
@@ -23202,13 +23206,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "was pending.");
     m.def("set_index_member_push",
           [](py::handle set) {
-              dauntless::host::frames_rows::refresh_member(set,
-                                                           si::host().order);
+              if (dauntless::host::set_index::member_push(set.ptr()) < 0)
+                  throw py::error_already_set();
           },
           py::arg("set"),
           "The set's row set_in_manager from the pushed set order (a row "
           "made while its set is already in the manager: "
-          "native_combat.push_set_frame).");
+          "set_frames.h's frame push).");
     m.def("set_index_set_order_now",
           [] {
               py::list out;
@@ -23530,9 +23534,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](py::handle set) { si::write_contacts(si::host(), set); },
           py::arg("set"),
           "Write the set's Set row `ships` / `nebulae` ids from the index "
-          "(native_combat.push_set_members: a Set's registration and the "
-          "off-main replay). Nothing for a set with no Set row; a stale one "
-          "raises ValueError.");
+          "(a Set's registration: native_combat._push_extras). Nothing for a "
+          "set with no Set row; a stale one raises ValueError.");
     m.def("set_index_forget_set",
           [](py::handle set) {
               std::vector<py::object> dead;

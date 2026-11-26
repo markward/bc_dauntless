@@ -92,18 +92,27 @@ def _on_thread(fn):
 
 
 def _spy_pushes(monkeypatch):
+    """The Set rows written from Python: a spy on the binding
+    `_dauntless_host.set_index_write_contacts`, which only a Set's
+    registration calls (native_combat._push_extras, by attribute: the
+    deleted push_set_members' one call, T20 slice 20-I3b). The doors write
+    the row in C (si::write_contacts), never through it."""
     calls = []
-    real = nc.push_set_members
+    real = _h.set_index_write_contacts
 
     def spy(pSet):
         calls.append(pSet)
         return real(pSet)
-    monkeypatch.setattr(nc, "push_set_members", spy)
+    monkeypatch.setattr(_h, "set_index_write_contacts", spy)
     return calls
 
 
 def test_members_is_deleted():
     assert not hasattr(nc, "_members")
+    # T20 slice 20-I3b: the registration's write is _push_extras' binding
+    # call; no Python round trip is left to take.
+    assert not hasattr(nc, "push_set_members")
+    assert not hasattr(nc, "_list_entry")
 
 
 def test_a_main_thread_door_writes_the_row_with_no_python_round_trip(

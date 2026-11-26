@@ -287,7 +287,10 @@ _PUSHES = [
     # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
     # (push_arriving left with T20 slice 20-WE: it is C and refuses off the
     # main thread, test_push_arriving_is_refused_off_the_main_thread.)
-    ("push_set_members", lambda s: (s[3],)),
+    # (push_set_members left with T20 slice 20-I3b: a Set's registration
+    # calls the binding set_index_write_contacts, and an off-main door's
+    # write is a native record, test_a_deferred_set_row_reads_the_state_at_
+    # the_drain.)
     # (push_set_frame is not here: a mod thread's AddSet reaches it, so it
     # is queued, test_push_set_frame_is_queued_off_the_main_thread.)
     # push_property is gone (C runtime phase 2 Task 7): a property
@@ -342,38 +345,54 @@ def test_each_listed_push_is_refused_off_the_main_thread(monkeypatch, name,
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 
 
-def test_push_set_frame_is_queued_off_the_main_thread(monkeypatch):
+def _frames_row(pSet):
+    """The Set row's two frames as push_set_frame writes them: its
+    frames.frame_of (system id, anchor) and its profile frame."""
+    row = _h.combat_dump(_slot(pSet))
+    return (_h.frame_of_set(_slot(pSet)), row["profile"], row["mapped"],
+            row["anchor"], row["star"])
+
+
+def test_push_set_frame_is_queued_off_the_main_thread():
     """The one listed push with a real off-main caller (SetManager.AddSet
-    renames the set: ruling AB-2's mod-thread call): off the main thread it
-    writes nothing there, and at the drain the main thread makes exactly
-    the binding calls a main-thread call makes."""
+    renames the set: ruling AB-2's mod-thread call; Ruling CPA-82): off the
+    main thread it writes nothing there and queues ONE record; the main
+    thread's drain replays it through the C body (set_frames.h; T20 slice
+    20-I3b), which writes what a main-thread push writes."""
     scene = _ship_scene()
     pSet = scene[3]
+    h = _slot(pSet)
     try:
         gc.collect()
         nc.drain()
-        rec = _Recorder(_h)
-        monkeypatch.setattr(nc, "_h", rec)
         nc.push_set_frame(pSet)
-        main = _seq(_writes(rec.calls))
-        assert main, "push_set_frame wrote nothing on the main thread"
-        rec.calls.clear()
+        main = _frames_row(pSet)
+        # The row disturbed, so only a body that runs can restore it.
+        _h.combat_set_system_frame(h, nc.FRAME_UNRESOLVED, (0.0, 0.0, 0.0))
+        _h.combat_set_frame(h, nc.REF_UNREPRESENTABLE, (0.0, 0.0, 0.0),
+                            (0.0, 0.0, 0.0))
+        disturbed = _frames_row(pSet)
+        assert disturbed != main
+        counts = _h.test_set_frame_counts()
         out = _on_thread(lambda: nc.push_set_frame(pSet))
         assert "error" not in out, out
-        # The thread's one binding call recorded the write; it wrote none.
-        assert [c[1] for c in rec.calls] == ["offmain_defer_call"]
-        rec.calls.clear()
+        after = _h.test_set_frame_counts()
+        # Recorded, not run: no body ran, nothing written.
+        assert after["queued"] == counts["queued"] + 1
+        assert after["pushes"] == counts["pushes"]
+        assert _frames_row(pSet) == disturbed
         assert _h.offmain_pending() == [(pSet, "push_set_frame")]
         nc.drain()
-        assert all(c[0] == _MAIN for c in rec.calls)
-        assert _seq([c for c in _writes(rec.calls)
-                     if c[1] != "combat_unregister"]) == main
+        # The drain ran the body once, on the main thread.
+        assert _h.test_set_frame_counts()["pushes"] == after["pushes"] + 1
+        assert _frames_row(pSet) == main
         assert nc.pending_pushes() == []
         # The real caller: a rename on another thread.
         out = _on_thread(lambda: pSet.SetName("stage3e_offmain_set"))
         assert "error" not in out, out
         assert nc.pending_pushes() == [(pSet, "push_set_frame")]
         nc.drain()
+        assert nc.pending_pushes() == []
     finally:
         App.g_kSetManager.DeleteSet("stage3e_offmain_set")
 

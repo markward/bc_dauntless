@@ -74,7 +74,6 @@ import os
 import random
 import sys
 import traceback
-import weakref
 from types import MappingProxyType as _MappingProxy
 from typing import Mapping
 
@@ -149,12 +148,9 @@ def row_objects() -> list:
 _field_ids: dict = {}
 _kind_ids: dict = {}
 
-# system name -> (the map's Profile object, its Profile row handle). One row
-# per system map, registered lazily at the first frame push that needs it.
-_profiles: dict = {}
-# system name -> the sets whose row was last pushed naming that system's
-# Profile row (weakly held): the ones re-pushed when the row is replaced.
-_profile_sets: dict = {}
+# (THE PROFILE TABLE -- system -> (the map's Profile object, its Profile
+# row) -- and THE SET LISTS, the deleted `_profiles` / `_profile_sets`, are
+# C since T20 slice 20-I3b: native/src/host/set_frames.h.)
 
 # THE HANDLE LAYOUT (mirror.h; C runtime phase 2 Task 5): a non-negative
 # handle's kind is `h >> _KIND_SHIFT` (7 bits at 56; bit 63 is the sign).
@@ -1066,9 +1062,9 @@ def forget_rows() -> None:
     _h.combat_rows_clear()
     _h.combat_pending_clear()       # row-less from here too
     # The Profile rows go with the clear too: no set row is left to name
-    # one, and the next set push registers its system's row afresh.
-    _profiles.clear()
-    _profile_sets.clear()
+    # one, and the next set push registers its system's row afresh (THE
+    # PROFILE TABLE and THE SET LISTS, set_frames.h).
+    _h.set_frames_forget()
     _h.set_index_clear_handles()    # the rosters' handles (Stage 3e Task 7)
     _discard_pending_rows()
     # THE PART STATE (part_slots.h): every name and stamp forgotten, the
@@ -1708,7 +1704,9 @@ def _push_extras(obj, h) -> None:
         # Task 11, ruling T10-2. Nothing to push here.)
         pass
     elif k == _kind("Set"):
-        push_set_members(obj)
+        # The set's contact ids (si::write_contacts: the deleted
+        # push_set_members' one call), then its frames.
+        _h.set_index_write_contacts(obj)
         push_set_frame(obj)
     elif k == _kind("Ammo"):
         push_ammo_launch(obj)
@@ -1765,206 +1763,33 @@ def reclassify(ship) -> None:
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────
 
-def _list_entry(obj) -> int:
-    """A ship / nebula list entry: the Object handle, or -2 for an object
-    the mirror cannot name (no row: a test fake, or a test's forget_rows).
-    It keeps its place: the list order IS contact_index's order, which
-    occlusion iterates."""
-    t = _slot_of(obj)
-    if t is None or (t >> _KIND_SHIFT) != _kind("Object"):
-        return REF_UNREPRESENTABLE
-    return t
+# (A Set row's contact ids are written at its registration by
+# _push_extras' set_index_write_contacts call and at every door by the set
+# index itself, si::write_contacts; an off-main door's are a native record,
+# offmain_queue.h SetContacts. The deleted push_set_members / _list_entry
+# were here: T20 slice 20-I3b.)
 
-
-@_main_only("push_set_members")
-def push_set_members(pSet) -> None:
-    """Write the set's ordered ship and nebula lists, exactly
-    contact_index.ships_in / nebulae_in as `_list_entry` ids, natively
-    (si::write_contacts, Stage 7d spec section 2.3). The membership doors
-    write them themselves on the main thread; this is a Set's registration
-    and the off-main replay (set_index._defer)."""
-    _h.set_index_write_contacts(pSet)
-
-
-_ZERO = (0.0, 0.0, 0.0)
-_UNRESOLVABLE = object()
-
-
-def _resolve_frame(pSet):
-    """What profile.locate resolves for any object in `pSet`, without the
-    object: (system, Profile, anchor_gu, star position_gu), all floats, or
-    None (unmapped, unresolvable, or a map without a profile, which
-    concealment_at treats exactly like unmapped), or _UNRESOLVABLE when the
-    Python lookup raised (native takes the Python path, which raises again).
-    The same frames / resolve calls, in the same order, as profile.locate."""
-    from engine.systems import frames, resolve
-    try:
-        f = frames.frame_of(pSet)
-        if f is None or f.key[0] != "system":
-            return None
-        m = resolve.map_of(f.key[1])
-        if m is None:
-            return None
-        star = next((b for b in m.bodies if b.orbits is None), None)
-        if star is None or m.profile is None:
-            return None
-        anchor = tuple(float(c) for c in f.anchor_gu)
-        sx, sy, sz = star.position_gu
-        return f.key[1], m.profile, anchor, (float(sx), float(sy), float(sz))
-    except Exception:  # noqa: BLE001 - the Python path re-raises it at use
-        return _UNRESOLVABLE
-
-
-def _profile_rows(prof) -> tuple:
-    """(rows, full_concealment): each row (distance_gu, sensors, radiation),
-    the columns the native side evaluates (profile_eval.h)."""
-    return ([(float(r.distance_gu), float(r.sensors), float(r.radiation))
-             for r in prof.rows],
-            float(prof.full_concealment))
-
-
-def _profile_handle(system: str, prof) -> int:
-    """The Profile row for a system map, registered at first use. A new map
-    object for the system (resolve.reset_cache) replaces the row, and every
-    other set pushed naming the old row is pushed again at once: no set of a
-    mapped system is left naming a dead row (-1 after the drain), which the
-    native subsystems_hidden would read as "another frame" (0.0) where
-    Python finds the field (Stage 5b Task 7 review, k1; our design)."""
-    ent = _profiles.get(system)
-    if ent is not None and ent[0] is prof:
-        return ent[1]
-    if ent is not None:
-        del _profiles[system]
-        unregister_handle(ent[1])
-    return _new_profile_row(system, prof, replaced=ent is not None)
-
-
-def _new_profile_row(system: str, prof, replaced: bool) -> int:
-    """Register `system`'s Profile row for `prof` (REF_UNREPRESENTABLE when
-    its rows cannot be represented). `replaced`: an older row of the system
-    is gone (a new map object, or a row freed under it), so every set
-    pushed naming the system is pushed again. Each re-push resolves its own
-    frame again (a set renamed since names its new system) and finds the
-    row registered here: no replace, no loop."""
-    try:
-        rows, full = _profile_rows(prof)
-    except (TypeError, ValueError, OverflowError):
-        ph = REF_UNREPRESENTABLE
-    else:
-        ph = _h.combat_register(_kind("Profile"))
-        _h.combat_set_profile_rows(ph, rows, full)
-        _profiles[system] = (prof, ph)
-    if replaced:
-        for other in list(_profile_sets.get(system, ())):
-            push_set_frame(other)
-    return ph
-
+# THE SET FRAMES AND THE PROFILE TABLE are C since T20 slice 20-I3b
+# (native/src/host/set_frames.h): the set's frames.frame_of on its row (its
+# system's interned id, FRAME_OWN, or FRAME_UNRESOLVED with the raise logged
+# once), the system's bodies for the in-system warp, its set-manager
+# membership, then its RESOLVED profile frame (one Profile row per system
+# map, replaced when the map object changes and every other set of the
+# system pushed again). push_set_frame is called whenever an input of
+# frames.frame_of changes: SetClass.SetName, region_hooks.mark_mapped, a
+# Set's registration, resolve.reset_cache (repush_set_frames). It has a
+# REAL off-main caller (SetManager.AddSet renames the set: ruling AB-2,
+# Ruling CPA-82), so off the main thread it QUEUES one record (label
+# "push_set_frame") for the drain, which replays it through the C body.
+# These names stay bound to the C doors (CC-1): sets.py, region_hooks.py,
+# resolve.py and _push_extras call them by attribute.
+push_set_frame = _h.set_frame_push
+repush_set_frames = _h.set_frames_repush
 
 #: SetRow.set_frame_sys's non-system values (mirror.h kFrameOwn /
-#: kFrameUnresolved).
-FRAME_OWN = -1
-FRAME_UNRESOLVED = -2
-
-
-def _push_system_bodies(sys_id, system) -> None:
-    """A mapped system's bodies onto the native travel's table
-    (native/src/host/travel_native.h: the in-system warp flights'
-    obstacles; C runtime phase 2 Task 15): resolve.map_of(system).bodies as
-    (name, (x, y, z), radius) floats, as the deleted
-    warp_flight.obstacles_for built them; [] for a system with no map.
-    Pushed with every system frame push (the map index it reads is the one
-    the frame is resolved from: resolve.reset_cache re-pushes both)."""
-    from engine.systems import resolve
-    m = resolve.map_of(system)
-    bodies = [] if m is None else [
-        (b.name, tuple(float(c) for c in b.position_gu), float(b.radius_gu))
-        for b in m.bodies]
-    _h.warp_set_system_bodies(sys_id, bodies)
-
-
-def _push_row_frame(pSet, h) -> None:
-    """frames.frame_of(pSet) onto its Set row (native App layer Stage
-    11+12 Task A3, frames_table.h): the frame key's system as an interned
-    id (FRAME_OWN for the set's own one-set frame) and its anchor_gu;
-    FRAME_UNRESOLVED when frame_of raised, so every native reader refuses
-    the set where the per-frame tables it replaced refused it. The raise is
-    logged once per exception type and text (Track A+B fix round 1, ruling
-    AB-3): the outcome is kept, the error is not swallowed silently."""
-    try:
-        f = _frames().frame_of(pSet)
-        if f.key[0] == "system":
-            sys_id = _h.frame_system_id(f.key[1])
-            anchor = tuple(float(c) for c in f.anchor_gu)
-            _push_system_bodies(sys_id, f.key[1])
-        else:
-            sys_id, anchor = FRAME_OWN, _ZERO
-    except Exception as e:  # noqa: BLE001 - the readers refuse the set (frames)
-        sys_id, anchor = FRAME_UNRESOLVED, _ZERO
-        _log_once(("frame_of_raised", type(e).__name__, str(e)),
-                  lambda: "frames.frame_of raised for a set (%s: %s): its "
-                  "row frame is unresolved, so every native frames reader "
-                  "refuses the set (the feeds count a `frames` skip, "
-                  "collisions native_collisions.frame_skips)"
-                  % (type(e).__name__, e))
-    _call(pSet, _h.combat_set_system_frame, h, sys_id, anchor)
-    # Its set-manager membership (set_in_manager), for a row made while the
-    # set is already in the manager; the manager's own doors keep it after
-    # (set_index.push_set_order).
-    _h.set_index_member_push(pSet)
-
-
-@_main_or_queue("push_set_frame")
-def push_set_frame(pSet) -> None:
-    """Push the set's frame onto its row: frames.frame_of (every set,
-    _push_row_frame) and the RESOLVED profile frame. Called whenever an
-    input of frames.frame_of changes: SetClass.SetName,
-    region_hooks.mark_mapped, a Set's registration, and resolve.reset_cache
-    (repush_set_frames).
-
-    QUEUED off the main thread, not refused (T20 slice 20-F1): it has a
-    real off-main caller -- SetManager.AddSet, which ruling AB-2 names as a
-    mod thread's call, renames the set (SetName) and so lands here
-    (tests/unit/test_stage1112_offmain_writers.py). The drain re-runs it,
-    writing the frame the set's name resolves to then."""
-    h = _slot_of(pSet)
-    if h is None:
-        return
-    _push_row_frame(pSet, h)
-    found = _resolve_frame(pSet)
-    if found is None:
-        _call(pSet, _h.combat_set_frame, h, REF_NONE, _ZERO, _ZERO)
-        return
-    if found is _UNRESOLVABLE:
-        _call(pSet, _h.combat_set_frame, h, REF_UNREPRESENTABLE, _ZERO, _ZERO)
-        return
-    system, prof, anchor, star = found
-    ph = _profile_handle(system, prof)
-    try:
-        _h.combat_set_frame(h, ph, anchor, star)
-    except ValueError:
-        if not (ph >= 0 and _live(h)):
-            raise           # the set's own handle is stale (Stage 3e)
-        # The profile row is the stale one (freed under it): a replace,
-        # every other set of the system pushed again too.
-        _profiles.pop(system, None)
-        ph = _new_profile_row(system, prof, replaced=True)
-        _h.combat_set_frame(h, ph, anchor, star)
-    sets = _profile_sets.get(system)
-    if sets is None:
-        sets = _profile_sets[system] = weakref.WeakSet()
-    sets.add(pSet)
-
-
-def repush_set_frames() -> None:
-    """Every live Set row's frame pushed again (resolve.reset_cache: the
-    map index a frame is resolved from was dropped). Nothing before
-    configure() (no rows yet: each is pushed at its registration)."""
-    if not available():
-        return
-    set_kind = _kind("Set")
-    for h, pSet in _h.combat_row_objects():
-        if (h >> _KIND_SHIFT) == set_kind:
-            push_set_frame(pSet)
+#: kFrameUnresolved), the C constants.
+FRAME_OWN = _h.FRAME_OWN
+FRAME_UNRESOLVED = _h.FRAME_UNRESOLVED
 
 
 _SENSOR_DIALS = ("sensorless_range_gu", "cloak_bubble_cap_gu",
@@ -2078,12 +1903,11 @@ def push_field_tiles(tiles) -> None:
 
 def push_field_belt(system: str, sources) -> None:
     """far_tier._belt_cache[system] was filled with `sources`. The system's
-    Profile handle (its set rows' `profile`) goes with it, REF_NONE while
-    no set of the system has resolved one."""
+    Profile handle (its set rows' `profile`) goes with it, read by the
+    binding from THE PROFILE TABLE (set_frames.h), REF_NONE while no set of
+    the system has resolved one."""
     if _h is not None:
-        ent = _profiles.get(system)
-        _h.combat_field_push_belt(system, REF_NONE if ent is None else ent[1],
-                                  sources)
+        _h.combat_field_push_belt(system, sources)
 
 
 def clear_field() -> None:

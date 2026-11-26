@@ -25,6 +25,9 @@
 //                                   the object with that GetObjID(), or -1
 //                                   (ships_native.cc; the deleted
 //                                   set_index.on_target_changed)
+//   member_push(set)                set_index_member_push: the set's row
+//                                   set_in_manager from the pushed set
+//                                   order (set_frames.cc's frame push)
 //   set_handle(obj, handle)         set_index_set_handle: registration gave
 //                                   obj a row (row_register.cc): its handle,
 //                                   for the rosters (a no-op when no set
@@ -44,5 +47,6 @@ PyObject* class_objects(PyObject* set, PyObject* cls);
 PyObject* members(PyObject* set);
 int set_target(PyObject* ship, long long target_id);
 int set_handle(PyObject* obj, long long handle);
+int member_push(PyObject* set);
 
 }  // namespace dauntless::host::set_index

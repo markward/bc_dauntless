@@ -24,10 +24,12 @@
 //                 "dmg") and SetCollisionsOn / EnableCollisionsWith
 //                 (collision_state, ruling C-2, labels "SetCollisionsOn" /
 //                 "EnableCollisionsWith"; their supersede rule is their
-//                 replay's), and the set's frame (native_combat.
+//                 replay's), and the set's frame (set_frames.h
 //                 push_set_frame, label "push_set_frame": a mod thread's
 //                 SetManager.AddSet renames the set, ruling AB-2's own
-//                 off-main caller). Those bodies are Python until they move.
+//                 off-main caller; its record's callable is the C body's
+//                 replay, defer_call below). The damage and collision
+//                 bodies are Python until they move.
 //
 // A record holds its owner WEAKLY: a collected owner's record is skipped.
 // An owner a weak reference cannot hold raises TypeError where it is
@@ -72,6 +74,11 @@ void set_apply(Kind kind, Apply apply);
 // Record a typed write for `owner`: 0, or -1 with a Python error (TypeError:
 // no weak reference to it). The GIL held.
 int push(Kind kind, PyObject* owner);
+
+// Record a Call `fn(owner, arg)` under `label` (C callers: set_frames.cc's
+// push_set_frame off the main thread): 0, or -1 with a Python error
+// (TypeError: no weak reference to the owner). The GIL held.
+int defer_call(PyObject* owner, PyObject* fn, PyObject* arg, const char* label);
 
 // Whether anything is recorded (K1's entry, StartFiring's prescan: a write
 // is behind its row). The GIL held.

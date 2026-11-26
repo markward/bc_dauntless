@@ -811,6 +811,10 @@ HELPERS = {
     (_HB + "host_bindings.cc", "proxnear::list_attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "rating::app_call"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::call_global"): H(name=1, module='?'),
+    # set_frames.cc (T20 slice 20-I3b): `o.name` of engine Python data (a
+    # frame, a map, a body, a Profile and its rows), the deleted Python's
+    # attribute reads.
+    (_HB + "set_frames.cc", "set_frames::attr"): H(obj=0, name=1),
     (_HB + "kernel_session.cc", "kernel_session::host::h::globals_of"): H(mod=0),
     (_HB + "kernel_drivers.cc", "kernel_drivers::call_mod"): H(mod=0, name=1),
     (_HB + "kernel_drivers.cc", "kernel_drivers::mod_attr"): H(mod=0, name=1),
@@ -1648,6 +1652,12 @@ _KERNEL_SITE_FLOORS = {
     # name (I3-1); ShipClass / TGPoint3; GetSubsystems / GetPosition through
     # c_call0 (and the double's hasattr probe); a TGPoint3's x / y / z.
     "native/src/host/part_slots.cc": (22, 1),
+    # THE SET FRAMES AND THE PROFILE TABLE (T20 slice 20-I3b): frames.
+    # frame_of, resolve.map_of, native_combat._log_once / unregister_handle
+    # / available by name (callout.h); the frame's, map's, bodies' and
+    # Profile's attributes (set_frames::attr), as often as the Python read
+    # them; an exception type's __name__.
+    "native/src/host/set_frames.cc": (33, 0),
 }
 
 

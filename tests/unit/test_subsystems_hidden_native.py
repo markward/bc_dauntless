@@ -194,7 +194,7 @@ def test_pushed_belt_equals_the_cache_after_every_fill(sets):
     far_tier.field_strength_at(target)
     system, profile, belt = dump()
     assert system == "Vesuvi" and belt is far_tier._belt_cache["Vesuvi"]
-    assert profile == nc._profiles["Vesuvi"][1] >= 0
+    assert profile == _h.test_profiles()["Vesuvi"] >= 0
     # The fill after the tiles (the main branch).
     far_tier._belt_cache.clear()
     _push_tiles([_sphere((0.0, 0.0, 0.0), 5.0)])

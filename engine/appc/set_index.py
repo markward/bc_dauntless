@@ -61,8 +61,8 @@ There is no Python copy to fall back to, and no audit: one writer leaves
 nothing to compare (`DAUNTLESS_SET_INDEX_AUDIT` is deleted). When a door
 changes a set's contact view it also writes the Set row's ship and nebula
 ids itself (si::write_contacts), with no Python round trip; only a Set's
-registration still goes through `native_combat.push_set_members`, and an
-off-main door's write is a native record for the drain (`_defer`). The doors' observable behaviour (dicts,
+registration writes them through the `set_index_write_contacts` binding
+(native_combat._push_extras), and an off-main door's write is a native record for the drain (`_defer`). The doors' observable behaviour (dicts,
 index, Set row, containing set, broadcast order) is pinned by the phase 2
 behaviour contract (tests/fixtures/p2_set_doors_behaviour_vectors.json.gz,
 tests/helpers/p2_object_scenes.py; it replaced the retired door oracle's

@@ -876,10 +876,8 @@ def test_the_radiation_column_evaluates_as_profile_evaluate(r):
 
 def test_the_profile_rows_carry_the_radiation_column(monkeypatch):
     """_profile_rows pushes (distance, sensors, radiation)."""
-    from engine.appc import native_combat
     _two_ship_world(monkeypatch, RadiationDriver, rad=0.75)
-    ent = native_combat._profiles["Vesuvi"]
-    row = _h.combat_dump(ent[1])
+    row = _h.combat_dump(_h.test_profiles()["Vesuvi"])
     assert row["rows"] == [(0.0, 0.0, 0.75)]
 
 

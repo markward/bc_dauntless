@@ -895,7 +895,10 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     neb = App.MetaNebula_Create(0.6, 0.35, 0.72, 145.0, 10.5, "i.tga", "e.tga")
     neb.SetName("Neb")
     monkeypatch.setattr(set_index, "_push", spy)
-    monkeypatch.setattr(native_combat, "push_set_members",
+    # No main-thread round trip: the doors write the row in C, never
+    # through the binding a Set's registration calls (T20 slice 20-I3b:
+    # the deleted native_combat.push_set_members' one call).
+    monkeypatch.setattr(_h, "set_index_write_contacts",
                         lambda pSet: pytest.fail("a main-thread round trip"))
 
     pSet.AddObjectToSet(a, "A")
