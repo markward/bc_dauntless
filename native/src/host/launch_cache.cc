@@ -21,7 +21,6 @@
 #include "kernel_drivers.h"
 #include "kernel_session.h"
 #include "native_base.h"
-#include "objects_native.h"
 #include "properties_native.h"
 #include "store_offmain.h"
 #include "weapons_native.h"

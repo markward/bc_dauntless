@@ -400,8 +400,11 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
         if event == "call" and frame.f_code is not wrapped.__code__:
             calls.append(frame.f_code.co_name)
 
+    ran = []
+
     def wrapped():
         # On from the first call; off once DONE is returned (or a raise).
+        ran.append(1)
         sys.setprofile(hook)
         try:
             rec = real()
@@ -417,6 +420,9 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
         scene.tick()
     finally:
         sys.setprofile(None)
+    # The interpose ran (a positive control for the empty list: T20 slice
+    # 20-Xa, 20-I1a review Y M1; with the hook disarmed this passed).
+    assert ran, "the k2.next interpose never ran"
     assert calls == [], calls
     assert _hull(target) < before
     assert not lit[0].IsFiring()

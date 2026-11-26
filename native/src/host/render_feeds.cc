@@ -164,9 +164,20 @@ void count_skips(Host& h, Tally* t, const char* feed, PyObject* got) {
     Ref items = own(PyMapping_Items(got));
     const Py_ssize_t n = PyList_GET_SIZE(items.p);
     for (Py_ssize_t i = 0; i < n; ++i) {
-        Ref item = borrow(PyList_GET_ITEM(items.p, i));
-        PyObject* why = PyTuple_GET_ITEM(item.p, 0);
-        const std::int64_t k = as_i64(PyTuple_GET_ITEM(item.p, 1));
+        // `for why, n in got.items()`: each item unpacked as Python does (a
+        // mapping's items() may yield any 2-sequence; T20 slice 20-Xa,
+        // 20-I1b review X M-3: the tuple macros read a list as a tuple).
+        Ref item = own(PySequence_Fast(PyList_GET_ITEM(items.p, i),
+                                       "cannot unpack non-iterable object"));
+        if (PySequence_Fast_GET_SIZE(item.p) != 2) {
+            PyErr_Format(PyExc_ValueError, "%s (expected 2, got %zd)",
+                         PySequence_Fast_GET_SIZE(item.p) > 2 ? "too many values to unpack"
+                                                              : "not enough values to unpack",
+                         PySequence_Fast_GET_SIZE(item.p));
+            throw py::error_already_set();
+        }
+        PyObject* why = PySequence_Fast_GET_ITEM(item.p, 0);
+        const std::int64_t k = as_i64(PySequence_Fast_GET_ITEM(item.p, 1));
         if (t != nullptr) {
             const char* s = PyUnicode_AsUTF8(why);
             if (s == nullptr) throw py::error_already_set();

@@ -2157,6 +2157,9 @@ def test_firing_bank_on_offline_system_is_logged_with_loop_stop(
     assert stops[False] == [(11, stops[False][0][1]),
                             (26, stops[False][0][1])], stops
     assert stops[True] == stops[False]
+    # The spy saw the walk (a positive control for the zero: T20 slice
+    # 20-Xa, 20-I1a review Y M1; with the hook disarmed this passed).
+    assert any(r[0] == "DONE" for r in log), log
     assert sum(1 for r in log if r[0] == "SYSTEM_STOP") == 0, log
     assert counts.get("k2_logged_system_stop", 0) > 0, counts
     assert counts["k2_logged_firing_system_stop"] == 2, counts

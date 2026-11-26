@@ -345,9 +345,12 @@ def test_the_scan_logs_its_exclusions_before_it_is_marked_taken(
         if key == ("scan_excluded", "duplicate") and \
                 _h.test_part_resolve_sites()["step_scan"] > at:
             st = _h.test_step_state()["step"]
-            seen.append((st.ok, st.serial))
+            # `sets` too (T20 slice 20-Xa; 20-I2b re-review residual):
+            # moving only its assignment above the lines passed before.
+            seen.append((st.ok, st.serial, list(st.sets)))
         return real(key, message)
     monkeypatch.setattr(nc, "_log_once", log_once)
     st = nc.step_scan()
-    assert seen == [(False, -1)], seen
+    assert seen == [(False, -1, [])], seen
     assert st.ok is True and st.serial == _h.combat_step_serial()
+    assert list(st.sets) != []

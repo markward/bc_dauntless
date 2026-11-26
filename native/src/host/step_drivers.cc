@@ -29,7 +29,6 @@
 #include "kernel_drivers.h"
 #include "kernel_session.h"
 #include "native_base.h"
-#include "objects_native.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "torpedoes_native.h"

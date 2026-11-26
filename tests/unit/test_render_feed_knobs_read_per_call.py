@@ -92,3 +92,22 @@ def test_each_light_cap_is_read_after_the_emitter_lights(configured,
         monkeypatch, during=lambda: monkeypatch.setattr(host_loop, name, 77 + i))
     assert nc.torpedo_feed({}, {}, None) is True
     assert [c[i] for c in caps] == [77 + i]
+
+
+class _ListItems(dict):
+    """A mapping whose items() yields 2-lists, not tuples."""
+
+    def items(self):
+        return [[k, v] for k, v in dict.items(self)]
+
+
+def test_a_skip_mapping_s_items_are_unpacked_as_python_does(configured,
+                                                            monkeypatch):
+    """The feed's tally takes a build's skips by `for why, n in
+    got.items()`: a 2-list item is unpacked, never read as a tuple (T20
+    slice 20-Xa; 20-I1b review X M-3)."""
+    driver_hooks.hook(monkeypatch, "beam.feed",
+                      lambda ships, ctx: (0, 0, _ListItems(view_row=2)))
+    nc.reset_beam_feed_counts()
+    assert nc.beam_feed([], {}) is True
+    assert nc.beam_feed_counts()["skips"]["view_row"] == 2
