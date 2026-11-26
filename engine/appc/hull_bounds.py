@@ -124,7 +124,7 @@ def push_native_pieces(ship, table_names=None) -> None:
     """Mirror the cached pieces into the C++ collision store, exactly as
     cached (body frame, GU at scale 1). Pieces of a detached part are not
     pushed. `table_names` is the name tuple of the ship's mirror pose table
-    (default: derived from has_posed_parts and native_combat._pose_names);
+    (default: derived from has_posed_parts and the C pose names);
     () means the table is empty and every slot is -1. Otherwise a tagged
     piece's slot is its part's index in `table_names`, else -1. A ship with
     no mirror row pushes nothing; no cached pieces clears, while cached
@@ -138,7 +138,7 @@ def push_native_pieces(ship, table_names=None) -> None:
         return
     cached = ship.__dict__.get(_ATTR) or ()
     if table_names is None:
-        if cached and nc._posed_flag(ship):
+        if cached and h_mod.part_posed_flag(ship):
             # The names the mirror's table was last pushed with, once the
             # leaf is known (THE SLOT NAMES, part_slots.h): a rig whose order
             # changed keeps its old table until the next resolution, and
@@ -146,7 +146,7 @@ def push_native_pieces(ship, table_names=None) -> None:
             # _pose_names gives, which is what was pushed.
             table_names = h_mod.part_slot_names(h)
             if table_names is None:
-                table_names = nc._pose_names(ship)
+                table_names = h_mod.part_pose_names(ship)
         else:
             table_names = ()
     rows = []

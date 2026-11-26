@@ -154,18 +154,20 @@ def test_stale_owned_pose_map_raises_and_keeps_the_handle():
 
 def test_unencodable_pose_table_keeps_the_row(monkeypatch):
     """`_push_pose_table`'s old drop=True: a pose table that cannot be
-    encoded (OwnedPoseMap validates its values, so only a raising rig
-    lookup reaches it) pushes nothing and keeps the row, as the mid-walk
-    heal (drop=False) always did."""
+    encoded pushes nothing and keeps the row, as the mid-walk heal
+    (drop=False) always did. The table is C (part_slots.h; T20 slice
+    20-I3a): a name of the table with no pose reads part_pose.IDENTITY BY
+    NAME, so an IDENTITY that is no pose makes it unencodable."""
+    from engine.appc import part_pose
+    from tests.helpers import art_members
     ship = App.ShipClass_Create("Bad table")
     h = _slot(ship)
-
-    def boom(*_a):
-        raise TypeError("no table")
-    monkeypatch.setattr(nc, "_pose_table", boom)
-    monkeypatch.setattr(nc, "_posed_flag", lambda _s: 1)
+    art_members.put(ship, poses={"wing": part_pose.hinge_pose(
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 10.0)})
+    assert _h.part_posed_flag(ship) == 1
+    monkeypatch.setattr(part_pose, "IDENTITY", None)    # `R, t = None`
     gen = nc.part_gen()
-    assert nc._push_pose_table(ship, h, 1) is False
+    assert _h.test_push_pose_table(ship, h, 1, ("wing", "no pose")) is False
     # Slots resolved against the table last pushed read stale now.
     assert nc.part_gen() == gen + 1
     nc.push_posed_parts(ship)
@@ -279,7 +281,10 @@ def _ship_scene():
 
 # (function name = the label it queues under, its args from the scene)
 _PUSHES = [
-    ("push_mount_order", lambda s: (s[0],)),
+    # (push_mount_order, push_posed_parts and resolve_part_slots left with
+    # T20 slice 20-I3a: they are C, part_slots.h, and each refuses off the
+    # main thread first -- tests/unit/test_kernel_drivers_native.py
+    # test_every_writer_and_driver_refuses_off_the_main_thread_first.)
     # (push_arriving left with T20 slice 20-WE: it is C and refuses off the
     # main thread, test_push_arriving_is_refused_off_the_main_thread.)
     ("push_set_members", lambda s: (s[3],)),
@@ -294,8 +299,6 @@ _PUSHES = [
     # `_radius`, `_target_subsystem`, `_containing_set` -- are native record
     # members.
     ("reclassify", lambda s: (s[0],)),
-    ("push_posed_parts", lambda s: (s[0],)),
-    ("resolve_part_slots", lambda s: (s[0],)),
     ("push_globals", lambda s: ()),
     # (push_pulse_params, push_ammo_launch, _push_ammo_row,
     # push_slot0_launch and _push_slot0_row left with T20 slice 20-I2a: the

@@ -88,24 +88,34 @@ def _arriving(ship):
                                 nc._push_code("PUSH_INT"))
 
 
+class _MountPushes:
+    """The mount-order pushes a slot write makes, counted by THE PART
+    STATE's TEST-ONLY counter (part_slots.h: ships_native.cc's slot write
+    calls the C push directly since T20 slice 20-I3a, so a patch of
+    `native_combat.push_mount_order` sees nothing; the warp slot's arriving
+    flag is C since Ruling CPA-76, read through `_arriving`). Compared as
+    the old spy's list: one ("mount", ship) per push since the last
+    `del side_effects[:]`, each with the row's mount order re-read."""
+
+    def __init__(self):
+        self.ship = None
+        self.base = _h.test_part_state()["mount_pushes"]
+
+    def __delitem__(self, _key):
+        self.base = _h.test_part_state()["mount_pushes"]
+
+    def __eq__(self, other):
+        n = _h.test_part_state()["mount_pushes"] - self.base
+        return [("mount", other[0][1] if other else None)] * n == list(other)
+
+    def __repr__(self):
+        return "<%d mount pushes>" % (
+            _h.test_part_state()["mount_pushes"] - self.base)
+
+
 @pytest.fixture
-def side_effects(monkeypatch):
-    """The mount-order and arriving pushes OwnedMountRef makes, recorded.
-    (The ship's warp slot pushes its arriving flag in C since Ruling CPA-76:
-    a patch of `push_arriving` sees only Python callers.)"""
-    seen = []
-    mount, arriving = nc.push_mount_order, nc.push_arriving
-
-    def push_mount(ship):
-        seen.append(("mount", ship))
-        mount(ship)
-
-    def push_arr(ship):
-        seen.append(("arriving", ship))
-        arriving(ship)
-    monkeypatch.setattr(nc, "push_mount_order", push_mount)
-    monkeypatch.setattr(nc, "push_arriving", push_arr)
-    return seen
+def side_effects():
+    return _MountPushes()
 
 
 # ── the declarations ──────────────────────────────────────────────────────
@@ -157,12 +167,15 @@ def test_a_slot_identity_change_pushes_the_mount_order_once(side_effects):
     ship = App.ShipClass_Create()
     hull = HullSubsystem("Hull")
     del side_effects[:]
+    gen = nc.part_gen()
     ship.SetHull(hull)
     assert side_effects == [("mount", ship)]
+    assert nc.part_gen() == gen + 1          # the push's bump
     ship.SetHull(hull)                      # the same object: none
     assert side_effects == [("mount", ship)]
     ship.SetHull(None)
     assert side_effects == [("mount", ship)] * 2
+    assert nc.part_gen() == gen + 2
     assert ship.GetHull() is None
 
 

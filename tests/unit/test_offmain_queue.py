@@ -381,11 +381,10 @@ def _part_bookkeeping():
     return st["pending"], st["leafed"], st["epoch"], st["slot_names"]
 
 
-# The leaf's bookkeeping: native_combat._leaf_learned (the table re-push),
-# and the part state's C door (the deleted native_combat._art_leaf_written:
-# part_slots.h, which articulation_native.cc write_leaf calls).
-_LEAF_DOORS = {"_leaf_learned": lambda: nc._leaf_learned,
-               "part_leaf_written": lambda: _h.part_leaf_written}
+# The leaf's bookkeeping: the part state's C door (the deleted
+# native_combat._art_leaf_written and _leaf_learned: part_slots.h, which
+# articulation_native.cc write_leaf calls; its table re-push is C too).
+_LEAF_DOORS = {"part_leaf_written": lambda: _h.part_leaf_written}
 
 
 @pytest.mark.parametrize("name", sorted(_LEAF_DOORS))

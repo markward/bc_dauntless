@@ -15,6 +15,7 @@
 #include "death_native.h"
 #include "dev_log.h"
 #include "method_table.h"
+#include "part_slots.h"
 #include "particle_records.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
@@ -944,8 +945,10 @@ PyObject* sever(PyObject* ship, PyObject* iid, PyObject* part_name) {
         Ref d(death::detached_parts(ship));
         if (!d || PySet_Add(d.get(), part_name) < 0) return nullptr;
     }
-    if (push(ship, {{"engine.appc.native_combat", "push_posed_parts"},
-                    {"engine.appc.native_combat", "push_art_detached"},
+    // The table's detached bits (part_slots.h's push; T20 slice 20-I3a), then
+    // the row's severed names and the hull pieces (by name).
+    if (part_slots::push_posed_c(ship) < 0 ||
+        push(ship, {{"engine.appc.native_combat", "push_art_detached"},
                     {"engine.appc.hull_bounds", "push_native_pieces"}}) < 0)
         return nullptr;
     Ref killed(destroy_subsystems_on_part(ship, part_name, iid));
@@ -1123,9 +1126,9 @@ PyObject* py_reset_ship(PyObject*, PyObject* ship) {
     }
     for (const char* attr : {"_part_damage", "_parts_detached"})
         if (PyObject_SetAttrString(ship, attr, Py_None) < 0 && pass() < 0) return nullptr;
-    if (push(ship, {{"engine.appc.hull_bounds", "push_native_pieces"},
-                    {"engine.appc.native_combat", "push_posed_parts"},
-                    {"engine.appc.native_combat", "push_art_detached"}}) < 0)
+    if (push(ship, {{"engine.appc.hull_bounds", "push_native_pieces"}}) < 0 ||
+        part_slots::push_posed_c(ship) < 0 ||
+        push(ship, {{"engine.appc.native_combat", "push_art_detached"}}) < 0)
         return nullptr;
     Py_RETURN_NONE;
 }
@@ -1369,6 +1372,10 @@ int observe_after_wear(PyObject* const* args, Py_ssize_t n) {
 
 int observe_record_hit(PyObject* const* args, Py_ssize_t n) {
     return observe(g_record_hit_observer, g_record_hit_body, args, n);
+}
+
+PyObject* mounted_subsystems_of(PyObject* ship, bool keep_raising) {
+    return mounted_subsystems(ship, keep_raising);
 }
 
 }  // namespace dauntless::host::breakup

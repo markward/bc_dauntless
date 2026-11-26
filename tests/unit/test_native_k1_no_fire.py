@@ -255,8 +255,9 @@ def test_part_resolution_error_retries_each_step(monkeypatch):
             calls.append(1)
             raise RuntimeError("part resolution")
         with monkeypatch.context() as mp:
-            mp.setattr(part_severance, "part_for_mount", boom)
-            mp.setattr(physical_parents, "part_for_property", boom)
+            # The C resolution calls physical_parents.property_of by name
+            # (part_slots.h; T20 slice 20-I3a): it raises inside its try.
+            mp.setattr(physical_parents, "property_of", boom)
             # Resolved at load: resolve again (THE RESOLVED STAMPS are C,
             # part_slots.h; their TEST-ONLY clear).
             _h.test_part_state(clear_resolved=True)

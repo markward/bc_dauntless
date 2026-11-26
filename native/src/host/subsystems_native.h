@@ -324,6 +324,8 @@ PyObject* mod_attr(const char* module, const char* attr);
 PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args);
 // The children as a tuple (NEW).
 PyObject* children_tuple(PyObject* self);
+// A ShipSubsystem by its real type (PyObject_TypeCheck): 1 / 0.
+int is_subsystem(PyObject* o);
 }  // namespace shared
 
 }  // namespace dauntless::host::subsystems

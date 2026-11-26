@@ -184,6 +184,17 @@ ALLOW = {
      's, power_cls.get()'):
         (1, "which subsystems join the outage pool (a Python list); the chosen one's "
             "row is by native_base::handle_of"),
+    # THE PART STATE (part_slots.cc; T20 slice 20-I3a): the deleted
+    # Python's two isinstance tests, each only a choice, no record read.
+    (_H + "part_slots.cc", "is_ship_class", "PyObject_IsInstance",
+     'obj, cls.p'):
+        (1, "the deleted _leaf_learned's isinstance(obj, ShipClass) (_push_extras' "
+            "is_ship_class rule): it only chooses whether the pose table is re-pushed; the "
+            "reads after it route by type (articulation_native's record reads)"),
+    (_H + "part_slots.cc", "part_slot", "PyObject_IsInstance",
+     'local.p, point_cls.p'):
+        (1, "the deleted _part_slot's isinstance(local, TGPoint3): a TGPoint3 (engine "
+            "Python) is read by its x / y / z attributes, no record"),
     (_H + "rock_ghosts.cc", "offset_between", "PyObject_IsInstance",
      's.ptr(), set_cls.ptr()'):
         (1, "frames.py's isinstance(s, SetClass), a Python class: the set's row is by "
@@ -191,9 +202,9 @@ ALLOW = {
     (_H + "row_register.cc", "push_pending", "PyObject_IsInstance",
      'obj.ptr(), ship_class.ptr()'):
         (1, "configure()'s second pass, the deleted _push_pending's isinstance(obj, "
-            "ShipClass): it only chooses whether native_combat.push_mount_order (Python, "
-            "by name) and travel::push_arriving (which checks the real type itself) are "
-            "called; no record is read here"),
+            "ShipClass): it only chooses whether part_slots::push_mount_order_c (which "
+            "checks the row's kind itself) and travel::push_arriving (which checks the real "
+            "type itself) are called; no record is read here"),
     (_H + "ships_native.cc", "attach_subsystem", "PyObject_IsInstance",
      's, powered.get()'):
         (1, "_attach_subsystem: a PoweredSubsystem joins the consumers list"),

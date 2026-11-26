@@ -46,7 +46,7 @@ tests/helpers/subsystem_stage.py. Per set:
    ``articulation.tick_ship`` ran for it): its parts hold their pose,
    counted ``articulation_refusals()["no_row"]`` and logged once; for a
    ship whose pose moved, its table's names recorded and, on a flag flip,
-   its hull pieces re-synced (``native_combat.art_after_step``), then the
+   its hull pieces re-synced (part_slots.h's after-step), then the
    render push (``pose_sink.notify``). Ships are found by the handles the
    walk ran with, through the weak row object table
    (``native_combat.row_object``; the roster holds no Python object,
@@ -319,7 +319,7 @@ def _after_walk(handles, rowless, moved, flipped) -> None:
             from engine.appc import native_motion
             native_motion.count_collected_skip()
             continue
-        nc.art_after_step(ship, h, h in flipped)
+        nc._h.part_after_step(ship, h, h in flipped)
         # The render instance's node overrides follow the sim pose per
         # change (the Python tick_ship did this; phase 3a).
         pose_sink.notify(ship)

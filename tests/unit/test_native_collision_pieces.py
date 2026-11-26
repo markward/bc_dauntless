@@ -52,8 +52,8 @@ def test_piece_slots_follow_pose_names(monkeypatch):
     h = _handle(ship)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
     _pose(ship, 1.0)
-    names = nc._pose_names(ship)
-    nc._push_pose_table(ship, h, 1, names=names)
+    names = _h.part_pose_names(ship)
+    _h.test_push_pose_table(ship, h, 1, names)
     pieces = ship.__dict__["_hull_bound_spheres"]
     tagged = [p[2] for p in pieces]
     assert "left wing" in tagged and None in tagged
@@ -62,7 +62,7 @@ def test_piece_slots_follow_pose_names(monkeypatch):
     assert max(want) >= 0
 
     new_names = tuple(reversed(names)) + ("zz-extra",)
-    nc._push_pose_table(ship, h, 1, names=new_names)
+    _h.test_push_pose_table(ship, h, 1, new_names)
     want2 = [new_names.index(p) if p is not None else -1 for p in tagged]
     assert want2 != want
     assert [s[4] for s in _h.combat_test_coll_pieces(h)] == want2
@@ -89,23 +89,23 @@ def test_severed_part_pieces_not_pushed():
 
 def test_slots_minus_one_while_pose_table_empty():
     ship, h = _rigged()
-    assert nc._posed_flag(ship) == 0
+    assert _h.part_posed_flag(ship) == 0
     assert all(p[4] == -1 for p in _h.combat_test_coll_pieces(h))
 
 
 def test_pose_value_change_does_not_repush(monkeypatch):
     ship, h = _rigged()
-    names = nc._pose_names(ship)
-    nc._push_pose_table(ship, h, 1, names=names)
+    names = _h.part_pose_names(ship)
+    _h.test_push_pose_table(ship, h, 1, names)
     assert any(p[4] >= 0 for p in _h.combat_test_coll_pieces(h))
     calls = []
     real = _h.combat_coll_set_pieces
     monkeypatch.setattr(_h, "combat_coll_set_pieces",
                         lambda *a: (calls.append(a), real(*a))[1])
-    nc._push_pose_table(ship, h, 1, names=names)
-    nc._push_pose_table(ship, h, 1, names=names)
+    _h.test_push_pose_table(ship, h, 1, names)
+    _h.test_push_pose_table(ship, h, 1, names)
     assert calls == []
-    nc._push_pose_table(ship, h, 1, names=names + ("zz",))
+    _h.test_push_pose_table(ship, h, 1, names + ("zz",))
     assert len(calls) == 1
 
 
@@ -137,11 +137,6 @@ def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
     table the mirror holds -- not whatever sorted order put there (until
     the next resolve_part_slots, a collision read the wrong part's pose)."""
     from engine.appc import part_pose
-    pushed = {}
-    real = _h.combat_set_part_poses
-    monkeypatch.setattr(
-        _h, "combat_set_part_poses",
-        lambda h, e: (pushed.__setitem__(h, list(e)), real(h, e))[1])
     ship = ShipClass()
     h = _handle(ship)
     _pose(ship, 1.0)
@@ -149,7 +144,7 @@ def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
     # after the rig, so the two orders differ.
     art_members.put(ship, poses=dict(art_members.poses(ship),
                                     aaa=part_pose.IDENTITY))
-    assert nc._posed_flag(ship) == 1
+    assert _h.part_posed_flag(ship) == 1
     # Its detached set already read (any earlier hit or collision test
     # does), so that first read's table re-push is spent before the leaf.
     from engine.appc import part_severance
@@ -157,14 +152,16 @@ def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
     art_members.set_leaf(ship, "birdofprey")
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05),
                                             (*BODY_PT, 0.05)]))
-    table = pushed[h]
+    # The mirror's table as pushed (the row's readback: the C push calls
+    # the mirror directly, T20 slice 20-I3a).
+    table = _h.combat_dump(h)["part_poses"]
     tagged = [p[2] for p in ship.__dict__["_hull_bound_spheres"]]
     checked = 0
     for part, row in zip(tagged, _h.combat_test_coll_pieces(h)):
         if part is None:
             assert row[4] == -1
             continue
-        assert table[row[4]] == nc._pose_table(ship, [part])[0], part
+        assert table[row[4]] == _h.test_part_pose_table(ship, [part])[0], part
         checked += 1
     assert checked
 
@@ -176,11 +173,6 @@ def test_pieces_index_the_mirror_table_after_a_rig_order_change(
     pushed meanwhile index THAT table (the recorded names), not the new
     posed_part_names order."""
     from engine.appc import articulation
-    pushed = {}
-    real = _h.combat_set_part_poses
-    monkeypatch.setattr(
-        _h, "combat_set_part_poses",
-        lambda h, e: (pushed.__setitem__(h, list(e)), real(h, e))[1])
     ship, h = _rigged()
     _pose(ship, 1.0)
     old = _h.test_part_state()["slot_names"][h]
@@ -191,11 +183,13 @@ def test_pieces_index_the_mirror_table_after_a_rig_order_change(
     art_members.patch_rig(monkeypatch, "birdofprey", tuple(reversed(rig)))
     assert articulation.posed_part_names(ship) != old
     hb.push_native_pieces(ship)
-    table = pushed[h]
+    # The mirror's table as pushed (the row's readback: the C push calls
+    # the mirror directly, T20 slice 20-I3a).
+    table = _h.combat_dump(h)["part_poses"]
     tagged = [p[2] for p in ship.__dict__["_hull_bound_spheres"]]
     checked = 0
     for part, row in zip(tagged, _h.combat_test_coll_pieces(h)):
         if part is not None:
-            assert table[row[4]] == nc._pose_table(ship, [part])[0], part
+            assert table[row[4]] == _h.test_part_pose_table(ship, [part])[0], part
             checked += 1
     assert checked

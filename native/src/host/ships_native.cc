@@ -15,6 +15,7 @@
 #include "method_table.h"
 #include "native_base.h"
 #include "object_ids.h"
+#include "part_slots.h"
 #include "objects_native.h"
 #include "set_index.h"
 #include "ship_motion_native.h"
@@ -121,11 +122,6 @@ PyObject* vcall(PyObject* f, std::initializer_list<PyObject*> args, PyObject* kw
     const Py_ssize_t pos = static_cast<Py_ssize_t>(v.size()) -
                            (kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0);
     return PyObject_Vectorcall(f, v.data(), static_cast<size_t>(pos), kwnames);
-}
-
-int call_mod_void(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
-    Ref r(call_mod(module, fn, args));
-    return r ? 0 : -1;
 }
 
 // `obj.<name>(*args)` by attribute, NEW (a callout).
@@ -397,9 +393,9 @@ int slot_write(PyObject* self, Slot s, PyObject* value, const char* method) {
     r->*kSlots[s].field = h;
     bump();
     if (ref_keep(self, n.slot_name[s], n.slot_keep[s], value) < 0) return -1;
-    if (old.get() != value &&
-        call_mod_void("engine.appc.native_combat", "push_mount_order", {self}) < 0)
-        return -1;
+    // The mount order: the part state's C body (part_slots.h; T20 slice
+    // 20-I3a), never the module attribute.
+    if (old.get() != value && part_slots::push_mount_order_c(self) < 0) return -1;
     // The warp slot's arriving flag: its C body (Ruling CPA-76; T20 slice
     // 20-WE: travel_native.h push_arriving), never the module attribute.
     if (s == kWarp && travel::push_arriving(self) < 0) return -1;
@@ -2847,9 +2843,8 @@ PyObject* setup_properties(PyObject* self, PyObject*) {
     Ref r(set_alert_level(self, level.get()));
     if (!r) return nullptr;
     // Genus GENUS_ASTEROID -> a rock (rocks_native.h MAYBE BECOME); then
-    // whether the hull has posed parts (the bridge's push).
-    if (rocks::maybe_become_rock(self) < 0 ||
-        call_mod_void("engine.appc.native_combat", "push_posed_parts", {self}) < 0)
+    // whether the hull has posed parts (part_slots.h's push; T20 slice 20-I3a).
+    if (rocks::maybe_become_rock(self) < 0 || part_slots::push_posed_c(self) < 0)
         return nullptr;
     Py_RETURN_NONE;
 }

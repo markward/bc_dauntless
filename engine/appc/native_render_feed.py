@@ -558,7 +558,7 @@ def _detached_unseen(ship, rec) -> bool:
     if not rec.unlisted.isdisjoint(det):
         return True
     return (not rec.listed.isdisjoint(det)
-            and not native_combat._posed_flag(ship))
+            and not native_combat._h.part_posed_flag(ship))
 
 
 def _emit_refresh(ship, iid, h, entries):

@@ -1461,36 +1461,9 @@ def _weapon_kind_of_class(cls) -> int:
     return k
 
 
-def _posed_flag(ship) -> int:
-    """1 while some part of `ship` is drawn off its NIF pose, else 0.
-
-    The Python mount and target-offset transforms
-    (`articulation.part_transform_point`) return the authored point ITSELF
-    for a part whose current pose passes `part_pose.is_identity`, so a
-    rigged ship with every part there answers exactly as an unrigged one
-    (Task 6b exactness check, tests/unit/test_native_posed_flag.py) and the
-    native identity path may walk it. A part with no entry in
-    pose state reads IDENTITY (`pose_for_part`), so the poses
-    present are the only ones that can be off it -- no rig lookup.
-
-    Mark's convention: a hull's natural mesh pose is its red-alert pose, so
-    a Bird of Prey in a fight (an NPC with a target is in "red") reads 0.
-    Mid-transition, swung for cruise, or SPV-forced off identity reads 1:
-    the kernels then read its pose table and its subsystems' part slots
-    (posed parts, Task 4), and a slot that is not current falls back to
-    Python (part_stale).
-
-    Never resolves the ship's leaf: `articulation.leaf_for` on a ship whose
-    script is not set yet would cache "" for good. Reads the owned pose
-    state (art_poses, Stage 3c Task 13)."""
-    poses = art_poses(ship)
-    if not poses:
-        return 0
-    from engine.appc.part_pose import is_identity
-    for pose in poses.values():
-        if not is_identity(pose):
-            return 1
-    return 0
+# THE POSED FLAG (the deleted `_posed_flag`: 1 while some part of the ship
+# is drawn off its NIF pose) is C: native/src/host/part_slots.h,
+# `_h.part_posed_flag(ship)` (T20 slice 20-I3a).
 
 
 def _flags(obj, h) -> dict:
@@ -1516,7 +1489,7 @@ def _flags(obj, h) -> dict:
             # 0: the target reads dead in K1/K2/K3 (a Planet's IsDead is
             # TGObject's truthy stub in Python); the firing ship hands back.
             "is_damageable": int(isinstance(obj, DamageableObject)),
-            "has_posed_parts": (_posed_flag(obj)
+            "has_posed_parts": (_h.part_posed_flag(obj)
                                 if isinstance(obj, ShipClass) else 0),
             # K2's shields_block, the sensor getters, the render feed's
             # items and the native hit all answer for a ShipClass only.
@@ -1607,23 +1580,12 @@ def _power_kind(cls) -> int:
     return k
 
 
-@_main_only("push_posed_parts")
-def push_posed_parts(ship) -> None:
-    """Re-push the ship's has_posed_parts flag (`_posed_flag`) and its pose
-    table (`_push_pose_table`), read from its pose state: a Python write of
-    its poses (the SPV's articulation.force_*),
-    SetupProperties just gave it a script, or a part was severed / the
-    severed parts were forgotten (part_severance: the table's detached
-    bits, synchronously -- MAP R6). The native articulation step derives
-    both itself for the poses it moves (Stage 3c Task 12), so this serves
-    only those Python writes. The flag reads only the current poses (never
-    the rig)."""
-    h = _h.handle_of(ship)
-    if h is not None:
-        flag = _posed_flag(ship)
-        _call(ship, _h.combat_set_i, h, _fid("has_posed_parts"), flag)
-        if _h.handle_of(ship) is not None:
-            _push_pose_table(ship, h, flag)
+# push_posed_parts (the ship's has_posed_parts flag and its pose table,
+# re-pushed from its pose state: a Python write of its poses, SetupProperties
+# just gave it a script, a part severed or the severed parts forgotten) is
+# C: native/src/host/part_slots.h (T20 slice 20-I3a). The name stays bound
+# to the C body (CC-1): art_members and the tests call it by attribute.
+push_posed_parts = _h.part_push_posed
 
 
 # ── Posed parts: pose tables, part slots, mount order ────────────────────────
@@ -1670,223 +1632,18 @@ part_gen = _h.part_gen
 bump_part_gen = _h.part_bump_gen
 
 
-def _leaf_learned(obj) -> None:
-    """A registered ship's leaf became known: re-push its pose table now.
-    Before the leaf it went in sorted(poses) order (_pose_names); from now
-    on it must be in posed_part_names order, which the hull pieces (synced
-    by the same push) and an emitter registration index at once. Waiting
-    for the next step boundary's resolve_part_slots left a window in which
-    a collision read the wrong part's pose (our design)."""
-    _refuse_off_main("_leaf_learned")
-    if _leaf_known(obj) is None:
-        return
-    h = _h.handle_of(obj)
-    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-        return
-    from engine.appc.ships import ShipClass
-    if not isinstance(obj, ShipClass):  # _push_extras' is_ship_class rule
-        return
-    _repush_leaf_table(obj, None)
-
-
-def _repush_leaf_table(obj, _arg) -> None:
-    h = _h.handle_of(obj)
-    if h is not None:
-        # A leaf may be learned mid-walk; an unencodable table stays as last
-        # pushed (the slots stay stale, the kernels' fallback).
-        _push_pose_table(obj, h, _posed_flag(obj))
-
-
-def _leaf_known(ship):
-    """The ship's hardpoint leaf if `articulation.leaf_for` already cached a
-    non-empty one, else None. Never resolves it (MAP R5: on a ship whose
-    script is not set yet, leaf_for would cache "" for good)."""
-    leaf = _h.art_leaf(ship)
-    return leaf if isinstance(leaf, str) and leaf else None
-
-
-def _pose_names(ship) -> tuple:
-    """`articulation.posed_part_names(ship)` once the leaf is cached (it
-    then never resolves it). Before that, the names the pose dict holds,
-    sorted -- what posed_part_names gives for a rig-less leaf; no slot can
-    have been resolved against them (resolution needs the leaf)."""
-    if isinstance(_h.art_leaf(ship), str):
-        from engine.appc import articulation
-        return articulation.posed_part_names(ship)
-    poses = art_poses(ship)
-    return tuple(sorted(poses)) if poses else ()
-
-
-def _pose_table(ship, names) -> list:
-    """One (r9, t3, identity, detached) per name, read exactly as
-    `articulation.pose_for_part` and `part_severance.is_detached` read
-    them: a name with no entry in the dict is IDENTITY."""
-    from engine.appc import part_pose
-    poses = art_poses(ship) or {}
-    detached = getattr(ship, "_parts_detached", None) or ()
-    out = []
-    for name in names:
-        pose = poses.get(name, part_pose.IDENTITY)
-        R, t = pose
-        out.append((tuple(float(R[i][j]) for i in range(3) for j in range(3)),
-                    (float(t[0]), float(t[1]), float(t[2])),
-                    bool(part_pose.is_identity(pose)),
-                    name in detached))
-    return out
-
-
-def _push_pose_table(ship, h, flag, names=None) -> bool:
-    """Push the pose table: empty while `flag` (has_posed_parts) is 0 --
-    the kernel never reads it then. Once the ship's leaf is known, every
-    push records its names in `_slot_names` (flag 0 too: they are what a
-    slot resolved now would index), and names that differ from the last
-    recorded ones bump the generation first (R11): anything resolved
-    against them -- part slots, an emitter registration -- indexes another
-    table. A table that cannot be encoded pushes nothing and keeps the row
-    (Stage 3e; our design: before it, every caller but the mid-walk heal
-    dropped the row): the table stays as last pushed and the part-map
-    generation moves on, so every slot resolved against it reads stale
-    and the kernels' fallback holds (k1_no_fire part_stale), logged once
-    per class. True when it was pushed."""
-    leafed = _leaf_known(ship) is not None
-    if not flag:
-        entries = []
-        if leafed and names is None:
-            try:
-                names = _pose_names(ship)
-            except (TypeError, ValueError, OverflowError, IndexError):
-                names = None    # not recorded; nothing indexes an empty table
-    else:
-        try:
-            if names is None:
-                names = _pose_names(ship)
-            entries = _pose_table(ship, names)
-        except (TypeError, ValueError, OverflowError, IndexError) as e:
-            _log_once(("pose_table", type(ship).__name__),
-                      "a %s's pose table cannot be encoded (%r): nothing "
-                      "pushed, its part slots stay stale"
-                      % (type(ship).__name__, e))
-            # The slots resolved against the table last pushed must not
-            # read fresh: the generation moves on (they re-resolve, and
-            # meet this again, at each step boundary).
-            bump_part_gen()
-            return False
-    if leafed and names is not None:
-        names = tuple(names)
-        prev = _h.part_tx_set_names(h, names)
-        if prev is not None and prev != names:
-            bump_part_gen()
-    _call(ship, _h.combat_set_part_poses, h, entries)
-    if _h.handle_of(ship) is not None:
-        from engine.appc import hull_bounds
-        # Hull pieces: re-pushed only if their slots would now differ.
-        hull_bounds.sync_native_pieces(ship, tuple(names) if flag else ())
-    return True
-
-
-def _ship_subsystem_class():
-    from engine.appc.subsystems import ShipSubsystem
-    return ShipSubsystem
-
-
-def _slot_subsystems(ship) -> list:
-    """Every subsystem of `ship` a slot may be read for: its top-level
-    subsystems (hull included) and their children, depth first."""
-    try:
-        top = list(ship.GetSubsystems())
-    except Exception:  # noqa: BLE001 - not a ship with subsystems
-        return []
-    out, seen = [], set()
-    stack = list(reversed(top))
-    while stack:
-        sub = stack.pop()
-        if sub is None or id(sub) in seen:
-            continue
-        seen.add(id(sub))
-        out.append(sub)
-        # A subsystem's children are its native record's (C runtime phase 2
-        # Task 9). Anything else (a test's stand-in) by its dict, as before.
-        if isinstance(sub, _ship_subsystem_class()):
-            children = _h.subsystem_children(sub)
-        else:
-            children = (
-                sub.__dict__.get("_children")  # owned-guard: a stand-in, no ShipSubsystem
-                if hasattr(sub, "__dict__") else None)
-        if children:
-            stack.extend(reversed(list(children)))
-    return out
-
-
-def _part_slot(leaf, names, sub):
-    """The index in `names` of the part articulation's live-part rule resolves
-    for `sub`'s own mount, by the same calls minus the detached test (the
-    table's detached bit carries that); -1 for no posable part; None when
-    the resolution raised (the slot is then left stale, and resolved again
-    at the next step boundary: resolve_part_slots, M8.4)."""
-    from engine.appc import part_severance, physical_parents
-    try:
-        local = sub.GetPosition() if hasattr(sub, "GetPosition") else None
-        if not isinstance(local, TGPoint3):
-            return -1
-        point = (local.x, local.y, local.z)
-        prop = physical_parents.property_of(sub)
-        if prop is not None:
-            name = physical_parents.part_for_property(leaf, prop, point)
-        else:
-            name = part_severance.part_for_mount(leaf, point)
-    except Exception:  # noqa: BLE001 - a no-fire, retried (M8.4)
-        return None
-    if name is None or name not in names:
-        return -1
-    return names.index(name)
-
-
-@_main_only("resolve_part_slots")
-def resolve_part_slots(ship) -> None:
-    """Resolve and push the part slot of every subsystem of `ship`, stamped
-    with the current generation, with the pose table built from the SAME
-    `posed_part_names` call (R11). Only for a ship whose leaf is already
-    cached (R5); an unrigged ship has no names and pushes no slot. A table
-    it cannot encode pushes nothing (`_push_pose_table`): no slot either."""
-    h = _h.handle_of(ship)
-    leaf = _leaf_known(ship)
-    if h is None or leaf is None:
-        if h is not None:       # nothing to do until a leaf is written
-            _h.part_tx_drop_pending(h)
-        return
-    from engine.appc import articulation
-    names = articulation.posed_part_names(ship)
-    if not _push_pose_table(ship, h, _posed_flag(ship), names):
-        return
-    if _h.handle_of(ship) != h:
-        return
-    # After the push: a table in a new order moved the generation, and the
-    # slots below index that table.
-    gen = part_gen()
-    raised = False
-    if names:
-        sub_kind = _kind("Subsystem")
-        for sub in _slot_subsystems(ship):
-            sh = _slot_of(sub)
-            if sh is None or (sh >> _KIND_SHIFT) != sub_kind:
-                continue
-            slot = _part_slot(leaf, names, sub)
-            if slot is None:
-                _call(sub, _h.combat_set_part_slot, sh, -1, 0)  # stale
-                raised = True
-            else:
-                _call(sub, _h.combat_set_part_slot, sh, slot, gen)
-    if raised:
-        # The slot stays stale -- a posed ship's walk does not fire
-        # (k1_no_fire part_stale) -- and is resolved again at the next step
-        # boundary, not only at the next generation (fire control native
-        # only, M8.4).
-        _log_once(("part_resolution", type(ship).__name__),
-                  "fire control: a %s's part resolution raised: its posed "
-                  "weapons do not fire until it resolves (retried every "
-                  "step)" % type(ship).__name__)
-    elif part_gen() == gen:  # nothing bumped while resolving
-        _h.part_tx_stamp(h, gen)
+# THE POSE TABLE, THE RESOLUTION and THE MOUNT ORDER are C too
+# (native/src/host/part_slots.h; T20 slice 20-I3a C2): the deleted
+# `_leaf_learned`, `_repush_leaf_table`, `_leaf_known`, `_pose_names`,
+# `_pose_table`, `_push_pose_table`, `_slot_subsystems`, `_part_slot`,
+# `resolve_part_slots`, `_mount_order`, `push_mount_order` and
+# `art_after_step`, statement for statement (the four read by tests frozen
+# in tests/helpers/oracle_part_slots.py). What stays Python is called BY
+# NAME at the call (Ruling T20-13 I3-1): physical_parents.property_of and
+# hull_bounds.sync_native_pieces. These names stay bound to the C bodies
+# (CC-1).
+resolve_part_slots = _h.part_resolve
+push_mount_order = _h.part_push_mount_order
 
 
 def resolve_stale_part_slots(ships) -> None:
@@ -1931,37 +1688,6 @@ def resolve_stale_part_slots(ships) -> None:
     _h.part_tx_sweep_end()
 
 
-def _mount_order(ship) -> list:
-    """The ship's subsystems as `part_severance.authored_mount_subsystem`
-    walks them (`_mounted_subsystems`: combat._iter_subsystems order), as
-    Subsystem handles; -2 for one the mirror cannot name, or whose
-    GetPosition() raises (the hit hands back, and the reference raises)."""
-    from engine.appc.part_severance import _mounted_subsystems
-    sub_kind = _kind("Subsystem")
-    out = []
-    for sub, mount in _mounted_subsystems(ship, keep_raising=True):
-        t = None if mount is None else _slot_of(sub)
-        out.append(t if t is not None and (t >> _KIND_SHIFT) == sub_kind
-                   else REF_UNREPRESENTABLE)
-    return out
-
-
-@_main_only("push_mount_order")
-def push_mount_order(ship) -> None:
-    """Push the ship's mount order: a subsystem slot of the ship was written
-    (OwnedMountRef) or a subsystem gained a child
-    (ShipSubsystem.AddChildSubsystem). Also bumps the part-map generation:
-    the subsystem attached may have come from another ship, and its slot,
-    resolved against THAT ship's leaf and names, must not read fresh here.
-    Its slots are re-resolved at the next step boundary."""
-    h = _h.handle_of(ship)
-    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-        return
-    _call(ship, _h.combat_set_mount_order, h, _mount_order(ship))
-    _h.part_tx_unresolve(h)
-    bump_part_gen()
-
-
 # ── THE LAUNCH CACHE (native/src/host/launch_cache.h; T20 slice 20-I2a) ─────
 # The per-type launch cache K1's native launches read (launch deferral, P6
 # extended to tubes; spec docs/superpowers/specs/2026-11-02-combat-launch-
@@ -1998,7 +1724,7 @@ def _push_extras(obj, h) -> None:
         return      # an AI row has no extras past its flags
     if k == _kind("Object"):
         if flags.get("is_ship_class") and _h.handle_of(obj) is not None:
-            _push_pose_table(obj, h, flags["has_posed_parts"])
+            _h.part_push_pose_table(obj, h, flags["has_posed_parts"])
         # Articulation's inputs (Stage 3c Task 11): the severed parts, and
         # the player handle when this row is the player's. The leaf and the
         # pose state are the record's members (C runtime phase 2 Task 16):
@@ -2481,26 +2207,11 @@ def push_art_detached(ship) -> None:
 # ArtShipState). The ship's record's members (C runtime phase 2 Task 16):
 # art_poses / art_transitions are the readers' path. The C++ step writes the row and
 # nothing copies it back; after each set's walk the driver does the Python
-# left over (art_after_step, the render push; native_subsystems).
+# left over (part_slots.h's after-step, the render push; native_subsystems).
 
-def art_after_step(ship, h, flipped: bool) -> None:
-    """What push_posed_parts did after Python's tick for a ship whose pose
-    moved (natively since Stage 3c Task 12), less what C++ derived itself
-    (the flag and the table), run after the set's walk (spec 6.4): the
-    table's names recorded for a ship whose leaf is known (never changed by
-    a step, so only when not recorded yet), and on a flag flip the hull
-    pieces re-synced against the new table (hull_bounds.sync_native_pieces).
-    Nothing for a ship whose row is no longer `h` (an earlier ship's
-    after-walk Python ran a test's forget_rows): there is no table to index
-    or push to."""
-    if _h.handle_of(ship) != h:
-        return
-    if _leaf_known(ship) is not None and _h.part_slot_names(h) is None:
-        _h.part_tx_set_names(h, tuple(_pose_names(ship)))
-    if flipped:
-        from engine.appc import hull_bounds
-        hull_bounds.sync_native_pieces(
-            ship, tuple(_pose_names(ship)) if _posed_flag(ship) else ())
+# (art_after_step, the names recorded once the leaf is known and the hull
+# pieces re-synced on a flag flip, is C: native/src/host/part_slots.h,
+# `_h.part_after_step(ship, h, flipped)`, which native_subsystems calls.)
 
 
 # ── K3: the torpedo table ────────────────────────────────────────────────────

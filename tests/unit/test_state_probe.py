@@ -146,6 +146,13 @@ _ALLOWED = {
     # runtime phase 2 Task 11 fix round 1): its duck-typed arc probe.
     ("oracle_weapon_geometry.py", "getattr(emitter, '_has_arc', None)"),
     ("oracle_weapon_geometry.py", "getattr(emitter, '_arc_set', None)"),
+    # The frozen copy of the deleted Python pose table and part-slot walk,
+    # verbatim (T20 slice 20-I3a): a ship's severed-part set (an instance
+    # attribute part_severance keeps, no record member) and a test
+    # stand-in's children (no ShipSubsystem: its own dict).
+    ("oracle_part_slots.py", "getattr(ship, '_parts_detached', None)"),
+    ("oracle_part_slots.py", "sub.__dict__"),
+    ("oracle_part_slots.py", "sub.__dict__.get('_children')"),
     # The scene recorder's own object (golden_extra rides on it).
     ("golden_fight.py", "scene_like.__dict__"),
     # A module's private (the native bindings), not an object's field.

@@ -406,8 +406,7 @@ void push_pending(const py::list& in) {
         const int is_ship = PyObject_IsInstance(obj.ptr(), ship_class.ptr());
         if (is_ship < 0) throw py::error_already_set();
         if (is_ship == 0) continue;
-        if (done(callout::call_mod(kNativeCombat, "push_mount_order", {obj.ptr()})) < 0)
-            throw py::error_already_set();
+        if (part_slots::push_mount_order_c(obj.ptr()) < 0) throw py::error_already_set();
         if (native_base::handle_of(obj.ptr()) == h && travel::push_arriving(obj.ptr()) < 0)
             throw py::error_already_set();
     }

@@ -110,6 +110,11 @@ PyObject* record_hit(PyObject* ship, PyObject* iid, PyObject* point, PyObject* a
 // spawn's (swallowed as "debris_chunk.spawn", the orphan instance
 // destroyed).
 int observe_after_wear(PyObject* const* args, Py_ssize_t n);
+
+// part_severance._mounted_subsystems(ship, keep_raising): the list of (sub,
+// (x, y, z)) / (sub, None) (NEW), or nullptr; for the mount order
+// (part_slots.h; T20 slice 20-I3a).
+PyObject* mounted_subsystems_of(PyObject* ship, bool keep_raising);
 int observe_record_hit(PyObject* const* args, Py_ssize_t n);
 
 }  // namespace dauntless::host::breakup

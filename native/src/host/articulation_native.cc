@@ -2047,7 +2047,7 @@ PyObject* py_target_pose(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // (the deleted OwnedPoseMap setter's push_posed_parts, _store_forced's
 // pose_sink.notify). -1 on an error.
 int after_forced(PyObject* ship) {
-    if (bridge("push_posed_parts", &ship, 1) < 0) return -1;
+    if (part_slots::push_posed_c(ship) < 0) return -1;
     PyObject* r = call_module("engine.appc.pose_sink", "notify", &ship, 1);
     if (r == nullptr) return -1;
     Py_DECREF(r);

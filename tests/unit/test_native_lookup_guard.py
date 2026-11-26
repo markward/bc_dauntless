@@ -873,7 +873,6 @@ HELPERS = {
     (_HB + "rocks_native.cc", "rocks::ncall"): H(name=1, gated=True),
     # ships_native.cc
     (_HB + "ships_native.cc", "ships::call_attr"): H(obj=0, name=1),
-    (_HB + "ships_native.cc", "ships::call_mod_void"): H(mod=0, name=1),
     (_HB + "ships_native.cc", "ships::cattr"): H(obj=0, name=1),
     (_HB + "ships_native.cc", "ships::ccall"): H(obj=0, name=1, gated=True),
     (_HB + "ships_native.cc", "ships::ccall_void"): H(obj=0, name=1, gated=True),
@@ -1075,6 +1074,12 @@ ALLOW = {
         "the call is ncall (call_native; A8c-4 M15)"),
     (_HB + "breakup_native.cc", "breakup::destroy_subsystems_inside"): (
         ("GetPosition", "IsDestroyed"), _PROBE),
+    # part_slots.cc (T20 slice 20-I3a): the deleted _part_slot's
+    # `hasattr(sub, "GetPosition")`.
+    (_HB + "part_slots.cc", "part_slots::part_slot"): (
+        ("GetPosition",),
+        "fallback: resolve_fixed(sub, \"GetPosition\") is null (a double's hasattr probe); "
+        "the call is subsystems::shared::c_call0 (call_fixed for an App object)"),
     (_HB + "breakup_native.cc", "breakup::destroy_orphan"): (("destroy_instance",), _FACADE),
     (_HB + "breakup_native.cc", "breakup::burst"): (("breach_burst",), _FACADE),
     (_HB + "breakup_native.cc", "breakup::split"): [
@@ -1634,9 +1639,12 @@ _KERNEL_SITE_FLOORS = {
     # the scan's attribute reads.
     "native/src/host/step_drivers.cc": (22, 6),
     # THE PART STATE (T20 slice 20-I3a): native_combat._enabled by name
-    # (the bump's push), and native_combat._leaf_learned (C1 only: C2 of the
-    # slice ports it).
-    "native/src/host/part_slots.cc": (2, 1),
+    # (the bump's push); the pose table's part_pose.IDENTITY, `_parts_
+    # detached` and the poses' dict methods; native_combat._log_once,
+    # hull_bounds.sync_native_pieces and physical_parents.property_of by
+    # name (I3-1); ShipClass / TGPoint3; GetSubsystems / GetPosition through
+    # c_call0 (and the double's hasattr probe); a TGPoint3's x / y / z.
+    "native/src/host/part_slots.cc": (22, 1),
 }
 
 

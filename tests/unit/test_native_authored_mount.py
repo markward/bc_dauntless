@@ -235,7 +235,7 @@ def _system_with_children(ship):
 def test_parent_child_same_point_picks_parent(scene):
     bop, _galaxy = scene
     articulation.force_pose(bop, "cruise")
-    assert nc._posed_flag(bop) == 1
+    assert _h.part_posed_flag(bop) == 1
     parent = _system_with_children(bop)
     child = _sm.get(parent, '_children')[-1]
     shared = tuple(c for c in _mounts(bop)

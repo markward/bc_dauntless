@@ -87,7 +87,7 @@ def _stale(ship, sub):
     """Pose the wings (cruise), resolve, then bump the generation: the
     mount's slot is stale, and the native mount refuses it."""
     articulation.force_pose(ship, "cruise")
-    assert nc._posed_flag(ship) == 1
+    assert _h.part_posed_flag(ship) == 1
     nc.resolve_stale_part_slots([ship])
     nc.bump_part_gen()
     with pytest.raises(ValueError, match="part_stale"):

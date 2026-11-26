@@ -15,7 +15,8 @@ per family, on the real classes:
   `combat_ids_contains`, `combat_get_vec`, `combat_get_spheres`) are raw
   C-API functions, answer the row, and raise ValueError for a stale handle
   and for a field of another storage type;
-- `native_combat._slot_subsystems` walks a subsystem's record `_children`.
+- the part-slot walk (part_slots.h slot_subsystems) walks a subsystem's
+  record `_children`.
 
 Boots nothing."""
 import pytest
@@ -294,7 +295,7 @@ def test_a_raw_binding_raises_value_error_for_a_stale_handle():
 # ── the part-slot walk reads the record's children ────────────────────────
 
 def test_slot_subsystems_walks_the_record_children():
-    """`_slot_subsystems` walks each subsystem's `_children`, the record's
+    """The part-slot walk (part_slots.h) walks each subsystem's `_children`, the record's
     (no instance attribute holds them)."""
     top, kid = ShipSubsystem("Top"), ShipSubsystem("Kid")
     _sm.put(kid, _children=[])
@@ -304,4 +305,4 @@ def test_slot_subsystems_walks_the_record_children():
     class _Ship:
         def GetSubsystems(self):
             return [top]
-    assert nc._slot_subsystems(_Ship()) == [top, kid]
+    assert _h.test_slot_subsystems(_Ship()) == [top, kid]

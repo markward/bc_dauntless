@@ -353,7 +353,7 @@ def test_piece_overlap_posed_and_detached():
     _pose(ship, 0.7)
     nc.push_posed_parts(ship)
     h = handle_of(ship)
-    assert nc._posed_flag(ship) == 1
+    assert _h.part_posed_flag(ship) == 1
     assert any(p[4] >= 0 for p in _h.combat_test_coll_pieces(h))
     wing_rest = hb.hull_spheres_world(ship)
 

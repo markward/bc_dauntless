@@ -710,7 +710,7 @@ class PosedFight:
         if not self.native:
             return
         for bop in self.posed:
-            if not nc._posed_flag(bop):
+            if not _h.part_posed_flag(bop):
                 continue
             sub, ship_arg = next((s, a) for s, a in self.mount_subs(bop)
                                  if a is None)
@@ -744,7 +744,7 @@ class PosedFight:
         self.stats["swing_moving"] += bool(
             articulation.transitions_of(swing))
         self.stats["cruise_ticks"] += oracle_articulation.state_for(cruise) \
-            == "cruise" and nc._posed_flag(cruise) == 1
+            == "cruise" and _h.part_posed_flag(cruise) == 1
         self.stats["detached_ticks"] += bool(
             part_severance.detached_parts(cruise))
         return rows

@@ -166,7 +166,7 @@ def _pose_wings(rng, bop):
                  other: (_near_identity(rng) if rng.random() < 0.5
                          else part_pose.IDENTITY)}
     articulation.force_state_poses(bop, poses)
-    assert nc._posed_flag(bop) == 1
+    assert _h.part_posed_flag(bop) == 1
 
 
 def _python_mount(sub, ship):
@@ -216,7 +216,7 @@ def test_mount_matches_subsystem_world_position(scene):
     for _ in range(120):
         step_articulation(bop, DT)
         nc.resolve_stale_part_slots([bop])
-        if nc._posed_flag(bop):
+        if _h.part_posed_flag(bop):
             moved += _compare_mounts(bop, subs)
             mid += bool(articulation.transitions_of(bop))
     assert mid > 0
@@ -313,7 +313,7 @@ def test_target_offset_matches_python(scene):
             target = rng.choice((galaxy, bop))
             if target is bop:
                 articulation.force_pose(bop, None)
-                assert nc._posed_flag(bop) == 0
+                assert _h.part_posed_flag(bop) == 0
             _place(rng, target)
             target.SetScale(scale)
             if rng.random() < 0.5:
@@ -494,7 +494,7 @@ def test_unposed_path_unchanged(scene):
     bop, galaxy = scene
     rng = random.Random(SEED + 2)
     articulation.force_pose(bop, None)
-    assert nc._posed_flag(bop) == 0 and nc._posed_flag(galaxy) == 0
+    assert _h.part_posed_flag(bop) == 0 and _h.part_posed_flag(galaxy) == 0
     assert _row(bop)["part_poses"] == []
     gen = _h.combat_part_gen()
     # Garbage, CURRENT slots everywhere: read, they would be stale (past the

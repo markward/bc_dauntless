@@ -14,6 +14,7 @@
 #include "game_rng.h"
 #include "method_table.h"
 #include "objects_native.h"
+#include "part_slots.h"
 #include "presentation_rng.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
@@ -390,10 +391,12 @@ PyObject* detached_parts(PyObject* ship) {
         PyErr_Clear();
         return d.release();
     }
-    // The table's detached bits and the row's severed names (the bridge's
-    // pushes, native_combat, until Task 20).
-    for (const char* push : {"push_posed_parts", "push_art_detached"}) {
-        Ref r(call_mod("engine.appc.native_combat", push, {ship}));
+    // The table's detached bits (part_slots.h's push; T20 slice 20-I3a), then
+    // the row's severed names (native_combat.push_art_detached, by name until
+    // 20-I3b).
+    if (part_slots::push_posed_c(ship) < 0) return nullptr;
+    {
+        Ref r(call_mod("engine.appc.native_combat", "push_art_detached", {ship}));
         if (!r) return nullptr;
     }
     return d.release();

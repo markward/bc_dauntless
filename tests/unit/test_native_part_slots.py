@@ -141,7 +141,7 @@ def _expected_slot(ship, sub):
 
 def _cruise(bop):
     articulation.force_pose(bop, "cruise")
-    assert nc._posed_flag(bop) == 1
+    assert _h.part_posed_flag(bop) == 1
 
 
 def _wing_cannon(bop):
@@ -191,7 +191,7 @@ def test_pose_table_matches_articulation_poses(scene):
         if i == 0:
             # The native step heads the wings for red (its record).
             assert articulation.transitions_of(bop)["left wing"][1] == "red"
-        if nc._posed_flag(bop):
+        if _h.part_posed_flag(bop):
             _assert_table_matches(bop)
             seen_mid = seen_mid or bool(
                 articulation.transitions_of(bop))
@@ -206,7 +206,7 @@ def test_unposed_ship_pushes_empty_table(scene):
     assert _row(galaxy)["part_poses"] == []
     # Rigged, but every part at its NIF pose: flag 0, empty table.
     articulation.force_pose(bop, None)
-    assert nc._posed_flag(bop) == 0
+    assert _h.part_posed_flag(bop) == 0
     assert _row(bop)["part_poses"] == []
 
 
@@ -529,6 +529,10 @@ def test_before_configure_pushes_nothing(monkeypatch):
                               articulated_part.parts_for_leaf(LEAF))
         rec = _Recorder(_h)
         monkeypatch.setattr(nc, "_h", rec)
+        # The mirror as it stands (the C bodies write it directly: T20
+        # slice 20-I3a, part_slots.h): its part generation (no push while
+        # unconfigured) and its rows (none made).
+        mirror = (_h.combat_part_gen(), len(_h.combat_row_objects()))
         _cruise(bop)
         nc.resolve_stale_part_slots([bop, galaxy])
         nc.resolve_part_slots(bop)
@@ -555,6 +559,7 @@ def test_before_configure_pushes_nothing(monkeypatch):
         assert [n for n in rec.names
                 if not n.startswith(("combat_coll_", "part_"))
                 and n not in ("handle_of", "art_leaf")] == []
+        assert (_h.combat_part_gen(), len(_h.combat_row_objects())) == mirror
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
 
@@ -707,15 +712,16 @@ def test_a_resolution_that_raised_is_retried_without_a_bump(
     late = _late_bop("BoP5", bop, galaxy)
     sub, _names = _wing_cannon(late)
     gen = nc.part_gen()
-    real = part_severance.part_for_mount
+    real = physical_parents.property_of
 
-    def boom(leaf, point):
+    def boom(sub):
         raise RuntimeError("probe")
-    monkeypatch.setattr(part_severance, "part_for_mount", boom)
-    monkeypatch.setattr(physical_parents, "property_of", lambda s: None)
+    # The resolution raises inside its try (the C calls property_of by
+    # name, part_slots.h; part_for_mount is the attribution table's C).
+    monkeypatch.setattr(physical_parents, "property_of", boom)
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert _row(sub)["part_gen"] != _h.combat_part_gen()     # left stale
-    monkeypatch.setattr(part_severance, "part_for_mount", real)
+    monkeypatch.setattr(physical_parents, "property_of", real)
     resolved.clear()
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert nc.part_gen() == gen         # no bump in between
@@ -897,7 +903,7 @@ def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
         "left wing": articulation.target_pose(parts[0], "cruise"),
         "left wing01": articulation.target_pose(parts[1], "cruise"),
         "aaa": part_pose.IDENTITY})
-    assert nc._posed_flag(late) == 1
+    assert _h.part_posed_flag(late) == 1
     assert art_members.leaf(late) is None
     gen = nc.part_gen()
     art_members.set_leaf(late, LEAF)
@@ -932,7 +938,7 @@ def test_names_recorded_while_unposed_bump_when_posed_in_a_new_order(scene):
     late = _ship("BoP6", "birdofprey", "ships.BirdOfPrey",
                  at=(0.0, -300.0, 0.0))
     assert articulation.leaf_for(late) == LEAF
-    assert nc._posed_flag(late) == 0
+    assert _h.part_posed_flag(late) == 0
     h = handle_of(late)
     assert _h.test_part_state()["slot_names"][h] == articulation.posed_part_names(late)
     gen = nc.part_gen()

@@ -27,8 +27,20 @@
 //     no entry); the generation the last prune ran at.
 //
 // The transitions (the deleted `_forget_part_caches`, `_part_mark`,
-// `_part_registered`, `_part_prune`, `_art_leaf_written`) are C, each in
-// the Python's statement order.
+// `_part_registered`, `_part_prune`, `_art_leaf_written`, `_leaf_learned`)
+// are C, each in the Python's statement order, and so is what reads and
+// writes the state (commit C2): the posed flag (`_posed_flag`), the pose
+// table and its push (`_pose_names`, `_pose_table`, `_push_pose_table`,
+// push_posed_parts), the part-slot resolution (`_slot_subsystems`,
+// `_part_slot`, resolve_part_slots), the mount order (`_mount_order`,
+// push_mount_order) and the articulation step's left-over (art_after_step).
+// What stays Python, called BY NAME at the call (callout.h; Ruling T20-13
+// I3-1): physical_parents.property_of (the mount's property rule),
+// hull_bounds.sync_native_pieces (the collision pieces), native_combat.
+// _log_once, engine.appc.part_pose.IDENTITY (a constant). The App methods
+// (a ship's GetSubsystems, a subsystem's GetPosition) are called as native
+// code calls them (subsystems::shared::c_call0: call_fixed, by attribute only
+// for a test double; Option A).
 //
 // THE MAIN-THREAD RULE: every write refuses off the main thread FIRST
 // (RuntimeError "<door>: off the main thread (the main thread only);
@@ -84,6 +96,16 @@ bool any_stale();
 // THE SLOT NAMES' entry for `h` (a NEW reference), or a null pointer with
 // no error set for none.
 PyObject* slot_names_of(std::int64_t h);
+
+// push_posed_parts(ship): the row's has_posed_parts flag, then its pose
+// table (ships_native SetupProperties, articulation's forced poses, the
+// severance's pushes).
+int push_posed_c(PyObject* ship);
+
+// push_mount_order(ship): the mount order pushed, the ship's stamp dropped,
+// then a bump (ships_native's slot write, AddChildSubsystem, registration's
+// second pass).
+int push_mount_order_c(PyObject* ship);
 
 void install(pybind11::module_& m);
 

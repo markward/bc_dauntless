@@ -555,7 +555,7 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     nc.configure({})
     ship = App.ShipClass_Create("Scriptless")
     assert art_members.leaf(ship) is None
-    assert nc._posed_flag(ship) == 0
+    assert _h.part_posed_flag(ship) == 0
     nc.push_posed_parts(ship)
     nc.reclassify(ship)
     assert art_members.leaf(ship) is None

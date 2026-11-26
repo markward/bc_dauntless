@@ -236,6 +236,13 @@ PART_DOORS = [
     ("part_forget_rows", lambda: _h.part_forget_rows()),
     ("part_leaf_written", lambda: _h.part_leaf_written(object())),
     ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
+    # (commit C2: the pose table, the resolution, the mount order.)
+    ("push_posed_parts", lambda: _h.part_push_posed(object())),
+    ("part_push_pose_table", lambda: _h.part_push_pose_table(object(), 1, 0)),
+    ("test_push_pose_table", lambda: _h.test_push_pose_table(object(), 1, 0)),
+    ("resolve_part_slots", lambda: _h.part_resolve(object())),
+    ("push_mount_order", lambda: _h.part_push_mount_order(object())),
+    ("part_after_step", lambda: _h.part_after_step(object(), 1, True)),
 ]
 
 
@@ -313,3 +320,252 @@ def test_the_emitter_feed_reads_the_generation_once_per_call(monkeypatch):
     scenes.run(monkeypatch, (build, 10))
     assert refreshes.get(1), refreshes        # the emitters registered
     assert all(refreshes.get(f, 0) == 0 for f in (7, 8, 9)), refreshes
+
+
+# ── THE POSE TABLE, THE RESOLUTION, THE MOUNT ORDER (commit C2) ─────────────
+# CC-5: each order is pinned by a by-name spy on a real Python callout the C
+# makes (hull_bounds.sync_native_pieces, physical_parents.property_of,
+# engine.core.ids.implements), recording what it sees at that moment.
+
+def _wing_pose(deg):
+    from engine.appc import part_pose
+    return part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), deg)
+
+
+def _rigged(name="Rigged"):
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    art_members.set_leaf(ship, "birdofprey")
+    return ship, handle_of(ship)
+
+
+def _spy(monkeypatch, module, name, see):
+    import importlib
+    mod = importlib.import_module(module)
+    real = getattr(mod, name)
+    log = []
+
+    def spy(*args):
+        log.append(see(*args))
+        return real(*args)
+    monkeypatch.setattr(mod, name, spy)
+    return log
+
+
+def test_the_c2_names_are_the_c_bodies():
+    assert nc.push_posed_parts is _h.part_push_posed
+    assert nc.resolve_part_slots is _h.part_resolve
+    assert nc.push_mount_order is _h.part_push_mount_order
+    for gone in ("_posed_flag", "_leaf_learned", "_repush_leaf_table",
+                 "_leaf_known", "_pose_names", "_pose_table",
+                 "_push_pose_table", "_slot_subsystems", "_part_slot",
+                 "_mount_order", "art_after_step"):
+        assert not hasattr(nc, gone), gone
+
+
+def test_a_table_push_records_and_pushes_before_it_syncs_the_pieces(
+        monkeypatch):
+    """_push_pose_table: the names recorded (a new order bumping the
+    generation first) and the table pushed into the row BEFORE the hull
+    pieces are synced (by name), which see both."""
+    ship, h = _rigged()
+    art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
+    names = _h.part_pose_names(ship)
+    assert _h.test_part_state()["slot_names"][h] == names
+    gen = nc.part_gen()
+    new = tuple(reversed(names)) + ("zz",)
+    log = _spy(monkeypatch, "engine.appc.hull_bounds", "sync_native_pieces",
+               lambda s, n: (_h.test_part_state()["slot_names"].get(h),
+                             nc.part_gen(),
+                             len(_h.combat_dump(h)["part_poses"]), n))
+    assert _h.test_push_pose_table(ship, h, 1, new) is True
+    assert log == [(new, gen + 1, len(new), new)]
+
+
+def test_push_posed_writes_the_flag_before_the_table(monkeypatch):
+    ship, h = _rigged()
+    assert _h.combat_dump(h)["has_posed_parts"] == 0
+    _h.art_state_put(ship, poses={"left wing": _wing_pose(10.0)})
+    log = _spy(monkeypatch, "engine.appc.hull_bounds", "sync_native_pieces",
+               lambda s, n: (_h.combat_dump(h)["has_posed_parts"],
+                             len(_h.combat_dump(h)["part_poses"]), n))
+    nc.push_posed_parts(ship)
+    names = _h.part_pose_names(ship)
+    assert log == [(1, len(names), names)]
+
+
+def test_an_unencodable_table_logs_bumps_and_pushes_nothing(monkeypatch):
+    from engine.appc import part_pose
+    ship, h = _rigged()
+    art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
+    before = _h.combat_dump(h)["part_poses"]
+    logged = _spy(monkeypatch, "engine.appc.native_combat", "_log_once",
+                  lambda key, msg: (key, nc.part_gen()))
+    synced = _spy(monkeypatch, "engine.appc.hull_bounds",
+                  "sync_native_pieces", lambda s, n: n)
+    monkeypatch.setattr(part_pose, "IDENTITY", 7)       # `R, t = 7`
+    gen = nc.part_gen()
+    assert _h.test_push_pose_table(ship, h, 1, ("left wing", "no pose")) \
+        is False
+    # Logged BEFORE the bump; nothing pushed, nothing synced.
+    assert logged == [(("pose_table", "ShipClass"), gen)]
+    assert nc.part_gen() == gen + 1
+    assert _h.combat_dump(h)["part_poses"] == before and synced == []
+
+
+def _rigged_with_hull(name="Hulled"):
+    from engine.appc.subsystems import HullSubsystem
+    ship, h = _rigged(name)
+    hull = HullSubsystem("Hull")
+    ship.SetHull(hull)                     # the ship holds it
+    return ship, h
+
+
+def test_a_resolution_reads_the_generation_after_its_push():
+    """resolve_part_slots: a push whose names differ from the recorded ones
+    bumps the generation; the slots and the stamp are the NEW generation's
+    (`gen` is read after the push)."""
+    ship, h = _rigged_with_hull()
+    nc.resolve_stale_part_slots([ship])
+    _h.test_part_state(set_slot_names={h: ("another", "order")})
+    gen = nc.part_gen()
+    nc.resolve_part_slots(ship)
+    assert nc.part_gen() == gen + 1
+    st = _h.test_part_state()
+    assert st["resolved"][h] == gen + 1 and h not in st["pending"]
+    subs = [s for s in _h.test_slot_subsystems(ship) if handle_of(s)]
+    assert subs and all(_h.combat_dump(handle_of(s))["part_gen"] == gen + 1
+                        for s in subs)
+
+
+def test_a_bump_during_the_resolution_leaves_the_ship_unstamped(
+        monkeypatch):
+    """The `_part_gen == gen` re-test: a bump while the slots resolve (here,
+    from inside physical_parents.property_of, called by name) leaves the
+    ship pending and unstamped."""
+    ship, h = _rigged_with_hull()
+    nc.bump_part_gen()
+    _h.test_part_state(add_pending=h)
+    bumped = []
+
+    def see(sub):
+        if not bumped:
+            bumped.append(nc.part_gen())
+            nc.bump_part_gen()
+        return None
+    _spy(monkeypatch, "engine.appc.physical_parents", "property_of", see)
+    nc.resolve_part_slots(ship)
+    st = _h.test_part_state()
+    assert bumped and st["resolved"].get(h) != nc.part_gen()
+    assert h in st["pending"]
+
+
+def test_a_resolution_with_no_leaf_drops_the_pending_handle():
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    h = handle_of(ship)
+    _h.test_part_state(add_pending=h)
+    nc.resolve_part_slots(ship)
+    assert h not in _h.test_part_state()["pending"]
+
+
+def test_the_mount_order_is_read_before_it_is_pushed_then_the_bump(
+        monkeypatch):
+    """push_mount_order: the order read (engine.core.ids.implements by name
+    for each subsystem), pushed, the ship's stamp dropped, THEN the bump."""
+    ship, h = _rigged()
+    nc.resolve_stale_part_slots([ship])
+    gen, pushes = nc.part_gen(), _h.test_part_state()["mount_pushes"]
+    log = _spy(monkeypatch, "engine.core.ids", "implements",
+               lambda obj, name: (nc.part_gen(),
+                                  _h.test_part_state()["resolved"].get(h),
+                                  _h.test_part_state()["mount_pushes"]))
+    nc.push_mount_order(ship)
+    assert log and set(log) == {(gen, gen, pushes)}
+    st = _h.test_part_state()
+    assert st["gen"] == gen + 1 and h not in st["resolved"]
+    assert st["mount_pushes"] == pushes + 1
+
+
+def test_a_leaf_written_marks_the_row_before_it_repushes_the_table(
+        monkeypatch):
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    h = handle_of(ship)
+    log = _spy(monkeypatch, "engine.appc.hull_bounds", "sync_native_pieces",
+               lambda s, n: (h in _h.test_part_state()["pending"],
+                             _h.test_part_state()["slot_names"].get(h)))
+    art_members.set_leaf(ship, "birdofprey")
+    assert log == [(True, _h.part_pose_names(ship))]
+
+
+def test_after_step_records_the_names_before_it_syncs_on_a_flip(
+        monkeypatch):
+    ship, h = _rigged()
+    _h.part_forget(h)
+    assert h not in _h.test_part_state()["slot_names"]
+    log = _spy(monkeypatch, "engine.appc.hull_bounds", "sync_native_pieces",
+               lambda s, n: (_h.test_part_state()["slot_names"].get(h), n))
+    _h.part_after_step(ship, h, True)
+    names = _h.part_pose_names(ship)
+    assert log == [(names, ())]
+    del log[:]
+    _h.part_after_step(ship, h, False)           # recorded: no flip, no sync
+    assert log == []
+    _h.part_after_step(ship, h + 1, True)         # another row: nothing
+    assert log == []
+
+
+def test_a_pose_table_reads_the_poses_once_before_any_name():
+    """The pose table reads the ship's poses ONCE, before the names are
+    walked, as the Python did (`poses = art_poses(ship) or {}`): Python
+    that runs during the walk (here the names' own iterator, rewriting the
+    poses after its first name) does not reach the answer, which is the
+    frozen Python's under the same walk. No C table is held across it (the
+    poses are a fresh dict; CPA-66)."""
+    from tests.helpers import oracle_part_slots as oracle
+    ship, _ = _rigged("Read table")
+    art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
+    names = _h.part_pose_names(ship) + ("left wing01",)
+
+    def walk():
+        for i, n in enumerate(names):
+            yield n
+            if i == 0:
+                _h.art_state_put(ship, poses={
+                    "left wing": _wing_pose(40.0),
+                    "left wing01": _wing_pose(5.0)})
+
+    art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
+    was = oracle._pose_table(ship, names)
+    want = oracle._pose_table(ship, walk())
+    assert want == was
+    art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
+    got = _h.test_part_pose_table(ship, walk())
+    assert got == want
+    assert _h.test_part_pose_table(ship, names) != was     # it was rewritten
+
+
+def test_setup_properties_pushes_the_posed_flag_and_table():
+    """SetupProperties' last step (ships_native.cc) is the part state's
+    posed push: poses written with no push (a raw record write) reach the
+    row's flag and table there."""
+    ship, h = _rigged("Setup")
+    _h.art_state_put(ship, poses={"left wing": _wing_pose(10.0)})
+    assert _h.combat_dump(h)["has_posed_parts"] == 0
+    ship.SetupProperties()
+    assert _h.combat_dump(h)["has_posed_parts"] == 1
+    assert len(_h.combat_dump(h)["part_poses"]) == len(_h.part_pose_names(ship))
+
+
+def test_the_first_detached_read_pushes_the_posed_flag_and_table():
+    """The severed-part set's first read (death_native.cc detached_parts:
+    `_parts_detached` made) pushes the table's detached bits: the part
+    state's posed push, with poses written since and not pushed."""
+    from engine.appc import part_severance
+    ship, h = _rigged("Detached")
+    assert ship.__dict__.get("_parts_detached") is None
+    _h.art_state_put(ship, poses={"left wing": _wing_pose(10.0)})
+    assert _h.combat_dump(h)["has_posed_parts"] == 0
+    assert part_severance.detached_parts(ship) == set()
+    assert _h.combat_dump(h)["has_posed_parts"] == 1

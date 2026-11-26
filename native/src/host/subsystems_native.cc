@@ -2379,10 +2379,11 @@ PyObject* add_child_subsystem(PyObject* self, PyObject* sub) {
     PyObject* ship = climb_to_ship(self, nullptr);
     if (ship == nullptr) return nullptr;
     if (ship != Py_None) {
-        PyObject* r = call_mod("engine.appc.native_combat", "push_mount_order", {ship});
+        // The mount order: the part state's C body (part_slots.h; T20 slice
+        // 20-I3a).
+        const int rc = part_slots::push_mount_order_c(ship);
         Py_DECREF(ship);
-        if (r == nullptr) return nullptr;
-        Py_DECREF(r);
+        if (rc < 0) return nullptr;
         Py_RETURN_NONE;
     }
     Py_DECREF(ship);
@@ -5343,6 +5344,7 @@ PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyO
     return callout::call_mod(module, fn, args);
 }
 PyObject* children_tuple(PyObject* self) { return subsystems::children_tuple(self); }
+int is_subsystem(PyObject* o) { return subsystems::is_subsystem(o); }
 }  // namespace shared
 
 // The watcher's record calls (THE WATCHERS above; watcher_native.cc).

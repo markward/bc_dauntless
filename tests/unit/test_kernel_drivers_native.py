@@ -143,11 +143,17 @@ OFF_MAIN = [
     ("part_forget_rows", lambda: _h.part_forget_rows()),
     ("part_leaf_written", lambda: _h.part_leaf_written(_armed_parts.ship)),
     ("test_part_state", lambda: _h.test_part_state(clear_resolved=True)),
-    ("part_tx_set_names", lambda: _h.part_tx_set_names(_armed_parts.h, ("x",))),
-    ("part_tx_drop_pending", lambda: _h.part_tx_drop_pending(_armed_parts.h)),
-    ("part_tx_stamp", lambda: _h.part_tx_stamp(_armed_parts.h, 1)),
-    ("part_tx_unresolve", lambda: _h.part_tx_unresolve(_armed_parts.h)),
     ("part_tx_sweep_end", lambda: _h.part_tx_sweep_end()),
+    # (C2: the pose table, the resolution, the mount order, the after-step.)
+    ("push_posed_parts", lambda: _h.part_push_posed(_armed_parts.ship)),
+    ("part_push_pose_table",
+     lambda: _h.part_push_pose_table(_armed_parts.ship, _armed_parts.h, 0)),
+    ("test_push_pose_table",
+     lambda: _h.test_push_pose_table(_armed_parts.ship, _armed_parts.h, 0, ("y",))),
+    ("resolve_part_slots", lambda: _h.part_resolve(_armed_parts.ship)),
+    ("push_mount_order", lambda: _h.part_push_mount_order(_armed_parts.ship)),
+    ("part_after_step",
+     lambda: _h.part_after_step(_armed_parts.ship, _armed_parts.h, True)),
 ]
 
 
@@ -182,10 +188,8 @@ def _armed_parts():
     art_members.set_leaf(ship, "birdofprey")
     h = nc.slot(ship)
     _armed_parts.ship, _armed_parts.h = ship, h   # released at the test's end
-    _h.part_tx_set_names(h, ("armed",))
-    nc.resolve_stale_part_slots([])                # the generation swept
-    _h.part_tx_stamp(h, nc.part_gen())
-    _h.test_part_state(add_pending=h)
+    nc.resolve_stale_part_slots([ship])            # stamped, swept
+    _h.test_part_state(set_slot_names={h: ("armed",)}, add_pending=h)
     st = _h.test_part_state()
     assert h in st["pending"] and st["leafed"][h] is ship
     assert st["resolved"][h] == st["gen"] == st["swept"]
