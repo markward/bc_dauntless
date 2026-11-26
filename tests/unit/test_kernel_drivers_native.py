@@ -154,7 +154,7 @@ def _armed_marks():
     door that clears or rewrites them is seen."""
     from engine.appc.ships import ShipClass
     ship = ShipClass()
-    _armed_marks.ship = ship          # alive until the next arming
+    _armed_marks.ship = ship          # released at the test's end
     _h.test_k4_mark([nc.slot(ship)])
     return _h.test_k4_marked()
 
@@ -253,6 +253,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert list(after["step"].sets) == sets
     assert _h.test_k4_marked() == marked
     _h.test_k4_mark([])
+    _armed_marks.ship = None
     _unscanned_player.player = _unscanned_player.set = None
     nc.clear_step()
     _h.combat_iids_forget()
