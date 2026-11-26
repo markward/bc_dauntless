@@ -841,11 +841,6 @@ def pytest_configure(config):
         "changed; the engine class guard (_guard_engine_classes) skips it")
     config.addinivalue_line(
         "markers",
-        "leaves_sets: the sets the test made, and their garbage, are left "
-        "for the next test (a vector recorded after it in the same process "
-        "reads what it leaves); THE SETS A TEST MADE rule skips it")
-    config.addinivalue_line(
-        "markers",
         "ordered: (module-level pytestmark) the file's tests read what an "
         "earlier test in it left behind; the gate tiers keep it whole "
         "(tests/helpers/gate_tiers.is_ordered)")
@@ -1016,7 +1011,11 @@ def pytest_collection_modifyitems(config, items):
 # one, so the sets present when _isolate_engine_globals runs are the session /
 # module / class fixtures' (and older); one present at the test's teardown
 # that was not is the test's own (its body or a function-scoped fixture), and
-# _guard_engine_classes's teardown drops it. When any set dict was written
+# _guard_engine_classes's teardown DELETES it through the engine's own set
+# delete (SetManager.delete_sets: the objects released and their AI trees
+# torn down, as a mission load's DeleteAllSets does; a bare `del` would root
+# the SDK's module tables -- ConditionIncomingTorps.g_dInternalInstances --
+# for the rest of the process). When any set dict was written
 # in the test's window (the proximity epoch moved: every _SetDict write, on
 # any manager, is a proximity door; a test's own fixture that made and
 # cleared its sets leaves no other trace), or between two tests (a module
@@ -1026,6 +1025,9 @@ def pytest_collection_modifyitems(config, items):
 # pending-free count), and a set left in place keeps its ships past the next
 # forget_rows (a later step scan meets row-less ships: `scan_excluded
 # no_row`). Pinned by tests/unit/test_conftest_drops_function_scoped_sets.py.
+# (No opt-out: the one test that seemed to need one, test_ai_walk_vectors_
+# launch's k1 case, replays byte-identical once the drop is the engine's
+# delete; T20 slice 20-Xa fix round 1.)
 _last_roster_count = [None]
 
 
@@ -2338,6 +2340,7 @@ def bop_fixture_rig():
 
 
 _SETS_AT_SETUP = []
+_SNAPSHOT_TAKEN = [False]  # this test's setup snapshot ran
 _SET_EPOCH = [None]       # the proximity epoch after the last reset
 
 
@@ -2351,23 +2354,31 @@ def _snapshot_sets():
     held, so an id cannot be reused by a set the test makes."""
     import App as _App
     _SETS_AT_SETUP[:] = list(_App.g_kSetManager._sets.values())
+    _SNAPSHOT_TAKEN[0] = True
 
 
-def _drop_the_test_s_sets(request):
-    """Drop every set the test made (THE SETS A TEST MADE). True when a
-    set dict was written since the last reset: objects may be garbage.
-    A `leaves_sets` test keeps them (False)."""
+def _drop_the_test_s_sets():
+    """Delete every set the test made (THE SETS A TEST MADE) through the
+    engine's own set delete (SetManager.delete_sets, the mission load's
+    DeleteAllSets path: its objects are released and their AI trees torn
+    down, so the SDK's module tables let go of them). True when a set dict
+    was written since the last reset: objects may be garbage. With no
+    snapshot this test (a setup error before it ran), nothing is dropped:
+    every set would look like the test's own."""
     import App as _App
     kept = _SETS_AT_SETUP[:]
     del _SETS_AT_SETUP[:]
-    if request.node.get_closest_marker("leaves_sets") is not None:
-        return False
-    sets = _App.g_kSetManager._sets
+    taken = _SNAPSHOT_TAKEN[0]
+    _SNAPSHOT_TAKEN[0] = False
+    manager = _App.g_kSetManager
+    mine = [(name, s) for name, s in list(manager._sets.items())
+            if not any(s is k for k in kept)]
     changed = _set_epoch() != _SET_EPOCH[0]
-    for name, s in list(sets.items()):
-        if not any(s is k for k in kept):
-            del sets[name]
-            changed = True
+    if not taken:
+        return changed
+    if mine:
+        manager.delete_sets([name for name, _s in mine], spare_in_transit=False)
+        changed = True
     return changed
 
 
@@ -2408,7 +2419,7 @@ _ENGINE_CLASS_GUARD = _EngineClassGuard()
 def _guard_engine_classes(request):
     _ENGINE_CLASS_GUARD.sync()
     yield
-    changed_sets = _drop_the_test_s_sets(request)
+    changed_sets = _drop_the_test_s_sets()
     if request.node.get_closest_marker("mutates_engine_classes") is None:
         # The engine's own boot hooks (ai_sensor_gate wraps
         # ObjectGroup.GetActiveObjectTupleInSet, ...) are uninstalled by the
@@ -2419,10 +2430,9 @@ def _guard_engine_classes(request):
             gc.collect()
         _SET_EPOCH[0] = _set_epoch()
         _fail_on_mutations(_ENGINE_CLASS_GUARD.check())
-    else:
-        if changed_sets:
-            gc.collect()
-        _SET_EPOCH[0] = _set_epoch()
+    # (A `mutates_engine_classes` test runs no reset here, so its objects
+    # are still pinned by the registries: the epoch is NOT stamped, and the
+    # next setup collects after ITS reset -- 20-Xa review Y m-5 / X m-4.)
 
 
 # ── Fail the test whose native call swallowed a row-growth failure ───────────

@@ -135,12 +135,72 @@ def test_h_the_class_fixture_s_garbage_did_not_leak():
     assert _LEFT["class_ship"]() is None
 
 
-@pytest.mark.leaves_sets
-def test_i_a_leaves_sets_test_keeps_its_set():
-    _set_with_ship("XaMarked")
+_DELETES = []
 
 
-def test_j_the_marked_test_s_set_was_left():
+def test_k_a_left_set_is_deleted_the_engine_way():
+    """The drop is the engine's set delete (SetManager.delete_sets ->
+    objects.forget_deleted_with_sets, the mission load's DeleteAllSets
+    path, which releases the set's objects and tears their AI trees down),
+    never a bare `del` (T20 slice 20-Xa fix round 1; 20-Xa review Y I-1:
+    a bare drop left the SDK's ConditionIncomingTorps table rooted for the
+    rest of the process). The recorder is restored by the next test."""
+    from engine.appc import objects
+    real = objects.forget_deleted_with_sets
+    _DELETES.append(real)
+
+    def record(gone, spare):
+        _DELETES.append(([s.GetName() for s in gone], spare))
+        return real(gone, spare)
+    objects.forget_deleted_with_sets = record
+    _set_with_ship("XaDeleted")
+
+
+def test_l_the_left_set_went_through_the_engine_delete():
+    from engine.appc import objects
+    real, *calls = _DELETES
+    objects.forget_deleted_with_sets = real
+    assert (["XaDeleted"], False) in calls, calls
+    assert "XaDeleted" not in App.g_kSetManager._sets
+
+
+@pytest.mark.mutates_engine_classes
+def test_m_a_marked_class_mutator_drops_a_set():
+    """The engine class guard's opt-out branch (`mutates_engine_classes`)
+    still collects what a set change left (20-Xa review Y m-5)."""
+    s, ship = _set_with_ship("XaMutator")
+    _LEFT["mutator_ship"] = weakref.ref(ship)
+    del s, ship
+    gc.collect()
+    del App.g_kSetManager._sets["XaMutator"]
+    assert _LEFT["mutator_ship"]() is not None
+
+
+def test_n_the_marked_test_s_garbage_did_not_leak():
+    assert _LEFT["mutator_ship"]() is None
+
+
+def _conftest():
+    """The root conftest module as pytest loaded it."""
+    import sys
+    for name, mod in sys.modules.items():
+        if getattr(mod, "_SNAPSHOT_TAKEN", None) is not None and \
+                hasattr(mod, "_drop_the_test_s_sets"):
+            return mod
+    raise AssertionError("tests/conftest.py not loaded")
+
+
+def test_o_a_test_whose_setup_never_snapshotted_drops_nothing():
+    """A setup that raised before its snapshot (here: the snapshot undone,
+    as the previous teardown leaves it) must not read every set as the
+    test's own: the teardown drops nothing (20-Xa review X m-3)."""
+    _set_with_ship("XaNoSnapshot")
+    c = _conftest()
+    del c._SETS_AT_SETUP[:]
+    c._SNAPSHOT_TAKEN[0] = False
+
+
+def test_p_nothing_was_dropped_without_a_snapshot():
     sets = App.g_kSetManager._sets
-    assert "XaMarked" in sets
-    del sets["XaMarked"]
+    assert "XaNoSnapshot" in sets
+    App.g_kSetManager.delete_sets(["XaNoSnapshot"], spare_in_transit=False)
