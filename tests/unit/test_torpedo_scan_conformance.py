@@ -13,6 +13,7 @@ in Python, calling _closing_time per torpedo -- over half of all AI time in a
     torpedo's own velocity, source and set change.
 """
 from tests.helpers import sub_members as _sm
+import math
 import random
 
 import pytest
@@ -212,7 +213,8 @@ def test_borderline_thresholds_agree_to_the_bit(space):
         eta = oracle_incoming._closing_time(observer, t)
         if eta is None:
             continue
-        for threshold in (eta, eta * (1 - 1e-16), eta * (1 + 1e-16)):
+        for threshold in (eta, math.nextafter(eta, -math.inf),
+                          math.nextafter(eta, math.inf)):
             got = projectiles.incoming_ids(observer, threshold, App.NULL_ID, False)
             assert got == _reference(observer, threshold, App.NULL_ID, False)
 
@@ -263,7 +265,8 @@ def test_the_one_torpedo_test_is_the_python_on_the_boundary(space):
         if eta is None:
             assert _one(observer, t, 1e300, App.NULL_ID, False) == 0
             continue
-        for threshold in (eta, eta * (1 - 1e-16), eta * (1 + 1e-16)):
+        for threshold in (eta, math.nextafter(eta, -math.inf),
+                          math.nextafter(eta, math.inf)):
             want = 1 if oracle_incoming.is_incoming(
                 observer, t, threshold, App.NULL_ID, False) else 0
             assert _one(observer, t, threshold, App.NULL_ID, False) == want
@@ -369,3 +372,70 @@ def test_the_backend_follows_the_transform_store():
     # every ObjectClass allocates from.
     scan = torpedo_scan.get_scan()
     assert isinstance(scan, torpedo_scan.NativeTorpedoScan)
+
+
+# ── The one-torpedo test's own branches (T20 slice 20-Xb fix round 1,
+# Ruling T20-36 item 4; review Y I-1): each a distinct-value case against
+# the frozen oracle, so the branch's mutant fails. ──────────────────────────
+
+def _both(observer, t, threshold):
+    want = 1 if oracle_incoming.is_incoming(observer, t, threshold,
+                                            App.NULL_ID, False) else 0
+    return want, _one(observer, t, threshold, App.NULL_ID, False)
+
+
+def test_a_torpedo_in_another_frame_or_no_set_is_never_incoming(space):
+    """local_in None: a torpedo in another plain set (its own frame) and
+    one in no set at all, both closing fast and close: never incoming."""
+    observer = _ship(space, 0, 0, 0)
+    other = App.SetClass_Create()
+    App.g_kSetManager.AddSet(other, "OtherFrame%d" % id(other))
+    try:
+        far = projectiles.Torpedo()
+        far.SetTranslateXYZ(0, 10, 0)
+        obj_members.put(far, _velocity=TGPoint3(0, -50, 0))
+        other.AddObjectToSet(far, "Far%d" % id(far))
+        loose = projectiles.Torpedo()
+        loose.SetTranslateXYZ(0, 10, 0)
+        obj_members.put(loose, _velocity=TGPoint3(0, -50, 0))
+        assert loose.GetContainingSet() is None
+        for t in (far, loose):
+            assert _both(observer, t, 3600.0) == (0, 0)
+    finally:
+        App.g_kSetManager.DeleteSet("OtherFrame%d" % id(other))
+
+
+def test_a_torpedo_on_top_of_the_observer_is_incoming_at_once(space):
+    """dist < 1e-6: the closing time is 0 (whatever the velocities): within
+    any threshold >= 0, even one with the torpedo receding."""
+    observer = _ship(space, 4.0, -2.0, 1.0)
+    t = _torp(space, (4.0, -2.0, 1.0 + 5e-7), (0.0, 0.0, 30.0))
+    assert _both(observer, t, 0.0) == (1, 1)
+
+
+def test_a_torpedo_closing_slower_than_the_floor_is_not_approaching(space):
+    """closing <= 1e-6 is not approaching: a torpedo 100 GU out closing at
+    5e-7 GU/s is never incoming, even with an unbounded threshold (an ETA of
+    2e8 s would be within it)."""
+    observer = _ship(space, 0, 0, 0)
+    t = _torp(space, (0.0, 100.0, 0.0), (0.0, -5e-7, 0.0))
+    assert _both(observer, t, 1e300) == (0, 0)
+    quick = _torp(space, (0.0, 100.0, 0.0), (0.0, -2e-6, 0.0))
+    assert _both(observer, quick, 1e300) == (1, 1)
+
+
+def test_the_distance_is_a_sqrt_not_a_power(space):
+    """TGPoint3.Length is math.sqrt: for this offset (found by search)
+    `** 0.5` is one ulp off it, and with the threshold AT the oracle's ETA
+    the power's longer distance would put the torpedo just outside it."""
+    import math as _m
+    p = (-35.14638433594217, 56.26624848900212, 183.3944831854285)
+    s2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2]
+    assert _m.sqrt(s2) != s2 ** 0.5
+    observer = _ship(space, 0, 0, 0)
+    t = _torp(space, p, (3.5146384335942176, -5.626624848900213,
+                         -18.33944831854285))
+    eta = oracle_incoming._closing_time(observer, t)
+    assert eta.hex() == "0x1.3ffffffffffffp+3"
+    assert _both(observer, t, eta) == (1, 1)
+
