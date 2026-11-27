@@ -270,23 +270,19 @@ PyObject* py_log_once(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 // combat_logged_once(): the keys copied first (CPA-66), then the frozenset.
+// The copy is a list made with the collector paused (PyGC_Disable /
+// PyGC_Enable, public since 3.10; it replaces a walk with the private
+// _PySet_NextEntry, which left the public headers in 3.13: 20-Z review X
+// m-4): no collection -- so no gc callback's log_once -- can run between the
+// read's start and the copy, and the frozenset is built from the copy, so
+// nothing such a callback logs while it is built is in the answer.
 PyObject* py_logged_once(PyObject*, PyObject*) {
-    std::vector<PyObject*> keys;
-    try {
-        keys.reserve(static_cast<std::size_t>(PySet_GET_SIZE(g_once)));
-    } catch (...) {
-        cxx_errors::set_from_current();
-        return nullptr;
-    }
-    Py_ssize_t pos = 0;
-    PyObject* k = nullptr;
-    Py_hash_t hash = 0;
-    while (_PySet_NextEntry(g_once, &pos, &k, &hash)) keys.push_back(Py_NewRef(k));
-    PyObject* out = PyFrozenSet_New(nullptr);
-    for (PyObject* key : keys) {
-        if (out != nullptr && PySet_Add(out, key) < 0) Py_CLEAR(out);
-        Py_DECREF(key);
-    }
+    const int was = PyGC_Disable();
+    PyObject* copy = PySequence_List(g_once);
+    if (was) PyGC_Enable();
+    if (copy == nullptr) return nullptr;
+    PyObject* out = PyFrozenSet_New(copy);
+    Py_DECREF(copy);
     return out;
 }
 

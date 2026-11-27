@@ -243,7 +243,11 @@ void drain_body(bool boundary) {
     }
     nb::recycle_frees(batch);
     // 6: THE OFF-MAIN QUEUE, a record's raise reported (queued_push_raised).
-    static PyObject* const on_error = PyCFunction_New(&g_raised_def, nullptr);
+    // Retry-safe (the event_bus add_event shape; 20-Z review X m-3): a
+    // failed creation leaves the slot empty for the next drain, never a
+    // null with no error set for every later one.
+    static PyObject* on_error = nullptr;
+    if (on_error == nullptr) on_error = PyCFunction_New(&g_raised_def, nullptr);
     if (on_error == nullptr) throw py::error_already_set();
     if (dauntless::host::offmain_queue::drain_records(on_error) < 0)
         throw py::error_already_set();
