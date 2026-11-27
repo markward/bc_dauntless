@@ -127,6 +127,5 @@ def clear() -> None:
     """The collision state and the refusal count. The debris chunks'
     records are the chunk table's (``_dauntless_host.chunks_clear``)."""
     h = _h()
-    h.coll_reset_keyless()
-    if h is not None and hasattr(h, "combat_coll_clear"):
-        h.combat_coll_clear()
+    h.coll_reset_keyless()      # the main thread first (collision_doors.h)
+    h.combat_coll_clear()
