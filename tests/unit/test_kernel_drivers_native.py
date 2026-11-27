@@ -20,6 +20,7 @@ pytestmark = pytest.mark.skipif(
     reason="needs the native host module with the kernel drivers")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import once_log
 from tests.helpers import driver_hooks  # noqa: E402
 
 
@@ -206,6 +207,12 @@ OFF_MAIN = [
     ("combat_coll_reset_refusals", lambda: _h.combat_coll_reset_refusals()),
     ("offmain_set_apply_observer",
      lambda: _h.offmain_set_apply_observer(None)),
+    # (T20 slice 20-Z) THE LIVE FLAG's setter (row_register.h) and THE ONCE
+    # TABLE's clear (dev_log.h): each refuses before it writes.
+    ("combat_live_write", lambda: _h.combat_live_write(False)),
+    ("combat_log_once_clear", lambda: _h.combat_log_once_clear()),
+    # (T20 slice 20-Z) THE K1 COMPUTE STACK's reset (kernel_session.h).
+    ("combat_compute_forget", lambda: _h.combat_compute_forget()),
 ]
 
 
@@ -502,6 +509,14 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # takes the explosion tally into the VFX feed's.)
     _armed_explosion_skip(monkeypatch)
     _armed_torpedo_lights()
+    # THE ONCE TABLE armed: a key the clear would drop (T20 slice 20-Z); THE
+    # LIVE FLAG up (the setter's door writes False).
+    _h.combat_log_once(("armed once",), "an armed once-line")
+    # THE K1 COMPUTE STACK armed: one open entry (the forget would empty it).
+    _h.test_k1_compute(True)
+    assert len(_h.test_k1_compute_stack()) == 1
+    assert ("armed once",) in _h.combat_logged_once()
+    assert _h.combat_live() is True
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -517,6 +532,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
         _h.set_dynamic_lights_budgeted([], (1, 1, 1, 1))
     # The explosion tally still holds its armed skip.
     assert _h.vfx_take_explosion_skips() == {"explosion_frames": 1}
+    assert ("armed once",) in _h.combat_logged_once()
+    assert _h.combat_live() is True
+    assert len(_h.test_k1_compute_stack()) == 1
+    _h.combat_compute_forget()
     assert _h.test_iids_state() == armed
     assert _h.test_set_driver_hook("k2.next", None) is _noop
     assert _h.test_drain_sites() == drains
@@ -524,7 +543,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert nc.pending_frees()[:len(frees)] == frees
     assert nc.pending_pushes() == pushes
     logged = []
-    monkeypatch.setattr(nc, "_log_once", lambda k, m: logged.append(k))
+    once_log.observe(monkeypatch, lambda k, m: logged.append(k))
     nc.defer_free()                         # the bound still 1000
     assert logged == []
     counts = nc.counts()
@@ -806,13 +825,13 @@ def test_the_debug_readers_take_this_frames_view_and_count_nothing(
     as the Python readers' _require_live did, they need configure()."""
     from engine.systems import frames
     monkeypatch.setattr(frames, "viewing_set", object)
-    monkeypatch.setattr(nc, "_logged_once", set())
+    once_log.forget()
     nc.reset_vfx_feed_counts()
     assert _h.test_feed_ctx()["view"] == -1
     assert _h.vfx_feeds_debug()[0] == []
     assert _h.particles_feed_debug() == []
     assert not any(nc.vfx_feed_counts()["skips"].values())
-    assert ("vfx feed", "view_row") in nc._logged_once
+    assert ("vfx feed", "view_row") in once_log.keys()
     assert capsys.readouterr().err.count(
         "vfx feed: an item the mirror cannot answer was skipped "
         "(view_row)") == 1

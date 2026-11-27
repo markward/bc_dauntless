@@ -201,7 +201,7 @@ def test_the_tick_scope_always_defers():
     Stage 3b): the scope defers while open, and only then."""
     assert not eq.deferring()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     with host_loop._combat_effect_scope():
         assert eq.deferring()
     assert not eq.deferring()

@@ -104,7 +104,7 @@ def scene(host):
     model, iid = host
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     s = Scene()
     s.model, s.iid = model, iid
     stale = _h.create_instance(model)

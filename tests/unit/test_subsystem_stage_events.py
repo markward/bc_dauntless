@@ -31,6 +31,7 @@ from engine.appc.subsystems import (CloakingSubsystem, PowerSubsystem,  # noqa: 
 from tests.helpers.subsystem_stage import ship_for  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import oracle_push_all as _frozen_push
 from engine.appc import native_subsystems  # noqa: E402
 from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
 from engine.appc.subsystems import iter_subsystems  # noqa: E402
@@ -918,7 +919,7 @@ def test_a_raise_out_of_the_walk_leaves_every_row_its_record():
                 before = nc._h.combat_dump(h)
                 assert before["_condition"] == sub.GetCondition()
                 assert before["_max_condition"] == sub.GetMaxCondition()
-                nc._push_all(sub, h)
+                _frozen_push._push_all(sub, h)
                 assert nc._h.combat_dump(h) == before, type(sub).__name__
                 checked += 1
         assert checked > 10

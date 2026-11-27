@@ -38,6 +38,7 @@
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
 #include "dauntless/combat/mirror.h"
+#include "row_register.h"
 
 #include <algorithm>
 #include <cmath>
@@ -433,18 +434,6 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // rule does not see (a __getattribute__ override). Counted
 // (`aitree_owned_counts`).
 
-// native_combat, imported once and held for good (borrowed by callers), or
-// nullptr with the import's error (tried again next time). Test-only
-// staleness (our design): a test that deletes engine.appc.native_combat from
-// sys.modules and imports it again leaves this the OLD module, whose
-// `_enabled` the walk then reads; the engine never
-// re-imports it.
-PyObject* combat_module() {
-    static PyObject* mod = nullptr;
-    if (mod == nullptr) mod = PyImport_ImportModule("engine.appc.native_combat");
-    return mod;
-}
-
 // THE main-thread test (store_offmain.h on_main_thread: the C ident captured
 // at the module's init; T20 slice 20-F1). 1 on it, 0 off it, -1 with an
 // error. No Python runs.
@@ -478,28 +467,12 @@ int require_main_walk() {
 }
 
 // The walk's entries before configure() (Stage 7a spec §2.4; Task 5,
-// review L3; our design): `native_combat._enabled` exactly True, else the
-// native entries' shared RuntimeError naming configure() (the text of
-// native_combat._require_live and host_bindings.cc require_configured),
-// raised before anything is walked or written. It makes nothing live (P13
-// retired): configure() runs in setup_sdk, before the first load. Read
-// with no Python run once the module is imported. 0, or -1 with an error.
-int require_configured() {
-    static PyObject* name = nullptr;
-    if (name == nullptr) {
-        name = PyUnicode_InternFromString("_enabled");
-        if (name == nullptr) return -1;
-    }
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
-    if (v == Py_True) return 0;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    PyErr_SetString(PyExc_RuntimeError,
-                    "native combat: configure() has not run (it runs in setup_sdk, "
-                    "before the first load); every native entry needs the mirror live");
-    return -1;
-}
+// review L3; our design): THE LIVE FLAG (row_register.h; T20 slice 20-Z),
+// else the native entries' shared RuntimeError naming configure(), raised
+// before anything is walked or written. It makes nothing live (P13
+// retired): configure() runs in setup_sdk, before the first load. No
+// Python runs. 0, or -1 with the error.
+int require_configured() { return dauntless::host::row_register::require_live(); }
 
 // THE NODE MEMBERS (C runtime phase 2 Task 17): a node's `_status`,
 // `_has_focus`, ... are its native record's members (ai_native_objects.h),
@@ -740,10 +713,6 @@ int count_no_row(unsigned long long n, const char* what) {
     g_no_row += n;
     if (g_no_row_logged) return 0;
     g_no_row_logged = true;
-    Ref mod(PyImport_ImportModule("engine.appc.native_combat"));
-    if (!mod) return -1;
-    Ref fn(PyObject_GetAttrString(mod.get(), "_log_once"));
-    if (!fn) return -1;
     Ref key(Py_BuildValue("(s)", "ai-roster-no-row"));
     if (!key) return -1;
     Ref msg(PyUnicode_FromFormat(
@@ -751,8 +720,7 @@ int count_no_row(unsigned long long n, const char* what) {
         "refusals no_row): its AI tree is not walked",
         what));
     if (!msg) return -1;
-    Ref r(py_call(PyObject_CallFunctionObjArgs(fn.get(), key.get(), msg.get(), nullptr)));
-    return r ? 0 : -1;
+    return dauntless::host::dev_log::log_once(key.get(), msg.get());
 }
 
 // Stage 4d Task 3 (spec 2026-11-16-native-app-stage4d-main §2.3; our

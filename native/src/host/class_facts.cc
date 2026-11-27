@@ -361,8 +361,8 @@ void install(py::module_& m) {
         },
         py::arg("obj"), py::arg("h"),
         "Row `h` of `obj`'s class facts written (the deleted native_combat._flags and "
-        "_push_extras' loop), then an Object ship's pose table: native_combat._push_extras' "
-        "first statement. The main thread only (class_facts.h).");
+        "_push_extras' loop), then an Object ship's pose table: THE PUSH's first statement "
+        "(row_register.h). The main thread only (class_facts.h).");
     m.def(
         "weapon_kind_of_class",
         [](py::handle cls) {

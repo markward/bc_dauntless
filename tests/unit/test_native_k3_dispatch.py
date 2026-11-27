@@ -127,7 +127,7 @@ class World:
     def __init__(self, mp, native, ships, tag):
         nc.reset()
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         if not native:
             # The reference arm (Stage 3b): the kernels' frozen oracles and
             # the engine's Python damage path (k1_fight.install_oracles).
@@ -929,19 +929,18 @@ def test_every_expired_handle_is_read_before_any_expire(monkeypatch):
 
 def test_the_walks_refusals_are_logged_before_the_expiries(monkeypatch):
     """CC-5 (THE K3 STEP): the walk's refusals counted for the first time
-    are logged (native_combat._log_once, by name) BEFORE the step's
+    are logged (THE ONCE TABLE, C: its TEST-ONLY observer) BEFORE the step's
     expiries: at the `table` refusal's line (a torpedo listed twice) the
     shot expiring on that same step is still in flight."""
     seen = []
 
     def setup(w, mp):
-        real = nc._log_once
+        from tests.helpers import once_log
 
         def log_once(key, message):
             if key == ("k3_refusal", "table"):
                 seen.append(w.ttl in projectiles._active)
-            return real(key, message)
-        mp.setattr(nc, "_log_once", log_once)
+        once_log.observe(mp, log_once)
 
     def script(w, t):
         g = w.ships["Galaxy"]

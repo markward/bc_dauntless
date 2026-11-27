@@ -256,4 +256,8 @@ PyObject* get_subsystem_by_property(PyObject* self, PyObject* prop);
 // Setup.
 PyObject* setup_properties(PyObject* self, PyObject*);
 
+// The object_refresh_containing_set / ship_refresh_refs /
+// subsystem_refresh_refs binding's body: 0, or -1 with the error.
+int refresh_refs_c(PyObject* o);
+
 }  // namespace dauntless::host::ships

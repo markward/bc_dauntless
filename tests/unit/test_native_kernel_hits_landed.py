@@ -74,8 +74,8 @@ def test_the_hits_forget_before_and_log_after_the_applier_is_restored(
     """CC-5 (THE K3 STEP's hits, T20 slice 20-I2b fix round 1): inside the
     hits' apply the applier context is K3's (the walk's pins, None); the
     step memo's forget (step_memo.forget_tables, by name) runs while it is
-    still installed; the hits' refusal line (native_combat._log_once, by
-    name) runs AFTER the previous context is restored. Each spy reads the
+    still installed; the hits' refusal line (THE ONCE TABLE, C: its
+    TEST-ONLY observer) runs AFTER the previous context is restored. Each spy reads the
     applier back unchanged and is gated on the kernel's run counter."""
     import _dauntless_host as _h
     from tests.helpers import driver_hooks
@@ -103,18 +103,16 @@ def test_the_hits_forget_before_and_log_after_the_applier_is_restored(
             seen.append(("forget", applier()))
         return real_forget()
 
-    real_log = nc._log_once
-
     def log_once(key, message):
         if key == ("k3_refusal", "hit_fallback") and \
                 _h.combat_k3_counts()["k3_runs"] > runs:
             seen.append(("log", applier()))
-        return real_log(key, message)
 
     driver_hooks.hook(monkeypatch, "k3.next", next_with_a_hit)
     driver_hooks.hook(monkeypatch, "k3.apply_hits", apply)
     monkeypatch.setattr(step_memo, "forget_tables", forget)
-    monkeypatch.setattr(nc, "_log_once", log_once)
+    from tests.helpers import once_log
+    once_log.observe(monkeypatch, log_once)
     before = applier()
     try:
         assert nc.run_k3(1.0 / 60.0, [], None) == []

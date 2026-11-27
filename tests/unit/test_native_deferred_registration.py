@@ -86,7 +86,7 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
         from engine.appc import characters, sets
         from engine.appc import native_combat as nc
         menu, null_set = characters._NULL_MENU, sets._null_set
-        assert not nc._enabled
+        assert not nc._h.combat_live()
         assert h.handle_of(menu) is None, "menu row before configure"
         assert h.handle_of(null_set) is None, "set row before configure"
         nc.configure({})
@@ -120,7 +120,7 @@ def test_unconfigure_forgets_every_row():
     assert handle_of(sub) is not None
     sub.SetBaseSensorRange(321.5)
     nc._unconfigure()
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     assert handle_of(sub) is None
     assert _rows_but_templates() == []
     assert _sm.get(sub, '_base_sensor_range') == 321.5      # its value, handed back
@@ -215,7 +215,7 @@ def test_reset_keeps_the_mirror_live():
     from engine.appc.subsystems import SensorSubsystem
     nc.configure({})
     nc.reset()
-    assert nc._enabled
+    assert nc._h.combat_live()
     sub = SensorSubsystem("After reset")
     sub.SetBaseSensorRange(12.5)
     assert _dump(sub)["_base_sensor_range"] == 12.5
@@ -255,7 +255,7 @@ def test_forget_row_round_trip():
         sensors = ship.GetSensorSubsystem()
         old = _slot(ship)
         forget_row(sensors)
-        assert nc._enabled
+        assert nc._h.combat_live()
         assert handle_of(sensors) is None
         assert _slot(ship) != old
         assert _dump(ship)["_containing_set"] == _slot(pset)
@@ -331,8 +331,11 @@ def _fail_second_registration(monkeypatch):
 
 
 def _fail_second_push(monkeypatch):
-    _fail_once(monkeypatch, "_push_all", 1)
-    return pytest.raises(_Boom)
+    """The second push raises (THE PUSH is C, row_register.h: its fault
+    point "register.push", T20 slice 20-Z; the deleted native_combat.
+    _push_all was patched here)."""
+    _h.cxx_set_fault("register.push", "boom", None, 1)
+    return pytest.raises(RuntimeError, match="^boom$")
 
 
 @pytest.mark.parametrize("arm", [_fail_second_registration, _fail_second_push],
@@ -353,7 +356,7 @@ def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
     with arm(monkeypatch):
         nc.configure({})
     _h.cxx_set_fault(None)
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     _assert_no_unpushed_row(subs)
     assert _h.combat_row_objects() == rows          # every row taken back
     assert [o for o, _k in _h.test_pending_rows() if o in subs] == subs
@@ -361,7 +364,7 @@ def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
         assert _sm.get(s, '_condition') == 0.25 * (i + 1)   # the dict, unchanged
     monkeypatch.undo()
     nc.configure({})
-    assert nc._enabled and _h.test_pending_rows() == []
+    assert nc._h.combat_live() and _h.test_pending_rows() == []
     for i, s in enumerate(subs):
         row = _dump(s)
         assert row["_base_sensor_range"] == 100.0 + i
@@ -439,13 +442,15 @@ def test_configure_pushes_the_sets_first_and_keeps_each_groups_order(monkeypatch
     objs = [TorpedoAmmoType("Photon"), SetClass_Create(), SensorSubsystem("S"),
             SetClass_Create(), PhysicsObjectClass()]
     pushed = []
-    real = nc._push_all
 
     def push_all(obj, h):
         pushed.extend(i for i, x in enumerate(objs) if x is obj)
-        return real(obj, h)
-    monkeypatch.setattr(nc, "_push_all", push_all)
-    nc.configure({})
+    # THE PUSH is C (row_register.h; T20 slice 20-Z): its TEST-ONLY observer.
+    _h.register_set_push_observer(push_all)
+    try:
+        nc.configure({})
+    finally:
+        _h.register_set_push_observer(None)
     assert pushed == [1, 3, 0, 2, 4]
     made = [o for _h2, o in nc.row_objects() if any(o is x for x in objs)]
     assert all(a is b for a, b in zip(made, objs)) and len(made) == len(objs)
@@ -521,8 +526,9 @@ def test_a_pending_object_that_got_a_row_meanwhile_is_passed_over(monkeypatch):
     from engine.appc.subsystems import SensorSubsystem
     nc._unconfigure()
     early, late = SensorSubsystem("Early"), SensorSubsystem("Late")
+    from tests.helpers.live_flag import LIVE
     with monkeypatch.context() as m:
-        m.setattr(nc, "_enabled", True)
+        m.setattr(LIVE, "live", True)
         nc.register(early, "Subsystem")         # live for this one call
     h = handle_of(early)
     assert h is not None and _waiting([early, late]) == [(0, "Subsystem"),
@@ -570,7 +576,12 @@ def test_an_unknown_kind_is_a_key_error_and_makes_no_row():
     # collects a test's dropped sets in that test's teardown (tests/
     # conftest.py THE SETS A TEST MADE; T20 slice 20-Xa P2 found the root
     # cause of the miscount 20-I3b saw after the host and integration files:
-    # mission sets dropped or left by earlier tests).
+    # mission sets dropped or left by earlier tests). T20 slice 20-Z: a
+    # 57-file run still saw one free land in the window (an earlier file's
+    # cycle collected by the class statement's allocation), so the window
+    # starts from a collected, drained heap.
+    gc.collect()
+    nc.drain()
     rows = _h.combat_row_objects()
     frees = _h.combat_pending_free_count()
 

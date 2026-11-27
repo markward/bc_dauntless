@@ -62,7 +62,7 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 
 @pytest.fixture
 def bop():
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "art_state")
     ship = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

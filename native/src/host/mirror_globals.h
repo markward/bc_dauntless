@@ -37,6 +37,13 @@
 
 namespace dauntless::host::mirror_globals {
 
+// The current game's player (its `_player` field), a NEW reference (None
+// for none), or nullptr with the error (the player_current binding's body).
+PyObject* player_current_c();
+
+// push_player() (THE MAIN-THREAD RULE first): 0, or -1 with the error.
+int push_player_c();
+
 void install(pybind11::module_& m);
 
 }  // namespace dauntless::host::mirror_globals

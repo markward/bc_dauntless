@@ -357,7 +357,7 @@ _K1_OVERLAY = []
 
 
 def _k1_entry_globals():
-    """`_k1_entry`'s: `_refresh_stale_launches` is the launch cache's C
+    """The native_combat K1 bodies' globals: `_refresh_stale_launches` is the launch cache's C
     refresh (native/src/host/launch_cache.h; T20 slice 20-I2a deleted the
     native_combat name, the K1 entry calls the C directly),
     `resolve_stale_part_slots` the part state's C sweep (part_slots.h; T20
@@ -378,6 +378,13 @@ def _k1_entry_globals():
                   "drain": _host.combat_drain,
                   "__builtins__": live["__builtins__"],
                   "__name__": live["__name__"]}
+        # T20 slice 20-Z deleted the K1 glue these bodies read by name (the
+        # compute stack, the no-fire lines, the walk and its applier
+        # context, the handle helpers): frozen copies (CC-2), the live
+        # driver-side no-fire C's (its counts are combat_k1_counts').
+        from tests.helpers import oracle_k1_glue as _glue
+        frozen.update({n: getattr(_glue, n) for n in _glue.FROZEN})
+        frozen["_k1_no_fire"] = _host.combat_k1_no_fire
         _K1_OVERLAY.append(_K1Overlay(live, frozen))
     return _K1_OVERLAY[0]
 
@@ -393,16 +400,19 @@ ENTRIES = (
     _ob.Entry("TractorBeamSystem.StartFiring", _WS, "TractorBeamSystem",
               "StartFiring", lambda: TractorBeamSystem.StartFiring),
     _ob.Entry("native_combat.k1_system", _NC, None, "k1_system",
-              lambda: k1_system),
+              lambda: k1_system, globals=_k1_entry_globals),
     _ob.Entry("native_combat.k1_tractor_start", _NC, None,
-              "k1_tractor_start", lambda: k1_tractor_start),
+              "k1_tractor_start", lambda: k1_tractor_start,
+              globals=_k1_entry_globals),
     _ob.Entry("native_combat._k1_entry", _NC, None, "_k1_entry",
               lambda: _k1_entry, globals=_k1_entry_globals),
     _ob.Entry("native_combat._k1_system_ships", _NC, None,
-              "_k1_system_ships", lambda: _k1_system_ships),
-    _ob.Entry("native_combat.run_k1", _NC, None, "run_k1", lambda: run_k1),
+              "_k1_system_ships", lambda: _k1_system_ships,
+              globals=_k1_entry_globals),
+    _ob.Entry("native_combat.run_k1", _NC, None, "run_k1", lambda: run_k1,
+              globals=_k1_entry_globals),
     _ob.Entry("native_combat._run_k1", _NC, None, "_run_k1",
-              lambda: _run_k1),
+              lambda: _run_k1, globals=_k1_entry_globals),
     _ob.Entry("effect_queue.session", _EQ, None, "session",
               lambda: session),
     _ob.Entry("effect_queue.session_ended", _EQ, None, "session_ended",

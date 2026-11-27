@@ -335,4 +335,8 @@ PyObject* info_add_name_and_info(PyObject* self, PyObject* const* args, Py_ssize
 PyObject* info_get_info(PyObject* self, PyObject* name);
 PyObject* info_remove_name(PyObject* self, PyObject* name);
 
+// The object_refresh_containing_set / ship_refresh_refs /
+// subsystem_refresh_refs binding's body: 0, or -1 with the error.
+int refresh_containing_set_c(PyObject* o);
+
 }  // namespace dauntless::host::objects

@@ -93,7 +93,7 @@ def test_an_entry_before_configure_raises(name):
     nc._unconfigure()
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         ENTRIES[name]()
-    assert not nc._enabled
+    assert not nc._h.combat_live()
 
 
 def test_the_torpedo_feed_refuses_before_it_prepares_the_table(monkeypatch):
@@ -119,17 +119,14 @@ def test_the_torpedo_feed_refuses_before_it_prepares_the_table(monkeypatch):
     assert read == []
 
 
-class _TruthyFlag:
-    def __bool__(self):
-        return True
-
-
-def test_only_true_is_configured(monkeypatch):
-    """`_require_live` accepts only `_enabled is True`, as the C entries'
-    require_configured does (review L1): a truthy non-True flag (a test's
-    stand-in) is not a configured mirror."""
-    nc._unconfigure()
-    monkeypatch.setattr(nc, "_enabled", _TruthyFlag())
+def test_require_live_is_the_flags_c_check(monkeypatch):
+    """`_require_live` is THE LIVE FLAG's C check (row_register.h; T20 slice
+    20-Z), the one the C entries make in place (review L1): the flag down,
+    it raises; up, it passes."""
+    from tests.helpers.live_flag import LIVE
+    assert nc._require_live is _h.combat_require_live
+    nc._require_live()
+    monkeypatch.setattr(LIVE, "live", False)
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         nc._require_live()
 
@@ -162,8 +159,10 @@ _UNPARSED = ROOT / "tools" / "probes"
 _NC_NAMES = ("native_combat", "_native_combat", "_nc", "nc")
 # The pre-configure reads no reader may make: whether the mirror is live
 # (an object has a row only once it is pushed: its row decides) and the
-# lazy go-live.
+# lazy go-live. `_enabled` is THE LIVE FLAG's C read since T20 slice 20-Z
+# (row_register.h), `_h.combat_live()`: _LIVE_READS, any receiver.
 _GONE = ("_enabled", "fire_control_native")
+_LIVE_READS = ("combat_live",)
 
 
 def _configured_reads(tree: ast.AST) -> list:
@@ -182,6 +181,8 @@ def _configured_reads(tree: ast.AST) -> list:
                 and node.value.id in _NC_NAMES and node.attr in _GONE):
             found.append((node.lineno,
                           "%s.%s" % (node.value.id, node.attr)))
+        elif isinstance(node, ast.Attribute) and node.attr in _LIVE_READS:
+            found.append((node.lineno, "." + node.attr))
         elif (isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
                 and node.func.id == "getattr" and len(node.args) >= 2
@@ -202,7 +203,10 @@ def _configured_reads(tree: ast.AST) -> list:
 def _scanned_files():
     for top in _SCANNED:
         for path in sorted((ROOT / top).rglob("*.py")):
+            # (tests/helpers/live_flag.py is THE LIVE FLAG's own test door:
+            # it reads and writes the flag, and decides nothing.)
             if path.name == "native_combat.py" \
+                    or path == ROOT / "tests/helpers/live_flag.py" \
                     or _UNPARSED in path.parents:
                 continue
             yield path
@@ -210,7 +214,8 @@ def _scanned_files():
 
 def test_no_reader_asks_whether_the_mirror_is_live():
     """No module but native_combat -- in the engine, the tools or the test
-    helpers -- reads `_enabled` or calls the lazy go-live: a row's presence
+    helpers -- reads `_enabled` or THE LIVE FLAG (`combat_live`), or calls
+    the lazy go-live: a row's presence
     decides native vs the `_py_*` rule, and a native step raises on its own
     before configure() (_require_live)."""
     found = []
@@ -238,6 +243,8 @@ def test_the_scan_sees_a_configured_read():
            "if getattr(nc, '_enabled', False): pass\n"
            "from engine.appc.native_combat import _enabled\n"
            "assert nc._enabled, 'a helper checking its own setup'\n"
-           "if getattr(_prof, '_enabled'): pass\n")
+           "if getattr(_prof, '_enabled'): pass\n"
+           "if nc._h.combat_live(): pass\n"
+           "assert _h.combat_live()\n")
     got = _configured_reads(ast.parse(src))
-    assert sorted(line for line, _ in got) == [2, 3, 5, 6]
+    assert sorted(line for line, _ in got) == [2, 3, 5, 6, 9]

@@ -494,7 +494,7 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit(
     from engine.appc import effect_queue as eq, native_combat as nc
     from engine.appc import native_collisions
     from engine.appc.ships import ShipClass
-    assert nc._enabled, "the mirror is live in every test (conftest)"
+    assert nc._h.combat_live(), "the mirror is live in every test (conftest)"
     App.g_kSetManager._sets.clear()
     try:
         pSet = App.SetClass_Create()

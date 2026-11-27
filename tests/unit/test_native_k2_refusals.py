@@ -92,7 +92,7 @@ class Scene:
 
     def __init__(self, tag):
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.tag = tag
         self.set = App.SetClass_Create()
         App.g_kSetManager.AddSet(self.set, tag)
@@ -519,8 +519,8 @@ def test_a_k2_build_with_asks_fails_the_self_check(monkeypatch):
     monkeypatch.setattr(nc, "_h", _K2Kinds(_h, stale))
     with pytest.raises(RuntimeError, match="self-check.*K2"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc.reset()
     monkeypatch.setattr(nc, "_h", _h)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()

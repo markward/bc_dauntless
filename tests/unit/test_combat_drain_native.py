@@ -12,12 +12,13 @@ THE BOUND logged once as "pending_frees", before it is applied), each entry
 its transform slot freed (errors swallowed), its part state forgotten and
 its row unregistered (errors swallowed), a raise putting the batch's tail
 back in front; then THE OFF-MAIN QUEUE in recorded order, a record's raise
-reported through native_combat._queued_push_raised (by name).
+reported once per site (combat_drain.cc queued_push_raised, C since T20
+slice 20-Z).
 
-Orders are pinned by by-name spies on the real Python callouts the drain
-makes (native_combat._log_once, _queued_push_raised, available) or by a
-queued record's own writer, gated on the drain's C call-site counter
-(TEST-ONLY test_drain_sites()).
+Orders are pinned by THE ONCE TABLE's TEST-ONLY observer (dev_log.h; the
+drain logs there directly since T20 slice 20-Z: tests/helpers/once_log.py),
+THE LIVE FLAG (row_register.h) or a queued record's own writer, gated on the
+drain's C call-site counter (TEST-ONLY test_drain_sites()).
 """
 import gc
 import sys
@@ -30,7 +31,8 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
-from tests.helpers import driver_hooks, main_thread
+from tests.helpers import driver_hooks, main_thread, once_log
+from tests.helpers.live_flag import LIVE
 
 _INDEX_MASK = 0xFFFFFFFF
 
@@ -79,13 +81,10 @@ def _sites():
 
 
 def _spy(monkeypatch, name, fn):
-    """native_combat.<name> wrapped: fn(*args) first, then the real one."""
-    real = getattr(nc, name)
-
-    def spy(*args):
-        fn(*args)
-        return real(*args)
-    monkeypatch.setattr(nc, name, spy)
+    """THE ONCE TABLE's log_once observed: fn(key, message) first, then the
+    real body (the drain calls the C table directly)."""
+    assert name == "_log_once", name
+    once_log.observe(monkeypatch, fn)
 
 
 # ── The aliases (CC-1) ──────────────────────────────────────────────────────
@@ -156,7 +155,7 @@ def test_a_warning_that_raises_an_exception_is_swallowed(monkeypatch):
     """The deleted _warn_pending_frees' `except Exception: pass`."""
     def boom(key, msg):
         raise ValueError("no log")
-    monkeypatch.setattr(nc, "_log_once", boom)
+    once_log.observe(monkeypatch, boom)
     _h.test_set_pending_frees_warn(0)
     nc.defer_free()                     # no raise
     assert len(nc.pending_frees()) == 1
@@ -313,18 +312,19 @@ def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
     assert not _row_live(h) and applied == [1]
 
 
-def test_the_session_check_reads_available_by_name(monkeypatch):
-    """`available() and (...)`: native_combat.available, read at the drain
-    (not configured: no session can be open, the frees apply)."""
+def test_the_session_check_reads_the_live_flag(monkeypatch):
+    """`available() and (...)`: THE LIVE FLAG (row_register.h; T20 slice
+    20-Z), read at the drain (not configured: no session can be open, the
+    frees apply). The flag up, the same open session holds the free."""
     h = _dead_object()
-    asked = []
-    monkeypatch.setattr(nc, "available", lambda: (asked.append(1), False)[1])
     _h.combat_k0_begin([], 0.0, 0.0)
     try:
         nc.drain()
+        assert _row_live(h)                 # live: the session holds it
+        monkeypatch.setattr(LIVE, "live", False)
+        nc.drain()
     finally:
         _h.combat_k0_abandon()
-    assert asked == [1]
     assert not _row_live(h)
 
 
@@ -503,11 +503,13 @@ def test_an_unregister_that_raises_is_swallowed_and_the_drain_carries_on():
 
 # ── The queue (CC-5 6) ──────────────────────────────────────────────────────
 
-def test_a_record_raise_is_reported_through_queued_push_raised_by_name(
-        monkeypatch):
+def test_a_record_raise_is_reported_and_the_drain_carries_on(monkeypatch,
+                                                               capsys):
+    """The report is C (combat_drain.cc queued_push_raised; T20 slice 20-Z):
+    one line under (site, label) through THE ONCE TABLE, naming the error,
+    then the next record applies."""
     reports = []
-    monkeypatch.setattr(nc, "_queued_push_raised",
-                        lambda site, label, e: reports.append((label, type(e))))
+    once_log.observe(monkeypatch, lambda key, msg: reports.append((key, msg)))
     owner = _Owner()
 
     def boom(o, a):
@@ -515,7 +517,13 @@ def test_a_record_raise_is_reported_through_queued_push_raised_by_name(
     _h.test_offmain_enqueue(owner, boom, None, "boom")
     _h.test_offmain_enqueue(owner, lambda o, a: reports.append(a), 2, "ok")
     nc.drain()
-    assert reports == [("boom", ValueError), 2]
+    (key, msg), after = reports
+    assert type(key) is tuple and len(key) == 2 and key[1] == "boom"
+    assert msg == ("a queued push (%s, boom) raised at the drain: "
+                   "ValueError('boom'); the drain carries on" % (key[0],))
+    assert after == 2
+    assert key in once_log.keys()
+    assert "ValueError: boom" in capsys.readouterr().err
 
 
 def test_a_record_raise_is_logged_once_per_site(monkeypatch, capsys):

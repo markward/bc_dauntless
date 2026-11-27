@@ -69,7 +69,7 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 @pytest.fixture
 def scene():
     """A Bird of Prey (rigged) and a Galaxy (no rig) in one set."""
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "art_inputs")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

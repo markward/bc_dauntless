@@ -26,8 +26,8 @@
 //   3. a Torpedo (or subclass): nothing, row-less by design (its K3 table
 //      row mirrors it, torpedoes_native.h);
 //   4. kind "Subsystem" for an object that is no ShipSubsystem: TypeError;
-//   5. `native_combat._enabled is not True` (read by name at the call): the
-//      object is PENDING, below, and gets no row;
+//   5. THE LIVE FLAG down (below): the object is PENDING, below, and gets
+//      no row;
 //   6. the row: an Object's with its transform slot (`obj.__dict__
 //      ["_xform"]`), its id (object_ids::obj_id) and `id(obj)`;
 //   7. the row bound to `obj` (its native base's handle and THE ROW OBJECT
@@ -64,8 +64,8 @@
 //   combat_push_pending(rows)
 //       push the rows register_pending made: the Sets first (their frames'
 //       profile rows exist before an object names its set; a stable
-//       partition, so each group keeps its order), `native_combat.
-//       _push_all(obj, h)` for each row still bound to its object; then
+//       partition, so each group keeps its order), THE PUSH (step 10) for
+//       each row still bound to its object; then
 //       for each ShipClass row `native_combat.push_mount_order(obj)` and
 //       its `arriving` flag (travel_native.h push_arriving), each only
 //       while the handle is still the object's.
@@ -73,16 +73,47 @@
 //   test_pending_rows() -> [(obj, kind)]
 //       TEST ONLY: the live pending entries in order.
 //
-// Fault point (cxx_errors.h THE FAULT SEAM): "register.after_row", between
+// Fault points (cxx_errors.h THE FAULT SEAM): "register.after_row", between
 // the row and its bind (a raise there is step 7's: the row's free is
-// recorded).
+// recorded); "register.push", THE PUSH's first statement (T20 slice 20-Z:
+// the tests that patched native_combat._push_all raise here).
+// THE PUSH's TEST-ONLY observer: register_set_push_observer(fn=None)
+// -> the previous one; while set, fn(obj, h) runs at every push, before
+// the fault point (tests/helpers/in_flight.py TEST_SEAMS).
 //
-// Main thread, GIL held, for every binding (each checks first).
+// THE LIVE FLAG (T20 slice 20-Z, decision Z-3; Ruling T20-27): the
+// mirror is live, the deleted `native_combat._enabled` (and the Python
+// `available()` / `_require_live` the C entries read by name). One C bool,
+// false at import: configure()'s go-live sets it before it makes the
+// pending rows (a Property one of them references registers and pushes at
+// once) and clears it again when the go-live raises; the test-only
+// `_unconfigure()` clears it. Every native entry's "configure() has not
+// run" check reads it (require_live below), and so do registration (step
+// 5), the globals / player pushes, the part state, the launch cache's
+// window, the drain's session test, repush_set_frames and the torpedo
+// table: no Python runs and no stand-in can be read as live.
+//   combat_live() -> bool                   the flag
+//   combat_live_write(flag: bool)             THE MAIN-THREAD RULE FIRST
+//       (RuntimeError off it, the flag unchanged), then a TypeError for
+//       anything but a bool, then the write
+//   combat_require_live()                   RuntimeError naming
+//       configure() when the flag is down (native_combat._require_live is
+//       this binding)
+//
+// Main thread, GIL held, for every binding (each checks first; the two
+// reads check nothing).
 #pragma once
 
 #include <pybind11/pybind11.h>
 
 namespace dauntless::host::row_register {
+
+// THE LIVE FLAG's read (no Python runs).
+bool live();
+
+// 0 when live, else -1 with the RuntimeError naming configure() (the text
+// every native entry raises before configure()).
+int require_live();
 
 void install(pybind11::module_& m);
 

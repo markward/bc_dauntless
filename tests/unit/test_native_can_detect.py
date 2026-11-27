@@ -83,7 +83,7 @@ def _fresh(env):
     step_memo.forget()
     App.g_kTimerManager._time = 0.0
     nc.configure(env)
-    assert nc._enabled
+    assert nc._h.combat_live()
     _ARM[0] = env
     if env is PY:
         oracle.stand_in(_ARM_PATCH)

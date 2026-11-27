@@ -44,7 +44,7 @@ def _run(monkeypatch):
 
     native_combat.reset()
     assert hl.run("engine.dev_missions.combat_stress", max_ticks=120) == 0
-    assert native_combat._enabled, "the mirror was not live for this run"
+    assert native_combat._h.combat_live(), "the mirror was not live for this run"
     counts = native_combat.counts()
     print("native-combat scene counts:", counts,
           "posed branches:", posed_branches(counts))

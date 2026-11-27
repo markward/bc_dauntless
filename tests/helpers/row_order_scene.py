@@ -152,7 +152,7 @@ def main():
     from engine.appc.subsystems import SensorSubsystem
     from engine.appc.objects import PhysicsObjectClass
     from engine.appc.weapon_subsystems import TorpedoAmmoType
-    assert nc._enabled is True
+    assert nc._h.combat_live() is True
     out = {}
 
     # 1. live

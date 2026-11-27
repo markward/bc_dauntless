@@ -237,7 +237,7 @@ class _Scene:
                    "max_count", MAX_ELIGIBLE)
         step_memo.forget()
         nc.configure(env)
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = env is ON
         if env is ORACLE:
             install_oracles(mp)

@@ -49,7 +49,7 @@ def _clean():
     nc.reset()
     nc.configure({})
     nm.reset()
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     App.g_kSetManager._sets.clear()
     App.g_kSetManager._sets.update(saved)

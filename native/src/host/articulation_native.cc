@@ -236,13 +236,6 @@ PyObject* call_module(const char* module, const char* fn, PyObject* const* args,
     return r;
 }
 
-// native_combat.<fn>(*args), its result dropped: 0, or -1.
-int bridge(const char* fn, PyObject* const* args, size_t n) {
-    PyObject* r = call_module("engine.appc.native_combat", fn, args, n);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
-}
 
 // The part state's bump and leaf bookkeeping are C (part_slots.h; T20
 // slice 20-I3a): no longer native_combat.bump_part_gen / _art_leaf_written
@@ -552,8 +545,7 @@ int push_leaf(const std::string& leaf) {
             leaf.c_str());
         int rc = -1;
         if (key != nullptr && msg != nullptr) {
-            PyObject* args[2] = {key, msg};
-            rc = bridge("_log_once", args, 2);
+            rc = dauntless::host::dev_log::log_once(key, msg);
         }
         Py_XDECREF(key);
         Py_XDECREF(msg);

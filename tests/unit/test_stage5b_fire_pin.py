@@ -220,6 +220,10 @@ _GONE = frozenset({
     # C runtime phase 2 Task 11: PhaserSystem's range check is its C
     # `_can_engage` (no separate helper).
     ("engine.appc.weapon_subsystems", "PhaserSystem._target_in_system_range"),
+    # C runtime phase 2 Task 20 slice 20-Z: THE K1 COMPUTE STACK is C
+    # (kernel_session.h); the Python enter / exit are deleted.
+    (_NC, "_k1_compute_enter"),
+    (_NC, "_k1_compute_exit"),
 })
 #: Judged wherever entered (see the module docstring); _CLOSURE too, when
 #: its self is a FireScript.

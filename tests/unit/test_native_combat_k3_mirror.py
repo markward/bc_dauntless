@@ -49,7 +49,7 @@ def _switch():
 def on():
     """Native on, with a clean (rebuilt) torpedo table."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc.torpedo_table_rebuild(projectiles._active)
     assert not nc._h.torpedo_table_is_dirty()
 

@@ -92,7 +92,7 @@ def _load(mp, mission, env):
     host_loop._reset_sensor_state()      # the mission-swap sensor resets
     step_memo.forget()
     nc.configure(env)
-    assert nc._enabled
+    assert nc._h.combat_live()
     if env is PY:
         oracle.stand_in(mp)
 

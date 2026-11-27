@@ -198,6 +198,10 @@ TEST_SEAMS = (
     ("test_set_pending_frees_warn", (None,)),
     # THE OFF-MAIN QUEUE's apply observer (offmain_queue.h; T20 slice 20-J).
     ("offmain_set_apply_observer", (None,)),
+    # THE ONCE TABLE's observer (dev_log.h; T20 slice 20-Z).
+    ("log_once_set_observer", (None,)),
+    # THE PUSH's observer (row_register.h; T20 slice 20-Z).
+    ("register_set_push_observer", (None,)),
     # The native kernel drivers' hook points (kernel_drivers.h THE DRIVER
     # HOOKS; T20 slice 20-I1a): no point named disarms every one.
     ("test_set_driver_hook", (None,)),

@@ -21,6 +21,7 @@
 #include "instance_id_type.h"
 #include "store_offmain.h"
 #include "sys_module.h"
+#include "dev_log.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -242,12 +243,11 @@ void refuse(const Entry& e, Item item, Why why) {
                 "nothing is drawn for it")
             .format(kItemNames[item], py::repr(e.key), kWhyText[why],
                     kWhyNames[why]);
-    // sys.modules' native_combat (sys_module.h; final review W-7): no
-    // import machinery per refused entry per item per frame.
-    sys_module("engine.appc.native_combat")
-        .attr("_log_once")(py::make_tuple("render-feed-refusal",
-                                          kItemNames[item], kWhyNames[why]),
-                           msg);
+    // THE ONCE TABLE (dev_log.h; T20 slice 20-Z): no Python lookup per
+    // refused entry per item per frame.
+    const py::tuple key = py::make_tuple("render-feed-refusal", kItemNames[item], kWhyNames[why]);
+    if (dauntless::host::dev_log::log_once(key.ptr(), msg.ptr()) < 0)
+        throw py::error_already_set();
 }
 
 const char* item_name(Item item) { return kItemNames[item]; }

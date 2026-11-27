@@ -136,7 +136,7 @@ def test_unconfigured_call_raises_with_no_python_body():
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         sensor.SetCondition(3.0)
     assert (sensor.GetCondition(), sensor.GetMaxCondition()) == before
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     assert nc.damage_python_calls() == REASONS
 
 

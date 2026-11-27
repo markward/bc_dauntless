@@ -18,6 +18,7 @@ the rules one at a time.
 import pytest
 
 import _dauntless_host as _h
+from tests.helpers import once_log
 
 import App  # noqa: F401  (loads the engine shim)
 from engine.appc.sets import SetClass_Create
@@ -448,7 +449,7 @@ def test_a_rowless_set_is_a_counted_refusal(hl, session):
     before = _h.render_reconcile_counts()["rowless_offsets"]
     hl._reconcile_runtime_instances(sess, r)
     assert _h.render_reconcile_counts()["rowless_offsets"] > before
-    assert ("frame_offset_refused", "rowless") in nc._logged_once
+    assert ("frame_offset_refused", "rowless") in once_log.keys()
     # No frame: nothing of the row-less set is in the view (the deleted
     # Python fallback answered its zero offset and drew both).
     assert p not in sess.ship_instances and near not in sess.ship_instances
@@ -474,12 +475,12 @@ def test_an_unresolved_frame_is_its_own_counted_refusal(hl, session,
     _set_player(p)
     unresolve_frame(monkeypatch, broken)
     assert _h.frame_of_set(_h.handle_of(broken))[0] == nc.FRAME_UNRESOLVED
-    monkeypatch.setattr(nc, "_logged_once", set())
+    once_log.forget()
     before = _h.render_reconcile_counts()["rowless_offsets"]
     hl._reconcile_runtime_instances(sess, r)
     assert _h.render_reconcile_counts()["rowless_offsets"] > before
-    assert ("frame_offset_refused", "unresolved") in nc._logged_once
-    assert ("frame_offset_refused", "rowless") not in nc._logged_once
+    assert ("frame_offset_refused", "unresolved") in once_log.keys()
+    assert ("frame_offset_refused", "rowless") not in once_log.keys()
     assert p in sess.ship_instances
     assert stray not in sess.ship_instances
 

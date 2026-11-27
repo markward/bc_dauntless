@@ -49,7 +49,7 @@ pytestmark = pytest.mark.skipif(
 def _native():
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()
 

@@ -32,6 +32,7 @@
 #include "store_offmain.h"
 #include "subsystems_native.h"
 #include "torpedoes_native.h"
+#include "dev_log.h"
 
 namespace dauntless::host::step_drivers {
 
@@ -211,7 +212,7 @@ Ref take_scan(Host& h) {
             "torpedoes and eligibility: %S -- that ship is left out of the step (scan_excluded "
             "%S)",
             text.p, why.p));
-        call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+        if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
     }
     if (PyErr_Occurred()) throw py::error_already_set();
     ScanObject* s = scan_of(scan.p);
@@ -297,7 +298,7 @@ void k3_log_refusals(Host& h, PyObject* names) {
         Ref key = own(Py_BuildValue("(sO)", "k3_refusal", name.p));
         Ref text = kd::text_of(kK3Text, sizeof(kK3Text) / sizeof(kK3Text[0]), name.p);
         Ref msg = own(PyUnicode_FromFormat("torpedoes: %S (k3_refusal %S)", text.p, name.p));
-        call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+        if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
     }
     if (PyErr_Occurred()) throw py::error_already_set();
 }
@@ -340,7 +341,7 @@ void k3_view_delta(Host& h, PyObject* d, PyObject* table, PyObject* scan) {
             Ref msg = own(PyUnicode_FromString(
                 "torpedoes: a set's view offset raised -- hits there with an instance are "
                 "refused (k3_view_offset_skips)"));
-            call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+            if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
             continue;
         }
         Ref offr(off);
@@ -560,7 +561,7 @@ void k4_refused(Host& h, PyObject* why) {
         "damage eligibility: %S -- no ship's subsystems are eligible this step, hull only "
         "(k4_refusal %S)",
         text.p, why));
-    call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+    if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
 }
 
 // `player.GetContainingSet()` as native code calls an App method (Option

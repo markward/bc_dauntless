@@ -73,7 +73,7 @@ def scene():
     """A Bird of Prey (rigged: both wings) and a Galaxy (no rig), one set,
     native combat on, the BoP's leaf known."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_pose_geometry")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

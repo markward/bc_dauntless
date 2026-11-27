@@ -8421,6 +8421,15 @@ int set_target(PyObject* ship, long long target_id) {
         return -1;
     }
 }
+int write_contacts(PyObject* set) {
+    try {
+        ::si::write_contacts(::si::host(), py::handle(set));
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
 int member_push(PyObject* set) {
     try {
         dauntless::host::frames_rows::refresh_member(py::handle(set), ::si::host().order);
@@ -8848,10 +8857,7 @@ Ref body(Host& h, PyObject* sys) {
     set_applier(prev.p);
     if (fresh != 0) {
         Ref names = k1_no_fire_names(fresh);
-        // The callee's name interned here (the source guard resolves it in
-        // this file; Host's are kernel_session.cc's).
-        static PyObject* const n_log = pyhelp::intern("_k1_log_kernel_no_fires");
-        call_global(h.nc_d, n_log, {names.p});
+        dauntless::host::kernel_session::k1_log_kernel_no_fires(names.p);
     }
     return own(PyLong_FromLongLong(result));
 }
@@ -8888,8 +8894,7 @@ void system(PyObject* sys, double dt) {
     require_configured(h);
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
-        static PyObject* const n_no_fire = pyhelp::intern("_k1_no_fire");
-        call_global(h.nc_d, n_no_fire, {h.why_no_row, h.msg_no_row});
+        dauntless::host::kernel_session::k1_no_fire(h.why_no_row, h.msg_no_row);
         return;
     }
     // _k1_entry(_k1_system_ships(system)): the target list read first.
@@ -8913,8 +8918,7 @@ void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
     require_configured(h);    // a loud failure before configure()
     std::int64_t row = -1;
     if (!subsystem_row(h, sys, &row)) {
-        static PyObject* const n_no_fire = pyhelp::intern("_k1_no_fire");
-        call_global(h.nc_d, n_no_fire, {h.why_tractor_row, h.msg_tractor_row});
+        dauntless::host::kernel_session::k1_no_fire(h.why_tractor_row, h.msg_tractor_row);
         return;
     }
     // _k1_entry(_k1_system_ships(system)): the target list read first.
@@ -8930,7 +8934,8 @@ void tractor_start(PyObject* sys, PyObject* target, PyObject* offset) {
                  : as_handle(s.p);
     }
     std::optional<std::array<double, 3>> xyz;
-    Ref point_cls = global(h.nc_d, h.s_TGPoint3);
+    Ref point_cls = own(PyObject_GetAttr(own(PyImport_ImportModule("engine.appc.math")).p,
+                                         h.s_TGPoint3));
     const int is_point = PyObject_IsInstance(offset, point_cls.p);
     if (is_point < 0) throw py::error_already_set();
     if (is_point == 1) {
@@ -9116,7 +9121,6 @@ Installed& installed() {
 
 struct Host {
     PyObject* ws_d;     // weapon_subsystems' globals (the old body's)
-    PyObject* nc_d;     // native_combat's
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_GetAvailable;
@@ -9139,7 +9143,6 @@ Host& host() {
             return PyModule_GetDict(m);
         };
         p->ws_d = globals_of("engine.appc.weapon_subsystems");
-        p->nc_d = globals_of("engine.appc.native_combat");
         p->s_is_on = intern("_is_on");
         p->s_is_offline = intern("_is_offline");
         p->s_cloak_blocks = intern("_cloak_blocks_fire");
@@ -14276,7 +14279,7 @@ using pyhelp::global;
 using startfire::need;
 
 struct Host {
-    PyObject *nc_d, *sm_d, *ft_d, *game_d;
+    PyObject *sm_d, *ft_d, *game_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
@@ -14298,7 +14301,6 @@ Host& host() {
             Ref m = own(PyImport_ImportModule(mod));
             return need(PyObject_GetAttrString(m.p, name));  // held
         };
-        p->nc_d = globals_of("engine.appc.native_combat");
         p->sm_d = globals_of("engine.appc.sensor_media");
         p->ft_d = globals_of("engine.rocks.far_tier");
         p->game_d = globals_of("engine.core.game");
@@ -23249,7 +23251,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](py::handle set) { si::write_contacts(si::host(), set); },
           py::arg("set"),
           "Write the set's Set row `ships` / `nebulae` ids from the index "
-          "(a Set's registration: native_combat._push_extras). Nothing for a "
+          "(a Set's registration: row_register.h THE PUSH). Nothing for a "
           "set with no Set row; a stale one raises ValueError.");
     m.def("set_index_forget_set",
           [](py::handle set) {
@@ -25273,12 +25275,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
             logged["sdk_fire"] = c.logged_sdk_fire;
             logged["sdk_can_fire"] = c.logged_sdk_can_fire;
             d["k1_logged"] = logged;
-            // Walks that did not fire that tick, by why (NO FIRE: R2, R3;
-            // native_combat.counts adds the driver's own).
+            // Walks that did not fire that tick, by why (NO FIRE: R2, R3),
+            // the driver's own summed in (kernel_session.h THE DRIVER'S
+            // NO-FIRES; T20 slice 20-Z: no longer native_combat.counts').
             py::dict no_fire;
             for (size_t i = 0; i < c.no_fire.size(); ++i)
                 no_fire[cb::k1_no_fire_name(static_cast<cb::K1NoFire>(i))] =
                     c.no_fire[i];
+            dauntless::host::kernel_session::k1_py_no_fire_into(no_fire.ptr());
             d["k1_no_fire"] = no_fire;
             // The launches the kernel could not make, by why.
             py::dict launch;
@@ -25294,8 +25298,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["k1_entries"] = entries;
             return d;
         });
-        m.def("combat_k1_reset_counts",
-              [] { cb::k1_kernel().reset_counts(); });
+        m.def("combat_k1_reset_counts", [] {
+            cb::k1_kernel().reset_counts();
+            dauntless::host::kernel_session::k1_py_no_fire_reset();
+        });
+        m.def("combat_k1_no_fire",
+              [](py::handle why, py::handle message) {
+                  dauntless::host::kernel_session::k1_no_fire(why.ptr(), message.ptr());
+              },
+              py::arg("why"), py::arg("message"),
+              "Fire control's driver-side no-fire (kernel_session.h THE DRIVER'S "
+              "NO-FIRES): counted under `why` and logged once per why.");
 
         // ── The K0 charging kernel (k0_charging.h) ───────────────────────
         // One session over the mirror: host_loop._advance_weapons in the

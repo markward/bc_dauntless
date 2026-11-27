@@ -229,7 +229,7 @@ class World:
         self.mp = mp        # the arm's patches (undone when the arm ends)
         nc.reset()
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = True
         # The game clock itself (plan P2): the K1 session reads it in C.
         self.clock = game_clock.pin(mp, 100.0)

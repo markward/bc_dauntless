@@ -26,7 +26,7 @@ def tick_subsystems(ships, dt: float = TICK_DELTA, ticks: int = 1,
     as the game's stage runs one set. Raises AssertionError when a piece
     was skipped, unless `allow_skips`."""
     from engine.appc import effect_queue, native_combat, native_subsystems
-    assert native_combat._enabled, (
+    assert native_combat._h.combat_live(), (
         "configure() has not run (native_combat.configure())")
     ships = list(ships)
     before = native_subsystems.skip_counts()

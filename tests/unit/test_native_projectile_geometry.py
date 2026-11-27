@@ -126,7 +126,7 @@ class World:
 @pytest.fixture
 def world():
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc.torpedo_table_rebuild(projectiles._active)
     w = World()
     w.sets = {name: _make_set(name) for name in SET_NAMES}

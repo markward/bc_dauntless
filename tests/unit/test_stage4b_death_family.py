@@ -115,7 +115,7 @@ def test_no_engine_class_overrides_them():
 # ── ownership ───────────────────────────────────────────────────────────────
 
 def test_configured_the_row_holds_them_and_the_dict_does_not():
-    assert nc._enabled
+    assert nc._h.combat_live()
     s = _ship()
     for f in _FIELDS:
         assert f not in vars(s), f
@@ -194,7 +194,7 @@ def test_configure_pushes_values_written_before_it():
         # No row yet: the parked record holds them (objects_native.h).
         assert _h.object_members(s)["row"] is False
     nc.configure({})
-    assert nc._enabled is True
+    assert nc._h.combat_live() is True
     for s in (dead, dying, alive):
         for f in _FIELDS:
             assert f not in vars(s), (s, f)

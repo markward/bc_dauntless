@@ -108,7 +108,7 @@ def _assert_mirrored(obj, field):
 
 def test_every_sensor_field_writes_through():
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     ship = _warbird()
     other = _warbird("Other", reload=False)
     sensors = ship.GetSensorSubsystem()
@@ -325,9 +325,9 @@ def test_stale_handle_after_clear_unregisters_silently():
 def test_game_loop_makes_the_mirror_live():
     from engine.core.loop import GameLoop
     nc._unconfigure()
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     GameLoop()
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc._require_live()
 
 
@@ -342,7 +342,7 @@ def test_self_check_names_the_mismatch(monkeypatch):
     nc._unconfigure()
     with pytest.raises(RuntimeError, match="dist3"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     reason = nc._self_check()
     assert reason is not None and "dist3" in reason
 
@@ -510,7 +510,7 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     assert all((h >> nc._KIND_SHIFT) in native and handle_of(o) == h
                for h, o in left)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
 
 
 def test_self_check_runs_once_per_set_of_compared_objects(monkeypatch):

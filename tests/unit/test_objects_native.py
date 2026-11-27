@@ -503,14 +503,23 @@ from tests.helpers import ship_members
 
 def _row_unpushed(obj, kind="Object"):
     """`obj`'s row made and bound (its unpark runs) with nothing pushed
-    after it: registration (C, native/src/host/row_register.h) ends by
-    calling `native_combat._push_all` by name, stood down here."""
-    real = native_combat._push_all
-    native_combat._push_all = lambda o, h: None
+    after it: registration (C, native/src/host/row_register.h) ends with
+    THE PUSH (C since T20 slice 20-Z), stood down here by its TEST-ONLY
+    observer raising before the push's first statement (the row stays
+    bound: a raise in the push frees nothing)."""
+    class _StandDown(Exception):
+        pass
+
+    def stand_down(o, h):
+        if o is obj:
+            raise _StandDown()
+    _h.register_set_push_observer(stand_down)
     try:
         native_combat.register(obj, kind)
+    except _StandDown:
+        pass
     finally:
-        native_combat._push_all = real
+        _h.register_set_push_observer(None)
 
 
 def _moving(value, o):
@@ -718,7 +727,7 @@ def test_unpark_reads_the_moved_row_after_the_ship_references():
     ship.__dict__["_powered_consumers_unnamed"] = [object(), _DyingHook(hook)]
     del side
     # The row made and bound (unpark runs) with nothing pushed after it:
-    # register()'s _push_all would re-derive the set handle on its own.
+    # registration's push would re-derive the set handle on its own.
     _row_unpushed(ship)
     assert mover.moved and state["now"] != state["held"]
     assert _h.combat_dump(_h.handle_of(ship))["_containing_set"] == \

@@ -187,8 +187,8 @@ def test_a_k0_build_with_run_python_fails_the_self_check(monkeypatch):
     monkeypatch.setattr(nc, "_h", _K0Kinds(_h, stale))
     with pytest.raises(RuntimeError, match="self-check.*RUN_PYTHON"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc.reset()
     monkeypatch.setattr(nc, "_h", _h)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()

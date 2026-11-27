@@ -4411,4 +4411,18 @@ PyObject* set_object_named(PyObject* pset, PyObject* name) {
 
 PyObject* with_info_cast(PyObject* o) { return cast_to("ObjectGroupWithInfo", o); }
 
+// py_refresh_containing_set(obj) as native code calls it (row_register.h's push_all; T20 slice
+// 20-Z): 0, or -1 with the error.
+int refresh_containing_set_c(PyObject* o) {
+    try {
+        PyObject* r = py_refresh_containing_set(nullptr, o);
+        if (r == nullptr) return -1;
+        Py_DECREF(r);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
 }  // namespace dauntless::host::objects

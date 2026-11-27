@@ -20,6 +20,6 @@ def native_combat_on():
         pytest.skip("native combat bindings not built")
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()

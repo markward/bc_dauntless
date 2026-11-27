@@ -27,6 +27,8 @@
 #include "set_index.h"
 #include "store_offmain.h"
 #include "travel_native.h"
+#include "row_register.h"
+#include "dev_log.h"
 
 namespace dauntless::host::set_frames {
 
@@ -41,7 +43,6 @@ using ks::borrow;
 using ks::own;
 using ks::Ref;
 
-const char* const kNC = "engine.appc.native_combat";
 const char* const kFrames = "engine.systems.frames";
 const char* const kResolve = "engine.systems.resolve";
 
@@ -326,7 +327,7 @@ void push_row_frame(PyObject* set, std::int64_t h) {
                 "so every native frames reader refuses the set (the feeds count a `frames` "
                 "skip, collisions native_collisions.frame_skips)",
                 name.p, text.p));
-            own(co::call_mod(kNC, "_log_once", {key.p, msg.p}));
+            if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
         } catch (py::error_already_set& x) {
             ks::chain(x, e);
             throw;
@@ -662,11 +663,10 @@ void push_entry(PyObject* set) {
 }
 
 // repush_set_frames(): every live Set row's frame pushed again (nothing
-// before configure(): native_combat.available(), by name).
+// before configure(): THE LIVE FLAG, row_register.h; T20 slice 20-Z).
 void repush() {
     main_only("repush_set_frames");
-    Ref avail = own(co::call_mod(kNC, "available", {}));
-    if (!ks::truth(avail.p)) return;
+    if (!dauntless::host::row_register::live()) return;
     st().repushes += 1;
     Ref rows = own(dauntless::host::rowobj::live_list());
     const Py_ssize_t n = PyList_GET_SIZE(rows.p);
@@ -792,6 +792,16 @@ void install(py::module_& m) {
           "TEST-ONLY: {pushes, replaces, repushes, queued}: push_set_frame's bodies run, the "
           "profile replaces' re-pushes, repush_set_frames' passes and the records queued off "
           "the main thread, since the process began (compare deltas).");
+}
+
+int push_set_frame_c(PyObject* set) {
+    try {
+        push_entry(set);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 }  // namespace dauntless::host::set_frames

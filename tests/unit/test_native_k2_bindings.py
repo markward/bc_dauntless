@@ -32,7 +32,7 @@ DT = 1.0 / 60.0
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()

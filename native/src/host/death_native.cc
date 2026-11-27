@@ -18,6 +18,7 @@
 #include "part_slots.h"
 #include "presentation_rng.h"
 #include "store_offmain.h"
+#include "row_register.h"
 #include "subsystems_native.h"
 
 #include "dauntless/combat/damage.h"
@@ -99,12 +100,11 @@ PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyO
 // native_combat._dmg_defer(key, <replay>, arg), both read now, for the main
 // thread's drain (keyed on `key`: a call aimed at a collected object is
 // dropped, as the condition write's). 0, or -1 with the error. Before
-// configure() it raises native_combat._require_live's error and queues
+// configure() it raises THE LIVE FLAG's error (row_register.h) and queues
 // nothing: DamageSystem's order (native_combat.damage_system checks it
 // before its thread test; A10 fix round 1).
 int defer_whole(PyObject* key, const char* replay, PyObject* arg) {
-    Ref live(call_mod("engine.appc.native_combat", "_require_live", {}));
-    if (!live) return -1;
+    if (row_register::require_live() < 0) return -1;
     Ref fn(mod_attr("engine.appc.native_combat", replay));
     if (!fn) return -1;
     Ref r(call_mod("engine.appc.native_combat", "_dmg_defer", {key, fn.get(), arg}));
@@ -1688,10 +1688,7 @@ PyObject* add_damage_method(PyObject* self, PyObject* const* args, Py_ssize_t na
         // configure()'s error FIRST, before the point is read (float(p.x)
         // runs caller code; checkpoint A sweep A9a item 6). defer_whole
         // asks again: its other caller has nothing to read first.
-        {
-            Ref live(call_mod("engine.appc.native_combat", "_require_live", {}));
-            if (!live) return nullptr;
-        }
+        if (row_register::require_live() < 0) return nullptr;
         // The point as it is NOW (A10 fix round 1, review m5): a fresh
         // TGPoint3 of its float x / y / z, so a caller that moves its point
         // before the drain moves neither the hole nor the hit. A point

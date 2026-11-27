@@ -157,7 +157,7 @@ class World:
     def __init__(self, mp, native, ships, tag, instances=None):
         nc.reset()
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         if not native:
             # The reference arm (Stage 3b): the kernels' frozen oracles and
             # the engine's Python damage path (k1_fight.install_oracles).

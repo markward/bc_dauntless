@@ -425,7 +425,9 @@ def _resync(handles) -> None:
     items -- pushed again from its Python object, so no row keeps a write
     Python never got. Each ship is found through the registry (a row-less
     or collected one has nothing to push). No record member is pushed: the
-    record is its only copy."""
+    record is its only copy. (The push is the deleted native_combat.
+    _push_all's frozen copy: THE PUSH is C since T20 slice 20-Z, CC-2.)"""
+    from tests.helpers import oracle_push_all as _frozen_push
     nc = native_combat
     for h in handles:
         ship = _ship_of(h)
@@ -453,7 +455,7 @@ def _resync(handles) -> None:
             if h is None or nc.row_object(h) is not sub:
                 continue
             try:
-                nc._push_all(sub, h)
+                _frozen_push._push_all(sub, h)
             except Exception as e:  # noqa: BLE001 -- the raise in flight wins
                 nc._log_once(("subsystems-resync", type(e)),
                              "native subsystems: a resync after a raise "

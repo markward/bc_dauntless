@@ -80,7 +80,7 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 
 def _make_scene():
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_slots")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -233,7 +233,7 @@ def test_deferred_registration_pushes_tables_and_mount_order():
     try:
         _cruise(bop)
         forget_row()                # every row again, by the pending path
-        assert nc._enabled
+        assert nc._h.combat_live()
         _assert_table_matches(bop)
         assert _row(bop)["mount_order"] == [
             handle_of(s) for s in combat._iter_subsystems(bop)]

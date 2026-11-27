@@ -410,10 +410,13 @@ def test_a_registration_refused_before_the_row_leaks_no_slot(monkeypatch):
 
 
 def _raising_push(made):
+    """THE PUSH is C (row_register.h; T20 slice 20-Z): its TEST-ONLY
+    observer records the row, then its fault point "register.push" raises
+    (the deleted native_combat._push_all was patched to raise here)."""
     def push_all(obj, h):
         made.append((h, obj.__dict__.get("_xform")))
-        raise RuntimeError("push refused")
-    return push_all
+    _h.register_set_push_observer(push_all)
+    _h.cxx_set_fault("register.push", "push refused")
 
 
 @pytest.mark.parametrize("kind", MIRROR_KINDS)
@@ -427,13 +430,16 @@ def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     nc.drain()
     before = store.live_count()
     made = []
-    monkeypatch.setattr(nc, "_push_all", _raising_push(made))
+    _raising_push(made)
     try:
         _make(kind)
     except RuntimeError:
         pass
     else:
         pytest.fail("the push did not raise")
+    finally:
+        _h.register_set_push_observer(None)
+        _h.cxx_set_fault(None)
     monkeypatch.undo()
     assert len(made) == 1
     h, xform = made[0]

@@ -718,7 +718,6 @@ HELPERS = {
     (_HB + "aitree.cc", "aitree::preprocess_step"): H(obj=0, name=0),
     (_HB + "aitree.cc", "aitree::preprocess_step_impl"): H(obj=3, name=3),
     # articulation_native.cc
-    (_HB + "articulation_native.cc", "articulation::bridge"): H(name=0),
     (_HB + "articulation_native.cc", "articulation::call_module"): H(mod=0, name=1),
     # audio_attach.cc
     (_HB + "audio_attach.cc", "audio_attach::getattr_or_none"): H(obj=0, name=1),
@@ -1664,10 +1663,18 @@ _KERNEL_SITE_FLOORS = {
     # step_drivers.cc's below: each driver calls the C sweep directly.)
     # (T20 slice 20-F2: the K2 and K0 drivers' native_combat.drain by name
     # left: they call THE DRAIN's C, combat_drain.h.)
-    "native/src/host/kernel_drivers.cc": (47, 9),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C; and the compute rows'
+    # _prof / _compute_record / _SITE_HOME / TIMER_TRACTORS and the
+    # no-fire's _k1_no_fire: kernel_session.h, C.)
+    "native/src/host/kernel_drivers.cc": (35, 0),
     # (T20 slice 20-I3a: the K1 entry's part check is C, part_slots.h --
     # its `_part_swept` / `_part_gen` / `_part_pending` reads left.)
-    "native/src/host/kernel_session.cc": (27, 11),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/kernel_session.cc": (22, 3),
     # (kernel_session.h: T20 slice 20-F2 took its last by-name site, the K1
     # entry's native_combat.drain -- it calls THE DRAIN's C -- so its floor
     # (1, 1) is gone with it.)
@@ -1677,14 +1684,20 @@ _KERNEL_SITE_FLOORS = {
     # driver, and the beam context's head -- its map's `version` read and
     # the cheat callout -- is kernel_drivers.cc's context_head, shared
     # with K2 and K3.)
-    "native/src/host/render_feeds.cc": (28, 1),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/render_feeds.cc": (27, 0),
     # The launch cache (T20 slice 20-I2a): native_combat._enabled by name,
     # the SDK resolves and weapon_subsystems._projectile_modules,
     # properties.WeaponSystemProperty, App's property manager and its
     # stores, a module's GetLaunchSpeed. (T20 slice 20-G5a: the pulse
     # cannon test's native_combat._weapon_kind by name left: it is THE
     # CLASS FACTS' C weapon kind, class_facts.h.)
-    "native/src/host/launch_cache.cc": (15, 1),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/launch_cache.cc": (14, 0),
     # The step drivers (T20 slice 20-I2b): the step scan's
     # resolve_stale_part_slots and _log_once, K3's drain and K3's and K4's
     # _log_once by name; K3's module reads (projectiles, its `_active`,
@@ -1693,7 +1706,10 @@ _KERNEL_SITE_FLOORS = {
     # constants, set_current), the player's GetContainingSet (c_call0) and
     # the scan's attribute reads.
     # (T20 slice 20-F2: K3's native_combat.drain by name left.)
-    "native/src/host/step_drivers.cc": (20, 4),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/step_drivers.cc": (16, 0),
     # THE PART STATE (T20 slice 20-I3a): native_combat._enabled by name
     # (the bump's push); the pose table's part_pose.IDENTITY, `_parts_
     # detached` and the poses' dict methods; native_combat._log_once,
@@ -1702,7 +1718,10 @@ _KERNEL_SITE_FLOORS = {
     # c_call0 (and the double's hasattr probe); a TGPoint3's x / y / z.
     # (T20 slice 20-I3b, commit C6: push_art_detached's ship.__dict__ read
     # and its .get on a dict that is no exact dict.)
-    "native/src/host/part_slots.cc": (24, 1),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/part_slots.cc": (21, 0),
     # THE SET FRAMES AND THE PROFILE TABLE (T20 slice 20-I3b): frames.
     # frame_of, resolve.map_of, native_combat._log_once / available by
     # name (callout.h); the frame's, map's, bodies' and
@@ -1711,19 +1730,28 @@ _KERNEL_SITE_FLOORS = {
     # frames / resolve` as the package's attribute, from_import.) (T20 slice
     # 20-F2: the replace's native_combat.unregister_handle by name left: it
     # records the free through THE DRAIN's C defer, combat_drain.h.)
-    "native/src/host/set_frames.cc": (34, 0),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/set_frames.cc": (32, 0),
     # THE GLOBALS TABLE (T20 slice 20-I3b, commit C5): each module bound
     # where the Python imported it, the rows' attributes (kRows data,
     # UNRESOLVED_ALLOW), native_combat._enabled, the current game's
     # _current_game / _player / __dict__, a dial's get. (Commit C6:
     # push_player's native_combat._enabled. Fix: each import as the
     # package's attribute, from_import.)
-    "native/src/host/mirror_globals.cc": (22, 0),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/mirror_globals.cc": (18, 0),
     # THE DRAIN (T20 slice 20-F2, combat_drain.h): native_combat._log_once
     # (the bound's line, the boundary's skipped drain), available and
     # _queued_push_raised by name, and engine.appc.transform_store.get_store
     # (pending_frees' store), through callout.h.
-    "native/src/host/combat_drain.cc": (5, 0),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/combat_drain.cc": (3, 0),
     # THE CLASS FACTS (T20 slice 20-G5a, class_facts.h): the classes the
     # deleted `_flags` and per-class functions read -- MetaNebula,
     # DamageableObject, ShipClass, WeaponSystem and RepairSubsystem through
@@ -1738,7 +1766,10 @@ _KERNEL_SITE_FLOORS = {
     # and native_collisions._counts by name (the stop loop's impacts /
     # grinds). (T20 slice 20-J: the ASK stop's native_collisions._ask by
     # name left with the ASK path; a refused pair never stops here.)
-    "native/src/host/collision_stops.cc": (38, 0),
+    # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
+    # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
+    # THE ONCE TABLE, dev_log.h, are read in C.)
+    "native/src/host/collision_stops.cc": (37, 0),
     # THE SDK COLLISION DOORS (T20 slice 20-J, collision_doors.h): the
     # keyless refusal, engine.appc.collision_state._refuse by name
     # (callout.h). (objects_native.cc's two collision_state.set_collisions_on

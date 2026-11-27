@@ -80,7 +80,7 @@ class World:
 @pytest.fixture
 def world(monkeypatch):
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     w = World()
     # The game clock itself (plan P2): the K1 session reads it in C.
     w.clock = game_clock.pin(monkeypatch, 0.0)

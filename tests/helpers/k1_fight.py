@@ -220,7 +220,7 @@ class _Scene:
         for ship in self.ships:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = env is ON
         self.oracle = env is ORACLE
         if self.oracle:
@@ -868,7 +868,7 @@ def _loop_setup(mp, env, owns_boundary=True):
     scene = _Scene(mp, env)
     loop = game_loop.GameLoop(          # configure() again: still live
         owns_boundary=owns_boundary)
-    assert nc._enabled
+    assert nc._h.combat_live()
     _deterministic_loop(mp)
     for ship in scene.ships:
         hull = ship.GetHull()

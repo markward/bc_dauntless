@@ -343,7 +343,7 @@ class PosedFight:
         if setup is not None:
             setup(self, mp)
         step_memo.forget()
-        assert nc._enabled
+        assert nc._h.combat_live()
         # The native rule's NPC input for the swinging Bird of Prey, pushed
         # by its SetTarget above: it has a target (red). A read, in both
         # arms; no row records it.

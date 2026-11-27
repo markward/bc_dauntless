@@ -30,7 +30,7 @@ NOT_WARPING = WarpEngineSubsystem.WES_NOT_WARPING
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     warp_state.reset()
     yield
     warp_state.reset()

@@ -741,23 +741,23 @@ def test_k4_reuses_a_fresh_scan_once_then_takes_its_own(pool):
 
 
 def _log_then_set(monkeypatch, gate):
-    """Spy native_combat._log_once (at a `k4_refusal` line) and
-    damage_eligibility.set_current by name, each gated on `gate()` having
-    moved: the order they ran in."""
+    """Observe THE ONCE TABLE (C; its TEST-ONLY observer, at a `k4_refusal`
+    line) and spy damage_eligibility.set_current by name, each gated on
+    `gate()` having moved: the order they ran in."""
+    from tests.helpers import once_log
     order = []
     start = gate()
-    real_log, real_set = nc._log_once, de.set_current
+    real_set = de.set_current
 
     def log_once(key, message):
         if key[0] == "k4_refusal" and gate() > start:
             order.append(("log", key[1]))
-        return real_log(key, message)
 
     def set_current(ids):
         if gate() > start:
             order.append(("set", frozenset(ids)))
         return real_set(ids)
-    monkeypatch.setattr(nc, "_log_once", log_once)
+    once_log.observe(monkeypatch, log_once)
     monkeypatch.setattr(de, "set_current", set_current)
     return order
 

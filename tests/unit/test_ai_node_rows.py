@@ -302,23 +302,16 @@ def test_a_walk_entry_before_configure_raises_naming_configure(entry):
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         _call(entry)
     assert _h.aitree_walk_counts()[0] == walks
-    assert native_combat._enabled is False
-
-
-class _TruthyFlag:
-    """A `_enabled` that is truthy but not exactly True."""
-
-    def __bool__(self):
-        return True
+    assert native_combat._h.combat_live() is False
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
-def test_a_truthy_flag_that_is_not_true_is_not_configured(entry,
-                                                          monkeypatch):
-    """The walk tests the flag as the K1 session and _require_live do:
-    only exactly True is configured."""
-    native_combat._unconfigure()
-    monkeypatch.setattr(native_combat, "_enabled", _TruthyFlag())
+def test_the_flag_down_with_rows_live_is_not_configured(entry, monkeypatch):
+    """The walk tests THE LIVE FLAG as the K1 session and _require_live do
+    (row_register.h; T20 slice 20-Z): the flag down -- a state only a test
+    makes, the rows still live -- is not configured."""
+    from tests.helpers.live_flag import LIVE
+    monkeypatch.setattr(LIVE, "live", False)
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         _call(entry)
 

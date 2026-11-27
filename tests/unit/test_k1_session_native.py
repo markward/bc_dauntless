@@ -39,6 +39,15 @@ from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as fp
 from tests.helpers import fire_diff, game_clock, hit_present_spy
+from tests.helpers import oracle_k1_glue as _glue
+
+
+def _k1_stack():
+    """THE K1 COMPUTE STACK on either side: the C one (the engine's,
+    kernel_session.h; T20 slice 20-Z) and the frozen Python list the
+    oracle's bodies keep (one of the two is always empty)."""
+    return [list(e) for e in _h.test_k1_compute_stack()] + \
+        [list(e) for e in _glue._k1_compute]
 
 #: The bindings this task adds (native_combat._REQUIRED_BINDINGS).
 _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
@@ -47,10 +56,12 @@ _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
 
 def _replaced_codes() -> dict:
     """{code: name} of the Python the C session stands in for."""
+    # (T20 slice 20-Z: the deleted Python's frozen copies, which only the
+    # oracle side's bodies call: tests/helpers/oracle_k1_glue.py.)
     codes = {
-        nc._k1_compute_enter.__code__: "_k1_compute_enter",
-        nc._k1_compute_exit.__code__: "_k1_compute_exit",
-        nc._k1_clocks.__code__: "_k1_clocks",
+        _glue._k1_compute_enter.__code__: "_k1_compute_enter",
+        _glue._k1_compute_exit.__code__: "_k1_compute_exit",
+        _glue._k1_clocks.__code__: "_k1_clocks",
         effect_queue.session.__wrapped__.__code__: "effect_queue.session",
     }
     # The live session_ended is the C drain's since Stage 9+10 Task D4 (no
@@ -163,7 +174,7 @@ def test_pending_push_and_free_are_drained_first():
         def push(obj, arg):
             seen.append((arg, _h.combat_k1_depth(),
                          _h.effect_drain_state()["sessions"],
-                         len(nc._k1_compute)))
+                         len(_k1_stack())))
         _h.test_offmain_enqueue(owner, push, "queued", "test")
         nc.defer_free()                         # a free naming nothing
         w.firer.GetPhaserSystem().StartFiring(w.target)
@@ -262,7 +273,7 @@ def _nested_handler(_dest, event):
     w.firer.GetTorpedoSystem().StartFiring(w.target)
     st = _h.effect_drain_state()
     rec["after"] = (_h.combat_k1_depth(), st["sessions"], st["draining"],
-                    len(nc._k1_compute))
+                    len(_k1_stack()))
 
 
 def test_nested_session_from_a_delivery_matches():
@@ -376,7 +387,7 @@ def test_reset_mid_session_matches():
         _failing_delivery(mp)
         mp.setattr(sys, "stderr", _RaisingStderr(nc.reset))
         out = _raised(lambda: nc.k1_pump([_Ghost()], 0.2))
-        return out, list(nc._k1_compute), nc._enabled
+        return out, _k1_stack(), nc._h.combat_live()
     run = _pair(_world(), act)
     out, stack, enabled = _result(run)[0]
     assert out == (("str", "returned"),)
@@ -442,27 +453,20 @@ def test_a_session_before_configure_raises(side):
                      lambda: nc._k1_entry([])):
             with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
                 call()
-    assert nc._enabled is False
+    assert nc._h.combat_live() is False
     assert _sm.get(tractor, '_fire_held') is True and _sm.get(tractor, '_held_target') is target
 
 
-class _TruthyFlag:
-    """Truthy, but not True: not a configured mirror on either side."""
-
-    def __bool__(self):
-        return True
-
-
 @pytest.mark.parametrize("side", ["engine", "oracle"])
-def test_a_truthy_flag_that_is_not_true_is_not_configured(side, monkeypatch):
+def test_the_flag_down_is_not_configured_on_either_side(side):
     """Both sides test the flag the same way (Stage 7a Task 5, review L1):
-    the C session's require_configured accepts only `is True`, and so does
-    the oracle's `_require_live`, so a truthy non-True flag raises on both
-    instead of running the session on one side only."""
+    THE LIVE FLAG (row_register.h; T20 slice 20-Z) is the C session's
+    require_configured and the oracle's `_require_live` alike, so with it
+    down both raise instead of running the session on one side only (a C
+    bool holds no truthy stand-in: tests/unit/test_native_enabled_is_true.py)."""
     from tests.helpers import start_firing_oracle
     nc._unconfigure()
     phasers = ws.PhaserSystem("Phasers")
-    monkeypatch.setattr(nc, "_enabled", _TruthyFlag())
     with contextlib.ExitStack() as stack:
         if side == "oracle":
             stack.enter_context(start_firing_oracle.installed())

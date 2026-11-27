@@ -66,7 +66,7 @@ def arena():
     """A Galaxy (phasers, tubes, tractors), a Klingon Vorcha (pulse
     disruptors) and a Warbird, in one set, native combat on."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "native_weapons_mirror")
     galaxy = _ship("Galaxy1", "galaxy")
@@ -521,7 +521,7 @@ def test_combat_stress_holds_fire_natively(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == 7

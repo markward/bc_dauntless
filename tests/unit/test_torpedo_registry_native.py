@@ -258,9 +258,8 @@ def test_a_registry_entry_point_is_refused_off_main_first(scene, name,
     nc._k3_table_current()
     if name == "torpedo_incoming_ids":
         projectiles._scan_mark_dirty()      # a query would rebuild it
-    calls = []
-    real = nc.available
-    monkeypatch.setattr(nc, "available", lambda: calls.append(1) or real())
+    # (The by-name native_combat.available callout this spied on is gone:
+    # the registry reads THE LIVE FLAG, C -- T20 slice 20-Z.)
     before, handles = _probe(), list(_h.combat_torp_handles())
     call = _ENTRY_POINTS[name]
     errors = _off_main(lambda: call(t, src))
@@ -268,7 +267,6 @@ def test_a_registry_entry_point_is_refused_off_main_first(scene, name,
     assert name in errors[0] and "main thread" in errors[0], errors
     assert _probe() == before
     assert list(_h.combat_torp_handles()) == handles
-    assert calls == []
     call(t, src)                            # the main thread still can
 
 

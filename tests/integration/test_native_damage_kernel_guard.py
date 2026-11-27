@@ -65,7 +65,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     host_loop._reset_sensor_state()
     step_memo.forget()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == int(SHIPS) + 1
@@ -95,7 +95,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     monkeypatch.setattr(projectiles, "update_all", update_spy)
 
     loop = game_loop.GameLoop()
-    assert nc._enabled
+    assert nc._h.combat_live()
     random.seed(SEED)
     for tick in range(TICKS):
         loop.tick()

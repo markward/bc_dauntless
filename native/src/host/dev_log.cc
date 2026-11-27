@@ -3,6 +3,7 @@
 // observer.
 #include "dev_log.h"
 #include "cxx_errors.h"
+#include "store_offmain.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -33,6 +34,10 @@ PyObject* g_module = nullptr;
 PyObject* g_counts = nullptr;
 PyObject* g_observer = nullptr;
 bool g_atexit_registered = false;  // the deleted `_swallowed_atexit_registered`
+// THE ONCE TABLE (dev_log.h): the deleted `_logged_once` set, and its
+// TEST-ONLY observer.
+PyObject* g_once = nullptr;
+PyObject* g_once_observer = nullptr;
 
 // swallowed_summary_lines(): a new list, or nullptr.
 PyObject* summary_lines() {
@@ -221,6 +226,86 @@ PyObject* py_swallowed_counts(PyObject*, PyObject*) { return PyDict_Copy(g_count
 
 PyObject* py_summary_lines(PyObject*, PyObject*) { return summary_lines(); }
 
+int once_clear_c() {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "combat_log_once_clear: off the main thread (the main thread); the "
+                        "once table is unchanged");
+        return -1;
+    }
+    return PySet_Clear(g_once);
+}
+
+// THE ONCE TABLE's body (the deleted _log_once): 0, or -1.
+int once_body(PyObject* key, PyObject* message) {
+    const int seen = PySet_Contains(g_once, key);
+    if (seen != 0) return seen < 0 ? -1 : 0;
+    if (PySet_Add(g_once, key) < 0) return -1;
+    Ref made(PyCallable_Check(message) ? PyObject_CallNoArgs(message) : Py_NewRef(message));
+    if (!made) return -1;
+    message = made.get();
+    Ref text(PyObject_Str(message));
+    if (!text) return -1;
+    Ref line(PyUnicode_FromFormat("[native-combat] %U\n", text.get()));
+    if (!line) return -1;
+    PyObject* err = PySys_GetObject("stderr");  // borrowed
+    if (err == nullptr || err == Py_None) {
+        PyErr_SetString(PyExc_RuntimeError, "lost sys.stderr");
+        return -1;
+    }
+    Ref keep(Py_NewRef(err));
+    Ref r(PyObject_CallMethod(keep.get(), "write", "O", line.get()));
+    return r ? 0 : -1;
+}
+
+PyObject* py_log_once(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "combat_log_once(key, message)");
+        return nullptr;
+    }
+    if (log_once(args[0], args[1]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// combat_logged_once(): the keys copied first (CPA-66), then the frozenset.
+PyObject* py_logged_once(PyObject*, PyObject*) {
+    std::vector<PyObject*> keys;
+    try {
+        keys.reserve(static_cast<std::size_t>(PySet_GET_SIZE(g_once)));
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+    Py_ssize_t pos = 0;
+    PyObject* k = nullptr;
+    Py_hash_t hash = 0;
+    while (_PySet_NextEntry(g_once, &pos, &k, &hash)) keys.push_back(Py_NewRef(k));
+    PyObject* out = PyFrozenSet_New(nullptr);
+    for (PyObject* key : keys) {
+        if (out != nullptr && PySet_Add(out, key) < 0) Py_CLEAR(out);
+        Py_DECREF(key);
+    }
+    return out;
+}
+
+PyObject* py_once_clear(PyObject*, PyObject*) {
+    if (once_clear_c() < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_set_once_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1) {
+        PyErr_SetString(PyExc_TypeError, "log_once_set_observer(fn_or_None=None)");
+        return nullptr;
+    }
+    PyObject* fn = nargs == 1 ? args[0] : Py_None;
+    PyObject* prev = g_once_observer != nullptr ? g_once_observer : Py_NewRef(Py_None);
+    g_once_observer = fn == Py_None ? nullptr : Py_NewRef(fn);
+    return prev;  // the previous observer (None: none), handed over
+}
+
 PyObject* py_set_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "dev_set_swallow_observer(fn_or_None=None)");
@@ -245,6 +330,19 @@ PyMethodDef kDefs[] = {
     {"dev_set_swallow_observer", cxx_errors::meth<&py_set_observer>(), METH_FASTCALL,
      "TEST ONLY: every log_swallowed call becomes fn(context, exc, body); None or no "
      "argument clears it (dev_log.h THE OBSERVER)."},
+    {"combat_log_once", cxx_errors::meth<&py_log_once>(), METH_FASTCALL,
+     "combat_log_once(key, message): one stderr line per key, the first time "
+     "(message: the line, or a callable making it; THE ONCE TABLE, dev_log.h; "
+     "native_combat._log_once is this function)."},
+    {"combat_logged_once", cxx_errors::meth<&py_logged_once>(), METH_NOARGS,
+     "THE ONCE TABLE's keys, a fresh frozenset (dev_log.h)."},
+    {"combat_log_once_clear", cxx_errors::meth<&py_once_clear>(), METH_NOARGS,
+     "THE ONCE TABLE emptied (native_combat.reset()). Off the main thread: "
+     "RuntimeError, the table unchanged."},
+    {"log_once_set_observer", cxx_errors::meth<&py_set_once_observer>(),
+     METH_FASTCALL,
+     "TEST ONLY: every log_once call first calls fn(key, message); None or no "
+     "argument clears it. Returns the previous one (dev_log.h THE ONCE TABLE)."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -275,10 +373,37 @@ int log_swallowed(PyObject* context, PyObject* exc) {
     return 0;
 }
 
+int log_once(PyObject* key, PyObject* message) {
+    if (g_once_observer != nullptr) {
+        PyObject* fn = Py_NewRef(g_once_observer);  // the call may clear the hook
+        PyObject* const a[2] = {key, message};
+        PyObject* r = PyObject_Vectorcall(fn, a, 2, nullptr);
+        Py_DECREF(fn);
+        if (r == nullptr) return -1;
+        Py_DECREF(r);
+    }
+    return once_body(key, message);
+}
+
+int log_once_text(PyObject* key, const char* message) {
+    PyObject* m = PyUnicode_FromString(message);
+    if (m == nullptr) return -1;
+    const int rc = log_once(key, m);
+    Py_DECREF(m);
+    return rc;
+}
+
+int logged(PyObject* key) { return PySet_Contains(g_once, key); }
+
+
 int install(PyObject* module) {
     if (g_counts == nullptr) {
         g_counts = PyDict_New();
         if (g_counts == nullptr) return -1;
+    }
+    if (g_once == nullptr) {
+        g_once = PySet_New(nullptr);
+        if (g_once == nullptr) return -1;
     }
     Py_XSETREF(g_module, Py_NewRef(module));
     return PyModule_AddFunctions(module, kDefs);

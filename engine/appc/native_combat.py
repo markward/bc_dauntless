@@ -61,7 +61,7 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   table, K4, native damage, the tick's effect scope and the dispatched
   sensor queries. A native entry called before it raises
   (``_require_live``, Stage 7a; the C entries -- the K1 session, the AI
-  walk -- raise the same text, on the same ``_enabled is True`` test):
+  walk -- raise the same text, on the same test, THE LIVE FLAG):
   nothing makes the mirror live lazily.
 - There is no switch (native App layer Stage 3b, spec
   docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
@@ -72,7 +72,6 @@ import math
 import os
 import random
 import sys
-import traceback
 from types import MappingProxyType as _MappingProxy
 from typing import Mapping
 
@@ -83,7 +82,6 @@ from typing import Mapping
 from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
 from engine.appc.math import TGPoint3
-from engine.core import frame_profiler as _prof
 from engine.core import ids as _ids
 
 # A plain import: engine.core.ids (imported above) requires the host
@@ -95,20 +93,18 @@ import _dauntless_host as _h
 # THE main-thread test (see the note above): the C function, bound once.
 _is_main_thread = _h.is_main_thread
 
-# The mirror is live: configure() found every binding and the self-check
-# passed. Every kernel is native exactly then (_require_live).
-_enabled = False
+# The mirror is live -- configure() found every binding and the self-check
+# passed, and every kernel is native exactly then -- is THE LIVE FLAG, C
+# (native/src/host/row_register.h; T20 slice 20-Z, decision Z-3):
+# `_h.combat_live()`, written by _go_live and _unconfigure only.
 # The sensor queries (sensor_detection, sensor_occlusion) the kernel answered
 # and the ones it refused are counted in C (native/src/host/sensor_queries.h):
 # counts() reads them as "native_calls" / "fallbacks", reset() zeroes them.
 # Fire control's no-fires found by this driver, not the kernel (fire control
-# native only, R2, R3; k1_no_fire, summed with the kernel's by name, and each
-# why logged once: _k1_no_fire): "no_row" (a weapon or system the mirror has
-# no row for), "unnamed_target" (a Fire whose target the mirror cannot
-# name), "sdk_can_fire" (a CanFire the mirror could not answer) and
-# "tractor_row" (a tractor StartFiring or a tractored ship with no row).
-_K1_PY_NO_FIRE = ("no_row", "unnamed_target", "sdk_can_fire", "tractor_row")
-_k1_no_fire_py = dict.fromkeys(_K1_PY_NO_FIRE, 0)
+# native only, R2, R3: "no_row", "unnamed_target", "sdk_can_fire",
+# "tractor_row"), are counted and logged once per why in C since T20 slice
+# 20-Z (native/src/host/kernel_session.h THE DRIVER'S NO-FIRES), summed into
+# combat_k1_counts()'s k1_no_fire there.
 # K2 (Stage 3b: no whole-step stand-down is left; the kernel refuses what
 # it cannot represent, counts()["k2_refusals"]). The drain presents every
 # resting contact natively since Stage 9+10 Task E1 (native/src/host/
@@ -459,7 +455,6 @@ def _go_live() -> None:
     (_take_back_rows), leaves the mirror unconfigured and every pending
     object pending, so no object holds a row that was never pushed and the
     next configure() does the whole job again."""
-    global _enabled
     missing = missing_bindings()
     if missing:
         if _h is None:
@@ -471,7 +466,7 @@ def _go_live() -> None:
             "native combat: stale build, missing bindings: %s; fire control "
             "is native only -- rebuild (cmake --build build -j)"
             % ", ".join(missing))
-    if _enabled is True:
+    if _h.combat_live():
         _push_mirror_state()
         return
     key = _self_check_key()
@@ -485,13 +480,13 @@ def _go_live() -> None:
     before = {h for h, _ in row_objects()}
     # Live while the rows are made and pushed: a Property one of them
     # references registers (and pushes) at once, and the global pushes run.
-    _enabled = True
+    _h.combat_live_write(True)
     try:
         rows = _h.combat_register_pending()
         _push_mirror_state()
         _h.combat_push_pending(rows)
     except BaseException:
-        _enabled = False
+        _h.combat_live_write(False)
         _take_back_rows([h for h, _ in row_objects() if h not in before])
         raise
     _h.combat_pending_clear()
@@ -548,24 +543,13 @@ def _self_check_passed_for(key) -> bool:
             and all(a is b for a, b in zip(_self_check_passed, key)))
 
 
-def _require_live() -> None:
-    """A native entry's one check (our design; Stage 7a spec §2.4): the
-    kernels (k0_weapons, k2_phasers, step_scan, k4_update, run_k3, the
-    tractor force, the SDK weapon routes), the four damage entries and the
-    subsystem, motion
-    publish, nebula and radiation steps. Raises RuntimeError before
-    configure(): configure() runs in setup_sdk, before the first load, so
-    nothing makes the mirror live lazily and nothing runs a Python copy
-    instead (none exists since Stage 3b). A no-op once configured.
-
-    Configured means `_enabled is True`, exactly the C entries' test
-    (host_bindings.cc require_configured): a truthy stand-in is not
-    configured on either side. The message is shared with them."""
-    if _enabled is not True:
-        raise RuntimeError(
-            "native combat: configure() has not run (it runs in setup_sdk, "
-            "before the first load); every native entry needs the mirror "
-            "live")
+#: A native entry's one check (our design; Stage 7a spec §2.4): RuntimeError
+#: before configure() (configure() runs in setup_sdk, before the first load,
+#: so nothing makes the mirror live lazily), a no-op once configured. THE
+#: LIVE FLAG's C check (row_register.h; T20 slice 20-Z), the one every C
+#: entry makes in place; the engine's Python entries (the damage glue, the
+#: subsystem, nebula and radiation drivers) call it by this name.
+_require_live = _h.combat_require_live
 
 
 def _unconfigure() -> None:
@@ -573,11 +557,10 @@ def _unconfigure() -> None:
     can reach configure()'s failure paths and the deferred registration
     (Stage 7a §2.3). Every row is forgotten first (forget_rows, then the
     mirror cleared): an object has a row only while the mirror is live."""
-    global _enabled
     forget_rows()
     if available():
         _h.combat_clear()
-    _enabled = False
+    _h.combat_live_write(False)
 
 
 def reset() -> None:
@@ -588,9 +571,7 @@ def reset() -> None:
     if hasattr(_h, "aitree_roster_no_row"):
         from engine.appc import ai_driver
         ai_driver.reset_roster_refusals()
-    for k in _k1_no_fire_py:
-        _k1_no_fire_py[k] = 0
-    _logged_once.clear()
+    _h.combat_log_once_clear()
     _h.setter_refusals_clear()
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
@@ -663,20 +644,17 @@ def reset() -> None:
             _h.combat_k0_abandon()
         _h.combat_k0_reset_counts()
         _h.combat_step_reset()
-        for k in range(len(_COMPUTE_HOME)):
-            _h.combat_compute_take(k)
-        # The Stage 11+12 sites' timers (7 on). The environment stages'
-        # drivers take theirs each call (site_compute_taken), but a test
-        # calling a binding directly leaves its count: drained here so a
-        # test never inherits another's (the proximity pass's driver,
-        # loop._proximity_pass, takes ProxReport's, 13, since Task B3;
-        # native_collisions.tick takes Collisions', 12, since Task C1).
-        for k in range(_STAGE1112_TIMERS, len(_prof.COMPUTE_ROWS)):
-            _h.combat_compute_take(k)
+        # The kernels' timers (0-4) and the Stage 11+12 sites' (7 on): the
+        # environment stages' drivers take theirs each call
+        # (site_compute_taken), but a test calling a binding directly
+        # leaves its count, drained here so a test never inherits another's;
+        # THE K1 COMPUTE STACK emptied too (kernel_session.h; T20 slice
+        # 20-Z). Kernel M's (5) and the subsystem walk's (6) are their
+        # drivers' resets'.
+        _h.combat_compute_forget()
     # Pending frees apply to the mirror they were recorded against, before
     # a test's combat_clear rebuilds it; queued pushes apply too.
     drain()
-    _k1_compute.clear()
     # Kernel M's driver (its switch, counts and class watch). Imported here,
     # not at module scope: native_motion imports this module.
     from engine.appc import native_motion
@@ -789,11 +767,7 @@ def counts() -> dict:
     c.update(_k2_steps)
     if available():
         c.update(_h.combat_k0_counts())
-        k1 = _h.combat_k1_counts()
-        why = k1["k1_no_fire"]
-        for k, n in _k1_no_fire_py.items():
-            why[k] = why.get(k, 0) + n
-        c.update(k1)
+        c.update(_h.combat_k1_counts())
         c.update(_h.combat_k2_counts())
         drivers = _h.combat_step_driver_counts()
         k4 = _h.combat_k4_counts()
@@ -878,21 +852,6 @@ def _kind(name: str) -> int:
         _kind_ids.update(_h.combat_kinds())
         k = _kind_ids[name]
     return k
-
-
-# The AiNode and Condition kind ids, resolved once (Stage 6a Task 2; our
-# design): a kind's id is the build's, fixed for the process (_kind_ids is
-# never cleared). _push_extras tests these first, so an AI row skips the
-# Object-side kinds' lookups.
-_ai_row_kinds: list = []
-
-
-def _ai_kinds() -> list:
-    """[AiNode kind id, Condition kind id]."""
-    kinds = _ai_row_kinds
-    if not kinds:
-        kinds[:] = (_kind("AiNode"), _kind("Condition"))
-    return kinds
 
 
 #: A ref field's value for a non-None referent the mirror cannot name (an
@@ -985,8 +944,7 @@ art_transitions = _h.art_transitions
 #: ORDER there; T20 slice 20-E): the four engine constructors call it by
 #: this name, at the statement that decides the row's handle.
 #:
-#: Live mirror: the row is made and pushed at once (`_push_all`, read by
-#: name at the call). Before the first configure() (`import App` builds two
+#: Live mirror: the row is made and pushed at once (THE PUSH, C). Before the first configure() (`import App` builds two
 #: objects; a test's `_unconfigure`) the object gets NO row: it is recorded,
 #: weakly (THE PENDING LIST, in C), and configure() gives it one (_go_live).
 #: So an object carries a handle only while its row is pushed. Off the main
@@ -1108,63 +1066,19 @@ def forget_rows() -> None:
 # The queue and the free list are native, touched only with the GIL held.
 # The Python a drain runs may record more of either.
 
-# The keys _log_once has logged (reset() forgets them).
-_logged_once: set = set()
+#: One stderr line per `key`, the first time (`message`: the line, or a
+#: callable making it, called only then). THE ONCE TABLE is C (native/src/
+#: host/dev_log.h; T20 slice 20-Z, decision Z-2): every C caller logs there
+#: directly, reset() empties it, `_h.combat_logged_once()` reads its keys.
+#: The engine's Python callers (nebula_runtime, native_subsystems,
+#: native_collisions, collision_state, the damage glue) call this name.
+_log_once = _h.combat_log_once
 
 
-def _log_once(key, message) -> None:
-    """One stderr line per `key`, the first time. `message` is the line, or
-    a callable making it, called only then (a caller whose line costs a
-    registry lookup or a name to build passes one)."""
-    if key in _logged_once:
-        return
-    _logged_once.add(key)
-    if callable(message):
-        message = message()
-    sys.stderr.write("[native-combat] %s\n" % message)
-
-
-def _k1_no_fire(why: str, message: str) -> None:
-    """Fire control's driver-side no-fire (fire control native only, R2,
-    R3): counted under `why` (_K1_PY_NO_FIRE) and logged once per why."""
-    _k1_no_fire_py[why] += 1
-    _log_once(("k1_no_fire", why), "fire control: %s -- does not fire "
-              "(no_fire %s)" % (message, why))
-
-
-#: What each of the kernel's K1NoFire whys means, for its one log line.
-_K1_NO_FIRE_TEXT = {
-    "tractor_row": "a tractor walk the mirror cannot read",
-    "stale_row": "a row the walk reads is unnamed or freed",
-    "stub_or_unplaced": "a ship with no real IsDead or no valid transform",
-    "pulse_ship_target": "a pulse system with no live target-list entry",
-    "pulse_module": "a pulse module unresolved, or its power setting out "
-                    "of range",
-    "ammo_row": "a torpedo ammo slot names no live ammo row",
-    "part_stale": "a posed ship's part slot is not current (its part "
-                  "resolution raised: retried every step)",
-    "unslotted_ship": "a ship in the pump has no mirror row",
-    "gate": "a pump gate the mirror could not answer",
-    "structure": "a weapon system's child structure the walk cannot follow",
-    "not_k1_system": "a held weapon system of no fire-control kind",
-    "can_fire": "a weapon's CanFire the mirror could not answer",
-    "decision": "a Fire decision the mirror could not make",
-    "launch": "a launch the kernel cannot make (k1_launch_reasons)",
-    "walk": "a mid-walk read the mirror could not answer",
-    "reseed": "single fire's reseed with a child the mirror cannot name "
-              "(skipped)",
-    "retry": "a retry target the mirror cannot read (treated as gone)",
-    "is_dead": "a retry target whose IsDead the mirror cannot answer "
-               "(treated as gone)",
-}
-
-
-def _k1_log_kernel_no_fires(names) -> None:
-    """The kernel's no-fire whys counted for the first time (a DONE
-    record's no_fire_new): one line each (fire control native only, R2)."""
-    for name in names:
-        _log_once(("k1_no_fire", name), "fire control: %s -- does not fire "
-                  "(no_fire %s)" % (_K1_NO_FIRE_TEXT.get(name, name), name))
+#: Fire control's driver-side no-fire (fire control native only, R2, R3):
+#: counted under `why` and logged once per why, in C (kernel_session.h THE
+#: DRIVER'S NO-FIRES; T20 slice 20-Z). The SDK routes below call it.
+_k1_no_fire = _h.combat_k1_no_fire
 
 
 # THE DRAIN and the deferred frees are C (native/src/host/combat_drain.h;
@@ -1181,16 +1095,9 @@ pending_frees = _h.combat_pending_frees
 pending_pushes = _h.offmain_pending
 
 
-def _queued_push_raised(site_name, label, e) -> None:
-    """The drain's report of a queued record whose apply raised: one line
-    and the traceback, once per site. The C drain reads it by name at its
-    queue step (combat_drain.h), so a patch of it is seen."""
-    site = (site_name, label)
-    if site not in _logged_once:
-        _log_once(site, "a queued push (%s, %s) raised at the "
-                  "drain: %r; the drain carries on"
-                  % (site_name, label, e))
-        traceback.print_exception(e, file=sys.stderr)
+# (The drain's report of a queued record whose apply raised -- one line and
+# the traceback, once per site -- is C since T20 slice 20-Z: combat_drain.cc
+# queued_push_raised. The deleted _queued_push_raised was here.)
 
 
 # THE DRAIN (combat_drain.h, statement for statement with the deleted
@@ -1199,7 +1106,7 @@ def _queued_push_raised(site_name, label, e) -> None:
 # pending: done; a kernel session open: done (logged once at a tick
 # boundary); then every pending free (each its transform slot, its part
 # state, its row), then THE OFF-MAIN QUEUE in recorded order, a record's
-# raise reported through _queued_push_raised above (by name). The K1
+# raise reported once per site (combat_drain.cc queued_push_raised). The K1
 # entry and the K0, K2 and K3 drivers call its C directly.
 drain = _h.combat_drain
 
@@ -1319,73 +1226,12 @@ refresh_stale_pulse_params = _h.launch_refresh_stale
 push_arriving = _h.warp_push_arriving
 
 
-def _push_extras(obj, h) -> None:
-    # The row's class facts, then a ship's pose table (C: class_facts.h;
-    # the deleted `_flags` loop and its pose table push, T20 slice 20-G5a).
-    _h.class_facts_write(obj, h)
-    k = h >> _KIND_SHIFT
-    ai_node, condition = _ai_kinds()
-    if k == ai_node or k == condition:
-        return      # an AI row has no extras past its flags
-    if k == _kind("Object"):
-        # Articulation's inputs (Stage 3c Task 11): the severed parts, and
-        # the player handle when this row is the player's. The leaf and the
-        # pose state are the record's members (C runtime phase 2 Task 16):
-        # a parked record moved into the row with them (objects_native.cc
-        # unpark).
-        _h.part_push_art_detached(obj)
-        if obj is _h.player_current() and _h.handle_of(obj) is not None:
-            push_player()
-    elif k == _kind("Subsystem"):
-        # A pulse cannon's module params are pushed by _push_all AFTER the
-        # fields (Stage 7b Task 2): the module is named by `_property`,
-        # row-owned, which reads its row's None until its own push.
-        # (A subsystem's watchers and a pulse cannon's charge watcher are
-        # their records' state: C runtime phase 2 Task 10 fix round 1 and
-        # Task 11, ruling T10-2. Nothing to push here.)
-        pass
-    elif k == _kind("Set"):
-        # The set's contact ids (si::write_contacts: the deleted
-        # push_set_members' one call), then its frames.
-        _h.set_index_write_contacts(obj)
-        push_set_frame(obj)
-    elif k == _kind("Ammo"):
-        push_ammo_launch(obj)
-
-
-def _push_all(obj, h) -> None:
-    """What row `h` of `obj` holds that is no record member: its class
-    flags (_push_extras), the handles its record's references re-derive
-    from their kept referents, and a pulse cannon's launch parameters. (No
-    field is pushed from a descriptor: none is left, T20 slice 20-G1.)"""
-    _push_extras(obj, h)
-    if _h.handle_of(obj) is not None:
-        k = h >> _KIND_SHIFT
-        # The AI kinds first (resolved once): an AI row looks up no other
-        # kind (spec 2026-11-05 §3.2 item 3, as _push_extras).
-        if k not in _ai_kinds() and k == _kind("Object"):
-            # The native record's containing set (C runtime phase 2 Task 8,
-            # objects_native.h): its handle re-derived from the kept set now
-            # that every pending row exists (Sets first), as the deleted
-            # OwnedRef's push resolved it.
-            _h.object_refresh_containing_set(obj)
-            # The ship's row-backed references likewise (C runtime phase 2
-            # Task 13 fix round 1, ships_native.h): from their keeps.
-            _h.ship_refresh_refs(obj)
-        elif (h >> _KIND_SHIFT) == _kind("Subsystem"):
-            # A subsystem's references (C runtime phase 2 Task 9,
-            # subsystems_native.h): their handles re-derived from the kept
-            # referents, as the deleted OwnedRef / OwnedRefList pushes did.
-            _h.subsystem_refresh_refs(obj)
-    # A pulse cannon's projectile module, read through its `_property`
-    # (row-owned since Stage 7b Task 2: the row holds it only from its own
-    # push above, so this runs after the fields, never in _push_extras).
-    # An AI row is decided by its own kind first: it looks up no other kind
-    # (Stage 5c, spec §3.2 item 3; test_ai_tree_construction_calls).
-    if (_h.handle_of(obj) is not None and (h >> _KIND_SHIFT) not in _ai_kinds()
-            and (h >> _KIND_SHIFT) == _kind("Subsystem")
-            and _h.weapon_kind_of_class(type(obj)) == 6):
-        _h.launch_push_pulse(obj)
+# THE PUSH -- the row's class facts, then its kind's extras (a ship's
+# severed parts and the player, a set's contact ids and frames, an ammo's
+# launch), the references re-derived from their keeps and a pulse cannon's
+# launch parameters -- is C since T20 slice 20-Z (native/src/host/
+# row_register.h; the deleted _push_all / _push_extras / _ai_kinds, frozen
+# in tests/helpers/oracle_push_all.py).
 
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────
@@ -1437,9 +1283,9 @@ FRAME_UNRESOLVED = _h.FRAME_UNRESOLVED
 #: Push every dial, flag and constant (THE GLOBALS TABLE, mirror_globals.h).
 #: Called by each writer of a dial (sensor_dials, dev_nebula_dials,
 #: sensor_occlusion) and by configure(). Off the main thread it refuses
-#: FIRST; nothing before the first configure() (`_enabled is True`, read by
-#: name: the table cannot be read inside `import App`, a circular import,
-#: and configure() pushes it all). The name stays bound to the C door (CC-1).
+#: FIRST; nothing before the first configure() (THE LIVE FLAG, read in C:
+#: the table cannot be read inside `import App`, a circular import, and
+#: configure() pushes it all). The name stays bound to the C door (CC-1).
 push_globals = _h.globals_push
 
 
@@ -1493,7 +1339,7 @@ push_player = _h.player_push
 # rows; torpedo_table_rebuild reorders them into list order before K3 or
 # the feed reads it (torpedo_table_current). Only reset and forget_rows
 # empty it (torpedo_table_clear), parking the rows' values first. Rows are
-# made only while the mirror is live (`_enabled is True`), so a torpedo has
+# made only while the mirror is live (THE LIVE FLAG), so a torpedo has
 # `_k3_row` only while its row is pushed. The row IS the torpedo's record
 # while it has one (torpedoes_native.h); a row-less torpedo's record is
 # parked on its native base. A row whose referent has a stale handle is
@@ -1575,86 +1421,24 @@ def now() -> float:
 # session's tally (_k1_compute: [scope, ms, calls] per open session).
 # K0, K2 and K3 refuse to nest, and their accumulators are their own.
 
-_COMPUTE_HOME = ("sim.weapons", "cb.held_weapons", "cb.phasers",
-                 "cb.projectiles", "cb.eligibility")
-_k1_compute: list = []
-# The first Stage 11+12 site's timer (host_bindings.cc compute_kernel: 7,
-# the defensive cloak): it and every later one (_prof.COMPUTE_ROWS) are
-# drained by reset(); kernel M's (5) and the subsystem walk's (6) by their
-# drivers' resets.
-_STAGE1112_TIMERS = 7
+# The compute timers' bookkeeping -- THE K1 COMPUTE STACK, each kernel's
+# home row, the environment stages' (the deleted _COMPUTE_HOME, _k1_compute,
+# _k1_compute_enter / _exit, _compute_record, _compute_taken, _SITE_HOME,
+# _STAGE1112_TIMERS) -- is C since T20 slice 20-Z (native/src/host/
+# kernel_session.h); the timers' indices are the C constants.
+TIMER_CLOAK = _h.TIMER_CLOAK
+TIMER_WARP_STATES = _h.TIMER_WARP_STATES
+TIMER_NEBULA = _h.TIMER_NEBULA
+TIMER_RADIATION = _h.TIMER_RADIATION
+TIMER_TRACTORS = _h.TIMER_TRACTORS
+TIMER_COLLISIONS = _h.TIMER_COLLISIONS
+TIMER_PROX_REPORT = _h.TIMER_PROX_REPORT
 
-# The environment stages' timers (native App layer Stage 11+12 Task B1):
-# compute_kernel's index -> the profiler scope the stage runs under in the
-# host (GameLoop.tick's gl.cloak / gl.warp_states, the motion stage's
-# motion.tractors; the host runs the nebula and radiation stages straight
-# under the frame's "sim" phase). The row is _prof.COMPUTE_ROWS[k].
-TIMER_CLOAK, TIMER_WARP_STATES, TIMER_NEBULA, TIMER_RADIATION, \
-    TIMER_TRACTORS = range(7, 12)
-# The collision step's released segments (Stage 11+12 Task C1: begin and
-# each next()), under host_loop's sim.collisions (its driver is
-# native_collisions.tick, which takes once per stage call).
-TIMER_COLLISIONS = 12
-# The proximity pass's released reports (Stage 11+12 Task B3), under
-# GameLoop.tick's gl.proximity (its driver is loop._proximity_pass).
-TIMER_PROX_REPORT = 13
-_SITE_HOME = {TIMER_CLOAK: "gl.cloak", TIMER_WARP_STATES: "gl.warp_states",
-              TIMER_NEBULA: "sim", TIMER_RADIATION: "sim",
-              TIMER_TRACTORS: "motion.tractors",
-              TIMER_COLLISIONS: "sim.collisions",
-              TIMER_PROX_REPORT: "gl.proximity"}
-
-
-def site_compute_taken(k: int) -> None:
-    """An environment stage's binding call is over (or raised): its
-    released compute, timer `k`, to the profiler as `<row>` under the
-    stage's home scope (else `<row>@<scope>`), as kernel M reports
-    motion.kernel. The take runs whether the profiler is on or not, so the
-    accumulator never carries one call's time into another's report."""
-    ms, n = _h.combat_compute_take(k)
-    if n and _prof._enabled:
-        where = _prof.open_scope()
-        row = _prof.COMPUTE_ROWS[k]
-        _prof.record(row if where == _SITE_HOME[k]
-                     else "%s@%s" % (row, where), ms, n)
-
-
-def _compute_record(k, where, ms, n) -> None:
-    """Report kernel `k`'s compute (`n` calls, `ms`) run under `where`."""
-    if n and _prof._enabled:
-        if where == _COMPUTE_HOME[k]:
-            _prof.record("k%d.compute" % k, ms, n)
-        else:
-            _prof.record("k%d.compute@%s" % (k, where), ms, n)
-
-
-def _compute_taken(k) -> None:
-    """A K0/K2/K3 session or a K4 call is over: its compute, to the scope
-    open around it."""
-    ms, n = _h.combat_compute_take(k)
-    _compute_record(k, _prof.open_scope(), ms, n)
-
-
-def _k1_compute_enter() -> None:
-    """A K1 session starts: bank what the enclosing one computed so far.
-    The C session (host_bindings.cc, k1session; Stage 5b Task 2) does this
-    in place and calls it (and _k1_compute_exit) only when `_k1_compute`
-    is not an exact list."""
-    if _k1_compute:
-        ms, n = _h.combat_compute_take(1)
-        top = _k1_compute[-1]
-        top[1] += ms
-        top[2] += n
-    _k1_compute.append([_prof.open_scope(), 0.0, 0])
-
-
-def _k1_compute_exit() -> None:
-    """A K1 session ends: its own compute, to the scope it started in."""
-    ms, n = _h.combat_compute_take(1)
-    if not _k1_compute:         # reset() mid-session (tests)
-        return
-    where, ms0, n0 = _k1_compute.pop()
-    _compute_record(1, where, ms0 + ms, n0 + n)
+#: An environment stage's binding call is over (or raised): its released
+#: compute, timer `k`, to the frame profiler under the stage's home scope
+#: (else `<row>@<scope>`); the take runs whether the profiler is on or not.
+#: The engine's stage drivers call it by this name.
+site_compute_taken = _h.combat_site_compute_taken
 
 
 # ── K1: the native fire-control kernel's driver (phase 1b) ─────────────────

@@ -271,7 +271,9 @@ def test_a_refusal_logs_without_the_import_machinery(monkeypatch):
     """Final review W-7: a refused entry's log-once finds native_combat in
     sys.modules (sys_module.h), as the other per-frame walks' callouts do:
     no builtins.__import__ call per refused entry per item per frame. The
-    log still goes through native_combat._log_once (a patch is read)."""
+    log goes through THE ONCE TABLE, C (dev_log.h; T20 slice 20-Z), seen by
+    its TEST-ONLY observer."""
+    from tests.helpers import once_log
     import builtins
 
     class _Plain:
@@ -286,8 +288,7 @@ def test_a_refusal_logs_without_the_import_machinery(monkeypatch):
         return real_import(name, *a, **k)
 
     logged = []
-    monkeypatch.setattr(nc, "_log_once",
-                        lambda key, msg: logged.append(key))
+    once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
     monkeypatch.setattr(builtins, "__import__", counting)
     try:
         nrf.cloak(None)

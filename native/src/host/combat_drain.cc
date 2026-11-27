@@ -27,6 +27,8 @@
 #include "proximity_pass.h"
 #include "set_index.h"
 #include "store_offmain.h"
+#include "row_register.h"
+#include "dev_log.h"
 
 namespace dauntless::host::combat_drain {
 
@@ -45,7 +47,6 @@ using pyhelp::own;
 using pyhelp::Ref;
 using pyhelp::truth;
 
-const char* const kNC = "engine.appc.native_combat";
 
 // THE BOUND (F-8) and its TEST-ONLY override.
 constexpr std::int64_t kPendingFreesWarn = 10000;
@@ -71,8 +72,8 @@ void main_only(const char* door) {
     }
 }
 
-// _warn_pending_frees(count): native_combat._log_once("pending_frees",
-// <the line>), by name; an Exception swallowed (the deleted `except
+// _warn_pending_frees(count): THE ONCE TABLE's log_once("pending_frees",
+// <the line>) (dev_log.h; T20 slice 20-Z); an Exception swallowed (the deleted `except
 // Exception: pass`), any other raise propagated.
 void warn_pending_frees(std::size_t count) {
     PyObject* key = PyUnicode_FromString("pending_frees");
@@ -82,13 +83,10 @@ void warn_pending_frees(std::size_t count) {
                               "%zu mirror frees pending, more than %lld: nothing has "
                               "drained them (no tick ran?)",
                               count, static_cast<long long>(bound()));
-    PyObject* r = msg == nullptr ? nullptr : co::call_mod(kNC, "_log_once", {key, msg});
+    const int rc = msg == nullptr ? -1 : dauntless::host::dev_log::log_once(key, msg);
     Py_XDECREF(key);
     Py_XDECREF(msg);
-    if (r != nullptr) {
-        Py_DECREF(r);
-        return;
-    }
+    if (rc == 0) return;
     if (PyErr_ExceptionMatches(PyExc_Exception)) {
         PyErr_Clear();
         return;
@@ -163,10 +161,10 @@ void apply_batch(const std::vector<nb::PendingFree>& batch, bool rows) {
 }
 
 // The deleted _session_open(): `available() and (K0 open or K1's depth or
-// K2 open or K3 open)`, native_combat.available read by name.
+// K2 open or K3 open)`, the availability THE LIVE FLAG (row_register.h;
+// T20 slice 20-Z, decision Z-3).
 bool session_open() {
-    Ref available = own(co::call_mod(kNC, "available", {}));
-    if (!truth(available.p)) return false;
+    if (!dauntless::host::row_register::live()) return false;
     return dauntless::host::kbind::k0_open() || cb::k1_kernel().depth() != 0 ||
            dauntless::host::kbind::k2_open() || dauntless::host::kbind::k3_open();
 }
@@ -180,8 +178,46 @@ void log_boundary_session() {
         "wait until it closes",
         dauntless::host::kbind::k0_open() ? 1 : 0, cb::k1_kernel().depth(),
         dauntless::host::kbind::k2_open() ? 1 : 0, dauntless::host::kbind::k3_open() ? 1 : 0));
-    own(co::call_mod(kNC, "_log_once", {key.p, msg.p}));
+    if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
 }
+
+// THE DRAIN's report of a queued record whose apply raised (the deleted
+// native_combat._queued_push_raised, statement for statement; T20 slice
+// 20-Z): site = (site_name, label); if THE ONCE TABLE does not hold it, one
+// line through log_once, then `traceback.print_exception(e,
+// file=sys.stderr)`. Once per site.
+PyObject* queued_push_raised(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "queued_push_raised(site_name, label, e)");
+        return nullptr;
+    }
+    Ref site = own(PyTuple_Pack(2, args[0], args[1]));
+    const int seen = dauntless::host::dev_log::logged(site.p);
+    if (seen < 0) throw py::error_already_set();
+    if (seen) Py_RETURN_NONE;
+    Ref msg = own(PyUnicode_FromFormat(
+        "a queued push (%S, %S) raised at the drain: %R; the drain carries on", args[0],
+        args[1], args[2]));
+    if (dauntless::host::dev_log::log_once(site.p, msg.p) < 0) throw py::error_already_set();
+    Ref tb = own(PyImport_ImportModule("traceback"));
+    Ref print = own(PyObject_GetAttrString(tb.p, "print_exception"));
+    PyObject* err = PySys_GetObject("stderr");  // borrowed
+    if (err == nullptr) {
+        PyErr_SetString(PyExc_RuntimeError, "lost sys.stderr");
+        throw py::error_already_set();
+    }
+    Ref file = ks::borrow(err);
+    Ref kw = own(PyDict_New());
+    if (PyDict_SetItemString(kw.p, "file", file.p) < 0) throw py::error_already_set();
+    Ref a = own(PyTuple_Pack(1, args[2]));
+    own(PyObject_Call(print.p, a.p, kw.p));
+    Py_RETURN_NONE;
+}
+
+PyMethodDef g_raised_def = {
+    "queued_push_raised", cxx_errors::meth<&queued_push_raised>(), METH_FASTCALL,
+    "THE DRAIN's report of a queued record whose apply raised: one line and the "
+    "traceback, once per site (combat_drain.h)."};
 
 void drain_body(bool boundary) {
     // 2: the off-main records of the store, the set order and the
@@ -206,9 +242,10 @@ void drain_body(bool boundary) {
         apply_batch(batch, true);
     }
     nb::recycle_frees(batch);
-    // 6: THE OFF-MAIN QUEUE, a record's raise reported by name.
-    Ref on_error = own(co::mod_attr(kNC, "_queued_push_raised"));
-    if (dauntless::host::offmain_queue::drain_records(on_error.p) < 0)
+    // 6: THE OFF-MAIN QUEUE, a record's raise reported (queued_push_raised).
+    static PyObject* const on_error = PyCFunction_New(&g_raised_def, nullptr);
+    if (on_error == nullptr) throw py::error_already_set();
+    if (dauntless::host::offmain_queue::drain_records(on_error) < 0)
         throw py::error_already_set();
 }
 

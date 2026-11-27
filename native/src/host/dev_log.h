@@ -47,6 +47,32 @@
 // that replaced the module attribute (tests/helpers/death_schedule_diff.py)
 // observe here.
 //
+// THE ONCE TABLE (T20 slice 20-Z, decision Z-2; Ruling T20-27): the
+// deleted native_combat._log_once and its `_logged_once` set, statement for
+// statement:
+//
+//   log_once(key, message): nothing when `key` is in the table (a key that
+//     cannot be hashed raises TypeError, as `key in set` did); else the key
+//     is added FIRST, then `message` -- the line, or a callable making it,
+//     called only now -- is written as `sys.stderr.write("[native-combat]
+//     %s\n" % str(message))` (sys.stderr read at the call: a test's capture
+//     sees it). The keys are the callers' own, unchanged (("k2_refusal",
+//     name), ("boundary_session",), ...). Native code calls log_once()
+//     below directly (every C caller that read `native_combat._log_once` by
+//     name); native_combat._log_once is the binding, for the engine's
+//     Python callers.
+//   once_clear(): the table emptied, THE MAIN-THREAD RULE first (reset()).
+//
+// Bindings: combat_log_once(key, message); combat_logged_once() -> a
+// frozenset of the keys (the table copied first: building the answer
+// allocates, and a collection's callback may log; CPA-66);
+// combat_log_once_clear() (RuntimeError off the main thread, the table
+// unchanged); log_once_set_observer(fn=None), TEST ONLY: while set,
+// every log_once call -- the binding's and native code's -- first calls
+// `fn(key, message)` (the message as given, uncalled), then runs the body
+// (None or no argument clears it; returns the previous observer, None for
+// none; tests/helpers/in_flight.py TEST_SEAMS).
+//
 // Main thread or not, the GIL held.
 #pragma once
 
@@ -69,5 +95,16 @@ int log_swallowed(PyObject* context, PyObject* exc);
 // severance progress) reads this instead (Ruling OVR-1 slice 4f: a patch of
 // is_enabled is not consulted; a test sets the flag).
 int developer_mode();
+
+// THE ONCE TABLE's log_once(key, message) (through the observer when set):
+// 0, or -1 with a Python error (an unhashable key, the message's callable,
+// the stderr write, the observer's).
+int log_once(PyObject* key, PyObject* message);
+
+// log_once with a UTF-8 message: 0 or -1.
+int log_once_text(PyObject* key, const char* message);
+
+// 1 when `key` is in THE ONCE TABLE, 0 when not, -1 with an error.
+int logged(PyObject* key);
 
 }  // namespace dauntless::host::dev_log

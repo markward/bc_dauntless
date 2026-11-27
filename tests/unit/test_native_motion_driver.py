@@ -44,6 +44,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import once_log
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_motion  # noqa: E402
 from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
@@ -807,7 +808,7 @@ def test_a_refusal_says_so_once(capsys):
         forget_row(ship.GetImpulseEngineSubsystem())
     _odd_scene(odd)()
     nm.reset()
-    nc._logged_once.discard(("motion-refusal", "dropped_ref"))
+    once_log.forget()
     capsys.readouterr()
     for _ in range(3):
         native_motion.tick_all_ship_motion(DT)

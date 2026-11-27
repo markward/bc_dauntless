@@ -80,7 +80,7 @@ def scene():
     native combat on. The Bird of Prey has the Galaxy as its target: an NPC
     with a target is in "red"."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_posed_flag")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

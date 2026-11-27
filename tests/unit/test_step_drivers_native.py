@@ -331,14 +331,14 @@ def test_a_plain_mapping_leaves_k3s_key_unsent(two_ships):
 def test_the_scan_logs_its_exclusions_before_it_is_marked_taken(
         two_ships, monkeypatch):
     """CC-5 (step_scan's order, fix round 1): the exclusions' lines
-    (native_combat._log_once, by name) run while the held scan is not yet
+    (THE ONCE TABLE, C: its TEST-ONLY observer) run while the held scan is not yet
     marked taken: `ok` False and `serial` -1, then set after. A ship listed
     twice (in its set under a second name) is the `duplicate` exclusion.
     The spy is gated on the step scan's C site counter."""
     ship = two_ships[0]
     ship.GetContainingSet().AddObjectToSet(ship, "ProbeDup")
+    from tests.helpers import once_log
     seen = []
-    real = nc._log_once
     at = _h.test_part_resolve_sites()["step_scan"]
 
     def log_once(key, message):
@@ -348,8 +348,7 @@ def test_the_scan_logs_its_exclusions_before_it_is_marked_taken(
             # `sets` too (T20 slice 20-Xa; 20-I2b re-review residual):
             # moving only its assignment above the lines passed before.
             seen.append((st.ok, st.serial, list(st.sets)))
-        return real(key, message)
-    monkeypatch.setattr(nc, "_log_once", log_once)
+    once_log.observe(monkeypatch, log_once)
     st = nc.step_scan()
     assert seen == [(False, -1, [])], seen
     assert st.ok is True and st.serial == _h.combat_step_serial()

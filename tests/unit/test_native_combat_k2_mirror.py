@@ -60,7 +60,7 @@ def _ship(name, hardpoint, at=(0.0, 0.0, 0.0)):
 def arena():
     """A Galaxy and a Bird of Prey in one set, native combat on."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "native_k2_mirror")
     galaxy = _ship("Galaxy1", "galaxy")
@@ -261,7 +261,7 @@ def test_an_overridden_has_shields_does_not_move_the_row():
     good = ShieldSubsystem("good")
     good.SetMaxShields(0, 3.0)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     assert _dump(odd)["has_shields"] == 1
     assert _dump(good)["has_shields"] == 1
     odd.SetMaxShields(0, 0.0)
@@ -358,7 +358,7 @@ def test_combat_stress_writes_the_k2_fields(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == 7

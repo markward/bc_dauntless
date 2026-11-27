@@ -47,6 +47,10 @@ ALLOWLIST = {
                             "MOUNT's paths, never reset (tests read deltas)",
     "test_pulse_module_script": "a stateless read (TEST ONLY): the launch "
                                 "cache's module_script",
+    "test_k1_compute": "one-shot (TEST ONLY): its take stand-in is consumed "
+                       "within the call; the stack it drives is emptied by "
+                       "reset()'s combat_compute_forget",
+    "test_k1_compute_stack": "a read (TEST ONLY) of THE K1 COMPUTE STACK",
     # The GIL probe's other entries: combat_gil_probe_arm(False) (listed)
     # clears the holds and the throw site too.
     "combat_gil_probe_hold": "cleared by combat_gil_probe_arm(False)",

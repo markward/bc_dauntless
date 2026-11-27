@@ -56,7 +56,7 @@ def test_missing_binding_raises_at_configure(monkeypatch):
     with pytest.raises(RuntimeError,
                        match="stale build.*combat_k1_begin_tractor"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         nc.k0_weapons([], DT)           # no entry makes it live (7a)
     monkeypatch.setattr(nc, "_h", None)
@@ -84,7 +84,7 @@ def test_each_subsystem_stage_binding_is_required(monkeypatch, name):
     assert name in nc.missing_bindings()
     with pytest.raises(RuntimeError, match="stale build.*" + name):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
 
 
 _K1_BINDINGS = ("combat_k1_begin_dumb", "combat_k1_begin_fire",
@@ -102,7 +102,7 @@ def test_each_k1_binding_is_required(monkeypatch, name):
     assert name in nc.missing_bindings()
     with pytest.raises(RuntimeError, match="stale build.*" + name):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
 
 
 class _Kinds:
@@ -126,11 +126,11 @@ def test_k1_record_shape_is_checked(monkeypatch):
     monkeypatch.setattr(nc, "_h", _Kinds(_h, {"DONE": 0, "RUN_PYTHON": 1}))
     with pytest.raises(RuntimeError, match="self-check.*RUN_PYTHON"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Kinds(_h, {"DONE": 0}))
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
 
 
 def test_failed_self_check_raises(monkeypatch):
@@ -140,7 +140,7 @@ def test_failed_self_check_raises(monkeypatch):
                         lambda a, b: math.nextafter(real(a, b), math.inf))
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         nc.k0_weapons([], DT)           # no entry makes it live (7a)
 
@@ -150,7 +150,7 @@ def test_conftest_reset_keeps_the_mirror_live(monkeypatch):
     fire control native."""
     from tests.conftest import _reset_leakable_engine_globals
     _reset_leakable_engine_globals()
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc._require_live()
 
 

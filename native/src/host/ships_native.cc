@@ -2882,4 +2882,18 @@ PyObject* setup_properties(PyObject* self, PyObject*) {
     Py_RETURN_NONE;
 }
 
+// py_refresh_refs(obj) as native code calls it (row_register.h's push_all; T20 slice
+// 20-Z): 0, or -1 with the error.
+int refresh_refs_c(PyObject* o) {
+    try {
+        PyObject* r = py_refresh_refs(nullptr, o);
+        if (r == nullptr) return -1;
+        Py_DECREF(r);
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+}
+
 }  // namespace dauntless::host::ships

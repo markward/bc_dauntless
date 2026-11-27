@@ -78,8 +78,8 @@ def test_the_frozen_k1_entry_calls_the_c_refresh():
     # The overlay reads the live name at the call, a patch included.
     with pytest.MonkeyPatch.context() as mp:
         mark = object()
-        mp.setattr(nc, "_k1_clocks", mark)
-        assert g["_k1_clocks"] is mark
+        mp.setattr(nc, "_require_live", mark)
+        assert g["_require_live"] is mark
 
 
 # ── tube_launch_params: the C port (I2-2) ──────────────────────────────────
@@ -506,3 +506,21 @@ def test_a_test_double_property_is_asked_by_attribute():
     cannon.SetProperty(Prop())
     assert _h.combat_dump(_h.handle_of(cannon))["module_ok"] == 1
     assert DISRUPTOR in _h.test_launch_cache()["pulse_modules"]
+
+
+def test_the_registration_push_pushes_a_pulse_cannons_launch():
+    """THE PUSH (row_register.h; C since T20 slice 20-Z): a pulse cannon's
+    launch parameters are pushed with its row, read through its
+    `_property` (the deleted native_combat._push_all's last statement). A
+    cannon given its property before configure() has no row until the
+    go-live's push, which reads the module (module_ok 1)."""
+    from engine.appc.properties import PulseWeaponProperty
+    from engine.appc.weapon_subsystems import PulseWeapon
+    prop = PulseWeaponProperty("Registered cannon")
+    prop.SetModuleName(DISRUPTOR)
+    nc._unconfigure()
+    cannon = PulseWeapon("Registered cannon")
+    cannon.SetProperty(prop)            # no row yet: nothing pushed
+    assert _h.handle_of(cannon) is None
+    nc.configure({})
+    assert _h.combat_dump(_h.handle_of(cannon))["module_ok"] == 1

@@ -117,7 +117,7 @@ def _arm_body(monkeypatch, ticks, noisy):
     with monkeypatch.context() as mp:
         scene = _Scene(mp, k1d.ORACLE)
         loop = game_loop.GameLoop()
-        assert scene.oracle and nc._enabled
+        assert scene.oracle and nc._h.combat_live()
         k1d._deterministic_loop(mp)
         for ship in scene.ships:
             hull = ship.GetHull()

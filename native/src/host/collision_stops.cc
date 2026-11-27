@@ -30,6 +30,7 @@
 #include "scenegraph/instance.h"
 #include "store_offmain.h"
 #include "sys_module.h"
+#include "row_register.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -325,8 +326,8 @@ void native_hit(const Side& s, PyObject* si, const py::tuple& args,
                 const py::dict& kw) {
     const py::object nc = module("engine.appc.native_combat");
     PyObject* ncd = PyModule_GetDict(nc.ptr());
-    // _require_live(): raises before configure().
-    if (item(ncd, "_enabled") != Py_True) nc.attr("_require_live")();
+    // THE LIVE FLAG (row_register.h): raises before configure().
+    if (dauntless::host::row_register::require_live() < 0) throw py::error_already_set();
     const int main = store_offmain::on_main_thread();
     if (main < 0) throw py::error_already_set();
     if (main == 0) {

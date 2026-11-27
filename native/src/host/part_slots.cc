@@ -27,6 +27,8 @@
 #include "method_table.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
+#include "row_register.h"
+#include "dev_log.h"
 
 namespace dauntless::host::part_slots {
 
@@ -44,7 +46,6 @@ using ks::global;
 using ks::own;
 using ks::Ref;
 
-const char* const kNC = "engine.appc.native_combat";
 
 // An interned name (callout.h; held for the process), borrowed.
 PyObject* nm(const char* s) {
@@ -141,11 +142,8 @@ Ref leaf_known(PyObject* ship) {
     return Ref();
 }
 
-// `_enabled is True` (native_combat's, read now).
-bool enabled() {
-    Ref en = global(ks::host().nc_d, nm("_enabled"));
-    return en.p == Py_True;
-}
+// The mirror live (THE LIVE FLAG, row_register.h; T20 slice 20-Z).
+bool enabled() { return dauntless::host::row_register::live(); }
 
 // bump_part_gen()'s body past its thread check.
 void bump_body() {
@@ -501,7 +499,7 @@ bool push_pose_table(PyObject* ship, std::int64_t h, int flag, PyObject* names_i
                 "a %U's pose table cannot be encoded (%R): nothing pushed, its part slots "
                 "stay stale",
                 cls.p, e.value().ptr()));
-            own(co::call_mod(kNC, "_log_once", {key.p, msg.p}));
+            if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
             st().unencodable.insert(h);
             // The slots resolved against the table last pushed must not read
             // fresh: the generation moves on.
@@ -704,7 +702,7 @@ void resolve(PyObject* ship) {
             "fire control: a %U's part resolution raised: its posed weapons do not fire until "
             "it resolves (retried every step)",
             cls.p));
-        own(co::call_mod(kNC, "_log_once", {key.p, msg.p}));
+        if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
     } else if (st().gen == gen) {  // nothing bumped while resolving
         st().resolved[h] = gen;
         st().pending.erase(h);

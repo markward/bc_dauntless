@@ -39,6 +39,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import damage_eligibility  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import once_log
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
@@ -134,11 +135,11 @@ def test_a_k3_build_with_asks_fails_the_self_check(monkeypatch):
     monkeypatch.setattr(nc, "_h", _K3Kinds(_h, {"DONE": 0, "ASK": 1}))
     with pytest.raises(RuntimeError, match="self-check.*K3"):
         nc.configure({})
-    assert not nc._enabled
+    assert not nc._h.combat_live()
     nc.reset()
     monkeypatch.setattr(nc, "_h", _h)
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
 
 
 # ── Native answers (§4.3) ────────────────────────────────────────────────────
@@ -256,7 +257,7 @@ def test_a_raising_view_offset_is_omitted_and_counted(monkeypatch):
         "resolve_hit": counts["k3_refusals"]["resolve_hit"]}, counts
     assert counts["k3_refusals"]["resolve_hit"] > 0, counts
     assert not _calls(nat, "hit"), nat.calls
-    assert ("k3_view_offset", "skipped") in nc._logged_once
+    assert ("k3_view_offset", "skipped") in once_log.keys()
 
 
 # ── Per-ship and per-torpedo refusals (§4.4, §4.6) ───────────────────────────
@@ -311,7 +312,7 @@ def test_torpedo_at_an_excluded_ship_flies_on(monkeypatch):
     assert row[2] == _hx(TGPoint3(-20.0, 10.0 + 60.0 * DT, 5.0))
     assert row[3] == _hx(TGPoint3(0.0, 60.0, 0.0))     # not turned
     assert _refusals(counts) == {"stale_ref": 1}, counts["k3_refusals"]
-    assert ("k3_refusal", "stale_ref") in nc._logged_once
+    assert ("k3_refusal", "stale_ref") in once_log.keys()
 
 
 def test_refused_hit_spends_the_torpedo(monkeypatch):
@@ -484,7 +485,7 @@ def test_k4_refusal_means_hull_only(monkeypatch):
             assert damage_eligibility.current() == frozenset()
             c = nc.counts()
             assert _nonzero(c["k4_refusals"]) == {"player": 1}, c
-            assert ("k4_refusal", "player") in nc._logged_once
+            assert ("k4_refusal", "player") in once_log.keys()
         finally:
             nc.clear_step()
             w.close()
@@ -528,4 +529,4 @@ def test_scan_exclusion_is_logged_once(monkeypatch):
     nat, counts = _native(monkeypatch, _at_vorcha_and_bop, 3,
                           ships=GALAXY_VORCHA + (BOP,), setup=_rowless_bop)
     assert _nonzero(counts["scan_excluded"]) == {"no_row": 3}, counts
-    assert ("scan_excluded", "no_row") in nc._logged_once
+    assert ("scan_excluded", "no_row") in once_log.keys()

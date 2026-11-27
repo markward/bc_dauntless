@@ -74,7 +74,7 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 def scene():
     """A Bird of Prey (rigged) and a Galaxy (no rig), one set, native on."""
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_authored_mount")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")

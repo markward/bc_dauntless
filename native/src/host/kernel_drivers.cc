@@ -33,10 +33,15 @@
 #include "part_slots.h"
 #include "native_base.h"
 #include "store_offmain.h"
+#include "dev_log.h"
 
 namespace dauntless::host::kernel_drivers {
 
 namespace {
+
+// The tractor stage's compute timer (compute_kernel; the deleted
+// native_combat.TIMER_TRACTORS read by name).
+constexpr int kTimerTractors = 11;
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -557,7 +562,7 @@ void k2_log_refusals(Host& h, PyObject* names) {
         Ref key = own(Py_BuildValue("(sO)", "k2_refusal", name.p));
         Ref text = text_of(kK2Text, name.p);
         Ref msg = own(PyUnicode_FromFormat("phasers: %S this tick (k2_refusal %S)", text.p, name.p));
-        call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+        if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
     }
     if (PyErr_Occurred()) throw py::error_already_set();
 }
@@ -569,14 +574,9 @@ void k2_log_refusals(Host& h, PyObject* names) {
 // _prof._enabled` is read here first (k1session's compute_exit's form).
 void compute_taken(Host& h, int k) {
     const ks::ComputeTaken t = ks::compute_take(k);
-    Ref prof = global(h.nc_d, nm("_prof"));
+    Ref prof = own(PyImport_ImportModule("engine.core.frame_profiler"));
     Ref where = own(PyObject_CallMethodNoArgs(prof.p, nm("open_scope")));
-    if (t.calls != 0 && !ks::profiler_off(h)) {
-        Ref kk = int_of(k);
-        Ref ms = own(PyFloat_FromDouble(t.ms));
-        Ref n = int_of(t.calls);
-        call_global(h.nc_d, nm("_compute_record"), {kk.p, where.p, ms.p, n.p});
-    }
+    if (t.calls != 0 && !ks::profiler_off(h)) ks::compute_record(h, k, where.p, t.ms, t.calls);
 }
 
 // ── The K2 run (run_k2 / _run_k2) ───────────────────────────────────────────
@@ -777,7 +777,7 @@ void k0_log_refusals(Host& h, PyObject* names) {
         Ref text = text_of(kK0Text, name.p);
         Ref msg = own(PyUnicode_FromFormat(
             "charging: %S -- not charged or reloaded this tick (k0_refusal %S)", text.p, name.p));
-        call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+        if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
     }
     if (PyErr_Occurred()) throw py::error_already_set();
 }
@@ -852,28 +852,6 @@ void k0_weapons(PyObject* ships_in, double dt) {
 
 // ── The tractor force step (tractor_force_step) ─────────────────────────────
 
-// site_compute_taken(k): the environment stage's released compute, timer
-// `k`, to the profiler as `<row>` under its home scope, else `<row>@<scope>`.
-void site_compute_taken(Host& h, PyObject* k_obj) {
-    const std::int64_t k = as_i64(k_obj);
-    const ks::ComputeTaken t = ks::compute_take(static_cast<int>(k));
-    if (t.calls == 0) return;
-    Ref prof = global(h.nc_d, nm("_prof"));
-    Ref enabled = own(PyObject_GetAttr(prof.p, nm("_enabled")));
-    if (!truth(enabled.p)) return;
-    Ref where = own(PyObject_CallMethodNoArgs(prof.p, nm("open_scope")));
-    Ref rows = own(PyObject_GetAttr(prof.p, nm("COMPUTE_ROWS")));
-    Ref row = own(PyObject_GetItem(rows.p, k_obj));
-    Ref homes = global(h.nc_d, nm("_SITE_HOME"));
-    Ref home = own(PyObject_GetItem(homes.p, k_obj));
-    const int eq = PyObject_RichCompareBool(where.p, home.p, Py_EQ);
-    if (eq < 0) throw py::error_already_set();
-    Ref name = eq == 1 ? borrow(row.p) : own(PyUnicode_FromFormat("%S@%S", row.p, where.p));
-    Ref ms = own(PyFloat_FromDouble(t.ms));
-    Ref n = int_of(t.calls);
-    own(PyObject_CallMethodObjArgs(prof.p, nm("record"), name.p, ms.p, n.p, nullptr));
-}
-
 // tractor_force_step(ships, dt).
 void tractor_step(PyObject* ships, double dt) {
     dauntless::host::store_offmain::require_main("combat_tractor_force");
@@ -906,24 +884,22 @@ void tractor_step(PyObject* ships, double dt) {
         }
         if (PyErr_Occurred()) throw py::error_already_set();
     }
-    Ref timer = global(h.nc_d, nm("TIMER_TRACTORS"));
     py::tuple r = with_finally(
         [&] {
             return ks::kernel(
                 [&] { return dauntless::host::kbind::tractor_force_step(handles, dt); });
         },
-        [&] { site_compute_taken(h, timer.p); });
+        [&] { ks::site_compute_taken(h, kTimerTractors); });
     const bool skipped = truth(py::object(r[3]).ptr());
     const std::int64_t native_row_less = as_i64(py::object(r[4]).ptr());
     r = py::tuple();
     Ref why = own(PyUnicode_FromString("tractor_row"));
     Ref msg = own(PyUnicode_FromString("a ship with no mirror row: its tractor moves nothing"));
-    for (std::int64_t i = 0; i < row_less + native_row_less; ++i)
-        call_global(h.nc_d, nm("_k1_no_fire"), {why.p, msg.p});
+    for (std::int64_t i = 0; i < row_less + native_row_less; ++i) ks::k1_no_fire(why.p, msg.p);
     if (skipped) {
         Ref key = own(PyUnicode_FromString("tractor_force_skipped"));
         Ref text = own(PyUnicode_FromString("a tractor the mirror cannot name moved nothing"));
-        call_global(h.nc_d, nm("_log_once"), {key.p, text.p});
+        if (dauntless::host::dev_log::log_once(key.p, text.p) < 0) throw py::error_already_set();
     }
 }
 
@@ -986,6 +962,34 @@ py::dict iids_state(py::object set) {
 }  // namespace
 
 void install(py::module_& m) {
+    // The compute timers' indices (compute_kernel; T20 slice 20-Z: native_
+    // combat's TIMER_* names are these).
+    m.attr("TIMER_CLOAK") = 7;
+    m.attr("TIMER_WARP_STATES") = 8;
+    m.attr("TIMER_NEBULA") = 9;
+    m.attr("TIMER_RADIATION") = 10;
+    m.attr("TIMER_TRACTORS") = kTimerTractors;
+    m.attr("TIMER_COLLISIONS") = 12;
+    m.attr("TIMER_PROX_REPORT") = 13;
+    m.def("combat_site_compute_taken", [](int k) { ks::site_compute_taken(ks::host(), k); },
+          py::arg("k"),
+          "An environment stage's binding call is over (or raised): its released compute, "
+          "timer k (7-13), to the frame profiler under the stage's home scope, else "
+          "`<row>@<scope>` (kernel_session.h; native_combat.site_compute_taken is this).");
+    m.def("combat_compute_forget", [] { ks::compute_forget(); },
+          "reset()'s: compute timers 0-4 and 7-13 drained and THE K1 COMPUTE STACK emptied "
+          "(kernel_session.h). Main thread only.");
+    m.def("test_k1_compute",
+          [](bool enter, std::optional<std::pair<double, std::int64_t>> take) {
+              std::optional<ks::ComputeTaken> t;
+              if (take) t = ks::ComputeTaken{take->first, take->second};
+              ks::test_k1_compute(enter, t);
+          },
+          py::arg("enter"), py::arg("take") = py::none(),
+          "TEST ONLY: a K1 session's compute enter (True) or exit, its timer's take "
+          "replaced by (ms, calls) for that one call when given (kernel_session.h).");
+    m.def("test_k1_compute_stack", [] { return ks::k1_compute_stack(); },
+          "TEST ONLY: THE K1 COMPUTE STACK, [(scope, ms, calls)] per open K1 session.");
     m.def("combat_k0_weapons",
           [](py::handle ships, double dt) { k0_weapons(ships.ptr(), dt); }, py::arg("ships"),
           py::arg("dt"),

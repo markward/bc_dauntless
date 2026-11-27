@@ -24,6 +24,7 @@
 #include "properties_native.h"
 #include "store_offmain.h"
 #include "weapons_native.h"
+#include "row_register.h"
 
 namespace dauntless::host::launch_cache {
 
@@ -565,8 +566,7 @@ void refresh_stale_launches_body(Host& h) {
 // cache as it stands (resolving nothing); the window closed after.
 void close_window_body(Host& h) {
     if (st().stale) {
-        Ref en = global(h.nc_d, nm("_enabled"));
-        if (en.p == Py_True) {
+        if (dauntless::host::row_register::live()) {
             Ref rows = row_objects();
             const Py_ssize_t n = PyList_GET_SIZE(rows.p);
             for (Py_ssize_t i = 0; i < n; ++i) {

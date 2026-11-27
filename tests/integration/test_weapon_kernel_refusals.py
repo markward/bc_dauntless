@@ -132,7 +132,7 @@ def test_stock_blocker_scene_reaches_no_handback():
     ship_death.reset()
     object_lifetime.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     others = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     aset = App.SetClass_Create()

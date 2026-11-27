@@ -23,6 +23,7 @@
 #include "native_base.h"
 #include "objects_native.h"
 #include "store_offmain.h"
+#include "row_register.h"
 
 namespace dauntless::host::torpedoes {
 
@@ -1380,18 +1381,11 @@ int entry_main_only(const char* fn) {
 // projectiles._active, read at call time (a test replaces it). NEW.
 PyObject* active() { return mod_attr(kProj, "_active"); }
 
-// native_combat's mirror flags, read at call time: `_enabled is True` (the
-// rows exist only while the mirror is live) and available().
-int mirror_live() {
-    Ref e(mod_attr("engine.appc.native_combat", "_enabled"));
-    if (!e) return -1;
-    return e.get() == Py_True ? 1 : 0;
-}
-int bindings_available() {
-    Ref r(mcall("engine.appc.native_combat", "available", {}));
-    if (!r) return -1;
-    return PyObject_IsTrue(r.get());
-}
+// THE LIVE FLAG (row_register.h; T20 slice 20-Z), read at call time: the
+// rows exist only while the mirror is live, and a row's values are parked
+// only then (the deleted native_combat._enabled / available() reads).
+int mirror_live() { return dauntless::host::row_register::live() ? 1 : 0; }
+int bindings_available() { return mirror_live(); }
 
 // An int64 argument the deleted pybind call took: TypeError for anything
 // else, as its argument conversion. 0, or -1.

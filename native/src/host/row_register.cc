@@ -15,6 +15,12 @@
 #include <vector>
 
 #include "callout.h"
+#include "ships_native.h"
+#include "set_frames.h"
+#include "objects_native.h"
+#include "mirror_globals.h"
+#include "launch_cache.h"
+#include "class_facts.h"
 #include "combat_drain.h"
 #include "combat_write_apply.h"  // rowobj: THE ROW OBJECT TABLE
 #include "cxx_errors.h"
@@ -38,7 +44,14 @@ namespace {
 
 namespace cb = dauntless::combat;
 
-constexpr const char* kNativeCombat = "engine.appc.native_combat";
+
+// THE LIVE FLAG (row_register.h): false until configure()'s go-live.
+bool g_live = false;
+
+// configure()'s error (the deleted native_combat._require_live's text).
+constexpr const char* kNotConfigured =
+    "native combat: configure() has not run (it runs in setup_sdk, before the first "
+    "load); every native entry needs the mirror live";
 
 // combat_kinds' names, in Kind order (host_bindings.cc holds the same list).
 constexpr const char* kKindNames[] = {"Object", "Subsystem", "Property", "Set", "Profile",
@@ -176,21 +189,74 @@ std::vector<std::pair<py::object, py::object>> snapshot() {
 
 // ── The row ─────────────────────────────────────────────────────────────────
 
-// A callout's result, dropped: 0, or -1 with its error.
-int done(PyObject* r) {
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
-}
 
-// `native_combat._push_all(obj, h)`, read now (a test's patch is obeyed;
-// the slices that port its parts empty it). 0 or -1.
+// THE PUSH (the deleted native_combat._push_all and _push_extras, statement
+// for statement; T20 slice 20-Z): what row `h` of `obj` holds that is no
+// record member. The TEST-ONLY observer, then the fault point
+// "register.push" (a raise there is the push's own), first. 0, or -1.
+// THE PUSH's TEST-ONLY observer (register_set_push_observer): fn(obj,
+// h) at every push, before the fault point.
+PyObject* g_push_observer = nullptr;
+
 int push_all(PyObject* obj, std::int64_t h) {
-    PyObject* hv = PyLong_FromLongLong(h);
-    if (hv == nullptr) return -1;
-    const int rc = done(callout::call_mod(kNativeCombat, "_push_all", {obj, hv}));
-    Py_DECREF(hv);
-    return rc;
+    if (g_push_observer != nullptr) {
+        PyObject* fn = Py_NewRef(g_push_observer);  // the call may clear it
+        PyObject* hv = PyLong_FromLongLong(h);
+        PyObject* r = hv == nullptr ? nullptr : PyObject_CallFunctionObjArgs(fn, obj, hv, nullptr);
+        Py_XDECREF(hv);
+        Py_DECREF(fn);
+        if (r == nullptr) return -1;
+        Py_DECREF(r);
+    }
+    try {
+        cxx_errors::fault_point("register.push");
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
+    // _push_extras: the row's class facts first (class_facts.h, in the
+    // deleted `_flags` loop's place; G5a review X carry).
+    if (class_facts::write(obj, h) < 0) return -1;
+    const cb::Kind k = cb::Mirror::kind_of(h);
+    const bool ai = k == cb::Kind::AiNode || k == cb::Kind::Condition;
+    if (!ai) {
+        if (k == cb::Kind::Object) {
+            // Articulation's inputs: the severed parts, and the player
+            // handle when this row is the player's.
+            if (part_slots::push_art_detached_c(obj) < 0) return -1;
+            PyObject* player = mirror_globals::player_current_c();
+            if (player == nullptr) return -1;
+            const bool is_player = player == obj;
+            Py_DECREF(player);
+            if (is_player && native_base::handle_of(obj) >= 0 &&
+                mirror_globals::push_player_c() < 0)
+                return -1;
+        } else if (k == cb::Kind::Set) {
+            // The set's contact ids, then its frames.
+            if (set_index::write_contacts(obj) < 0) return -1;
+            if (set_frames::push_set_frame_c(obj) < 0) return -1;
+        } else if (k == cb::Kind::Ammo) {
+            if (launch_cache::push_ammo_c(obj) < 0) return -1;
+        }
+    }
+    // The handles a record's references re-derive from their kept
+    // referents (now that every pending row exists, Sets first).
+    if (native_base::handle_of(obj) >= 0 && !ai) {
+        if (k == cb::Kind::Object) {
+            if (objects::refresh_containing_set_c(obj) < 0) return -1;
+            if (ships::refresh_refs_c(obj) < 0) return -1;
+        } else if (k == cb::Kind::Subsystem) {
+            if (subsystems::refresh_refs_c(obj) < 0) return -1;
+        }
+    }
+    // A pulse cannon's projectile module, read through its `_property`
+    // (after the references: it reads its row's).
+    if (native_base::handle_of(obj) >= 0 && !ai && k == cb::Kind::Subsystem) {
+        const int wk = class_facts::weapon_kind(reinterpret_cast<PyObject*>(Py_TYPE(obj)));
+        if (wk < 0 && PyErr_Occurred()) return -1;
+        if (wk == 6 && launch_cache::push_pulse_c(obj) < 0) return -1;
+    }
+    return 0;
 }
 
 // The part state's registration (part_slots.h; T20 slice 20-I3a: the
@@ -345,13 +411,8 @@ PyObject* native_register(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         Py_DECREF(tn);
         return nullptr;
     }
-    // The mirror live? `native_combat._enabled`, read now: nothing but
-    // exactly True is live.
-    PyObject* enabled = callout::mod_attr(kNativeCombat, "_enabled");
-    if (enabled == nullptr) return nullptr;
-    const bool live = enabled == Py_True;
-    Py_DECREF(enabled);
-    if (!live) {
+    // The mirror live? THE LIVE FLAG.
+    if (!g_live) {
         if (defer(obj, kind) < 0) return nullptr;
         Py_RETURN_NONE;
     }
@@ -418,9 +479,72 @@ void push_pending(const py::list& in) {
     }
 }
 
+// combat_live_write(flag): THE MAIN-THREAD RULE first.
+PyObject* py_set_live(PyObject*, PyObject* flag) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "combat_live_write: off the main thread (the main thread); the "
+                        "live flag is unchanged");
+        return nullptr;
+    }
+    if (!PyBool_Check(flag)) {
+        PyErr_Format(PyExc_TypeError, "combat_live_write(flag): a bool, not %.100s",
+                     Py_TYPE(flag)->tp_name);
+        return nullptr;
+    }
+    g_live = flag == Py_True;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_live(PyObject*, PyObject*) { return PyBool_FromLong(g_live ? 1 : 0); }
+
+PyObject* py_set_push_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1) {
+        PyErr_SetString(PyExc_TypeError, "register_set_push_observer(fn_or_None=None)");
+        return nullptr;
+    }
+    PyObject* fn = nargs == 1 ? args[0] : Py_None;
+    PyObject* prev = g_push_observer != nullptr ? g_push_observer : Py_NewRef(Py_None);
+    g_push_observer = fn == Py_None ? nullptr : Py_NewRef(fn);
+    return prev;
+}
+
+PyObject* py_require_live(PyObject*, PyObject*) {
+    if (require_live() < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef g_live_defs[] = {
+    {"combat_live", cxx_errors::meth<&py_live>(), METH_NOARGS,
+     "THE LIVE FLAG (row_register.h): the mirror is live (configure() made it so)."},
+    {"combat_live_write", cxx_errors::meth<&py_set_live>(), METH_O,
+     "combat_live_write(flag): THE LIVE FLAG written (configure()'s go-live, "
+     "_unconfigure). Off the main thread: RuntimeError, unchanged; a non-bool: TypeError."},
+    {"combat_require_live", cxx_errors::meth<&py_require_live>(), METH_NOARGS,
+     "RuntimeError naming configure() unless the mirror is live (THE LIVE FLAG; "
+     "native_combat._require_live is this function)."},
+    {"register_set_push_observer", cxx_errors::meth<&py_set_push_observer>(),
+     METH_FASTCALL,
+     "TEST ONLY: fn(obj, h) at every registration push, before its fault point "
+     "(row_register.h THE PUSH); None "
+     "or no argument clears it. Returns the previous one."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 }  // namespace
 
+bool live() { return g_live; }
+
+int require_live() {
+    if (g_live) return 0;
+    PyErr_SetString(PyExc_RuntimeError, kNotConfigured);
+    return -1;
+}
+
 void install(py::module_& m) {
+    if (PyModule_AddFunctions(m.ptr(), g_live_defs) < 0) throw py::error_already_set();
     m.add_object("native_register",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &g_register_def, nullptr, m.attr("__name__").ptr())));

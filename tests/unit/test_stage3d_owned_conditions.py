@@ -112,7 +112,7 @@ def test_get_critical_reads_an_int_as_before_3d(configured):
     if not configured:
         nc._unconfigure()
     sub = ShipSubsystem("Crit")
-    assert nc._enabled is configured
+    assert nc._h.combat_live() is configured
     for v, want in ((0, 0), (1, 1), (True, 1), (2, 1), (0.0, 0)):
         sub.SetCritical(v)
         got = sub.GetCritical()

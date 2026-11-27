@@ -37,7 +37,7 @@ from tests.helpers import obj_members  # noqa: E402
 def _switch():
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     yield
     nc.reset()
 

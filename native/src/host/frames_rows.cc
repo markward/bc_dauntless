@@ -31,6 +31,7 @@
 #include "objects_native.h"
 #include "store_offmain.h"
 #include "sys_module.h"
+#include "dev_log.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -102,13 +103,15 @@ std::int64_t live_set_row(PyObject* s) {
 // A refused offset (T20 slice 20-Xb X-2, Ruling T20-26): a set with no
 // live Set row, or whose row frame is unresolved, gets no Python call any
 // more (every App Set has a row, Task 8: a row-less side is a test double).
-// Counted in `rowless_offsets`; ONE log line per reason (native_combat.
-// _log_once by name). nullopt: no shared frame.
+// Counted in `rowless_offsets`; ONE log line per reason (THE ONCE TABLE,
+// dev_log.h; T20 slice 20-Z). nullopt: no shared frame.
 std::optional<cb::Vec3> refuse(const char* reason, const char* text,
                                std::int64_t& rowless_offsets) {
     ++rowless_offsets;
     const py::object key = py::make_tuple("frame_offset_refused", reason);
-    sys_module("engine.appc.native_combat").attr("_log_once")(key, py::str(text));
+    const py::str msg(text);
+    if (dauntless::host::dev_log::log_once(key.ptr(), msg.ptr()) < 0)
+        throw py::error_already_set();
     return std::nullopt;
 }
 

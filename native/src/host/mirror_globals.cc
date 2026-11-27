@@ -18,11 +18,13 @@
 
 #include "articulation_native.h"
 #include "callout.h"
+#include "cxx_errors.h"
 #include "dauntless/combat/mirror.h"
 #include "dev_log.h"
 #include "kernel_session.h"
 #include "native_base.h"
 #include "store_offmain.h"
+#include "row_register.h"
 
 namespace dauntless::host::mirror_globals {
 
@@ -105,13 +107,11 @@ std::int64_t player_handle() {
 }
 
 // push_player(): THE MAIN-THREAD RULE first; nothing before configure()
-// (native_combat._enabled is True, by name); the player's handle into the
-// mirror's player global (-1 or an Object row's handle).
+// (THE LIVE FLAG, row_register.h); the player's handle into the mirror's
+// player global (-1 or an Object row's handle).
 void push_player() {
     main_only("push_player");
-    Ref nc = own(co::module("engine.appc.native_combat"));
-    Ref enabled = attr(nc.p, "_enabled");
-    if (enabled.p != Py_True) return;
+    if (!dauntless::host::row_register::live()) return;
     const std::int64_t h = player_handle();
     if (h != -1 && (h < 0 || cb::Mirror::kind_of(h) != cb::Kind::Object)) {
         PyErr_SetString(PyExc_ValueError, "push_player: not an Object handle or -1");
@@ -397,9 +397,7 @@ std::uint64_t g_pushes = 0;
 void push_globals() {
     main_only("push_globals");
     g_pushes += 1;
-    Ref nc = own(co::module("engine.appc.native_combat"));
-    Ref enabled = attr(nc.p, "_enabled");
-    if (enabled.p != Py_True) return;
+    if (!dauntless::host::row_register::live()) return;
     Ref g = read_globals();
     store_globals(py::reinterpret_borrow<py::dict>(g.p));
 }
@@ -456,7 +454,7 @@ void install(py::module_& m) {
     m.def("player_current",
           [] { return py::reinterpret_steal<py::object>(current_player().release()); },
           "The current game's player, from its `_player` field (never GetPlayer: the Appc "
-          "contract), or None (native_combat._push_extras' test).");
+          "contract), or None (row_register.h THE PUSH's player test).");
     m.def("test_globals_pushes", [] { return g_pushes; },
           "TEST-ONLY: push_globals' bodies entered past the thread check, since the process "
           "began (compare deltas).");
@@ -465,6 +463,25 @@ void install(py::module_& m) {
           "TEST-ONLY: THE GLOBALS TABLE's keys in its read order (\"%d\" patterns for the "
           "enumerated rows), or with rows its rows (op, bound name, attribute, key, length "
           "key), from the static table.");
+}
+
+PyObject* player_current_c() {
+    try {
+        return current_player().release();
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return nullptr;
+    }
+}
+
+int push_player_c() {
+    try {
+        push_player();
+        return 0;
+    } catch (...) {
+        cxx_errors::set_from_current();
+        return -1;
+    }
 }
 
 }  // namespace dauntless::host::mirror_globals

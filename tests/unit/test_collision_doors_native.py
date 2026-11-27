@@ -366,10 +366,12 @@ def test_a_chunk_released_by_the_parse_is_refused_not_written(door):
 
 def test_a_raising_apply_is_reported_with_its_typed_site(monkeypatch):
     a, _b = _pair()
+    from tests.helpers import once_log
     reported = []
-    monkeypatch.setattr(nc, "_queued_push_raised",
-                        lambda site, label, e: reported.append(
-                            (site, label, type(e).__name__)))
+    # The drain's report is C (combat_drain.cc queued_push_raised; T20 slice
+    # 20-Z): its one line is keyed (site, label) in THE ONCE TABLE.
+    once_log.observe(monkeypatch, lambda key, msg: reported.append(
+        key + (msg.split(": ")[1].split("(")[0],)))
 
     class _Bad:
         def __bool__(self):

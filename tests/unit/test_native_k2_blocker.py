@@ -136,7 +136,7 @@ class Scene:
     def __init__(self, native, tag):
         nc.reset()
         nc.configure({})
-        assert nc._enabled
+        assert nc._h.combat_live()
         self.native = native
         self.tag = tag
         self.set = App.SetClass_Create()

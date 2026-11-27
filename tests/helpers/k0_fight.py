@@ -78,7 +78,7 @@ class World:
         nc.reset()
         if native:
             nc.configure({})
-            assert nc._enabled
+            assert nc._h.combat_live()
         self.native = native
         self.mp = mp
         # The game clock itself (plan P2): the K1 session reads it in C.

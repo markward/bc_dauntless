@@ -75,7 +75,7 @@ class World:
 @pytest.fixture
 def world():
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     w = World()
     w.set = App.SetClass_Create()
     App.g_kSetManager.AddSet(w.set, "native_beam_geometry")

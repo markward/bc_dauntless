@@ -46,7 +46,7 @@ def _switch():
     App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
-    assert nc._enabled
+    assert nc._h.combat_live()
     nc.torpedo_table_rebuild(projectiles._active)
     if _h.combat_k3_open():
         _h.combat_k3_abandon()

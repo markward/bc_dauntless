@@ -129,23 +129,25 @@ def test_a_nested_k1_session_reports_only_its_own_compute(monkeypatch):
     takes = iter([(1.0, 2),     # the outer session's, banked at nesting
                   (0.5, 1),     # the inner session's own, at its end
                   (0.25, 1)])   # the outer's after the inner returned
-    monkeypatch.setattr(_h, "combat_compute_take", lambda k: next(takes))
     fp.set_enabled(True, native=False)
     fp.begin_frame()
     fp.mark("sim")
     with fp.scope("cb.held_weapons"):
-        nc._k1_compute_enter()
+        # THE K1 COMPUTE STACK is C (kernel_session.h; T20 slice 20-Z): each
+        # take stood in for by the next of `takes` (the first enter takes
+        # nothing: no session encloses it).
+        _h.test_k1_compute(True)
         with fp.scope("fx"):
-            nc._k1_compute_enter()
-            nc._k1_compute_exit()
-        nc._k1_compute_exit()
+            _h.test_k1_compute(True, next(takes))
+            _h.test_k1_compute(False, next(takes))
+        _h.test_k1_compute(False, next(takes))
     fp.end_frame()
     assert fp._last_raw["k1.compute"] == pytest.approx(1.25)
     assert fp.calls()["k1.compute"] == 3
     assert fp.parents()["k1.compute"] == "cb.held_weapons"
     assert fp._last_raw["k1.compute@fx"] == pytest.approx(0.5)
     assert fp.parents()["k1.compute@fx"] == "fx"
-    assert nc._k1_compute == []
+    assert _h.test_k1_compute_stack() == []
 
 
 # ── The profiler rows, in a headless fight ──────────────────────────────────

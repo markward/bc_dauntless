@@ -23,6 +23,7 @@ import pytest
 
 import _dauntless_host as _h
 from engine.appc import native_combat as nc
+from tests.helpers.live_flag import LIVE
 
 
 @contextlib.contextmanager
@@ -249,7 +250,7 @@ def test_the_whole_call_queues_raise_before_configure_off_main(
     ship, sensor = _real_ship()
     nc.configure({})
     try:
-        monkeypatch.setattr(nc, "_enabled", False)
+        monkeypatch.setattr(LIVE, "live", False)
         pending = len(nc.pending_pushes())
         off0 = nc.damage_python_calls()["off_main"]
         with _off_main(monkeypatch):
@@ -302,7 +303,7 @@ def test_an_off_main_add_damage_checks_configure_before_it_reads_the_point(
         y = z = 0.0
 
     try:
-        monkeypatch.setattr(nc, "_enabled", False)
+        monkeypatch.setattr(LIVE, "live", False)
         with _off_main(monkeypatch):
             with pytest.raises(RuntimeError, match="configure"):
                 ship.AddDamage(Point(), 0.5, 40.0)

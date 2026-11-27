@@ -292,7 +292,8 @@ def test_the_prescan_never_reads_the_mirror_flag():
     seen = _Seen()
 
     def flag_off(w, mp):
-        mp.setattr(nc, "_enabled", None)
+        from tests.helpers.live_flag import LIVE
+        mp.setattr(LIVE, "live", False)
     fire_diff.run("engine", _build("phaser", flag_off),
                   _act("phaser", seen=seen))
     assert not any(seen.counts.values()), seen.counts

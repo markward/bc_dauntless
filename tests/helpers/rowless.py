@@ -48,7 +48,7 @@ from tests.helpers import ship_members
 
 
 def forget_row(*objs, pending_ok: bool = False) -> None:
-    assert nc._enabled, (
+    assert nc._h.combat_live(), (
         "forget_row: configure() has not run; it re-registers every object "
         "and configures again at the end (native_combat.configure() first)")
     nc.drain()

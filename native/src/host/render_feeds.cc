@@ -28,6 +28,7 @@
 #include "store_offmain.h"
 #include "torpedoes_native.h"
 #include "vfx_bindings.h"
+#include "dev_log.h"
 
 namespace dauntless::host::render_feeds {
 
@@ -155,7 +156,7 @@ void log_skip(Host& h, const char* feed, PyObject* why) {
                             "%s: an item the mirror cannot answer was skipped (%S); the rest of "
                             "the frame is drawn",
                             feed, why));
-    call_global(h.nc_d, nm("_log_once"), {key.p, msg.p});
+    if (dauntless::host::dev_log::log_once(key.p, msg.p) < 0) throw py::error_already_set();
 }
 
 // _count_skips(table, got, feed): each {reason: n} of `got` added into `t`

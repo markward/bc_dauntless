@@ -43,6 +43,7 @@ pytestmark = pytest.mark.skipif(
 from engine import host_io, host_loop  # noqa: E402
 from engine.appc import combat, hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import once_log
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers import k2_rest_scenes as scenes  # noqa: E402
@@ -297,7 +298,7 @@ def test_an_unpresentable_rest_is_logged_once(monkeypatch, capsys):
     that indexes no intensity, written past the setter's clamp) is counted
     k2_present_unpresentable and named by ONE stderr line, the first time
     since the counts' reset, through the K2 refusals' log."""
-    nc._logged_once.discard(("k2_refusal", "k2_present_unpresentable"))
+    once_log.forget()
 
     def before_drain(run):
         if run.w.n == 1:        # ticks 2 and 3 rest at level 5

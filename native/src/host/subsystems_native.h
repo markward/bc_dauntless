@@ -332,4 +332,8 @@ PyObject* children_tuple(PyObject* self);
 int is_subsystem(PyObject* o);
 }  // namespace shared
 
+// The object_refresh_containing_set / ship_refresh_refs /
+// subsystem_refresh_refs binding's body: 0, or -1 with the error.
+int refresh_refs_c(PyObject* o);
+
 }  // namespace dauntless::host::subsystems

@@ -69,6 +69,10 @@ PyObject* system_named(std::int64_t profile);
 // py::error_already_set (an unhashable system).
 std::int64_t profile_of(PyObject* system);
 
+// push_set_frame(set) (the set_frame_push binding's body: queued off the
+// main thread): 0, or -1 with the error.
+int push_set_frame_c(PyObject* set);
+
 void install(pybind11::module_& m);
 
 }  // namespace dauntless::host::set_frames

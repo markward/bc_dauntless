@@ -118,16 +118,13 @@ auto with_finally(Body&& body, Finally&& finally_) -> decltype(body()) {
 }
 
 struct Host {
-    PyObject* nc_d;     // native_combat's globals (the module is held)
     PyObject* sm_d;     // engine.core.step_memo's
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
     PyObject *s_enabled;
     PyObject *s_App, *s_g_kUtopiaModule;
     PyObject *s_GetGameTime, *s_game_time, *s_depth;
-    PyObject *s_active, *s_k1_compute, *s_k1_compute_enter;
-    PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
-    PyObject *s_k1_log_kernel_no_fires, *s_k1_no_fire;
+    PyObject *s_active, *s_open_scope;
     PyObject *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
     PyObject *s_TGPoint3, *s_x, *s_y, *s_z;
@@ -155,7 +152,7 @@ std::int64_t as_handle(PyObject* slot);
 // ── The entry (_k1_entry) ─────────────────────────────────────────────────
 
 // The mirror configured, or RuntimeError naming configure() (Stage 7a spec
-// §2.4): native_combat._require_live's text, `_enabled` read in place.
+// §2.4): THE LIVE FLAG's check (row_register.h; T20 slice 20-Z).
 void require_configured(Host& h);
 
 // Whether the entry calls THE DRAIN (combat_drain.h, its C): a recorded row
@@ -232,9 +229,47 @@ ComputeTaken compute_take(int kernel);
 // frame_profiler._enabled is exactly False.
 bool profiler_off(Host& h);
 
-// _k1_compute_enter / _k1_compute_exit (spec B12).
+// _k1_compute_enter / _k1_compute_exit (spec B12): THE K1 COMPUTE STACK,
+// C since T20 slice 20-Z (one [scope, ms, calls] per open K1 session).
 void compute_enter(Host& h);
 void compute_exit(Host& h);
+
+// The deleted native_combat._compute_record(k, where, ms, n): `if n and
+// frame_profiler._enabled`, `k<k>.compute` under the kernel's home scope
+// (K0-K4), else `k<k>.compute@<where>`.
+void compute_record(Host& h, int k, PyObject* where, double ms, std::int64_t n);
+
+// The deleted native_combat.site_compute_taken(k) (an environment stage's
+// timer 7-13, to the profiler under its home scope, else `<row>@<scope>`).
+void site_compute_taken(Host& h, int k);
+
+// reset()'s: timers 0-4 and 7-13 drained, THE K1 COMPUTE STACK emptied.
+// THE MAIN-THREAD RULE first.
+void compute_forget();
+
+// TEST ONLY: THE K1 COMPUTE STACK as [(scope, ms, calls)], copied first.
+pybind11::list k1_compute_stack();
+
+// TEST ONLY: compute_enter (enter) or compute_exit, the K1 timer's take
+// replaced by `take` for that one call when given (the real timer still
+// read and zeroed). Nothing is left armed after the call.
+void test_k1_compute(bool enter, std::optional<ComputeTaken> take);
+
+// THE DRIVER'S NO-FIRES (T20 slice 20-Z; fire control native only, R2, R3):
+// a no-fire this driver found, not the kernel -- `why` one of "no_row",
+// "unnamed_target", "sdk_can_fire", "tractor_row" (KeyError else) --
+// counted and logged once per why through THE ONCE TABLE.
+void k1_no_fire(PyObject* why, PyObject* message);
+
+// The kernel's no-fire whys counted for the first time (a DONE record's
+// no_fire_new): one line each.
+void k1_log_kernel_no_fires(PyObject* names);
+
+// The driver's counts summed into combat_k1_counts()'s k1_no_fire dict
+// (`why[k] = why.get(k, 0) + n` for each, in order), and their reset
+// (combat_k1_reset_counts).
+void k1_py_no_fire_into(PyObject* why_dict);
+void k1_py_no_fire_reset();
 
 // ── The session's deferral (effect_queue.session / session_ended) ─────────
 

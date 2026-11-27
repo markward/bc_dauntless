@@ -30,7 +30,7 @@ def step_motion(ship, dt: float) -> None:
     import _dauntless_host as _h
 
     from engine.appc import native_combat, native_motion
-    assert native_combat._enabled, (
+    assert native_combat._h.combat_live(), (
         "configure() has not run (native_combat.configure())")
     handle = _h.handle_of(ship)
     handle = -1 if handle is None else handle

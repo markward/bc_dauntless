@@ -387,6 +387,13 @@ def _rigged(name="Rigged"):
 
 
 def _spy(monkeypatch, module, name, see):
+    if (module, name) == ("engine.appc.native_combat", "_log_once"):
+        # THE ONCE TABLE is C (dev_log.h; T20 slice 20-Z): its TEST-ONLY
+        # observer sees every call, then the body runs.
+        from tests.helpers import once_log
+        log = []
+        once_log.observe(monkeypatch, lambda *args: log.append(see(*args)))
+        return log
     import importlib
     mod = importlib.import_module(module)
     real = getattr(mod, name)

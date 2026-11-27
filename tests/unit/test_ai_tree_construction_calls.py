@@ -90,6 +90,7 @@ from engine.appc import ai
 from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
+from tests.helpers import oracle_push_all
 import _dauntless_host as _host  # the real one (`nc._h` is recorded)
 from tests.helpers import oracle_class_facts
 from tests.helpers import sdk_ai_world
@@ -422,14 +423,29 @@ def _build_fed_attack(monkeypatch):
         finally:
             if not (rowless and handle_of(obj) is not None):
                 rec.calls.remove(entry)         # it made no row
-            elif kind == "Object":
-                # The part bookkeeping's leaf read as C made it, observed at
-                # the call (T20 slice 20-Xb fix round 1; 20-I3b review Y
-                # M-5): the leaf it read, and whether it marked the row
-                # pending (registered_c: pending iff the leaf is known).
-                h = handle_of(obj)
-                entry[2] = (rec._real.test_part_leaf_known(obj),
-                            h in rec._real.test_part_state()["pending"])
+            else:
+                if kind == "Object":
+                    # The part bookkeeping's leaf read as C made it,
+                    # observed at the call (T20 slice 20-Xb fix round 1;
+                    # 20-I3b review Y M-5): the leaf it read, and whether it
+                    # marked the row pending (registered_c: pending iff the
+                    # leaf is known).
+                    h = handle_of(obj)
+                    entry[2] = (rec._real.test_part_leaf_known(obj),
+                                h in rec._real.test_part_state()["pending"])
+                # THE PUSH is C since T20 slice 20-Z (row_register.h): its
+                # calls no longer pass through `_h`. The deleted Python's
+                # calls are put back where it made them, right after the
+                # registration: its frozen copy (tests/helpers/
+                # oracle_push_all.py) re-pushed through the recorder (every
+                # push is idempotent on a pushed row:
+                # test_subsystem_stage_events re-push pin).
+                frozen_h = oracle_push_all._h
+                oracle_push_all._h = rec
+                try:
+                    oracle_push_all._push_all(obj, handle_of(obj))
+                finally:
+                    oracle_push_all._h = frozen_h
     monkeypatch.setattr(nc, "register", register)
     gc.collect()
     gc.disable()        # no finaliser of an older object runs in the window
@@ -652,7 +668,7 @@ def test_an_ai_record_looks_up_no_kind(monkeypatch, cls):
     """An AI node's or condition's record is made by its C __init__ (C
     runtime phase 2 Task 17): no native_combat kind lookup at all, for the
     record or its class facts."""
-    assert nc._enabled
+    assert nc._h.combat_live()
     cls()
     seen = []
     real = nc._kind

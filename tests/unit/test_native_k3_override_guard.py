@@ -182,7 +182,7 @@ def test_step_scan_leaves_a_non_ship_out():
     others = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     try:
-        assert nc._enabled
+        assert nc._h.combat_live()
         pSet = SetClass_Create()
         App.g_kSetManager.AddSet(pSet, "K3NotShip")
         rock = DamageableObject()

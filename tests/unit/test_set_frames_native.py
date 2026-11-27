@@ -3,7 +3,7 @@ C runtime phase 2, T20 slice 20-I3b commit C4; Ruling T20-13 I3-3).
 
 push_set_frame follows the deleted Python statement for statement (CC-5).
 Its order is pinned here by BY-NAME spies on the real Python callouts it
-makes (frames.frame_of, resolve.map_of, native_combat._log_once), each
+makes (frames.frame_of, resolve.map_of; THE ONCE TABLE's observer, C), each
 gated on the C body's own entry
 counter (TEST-ONLY test_set_frame_counts()["pushes"]): a spy sees the row
 the C has written so far, so a statement moved past its neighbour is seen.
@@ -17,6 +17,7 @@ import pytest
 
 import App
 import _dauntless_host as _h
+from tests.helpers import once_log
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
@@ -291,11 +292,8 @@ def test_a_raising_frame_of_unresolves_the_row_and_logs_once(monkeypatch):
     pSet = _mapped()
     h = handle_of(pSet)
     logged = []
-    real_log = nc._log_once
-    monkeypatch.setattr(nc, "_log_once",
-                        lambda key, msg: (logged.append(key),
-                                          real_log(key, msg)))
-    monkeypatch.setattr(nc, "_logged_once", set())
+    once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
+    once_log.forget()
 
     def boom(s):
         raise KeyError("no frame")
@@ -304,7 +302,7 @@ def test_a_raising_frame_of_unresolves_the_row_and_logs_once(monkeypatch):
     nc.push_set_frame(pSet)
     key = ("frame_of_raised", "KeyError", "'no frame'")
     assert logged == [key, key]
-    assert key in nc._logged_once
+    assert key in once_log.keys()
     assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
     assert _row(pSet)["profile"] == nc.REF_UNREPRESENTABLE
 
@@ -315,14 +313,14 @@ def test_a_body_that_raises_while_building_unresolves_the_row(monkeypatch):
     UNRESOLVABLE."""
     pSet = _mapped()
     h = handle_of(pSet)
-    monkeypatch.setattr(nc, "_logged_once", set())
+    once_log.forget()
 
     def boom(name):
         raise ValueError("no map")
     monkeypatch.setattr(resolve, "map_of", boom)
     nc.push_set_frame(pSet)
     assert _h.frame_of_set(h)[0] == nc.FRAME_UNRESOLVED
-    assert ("frame_of_raised", "ValueError", "no map") in nc._logged_once
+    assert ("frame_of_raised", "ValueError", "no map") in once_log.keys()
     assert _row(pSet)["profile"] == nc.REF_UNREPRESENTABLE
 
 
@@ -521,17 +519,13 @@ def test_the_field_belt_reads_the_profile_at_its_push():
 
 def test_repush_checks_the_thread_before_its_early_out(monkeypatch):
     """The thread is the FIRST check: before repush_set_frames' own early
-    out (native_combat.available(), by name: False here), and before the
-    configure check of anything (unconfigured)."""
+    out (THE LIVE FLAG, row_register.h: down here; T20 slice 20-Z), and
+    before the configure check of anything (unconfigured). Live, a pass is
+    counted; the flag down, the early out runs and counts none."""
+    before = _h.test_set_frame_counts()["repushes"]
+    _h.set_frames_repush()                  # live: one pass
+    assert _h.test_set_frame_counts()["repushes"] == before + 1
     nc._unconfigure()
-    monkeypatch.setattr(nc, "_h", None)
-    assert nc.available() is False
-    # The early out's by-name callout is never reached off the main thread
-    # (fix round 1, review Y I-3).
-    asked = []
-    real_available = nc.available
-    monkeypatch.setattr(nc, "available",
-                        lambda: (asked.append(1), real_available())[1])
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         for door, call in (("repush_set_frames", _h.set_frames_repush),
@@ -541,9 +535,8 @@ def test_repush_checks_the_thread_before_its_early_out(monkeypatch):
                 call()
     finally:
         _h.test_set_main_ident(None)
-    assert asked == []
-    _h.set_frames_repush()          # the main thread: it asks, once
-    assert asked == [1]
+    _h.set_frames_repush()          # the main thread: the early out
+    assert _h.test_set_frame_counts()["repushes"] == before + 1
 
 
 def test_repush_pushes_every_live_set_row(monkeypatch):
@@ -594,11 +587,9 @@ def test_a_body_position_that_is_no_3_vector_unresolves_the_row_frame(
         bad = types.SimpleNamespace(bodies=[odd] + list(real.bodies),
                                     profile=real.profile)
         monkeypatch.setattr(resolve, "map_of", lambda name: bad)
-        monkeypatch.setattr(nc, "_logged_once", set())
+        once_log.forget()
         logged = []
-        real_log = nc._log_once
-        monkeypatch.setattr(nc, "_log_once", lambda key, msg: (
-            logged.append(key), real_log(key, msg)))
+        once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
         nc.push_set_frame(pSet)
         assert logged == [("frame_of_raised", "ValueError",
                            "expected a 3-vector")]
@@ -744,14 +735,11 @@ def test_a_system_bodies_read_is_the_record_before_any_python_runs():
 
 def test_a_push_that_does_not_raise_logs_nothing(monkeypatch):
     """20-I3b review X m-5 (T20 slice 20-Xb fix round 1, Ruling T20-36):
-    the by-name `_log_once` callout runs only on the raising path: a mapped
+    THE ONCE TABLE's log (C; T20 slice 20-Z) runs only on the raising path: a mapped
     set's push that resolves logs no line."""
     pSet = _mapped()
     logged = []
-    real_log = nc._log_once
-    monkeypatch.setattr(nc, "_log_once",
-                        lambda key, msg: (logged.append(key),
-                                          real_log(key, msg)))
+    once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
     nc.push_set_frame(pSet)
     assert logged == []
     assert _h.frame_of_set(handle_of(pSet))[0] != nc.FRAME_UNRESOLVED
@@ -766,7 +754,7 @@ def test_the_membership_is_pushed_after_a_raising_frame_of(monkeypatch):
     try:
         _h.test_set_row_put(pSet, set_in_manager=0)
         assert _row(pSet)["set_in_manager"] == 0
-        monkeypatch.setattr(nc, "_logged_once", set())
+        once_log.forget()
 
         def boom(s):
             raise KeyError("no frame")

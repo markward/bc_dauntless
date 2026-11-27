@@ -92,25 +92,34 @@ def _on_thread(fn):
 
 
 def _spy_pushes(monkeypatch):
-    """The Set rows written from Python: a spy on the binding
-    `_dauntless_host.set_index_write_contacts`, which only a Set's
-    registration calls (native_combat._push_extras, by attribute: the
-    deleted push_set_members' one call, T20 slice 20-I3b). The doors write
-    the row in C (si::write_contacts), never through it."""
+    """The Set rows written at a registration: THE PUSH's TEST-ONLY
+    observer (row_register.h; C since T20 slice 20-Z), which sees every
+    registration push -- a Set's writes its contact ids (si::write_contacts)
+    as its first extra. The doors write the row in C, never through a
+    registration."""
     calls = []
-    real = _h.set_index_write_contacts
-
-    def spy(pSet):
-        calls.append(pSet)
-        return real(pSet)
-    monkeypatch.setattr(_h, "set_index_write_contacts", spy)
+    monkeypatch.setattr(_PushSeam(), "observer",
+                        lambda obj, h: calls.append(obj))
     return calls
+
+
+class _PushSeam:
+    """Clears THE PUSH's observer at the test's end (monkeypatch's undo
+    writes the observer back to None)."""
+
+    @property
+    def observer(self):
+        return None
+
+    @observer.setter
+    def observer(self, fn):
+        _h.register_set_push_observer(fn)
 
 
 def test_members_is_deleted():
     assert not hasattr(nc, "_members")
-    # T20 slice 20-I3b: the registration's write is _push_extras' binding
-    # call; no Python round trip is left to take.
+    # T20 slice 20-I3b: the registration's write is THE PUSH's (C since
+    # 20-Z); no Python round trip is left to take.
     assert not hasattr(nc, "push_set_members")
     assert not hasattr(nc, "_list_entry")
 
