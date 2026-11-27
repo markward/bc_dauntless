@@ -217,7 +217,13 @@ class ShipClass(DamageableObject):
         first tick keeps the first leaf, where before Stage 3c the leaf was
         resolved lazily at the first tick; the SDK calls SetScript once per
         ship). An empty script resolves nothing -- leaf_for on a ship with
-        no script would cache "" for good (MAP R5)."""
+        no script would cache "" for good (MAP R5).
+
+        THE MAIN-THREAD RULE first (final review m1, CC-5): the leaf it
+        resolves is a record write, so off the main thread SetScript
+        refuses before the script is written (objects::main_only, the
+        object rule's message)."""
+        _h.object_main_only(self, "SetScript")
         super().SetScript(script)
         if script and _h.art_leaf(self) is None:
             from engine.appc import articulation

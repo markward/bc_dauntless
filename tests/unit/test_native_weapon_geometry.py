@@ -842,7 +842,11 @@ def test_a_patched_range_helper_reaches_python_callers_only(world,
 # ConditionInPhaserFiringArc.PeriodicCheck, is a timer process.
 
 def _paths():
-    return dict(_h.test_mount_fallbacks())
+    d = dict(_h.test_mount_fallbacks())
+    # A reason never counted is no key: nonzero entries only (final review
+    # m4; 20-M review m-1).
+    assert 0 not in d.values(), d
+    return d
 
 
 def _grew(before, after):

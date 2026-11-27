@@ -368,6 +368,23 @@ def test_leaf_for_refuses_off_the_main_thread_first(off_main, monkeypatch):
     assert "_articulation_leaf" not in vars(bad)
 
 
+def test_set_script_refuses_off_the_main_thread_before_the_script(off_main):
+    """Final review m1 (CC-5): ShipClass.SetScript writes the script, then
+    resolves the leaf (a record write), so THE MAIN-THREAD RULE is checked
+    FIRST: off the main thread the refusal is SetScript's own and neither
+    the script nor the leaf is written."""
+    s = ShipClass_Create("NativeArtSetScript")
+    before = s.GetScript()
+    assert art_members.leaf(s) is None
+    off_main()
+    with pytest.raises(RuntimeError) as e:
+        s.SetScript("ships.Galaxy")
+    assert str(e.value).startswith("ShipClass.SetScript:"), e.value
+    assert "nothing was written" in str(e.value)
+    assert s.GetScript() == before
+    assert art_members.leaf(s) is None
+
+
 def test_posed_part_names_fills_no_leaf_cache_off_the_main_thread(
         off_main, monkeypatch):
     """posed_part_names resolves the leaf through leaf_for, so a read that

@@ -713,6 +713,17 @@ constexpr std::array<const char*, kMountReasons> kMountReasonNames = {
     "native",     "window",      "rowless_sub",       "rowless_ship",
     "stale_slot", "stale_owner", "stale_unencodable", "invalid",
 };
+// One non-null name per MountReason (final review m3): an enumerator added
+// without its name would value-initialise to nullptr here, and
+// test_mount_fallbacks()'s PyDict_SetItemString would crash on its first
+// count.
+constexpr bool every_mount_reason_named() {
+    for (const char* name : kMountReasonNames)
+        if (name == nullptr) return false;
+    return true;
+}
+static_assert(every_mount_reason_named(),
+              "kMountReasonNames: one non-null name per MountReason");
 
 std::array<std::uint64_t, kMountReasons>& mount_tally() {
     static std::array<std::uint64_t, kMountReasons> t{};
