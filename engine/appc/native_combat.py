@@ -1032,8 +1032,8 @@ drain = _h.combat_drain
 # isinstance facts, a Subsystem row's per-type answers) and its per-class
 # functions (`_weapon_kind_of_class`, `_warp_in_kind`, `_is_repair_bay`,
 # `_power_kind`, `_dmg_class`) with their caches, frozen in
-# tests/helpers/oracle_class_facts.py. `_push_extras`' first statement
-# writes them; `_h.weapon_kind_of_class(cls)` answers a class's weapon kind;
+# tests/helpers/oracle_class_facts.py. THE PUSH's first statement
+# (row_register.h) writes them; `_h.weapon_kind_of_class(cls)` answers a class's weapon kind;
 # reset() empties their memo (`_h.class_facts_forget`).
 
 
@@ -1119,8 +1119,9 @@ resolve_stale_part_slots = _h.part_resolve_stale
 # THE P6 WINDOW (the deleted _pulse_stale) and every push of it. The SDK
 # projectile import stays Python (weapon_subsystems._resolve_projectile_module
 # / _resolve_pulse_module), called out by name only on a cache miss. These
-# names stay bound to the C doors (CC-1): weapon_subsystems, GameLoop.tick
-# and _push_extras call them by attribute.
+# names stay bound to the C doors (CC-1): weapon_subsystems and
+# GameLoop.tick call them by attribute (THE PUSH, row_register.h, calls the
+# C directly).
 push_ammo_launch = _h.launch_push_ammo
 mark_pulse_stale = _h.launch_mark_stale
 refresh_stale_pulse_params = _h.launch_refresh_stale
@@ -1147,8 +1148,8 @@ push_arriving = _h.warp_push_arriving
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────
 
-# (A Set row's contact ids are written at its registration by
-# _push_extras' set_index_write_contacts call and at every door by the set
+# (A Set row's contact ids are written at its registration by THE PUSH's
+# set_index::write_contacts (row_register.h) and at every door by the set
 # index itself, si::write_contacts; an off-main door's are a native record,
 # offmain_queue.h SetContacts. The deleted push_set_members / _list_entry
 # were here: T20 slice 20-I3b.)
@@ -1165,8 +1166,8 @@ push_arriving = _h.warp_push_arriving
 # REAL off-main caller (SetManager.AddSet renames the set: ruling AB-2,
 # Ruling CPA-82), so off the main thread it QUEUES one record (label
 # "push_set_frame") for the drain, which replays it through the C body.
-# These names stay bound to the C doors (CC-1): sets.py, region_hooks.py,
-# resolve.py and _push_extras call them by attribute.
+# These names stay bound to the C doors (CC-1): sets.py, region_hooks.py
+# and resolve.py call them by attribute (THE PUSH calls the C directly).
 push_set_frame = _h.set_frame_push
 repush_set_frames = _h.set_frames_repush
 
@@ -1231,8 +1232,9 @@ push_player = _h.player_push
 
 
 # ── The articulation step's state (Stage 3c Tasks 12-13; mirror.h
-# ArtShipState). The ship's record's members (C runtime phase 2 Task 16):
-# art_poses / art_transitions are the readers' path. The C++ step writes the row and
+# ArtShipState). The ship's record's members (C runtime phase 2 Task 16;
+# the readers' art_poses / art_transitions aliases went in T20 slice 20-Z).
+# The C++ step writes the row and
 # nothing copies it back; after each set's walk the driver does the Python
 # left over (part_slots.h's after-step, the render push; native_subsystems).
 
@@ -1277,7 +1279,8 @@ _k3_table_current = _h.torpedo_table_current
 # the lock, Task 3). Each driver takes its kernel's once a session (K3: once
 # more after its hits; K4: once a call) and reports it to the frame
 # profiler as `k<k>.compute`, a child of the scope the session ran in. That
-# scope is the kernel's home row (_COMPUTE_HOME) in the tick's own step; a
+# scope is the kernel's home row (C: kernel_session.h) in the tick's own
+# step; a
 # session run under any other scope -- K1's AI-started system sessions
 # (StartFiring inside gl.ai), or one started by an effect delivered in
 # sim.effects -- reports as `k<k>.compute@<scope>`, so no row is ever
@@ -1288,7 +1291,8 @@ _k3_table_current = _h.torpedo_table_current
 # K1 sessions nest (a handler a record runs may start one): a session's own
 # compute is what the accumulator gained while it was the innermost one, so
 # entering a nested session first banks the accumulator into the enclosing
-# session's tally (_k1_compute: [scope, ms, calls] per open session).
+# session's tally (THE K1 COMPUTE STACK: [scope, ms, calls] per open
+# session).
 # K0, K2 and K3 refuse to nest, and their accumulators are their own.
 
 # The compute timers' bookkeeping -- THE K1 COMPUTE STACK, each kernel's
@@ -1407,7 +1411,8 @@ def run_k1(dt, system=None) -> int:
 
     The body is C since Stage 5b Task 2 (host_bindings.cc, namespace
     k1session; spec 2026-11-16-native-app-stage5b-fire-design.md B4): the
-    compute timers (_k1_compute), the deferral and the run in one call, the
+    compute timers (THE K1 COMPUTE STACK), the deferral and the run in one
+    call, the
     module state read in place, Python called only when there is work. Its
     frozen Python is tests/helpers/start_firing_oracle.py."""
     return _h.combat_k1_session_run(dt, system)
