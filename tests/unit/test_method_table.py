@@ -421,8 +421,10 @@ ENGINE = {}
 #: SetupDamage, IsObjectInNebula (BC surface) and the EXTENSIONs GetDamage,
 #: SetFbmDials, GetFbmDials, GetSeed (object 112); T20 slice 20-W:
 #: FloatRangeWatcher, a family of its own: AddRangeCheck, RemoveRangeCheck,
-#: GetWatchedVariable (BC surface) and the EXTENSION _update (watcher 4).
-ADDED = {"property": 233, "object": 112, "subsystem": 206, "weapon": 169,
+#: GetWatchedVariable (BC surface) and the EXTENSION _update (watcher 4);
+#: T20 slice 20-Z2 A6: THE STRIP, ShipSubsystem's EXTENSIONs
+#: _emitter_world_position and _strip_emit_position (subsystem 208).
+ADDED = {"property": 233, "object": 112, "subsystem": 208, "weapon": 169,
          "ai": 80, "articulation": 12, "ship": 102, "projectile": 16,
          "watcher": 4}
 
@@ -536,6 +538,10 @@ EXTENSIONS = {
         "SetPrimary", "SetRadius", "SetRepairComplexity", "SetRight",
         "SetTargetable", "SetUp", "_climb_to_ship", "_has_arc",
         "_owning_ship",)},
+    # T20 slice 20-Z2 A6: THE STRIP (weapons_native.h), where the deleted
+    # Python methods sat.
+    ("ShipSubsystem", "_emitter_world_position"),
+    ("ShipSubsystem", "_strip_emit_position"),
     # C runtime phase 2 Task 11: the weapon family's engine-facing names
     # where the deleted Python methods sat (methods/weapon.def).
     *{("PhaserBank", n) for n in (

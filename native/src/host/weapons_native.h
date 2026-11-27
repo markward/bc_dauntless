@@ -163,6 +163,13 @@ PyObject* ws_get_weapon(PyObject* self, PyObject* i);
 
 // The energy weapons (PhaserBank, PulseWeapon, TractorBeam)
 PyObject* ew_can_fire(PyObject* self, PyObject*);
+// THE STRIP (T20 slice 20-Z2 A6): ShipSubsystem._emitter_world_position()
+// (THE MOUNT with no ship) and _strip_emit_position(target_world) (the
+// phaser strip's closest point to the target in yaw), the deleted Python of
+// engine/appc/subsystems.py statement for statement, frozen in
+// tests/helpers/oracle_strip_geometry.py. Each a fresh TGPoint3.
+PyObject* ss_emitter_world_position(PyObject* self, PyObject*);
+PyObject* ss_strip_emit_position(PyObject* self, PyObject* target_world);
 PyObject* ew_fire(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames);
 PyObject* ew_stop_firing(PyObject* self, PyObject*);
 PyObject* ew_is_firing(PyObject* self, PyObject*);

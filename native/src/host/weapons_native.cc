@@ -877,6 +877,103 @@ int mount_world(PyObject* sub, PyObject* ship_in, bool allow_memo, double out[3]
     return mount_at(sub, ship.get(), loc.get(), nullptr, out);
 }
 
+// ── THE STRIP (T20 slice 20-Z2 A6; weapons_native.h) ─────────────────────
+// ShipSubsystem._emitter_world_position / _strip_emit_position, the deleted
+// Python (engine/appc/subsystems.py) statement for statement over THE
+// MOUNT, frozen in tests/helpers/oracle_strip_geometry.py. The App methods
+// the body called (GetLength, _climb_to_ship, the ship's GetWorldRotation,
+// GetDirection, GetUp, GetArcWidthAngles) are the method table's C
+// functions as native code calls them (Option A; an attribute only for an
+// object no App class declares the name on); the float arithmetic is the
+// body's, in its order (this file is built with -ffp-contract=off), its
+// math calls CPython's (py_math.h).
+
+// _emitter_world_position(): THE MOUNT with no ship (the one it climbs
+// to), a fresh TGPoint3.
+PyObject* ss_emitter_world_position(PyObject* self, PyObject*) {
+    double v[3];
+    if (mount_world(self, Py_None, true, v) < 0) return nullptr;
+    return make_point_nothrow(v[0], v[1], v[2]);
+}
+
+// _strip_emit_position(target_world): the point of the phaser strip (a rim
+// of radius GetLength() around the mount, swept across GetArcWidthAngles()
+// about the up axis) closest in yaw to `target_world`; the mount itself
+// for no length, no ship or no TGMatrix3 rotation. A fresh TGPoint3.
+PyObject* ss_strip_emit_position(PyObject* self, PyObject* target_world) {
+    // center = self._emitter_world_position()
+    double center[3];
+    if (mount_world(self, Py_None, true, center) < 0) return nullptr;
+    // length = self.GetLength() if hasattr(self, "GetLength") else 0.0
+    double length = 0.0;
+    const int has_len = has(self, "GetLength");
+    if (has_len < 0) return nullptr;
+    if (has_len == 1) {
+        Ref l(ncall0(self, "GetLength"));
+        if (!l || to_double(l.get(), &length) < 0) return nullptr;
+    }
+    if (length <= 0.0) return make_point_nothrow(center[0], center[1], center[2]);
+    // ship = self._climb_to_ship()
+    Ref ship(ncall0(self, "_climb_to_ship"));
+    if (!ship) return nullptr;
+    if (ship.get() == Py_None) return make_point_nothrow(center[0], center[1], center[2]);
+    // rot = ship.GetWorldRotation() if hasattr(...) else None;
+    // isinstance(rot, TGMatrix3), else the mount.
+    double rot[9];
+    bool has_rot = false;
+    if (geom::world_rotation(ship.get(), rot, &has_rot) < 0) return nullptr;
+    if (!has_rot) return make_point_nothrow(center[0], center[1], center[2]);
+    // fwd_body, up_body = self.GetDirection(), self.GetUp()
+    Ref fwd_body(ncall0(self, "GetDirection"));
+    if (!fwd_body) return nullptr;
+    Ref up_body(ncall0(self, "GetUp"));
+    if (!up_body) return nullptr;
+    cb::Vec3 fb, ub;
+    if (geom::xyz(fwd_body.get(), &fb) < 0 || geom::xyz(up_body.get(), &ub) < 0) return nullptr;
+    // world_forward / world_up = TGPoint3(...).MultMatrixLeft(rot):
+    // x = m00*x + m01*y + m02*z (left to right), and so on.
+    const double f[3] = {rot[0] * fb[0] + rot[1] * fb[1] + rot[2] * fb[2],
+                         rot[3] * fb[0] + rot[4] * fb[1] + rot[5] * fb[2],
+                         rot[6] * fb[0] + rot[7] * fb[1] + rot[8] * fb[2]};
+    const double u[3] = {rot[0] * ub[0] + rot[1] * ub[1] + rot[2] * ub[2],
+                         rot[3] * ub[0] + rot[4] * ub[1] + rot[5] * ub[2],
+                         rot[6] * ub[0] + rot[7] * ub[1] + rot[8] * ub[2]};
+    // world_right = forward x up
+    const double r[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2],
+                         f[0] * u[1] - f[1] * u[0]};
+    // The target offset projected onto (forward, right).
+    cb::Vec3 tw;
+    if (geom::xyz(target_world, &tw) < 0) return nullptr;
+    const double dx = tw[0] - center[0];
+    const double dy = tw[1] - center[1];
+    const double dz = tw[2] - center[2];
+    const double fwd_proj = dx * f[0] + dy * f[1] + dz * f[2];
+    const double right_proj = dx * r[0] + dy * r[1] + dz * r[2];
+    // The yaw, clamped to the bank's arc: max(lo, min(hi, yaw)).
+    double yaw = (fwd_proj == 0.0 && right_proj == 0.0) ? 0.0
+                                                         : cb::py_atan2(right_proj, fwd_proj);
+    Ref arc(ncall0(self, "GetArcWidthAngles"));
+    if (!arc) return nullptr;
+    Ref seq(PySequence_Fast(arc.get(), "cannot unpack non-iterable object"));
+    if (!seq) return nullptr;
+    if (PySequence_Fast_GET_SIZE(seq.get()) != 2) {
+        PyErr_Format(PyExc_ValueError, "expected 2 values to unpack (got %zd)",
+                     PySequence_Fast_GET_SIZE(seq.get()));
+        return nullptr;
+    }
+    double lo, hi;
+    if (to_double(PySequence_Fast_GET_ITEM(seq.get(), 0), &lo) < 0 ||
+        to_double(PySequence_Fast_GET_ITEM(seq.get(), 1), &hi) < 0)
+        return nullptr;
+    yaw = cb::py_max(lo, cb::py_min(hi, yaw));
+    // emit = cos(yaw)*forward + sin(yaw)*right; then center + emit*length.
+    const double c = cb::py_cos(yaw);
+    const double sn = cb::py_sin(yaw);
+    const double e[3] = {f[0] * c + r[0] * sn, f[1] * c + r[1] * sn, f[2] * c + r[2] * sn};
+    return make_point_nothrow(center[0] + e[0] * length, center[1] + e[1] * length,
+                              center[2] + e[2] * length);
+}
+
 // CalculateRoughDirection(): the mount direction in WORLD space (geom).
 PyObject* w_rough_direction(PyObject* self, PyObject*) {
     Ref ship(sub::climb_to_ship(self, nullptr));

@@ -13,7 +13,6 @@ mission scripts wiring weapon-fire events) get a real object with the
 expected method surface rather than a NamedStub.
 """
 
-import math as _math
 
 from engine.appc.events import TGEventHandlerObject
 from engine.appc.float_range_watcher import FloatRangeWatcher
@@ -229,8 +228,8 @@ class ShipSubsystem(TGEventHandlerObject):
     once); every App method is a C method descriptor (methods/subsystem.def,
     installed after the class body), so a native reader never calls a
     patched or overridden Python method. What stays Python here: the
-    construction glue, the watchers' adopting fields and Task 11's strip
-    geometry. The delivery bodies (the event posts, the repair queue, the
+    construction glue and the watchers' adopting fields (Task 11's strip
+    geometry is C since T20 slice 20-Z2). The delivery bodies (the event posts, the repair queue, the
     cloak's effects) are C too (C runtime phase 2 Task 10:
     native/src/host/subsystem_deliveries.h)."""
 
@@ -250,98 +249,10 @@ class ShipSubsystem(TGEventHandlerObject):
         # GetCombinedPercentageWatcher -- SEPARATE, each consumer registers
         # and removes range checks BY INDEX -- start as None: subsystem_init.)
 
-    def _emitter_world_position(self) -> TGPoint3:
-        """World position of this emitter mount: ship_loc + R · local
-        (THE MOUNT, _dauntless_host.subsystem_world_position)."""
-        return _host_mod.subsystem_world_position(self)
-
-    def _strip_emit_position(self, target_world) -> TGPoint3:
-        """Closest point on a phaser-strip arc to ``target_world``.
-
-        Galaxy / Sovereign / etc. phaser banks describe a curved strip,
-        not a straight line: the rim lies on a sphere of radius
-        ``Length`` around ``Position``, swept across ``ArcWidthAngles``
-        around the ``Up`` axis. The beam emerges from whichever point on
-        the arc is closest (in angular yaw) to the target.
-
-        Algorithm (see research doc § "Strip emit point algorithm"):
-
-        1. Rotate Position + Forward + Up into world space via the
-           ship's body→world rotation.
-        2. world_right = world_up × world_forward (right-handed; closes
-           the basis used by the arc gate).
-        3. Project (target - world_position) onto (forward, right).
-        4. yaw = atan2(right_proj, fwd_proj).
-        5. Clamp yaw to ``ArcWidthAngles``.
-        6. Rodrigues-rotate ``world_forward`` around ``world_up`` by the
-           clamped yaw to get the emit direction.
-        7. emit = world_position + Length × emit_direction.
-
-        Point emitters (``Length == 0``) collapse to
-        ``_emitter_world_position()``.
-        """
-        center = self._emitter_world_position()
-        length = self.GetLength() if hasattr(self, "GetLength") else 0.0
-        if length <= 0.0:
-            return center
-        ship = self._climb_to_ship()
-        if ship is None:
-            return center
-        rot = ship.GetWorldRotation() if hasattr(ship, "GetWorldRotation") else None
-        if not isinstance(rot, TGMatrix3):
-            return center
-
-        # Body-frame basis rotated into world space.
-        # Each owned point read once (Stage 7b): the read is a fresh copy.
-        fwd_body, up_body = self.GetDirection(), self.GetUp()
-        world_forward = TGPoint3(fwd_body.x, fwd_body.y, fwd_body.z)
-        world_forward.MultMatrixLeft(rot)
-        world_up = TGPoint3(up_body.x, up_body.y, up_body.z)
-        world_up.MultMatrixLeft(rot)
-        # Right = forward × up. Under the right-handed convention (post
-        # 2026-06-18 un-mirror) this is R·(forward×up) = R·GetCol(0) = true
-        # starboard, matching the arc gate (_emitter_in_arc) so the beam
-        # emerges on the same side the gate admits. See docs/superpowers/plans/
-        # 2026-06-18-render-handedness-unmirror.md.
-        world_right = TGPoint3(
-            world_forward.y * world_up.z - world_forward.z * world_up.y,
-            world_forward.z * world_up.x - world_forward.x * world_up.z,
-            world_forward.x * world_up.y - world_forward.y * world_up.x,
-        )
-
-        # Project target offset onto the (forward, right) plane.
-        dx = target_world.x - center.x
-        dy = target_world.y - center.y
-        dz = target_world.z - center.z
-        fwd_proj   = dx * world_forward.x + dy * world_forward.y + dz * world_forward.z
-        right_proj = dx * world_right.x   + dy * world_right.y   + dz * world_right.z
-
-        # Yaw, clamped to the bank's horizontal arc.
-        if fwd_proj == 0.0 and right_proj == 0.0:
-            yaw = 0.0
-        else:
-            yaw = _math.atan2(right_proj, fwd_proj)
-        yaw_lo, yaw_hi = self.GetArcWidthAngles()
-        yaw = max(yaw_lo, min(yaw_hi, yaw))
-
-        # Rotate world_forward toward world_right by yaw, in their (orthonormal)
-        # plane: emit = cos(yaw)·forward + sin(yaw)·right. Because yaw was
-        # measured as atan2(right_proj, fwd_proj) against the SAME world_right,
-        # a +yaw target gives an emit on the +right (target) side — the beam
-        # faces the target. (Replaces the old up×forward Rodrigues, whose sin
-        # term pointed along -world_right under the right-handed convention.)
-        c, s = _math.cos(yaw), _math.sin(yaw)
-        emit_dir = TGPoint3(
-            world_forward.x * c + world_right.x * s,
-            world_forward.y * c + world_right.y * s,
-            world_forward.z * c + world_right.z * s,
-        )
-
-        return TGPoint3(
-            center.x + emit_dir.x * length,
-            center.y + emit_dir.y * length,
-            center.z + emit_dir.z * length,
-        )
+    # _emitter_world_position / _strip_emit_position (THE STRIP) are the
+    # method table's C functions since T20 slice 20-Z2 A6 (methods/
+    # subsystem.def; native/src/host/weapons_native.h), frozen in
+    # tests/helpers/oracle_strip_geometry.py.
 
 
 _c_getters.install(ShipSubsystem)
