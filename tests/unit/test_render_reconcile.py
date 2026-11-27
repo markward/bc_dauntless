@@ -428,10 +428,13 @@ def test_a_second_set_reads_the_first_sets_scope_decision(hl, session):
     assert not _hidden(sess, p)
 
 
-def test_a_rowless_set_reads_its_frame_from_python(hl, session):
-    """A set with no Set row (a test's forget_row): its offsets are
-    frames.offset_between's, called by attribute and counted (the §12
-    rule); the reconcile's answer is the rowed one's."""
+def test_a_rowless_set_is_a_counted_refusal(hl, session):
+    """A set with no Set row (a test's forget_row; every App Set has a row,
+    Task 8): its offsets are a counted REFUSAL, no Python call (T20 slice
+    20-Xb X-2, Ruling T20-26: frames_rows.h offset_between_sets), so it
+    shares no frame with anything -- its objects are not in the view -- and
+    the refusal is said once (native_combat._log_once)."""
+    from engine.appc import native_combat as nc
     from tests.helpers.rowless import forget_row
     sess, r = session
     s = _make_set("S")
@@ -442,14 +445,14 @@ def test_a_rowless_set_reads_its_frame_from_python(hl, session):
     away = _add_ship(other, "Away", (5.0, 0.0, 0.0))
     _set_player(p)
     forget_row(s)
-    before = _h.render_reconcile_counts()["python_offsets"]
-
+    before = _h.render_reconcile_counts()["rowless_offsets"]
     hl._reconcile_runtime_instances(sess, r)
-
-    assert p in sess.ship_instances and near in sess.ship_instances
+    assert _h.render_reconcile_counts()["rowless_offsets"] > before
+    assert ("frame_offset_refused", "rowless") in nc._logged_once
+    # No frame: nothing of the row-less set is in the view (the deleted
+    # Python fallback answered its zero offset and drew both).
+    assert p not in sess.ship_instances and near not in sess.ship_instances
     assert away not in sess.ship_instances
-    assert not _hidden(sess, p) and not _hidden(sess, near)
-    assert _h.render_reconcile_counts()["python_offsets"] > before
 
 
 # ── Fix round 1 (review D3-2): the walk reads the native tables ─────────────
@@ -627,10 +630,10 @@ def test_the_counts_are_zeroed_by_reset_mission_state(hl, session):
     _set_player(p)
     forget_row(s)
     hl._reconcile_runtime_instances(sess, r)
-    assert _h.render_reconcile_counts()["python_offsets"] > 0
+    assert _h.render_reconcile_counts()["rowless_offsets"] > 0
     hl.reset_mission_state(None)
     assert _h.render_reconcile_counts() == {
-        "python_offsets": 0, "python_containing": 0}
+        "rowless_offsets": 0, "python_containing": 0}
 
 
 def test_an_object_class_with_no_record_takes_the_store_read():

@@ -130,20 +130,21 @@ std::int64_t view_handle();
 // (audio_attach.cc) share; each keeps its own counts (passed in) and its
 // own handling of a raised read and of a returned point.
 //
-// offset_between_sets(a, b, python_offsets): frames.offset_between(a, b)
+// offset_between_sets(a, b, rowless_offsets): frames.offset_between(a, b)
 // over the Set rows (kept by push_set_frame's doors: ruling 9), Python's
 // rule -- the combat library's frames_internal.h detail::offset_between
 // without its set-manager membership refusal (Python's offset_between asks
 // none, and a viewed set outside the manager must still answer) -- one
 // set: zeros; two sets: the same system frame (an interned id >= 0, equal)
 // gives anchor_b - anchor_a, any other pair None (nullopt). A set with no
-// live Set row (no row, another kind, a row freed since), or whose
-// frame is unresolved (frame_of raised at its door: Python would resolve
-// again), asks frames.offset_between itself, by attribute, counted in
-// `python_offsets` (the §12 rule). GIL held; a Python error throws
-// pybind11::error_already_set.
+// live Set row (no row, another kind, a row freed since), or whose frame is
+// unresolved (frame_of raised at its door), is a counted REFUSAL (T20 slice
+// 20-Xb X-2, Ruling T20-26): nullopt, `rowless_offsets` counted, one log
+// line per reason through native_combat._log_once by name; no Python
+// offset is asked (every App Set has a row). GIL held; a Python error
+// throws pybind11::error_already_set.
 std::optional<dauntless::combat::Vec3> offset_between_sets(
-    PyObject* a, PyObject* b, std::int64_t& python_offsets);
+    PyObject* a, PyObject* b, std::int64_t& rowless_offsets);
 
 // sim_world_location(obj, entry, out, point): `obj.GetWorldLocation()`, the
 // SIM pose, for an ObjectClass (routed by TYPE, objects::is_object_class:

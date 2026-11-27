@@ -958,7 +958,6 @@ void resolve_stale_parts(PyObject* ships) { resolve_stale(ships); }
 
 bool pose_table_unencodable(std::int64_t h) { return st().unencodable.count(h) != 0; }
 
-int resolve_c(PyObject* ship) { return as_c([&] { resolve(ship); }); }
 
 void install(py::module_& m) {
     m.def("part_gen", [] { return gen(); },

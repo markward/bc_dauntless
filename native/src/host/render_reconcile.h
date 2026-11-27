@@ -12,9 +12,8 @@
 //   pushed order, after the manager sync: native_roster.h set_order), in
 //   the VIEWED frame or the PLAYER's frame (frames.offset_between(view,
 //   set), then (player's set, set): the Set rows' frames, frames_rows.h; a
-//   set with no live Set row or an unresolved frame asks
-//   frames.offset_between itself, by attribute, counted `python_offsets`,
-//   the §12 rule; the player's set is an ObjectClass's C GetContainingSet
+//   set with no live Set row or an unresolved frame is a counted refusal,
+//   no frame (`rowless_offsets`; T20 slice 20-Xb X-2); the player's set is an ObjectClass's C GetContainingSet
 //   (a patch or an override seen by Python callers only; checkpoint A
 //   sweep A8c-4), and only a player that is no ObjectClass is asked by
 //   attribute, counted `python_containing`):
@@ -65,7 +64,7 @@
 //       view: the viewed set (not None); player: the game's player or
 //       None; centre: (x, y, z) in view coordinates or None; realize:
 //       realize(set, ships) for each set with ships to realize
-//   render_reconcile_counts() -> {"python_offsets", "python_containing": n}
+//   render_reconcile_counts() -> {"rowless_offsets", "python_containing": n}
 //   render_reconcile_reset_counts()      (reset_mission_state)
 //   render_reconcile_ships(set) -> list  the walk's read of a set's ships
 //                                        (tests)

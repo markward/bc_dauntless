@@ -69,7 +69,7 @@ std::vector<RecordPtr>& table() {
 // The §12 counts (audio_attach_counts; zeroed by audio_attach_clear).
 std::int64_t g_python_nodes = 0;
 std::int64_t g_python_containing = 0;
-std::int64_t g_python_offsets = 0;
+std::int64_t g_rowless_offsets = 0;
 
 PyObject* name_of(PyObject*& slot, const char* text) {
     if (slot == nullptr && (slot = PyUnicode_InternFromString(text)) == nullptr)
@@ -176,9 +176,9 @@ bool point_of(PyObject* loc, Vec3& out) {
 
 // frames.offset_between(view, set): THE HOST FRAME RULE (frames_rows.h
 // offset_between_sets, shared with the scene reconcile; final review W-6),
-// counted in python_offsets.
+// counted in rowless_offsets (refused: no Python offset).
 std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
-    return frames_rows::offset_between_sets(a, b, g_python_offsets);
+    return frames_rows::offset_between_sets(a, b, g_rowless_offsets);
 }
 
 // node_world_position's frame step on an already-vetted position.
@@ -308,7 +308,7 @@ void clear() {
     std::vector<RecordPtr> gone;
     gone.swap(table());
     for (const RecordPtr& r : gone) r->live = false;
-    g_python_nodes = g_python_containing = g_python_offsets = 0;
+    g_python_nodes = g_python_containing = g_rowless_offsets = 0;
     // `gone` released here, the table already empty.
 }
 
@@ -396,7 +396,7 @@ void install(py::module_& m) {
             py::dict d;
             d["python_nodes"] = g_python_nodes;
             d["python_containing"] = g_python_containing;
-            d["python_offsets"] = g_python_offsets;
+            d["rowless_offsets"] = g_rowless_offsets;
             return d;
         },
         "The §12 counts: NODE-record reads, containing sets of owners "

@@ -748,8 +748,9 @@ PyObject* g_breakup_body = nullptr;
 PyObject* g_ghost_body = nullptr;
 PyObject* g_plan_body = nullptr;
 PyObject* g_plan_observer = nullptr;
-// Frame offsets frames.offset_between answered for the killer's centre.
-std::int64_t g_python_offsets = 0;
+// Frame offsets refused for the killer's centre (a set with no live Set row
+// or an unresolved frame: frames_rows.h, T20 slice 20-Xb X-2).
+std::int64_t g_rowless_offsets = 0;
 
 // float(o): 0, or -1.
 int to_double(PyObject* o, double* out) {
@@ -851,7 +852,7 @@ int killer_centre(PyObject* killer, PyObject* pset, double out[3]) {
         if (!k_set) return -1;
         std::optional<dauntless::combat::Vec3> off;
         try {
-            off = frames_rows::offset_between_sets(pset, k_set.get(), g_python_offsets);
+            off = frames_rows::offset_between_sets(pset, k_set.get(), g_rowless_offsets);
         } catch (...) {
             cxx_errors::set_from_current();
             return -1;

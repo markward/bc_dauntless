@@ -54,7 +54,7 @@
 //      frames.offset_between(view, set) over the Set rows (frames_rows.h:
 //      one set zero, the same system frame the anchors' difference, else
 //      None -> dropped), a set with no live Set row or an unresolved frame
-//      asking frames.offset_between itself, counted (python_offsets); the
+//      a counted refusal (rowless_offsets; dropped: T20 slice 20-Xb X-2); the
 //      offset ADDED (so -0.0 + 0.0 rounds as Python's did);
 //   3. AudioSystem::set_position(pid, float(x), float(y), float(z));
 //   4. the velocity: (pos - prev) / dt with a previous position and dt >
@@ -99,7 +99,7 @@
 //   audio_attached_node(pid) -> node | None
 //                                     the record's node (None: no record)
 //   audio_attach_counts() -> dict     python_nodes, python_containing,
-//                                     python_offsets
+//                                     rowless_offsets
 //   audio_attach_clear()              every record and count dropped
 #pragma once
 

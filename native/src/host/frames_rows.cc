@@ -99,41 +99,40 @@ std::int64_t live_set_row(PyObject* s) {
     return cb::mirror().set(h) != nullptr ? h : -1;
 }
 
-// frames.offset_between(a, b) itself, by attribute (the module's current
-// function, as the deleted Python called it): counted.
-std::optional<cb::Vec3> python_offset(PyObject* a, PyObject* b,
-                                      std::int64_t& python_offsets) {
-    ++python_offsets;
-    const py::object r = sys_module("engine.systems.frames")
-                             .attr("offset_between")(py::handle(a), py::handle(b));
-    if (r.is_none()) return std::nullopt;
-    cb::Vec3 out{};
-    for (Py_ssize_t i = 0; i < 3; ++i) {
-        PyObject* item = PySequence_GetItem(r.ptr(), i);
-        if (item == nullptr) throw py::error_already_set();
-        out[static_cast<std::size_t>(i)] = PyFloat_AsDouble(item);
-        Py_DECREF(item);
-        if (out[static_cast<std::size_t>(i)] == -1.0 && PyErr_Occurred())
-            throw py::error_already_set();
-    }
-    return out;
+// A refused offset (T20 slice 20-Xb X-2, Ruling T20-26): a set with no
+// live Set row, or whose row frame is unresolved, gets no Python call any
+// more (every App Set has a row, Task 8: a row-less side is a test double).
+// Counted in `rowless_offsets`; ONE log line per reason (native_combat.
+// _log_once by name). nullopt: no shared frame.
+std::optional<cb::Vec3> refuse(const char* reason, const char* text,
+                               std::int64_t& rowless_offsets) {
+    ++rowless_offsets;
+    const py::object key = py::make_tuple("frame_offset_refused", reason);
+    sys_module("engine.appc.native_combat").attr("_log_once")(key, py::str(text));
+    return std::nullopt;
 }
 
 }  // namespace
 
 std::optional<cb::Vec3> offset_between_sets(PyObject* a, PyObject* b,
-                                            std::int64_t& python_offsets) {
+                                            std::int64_t& rowless_offsets) {
+    static const char* const kRowless =
+        "frames: a set with no live Set row has no frame offset (refused, counted "
+        "rowless_offsets): its objects share no frame";
+    static const char* const kUnresolved =
+        "frames: a set whose row frame is unresolved has no frame offset (refused, "
+        "counted rowless_offsets): its objects share no frame";
     const std::int64_t ha = live_set_row(a);
     if (a == b) {
         if (ha >= 0) return cb::Vec3{0.0, 0.0, 0.0};
-        return python_offset(a, b, python_offsets);
+        return refuse("rowless", kRowless, rowless_offsets);
     }
     const std::int64_t hb = live_set_row(b);
-    if (ha < 0 || hb < 0) return python_offset(a, b, python_offsets);
+    if (ha < 0 || hb < 0) return refuse("rowless", kRowless, rowless_offsets);
     const Frame fa = frame_of(ha);
     const Frame fb = frame_of(hb);
     if (fa.sys == cb::kFrameUnresolved || fb.sys == cb::kFrameUnresolved)
-        return python_offset(a, b, python_offsets);
+        return refuse("unresolved", kUnresolved, rowless_offsets);
     if (fa.sys < 0 || fa.sys != fb.sys) return std::nullopt;
     return cb::Vec3{fb.anchor[0] - fa.anchor[0], fb.anchor[1] - fa.anchor[1],
                     fb.anchor[2] - fa.anchor[2]};
