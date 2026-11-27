@@ -1,6 +1,8 @@
 # C runtime programme, phase 2: native objects
 
-**Status:** draft 2026-11-21, for Mark's review. Follows phase 1
+**Status:** written 2026-11-21 (consents §8, plan-time decisions §10); built on
+`ws/native-objects` (Tasks 0-21), live-checked by Mark 2026-11-27; END and
+the merge into `release/0.4` pending. Outcome: §11. Follows phase 1
 (`2026-11-21-c-runtime-phase1-cleanup-design.md`, branch `ws/native-cleanup`).
 
 ## 1. Intent
@@ -383,3 +385,55 @@ Recon: `docs/superpowers/plans/2026-11-21-c-runtime-phase2-recon/r{0..4}-*.md`.
   surface; 4 ShipClass motion with travel, articulation, the helm and
   nebula sensor fields; 5 AI nodes; 6 the six small pulled-in systems;
   7 bridge deletion and the §5.5 deletions; END.
+
+## 11. Outcome (2026-11-27)
+
+Built on `ws/native-objects`, Tasks 0-21 of the plan
+(`docs/superpowers/plans/2026-11-21-c-runtime-phase2-native-objects.md`).
+
+**What phase 2 did.**
+
+- Every object family (properties, ObjectClass, subsystems, weapons,
+  projectiles, debris, rocks, ShipClass, AI nodes and conditions) is a
+  native-first object: the C base type (`_dauntless_host.NativeBase`,
+  `native/src/host/native_base.h`) carries the row handle, and the object's
+  state is its native record's members (`native/src/host/*_native.h`).
+- Its App methods are C, installed from one generated method table per
+  family (`native/src/host/methods/*.def`, `method_table.h`); the table has
+  no Python twin and no `ENGINE` entry, and its `EXTENSION`s are pinned
+  (`tests/unit/test_method_table.py`).
+- The bridge is deleted (Task 20): no descriptor class, no generic
+  `combat_get_*` / `combat_set_*` binding, no row-less sensor query in a
+  stock fight, no `_K*Context` class, nothing called by name in
+  `begin_death` / `spawn_components`, and `engine/appc/native_combat.py`
+  holds only its survivor set (configure/reset, the damage glue, aliases of
+  C entries). `tests/unit/test_p2_exit.py` holds the eight exit clauses,
+  green since T20 slice 20-Z.
+- The systems that wrote those internals are C: the kernel drivers, the
+  drain, the push, the live flag, the once table, the K1 compute rows, the
+  collision walk with no Python fallback (a case C cannot decide is a
+  counted refusal), travel, articulation, the helm's flight and ShipClass's
+  motion API.
+- The patch rule is option A (Ruling OVR-1, Mark 2026-11-22): native code
+  calls the C function of an App method and never a Python override,
+  patch or instance attribute; the one honour kept by ruling is the event
+  bus's `ProcessEvent` on the destination (Ruling T20-25 L-3 (a),
+  `method_table.h`). SDK-forced Python (scripts, handlers, conditions,
+  preprocessors, EvalFuncs, death scripts, projectile modules) is still
+  called out to.
+- Gameplay draws one C RNG (§6, the Task 4 re-sequence).
+- The deleted Python bodies a differential still needs are frozen oracles
+  in `tests/helpers/`; the recorded vectors are the contracts.
+
+**Live check.** Mark, Friday 27 November 2026, on the Debug build at
+`6ac920812`: Vesuvi, E1M1, collisions and the 128-ship
+`combat_stress`, with no issues.
+
+**After that check.** T20 slice 20-Z2 moved the fire-control routes
+(`Weapon.Fire` / `CanFire` / `FireDumb`: THE SDK ROUTES,
+`native/src/host/k1_sdk_routes.h`) to C, with the strip geometry (THE
+STRIP, `weapons_native.h`), the collision walk counts, the keyless
+refusal and the rock ghosts' row-less frame count; slice 20-M and Task 21
+(docs only) followed. That code is not covered by the live check above.
+
+END results: recorded at the merge.

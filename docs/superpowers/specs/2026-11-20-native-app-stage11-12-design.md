@@ -449,6 +449,14 @@ consent).
 
 ## 6. Track C — collisions, debris, ghosts
 
+(2026-11-27, C runtime phase 2: the Python collision fallback and the ASK
+path named below are deleted, T20 slice 20-J (a case C cannot decide is a
+counted refusal); the walk counts (`native_collisions._counts`), the
+keyless refusal (`collision_state._refuse`) and the ghosts' Python-offset
+count are C since slice 20-Z2: THE WALK COUNTS, `collision_stops.h`; THE
+KEYLESS REFUSAL, `collision_doors.h`; `ghosts_counts()['rowless_offsets']`,
+`rock_ghosts.h`.)
+
 ### 6.1 Current mechanism (code-read)
 
 - `native_collisions.tick` (`:185`): `combat_collidables()` (Python objects

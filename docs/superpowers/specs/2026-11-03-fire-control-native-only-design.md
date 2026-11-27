@@ -102,6 +102,10 @@ No mount means the offset itself. That applies in both native and Python geometr
 - Writes to `_firing` keep going through the Python setter, so the power thaw stays correct.
 
 ### 4.5 SDK routes native (M8 1-3, 6)
+(2026-11-27: the routes themselves are C since C runtime phase 2 T20 slice
+20-Z2 A4, `native/src/host/k1_sdk_routes.h`, called by `weapons_native.cc`'s
+methods; their Python, `native_combat.k1_fire` / `k1_can_fire` /
+`k1_dumb_fire` / `_sdk_leaf`, is frozen in `tests/helpers/oracle_sdk_routes.py`.)
 - `FireDumb` runs a native one-tube session.
 - `CanFire` and `Fire` call the native rule, including `CanFire`'s `_depleted` side effect.
 - The no-ammo slot-0 script goes into the launch cache.

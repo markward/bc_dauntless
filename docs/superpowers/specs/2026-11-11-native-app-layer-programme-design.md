@@ -1,21 +1,14 @@
 # Native App layer programme: C++ behind a thin Python App, as BC had it
 
-**Status:** Stage 0 (ground rules and measurement) on `ws/native-app-stage0`,
-off `project/native-app-layer`. Written 2026-11-11. Stage 3 (3a-3e) is closed
-pending Mark's live checks. Stage 4 (4a-4d) is built, with its exit check,
-not merged, not live-checked; next are the full gate, the re-measure and
-Mark's live test at the tip (updated 2026-11-16, item 4). Stage 5 (5a-5c)
-is built on `ws/native-app-stage5-ai-glue`, not merged, not live-checked;
-its launch batch, interpreter runs and re-measure are owed (updated
-2026-11-17, item 5). Stage 8 (timers, TimeSlice, the proximity loop, the
-tick queues) is built and integrated with Stage 7 on `ws/native-app-stage78`,
-oracles retired, not merged, not live-checked (2026-11-18, item 8).
-Stages 11 and 12 are built as ONE combined stage on `ws/native-app-stage1112`
-(spec `2026-11-20-native-app-stage11-12-design.md`, outcome in its section
-19): the held sim stages released, the collision walk, debris and ghosts native,
-the render half (roster, hide mask, reconcile) native, and the audio pump and
-contact refresh native. Both are done in code and reviewed; Mark's live check
-and the merge are pending (2026-11-20).
+**Status (2026-11-27):** Written 2026-11-11. Stages 0-12 are built and
+merged into `release/0.4` (Stages 7+8 at `4b2f7ee0b`, 9+10 at `96c032bd4`,
+11+12 at `7937294f9`; `release/0.4` is not pushed); each stage's spec holds
+its outcome. The programme continues as the C runtime programme: phase 1,
+clean-up (`2026-11-21-c-runtime-phase1-cleanup-design.md`), and phase 2,
+native objects (`2026-11-21-c-runtime-phase2-native-objects-design.md`,
+outcome in its §11), built together on `ws/native-objects` and
+live-checked by Mark on 2026-11-27 (Debug build `6ac920812`). Their END
+checks and the merge into `release/0.4` are pending.
 
 ## 1. Why
 
