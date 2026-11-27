@@ -566,8 +566,10 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     # detach_by_attributes' by-attribute HasFocus are now the node's C
     # functions through method_table::call_native, which this scan does not
     # match -- both still sit inside py_call(), so a double's attribute call
-    # there is counted)
-    assert total >= 32, total
+    # there is counted; and, 20-Z Z-C1a (bc67fbd63), count_no_row's by-name
+    # call of native_combat._log_once, now THE ONCE TABLE's C
+    # dev_log::log_once, which makes no Python call)
+    assert total >= 31, total
     assert bare == [], bare
     # The roster's lookup of a ship that left every set (host_bindings.cc
     # `registered`) makes NO call since Stage 7e Task 3: it reads the row

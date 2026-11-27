@@ -2,23 +2,22 @@ from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import active_impulse_emitters, ShipSubsystem
 from engine.appc.math import TGPoint3
 from tests.helpers import obj_members  # noqa: E402
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 
 class _Ship(ArtShip):
+    """Posed through its native record (Option A: THE MOUNT, C since
+    38eab63f7, reads the record, never a Python GetWorldLocation override):
+    at (10, 20, 30) with the identity rotation, so a world mount is the
+    ship's location + the local offset."""
+
     def __init__(self, ies):
         super().__init__()
         self._ies = ies
-        self._loc = TGPoint3(10.0, 20.0, 30.0)
+        place(self, (10.0, 20.0, 30.0))
 
     def GetImpulseEngineSubsystem(self):
         return self._ies
-
-    def GetWorldLocation(self):
-        return self._loc
-
-    def GetWorldRotation(self):
-        return None        # identity: world mount == ship_loc + local offset
 
 
 def _pod(name, x, y, z, radius, disabled=False, destroyed=False):

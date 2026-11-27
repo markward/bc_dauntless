@@ -130,13 +130,16 @@ def test_local_fbm_at_lock_break_still_wins_over_the_capped_profile(berkeley):
 
 def test_developer_conceal_cap_dial_overrides_the_constant(monkeypatch,
                                                            berkeley):
-    from engine import dev_mode, dev_nebula_dials
+    import _dauntless_host as _h
+    from engine import dev_nebula_dials
     assert _term(berkeley) > sd.PROFILE_CONCEALMENT_CAP > 0.15
+    monkeypatch.setattr(_h, "developer_mode", False, raising=False)
     setattr_pushed(monkeypatch, dev_nebula_dials, "_dials",
                    dict(dev_nebula_dials.DEFAULTS, conceal_cap=0.15))
-    # The dial is read only under --developer.
+    # The dial is read only under --developer: the C flag
+    # (_dauntless_host.developer_mode), which the globals table reads.
     assert sd.concealment_at(berkeley) == sd.PROFILE_CONCEALMENT_CAP
-    setattr_pushed(monkeypatch, dev_mode, "is_enabled", lambda: True)
+    setattr_pushed(monkeypatch, _h, "developer_mode", True)
     assert sd.concealment_at(berkeley) == 0.15
-    setattr_pushed(monkeypatch, dev_mode, "is_enabled", lambda: False)
+    setattr_pushed(monkeypatch, _h, "developer_mode", False)
     assert sd.concealment_at(berkeley) == sd.PROFILE_CONCEALMENT_CAP
