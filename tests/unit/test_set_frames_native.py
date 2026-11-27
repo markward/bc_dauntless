@@ -740,3 +740,39 @@ def test_a_system_bodies_read_is_the_record_before_any_python_runs():
     assert ran == ["start"]
     assert got == was
     assert _h.test_warp_system_bodies(987654) == []
+
+
+def test_a_push_that_does_not_raise_logs_nothing(monkeypatch):
+    """20-I3b review X m-5 (T20 slice 20-Xb fix round 1, Ruling T20-36):
+    the by-name `_log_once` callout runs only on the raising path: a mapped
+    set's push that resolves logs no line."""
+    pSet = _mapped()
+    logged = []
+    real_log = nc._log_once
+    monkeypatch.setattr(nc, "_log_once",
+                        lambda key, msg: (logged.append(key),
+                                          real_log(key, msg)))
+    nc.push_set_frame(pSet)
+    assert logged == []
+    assert _h.frame_of_set(handle_of(pSet))[0] != nc.FRAME_UNRESOLVED
+
+
+def test_the_membership_is_pushed_after_a_raising_frame_of(monkeypatch):
+    """20-I3b review X m-5: frame_of itself raising unresolves the row frame
+    and the push carries on to the membership push (set_index's
+    member_push, C), as the deleted Python's try let it."""
+    pSet = _mapped()
+    App.g_kSetManager.AddSet(pSet, "Vesuvi4")      # the name kept: mapped
+    try:
+        _h.test_set_row_put(pSet, set_in_manager=0)
+        assert _row(pSet)["set_in_manager"] == 0
+        monkeypatch.setattr(nc, "_logged_once", set())
+
+        def boom(s):
+            raise KeyError("no frame")
+        monkeypatch.setattr(frames, "frame_of", boom)
+        nc.push_set_frame(pSet)
+        assert _h.frame_of_set(handle_of(pSet))[0] == nc.FRAME_UNRESOLVED
+        assert _row(pSet)["set_in_manager"] == 1          # carried on
+    finally:
+        App.g_kSetManager.DeleteSet("Vesuvi4")

@@ -109,9 +109,27 @@ class _Recorder:
             return attr
         calls = self.calls
 
+        real = self._real
+
         def call(*args, **kwargs):
             assert not kwargs, name
             result = attr(*args)
+            if name == "part_push_art_detached":
+                # What C WROTE, read at the call (T20 slice 20-Xb fix round
+                # 1; 20-I3b review X m-10 / Y M-5): the Object row's severed
+                # names as the push left them, never rebuilt later.
+                h = real.handle_of(args[0])
+                written = (tuple(real.combat_dump(h)["art_detached"])
+                           if isinstance(h, int) and (h >> nc._KIND_SHIFT)
+                           == nc._kind("Object") else None)
+                calls.append((name, args, (result, written)))
+                return result
+            if name == "class_facts_write":
+                # The row's facts as C WROTE them, read at the call (T20
+                # slice 20-Xb fix round 1; 20-G5a review X M-5): the
+                # normaliser checks them against the oracle's values.
+                calls.append((name, args, (result, real.combat_dump(args[1]))))
+                return result
             calls.append((name, args, result))
             return result
         return call
@@ -163,12 +181,14 @@ def _normalise(calls):
             # T20 slice 20-I3b: the severed names' push is C (part_slots.h),
             # ONE entry; put back as the deleted Python's call: for an Object
             # row, combat_set_art_detached(h, [str(n) for n in names]).
+            # The names are the ones C wrote at the call (the recorder's
+            # read), never the object's dict at normalise time.
+            result, written = result
             h = handle_of(args[0])
             if isinstance(h, int) and (h >> nc._KIND_SHIFT) == nc._kind(
                     "Object"):
-                names = args[0].__dict__.get("_parts_detached") or ()
                 out.append(("combat_set_art_detached", handle(h),
-                            tuple(str(n) for n in names), value(result)))
+                            tuple(written), value(result)))
             continue
         if name == "class_facts_write":
             # T20 slice 20-G5a: the class facts are C (class_facts.h), ONE
@@ -182,8 +202,19 @@ def _normalise(calls):
             # nebula_stock, warp_lookup_stock, def_ship_stock,
             # warp_hold_stock, is_warping_stock): the pin is the sequence
             # the C entry replaced, not the row's fields.
+            # The VALUES in the pinned sequence are the frozen oracle's,
+            # and the facts C wrote are checked against them here, at the
+            # call's own row read (T20 slice 20-Xb fix round 1; 20-G5a
+            # review X M-5: before, a C mutant writing a wrong fact passed
+            # this file; test_class_facts_native's differential pins them
+            # too).
             o, h = args
+            result, written = result
             facts = oracle_class_facts._flags(o, h)
+            held = [k for k in facts if k in written]
+            assert held, sorted(facts)
+            for k in held:
+                assert written[k] == facts[k], (k, written[k], facts[k])
             if "arriving" in facts:
                 assert not facts["is_ship_class"], facts
                 out.append(("warp_arriving_flag", obj(o),
@@ -210,7 +241,9 @@ def _normalise(calls):
         if name == "native_register":
             # T20 slice 20-E: one registration that made a row (the spy's
             # entry): its kind, the object's type name, its row.
-            out.append((name, args[1], value(args[0]), obj(args[0])))
+            # (+ the part bookkeeping's leaf read and pending mark, as the
+            # spy observed them: T20 slice 20-Xb fix round 1.)
+            out.append((name, args[1], value(args[0]), obj(args[0]), result))
             continue
         if name == "ai_node_init":
             # Stage 9+10 Task A3: an AI node's whole row in one call.
@@ -347,13 +380,19 @@ def _registration_as_python(seq):
         if c[0] != "native_register":
             out.append(c)
             continue
-        _name, kind, type_name, h = c
+        _name, kind, type_name, h, observed = c
         out.append(("combat_register", kind, h))
         out.append(("combat_row_bind", h, type_name, None))
         out.append(("set_index_set_handle", type_name, h, None))
         if kind == "Object":
             out.append(("render_roster_rehandle", type_name, h, None))
-            out.append(("art_leaf", h, None))
+            # The leaf C READ at the registration (observed, T20 slice
+            # 20-Xb fix round 1: no longer synthesised), and the deleted
+            # _part_registered's rule on it: the row pending iff its leaf
+            # is known.
+            leaf, pending = observed
+            assert pending == (leaf is not None), (h, leaf, pending)
+            out.append(("art_leaf", h, leaf))
     return out
 
 
@@ -375,7 +414,7 @@ def _build_fed_attack(monkeypatch):
     real_register = nc.register
 
     def register(obj, kind):
-        entry = ("native_register", (obj, kind), None)
+        entry = ["native_register", (obj, kind), None]
         rowless = handle_of(obj) is None
         rec.calls.append(entry)
         try:
@@ -383,6 +422,14 @@ def _build_fed_attack(monkeypatch):
         finally:
             if not (rowless and handle_of(obj) is not None):
                 rec.calls.remove(entry)         # it made no row
+            elif kind == "Object":
+                # The part bookkeeping's leaf read as C made it, observed at
+                # the call (T20 slice 20-Xb fix round 1; 20-I3b review Y
+                # M-5): the leaf it read, and whether it marked the row
+                # pending (registered_c: pending iff the leaf is known).
+                h = handle_of(obj)
+                entry[2] = (rec._real.test_part_leaf_known(obj),
+                            h in rec._real.test_part_state()["pending"])
     monkeypatch.setattr(nc, "register", register)
     gc.collect()
     gc.disable()        # no finaliser of an older object runs in the window

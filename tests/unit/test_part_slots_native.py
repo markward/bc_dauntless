@@ -563,6 +563,23 @@ def test_after_step_records_the_names_before_it_syncs_on_a_flip(
     assert log == []
 
 
+def test_after_step_syncs_the_pose_names_on_a_flip_to_posed(monkeypatch):
+    """20-I3a review Y m1 (T20 slice 20-Xb fix round 1, Ruling T20-36):
+    the flip sync's argument when the ship flipped TO posed (posed_flag 1)
+    is its pose names, not `()`: the rig posed, part_after_step(ship, h,
+    True) hands sync_native_pieces the recorded names and those names."""
+    ship, h = _rigged("Flip posed")
+    art_members.put(ship, poses={"left wing": _wing_pose(10.0)})
+    assert _h.part_posed_flag(ship) == 1
+    _h.part_forget(h)
+    log = _spy(monkeypatch, "engine.appc.hull_bounds", "sync_native_pieces",
+               lambda s, n: (_h.test_part_state()["slot_names"].get(h), n))
+    _h.part_after_step(ship, h, True)
+    names = _h.part_pose_names(ship)
+    assert names
+    assert log == [(names, names)]
+
+
 def test_a_pose_table_reads_the_poses_once_before_any_name():
     """The pose table reads the ship's poses ONCE, before the names are
     walked, as the Python did (`poses = art_poses(ship) or {}`): Python

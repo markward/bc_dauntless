@@ -372,3 +372,40 @@ def test_each_module_is_bound_as_the_import_statement_binds_it(monkeypatch):
     assert got["TRACTOR_EPS"] == float(tractor._EPS) != -1.0
     assert got["TRACTOR_REFERENCE_MASS"] == float(
         tractor.TRACTOR_REFERENCE_MASS)
+
+
+def test_the_globals_are_read_in_the_tables_order_at_its_tail(monkeypatch):
+    """20-I3b review Y M-3 (T20 slice 20-Xb fix round 1, Ruling T20-36):
+    the order the push READS its sources, not only the order of the static
+    table: the last constant row (CloakingSubsystem.MIN_RESERVE_TO_HOLD_
+    CLOAK), then the player (the current game's `_player`), then the alert
+    ints through the imported ShipClass -- each read observed as it happens."""
+    from engine.appc import ships, subsystems
+    from engine.core import game
+    log = []
+
+    class _Logged:
+        def __init__(self, real, name, attrs):
+            self._real, self._name, self._attrs = real, name, attrs
+
+        def __getattr__(self, a):
+            if a in self._attrs:
+                log.append(self._name + "." + a)
+            return getattr(self._real, a)
+
+    class _Game:
+        @property
+        def _player(self):
+            log.append("player")
+            return None
+
+    monkeypatch.setattr(subsystems, "CloakingSubsystem",
+                        _Logged(subsystems.CloakingSubsystem, "cloak",
+                                ("MIN_RESERVE_TO_HOLD_CLOAK",)))
+    monkeypatch.setattr(ships, "ShipClass",
+                        _Logged(ships.ShipClass, "ShipClass",
+                                ("RED_ALERT", "YELLOW_ALERT")))
+    monkeypatch.setattr(game, "_current_game", _Game())
+    nc.push_globals()
+    assert log == ["cloak.MIN_RESERVE_TO_HOLD_CLOAK", "player",
+                   "ShipClass.RED_ALERT", "ShipClass.YELLOW_ALERT"], log
