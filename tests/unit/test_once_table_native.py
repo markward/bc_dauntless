@@ -119,3 +119,22 @@ def test_the_keys_read_copies_the_table_first():
     assert {("t-gc", i) for i in range(64)} <= got
     assert not [k for k in got if k[0] == "t-gc-meanwhile"]
     assert ("t-gc-meanwhile", 3999) in _h.combat_logged_once()
+
+
+def test_the_keys_read_leaves_the_collector_as_it_found_it():
+    """The read pauses the collector for its copy and puts it back as it
+    found it (review Y m-4): enabled stays enabled, and a caller's disabled
+    collector stays disabled."""
+    was = gc.isenabled()
+    try:
+        gc.enable()
+        _h.combat_logged_once()
+        assert gc.isenabled()
+        gc.disable()
+        _h.combat_logged_once()
+        assert not gc.isenabled()
+    finally:
+        if was:
+            gc.enable()
+        else:
+            gc.disable()

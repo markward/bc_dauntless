@@ -91,3 +91,23 @@ def test_a_fresh_point_every_call(world):
     _sm.put(bank, _length=0.0)
     a, b = bank._strip_emit_position(tw), bank._strip_emit_position(tw)
     assert a is not b and _hx(a) == _hx(b)
+
+
+def test_a_zero_length_strip_answers_the_mount_itself(world):
+    """Length 0 (or -0.0) returns the mount ITSELF, never mount + emit * 0
+    (review X m-5): a -0.0 mount component stays -0.0 (-0.0 + 0.0 would be
+    +0.0), as the frozen Python's early return gives."""
+    w = world
+    bank = w.phasers[0]
+    w.galaxy.SetTranslateXYZ(-0.0, 5.0, -0.0)
+    w.galaxy.SetMatrixRotation(TGMatrix3())
+    _sm.put(bank, _position=TGPoint3(-0.0, -1.0, -0.0))
+    _sm.put(bank, _arc_width_lo=-1.0)
+    _sm.put(bank, _arc_width_hi=1.0)
+    tw = TGPoint3(10.0, 20.0, 30.0)
+    for length in (0.0, -0.0):
+        _sm.put(bank, _length=length)
+        got = bank._strip_emit_position(tw)
+        want = oracle._strip_emit_position(bank, tw)
+        assert _hx(got) == _hx(want), length
+        assert "-" in _hx(got)[0], _hx(got)       # the -0.0 kept
