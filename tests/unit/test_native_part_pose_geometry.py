@@ -588,6 +588,40 @@ def test_the_at_pose_mount_of_a_mountless_object_is_the_given_location(scene):
         _NoMount(), bop, loc, object())) == _hx(loc)
 
 
+def test_an_unencodable_pose_table_is_counted_and_the_port_answers(
+        scene, monkeypatch):
+    """THE MOUNT's case (2): a posed ship whose pose table cannot be
+    encoded keeps its slots stale for good; the twin's PartStale is
+    counted "stale_unencodable" and THE PORT answers the deleted Python's
+    mount bit for bit (20-M M4; the 20-Xb review Y probe P1's scene)."""
+    from tests.helpers import art_members
+    bop, _galaxy = scene
+    rng = random.Random(SEED + 900)
+    _place(rng, bop)
+    # ONE wing posed, the other absent from the poses: every table push
+    # reads part_pose.IDENTITY for it, so with IDENTITY broken every push
+    # fails (a real case (2), not a one-off test push).
+    art_members.put(bop, poses={WINGS[0]: _rand_pose(rng)})
+    nc.resolve_stale_part_slots([bop])
+    h = _h.handle_of(bop)
+    names = tuple(_h.part_pose_names(bop))
+    with monkeypatch.context() as mp:
+        mp.setattr(part_pose, "IDENTITY", None)
+        assert _h.test_push_pose_table(bop, h, 1, names) is False
+        subs = _walk(bop)
+        before = _paths()
+        got = [_h.subsystem_world_position(sub, a) for sub in subs
+               for a in (None, bop)]
+        after = _paths()
+    grew = {k: v - before.get(k, 0) for k, v in after.items()
+            if v != before.get(k, 0)}
+    want = [osm.subsystem_world_position(sub, a) for sub in subs
+            for a in (None, bop)]
+    assert [_hx(g) for g in got] == [_hx(w) for w in want]
+    assert grew.get("stale_unencodable", 0) > 0, grew
+    assert "stale_slot" not in grew, grew
+
+
 @pytest.mark.parametrize("which", ["world", "at"])
 def test_a_mount_read_holds_nothing_a_collection_can_change(scene, which):
     """CPA-66: the read called bare with a collection due at its first

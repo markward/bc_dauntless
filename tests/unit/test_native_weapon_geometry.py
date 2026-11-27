@@ -979,6 +979,25 @@ def test_can_hit_on_a_rowless_bank_takes_the_port(world):
     assert _grew(before, _paths()) == {"rowless_sub": 20}
 
 
+def test_the_mount_on_an_explicit_rowless_ship_takes_the_port(world):
+    """A rowed bank asked on an explicit ship with no row (row-less via
+    forget_rows): THE PORT answers, the oracle's mount, counted
+    "rowless_ship", never "rowless_sub" (20-M M4; 20-Xb review Y m-3)."""
+    from tests.helpers.rowless import forget_row
+    w, rng = world, random.Random(SEED + 83)
+    bank = w.phasers[0]
+    _place(rng, w.galaxy)
+    forget_row(w.galaxy)
+    assert _h.handle_of(w.galaxy) is None
+    assert _h.handle_of(bank) is not None
+    before = _paths()
+    got = _h.subsystem_world_position(bank, w.galaxy)
+    assert _grew(before, _paths()) == {"rowless_ship": 1}
+    want = osm.subsystem_world_position(bank, w.galaxy)
+    assert (got.x.hex(), got.y.hex(), got.z.hex()) == (
+        want.x.hex(), want.y.hex(), want.z.hex())
+
+
 # ShipSubsystem.GetWorldLocation takes its mount from THE MOUNT too
 # (checkpoint A sweep A5a, m11; T20 slice 20-Xb X-1b).
 

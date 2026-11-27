@@ -37,6 +37,7 @@
 #include "dauntless/combat/weapon_geometry.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -693,52 +694,64 @@ int bank_aim_world(PyObject* bank, PyObject* target, cb::Vec3* out) {
 namespace {
 // THE MOUNT FALLBACKS (TEST ONLY: test_mount_fallbacks()): every mount
 // answer by the path it took, "native" for the twin, else the reason the
-// twin could not answer. The GIL guards it; never reset.
-std::unordered_map<std::string, std::uint64_t>& mount_tally() {
-    static auto* t = new std::unordered_map<std::string, std::uint64_t>();
-    return *t;
+// twin could not answer (THE PORT answers those). One fixed counter per
+// reason, named by kMountReasonNames; the GIL guards it; never reset.
+enum class MountReason : std::size_t {
+    native,
+    window,
+    rowless_sub,
+    rowless_ship,
+    stale_slot,
+    stale_owner,
+    stale_unencodable,
+    invalid,
+    count_,
+};
+constexpr std::size_t kMountReasons = static_cast<std::size_t>(MountReason::count_);
+// The dict keys test_mount_fallbacks() answers, in MountReason's order.
+constexpr std::array<const char*, kMountReasons> kMountReasonNames = {
+    "native",     "window",      "rowless_sub",       "rowless_ship",
+    "stale_slot", "stale_owner", "stale_unencodable", "invalid",
+};
+
+std::array<std::uint64_t, kMountReasons>& mount_tally() {
+    static std::array<std::uint64_t, kMountReasons> t{};
+    return t;
 }
 
+void count_mount(MountReason reason) { mount_tally()[static_cast<std::size_t>(reason)] += 1; }
+
 // Why the twin's PartStale: an explicit ship that is not the mount's own
-// ("stale_owner"), a ship whose pose table could not be encoded
-// ("stale_unencodable": case (2)), else a slot not current ("stale_slot").
-const char* stale_reason(std::int64_t bh, std::int64_t sh) {
+// (stale_owner), a ship whose pose table could not be encoded
+// (stale_unencodable: case (2)), else a slot not current (stale_slot).
+MountReason stale_reason(std::int64_t bh, std::int64_t sh) {
     std::int64_t owner = -1;
     try {
         owner = cb::climb_to_ship_of(cb::mirror(), bh);
     } catch (const std::exception&) {
-        return "stale_slot";
+        return MountReason::stale_slot;
     }
-    if (sh != -1 && owner != sh) return "stale_owner";
+    if (sh != -1 && owner != sh) return MountReason::stale_owner;
     const std::int64_t ship_h = sh != -1 ? sh : owner;
-    if (ship_h >= 0 && part_slots::pose_table_unencodable(ship_h)) return "stale_unencodable";
-    return "stale_slot";
-}
-}  // namespace
-
-void count_mount(const char* reason) { mount_tally()[reason] += 1; }
-
-PyObject* mount_fallbacks() {
-    std::vector<std::pair<std::string, std::uint64_t>> copy(mount_tally().begin(),
-                                                            mount_tally().end());
-    Ref d(PyDict_New());
-    if (!d) return nullptr;
-    for (const auto& [k, v] : copy) {
-        Ref n(PyLong_FromUnsignedLongLong(v));
-        if (!n || PyDict_SetItemString(d.get(), k.c_str(), n.get()) < 0) return nullptr;
-    }
-    return d.release();
+    if (ship_h >= 0 && part_slots::pose_table_unencodable(ship_h))
+        return MountReason::stale_unencodable;
+    return MountReason::stale_slot;
 }
 
-int mount_twin_counted(PyObject* sub, PyObject* ship, double out[3], const char* prefix,
-                       bool allow_memo) {
-    const std::string pre(prefix);
+// THE MOUNT TWIN (weapons_native.h, THE MOUNT): the kernels'
+// subsystem_world_position(sub, ship) for a subsystem with a row and a ship
+// that is None or has one, outside the published-pose read window (ruling
+// T11-R4), memoised while step_memo is active and `allow_memo`. 1 with
+// out[0..2]; 0 when THE PORT must answer (a row-less subsystem or ship,
+// the window open, a twin refusal: any std::invalid_argument, PartStale
+// included), the reason counted; -1 with an error.
+int mount_twin_counted(PyObject* sub, PyObject* ship, double out[3], bool allow_memo) {
     const std::int64_t bh = handle(sub);
     const std::int64_t sh =
         ship == Py_None ? -1 : native_base::handle_of(ship, cb::Kind::Object);
-    if (bh < 0) return count_mount((pre + "rowless_sub").c_str()), 0;
-    if (ship != Py_None && sh < 0) return count_mount((pre + "rowless_ship").c_str()), 0;
-    if (cb::published_poses().is_open()) return count_mount((pre + "window").c_str()), 0;
+    if (bh < 0) return count_mount(MountReason::rowless_sub), 0;
+    if (ship != Py_None && sh < 0) return count_mount(MountReason::rowless_ship), 0;
+    if (cb::published_poses().is_open()) return count_mount(MountReason::window), 0;
     const int memo = allow_memo ? geom::step_memo_active() : 0;
     if (memo < 0) return -1;
     try {
@@ -746,22 +759,34 @@ int mount_twin_counted(PyObject* sub, PyObject* ship, double out[3], const char*
         out[0] = p[0];
         out[1] = p[1];
         out[2] = p[2];
-        count_mount((pre + "native").c_str());
+        count_mount(MountReason::native);
         return 1;
     } catch (const cb::PartStale&) {
-        count_mount((pre + stale_reason(bh, sh)).c_str());
-        return 0;  // the twin cannot answer: Python does
+        count_mount(stale_reason(bh, sh));
+        return 0;  // the twin cannot answer: THE PORT does
     } catch (const std::invalid_argument&) {
-        count_mount((pre + "invalid").c_str());
-        return 0;  // the twin cannot answer: Python does
+        count_mount(MountReason::invalid);
+        return 0;  // the twin cannot answer: THE PORT does
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return -1;
     }
 }
+}  // namespace
 
-int mount_twin(PyObject* sub, PyObject* ship, double out[3]) {
-    return mount_twin_counted(sub, ship, out, "", true);
+PyObject* mount_fallbacks() {
+    // The counts copied before anything allocates (CPA-66); a reason never
+    // counted is no key, as the dict always answered.
+    const std::array<std::uint64_t, kMountReasons> copy = mount_tally();
+    Ref d(PyDict_New());
+    if (!d) return nullptr;
+    for (std::size_t i = 0; i < kMountReasons; ++i) {
+        if (copy[i] == 0) continue;
+        Ref n(PyLong_FromUnsignedLongLong(copy[i]));
+        if (!n || PyDict_SetItemString(d.get(), kMountReasonNames[i], n.get()) < 0)
+            return nullptr;
+    }
+    return d.release();
 }
 
 namespace {
@@ -852,7 +877,7 @@ int mount_at(PyObject* sub, PyObject* ship, PyObject* ship_pos, PyObject* rot_in
 }
 
 int mount_world(PyObject* sub, PyObject* ship_in, bool allow_memo, double out[3]) {
-    const int twin = mount_twin_counted(sub, ship_in, out, "", allow_memo);
+    const int twin = mount_twin_counted(sub, ship_in, out, allow_memo);
     if (twin != 0) return twin < 0 ? -1 : 0;
     // THE PORT: the deleted _subsystem_world_position, statement for
     // statement, where the twin cannot answer.

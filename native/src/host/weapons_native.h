@@ -71,15 +71,15 @@
 // CanHit's MOUNT (Task 11 fix round 2): the kernels' twin
 // subsystem_world_position(Mirror&, ...) (weapon_geometry.h; its memo while
 // step_memo is active) for a bank with a row and a ship that is None or has
-// one. The Python subsystems.subsystem_world_position answers, by name, for
-// a row-less bank or ship, a twin refusal (PartStale and every other
+// one. THE PORT (mount_world below, the deleted Python in C) answers for a
+// row-less bank or ship, a twin refusal (PartStale and every other
 // std::invalid_argument), and while the published-pose read window is open
 // (ruling T11-R4: the twin reads the published pose there, the SDK's CanHit
 // read the live store; stock code never calls CanHit inside the window, its
 // one SDK caller being a timer process).
 //
-// ShipSubsystem.GetWorldLocation's mount is the same twin, by the same rule
-// (mount_twin below; checkpoint A sweep A5a, m11).
+// ShipSubsystem.GetWorldLocation's mount is the same, by the same rule
+// (THE MOUNT, mount_world below; checkpoint A sweep A5a, m11).
 //
 // THREADS: every record write refuses off the main thread FIRST, nothing
 // written (subsystems_native.h main_only). Reads are any thread's (the GIL).
@@ -93,22 +93,11 @@ namespace dauntless::host::weapons {
 // weapon_kind_init). 0, or -1 with a Python error.
 int install(PyObject* module);
 
-// THE MOUNT TWIN (CanHit's MOUNT above, and ShipSubsystem.GetWorldLocation's):
-// the kernels' subsystem_world_position(sub, ship) for a subsystem with a
-// row and a ship that is None or has one, outside the published-pose read
-// window (ruling T11-R4), memoised while step_memo is active. 1 with
-// out[0..2]; 0 when the Python subsystems.subsystem_world_position must
-// answer (a row-less subsystem or ship, the window open, a twin refusal:
-// any std::invalid_argument, PartStale included); -1 with an error.
-int mount_twin(PyObject* sub, PyObject* ship, double out[3]);
-
-// THE MOUNT FALLBACKS (TEST ONLY: test_mount_fallbacks()): `reason` counted.
-void count_mount(const char* reason);
-
 // THE MOUNT (T20 slice 20-Xb X-1b): the world mount of `sub` on `ship`
 // (None: the ship `sub` climbs to) as the deleted
-// subsystems.subsystem_world_position answered it -- the twin above where
-// it answers (`allow_memo`: its step memo while step_memo is active), else
+// subsystems.subsystem_world_position answered it -- the twin (CanHit's
+// MOUNT above; weapons_native.cc mount_twin_counted) where it answers
+// (`allow_memo`: its step memo while step_memo is active), else
 // THE PORT, that body statement for statement in C: the sub's GetPosition,
 // its part's articulation (articulation.part_transform_point's C, the
 // property rule physical_parents.property_of by name), the ship's
@@ -117,7 +106,9 @@ void count_mount(const char* reason);
 // (an object emitter's property, a test double), the published-pose read
 // window open (ruling T11-R4: the live store, what the getters read), a
 // posed ship's part slot not current (PartStale) and any other twin
-// refusal. No Python function answers it any more. 0 with out[0..2], or -1.
+// refusal. No Python function answers it any more. Each answer's path is
+// counted (TEST ONLY: test_mount_fallbacks(), the twin's "native" or the
+// reason THE PORT answered). 0 with out[0..2], or -1.
 int mount_world(PyObject* sub, PyObject* ship, bool allow_memo, double out[3]);
 
 // The deleted subsystems._mount_at_pose(sub, ship, loc, rot): THE PORT with
