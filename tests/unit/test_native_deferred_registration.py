@@ -552,7 +552,13 @@ def test_registration_refuses_off_the_main_thread_before_anything_else():
     try:
         with pytest.raises(RuntimeError) as e:
             nc.register(rowed, "Object")
-        assert str(e.value) == (
+        # The message read, then the ExceptionInfo dropped: its traceback
+        # holds this frame, a cycle that kept `rowed` (a rowed object)
+        # alive into a later test's window (T20 slice 20-Z fix round 1,
+        # review Y: the unknown-kind flake's root cause).
+        message = str(e.value)
+        del e
+        assert message == (
             "native_combat.register(PhysicsObjectClass, 'Object') off the main "
             "thread: mirror objects are built on the main thread")
         with pytest.raises(RuntimeError, match="off the main thread"):
