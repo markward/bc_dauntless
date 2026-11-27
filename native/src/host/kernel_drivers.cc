@@ -765,7 +765,6 @@ constexpr Text kK0Text[] = {
     {"unrepresentable",
      "a weapon the mirror cannot name (an unnamed child, property or ammo row)"},
     {"unknown_kind", "a weapon of no kind the kernel steps"},
-    {"watcher", "a pulse cannon whose charge watcher it does not own"},
 };
 
 // _k0_log_refusals(names): one _log_once line each, by name.

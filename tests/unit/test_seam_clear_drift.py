@@ -145,8 +145,6 @@ ALLOWLIST = {
     "test_launch_cache": "THE LAUNCH CACHE: the per-test reset's "
                          "_reset_projectile_module_cache (launch_cache_clear) "
                          "and native_combat.reset's launch_close_window",
-    "test_offmain_enqueue": "THE OFF-MAIN QUEUE: IN_FLIGHT_RESETS' "
-                            "offmain_queue_clear clears it",
     "test_push_pose_table": "a row's pose table (per row) and the part "
                             "state (native_combat.reset's part_forget)",
     "test_travel_store_flight": "one ship's own flight (its instance dict) "

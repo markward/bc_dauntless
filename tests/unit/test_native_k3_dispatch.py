@@ -833,7 +833,7 @@ def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
             def drain(o, a):
                 if _h.test_drain_sites()["k3"] > drained_at:
                     events.append(("drain",))
-            _h.test_offmain_enqueue(owner, drain, None, "k3_order")
+            _h.offmain_defer_call(owner, drain, None, "k3_order")
 
             def resolve(ships):
                 if _h.test_part_resolve_sites()["step_scan"] > at:

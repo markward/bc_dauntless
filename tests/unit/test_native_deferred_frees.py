@@ -581,16 +581,16 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
-    _h.test_offmain_enqueue(obj, boom, 1, "boom")
-    _h.test_offmain_enqueue(obj, lambda o, arg: applied.append((o, arg)), 3, "ok")
-    _h.test_offmain_enqueue(obj, boom, 2, "boom")
+    _h.offmain_defer_call(obj, boom, 1, "boom")
+    _h.offmain_defer_call(obj, lambda o, arg: applied.append((o, arg)), 3, "ok")
+    _h.offmain_defer_call(obj, boom, 2, "boom")
     nc.drain()
     assert applied == [(obj, 3)]            # the push between them landed
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err
     assert "boom" in err and "RuntimeError" in err
-    _h.test_offmain_enqueue(obj, boom, 3, "boom")             # the same site again
+    _h.offmain_defer_call(obj, boom, 3, "boom")             # the same site again
     nc.drain()
     assert "[native-combat]" not in capsys.readouterr().err
 

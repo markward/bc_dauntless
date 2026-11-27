@@ -303,14 +303,12 @@ void k3_log_refusals(Host& h, PyObject* names) {
     if (PyErr_Occurred()) throw py::error_already_set();
 }
 
-// combat_row_object(h)'s body: the live object of row `h`, or None.
+// combat_row_object(h)'s body (combat_write_apply.h rowobj::object_or_none,
+// its one copy): the live object of row `h`, or None.
 Ref row_object(PyObject* h) {
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
-    if (overflow != 0) return borrow(Py_None);
-    if (v == -1 && PyErr_Occurred()) throw py::error_already_set();
-    PyObject* o = dauntless::host::rowobj::get(v);
-    return o != nullptr ? Ref(o) : borrow(Py_None);
+    PyObject* o = dauntless::host::rowobj::object_or_none(h);
+    if (o == nullptr) throw py::error_already_set();
+    return Ref(o);
 }
 
 // _K3Context._view_delta(d): while the context's table is truthy, a view

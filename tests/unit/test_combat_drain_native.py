@@ -189,9 +189,9 @@ def test_off_the_main_thread_the_drain_runs_nothing_not_even_its_off_main_drains
     assert _h.transform_offmain_pending() == 1
     h = _dead_object()
     seen = []
-    _h.test_offmain_enqueue(_Owner(), lambda o, a: seen.append(a), 1, "x")
+    _h.offmain_defer_call(_Owner(), lambda o, a: seen.append(a), 1, "x")
     owner = _Owner()
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 2, "y")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 2, "y")
     before = _sites()["binding"]
     main_thread.off_main(monkeypatch)
     assert nc.drain() is None
@@ -388,7 +388,7 @@ def test_frees_apply_in_recorded_order_before_the_queue(monkeypatch):
     hs = [_dead_object() for _ in range(2)]
     seen = []
     owner = _Owner()
-    _h.test_offmain_enqueue(owner,
+    _h.offmain_defer_call(owner,
                             lambda o, a: seen.append([_row_live(h) for h in hs]),
                             None, "after")
     nc.drain()
@@ -428,7 +428,7 @@ def test_a_raising_entry_puts_the_tail_back_in_front_and_propagates(
         nc.defer_free(h)
     _h.test_set_pending_frees_warn(2)
     owner, seen = _Owner(), []
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 1, "q")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 1, "q")
     before, moved = _sites()["binding"], []
 
     def move(key, msg):
@@ -500,7 +500,7 @@ def test_an_unregister_that_raises_is_swallowed_and_the_drain_carries_on():
     nc.defer_free(h)
     nc.defer_free(h)                    # the second finds it freed
     owner, seen = _Owner(), []
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 1, "q")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 1, "q")
     counts = _h.combat_row_free_counts()["applied_main"]
     nc.drain()
     assert not _row_live(h) and seen == [1]
@@ -520,8 +520,8 @@ def test_a_record_raise_is_reported_and_the_drain_carries_on(monkeypatch,
 
     def boom(o, a):
         raise ValueError("boom")
-    _h.test_offmain_enqueue(owner, boom, None, "boom")
-    _h.test_offmain_enqueue(owner, lambda o, a: reports.append(a), 2, "ok")
+    _h.offmain_defer_call(owner, boom, None, "boom")
+    _h.offmain_defer_call(owner, lambda o, a: reports.append(a), 2, "ok")
     nc.drain()
     (key, msg), after = reports
     assert type(key) is tuple and len(key) == 2 and key[1] == "boom"
@@ -540,7 +540,7 @@ def test_a_record_raise_is_logged_once_per_site(monkeypatch, capsys):
     def boom(o, a):
         raise ValueError("boom")
     for _ in range(2):
-        _h.test_offmain_enqueue(owner, boom, None, "boom")
+        _h.offmain_defer_call(owner, boom, None, "boom")
         nc.drain()
     site = [k for k in logged if isinstance(k, tuple)]
     assert len(site) == 1 and site[0][1] == "boom"
@@ -551,7 +551,7 @@ def test_a_replay_that_records_a_free_leaves_it_for_the_next_drain():
     pSet = App.SetClass_Create()
     h = handle_of(pSet)
     owner = _Owner()
-    _h.test_offmain_enqueue(owner, lambda o, a: nc.defer_free(h), None, "f")
+    _h.offmain_defer_call(owner, lambda o, a: nc.defer_free(h), None, "f")
     nc.drain()
     assert [e[0] for e in nc.pending_frees()] == [h] and _row_live(h)
     nc.drain()
@@ -563,8 +563,8 @@ def test_a_replay_that_records_a_record_leaves_it_for_the_next_drain():
 
     def again(o, a):
         seen.append(a)
-        _h.test_offmain_enqueue(o, lambda o2, a2: seen.append(a2), a + 1, "n")
-    _h.test_offmain_enqueue(owner, again, 1, "first")
+        _h.offmain_defer_call(o, lambda o2, a2: seen.append(a2), a + 1, "n")
+    _h.offmain_defer_call(owner, again, 1, "first")
     nc.drain()
     assert seen == [1] and nc.pending_pushes() == [(owner, "n")]
     nc.drain()
@@ -588,7 +588,7 @@ def test_a_replay_that_re_enters_the_drain_applies_a_free_recorded_before_it():
         nc.defer_free(h)
         nc.drain()
         seen.append(_row_live(h))
-    _h.test_offmain_enqueue(owner, nested, None, "nested")
+    _h.offmain_defer_call(owner, nested, None, "nested")
     nc.drain()
     assert seen == ["outer", "again", False] and nc.pending_frees() == []
     assert nc.pending_pushes() == []
@@ -622,7 +622,7 @@ def test_the_k1_entry_drains_only_when_due():
     s0 = _sites()["k1_entry"]
     nc._k1_entry([])
     assert _sites()["k1_entry"] == s0
-    _h.test_offmain_enqueue(_Owner(), lambda o, a: None, None, "due")
+    _h.offmain_defer_call(_Owner(), lambda o, a: None, None, "due")
     nc._k1_entry([])
     assert _sites()["k1_entry"] == s0 + 1
 
@@ -682,12 +682,12 @@ def test_a_pending_frees_read_is_the_record_before_any_python_runs():
 def test_a_pending_pushes_read_is_the_record_before_any_python_runs():
     owners = [_Owner() for _ in range(50)]
     for k, o in enumerate(owners):
-        _h.test_offmain_enqueue(o, lambda o2, a: None, None, "r%d" % k)
+        _h.offmain_defer_call(o, lambda o2, a: None, None, "r%d" % k)
     was = nc.pending_pushes()
     extra = _Owner()
     got = _collect_meanwhile(
         _h.offmain_pending,
-        lambda: _h.test_offmain_enqueue(extra, lambda o, a: None, None, "x"))
+        lambda: _h.offmain_defer_call(extra, lambda o, a: None, None, "x"))
     assert got == was
     assert nc.pending_pushes()[-1] == (extra, "x")
 
@@ -707,7 +707,7 @@ def test_the_discard_clears_the_queue_and_frees_only_the_slots():
     store = get_store()
     h = _dead_object()
     owner, seen = _Owner(), []
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 1, "q")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 1, "q")
     live = store.live_count()
     applied = _h.combat_row_free_counts()["applied_main"]
     _h.combat_discard_pending_rows()
@@ -720,7 +720,7 @@ def test_the_discard_clears_the_queue_and_frees_only_the_slots():
 
 def test_the_discard_checks_the_thread_first(monkeypatch):
     nc.defer_free()
-    _h.test_offmain_enqueue(_Owner(), lambda o, a: None, None, "q")
+    _h.offmain_defer_call(_Owner(), lambda o, a: None, None, "q")
     main_thread.off_main(monkeypatch)
     with pytest.raises(RuntimeError,
                        match="^combat_discard_pending_rows: off the main"):

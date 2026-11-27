@@ -175,7 +175,7 @@ def test_pending_push_and_free_are_drained_first():
             seen.append((arg, _h.combat_k1_depth(),
                          _h.effect_drain_state()["sessions"],
                          len(_k1_stack())))
-        _h.test_offmain_enqueue(owner, push, "queued", "test")
+        _h.offmain_defer_call(owner, push, "queued", "test")
         nc.defer_free()                         # a free naming nothing
         w.firer.GetPhaserSystem().StartFiring(w.target)
         return seen, len(nc.pending_frees()), len(nc.pending_pushes())
@@ -483,7 +483,7 @@ def test_tractor_start_writes_intent_before_the_session():
         def push(obj, arg):
             seen.append((_sm.get(tractor, '_fire_held'), _sm.get(tractor, '_held_target'),
                          _sm.get(tractor, '_held_offset'), _h.combat_k1_depth()))
-        _h.test_offmain_enqueue(owner, push, None, "test")
+        _h.offmain_defer_call(owner, push, None, "test")
         nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
         nc.k1_tractor_start(tractor, w.target, None)
         # A row-less tractor (its row let go of, as forget_rows leaves an

@@ -142,6 +142,19 @@ inline PyObject* get(std::int64_t h) {
     return o != nullptr ? Py_NewRef(o) : nullptr;
 }
 
+// combat_row_object(h)'s body, its one copy (T20 slice 20-Z2 B5; 20-I2b X
+// m3): the live object of the row Python int `h` names, NEW, or None (no
+// such row; an int outside int64 names none, as `_registry.get` answered:
+// review M6); nullptr with the error for a non-int.
+inline PyObject* object_or_none(PyObject* h) {
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
+    if (overflow != 0) return Py_NewRef(Py_None);
+    if (v == -1 && PyErr_Occurred()) return nullptr;
+    PyObject* o = get(v);
+    return o != nullptr ? o : Py_NewRef(Py_None);
+}
+
 // Row `h`'s entry is a back-pointer to `obj`, replacing what its index
 // held, and `obj`'s handle is `h` (native_base::bind). 0, or -1 with a
 // Python error set (nothing changed): ValueError for a handle that is not a

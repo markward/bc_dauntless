@@ -66,7 +66,6 @@
 //   offmain_queue_clear()
 //   offmain_defer_call(owner, fn, arg, label)      a Call record
 //   set_index_defer_contacts(pSet)                 a SetContacts record
-//   test_offmain_enqueue(owner, fn, arg, label)    TEST ONLY: a Call record
 //   offmain_set_apply_observer(fn=None) -> old     TEST ONLY, main thread
 //                                                  first
 #pragma once

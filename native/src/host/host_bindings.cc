@@ -8667,14 +8667,7 @@ void add_target(PyObject* sys, PyObject* target) {
 // list) are per field read, so no pybind11 dispatch.
 namespace {
 PyObject* combat_row_object(PyObject*, PyObject* arg) {
-    // An int outside int64 names no row: None, as `_registry.get` answered
-    // (review M6). A non-int is still a TypeError.
-    int overflow = 0;
-    const long long h = PyLong_AsLongLongAndOverflow(arg, &overflow);
-    if (overflow != 0) Py_RETURN_NONE;
-    if (h == -1 && PyErr_Occurred()) return nullptr;
-    PyObject* o = dauntless::host::rowobj::get(h);
-    return o != nullptr ? o : Py_NewRef(Py_None);
+    return dauntless::host::rowobj::object_or_none(arg);
 }
 
 PyMethodDef g_row_object_def = {

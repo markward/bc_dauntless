@@ -61,9 +61,9 @@ def test_the_python_queue_is_gone():
 def test_records_apply_in_recorded_order_across_kinds_and_leave_after():
     owner, seen = _Owner(), []
     pSet = App.SetClass_Create()
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append((o, a)), 1, "first")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append((o, a)), 1, "first")
     _h.set_index_defer_contacts(pSet)
-    _h.test_offmain_enqueue(
+    _h.offmain_defer_call(
         owner,
         lambda o, a: seen.append((a, [n for _o, n in _h.offmain_pending()])),
         2, "last")
@@ -81,7 +81,7 @@ def test_records_apply_in_recorded_order_across_kinds_and_leave_after():
 def test_a_collected_owners_record_is_skipped():
     seen = []
     owner = _Owner()
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 1, "gone")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 1, "gone")
     del owner
     gc.collect()
     assert _h.offmain_pending() == [(None, "gone")]
@@ -91,7 +91,7 @@ def test_a_collected_owners_record_is_skipped():
 
 def test_an_owner_no_weak_reference_can_hold_is_a_type_error():
     with pytest.raises(TypeError):
-        _h.test_offmain_enqueue(object(), lambda o, a: None, None, "x")
+        _h.offmain_defer_call(object(), lambda o, a: None, None, "x")
     with pytest.raises(TypeError):
         _h.offmain_defer_call(_Owner(), lambda o, a: None, None, 7)
     assert _h.offmain_pending() == []
@@ -102,8 +102,8 @@ def test_a_record_that_raises_is_reported_and_the_drain_carries_on(capsys):
 
     def boom(o, a):
         raise ValueError("boom %d" % a)
-    _h.test_offmain_enqueue(owner, boom, 1, "boom")
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 2, "ok")
+    _h.offmain_defer_call(owner, boom, 1, "boom")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 2, "ok")
     reports = []
     assert _h.offmain_queue_drain(
         lambda site, label, e: reports.append((site, label, e))) == 1
@@ -118,8 +118,8 @@ def test_a_base_exception_propagates_and_the_queue_stays_consistent():
 
     def stop(o, a):
         raise KeyboardInterrupt()
-    _h.test_offmain_enqueue(owner, stop, None, "stop")
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 2, "later")
+    _h.offmain_defer_call(owner, stop, None, "stop")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 2, "later")
     with pytest.raises(KeyboardInterrupt):
         _h.offmain_queue_drain(lambda *a: seen.append("reported"))
     # The raising record was consumed; the later one waits.
@@ -134,9 +134,9 @@ def test_a_nested_drain_takes_the_running_record_once():
     def nested(o, a):
         seen.append("outer")
         nc.drain()                  # re-enters: runs every record again...
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append("first"), None, "a")
-    _h.test_offmain_enqueue(owner, nested, None, "b")
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append("last"), None, "c")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append("first"), None, "a")
+    _h.offmain_defer_call(owner, nested, None, "b")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append("last"), None, "c")
     nc.drain()
     # ...from the front, which is the nested record itself (it has not
     # left): Python's deque drain did the same, bounded by the entry count.
@@ -146,7 +146,7 @@ def test_a_nested_drain_takes_the_running_record_once():
 
 def test_the_drain_is_the_main_threads():
     owner, seen = _Owner(), []
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 1, "x")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 1, "x")
     out = _on_thread(lambda: _h.offmain_queue_drain(lambda *a: None))
     assert type(out.get("error")) is RuntimeError, out
     assert "main thread" in str(out["error"])
@@ -159,7 +159,7 @@ def test_the_drain_is_the_main_threads():
 
 def test_forget_rows_drops_the_queue_unapplied():
     owner, seen = _Owner(), []
-    _h.test_offmain_enqueue(owner, lambda o, a: seen.append(a), 1, "x")
+    _h.offmain_defer_call(owner, lambda o, a: seen.append(a), 1, "x")
     nc.forget_rows()
     assert _h.offmain_pending() == []
     nc.configure({})

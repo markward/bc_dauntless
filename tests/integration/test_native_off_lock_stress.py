@@ -441,7 +441,7 @@ def _arm(monkeypatch, churn):
                     mirror_before.hex(), python_before.hex(),
                     _h.combat_dump(h)["_recharge_rate"].hex(),
                     main_before.hex()))
-            _h.test_offmain_enqueue(bank, after, None, "rate_check")
+            _h.offmain_defer_call(bank, after, None, "rate_check")
         _driver_hook(mp, "drain.applied", drain_applied)
 
         switch = sys.getswitchinterval()

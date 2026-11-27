@@ -363,9 +363,6 @@ void install(py::module_& m) {
           },
           "Record the Set row's contact ids for the main thread's drain (an "
           "off-main door or hide wrote none: set_index's DEFERRED).");
-    m.def("test_offmain_enqueue", &defer_call_binding,
-          "TEST ONLY: a Call record fn(owner, arg) under `label`, from any "
-          "thread (the damage entries' kind).");
     m.def("offmain_set_apply_observer",
           [](py::handle fn) -> py::object {
               store_offmain::require_main("offmain_set_apply_observer");
