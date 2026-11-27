@@ -242,6 +242,11 @@ def _flying(engined):
 #: (native/src/combat impulse.h impulse_fractions) follows the engine's
 #: `_parent_ship` to the ship's ROW, so with an engine and no ship row it
 #: refuses (the combat library's RuntimeError), as kernel M's own read would.
+#: The turn entries (each stores its goal first, then reads the live limits).
+_TURN_ENTRIES = frozenset({
+    "TurnDirectionsToDirections", "TurnTowardDifference",
+    "TurnTowardDirection", "TurnTowardLocation", "TurnTowardOrientation"})
+
 _NEEDS_THE_SHIP_ROW = frozenset({
     "SetImpulse", "TurnDirectionsToDirections", "TurnTowardDifference",
     "TurnTowardDirection", "TurnTowardLocation", "TurnTowardOrientation",
@@ -271,6 +276,19 @@ def test_a_ship_with_no_row_answers_from_its_parked_record(name, engined):
         with pytest.raises(RuntimeError) as e:
             _ENTRIES[name](parked)
         assert name in str(e.value) and "no native record" not in str(e.value)
+        # The operation's own words (T20 slice 20-Xb; 20-M2 review X m2:
+        # not the shared sensor kernel's "combat sensor_detect").
+        assert "live limits are read through its ship's native row" in str(e.value)
+        assert "sensor_detect" not in str(e.value)
+        if name in _TURN_ENTRIES:
+            # CC-5: the goal is stored, then the call raises -- the deleted
+            # _begin_turn_goal's order (its write came first): the goal is
+            # the rowed twin's, nothing past it ran.
+            _ENTRIES[name](rowed)
+            assert _plain(ship_members.get(parked, "_turn_goal")) == \
+                _plain(ship_members.get(rowed, "_turn_goal"))
+            assert ship_members.get(parked, "_turn_goal_owns_setpoint") is False \
+                or ship_members.get(parked, "_turn_goal_owns_setpoint") == 0
         return
     want = _plain(_ENTRIES[name](rowed))
     got = _plain(_ENTRIES[name](parked))

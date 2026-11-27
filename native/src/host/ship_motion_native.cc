@@ -351,11 +351,27 @@ const cb::SubsystemRow* ies_row(std::int64_t ref, const char* what, bool* err) {
 }
 
 // impulse_output_fraction(ies): impulse_fractions' output. 0, or -1.
+// A refusal of the impulse engine's live-limit walk (impulse_fractions /
+// impulse_online_fraction follow the engine's `_parent_ship` to the ship's
+// ROW; their fall_back's own text names the sensor kernel they share, not
+// this operation): RuntimeError in the operation's words (T20 slice 20-Xb,
+// 20-M2 review X m2); any other C++ error as raise_cpp. -1.
+int raise_live_limits(const char* what, const std::exception& e) {
+    if (dynamic_cast<const std::invalid_argument*>(&e) == nullptr) return raise_cpp(what, e);
+    PyErr_Format(PyExc_RuntimeError,
+                 "%s: the impulse engine's live limits are read through its ship's "
+                 "native row, and the ship has none",
+                 what);
+    return -1;
+}
+
 int output_fraction(std::int64_t ref, const char* what, double* out) {
+    // A turn entry has stored its goal before this read, as the deleted
+    // _begin_turn_goal did (CC-5: the order kept).
     try {
         *out = cb::impulse_fractions(cb::mirror(), ref).output;
     } catch (const std::exception& e) {
-        return raise_cpp(what, e);
+        return raise_live_limits(what, e);
     }
     return 0;
 }
@@ -716,7 +732,7 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     try {
         f = cb::impulse_online_fraction(cb::mirror(), ref);
     } catch (const std::exception& e) {
-        raise_cpp(kWhat, e);
+        raise_live_limits(kWhat, e);
         return nullptr;
     }
 

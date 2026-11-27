@@ -2674,6 +2674,16 @@ PyObject* ie_live(PyObject* self, const char* what) {
     double fr;
     try {
         fr = cb::impulse_fractions(cb::mirror(), h).output;
+    } catch (const std::invalid_argument&) {
+        // The walk's refusal (impulse_fractions' fall_back, whose own text
+        // names the sensor kernel it shares, not this operation): the
+        // motion API's words (ship_motion_native.cc output_fraction; T20
+        // slice 20-Xb, 20-M2 review X m2).
+        PyErr_Format(PyExc_RuntimeError,
+                     "%s: the impulse engine's live limits are read through its ship's "
+                     "native row, and the ship has none",
+                     what);
+        return nullptr;
     } catch (const std::exception& e) {
         PyErr_Format(PyExc_RuntimeError, "%s: %s", what, e.what());
         return nullptr;
