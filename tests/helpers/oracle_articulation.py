@@ -378,7 +378,7 @@ def _step_set(handles, dt, native_roster=False) -> None:
                                        dt, native_combat._dmg_context(),
                                        articulate=False)
     except BaseException:
-        ns._resync(handles)
+        _resync(handles)
         raise
     finally:
         ns._compute_taken()     # timer 6, as _step_set takes it
@@ -403,3 +403,58 @@ def install(mp) -> None:
     ship of the set, in roster order."""
     from engine.appc import native_subsystems
     mp.setattr(native_subsystems, "_step_set", _step_set)
+
+
+# ── native_subsystems._resync, verbatim (CC-2: T20 slice 20-Xb X-5 deleted it
+# from the engine; this frozen oracle names it, so binds it, and the names
+# its body reads, in its own globals). ────────────────────────────────────
+
+def _ship_of(handle):
+    from engine.appc import native_subsystems
+    return native_subsystems._ship_of(handle)
+
+
+import _dauntless_host as _h  # noqa: E402 (the copy's `_h`)
+
+
+def _resync(handles) -> None:
+    """A raise out of combat_subsys_run (a broken invariant: the repair
+    piece's condition entries could not be queued): every row a native piece
+    of the ships under `handles` writes -- the generator, the plant and the
+    plant's consumers (the cloak and the bay among them), the bay's queued
+    items -- pushed again from its Python object, so no row keeps a write
+    Python never got. Each ship is found through the registry (a row-less
+    or collected one has nothing to push). No record member is pushed: the
+    record is its only copy."""
+    nc = native_combat
+    for h in handles:
+        ship = _ship_of(h)
+        if ship is None:
+            continue
+        # The slots' C getters and the consumers' C read (ships_native.h;
+        # C runtime phase 2 Task 13 fix round 1): never the bridge's owned
+        # descriptors, and never an override (Ruling OVR-1: ShipClass's own
+        # C getters, captured at import).
+        from engine.appc import ships
+        objs = [ships._C_GET_SHIELD_SUBSYSTEM(ship),
+                ships._C_GET_POWER_SUBSYSTEM(ship),
+                ships._C_GET_CLOAKING_SUBSYSTEM(ship),
+                ships._C_GET_REPAIR_SUBSYSTEM(ship)]
+        objs += list(_h.ship_powered_consumers(ship))
+        bay = objs[3]
+        if bay is not None:
+            # The queue is the bay's record (C runtime phase 2 Task 10).
+            read = getattr(bay, "_repair_queue", None)
+            objs += list(read() if callable(read) else ())
+        for sub in objs:
+            if sub is None:
+                continue
+            h = _h.handle_of(sub)
+            if h is None or nc.row_object(h) is not sub:
+                continue
+            try:
+                nc._push_all(sub, h)
+            except Exception as e:  # noqa: BLE001 -- the raise in flight wins
+                nc._log_once(("subsystems-resync", type(e)),
+                             "native subsystems: a resync after a raise "
+                             "raised %r" % (e,))

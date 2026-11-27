@@ -879,3 +879,47 @@ def test_the_native_roster_binding_reaches_one_set_at_a_time():
                                 nc._dmg_context())
     with pytest.raises(ValueError, match="mode"):
         roster(7)
+
+
+@pytest.mark.usefixtures("_stage")
+def test_a_raise_out_of_the_walk_leaves_every_row_its_record():
+    """T20 slice 20-Xb X-5: a raise out of combat_subsys_run (forced here,
+    after the real walk wrote its rows) re-syncs nothing, and nothing is
+    left to re-sync: every subsystem row of the stage's ships reads its
+    record (combat_dump against the C getters), and a re-push of each row
+    (what the deleted native_subsystems._resync did, nc._push_all) changes
+    no dumped field. (This is the cover of the three retired _resync
+    tests: test_ovr1_native_reads' slots, test_stage7b_power_weapon_fields'
+    queued items, test_stage7b_ship_object_fields' consumers.)"""
+    with pytest.MonkeyPatch.context() as mp:
+        ships = _world(mp)
+        for s in ships:
+            s.GetPowerSubsystem().SetCondition(
+                s.GetPowerSubsystem().GetMaxCondition() * 0.5)
+        _tick(CHARGE_TICK)
+        real = nc._h.combat_subsys_run
+        ran = []
+
+        def run(*a, _real=real, **k):
+            _real(*a, **k)
+            ran.append(1)
+            raise RuntimeError("forced raise out of the walk")
+        mp.setattr(nc._h, "combat_subsys_run", run)
+        with pytest.raises(RuntimeError, match="forced raise"):
+            game_loop._update_ship_subsystems()
+        assert ran
+        mp.undo()
+        checked = 0
+        for ship in ships:
+            for sub in iter_subsystems(ship):
+                h = handle_of(sub)
+                if h is None:
+                    continue
+                before = nc._h.combat_dump(h)
+                assert before["_condition"] == sub.GetCondition()
+                assert before["_max_condition"] == sub.GetMaxCondition()
+                nc._push_all(sub, h)
+                assert nc._h.combat_dump(h) == before, type(sub).__name__
+                checked += 1
+        assert checked > 10
+    effect_queue.flush(boundary=False)

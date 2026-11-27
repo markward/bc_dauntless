@@ -150,23 +150,9 @@ def test_tear_down_releases_the_records_tree_whatever_get_ai_says():
     assert _C_GET_AI(ship) is None
 
 
-def test_the_resync_finds_the_slots_whatever_the_getters_say(monkeypatch):
-    names = ("GetShieldSubsystem", "GetPowerSubsystem",
-             "GetCloakingSubsystem", "GetRepairSubsystem")
-    ship = App.ShipClass_Create()
-    want = [ShipClass.__dict__[n](ship) for n in names]
-    want = [s for s in want if s is not None]
-    assert want
-    for n in names:
-        monkeypatch.setattr(ShipClass, n, lambda self: None)
-    pushed = []
-    monkeypatch.setattr(nc, "_push_all",
-                        lambda o, h, owned=True: pushed.append(o))
-    native_subsystems._resync([_h.handle_of(ship)])
-    for sub in want:
-        assert sub in pushed, type(sub).__name__
-    assert ship.GetShieldSubsystem() is None
-
+# (T20 slice 20-Xb X-5: the test of native_subsystems._resync's reads is
+# retired with it; its cover is test_subsystem_stage_events.py::
+# test_a_raise_out_of_the_walk_leaves_every_row_its_record.)
 
 def test_the_arriving_flag_reads_the_warp_engine_slot():
     """The arriving flag (C since T20 slice 20-WE, travel_native.h

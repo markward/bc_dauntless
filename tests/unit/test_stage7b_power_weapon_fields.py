@@ -396,15 +396,7 @@ def test_turn_on_and_off_and_the_slider_write_the_row():
 
 # ── the resync reads the bay's queue through the descriptor ───────────────
 
-def test_the_subsystem_resync_finds_the_queued_items(monkeypatch):
-    ship = App.ShipClass_Create()
-    bay = ship.GetRepairSubsystem()
-    sub = _damaged()
-    bay.AddToRepairList(sub)
-    pushed = []
-    monkeypatch.setattr(nc, "_push_all",
-                        lambda o, h, owned=True: pushed.append(o))
-    native_subsystems._resync([_row(ship)])
-    assert sub in pushed
-
+# (T20 slice 20-Xb X-5: the test of native_subsystems._resync's reads is
+# retired with it; its cover is test_subsystem_stage_events.py::
+# test_a_raise_out_of_the_walk_leaves_every_row_its_record.)
 

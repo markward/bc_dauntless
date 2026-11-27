@@ -439,17 +439,7 @@ def test_the_torpedo_stays_rowless_by_design():
 
 # ── readers that went through the dict ────────────────────────────────────
 
-def test_the_subsystem_resync_finds_the_ships_subsystems(monkeypatch):
-    """native_subsystems._resync read the ship's slots and consumers from
-    its __dict__: owned, they are not there, so it pushed nothing."""
-    ship = App.ShipClass_Create()
-    pushed = []
-    monkeypatch.setattr(nc, "_push_all",
-                        lambda o, h, owned=True: pushed.append(o))
-    native_subsystems._resync([_row(ship)])
-    want = [ship.GetShieldSubsystem(), ship.GetPowerSubsystem(),
-            ship.GetRepairSubsystem()] + list(ship_members.get(ship, "_powered_consumers"))
-    want = [s for s in want if s is not None]
-    assert want
-    for sub in want:
-        assert sub in pushed, type(sub).__name__
+# (T20 slice 20-Xb X-5: the test of native_subsystems._resync's reads is
+# retired with it; its cover is test_subsystem_stage_events.py::
+# test_a_raise_out_of_the_walk_leaves_every_row_its_record.)
+
