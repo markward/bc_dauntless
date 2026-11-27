@@ -12,7 +12,8 @@ around it.
 
 What they call stays live in the engine (our design): the sensor gate
 (``can_detect``), the arc and offline tests (``engine.appc.subsystems``),
-the bank's strip, dwell and stop methods, the hit point and shield bubble
+the bank's dwell and stop methods (its strip is the frozen
+copy, tests/helpers/oracle_strip_geometry.py), the hit point and shield bubble
 (``combat``), the blockers (``beam_blockers``) and the damage path
 (``combat.apply_hit``, live for every non-kernel caller: spec §4.5). The
 contact feedback (``hit_feedback.beam_contact``) is CUT (native App layer
@@ -35,6 +36,11 @@ from tests.helpers.oracle_weapon_geometry import _resolve_bank_aim_world
 # The frozen Python geometry (C runtime phase 2 Task 11 fix round 1): the
 # engine names are bound to the C front-ends now.
 from tests.helpers.oracle_weapon_geometry import _emitter_in_arc, _same_set
+# The bank's strip (T20 slice 20-Z2 A6): its method is C now (weapons_native.h
+# THE STRIP), so the oracle reads the frozen Python strip -- whose mount is
+# the frozen Python mount, never the C mount the differential checks (Ruling
+# T20-36 item 2) -- not the method.
+from tests.helpers.oracle_strip_geometry import _strip_emit_position
 from tests.helpers import state_probe
 
 
@@ -174,7 +180,7 @@ def _phaser_step_bank(ship, sys_, i: int, dt: float, ship_instances) -> None:
             bank.StopFiring()
         return
     target_pos, target_sub = _phaser_aim_point(ship, target)
-    emitter_pos = bank._strip_emit_position(target_pos)
+    emitter_pos = _strip_emit_position(bank, target_pos)
     # Distance: emit point → target (drives damage falloff).
     dx = target_pos.x - emitter_pos.x
     dy = target_pos.y - emitter_pos.y
