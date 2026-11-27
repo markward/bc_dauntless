@@ -22,7 +22,6 @@
 #include "app_rows.h"
 #include "dauntless/combat/collision_store.h"
 #include "dauntless/combat/mirror.h"
-#include "dauntless/combat/step_scan.h"
 #include "debris_chunks.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
@@ -59,7 +58,7 @@ std::vector<EntryPtr>& table() {
 }
 
 struct Counts {
-    std::int64_t rowless = 0, stale = 0, python_offset = 0;
+    std::int64_t rowless = 0, stale = 0, rowless_offsets = 0;
 };
 Counts g_counts;
 
@@ -281,44 +280,18 @@ double contact_radius(const Peer& p) {
         module_attr("engine.appc.collisions", "contact_radius")(py::handle(p.obj)));
 }
 
-// frames.offset_between(set_a, set_b): the offset, or nullopt for None.
-// (Final review W-6: the host's shared copy is frames_rows.h
-// offset_between_sets; this one keeps frames.py's SetClass isinstance test
-// and the step's statuses, its counts its own.)
+// frames.offset_between(set_a, set_b): THE HOST FRAME RULE (frames_rows.h
+// offset_between_sets; T20 slice 20-Z2 A5, the one C frame rule the scene
+// reconcile, the attached-source pump and the rock killer read): the
+// offset, or nullopt for none. A set the rows cannot answer (no live Set
+// row, an unresolved frame) is a counted refusal (rowless_offsets, one log
+// line per reason), never a call of frames.py. (A peer in no set never
+// reaches here: `gone` drops its pair first.)
 std::optional<V3> offset_between(const py::object& sa, const py::object& sb) {
-    // frames.py's isinstance(s, SetClass) (a Python class: no record is read
-    // by this answer; a set's row is by frames_rows::handle_of).
-    const py::object set_cls = module_attr("engine.appc.sets", "SetClass");
-    const auto is_set = [&set_cls](const py::object& s) {
-        const int r = PyObject_IsInstance(s.ptr(), set_cls.ptr());
-        if (r < 0) throw py::error_already_set();
-        return r != 0;
-    };
-    if (sa.is(sb)) {
-        if (is_set(sa)) return V3{0.0, 0.0, 0.0};
-        return std::nullopt;
-    }
-    if (is_set(sa) && is_set(sb)) {
-        const std::int64_t ha = frames_rows::handle_of(sa);
-        const std::int64_t hb = frames_rows::handle_of(sb);
-        if (ha >= 0 && hb >= 0) {
-            static const cb::StepScan kNoScan{};
-            cb::Vec3 off{0.0, 0.0, 0.0};
-            switch (cb::offset_between(cb::mirror(), kNoScan, ha, hb, off)) {
-                case cb::OffsetStatus::ok:
-                    return V3{off[0], off[1], off[2]};
-                case cb::OffsetStatus::none:
-                    return std::nullopt;
-                default:
-                    break;  // the rows cannot answer: frames.py does
-            }
-        }
-    }
-    ++g_counts.python_offset;
-    const py::object off = module_attr("engine.systems.frames", "offset_between")(sa, sb);
-    if (off.is_none()) return std::nullopt;
-    return V3{ws::as_float(off[py::int_(0)]), ws::as_float(off[py::int_(1)]),
-              ws::as_float(off[py::int_(2)])};
+    const std::optional<cb::Vec3> off =
+        frames_rows::offset_between_sets(sa.ptr(), sb.ptr(), g_counts.rowless_offsets);
+    if (!off) return std::nullopt;
+    return V3{(*off)[0], (*off)[1], (*off)[2]};
 }
 
 // CLEAR (the deleted collisions.spheres_clear).
@@ -527,13 +500,13 @@ void install(py::module_& m) {
             py::dict d;
             d["rowless"] = g_counts.rowless;
             d["stale"] = g_counts.stale;
-            d["python_offset"] = g_counts.python_offset;
+            d["rowless_offsets"] = g_counts.rowless_offsets;
             return d;
         },
-        "{'rowless', 'stale', 'python_offset'}: peers that are no ObjectClass "
+        "{'rowless', 'stale', 'rowless_offsets'}: peers that are no ObjectClass "
         "(read through attributes; a row-less ObjectClass reads its C functions), "
-        "peers gone by a freed row, frame offsets frames.py answered; since the "
-        "last ghosts_clear.");
+        "peers gone by a freed row, frame offsets refused (THE HOST FRAME RULE: "
+        "a set the rows cannot answer); since the last ghosts_clear.");
 }
 
 }  // namespace dauntless::host::rock_ghosts

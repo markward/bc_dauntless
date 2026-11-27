@@ -67,11 +67,12 @@
 //                     obj.GetWorldLocation(), collisions.contact_radius(obj)
 //                     (each module function looked up at the call).
 // CLEAR (spheres_clear's order): the containing set of a, of b; their frame
-// offset (frames.offset_between's rule: one set -> zero for a SetClass, else
-// None; two SetClass sets with live rows -> the rows' frames, step_scan.h
-// offset_between, the K3/K4 / chunk reader; anything else, or a frame the
-// rows cannot answer, frames.offset_between itself, counted
-// "python_offset"); None -> clear; then a's and b's locations (b's shifted
+// offset by THE HOST FRAME RULE (frames_rows.h offset_between_sets, the one
+// C copy of frames.offset_between; T20 slice 20-Z2 A5): one set -> zero,
+// two sets -> the rows' frames; a set the rows cannot answer (no live Set
+// row, an unresolved frame) is a counted refusal ("rowless_offsets", one
+// log line per reason), no frames.py call; None -> clear; then a's and
+// b's locations (b's shifted
 // by the offset unless it is zero), contact radii, `float(margin)`:
 //   dx*dx + dy*dy + dz*dz >= (ra + rb + margin)^2.
 //
@@ -86,7 +87,7 @@
 //   ghosts_advance(dt)        THE WALK
 //   ghosts_entries() -> [{"a", "b", "time_left"}]   fresh dicts, in order
 //   ghosts_clear()            empty the table (and the counts)
-//   ghosts_counts() -> {"rowless": n, "stale": n, "python_offset": n}
+//   ghosts_counts() -> {"rowless": n, "stale": n, "rowless_offsets": n}
 // Main thread, the GIL held; each refuses inside a released compute.
 #pragma once
 

@@ -76,3 +76,42 @@ def test_entries_read_back_fresh_dicts_in_pair_order(rocks_set):
     assert all(e["time_left"] == breakup.kGhostMaxTime for e in got)
     got[0]["time_left"] = -1.0
     assert _h.ghosts_entries()[0]["time_left"] == breakup.kGhostMaxTime
+
+
+def test_a_pair_the_rows_cannot_frame_is_a_counted_refusal(monkeypatch):
+    """rock_ghosts.cc's separation reads THE HOST FRAME RULE (frames_rows.h
+    offset_between_sets; T20 slice 20-Z2 A5): a pair whose set frame the
+    rows cannot answer (here an UNRESOLVED frame) asks frames.py nothing:
+    it is a counted refusal (ghosts_counts' rowless_offsets; the old
+    python_offset is gone), logged once under its reason, and the pair,
+    sharing no frame, is clear: dropped and unmasked."""
+    from engine.appc.sets import SetClass_Create
+    from engine.rocks import death
+    from engine.systems import frames
+    from tests.helpers import once_log
+    from tests.helpers.unresolved_frame import unresolve_frame
+    sa, sb = SetClass_Create(), SetClass_Create()
+    App.g_kSetManager.AddSet(sa, "GhostA")
+    App.g_kSetManager.AddSet(sb, "GhostB")
+    try:
+        a = _rock(sa, "A", 0.0)
+        b = _rock(sb, "B", 0.5)
+        death._ghost([a, b])
+        unresolve_frame(monkeypatch, sb)
+        asked = []
+        monkeypatch.setattr(frames, "offset_between",
+                            lambda x, y: asked.append((x, y)))
+        once_log.forget()
+        before = _h.ghosts_counts()
+        assert "python_offset" not in before
+        death.advance(1.0 / 60.0)
+        assert asked == []
+        assert _h.ghosts_counts()["rowless_offsets"] == \
+            before["rowless_offsets"] + 1
+        assert ("frame_offset_refused", "unresolved") in once_log.keys()
+        assert _h.ghosts_entries() == []
+        assert a.GetObjID() not in collision_state.disabled_ids(b)
+    finally:
+        _h.ghosts_clear()
+        App.g_kSetManager.DeleteSet("GhostA")
+        App.g_kSetManager.DeleteSet("GhostB")
