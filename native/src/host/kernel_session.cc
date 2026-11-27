@@ -83,9 +83,7 @@ Host& host() {
         p->s_notes = intern("__notes__");
         p->s_name = intern("__name__");
         p->s_GetParentShip = intern("GetParentShip");
-        p->s_target_list = intern("_target_list");
         p->s_dict = intern("__dict__");
-        p->s_get = intern("get");
         p->s_TGPoint3 = intern("TGPoint3");
         p->s_x = intern("x");
         p->s_y = intern("y");
@@ -95,11 +93,9 @@ Host& host() {
         p->why_tractor_row = intern("tractor_row");
         p->msg_tractor_row = intern("a tractor system with no mirror row engages nothing");
         p->zero = PyLong_FromLong(0);
-        p->one = PyLong_FromLong(1);
         p->kind_shift = PyLong_FromLong(dauntless::combat::kHandleKindShift);  // native_combat._KIND_SHIFT
-        p->k1_index = PyLong_FromLong(1);
         p->float_zero = PyFloat_FromDouble(0.0);
-        if (!p->zero || !p->one || !p->kind_shift || !p->k1_index || !p->float_zero)
+        if (!p->zero || !p->kind_shift || !p->float_zero)
             throw py::error_already_set();
         return p;
     }();

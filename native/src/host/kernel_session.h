@@ -126,10 +126,10 @@ struct Host {
     PyObject *s_GetGameTime, *s_game_time, *s_depth;
     PyObject *s_active, *s_open_scope;
     PyObject *s_add_note, *s_notes, *s_name;
-    PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
+    PyObject *s_GetParentShip, *s_dict;
     PyObject *s_TGPoint3, *s_x, *s_y, *s_z;
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
-    PyObject *zero, *one, *kind_shift, *k1_index, *float_zero;
+    PyObject *zero, *kind_shift, *float_zero;
 };
 
 
