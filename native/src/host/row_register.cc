@@ -238,13 +238,21 @@ std::int64_t make_row(PyObject* obj, PyObject* kind, PyObject* dict) {
                 PyErr_SetString(PyExc_ValueError, kBad);
                 return -1;
             }
-            xi = PyLong_AsLongLong(PySequence_Fast_GET_ITEM(seq, 0));
+            // Both items held before either converts (Python's unpack, then
+            // the conversions): an item's `__index__` may shrink a list
+            // `_xform` under PySequence_Fast's borrowed view (T20 slice
+            // 20-Xb; 20-E review X m2).
+            PyObject* i0 = Py_NewRef(PySequence_Fast_GET_ITEM(seq, 0));
+            PyObject* i1 = Py_NewRef(PySequence_Fast_GET_ITEM(seq, 1));
+            Py_DECREF(seq);
+            xi = PyLong_AsLongLong(i0);
+            Py_DECREF(i0);
             if (xi == -1 && PyErr_Occurred()) {
-                Py_DECREF(seq);
+                Py_DECREF(i1);
                 return -1;
             }
-            xg = PyLong_AsLongLong(PySequence_Fast_GET_ITEM(seq, 1));
-            Py_DECREF(seq);
+            xg = PyLong_AsLongLong(i1);
+            Py_DECREF(i1);
             if (xg == -1 && PyErr_Occurred()) return -1;
         }
     }

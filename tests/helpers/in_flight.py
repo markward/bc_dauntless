@@ -99,6 +99,12 @@ IN_FLIGHT_RESETS = (
     # reset_mission_state: the table survives a mission swap, as the
     # Python dict did.)
     ("_dauntless_host", "audio_attach_clear"),
+    # The rock dying table and THE DEATH VFX RING (rocks_native.h; T20 slice
+    # 20-R3b): a dying rock or a queued spec one arm (or test) left would
+    # be advanced or drained in the next. (20-R3b review Y: between tests
+    # death.reset ran it, through reset_mission_state; between a test's
+    # arms nothing did. T20 slice 20-Xb.)
+    ("_dauntless_host", "rock_death_reset"),
 )
 
 

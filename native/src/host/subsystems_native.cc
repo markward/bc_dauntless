@@ -799,12 +799,24 @@ int record_value(PyObject* w, double* out) {
     return 1;
 }
 
+static int record_write_held(PyObject* w, PyObject* owner, int k, long slot, double v);
+
 int record_write(PyObject* w, double v) {
     PyObject* owner = nullptr;
     long slot = 0;
     const int k = watcher::adopted_of(w, &owner, &slot);
     if (k < 0) return -1;
     if (k == 0 || is_subsystem(owner) != 1) return 0;
+    // The owner HELD across the thread check (on_main_thread's first call
+    // imports native_combat: Python) and the record write, as
+    // changed_watcher holds it (T20 slice 20-Xb; 20-W review X m3).
+    Py_INCREF(owner);
+    const int rc = record_write_held(w, owner, k, slot, v);
+    Py_DECREF(owner);
+    return rc;
+}
+
+static int record_write_held(PyObject* w, PyObject* owner, int k, long slot, double v) {
     if (main_only(owner, k == 3 ? "charge watcher" : "FloatRangeWatcher._value") < 0)
         return -1;  // first
     bool row;

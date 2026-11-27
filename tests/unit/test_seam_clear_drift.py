@@ -85,10 +85,9 @@ ALLOWLIST = {
     # T20 slice 20-R3b (rocks_native.h THE ROCK MEMBERS, THE DEATH VFX RING):
     # tests/unit/test_rock_vfx_ring_native.py proves the reset empties it.
     "rock_test_set_generation": "per object (a record member)",
-    "rock_death_test_push_vfx": "state rock_death_reset clears (death.reset) "
-                                "BETWEEN TESTS only: IN_FLIGHT_RESETS does not "
-                                "run it between a test's arms (its one user, "
-                                "test_rock_breakup_native, drains first)",
+    "rock_death_test_push_vfx": "state rock_death_reset clears, between tests "
+                                "(death.reset) and between a test's arms "
+                                "(IN_FLIGHT_RESETS, T20 slice 20-Xb)",
     "explosion_lights_test_set_age": "per record (explosion_lights.reset)",
     "render_feed_test_set_severed": "per instance",
     # Counters production also advances (their tests restore them).

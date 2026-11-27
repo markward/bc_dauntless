@@ -109,3 +109,14 @@ def test_the_ring_refuses_off_main_first(monkeypatch, name, args):
     assert "main thread" in str(e.value)
     got = _h.rock_death_drain_vfx()
     assert len(got) == 1 and got[0] is held
+
+
+def test_a_spec_one_arm_left_is_gone_after_the_arms_clear():
+    """20-R3b review Y (T20 slice 20-Xb): THE DEATH VFX RING is cleared
+    between a test's arms too (in_flight.IN_FLIGHT_RESETS, which
+    headless_mission.clear_in_flight runs), not only between tests."""
+    from tests.helpers import headless_mission
+    left = object()
+    _h.rock_death_test_push_vfx(left)
+    headless_mission.clear_in_flight()
+    assert _h.rock_death_drain_vfx() == []
