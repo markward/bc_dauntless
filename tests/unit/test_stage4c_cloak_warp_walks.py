@@ -174,3 +174,35 @@ def test_a_slide_the_native_step_ends_drops_the_placement_it_kept():
     assert not sub.is_dewarp_driving()
     assert sub.GetPlacement() is None
     assert "_placement_keep" not in vars(sub)
+
+
+def test_a_slide_still_running_keeps_its_placement_keep(monkeypatch):
+    """20-Xa re-review minor: the native step drops a warp engine's
+    `_placement_keep` only when its record's placement is -1 (the slide
+    it ended). A slide still running keeps it: its placement a live
+    referent (a handle) or one the mirror cannot name (-2: a placement
+    built with no row), after a step that did not end it (T20 slice 20-Xb)."""
+    from engine.appc import native_combat as nc
+    keep = []
+    rowed = _warp_ship(keep, "A", "rowed-placement")
+    _start_drive(rowed, 5000.0)                  # far: not ended in a step
+    ghost_ship = _warp_ship(keep, "A", "unnamed-placement")
+    sub = ghost_ship.GetWarpEngineSubsystem()
+    with monkeypatch.context() as m:
+        m.setattr(nc, "register", lambda *a, **k: None)
+        ghost = PlacementObject()               # no row: a -2 referent
+    assert handle_of(ghost) is None
+    ghost.SetTranslateXYZ(5000.0, 0.0, 0.0)
+    sub.SetPlacement(ghost)
+    sub.SetWarpState(W.WES_WARPING)
+    sub.TransitionToState(W.WES_DEWARP_INITIATED)
+    assert _h.combat_dump(handle_of(sub))["_placement"] == -2
+    for s in (rowed, ghost_ship):
+        assert "_placement_keep" in vars(s.GetWarpEngineSubsystem())
+    warp_state.tick_warp_states(DT)
+    assert rowed.GetWarpEngineSubsystem().is_dewarp_driving()
+    for s in (rowed, ghost_ship):
+        w = s.GetWarpEngineSubsystem()
+        assert _h.combat_dump(handle_of(w))["_placement"] != -1
+        assert "_placement_keep" in vars(w), _label(s)
+    assert sub.GetPlacement() is ghost
