@@ -37,7 +37,8 @@ using ks::borrow;
 using ks::own;
 using ks::Ref;
 
-// THE MAIN-THREAD RULE: the refusal's text (native_combat._refuse_off_main).
+// THE MAIN-THREAD RULE: the refusal's text (the deleted
+// native_combat._refuse_off_main's).
 void main_only(const char* door) {
     const int main = dauntless::host::store_offmain::on_main_thread();
     if (main < 0) throw py::error_already_set();

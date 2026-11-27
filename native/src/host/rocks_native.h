@@ -11,8 +11,8 @@
 //     every engine reader read. A rock stays a ShipClass (the SDK's
 //     ShipClass_Cast passes; the SDK never names RockClass). is_rock(o) is 0
 //     for an object with no record (no ObjectClass: a debris chunk, a test
-//     double). set_rock(o, flag) writes it as the deleted `__class__` swap +
-//     native_combat.reclassify did for a flag change: the record (THE
+//     double). set_rock(o, flag) writes it as the deleted `__class__` swap
+//     and its class re-push did for a flag change: the record (THE
 //     MAIN-THREAD RULE; a row's write bumps the mirror's epoch), the set
 //     index's flag (index_set_rock, a C call), proximity_cache.bump().
 //   BECOME (the deleted RockClass._become_rock, run on every rock-making):

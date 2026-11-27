@@ -627,3 +627,23 @@ def test_a_turn_reads_the_moved_row_after_its_point_conversion():
     assert mover.moved
     assert eta == _twin().TurnTowardDirection(TGPoint3(1.0, 0.0, 0.0))
     assert eta == math.acos(0.0) / _SLOW["max_av"]
+
+
+@pytest.mark.parametrize("getter", ["GetMaxSpeed", "GetMaxAccel",
+                                    "GetMaxAngularVelocity",
+                                    "GetMaxAngularAccel"])
+def test_the_live_getters_refusal_names_the_ship_row(getter):
+    """T20 slice 20-Xb fix round 1 (Ruling T20-36 item 9; review Y m-6):
+    the impulse engine's live getters (subsystems_native.cc ie_live) refuse
+    an engine whose ship has no row in the operation's own words, never the
+    shared sensor kernel's "combat sensor_detect" text."""
+    from tests.helpers.rowless import forget_row
+    ship = _flying(True)
+    forget_row(ship)
+    ies = ship.GetImpulseEngineSubsystem()
+    assert _h.handle_of(ies) is not None             # the engine's own row
+    with pytest.raises(RuntimeError) as e:
+        getattr(ies, getter)()
+    assert str(e.value) == (
+        "%s: the impulse engine's live limits are read through its ship's "
+        "native row, and the ship has none" % getter)

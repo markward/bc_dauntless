@@ -2,10 +2,12 @@
 T20 slice 20-Xb, X-1a).
 
 projectiles._closing_time / _matches_source / is_incoming, copied verbatim
-from engine/appc/projectiles.py at the commit that deleted them. They had no
-engine caller: the AIScriptAssist entry points answer from the C incoming
-table (native/src/transforms/src/torpedo_scan.cc, `incoming`, behind
-projectiles.incoming_ids). This copy is the REFERENCE the conformance tests
+from engine/appc/projectiles.py at the commit that deleted them. Their one
+engine caller was the App shim's AIScriptAssist_TorpIsIncoming (SDK
+ConditionIncomingTorps), now the C torpedo_is_incoming
+(native/src/host/torpedoes_native.cc); GetIncomingTorpIDsInSet answers from
+the C incoming table (native/src/transforms/src/torpedo_scan.cc,
+`incoming`, behind projectiles.incoming_ids). This copy is the REFERENCE the conformance tests
 compare that table with (tests/unit/test_torpedo_scan_conformance.py,
 tests/unit/test_incoming_torps.py). Never edit it to match the C; the C
 changes to match this.

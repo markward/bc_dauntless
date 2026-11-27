@@ -270,7 +270,7 @@ bool wrec(PyObject* self, Write* w, const char* what) {
 // has no record, and every caller reads one through rec() (a
 // reinterpret_cast of its memory). OVR-1 fix round 1 F3 (Ruling OVR-16,
 // memory safety). A real object whose `__class__` is reassigned to
-// another ObjectClass (reclassify) changes Py_TYPE, so it stays one.
+// another ObjectClass (a test's swap) changes Py_TYPE, so it stays one.
 int is_object(PyObject* o) {
     if (g_object_cls == nullptr || !PyType_Check(g_object_cls)) return 0;
     return native_base::check(o) &&

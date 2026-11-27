@@ -731,3 +731,38 @@ def test_the_native_constants_are_the_pythons():
         PhysicsObjectClass.DIRECTION_WORLD_SPACE, objects.DYING_THRESHOLD)
     assert (oracle.DEWARP_DRIVE_SECONDS, oracle._LAND_EPSILON,
             oracle.WES_NOT_WARPING) == _h.combat_warp_in_constants()[:3]
+
+
+def test_the_slide_starts_back_along_a_rotated_placements_forward():
+    """20-WE review Y M-3, closed (T20 slice 20-Xb fix round 1, Ruling
+    T20-36 item 6; review Y I-3): the slide's START with a ROTATED placement
+    (column 1, its forward, differs from row 1): the placement's location
+    pulled back along GetCol(1) by slide_radii x warp-in radius, per
+    component `loc - fwd * d`; the rotation the placement's, row-major."""
+    from engine.appc import warp_in_dials, warp_state as _ws
+    from engine.appc.math import TGMatrix3, TGPoint3
+    s = ShipClass()
+    s.SetName("rotated slider")
+    s.SetRadius(2.0)
+    s.SetWarpEngineSubsystem(W("Warp"))
+    _set("A").AddObjectToSet(s, "rotated slider")
+    s.SetTranslateXYZ(-50.0, 20.0, 5.0)
+    rot = TGMatrix3()
+    rot.MakeRotation(0.7, TGPoint3(0.3, -0.5, 0.8))
+    fwd, row1 = rot.GetCol(1), rot.GetRow(1)
+    assert (fwd.x, fwd.y, fwd.z) != (row1.x, row1.y, row1.z)
+    p = PlacementObject()
+    p.SetTranslateXYZ(30.0, -12.0, 7.0)
+    p.SetMatrixRotation(rot)
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetPlacement(p)
+    sub.SetWarpState(W.WES_WARPING)
+    sub.TransitionToState(W.WES_DEWARP_INITIATED)
+    loc = p.GetWorldLocation()
+    d = warp_in_dials.get("slide_radii") * _ws.warp_in_radius(s)
+    row = _dump(sub)
+    assert row["_dewarp_drive"][0:3] == [loc.x - fwd.x * d, loc.y - fwd.y * d,
+                                         loc.z - fwd.z * d]
+    r = p.GetWorldRotation()
+    assert row["_dewarp_drive"][6:15] == [r.m00, r.m01, r.m02, r.m10, r.m11,
+                                          r.m12, r.m20, r.m21, r.m22]

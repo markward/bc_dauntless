@@ -6653,7 +6653,7 @@ py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
 //  - a member is a row when its class flags admit it -- a ship (Kind::Ships,
 //    iter_ships) or a ship that is not a rock (Kind::NonRockShips,
 //    iter_non_rock_ships), or a rock (Kind::Rocks, iter_rocks) -- read from
-//    the index (pushed at add and by native_combat.reclassify, never an
+//    the index (pushed at add, the rock flag by its writer, never an
 //    isinstance here) when the row is scanned. Stage 4c (spec
 //    2026-11-15-native-app-stage4c-rosters section 2.1, our design) adds
 //    Kind::Planets (isinstance Planet, a Sun included: the K2 planet walk's
@@ -22783,8 +22783,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     // ── The native set index: SetClass membership by class, contact view ─
     // engine/appc/set_index.py and sets.py's three doors are the callers;
-    // the doors write it with SetClass._objects (set_door_*), and
-    // native_combat.reclassify re-tests its classes.
+    // the doors write it with SetClass._objects (set_door_*). (No class
+    // change exists in the engine: T20 slice 20-Xb deleted reclassify.)
     m.def("set_index_configure",
           [](py::handle ship_cls, py::handle nebula_cls) {
               auto& h = si::host();

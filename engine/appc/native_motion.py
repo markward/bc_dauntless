@@ -33,7 +33,7 @@ differentials install.
   order as the stage begins (pushed by every write of that dict), each
   set's ``_objects`` entries with multiplicity snapshotted when the walk
   reaches the set, each member's class (the index's ship and rock flags,
-  pushed at add and by ``native_combat.reclassify``) and handle read when
+  pushed at add; the rock flag also by its writer) and handle read when
   its row is scanned -- one kernel call per set segment, in ONE binding
   call for the whole stage: no Python row is left in the walk.
     - ``WARP_ROW`` (an in-system warp flight) is flown natively inside the
