@@ -448,7 +448,7 @@ SEAM = (
     'a TEST-ONLY observer, hook, fault or probe setter (final review, Tier C)')
 
 ALLOWLIST = {
-    # READ (512)
+    # READ (513)
     'DamageableObject_Cast': READ,
     'DamageableObject_GetObjectByID': READ,
     'ObjectClass_Cast': READ,
@@ -831,6 +831,7 @@ ALLOWLIST = {
     'set_index_entry_count': READ,
     'set_index_flagged_identifiers': READ,
     'set_index_handles': READ,
+    'set_index_holds': READ,
     'set_index_held_sets': READ,
     'set_index_key_state': READ,
     'set_index_nebulae': READ,
@@ -1771,7 +1772,6 @@ UNCHECKED = (
     'sensor_kernel_occ_blocked',
     'sensor_kernel_set_latched',
     'set_index_forget_set',
-    'set_index_holds',
     'set_index_reset',
     'set_index_set_delete_me',
     'set_index_write_contacts',
