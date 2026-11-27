@@ -127,7 +127,7 @@ def test_importable_script_is_untouched():
 # phasers. Live 2026-10-15 ("[ai] Intrepid-1 node 'FireAll' raised ...").
 
 def _two_slot_system(script0, script1) -> TorpedoSystem:
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script0)
@@ -142,7 +142,7 @@ def _two_slot_system(script0, script1) -> TorpedoSystem:
 
 
 def test_unimportable_ammo_type_carries_the_fallback_photon_script():
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
     from engine.appc.weapon_subsystems import _FALLBACK_PROJECTILE
 
     prop = WeaponSystemProperty("Torpedoes")
@@ -179,7 +179,7 @@ PHOTON = "Tactical.Projectiles.PhotonTorpedo"
 
 
 def test_script_less_ammo_slot_seeds_the_slot_0_script():
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, PHOTON)
@@ -192,7 +192,7 @@ def test_script_less_ammo_slot_seeds_the_slot_0_script():
 
 
 def test_script_less_ammo_type_launches():
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
     from engine.appc import native_combat as nc
 
     tube = _armed_tube(PHOTON)

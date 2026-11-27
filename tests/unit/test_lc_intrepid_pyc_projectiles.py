@@ -83,7 +83,7 @@ def test_the_mod_projectile_loads_from_its_pyc(name, capsys):
 
 @pytest.mark.parametrize("name", SCRIPTS)
 def test_its_ammo_type_comes_from_the_mod_module(name):
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, name)

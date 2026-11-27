@@ -154,6 +154,10 @@ _ALLOWED = {
     # The deleted subsystems._subsystem_world_position, verbatim (T20 slice
     # 20-Xb X-1b): its climb probe (guards a method call).
     ("oracle_subsystem_mount.py", "hasattr(sub, '_climb_to_ship')"),
+    # The deleted native_subsystems._resync, verbatim in the articulation
+    # oracle's own globals (T20 slice 20-Xb X-5, CC-2): its probe for the
+    # bay's queue reader (a method, called).
+    ("oracle_articulation.py", "getattr(bay, '_repair_queue', None)"),
     # The frozen copy of the deleted Python torpedo visual record, verbatim
     # (T20 slice 20-I2a; Ruling T20-15): its colour probe and the torpedo's
     # model fields, read by attribute as the deleted body read them (the
