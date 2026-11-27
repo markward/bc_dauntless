@@ -18,7 +18,7 @@
 //     value is stored (the store's rule; its deleted Python binding was
 //     combat_set_globals).
 //   * push_globals() (its alias): THE MAIN-THREAD RULE first, then nothing
-//     before configure() (native_combat._enabled is True, read by name),
+//     before configure() (THE LIVE FLAG, row_register.h),
 //     then the table read and stored.
 //   * THE PLAYER (the deleted `_current_player`, `_player_handle`): the
 //     current game's `_player` FIELD (engine.core.game._current_game, by

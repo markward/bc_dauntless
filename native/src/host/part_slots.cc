@@ -963,7 +963,7 @@ void install(py::module_& m) {
           "THE GENERATION).");
     m.def("part_bump_gen", [] { bump(); },
           "native_combat.bump_part_gen (its alias): the generation and the epoch moved; the "
-          "mirror's copy pushed while native_combat._enabled is True.");
+          "mirror's copy pushed while the mirror is live (THE LIVE FLAG).");
     m.def("part_forget",
           [](py::object h) {
               if (h.is_none())

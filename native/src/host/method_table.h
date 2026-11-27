@@ -33,7 +33,10 @@
 //       Marks an entry whose name is NOT on its class's BC surface
 //       (engine/appc/app_surface_generated.py) with the task that removes
 //       it. Ruling: allowed only with a removal track, and the END state of
-//       the programme has none (tests/unit/test_method_table.py).
+//       the programme has none (tests/unit/test_method_table.py). No entry
+//       is ENGINE since T20 slice 20-L: the form, its expansion
+//       (method_table.cc) and the `.def` headers' mention of it are kept as
+//       documented machinery (T20 slice 20-Z decision).
 //   EXTENSION(Class, Name, "why")
 //       Marks an entry whose name is NOT on its class's BC surface but is a
 //       permanent Dauntless extension of it the engine relies on (C runtime
@@ -89,10 +92,11 @@
 // node's C GetShip, ai_native_objects.h sdk_get_ship; the AI walk recorder
 // sees it through that function's TEST-ONLY observer.)
 // (Ruling OVR-1 slice 2b removed every native post's attribute call:
-// AddEvent is TGEventManager's C function, event_bus.h post; only a manager
-// no App class declares it on -- a test's stand-in -- is asked by
-// attribute. Tests observe posts through the TEST-ONLY post observer,
-// tests/helpers/event_posts.py.)
+// AddEvent is TGEventManager's C function, event_bus.h post. A manager no
+// App class declares it on -- a test's stand-in -- is refused, TypeError,
+// nothing posted (CPA-80, T20 slice 20-Z2; a FloatRangeWatcher's crossing
+// too). Tests observe posts through the TEST-ONLY post observer or a real
+// manager, tests/helpers/event_posts.py recording_manager.)
 // (Ruling OVR-1 removed the tick queues' alert drain's attribute call: a
 // queued level is applied by ShipClass's C SetAlertLevel (call_native).)
 // (Ruling OVR-1 removed THE BLOCKER's planet rows' override arms

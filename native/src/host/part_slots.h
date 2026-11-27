@@ -10,9 +10,9 @@
 //     generation a resolved part slot is stamped with. ONE source (I3-4):
 //     this counter. It is monotonic for the process (never reset), starts
 //     at 1, and is COUNTED BEFORE configure(): a bump moves it whatever
-//     native_combat._enabled says, and pushes it to the combat mirror
-//     (Mirror::set_part_gen, the kernels' copy) only while `_enabled is
-//     True` (configure() pushes it: native_combat._push_mirror_state).
+//     THE LIVE FLAG (row_register.h) says, and pushes it to the combat
+//     mirror (Mirror::set_part_gen, the kernels' copy) only while the flag
+//     is up (configure() pushes it: native_combat._push_mirror_state).
 //   * THE EPOCH (`_part_epoch`): moves at every write that can make a ship
 //     stale or pending while a sweep runs (a bump, a forget, a mark, a
 //     prune): the sweep then finds its remaining candidates again.
@@ -38,8 +38,9 @@
 // and the K2, beam feed and step-scan drivers call directly.
 // What stays Python, called BY NAME at the call (callout.h; Ruling T20-13
 // I3-1): physical_parents.property_of (the mount's property rule),
-// hull_bounds.sync_native_pieces (the collision pieces), native_combat.
-// _log_once, engine.appc.part_pose.IDENTITY (a constant). The App methods
+// hull_bounds.sync_native_pieces (the collision pieces),
+// engine.appc.part_pose.IDENTITY (a constant); the once-lines are THE ONCE
+// TABLE's (dev_log.h, C). The App methods
 // (a ship's GetSubsystems, a subsystem's GetPosition) are called as native
 // code calls them (subsystems::shared::c_call0: call_fixed, by attribute only
 // for a test double; Option A).
@@ -67,8 +68,8 @@ namespace dauntless::host::part_slots {
 std::uint64_t gen();
 
 // bump_part_gen(): an input of the part-slot resolution changed. The
-// generation and the epoch move; the mirror's copy is pushed while
-// native_combat._enabled is True (read now, by name).
+// generation and the epoch move; the mirror's copy is pushed while THE
+// LIVE FLAG (row_register.h) is up.
 void bump();
 int bump_c();
 
@@ -110,8 +111,8 @@ int push_posed_c(PyObject* ship);
 int posed_flag_c(PyObject* ship);
 
 // _push_pose_table(ship, h, flag): row `h`'s pose table pushed (empty while
-// `flag` is 0), its names recorded (class_facts.h: `_push_extras`' step
-// after the class facts). No thread check of its own: its caller checked
+// `flag` is 0), its names recorded (THE PUSH's step after the class
+// facts: row_register.h; the deleted `_push_extras`' next statement). No thread check of its own: its caller checked
 // first. 0, or -1 with the error.
 int push_pose_table_c(PyObject* ship, std::int64_t h, int flag);
 

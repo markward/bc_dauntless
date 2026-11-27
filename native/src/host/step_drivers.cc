@@ -290,7 +290,7 @@ void put(PyObject* d, const char* k, PyObject* v) {
     if (PyDict_SetItem(d, nm(k), v) < 0) throw py::error_already_set();
 }
 
-// _k3_log_refusals(names): one _log_once line each, by name.
+// _k3_log_refusals(names): one line each through THE ONCE TABLE (dev_log.h).
 void k3_log_refusals(Host& h, PyObject* names) {
     Ref it = own(PyObject_GetIter(names));
     while (PyObject* x = PyIter_Next(it.p)) {
@@ -551,7 +551,7 @@ std::int64_t object_slot(PyObject* obj) {
     return dauntless::host::native_base::handle_of(obj, cb::Kind::Object);
 }
 
-// _k4_refused(why): its one log line, through native_combat._log_once.
+// _k4_refused(why): its one log line, through THE ONCE TABLE (dev_log.h).
 void k4_refused(Host& h, PyObject* why) {
     Ref key = own(Py_BuildValue("(sO)", "k4_refusal", why));
     Ref text = kd::text_of(kK4Text, sizeof(kK4Text) / sizeof(kK4Text[0]), why);

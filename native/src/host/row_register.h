@@ -32,16 +32,16 @@
 //      ["_xform"]`), its id (object_ids::obj_id) and `id(obj)`;
 //   7. the row bound to `obj` (its native base's handle and THE ROW OBJECT
 //      TABLE's entry, together). A raise here records the row's free
-//      (`native_combat.defer_free`: freed at the drain, never at once -- the
-//      free list's order decides later handles) and is re-raised;
+//      (THE DRAIN's defer_free, combat_drain.h: freed at the drain, never
+//      at once -- the free list's order decides later handles) and is
+//      re-raised;
 //   8. the set index's handle for `obj` (a no-op unless a set holds it);
 //   9. an Object: the render roster's handle (a no-op unless it is a key),
 //      then the part state's registration (part_slots.h registered_c: the
 //      deleted native_combat._part_registered; T20 slice 20-I3a);
-//  10. `native_combat._push_all(obj, h)`.
-// The three native_combat names left are read BY NAME AT THE CALL
-// (callout.h; a test's patch of one is obeyed) until the slice that ports
-// each.
+//  10. THE PUSH (below; the deleted native_combat._push_all, C since T20
+//      slice 20-Z).
+// No native_combat name is read by the registration (T20 slice 20-Z).
 //
 // THE PENDING LIST. An object registered while the mirror is not live
 // (`import App` builds two; a test's `_unconfigure`) is recorded weakly

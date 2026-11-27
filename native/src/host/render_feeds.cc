@@ -135,8 +135,8 @@ void add(Tally& t, const std::string& why, std::int64_t n) {
     t.counts.push_back(n);
 }
 
-// _count_skips' line for one reason: native_combat._log_once((feed, why),
-// text), by name. A VFX entry's "frames" skip is worded as what it is since
+// _count_skips' line for one reason: THE ONCE TABLE's (dev_log.h; key
+// (feed, why)). A VFX entry's "frames" skip is worded as what it is since
 // the frames moved onto the Set rows (Stage 11+12 Task A3): an entry in a
 // set outside the set manager, or whose frame is unresolved.
 void log_skip(Host& h, const char* feed, PyObject* why) {

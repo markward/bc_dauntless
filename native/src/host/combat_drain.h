@@ -41,8 +41,8 @@
 //      propagates (the queue is not drained);
 //   6. THE OFF-MAIN QUEUE (offmain_queue.h), in recorded order, each record
 //      applied before it leaves, a record's Exception reported through
-//      native_combat._queued_push_raised(site, label, exc), read by name
-//      here (it logs once per site, with the traceback).
+//      queued_push_raised(site, label, exc) (C since T20 slice 20-Z,
+//      combat_drain.cc: once per site, THE ONCE TABLE, with the traceback).
 // What the Python a drain runs records (a free, a record) waits for the
 // next drain, unless that Python drains itself (a nested drain applies
 // what is pending then). No table entry is held across a Python call: the

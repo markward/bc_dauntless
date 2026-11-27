@@ -140,7 +140,7 @@ std::int64_t view_handle();
 // live Set row (no row, another kind, a row freed since), or whose frame is
 // unresolved (frame_of raised at its door), is a counted REFUSAL (T20 slice
 // 20-Xb X-2, Ruling T20-26): nullopt, `rowless_offsets` counted, one log
-// line per reason through native_combat._log_once by name; no Python
+// line per reason through THE ONCE TABLE (dev_log.h); no Python
 // offset is asked (every App Set has a row). GIL held; a Python error
 // throws pybind11::error_already_set.
 std::optional<dauntless::combat::Vec3> offset_between_sets(

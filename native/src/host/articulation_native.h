@@ -65,8 +65,9 @@
 // Python still called, by name at call time (each the engine's own Python
 // or SDK script code, not an App method): override_routing.
 // hardpoint_leaf_for_script / _for_ship (the leaf), part_severance.is_detached (the
-// severed parts: Task 12's), native_combat.bump_part_gen / _log_once /
-// _art_leaf_written (the bridge's part-slot bookkeeping: Task 20). A PART
+// severed parts: Task 12's). (The part-slot bookkeeping -- the generation
+// bump, the leaf-written note -- is part_slots.h's and the once-lines THE
+// ONCE TABLE's, dev_log.h: C since T20 slice 20-I3a / 20-Z.) A PART
 // or PROPERTY given by the caller that is no template / native property is
 // asked by attribute (GetName / GetPhysicalParent: a test double, a
 // physical_parents.PropRef; Ruling CPA-17 OD-A3: these stay). Python may

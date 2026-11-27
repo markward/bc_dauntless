@@ -388,7 +388,7 @@ void store_globals(const py::dict& d) {
 }
 
 // push_globals(): the thread FIRST; nothing before configure()
-// (native_combat._enabled is True, by name); then every row read and
+// (THE LIVE FLAG, row_register.h); then every row read and
 // stored.
 // push_globals' bodies entered past the thread check (TEST ONLY:
 // test_globals_pushes(), the CC-5 spies' gate).

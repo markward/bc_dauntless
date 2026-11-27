@@ -94,7 +94,8 @@ using ApplyValue = int (*)(PyObject* owner, PyObject* value, std::uint64_t seen)
 void set_apply_value(Kind kind, ApplyValue apply);
 
 // Record a typed write for `owner`: 0, or -1 with a Python error (TypeError:
-// no weak reference to it). The GIL held.
+// no weak reference to it; SystemError: not a typed kind -- a Call goes
+// through defer_call, a value kind through push_value). The GIL held.
 int push(Kind kind, PyObject* owner);
 
 // Record a value kind's write for `owner`: the value (a new reference is

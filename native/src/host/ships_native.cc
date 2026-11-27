@@ -711,7 +711,7 @@ PyMethodDef kModuleMethods[] = {
      cxx_errors::meth<&py_resolve_torpedo_ammo>(),
      METH_FASTCALL,
      "ship_resolve_torpedo_ammo(ts_prop, slot): the TorpedoAmmoType of a declared ammo slot "
-     "(SetupProperties' pass 2; ships._resolve_torpedo_ammo is this function)."},
+     "(SetupProperties' pass 2; the deleted ships._resolve_torpedo_ammo)."},
     {nullptr, nullptr, 0, nullptr},
 };
 

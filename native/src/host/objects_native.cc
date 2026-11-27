@@ -3024,7 +3024,7 @@ namespace {
 
 // object_refresh_containing_set(obj): the record's set handle re-derived
 // from the kept set (its Set row's handle now, -2 for a set with none, -1
-// for none): native_combat._push_all, once every pending row exists.
+// for none): THE PUSH's (row_register.h), once every pending row exists.
 PyObject* py_refresh_containing_set(PyObject*, PyObject* o) {
     const int obj = is_object(o);
     if (obj < 0) return nullptr;

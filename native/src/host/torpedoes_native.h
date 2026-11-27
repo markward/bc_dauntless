@@ -80,8 +80,7 @@
 //
 // SDK-forced and engine Python called out, each by name at call time:
 // engine.paths.game_asset (the visual record's texture resolution),
-// native_combat's `_enabled` and available(), the
-// incoming-torpedo table's store check (torpedo_scan.get_scan),
+// the incoming-torpedo table's store check (torpedo_scan.get_scan),
 // frames.containing_set / offset_between (incoming_ids),
 // proximity_cache.bump, the set doors (`AddObjectToSet`,
 // `RemoveObjectFromSet`), ids.implements, and every event posted through

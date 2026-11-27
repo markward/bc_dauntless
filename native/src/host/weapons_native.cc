@@ -621,7 +621,7 @@ int step_memo_active() {
     return zero ? PyObject_RichCompareBool(d.get(), zero.get(), Py_GT) : -1;
 }
 
-// THE MOUNT (subsystems.subsystem_world_position's answer; T20 slice
+// THE MOUNT (the deleted subsystems.subsystem_world_position's answer; T20 slice
 // 20-Xb X-1b): PhaserBank.CanHit's mount, the weapons display's aim origin
 // and ShipSubsystem.GetWorldLocation's (weapons_native.h THE MOUNT).
 int mount(PyObject* bank, PyObject* ship, cb::Vec3* out) {

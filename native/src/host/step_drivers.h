@@ -33,13 +33,13 @@
 // order: off the main thread RuntimeError; require_configured (native_
 // combat._require_live's RuntimeError); the held roster read, or a fresh
 // one (tick_ships) when none is held or the native roster is not;
-// native_combat.resolve_stale_part_slots(ships) by name (a step boundary);
+// the stale part slots resolved (part_slots.h, C; a step boundary);
 // a new StepScan over that read, held as the step's (the one it replaces
 // dropped); the torpedo table made current (torpedo_table_current's body)
 // BEFORE the native scan reads the rows; combat_step_scan's body; each
-// exclusion counted for the first time logged once through
-// native_combat._log_once(("scan_excluded", why), text) by name (until
-// 20-Z moves the once-table); then ok = True, sets, serial.
+// exclusion counted for the first time logged once through THE ONCE
+// TABLE (dev_log.h; key ("scan_excluded", why)); then ok = True, sets,
+// serial.
 //
 // THE CURRENT SCAN (the deleted _current_scan; K3 and K4 call it): the held
 // scan, re-taken (combat_take_step_scan's body) when there is none or its
@@ -72,7 +72,7 @@
 // hook "k3.next"), combat_k3_end() (or "k3.end"); on any exception
 // abandoned if open, re-raised. Then the record unpacked (DONE, writes,
 // expired, hits, refused_new); its refusals logged once each through
-// native_combat._log_once(("k3_refusal", name), text) by name; every
+// THE ONCE TABLE (dev_log.h; key ("k3_refusal", name)); every
 // expired handle to its torpedo BEFORE any expire (torpedo_rows_objects'
 // body); projectiles.expire's C body for each, in the kernel's order (its
 // ET_TORPEDO_EXITED_SET handlers run: SDK, may draw -- PF-3); then, when
@@ -106,8 +106,8 @@
 // else the ids (the player's first, then each scanned ship's by index)
 // stored with set_current BEFORE the marks are written (obj_eligible 0 on
 // each row marked before and not now -- a freed one skipped -- then 1 on
-// each). Each refusal line goes through native_combat._log_once((
-// "k4_refusal", why), text), by name.
+// each). Each refusal line goes through THE ONCE TABLE (dev_log.h; key
+// ("k4_refusal", why)).
 //
 // Bindings (install): combat_tick_ships, combat_take_step_scan,
 // combat_clear_step, combat_k3_run, combat_k4_update,

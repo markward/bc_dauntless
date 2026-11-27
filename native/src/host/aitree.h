@@ -232,8 +232,8 @@
 // int within int64 stores NO entry (dropping the previous one, as the dict
 // write replaced it), so a bool, float, NaN or str status is never
 // memoised: a lost saving, never a wrong answer. The walk TESTS both in C
-// when `memo_row` admits the node (owned_fast's conditions for the view,
-// the descriptor's main thread, a live row): `cache[0] is fn and cache[1]
+// when `memo_row` admits the node (the main thread and a live AiNode
+// row; aitree.cc): `cache[0] is fn and cache[1]
 // == key` is the address and the int64s (args that are an exact list or
 // tuple of exact ints are compared in place, with no key tuple built; any
 // other key item is compared as tuple equality compares it, `int == item`),

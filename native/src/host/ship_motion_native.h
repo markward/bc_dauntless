@@ -27,8 +27,8 @@
 //   _speed_setpoint, _target_angular_velocity_setpoint / _fraction,
 //   _turn_goal, turn_goal_owns_setpoint, _current_speed,
 //   _current_angular_velocity, _drift_velocity, _motion_vel,
-//   _acceleration), written in the rows' own encodings with the owned
-//   descriptors' side effect (a setpoint or goal write clears
+//   _acceleration), written in the rows' own encodings with the deleted
+//   owned descriptors' side effect (a setpoint or goal write clears
 //   turn_goal_owns_setpoint). That record is the only state these
 //   functions read or write (ruling T14-1), and no Python attribute of the
 //   ship is consulted. A ship with NO row (only a test's forget_rows, or an

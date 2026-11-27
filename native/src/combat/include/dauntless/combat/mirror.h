@@ -332,8 +332,9 @@ enum class Field : int32_t {
     // receipt (_power_wanted, _power_received), the cloak's reserve
     // snapshot (_backup_reserve), and the class values its draw reads
     // (POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's
-    // CLOAK_RESERVE_DRAIN_PER_SECOND; an instance write pushes, an absent
-    // one reads the class's: native_combat.OwnedClassDefault). power_kind
+    // CLOAK_RESERVE_DRAIN_PER_SECOND: record members written at init from
+    // the class's constants, subsystems_native.cc "The power class
+    // defaults", where the deleted OwnedClassDefault read them). power_kind
     // is a class flag: which power rules the native pump applies to the class
     // (the host's class_facts.h power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
     // _wants_power, 2 CloakingSubsystem's, 3 a plant, -1 none of these).
@@ -754,8 +755,9 @@ struct ArtShipState {
     bool poses_set = false, transitions_set = false;
     // No writer sets it since T20 slice 20-G5b deleted its only one, the
     // TEST-ONLY combat_set_art_state_unrepresentable (unreachable: a 20-X
-    // deletion candidate): Python's OwnedPoseMap setter raises TypeError
-    // for a value it cannot encode, so no Python write makes one (a counted guard, as motion's
+    // deletion candidate): the C pose-table writers (articulation_native.cc)
+    // raise TypeError for a value they cannot encode, as the deleted
+    // OwnedPoseMap setter did, so no Python write makes one (a counted guard, as motion's
     // Unrepresentable). The step refuses the ship (articulation_step.h
     // ArtRefusal::STATE) until a representable write; the lists keep the
     // last representable state.

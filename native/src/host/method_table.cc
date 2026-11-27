@@ -596,7 +596,11 @@ namespace {
 // setting the class attribute, and any change to a type or a base renews
 // its tag, so a held answer is exact while the tag holds (a freed type's
 // address taken by a new type comes with a new tag). Keyed by the name's
-// POINTER (call sites pass literals). Untagged types are resolved every
+// POINTER, which is sound because every key outlives the cache: a string
+// literal, or the UTF-8 buffer of an immortal interned static (the
+// shuttle / radiation / promotion `call()` sites pass their `n.<name>`
+// statics; py_call_body's `pyname` is the call site's interned static,
+// bound as the body's `__self__`, never freed). Untagged types are resolved every
 // call. Measured (Debug, C runtime phase 2 Task 18): the target rating's
 // ~15 App calls cost ~8 us a rating through resolve_fixed's MRO walk.
 struct ResolveSlot {

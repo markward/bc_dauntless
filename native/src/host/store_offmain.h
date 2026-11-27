@@ -39,7 +39,13 @@
 //
 // THE MAIN THREAD'S IDENT (T20 slice 20-F1; Ruling T20-3 F-7; our design)
 // is this file's: `threading.main_thread().ident`, read ONCE at
-// _dauntless_host's init (install) and held in C. on_main_thread() compares
+// _dauntless_host's init (install) and held in C. It is only as good as
+// `threading`'s own answer: CPython names the thread that first imported
+// `threading` the main thread, so the capture would be wrong if
+// _dauntless_host were that first import off the main thread (never on the
+// host, whose embedded import runs on main, nor under pytest), and it is
+// not refreshed after a fork() from a non-main thread (Python re-points
+// main_thread() there; the C ident is not). on_main_thread() compares
 // PyThread_get_thread_ident() with it and runs no Python; it is THE
 // main-thread test, the one every C writer makes first (aitree.cc
 // on_descriptor_main_thread, host_bindings.cc si::on_main_thread and

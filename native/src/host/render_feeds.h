@@ -19,8 +19,8 @@
 //   * the view: engine.systems.frames.viewing_set(), by name; None: -1; a
 //     viewed set with no Set row: -1, counted "view_row";
 //   * a skip: added into the feed's tally (THE TALLIES), and each reason's
-//     line logged once through native_combat._log_once((feed, reason),
-//     text), by name until 20-Z moves the once-table (Ruling T20-6 I1-3).
+//     line logged once through THE ONCE TABLE (dev_log.h; key (feed,
+//     reason); Ruling T20-6 I1-3).
 //
 // THE BEAM FEED, combat_beam_feed_frame(ships, ship_instances,
 // planet_instances=None) -> bool, in this order: ready (False: return

@@ -45,7 +45,8 @@
 //   coll_next: walks every pair (i, k), i < k, of the snapshot in index
 //     order (design section 6 call 10: Python's broadphase grid is
 //     conservative, so the contacts and their order are the same). Per
-//     pair, as resolve_collisions + _respond_pair do it:
+//     pair, as the deleted resolve_collisions + _respond_pair did it (T20
+//     slice 20-J; their geometry frozen in tests/helpers/oracle_collisions.py):
 //       - frames.offset_between (cached per set pair; nullopt skips);
 //       - for a pair that is not one rock and one non-rock, _hull_contact's
 //         first test (the snapshot spheres) -- the Python's own first
@@ -97,7 +98,7 @@ struct SnapshotFailure {
 
 enum CollRecordKind : int { kCollImpact = 1, kCollGrind = 2 };
 
-// One stop. Every number is _respond_pair's / _grind_contact's own.
+// One stop. Every number is the deleted _respond_pair's / _grind_contact's own.
 // Positions are in A's set-local frame; `b_offset` hands B's back.
 struct CollRecord {
     int kind = 0;

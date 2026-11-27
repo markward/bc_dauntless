@@ -68,9 +68,14 @@
 //
 // THE RULE (method_table.h): GetGenus, GetShields, GetName, SetMaxShields
 // and SetCurrentShields are the C functions the method table installed.
-// Python called out by name: proximity_cache.bump, App.GENUS_ASTEROID (read
-// at use), engine.appc.ships.ShipClass, breakup.PieceSpec, minor_dials.get,
-// builtins.round. The SetAI log is the C log_swallowed (dev_log.h; Ruling
+// Python called out by name (callout.h mod_attr, read at each use):
+// proximity_cache.bump, App.GENUS_ASTEROID and App.g_kUtopiaModule,
+// engine.appc.ships.ShipClass, engine.appc.math.TGPoint3,
+// engine.appc.planet.Planet, frames.containing_set, breakup.PieceSpec and
+// its kSeparationSpeedGU / kTumbleRate / kTargetableMinRadiusGU,
+// minor_dials.get, rocks.death's kMaxQueuedSpecs and DeathVfxSpec,
+// rocks.rock.RockClass_Create, rocks.minors' register_free_cloud and
+// FreeCloudSpec, builtins.round. The SetAI log is the C log_swallowed (dev_log.h; Ruling
 // OVR-1 slice 4f: no lookup).
 //
 // Main thread, the GIL held.

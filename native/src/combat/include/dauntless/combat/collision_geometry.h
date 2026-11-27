@@ -63,7 +63,7 @@ struct CollCtx {
 };
 
 // collisions._Body. `center` is in the pair's (A's) frame once the caller
-// has shifted B (`_respond_pair`'s `replace(b, center=...)`).
+// has shifted B (the deleted `_respond_pair`'s `replace(b, center=...)`).
 struct CollBody {
     int kind = kCollObject;
     int64_t key = -1;

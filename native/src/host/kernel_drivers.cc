@@ -39,8 +39,9 @@ namespace dauntless::host::kernel_drivers {
 
 namespace {
 
-// The tractor stage's compute timer (compute_kernel; the deleted
-// native_combat.TIMER_TRACTORS read by name).
+// The tractor stage's compute timer (compute_kernel; exported below as
+// _dauntless_host.TIMER_TRACTORS, which native_combat.TIMER_TRACTORS
+// aliases).
 constexpr int kTimerTractors = 11;
 
 namespace py = pybind11;
@@ -554,7 +555,7 @@ Ref text_of(const Text (&table)[N], PyObject* name) {
     return dauntless::host::kernel_drivers::text_of(table, N, name);
 }
 
-// _k2_log_refusals(names): one _log_once line each, by name.
+// _k2_log_refusals(names): one line each through THE ONCE TABLE (dev_log.h).
 void k2_log_refusals(Host& h, PyObject* names) {
     Ref it = own(PyObject_GetIter(names));
     while (PyObject* x = PyIter_Next(it.p)) {
@@ -767,7 +768,7 @@ constexpr Text kK0Text[] = {
     {"unknown_kind", "a weapon of no kind the kernel steps"},
 };
 
-// _k0_log_refusals(names): one _log_once line each, by name.
+// _k0_log_refusals(names): one line each through THE ONCE TABLE (dev_log.h).
 void k0_log_refusals(Host& h, PyObject* names) {
     Ref it = own(PyObject_GetIter(names));
     while (PyObject* x = PyIter_Next(it.p)) {

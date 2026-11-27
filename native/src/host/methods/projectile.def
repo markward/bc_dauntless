@@ -88,7 +88,7 @@ DOC(Torpedo, GetVelocityTG,
     "handing back the live vector would let that in-place Subtract corrupt\n"
     "the torpedo's real velocity.")
 METHOD(Torpedo, _get_source_ship, torpedoes::get_source_ship, METH_NOARGS)
-EXTENSION(Torpedo, _get_source_ship, "ours: the record's firing ship, for engine readers (camera_modes, projectiles._matches_source)")
+EXTENSION(Torpedo, _get_source_ship, "ours: the record's firing ship, for engine readers (camera_modes; is_incoming's source test, C in torpedoes_native.cc)")
 DOC(Torpedo, _get_source_ship, "The ship that fired it (the record's `_source_ship`), or None.")
 METHOD(Torpedo, SetRadius, torpedoes::set_radius, METH_O)
 EXTENSION(Torpedo, SetRadius, "ours: ObjectClass.SetRadius plus the proximity walk's sized-torpedo tracking")

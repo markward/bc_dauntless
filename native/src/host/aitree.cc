@@ -17,7 +17,7 @@
 #include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
 #include "cxx_errors.h"         // set_from_current, the fault seam
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
-#include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
+#include "getters_internal.h"  // (no symbol used since T20 slice 20-G5b deleted owned_fast)
 #include "host_bindings.h"  // fire_sync::sync_target_subsystem
 #include "native_roster.h"
 
@@ -542,21 +542,17 @@ int owned_lookup(PyObject* node, PyObject* name, PyObject** r) {
 unsigned long long g_child_store_c = 0;
 
 // The native memos (Stage 5c Task 4, spec R8, R14; our design). The
-// EvalFunc memo and the arity cache are OWNED by the node's row: the
-// attributes `_evalfn_cache` / `_preprocess_arity_cache` are views
-// (native_combat.EvalMemoField / ArityCacheField). The walk TESTS them in
-// C from the row (a hit runs no Python and builds no tuple) and WRITES
-// them into the row in C (write_memo, the arity miss) by the descriptors'
-// rule, which is therefore kept TWICE: native_combat._OwnedMemo's
-// subclasses and here. test_ai_node_memos.py's
-// test_both_walkers_keep_the_same_entries (the oracle writes through the
-// descriptors) keeps them in step; anything the row arm does not admit
-// goes through the attribute. The same row
-// check gates the SelectTarget latch. `memo_row` answers whether the row
-// arm applies to `node`: owned_fast's conditions for the attribute (a live
-// mirror, a plain instance dict, object's __getattribute__, the type's
-// attribute IS the descriptor), the descriptor's main thread, and a live
-// AiNode row. 1 with *h, 0 the attribute decides, -1 with an error.
+// EvalFunc memo and the arity cache are members of the node's row (their
+// descriptors, native_combat.EvalMemoField / ArityCacheField, are deleted:
+// T20 slice 20-G1; tests read them through tests/helpers/ai_fields.py). The
+// walk TESTS them in C from the row (a hit runs no Python and builds no
+// tuple) and WRITES them into the row in C (write_memo, the arity miss).
+// The recorded value vector pins the entries the sequence leaves
+// (test_ai_node_memos.py's test_both_walkers_keep_the_same_entries,
+// tests/fixtures/ai_walk_vectors/test_ai_node_memos/). The same row check
+// gates the SelectTarget latch. `memo_row` answers whether the row arm
+// applies to `node`: a node with a live AiNode row, on the main thread. 1
+// with *h, 0 the attribute decides, -1 with an error.
 enum MemoSlot { kEvalMemo = 0, kArityCache = 1 };
 
 int memo_row(MemoSlot, const Names*, PyObject* node, long long* h) {
@@ -703,7 +699,7 @@ PyObject* cap_of(PyObject* game_time, PyObject* max_sleep, PyObject* globals) {
 // is not walked (native App layer Stage 3e Task 6, spec §4; our design --
 // before, they were walked every tick with no stamp kept). Only a test's
 // forget_rows or a test fake makes one. `g_no_row_logged`: the one log
-// line since the count was last reset (native_combat._log_once's).
+// line since the count was last reset (THE ONCE TABLE's, dev_log.h).
 unsigned long long g_no_row = 0;
 bool g_no_row_logged = false;
 
@@ -4914,7 +4910,7 @@ PyMethodDef kDefs[] = {
      "Task B1; Ruling OVR-1); body 0 / 1 runs TGCondition's / ConditionScript's "
      "C body itself."},
     {"aitree_deactivate_tree", cxx_errors::meth<&deactivate_tree_py>(), METH_FASTCALL,
-     "aitree_deactivate_tree(root): ShipClass._deactivate_ai_tree (Stage 9+10 "
+     "aitree_deactivate_tree(root): the deleted ShipClass._deactivate_ai_tree (Stage 9+10 "
      "Task B4): per node of GetAllAIsInTree on the rows, LostFocus where it has "
      "focus, then the SetInactive edge; then the root's two lists emptied."},
     {"aitree_list_counts", cxx_errors::meth<&list_counts>(), METH_FASTCALL,

@@ -56,8 +56,9 @@
 //   STATE  its state is marked unrepresentable (unreachable since T20 slice
 //          20-G5b deleted the mark's only writer, the TEST-ONLY
 //          combat_set_art_state_unrepresentable): a counted guard, since
-//          Python's OwnedPoseMap setter raises TypeError for a value it
-//          cannot encode (Stage 3c Task 13);
+//          the C pose-table writers (articulation_native.cc) raise TypeError
+//          for a value they cannot encode, as the deleted OwnedPoseMap setter
+//          did (Stage 3c Task 13);
 //   MATH   the step would raise in Python: in practice `_dist`'s square
 //          overflowing (a pose ~1e154 GU away); the square roots and
 //          divisions are checked too, though _to_quat's branches keep them

@@ -30,8 +30,8 @@
 // name. (The pulse cannon test is THE CLASS FACTS' weapon kind, C:
 // class_facts.h; T20 slice 20-G5a.) Also by name: engine.appc.properties.
 // WeaponSystemProperty (the slot-0 isinstance), App.g_kModelPropertyManager
-// (its `_local` / `_global` stores) and native_combat._enabled (read in
-// place). A pulse cannon's script is weapons_native.h module_script
+// (its `_local` / `_global` stores); the live test is THE LIVE FLAG
+// (row_register.h, C). A pulse cannon's script is weapons_native.h module_script
 // (GetProperty / GetModuleName as native code calls them: a patch is not
 // honoured, I2-4 Option A). tube_launch_params calls the resolved module's
 // GetLaunchSpeed BY ATTRIBUTE (I2-2: an SDK script module, not an App

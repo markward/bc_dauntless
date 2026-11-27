@@ -1420,7 +1420,7 @@ int kind_mismatch(const Row& r, cb::SubsystemKind want, const char* method) {
 // ── THE PARKED RECORD ───────────────────────────────────────────────────────
 
 // Each reference's handle re-derived from its kept referent (a fresh
-// registration's push: unpark, and native_combat._push_all once every
+// registration's push: unpark, and THE PUSH (row_register.h) once every
 // pending row exists). Runs no Python.
 void rederive_refs(PyObject* o, Row* row) noexcept;
 
@@ -4338,7 +4338,7 @@ PyObject* py_has_parked(PyObject*, PyObject* sub) {
 }
 
 // subsystem_refresh_refs(sub): the references re-derived from their keeps
-// (native_combat._push_all, once every pending row exists).
+// (THE PUSH, row_register.h, once every pending row exists).
 PyObject* py_refresh_refs(PyObject*, PyObject* sub) {
     if (!is_subsystem(sub) || !has_row(sub)) Py_RETURN_NONE;
     Row* r = mirror().subsystem_mut(base(sub)->h);

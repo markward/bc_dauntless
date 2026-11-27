@@ -11,7 +11,7 @@
 //     the systems were registered. One row per system map, registered at
 //     the first frame push that needs it; a new map object for the system
 //     (resolve.reset_cache) replaces the row, and the old row's free is
-//     recorded (native_combat.unregister_handle, by name).
+//     recorded (THE DRAIN's unregister, combat_drain.h: C).
 //   * THE SET LISTS (the deleted `_profile_sets`): system -> the sets whose
 //     row was last pushed naming that system's Profile row, held WEAKLY (a
 //     WeakSet's rule: a collected set is no member; one entry per set, by
@@ -30,9 +30,10 @@
 //
 // What stays Python, called BY NAME at the call (callout.h; CC-4):
 // frames.frame_of, resolve.map_of, the frame's, map's, bodies', star's and
-// Profile's attributes (read as the Python read them, as often),
-// native_combat._log_once, native_combat.unregister_handle and
-// native_combat.available.
+// Profile's attributes (read as the Python read them, as often). (The
+// once-lines are THE ONCE TABLE's, dev_log.h; the unregister is THE
+// DRAIN's, combat_drain.h; the live test is THE LIVE FLAG, row_register.h:
+// C, no longer native_combat names.)
 //
 // THE MAIN-THREAD RULE. push_set_frame has a REAL off-main caller (a mod
 // thread's SetManager.AddSet renames the set: ruling AB-2; Ruling CPA-82):

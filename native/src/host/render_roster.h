@@ -165,8 +165,8 @@ bool note_path(Entry& e, Item item, bool native, bool quiet = false,
                const std::string& reason = std::string());
 // Mark the transition's reset (items A and B): AWAITING, counted once.
 void mark_awaiting(Entry& e, Item item);
-// Count one refused entry for `item` and say so once (native_combat.
-// _log_once).
+// Count one refused entry for `item` and say so once (THE ONCE TABLE,
+// dev_log.h).
 void refuse(const Entry& e, Item item, Why why);
 
 const char* item_name(Item item);

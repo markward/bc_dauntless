@@ -16,7 +16,10 @@
 //   no frame (`rowless_offsets`; T20 slice 20-Xb X-2); the player's set is an ObjectClass's C GetContainingSet
 //   (a patch or an override seen by Python callers only; checkpoint A
 //   sweep A8c-4), and only a player that is no ObjectClass is asked by
-//   attribute, counted `python_containing`):
+//   attribute, counted `python_containing`: its type's GetContainingSet
+//   called directly, a marked app_surface stub included -- the deleted
+//   frames.containing_set's stub filter is not applied; no production
+//   player is no ObjectClass):
 //     for each ShipClass of list(set._objects.values()) (the set index's
 //     entries, slot order, multiplicity and LEAVING entries included, the
 //     ship flag: native_roster.h set_ships):

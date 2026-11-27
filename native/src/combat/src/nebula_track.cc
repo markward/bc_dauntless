@@ -59,7 +59,7 @@ bool contains(const std::vector<int64_t>& v, int64_t h) {
     return std::find(v.begin(), v.end(), h) != v.end();
 }
 
-// MetaNebula.IsObjectInNebula (nebula.py): the shared twin
+// MetaNebula.IsObjectInNebula (C: objects_native.cc): the shared twin
 // (nebula_density.h point_in_spheres).
 bool in_nebula(const ObjectRow& neb, const Ship& s) {
     return point_in_spheres(neb.spheres.data(), neb.spheres.size(), s.x, s.y,

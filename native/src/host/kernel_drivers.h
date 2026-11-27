@@ -21,8 +21,8 @@
 //   5. THE P6 WINDOW closed while it is open (launch_cache.h
 //      refresh_stale, a C call; native_combat.refresh_stale_pulse_params
 //      by name until T20 slice 20-I2a);
-//   6. native_combat.resolve_stale_part_slots(ships), by name (a step
-//      boundary), then the TEST-ONLY hook "k2.after_part_resolve";
+//   6. the stale part slots resolved (part_slots.h, C; a step boundary),
+//      then the TEST-ONLY hook "k2.after_part_resolve";
 //   7. the drain's presentation constants (hit_feedback.shield_impact_
 //      intensity("phaser"), combat.PHASER_DEFAULT_DAMAGE_RADIUS, host_loop.
 //      PHASER_INTENSITY_SCALE, int(hit_feedback.Severity.HULL), each read by
@@ -54,8 +54,8 @@
 //      combat_k2_end(). On any exception: abandoned if open, every counted
 //      reason logged (k2_present_unpresentable included; the log's own
 //      Exception swallowed), re-raised; the previous applier restored.
-// Each refusal is ONE line through native_combat._log_once(("k2_refusal",
-// name), text), by name until 20-Z moves the once-table (Ruling T20-6 I1-3).
+// Each refusal is ONE line through THE ONCE TABLE (dev_log.h; key
+// ("k2_refusal", name); Ruling T20-6 I1-3).
 // Every other by-name call is listed above (CC-4; callout.h): a test's patch
 // of one is obeyed. No App method is called on a native object. No native
 // context is pushed (native_context.h): the Python the drivers call by name
@@ -270,7 +270,7 @@ pyhelp::Ref armed(Hook p);
 pyhelp::Ref damage_ctx(PyObject* weapon, PyObject* ship_instances);
 
 // _compute_taken(k): kernel k's compute since the last take, to the scope
-// open around it (native_combat._compute_record, by name).
+// open around it (kernel_session.h compute_record, C since T20 slice 20-Z).
 void report_compute(dauntless::host::kernel_session::Host& h, int k);
 
 // THE CONTEXT HEAD, the part K2's, K3's and the beam feed's contexts share

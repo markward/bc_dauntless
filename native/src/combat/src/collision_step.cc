@@ -54,7 +54,7 @@ bool all_finite(const Vec3& v) {
 // A rock and a non-rock that CANNOT touch, whatever their shields: their
 // centres (B shifted into A's frame) are `dist2` apart, at least the plain
 // contact sum AND the ship's bubble bound plus the rock's contact radius.
-// Then _respond_pair returns None with no effect in every branch -- no
+// Then the deleted _respond_pair returned None with no effect in every branch -- no
 // shields: the hull sphere test fails; shields up, no box or the rock inside
 // the bubble: the same test; outside the bubble: |y| >= |d| - |c| >=
 // max(e) + r, a miss -- so skipping it keeps the contacts and their order,

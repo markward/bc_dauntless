@@ -189,8 +189,8 @@ METHOD(PhysicsObjectClass, GetAccelerationTG, get_acceleration_tg, METH_NOARGS)
 DOC(PhysicsObjectClass, GetAccelerationTG,
     "World-space acceleration the ship's controller commanded on its last\n"
     "motion tick: the motion law's own step / dt (Mark 2026-11-06), recorded\n"
-    "by ship_motion.step_vector_velocity -- the AI integrator and the\n"
-    "player's helm both run it -- and zero (ship_motion._no_thrust) for a\n"
+    "by the law's step_vector_velocity (motion_step.h) -- the AI integrator\n"
+    "and the player's helm both run it -- and zero (the law's no-thrust) for a\n"
     "tick the law did not fly (immobile, warp flight, arriving, drifting).\n"
     "Not dv/dt: a direct velocity write (a warp drop-out, a dash stop, a\n"
     "scripted SetVelocity) gives no one-tick spike. Zero for an object\n"

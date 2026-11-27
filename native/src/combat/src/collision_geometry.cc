@@ -54,15 +54,15 @@ Vec3 live_location(const CollCtx& c, int kind, int64_t key) {
     return world_location(c.m, obj(c.m, key));
 }
 
-// engine/rocks/rock.py:56 is_rock: isinstance(obj, RockClass). A chunk is
-// never one.
+// rocks.rock.is_rock: the object record's rock flag (rocks_native.h; the
+// deleted RockClass's isinstance). A chunk is never one.
 bool is_rock(const CollCtx& c, int kind, int64_t key) {
     check_kind(kind);
     if (kind == kCollChunk) return false;
     return obj(c.m, key).is_rock != 0;
 }
 
-// combat.py:307 _hull_box_for: the cached box at the ship's current scale.
+// combat.py _hull_box_for: the cached box at the ship's current scale.
 struct Box {
     Vec3 c, h;
 };
@@ -77,7 +77,7 @@ std::optional<Box> hull_box_for(const ObjectRow& o) {
                {hh[0] * scale, hh[1] * scale, hh[2] * scale}};
 }
 
-// combat.py:953 bubble_bound_radius.
+// combat.py bubble_bound_radius.
 double bubble_bound_radius(const CollCtx& c, int64_t ship) {
     const double radius = world_radius(c.m, ship);
     const auto box = hull_box_for(obj(c.m, ship));
@@ -102,7 +102,7 @@ bool shielded_against_rocks(const CollCtx& c, int kind, int64_t key) {
     return shields_block(c.m, key, c.npc_shields_off, c.player);
 }
 
-// hull_bounds.py:212 hull_spheres_near(ship, center, radius): the ship's
+// hull_bounds.py hull_spheres_near(ship, center, radius): the ship's
 // pieces reaching within `radius` of world point `center`, in world space.
 using Piece = std::pair<Vec3, double>;
 std::vector<Piece> hull_spheres_near(const CollCtx& c, int64_t ship,

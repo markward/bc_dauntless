@@ -8603,8 +8603,10 @@ void check(int rc) {
     if (rc < 0) throw py::error_already_set();
 }
 
-// The writes' one type rule: `sys` is a ShipSubsystem (it has a weapon
-// record), else TypeError.
+// The writes' one type rule: `sys` is a ShipSubsystem (it has a native
+// record; its weapon part is made by its constructor or, for an object no
+// constructor ran on, by the first write: subsystem_members.h), else
+// TypeError.
 void require_subsystem(PyObject* sys) {
     if (dauntless::host::subsystems::is_subsystem(sys)) return;
     PyErr_Format(PyExc_TypeError,
@@ -24075,8 +24077,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                         cb::kBcImpulseTau);
               },
               "(kFallbackMaxAccel, kBcImpulseTau): motion_step.h's twins of "
-              "ship_motion.FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU (pinned "
-              "equal by tests/unit/test_native_motion_kernel.py).");
+              "the frozen oracle's FALLBACK_MAX_ACCEL and BC_IMPULSE_TAU "
+              "(tests/helpers/ship_motion_oracle.py; pinned equal by "
+              "tests/unit/test_native_motion_kernel.py).");
         // THE MOTION WALK (native App layer Stage 3c, Task 7; spec
         // 2026-11-14 section 4.5): the stage's rows from the native roster
         // (roster::Cursor: the non-rock ships of every set, iter_non_rock_

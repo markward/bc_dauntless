@@ -520,7 +520,8 @@ const Fixed kTestFixed[] = {
     {"_test_echo_arg", cxx_errors::meth<&test_echo_arg>(), METH_O},
     {"_test_shared_a", cxx_errors::meth<&test_shared>(), METH_NOARGS},
     {"_test_shared_b", cxx_errors::meth<&test_shared>(), METH_NOARGS},
-    // The owned-read family's one entry left (tests only).
+    // (The owned-read family's last test entry went with owned_fast in T20
+    // slice 20-G5b.)
 };
 
 // The fixed function `id` names: a test entry, else a method table entry
