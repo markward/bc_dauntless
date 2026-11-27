@@ -5370,15 +5370,16 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
 // float(value), the applier context and the native chain. No patch of any
 // kind is looked for, module, class or instance (spec Part A, phase 6 A3;
 // Stage 3d spec §4.3 deleted the instance-patch check: the Appc contract).
-// Answers True (done natively), the reason the caller hands back to the
-// reference, counted by native_combat.damage_python_calls (Stage 3d spec
-// §4.4; our design): "no_row" (an object the mirror cannot name: since
-// Stage 3e Task 6 a refusal, native_combat.damage_refusals, nothing runs),
-// "unrepresentable" (a value float() refuses, the native chain fell back),
-// "class" (a class the chain has no port for) -- nothing changed -- or
-// None: anything this path does not decide exactly (the reused context
-// already in use by an enclosing call), which the Python wrapper retries
-// with a fresh context.
+// Answers True (done natively), a refusal's reason, counted by
+// native_combat (Stage 3d spec §4.4; our design): "no_row" (an object the
+// mirror cannot name: since Stage 3e Task 6 a refusal,
+// native_combat.damage_refusals, nothing runs), "unrepresentable" (a value
+// float() refuses: damage_python_calls; the caller raises float()'s error)
+// -- nothing changed -- or None: the reused context already in use by an
+// enclosing call, which the Python wrapper retries with a fresh context (a
+// second None, for a fresh context no call installed, is the wrapper's
+// RuntimeError: T20 slice 20-Xb X-8). (DamageSystem also answers False: not
+// a ShipSubsystem, the C body's own branch.)
 //
 // THE REUSED CONTEXT. `ctx` is native_combat's one damage applier context
 // (_dmg_context: a _K1Walk's pins and the registry, the resolver of the

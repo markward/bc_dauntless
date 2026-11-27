@@ -343,3 +343,36 @@ def test_off_main_damage_call_is_deferred_to_the_drain(monkeypatch, name):
     assert entries == ref_entries
     assert {k for k, _ops in ref_entries} >= OFF_MAIN_KINDS[name], ref_entries
     assert reasons == _moved("off_main")
+
+
+# ── A fresh context answering "in use" (T20 slice 20-Xb X-8, R-t9-3) ────────
+
+@pytest.mark.parametrize("entry", ["set_condition", "damage_system",
+                                   "set_max_condition"])
+def test_a_fresh_context_reported_in_use_is_an_internal_error(monkeypatch,
+                                                                entry):
+    """The fast damage entry answering None twice (the reused context in
+    use, then the FRESH one too: only a stand-in binding can do it) raises
+    RuntimeError naming the entry, before the answer reaches _dmg_refused
+    (it used to: `_dmg_python[None]`, a KeyError); nothing is counted."""
+    nc.configure({})
+    ship, sensor = _ship()
+    calls = []
+    binding = "combat_dmg_" + entry
+
+    def in_use(*a):
+        calls.append(a)
+        return None
+    monkeypatch.setattr(nc._h, binding, in_use)
+    before = (dict(nc.damage_python_calls()), dict(nc.damage_refusals()))
+    with pytest.raises(RuntimeError,
+                       match=r"native_combat\.%s: the fresh damage context "
+                             r"reported in use" % entry):
+        if entry == "set_condition":
+            nc.set_condition(sensor, 10.0, None, ship)
+        elif entry == "damage_system":
+            nc.damage_system(ship, sensor, 5.0)
+        else:
+            nc.set_max_condition(sensor, 50.0)
+    assert len(calls) == 2
+    assert (nc.damage_python_calls(), nc.damage_refusals()) == before

@@ -2633,6 +2633,15 @@ def _dmg_fresh_context() -> tuple:
     return _applier_context(_K1Walk())
 
 
+def _fresh_context_in_use(entry: str) -> None:
+    """A fast damage entry answered None ("the context is in use") for a
+    FRESH context, which no call has installed: an internal error (T20
+    slice 20-Xb X-8, R-t9-3), raised before the answer could reach
+    _dmg_refused (whose table has no None key)."""
+    raise RuntimeError("native_combat.%s: the fresh damage context reported "
+                       "in use" % entry)
+
+
 def set_condition(sub, value, killer=None, ship=None) -> bool:
     """THE condition write natively (True: done): ShipSubsystem.
     SetCondition's C function and objects.write_condition call it (C runtime
@@ -2650,6 +2659,8 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     if done is None:
         done = _h.combat_dmg_set_condition(sub, value, killer, ship,
                                            _dmg_fresh_context())
+        if done is None:
+            _fresh_context_in_use("set_condition")
     if done is True:
         _dmg_counts["conditions"] += 1
         return True
@@ -2670,6 +2681,8 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     if done is None:
         done = _h.combat_dmg_damage_system(ship, sub, amount, source,
                                            _dmg_fresh_context(), cls)
+        if done is None:
+            _fresh_context_in_use("damage_system")
     if done is True:
         _dmg_counts["damage_systems"] += 1
         return True
@@ -2699,6 +2712,8 @@ def set_max_condition(sub, value) -> bool:
     if done is None:
         done = _h.combat_dmg_set_max_condition(sub, value,
                                                _dmg_fresh_context())
+        if done is None:
+            _fresh_context_in_use("set_max_condition")
     if done is True:
         return True
     return _dmg_refused(done, "SetMaxCondition")
