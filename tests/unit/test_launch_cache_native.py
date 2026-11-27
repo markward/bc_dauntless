@@ -381,7 +381,7 @@ def _spy_drain(site, seen, gate):
         if _h.test_drain_sites()[site] > at:
             st = _h.test_launch_cache()
             seen.append((st["stale"], gate(st)))
-    _h.test_offmain_enqueue(owner, replay, None, "drain_spy")
+    _h.offmain_defer_call(owner, replay, None, "drain_spy")
     return owner
 
 
@@ -524,3 +524,17 @@ def test_the_registration_push_pushes_a_pulse_cannons_launch():
     assert _h.handle_of(cannon) is None
     nc.configure({})
     assert _h.combat_dump(_h.handle_of(cannon))["module_ok"] == 1
+
+
+def test_the_registration_push_pushes_an_ammo_types_launch():
+    """THE PUSH (row_register.h; C since T20 slice 20-Z): an ammo type built
+    before configure() has no row until the go-live's push, whose Ammo
+    branch pushes its launch (launch_cache::push_ammo_c: the deleted
+    _push_all's Ammo statement); review Y P8."""
+    from engine.appc.weapon_subsystems import TorpedoAmmoType
+    nc._unconfigure()
+    ammo = TorpedoAmmoType("Deferred ammo", max_torpedoes=2, script=PHOTON)
+    assert _h.handle_of(ammo) is None
+    nc.configure({})
+    row = _h.combat_dump(_h.handle_of(ammo))
+    assert row["ammo_launch_state"] == ws.LAUNCH_CACHED

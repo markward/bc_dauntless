@@ -529,3 +529,20 @@ def test_the_player_is_written_only_at_the_pushing_doors():
         # The field, then _set_current_game(None), which pushes -1.
         ("engine/host_loop.py", "release_previous_game"),
     }
+
+
+def test_a_key_with_a_row_of_another_kind_writes_no_iid():
+    """The door writes the Object row of a key only: a key whose row is of
+    another kind (a subsystem's) is no Object (the deleted
+    native_combat.slot's rule, kept inline as _object_handle since T20 slice
+    20-Z; review Y Z6a): nothing is written or remembered for it, and the
+    render roster gets it as a key with no Object row."""
+    from engine.appc.subsystems import ShipSubsystem
+    sub = ShipSubsystem("Not an object")
+    h = handle_of(sub)
+    assert h is not None
+    m = _owner()
+    m[sub] = _iid()
+    assert h not in ti._written
+    assert ti._object_handle(nc, sub) is None
+    del m[sub]

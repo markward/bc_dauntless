@@ -518,3 +518,32 @@ def test_engage_state_reads_no_native_combat_name(monkeypatch):
         assert _engage_picture(_sm.get(sys, "_engage_state")) == want
     with pytest.raises(TypeError):
         _sm.put(sys, _engage_state={"other": TGPoint3()})
+
+
+def test_the_kernel_and_driver_tractor_row_no_fires_sum_and_say_their_why(
+        world, monkeypatch):
+    """THE DRIVER'S NO-FIRES (kernel_session.h; T20 slice 20-Z; review Y N2,
+    N3, N4): counts()["k1_no_fire"] is the kernel's count PLUS the driver's
+    for the one why both count (tractor_row), never either alone; the
+    kernel's why is logged once under the key ("k1_no_fire", why) with its
+    text (the deleted _K1_NO_FIRE_TEXT, frozen in oracle_k1_glue) and the
+    driver's later one says nothing (the key is logged)."""
+    import _dauntless_host as _h
+    from tests.helpers import once_log, oracle_k1_glue
+    g, v = world.ships["Galaxy"], world.ships["Vorcha"]
+    tractors = g.GetTractorBeamSystem()
+    tractors.StartFiring(v)
+    forget_row(tractors)
+    once_log.forget()
+    seen = []
+    once_log.observe(monkeypatch, lambda k, m: seen.append((k, m)))
+    before = nc.counts()["k1_no_fire"]["tractor_row"]
+    world.tick()                                     # the kernel's
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == before + 1
+    _h.combat_k1_no_fire("tractor_row", "a driver-side tractor no-fire")
+    assert nc.counts()["k1_no_fire"]["tractor_row"] == before + 2
+    lines = [m for k, m in seen if k == ("k1_no_fire", "tractor_row")]
+    text = oracle_k1_glue._K1_NO_FIRE_TEXT["tractor_row"]
+    assert lines[0] == ("fire control: %s -- does not fire (no_fire "
+                        "tractor_row)" % text), lines
+    assert ("k1_no_fire", "tractor_row") in once_log.keys()
