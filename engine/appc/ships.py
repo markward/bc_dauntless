@@ -276,9 +276,9 @@ class ShipClass(DamageableObject):
 _c_getters.install(ShipClass)
 
 # SetupProperties' pass-2 ammo resolver is C (C runtime phase 2 Task 13;
-# native/src/host/ships_native.cc resolve_torpedo_ammo): its callers and
-# tests import it from here.
-_resolve_torpedo_ammo = _h.ship_resolve_torpedo_ammo
+# native/src/host/ships_native.cc resolve_torpedo_ammo; its test binding
+# ship_resolve_torpedo_ammo). T20 slice 20-Xb X-7 dropped the test-only
+# alias that stood here.
 
 
 # ShipClass's slot getters' C functions as installed (c_getters), captured

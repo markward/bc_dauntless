@@ -180,7 +180,8 @@ def _announce_once(key, message: str) -> None:
 
 # The substitute when a hardpoint's projectile module cannot be imported.
 # BC's own baseline round, and already the ammo layer's fallback: when
-# ships.py:_resolve_torpedo_ammo fails the same import it reports the type as
+# SetupProperties' ammo resolver (ships_native.cc resolve_torpedo_ammo)
+# fails the same import it reports the type as
 # "Photon" with photon launch speed and power cost. Completing that here keeps
 # one story rather than a type calling itself Photon and firing nothing.
 _FALLBACK_PROJECTILE = "Tactical.Projectiles.PhotonTorpedo"

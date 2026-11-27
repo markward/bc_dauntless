@@ -81,9 +81,10 @@ def test_no_python_body_is_left_for_the_moved_surface():
                          "_copy_powered_subsystem_fields",
                          "_resolve_torpedo_ammo"):
         assert name not in defs, name
-    # The ammo resolver stays importable for its callers: the C function.
-    assert type(ships._resolve_torpedo_ammo).__name__ == \
-        "builtin_function_or_method"
+    # (T20 slice 20-Xb X-7: the alias `ships._resolve_torpedo_ammo` is gone;
+    # its four behaviour tests call the C function,
+    # tests/unit/test_setup_properties_torpedo_tubes.py.)
+    assert not hasattr(ships, "_resolve_torpedo_ammo")
 
 
 def test_the_identity_members_are_native_members():
