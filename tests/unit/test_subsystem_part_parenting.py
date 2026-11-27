@@ -16,7 +16,7 @@ import pytest
 
 from engine.appc.articulation import part_transform_point
 from engine.appc.math import TGPoint3, TGMatrix3
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 from tests.helpers.art_ship import art_ship
 
 

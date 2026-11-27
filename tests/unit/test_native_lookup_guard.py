@@ -974,6 +974,9 @@ HELPERS = {
     (_HB + "watcher_native.cc", "watcher::fixed_call1"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall"): H(name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall0"): H(obj=0, name=1, gated=True),
+    # THE MOUNT's port (T20 slice 20-Xb X-1b): ncall0, an AttributeError
+    # answered as the deleted body's `hasattr` miss.
+    (_HB + "weapons_native.cc", "weapons::call_or_missing"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::opt_attr"): H(obj=0, name=1),
     (_HB + "weapons_native.cc", "weapons::post"): H(name=(0, 1), module='App'),
 }

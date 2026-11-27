@@ -21,6 +21,7 @@ THREE layers, and the splits matter -- each one shipped broken on its own:
     originally sat under `if not pause.sim_frozen:`. See "THE GUARD" below.
 """
 import pytest
+import _dauntless_host
 
 from engine.appc import articulation, part_pose
 from tests.helpers import host_frame_source
@@ -405,6 +406,6 @@ def test_the_wingtip_PIN_lands_on_the_wingtip(pushes, dev_on):
 
     assert pushes
     assert all(m == _IDENTITY_M16 for _n, m in pushes), "the mesh must be at rest"
-    pin = subsystems.subsystem_world_position(_Cannon(WINGTIP_CANNON), ship)
+    pin = _dauntless_host.subsystem_world_position(_Cannon(WINGTIP_CANNON), ship)
     assert (pin.x, pin.y, pin.z) == pytest.approx(WINGTIP_CANNON), (
         "the mesh is in its NIF pose, so the mount must be too")

@@ -11126,7 +11126,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                     if not hull_pts:
                         # Fallback: subsystem mounts (central, but better
                         # than nothing) when no surface sample is available.
-                        from engine.appc.subsystems import subsystem_world_position
+                        from _dauntless_host import subsystem_world_position
                         _hview = _frames.viewing_set()
                         for sub in player.GetSubsystems():
                             wp = subsystem_world_position(sub, player)

@@ -132,6 +132,15 @@ int push_mount_order_c(PyObject* ship);
 // call, kernel_drivers.h resolve_stale_parts; the K1 entry's). Throws.
 void resolve_stale_parts(PyObject* ships);
 
+// resolve_part_slots(ship) for a C-API caller (THE MOUNT, weapons_native.h:
+// a stale slot resolved before the mount is answered). THE MAIN-THREAD RULE
+// first. 0, or -1 with the Python error set.
+int resolve_c(PyObject* ship);
+
+// The ship row `h`'s last pose-table push could not be encoded (its slots
+// stale until a push succeeds; forget clears it). A read.
+bool pose_table_unencodable(std::int64_t h);
+
 void install(pybind11::module_& m);
 
 }  // namespace dauntless::host::part_slots

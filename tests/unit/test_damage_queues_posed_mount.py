@@ -32,6 +32,7 @@ from engine.appc import native_combat as nc
 from engine.appc import subsystems as ss
 from engine.appc.math import TGPoint3
 from tests.helpers.damage_queue_rig import rig as _rig
+from tests.helpers import oracle_subsystem_mount as osm
 
 LEAF = "birdofprey"
 WING = "left wing"
@@ -108,7 +109,7 @@ def _unposed(sub, ship):
 
 
 def _python_mount(sub, ship):
-    want = ss.subsystem_world_position(sub, ship)
+    want = osm.subsystem_world_position(sub, ship)
     assert _hx(want) != _hx(_unposed(sub, ship))     # the pose moves it
     return want
 

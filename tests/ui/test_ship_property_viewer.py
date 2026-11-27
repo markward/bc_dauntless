@@ -1,4 +1,4 @@
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -6,13 +6,11 @@ from engine.ui.ship_property_viewer import subsystem_world_position
 
 
 class _FakeShip(ArtShip):
+    """A real ship posed through its record: the SPV's pin is THE MOUNT,
+    which reads the record (T20 slice 20-Xb X-1b; Option A)."""
     def __init__(self, loc, rot):
         super().__init__()
-        self._loc, self._rot = loc, rot
-    def GetWorldLocation(self):
-        return self._loc
-    def GetWorldRotation(self):
-        return self._rot
+        place(self, (loc.x, loc.y, loc.z), rot)
 
 
 class _FakeSub:

@@ -34,6 +34,7 @@ from engine.appc import articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance, physical_parents  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
@@ -170,7 +171,7 @@ def _pose_wings(rng, bop):
 
 
 def _python_mount(sub, ship):
-    return ss._subsystem_world_position(sub, ship)
+    return osm._subsystem_world_position(sub, ship)
 
 
 def _unposed_mount(sub, ship):
@@ -533,3 +534,105 @@ def test_unposed_path_unchanged(scene):
         assert _hx(got) == _hx(want), case
     bop.SetScale(1.0)
     galaxy.SetScale(1.0)
+
+
+# ── THE MOUNT's production bindings (T20 slice 20-Xb X-1b) ──────────────────
+# _dauntless_host.subsystem_world_position(sub, ship=None) and
+# subsystem_world_position_at(sub, ship, loc, rot) against the deleted Python
+# (the frozen oracle), bit for bit, distinct values per case, with the slot
+# current (the twin) and stale (THE PORT), and with an explicit pose.
+
+def _paths():
+    return dict(_h.test_mount_fallbacks())
+
+
+def test_the_production_mount_is_the_deleted_pythons(scene):
+    bop, galaxy = scene
+    rng = random.Random(SEED + 500)
+    subs = _walk(bop)
+    before = _paths()
+    moved = 0
+    for case in range(300):
+        _place(rng, bop)
+        _pose_wings(rng, bop)
+        nc.resolve_stale_part_slots([bop])
+        if case % 2:
+            nc.bump_part_gen()                    # every slot stale: the port
+        sub = rng.choice(subs)
+        for ship_arg in (None, bop):
+            want = osm.subsystem_world_position(sub, ship_arg)
+            assert _hx(_h.subsystem_world_position(sub, ship_arg)) == _hx(want), (
+                case, sub.GetName())
+            moved += _hx(want) != _hx(_unposed_mount(sub, ship_arg))
+        loc = TGPoint3(*(rng.uniform(-900.0, 900.0) for _ in range(3)))
+        rot = TGMatrix3()
+        rot.set_from_tuple(tuple(c for row in _rand_rot(rng) for c in row))
+        assert _hx(_h.subsystem_world_position_at(sub, bop, loc, rot)) == _hx(
+            osm.subsystem_position_at_pose(sub, bop, loc, rot)), case
+    grew = {k: v - before.get(k, 0) for k, v in _paths().items()
+            if v != before.get(k, 0)}
+    assert grew.get("native", 0) > 100 and grew.get("stale_slot", 0) > 100, grew
+    assert moved > 30, moved                      # the pose is not vacuous
+
+
+def test_the_at_pose_mount_of_a_mountless_object_is_the_given_location(scene):
+    """The deleted _mount_at_pose: no TGPoint3 mount -> the pose's location
+    (a property-like double with no GetPosition), the rotation unread."""
+    bop, _galaxy = scene
+
+    class _NoMount:
+        pass
+    loc = TGPoint3(3.5, -2.25, 9.0)
+    got = _h.subsystem_world_position_at(_NoMount(), bop, loc, object())
+    assert _hx(got) == _hx(osm.subsystem_position_at_pose(
+        _NoMount(), bop, loc, object())) == _hx(loc)
+
+
+@pytest.mark.parametrize("which", ["world", "at"])
+def test_a_mount_read_holds_nothing_a_collection_can_change(scene, which):
+    """CPA-66: the read called bare with a collection due at its first
+    tracked allocation, whose callback runs THE MOUNT for another
+    subsystem (re-entrant) and re-poses nothing: the outer answer is the
+    one asked alone. Neither binding holds a C record or scratch across an
+    allocation (the twin copies its answer; the port reads getters)."""
+    import gc
+    bop, galaxy = scene
+    rng = random.Random(SEED + 600)
+    _place(rng, bop)
+    _pose_wings(rng, bop)
+    nc.resolve_stale_part_slots([bop])
+    nc.bump_part_gen()                            # the port: getters, allocations
+    subs = _walk(bop)
+    sub, other = subs[1], subs[-1]
+    loc = TGPoint3(12.0, -7.0, 4.5)
+    rot = TGMatrix3()
+
+    def read(s):
+        if which == "world":
+            return _hx(_h.subsystem_world_position(s, bop))
+        return _hx(_h.subsystem_world_position_at(s, bop, loc, rot))
+    want, other_want = read(sub), read(other)
+    ran = []
+
+    def meanwhile(phase, _info):
+        if phase == "start" and not ran:
+            ran.append(read(other))
+
+    was_enabled, threshold = gc.isenabled(), gc.get_threshold()
+    gc.disable()
+    try:
+        hold = [{i: i} for i in range(5000)]
+        gc.callbacks.append(meanwhile)
+        gc.set_threshold(1)
+        gc.enable()
+        got = read(sub)
+    finally:
+        gc.disable()
+        if meanwhile in gc.callbacks:
+            gc.callbacks.remove(meanwhile)
+        gc.set_threshold(*threshold)
+        if was_enabled:
+            gc.enable()
+        del hold
+    assert ran == [other_want]
+    assert got == want

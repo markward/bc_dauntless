@@ -323,6 +323,14 @@ ALLOW = {
     (_H + "weapons_native.cc", "world_rotation", "PyObject_IsInstance",
      'm.get(), reinterpret_cast<PyObject*>(mt)'):
         (1, "a rotation's m00..m22: attribute reads and Python calls only"),
+    # THE MOUNT's port (T20 slice 20-Xb X-1b): the deleted _mount_at_pose's
+    # own isinstance tests, verbatim.
+    (_H + "weapons_native.cc", "mount_at", "PyObject_IsInstance",
+     'local.get(), pt.get()'):
+        (1, "a mount's x / y / z: attribute reads and Python calls only"),
+    (_H + "weapons_native.cc", "mount_at", "PyObject_IsInstance",
+     'rot_in, reinterpret_cast<PyObject*>(mt)'):
+        (1, "a given rotation's m00..m22: attribute reads only"),
 }
 
 

@@ -151,6 +151,9 @@ _ALLOWED = {
     # method call, never a field read).
     ("oracle_weapon_geometry.py", "hasattr(bank, '_emitter_world_position')"),
     ("oracle_weapon_geometry.py", "hasattr(bank, '_climb_to_ship')"),
+    # The deleted subsystems._subsystem_world_position, verbatim (T20 slice
+    # 20-Xb X-1b): its climb probe (guards a method call).
+    ("oracle_subsystem_mount.py", "hasattr(sub, '_climb_to_ship')"),
     # The frozen copy of the deleted Python torpedo visual record, verbatim
     # (T20 slice 20-I2a; Ruling T20-15): its colour probe and the torpedo's
     # model fields, read by attribute as the deleted body read them (the

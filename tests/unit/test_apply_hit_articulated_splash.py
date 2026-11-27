@@ -22,7 +22,7 @@ from engine.appc import articulation
 # entry to that reference, step for step.
 from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 import App
 from tests.helpers import art_members
 from tests.helpers.art_ship import ArtShip

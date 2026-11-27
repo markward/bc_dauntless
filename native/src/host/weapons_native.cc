@@ -18,10 +18,12 @@
 #include "combat_write_apply.h"
 #include "dev_log.h"
 #include "app_rows.h"
+#include "articulation_native.h"
 #include "effect_drain.h"
 #include "method_table.h"
 #include "native_base.h"
 #include "objects_native.h"
+#include "part_slots.h"
 #include "subsystems_native.h"
 #include "subsystems_native_fns.h"
 #include "watcher_native.h"
@@ -47,6 +49,7 @@ namespace {
 
 namespace cb = dauntless::combat;
 namespace sub = dauntless::host::subsystems;
+namespace art = dauntless::host::articulation;
 namespace sh = dauntless::host::subsystems::shared;
 using sub::Row;
 
@@ -616,28 +619,14 @@ int step_memo_active() {
     return zero ? PyObject_RichCompareBool(d.get(), zero.get(), Py_GT) : -1;
 }
 
-// `subsystems.subsystem_world_position(bank, ship)` (PhaserBank.CanHit's
-// mount; Task 11 fix round 2): the kernels' twin (weapon_geometry.h; its
-// memo while step_memo is active, as Python's `_mounts`) for a bank with a
-// row and a ship that is None or has one. The Python function, by name,
-// answers instead for a row-less bank or ship, a twin refusal (PartStale: a
-// posed ship's slot not current; any std::invalid_argument), and -- ruling
-// T11-R4 -- while the published-pose read window is open, where the twin
-// reads the published pose and Python the live store (stock code never
-// calls CanHit there). 0; 1 when the Python function answered None (the
-// deleted body's `if origin is None: return 0`); or -1.
+// THE MOUNT (subsystems.subsystem_world_position's answer; T20 slice
+// 20-Xb X-1b): PhaserBank.CanHit's mount, the weapons display's aim origin
+// and ShipSubsystem.GetWorldLocation's (weapons_native.h THE MOUNT).
 int mount(PyObject* bank, PyObject* ship, cb::Vec3* out) {
     double v[3];
-    const int twin = mount_twin(bank, ship, v);
-    if (twin < 0) return -1;
-    if (twin == 1) {
-        *out = {v[0], v[1], v[2]};
-        return 0;
-    }
-    Ref p(mcall("engine.appc.subsystems", "subsystem_world_position", {bank, ship}));
-    if (!p) return -1;
-    if (p.get() == Py_None) return 1;
-    return xyz(p.get(), out);
+    if (mount_world(bank, ship, true, v) < 0) return -1;
+    *out = {v[0], v[1], v[2]};
+    return 0;
 }
 
 // The unit vector (dx, dy, dz) / ((dx*dx + dy*dy + dz*dz) ** 0.5) when
@@ -696,12 +685,7 @@ int bank_aim_world(PyObject* bank, PyObject* target, cb::Vec3* out) {
         return -1;
     }
     cb::Vec3 origin;
-    const int m = mount(bank, Py_None, &origin);
-    if (m < 0) return -1;
-    if (m == 1) {  // the mount answered None: `origin.x`
-        PyErr_SetString(PyExc_AttributeError, "'NoneType' object has no attribute 'x'");
-        return -1;
-    }
+    if (mount(bank, Py_None, &origin) < 0) return -1;
     if (unit(tp[0] - origin[0], tp[1] - origin[1], tp[2] - origin[2], out)) return 0;
     Ref ship(sub::climb_to_ship(bank, nullptr));
     if (!ship) return -1;
@@ -710,25 +694,191 @@ int bank_aim_world(PyObject* bank, PyObject* target, cb::Vec3* out) {
 
 }  // namespace geom
 
-int mount_twin(PyObject* sub, PyObject* ship, double out[3]) {
+namespace {
+// THE MOUNT FALLBACKS (TEST ONLY: test_mount_fallbacks()): every mount
+// answer by the path it took, "native" for the twin, else the reason the
+// twin could not answer. The GIL guards it; never reset.
+std::unordered_map<std::string, std::uint64_t>& mount_tally() {
+    static auto* t = new std::unordered_map<std::string, std::uint64_t>();
+    return *t;
+}
+
+// Why the twin's PartStale: an explicit ship that is not the mount's own
+// ("stale_owner"), a ship whose pose table could not be encoded
+// ("stale_unencodable": case (2)), else a slot not current ("stale_slot").
+const char* stale_reason(std::int64_t bh, std::int64_t sh) {
+    std::int64_t owner = -1;
+    try {
+        owner = cb::climb_to_ship_of(cb::mirror(), bh);
+    } catch (const std::exception&) {
+        return "stale_slot";
+    }
+    if (sh != -1 && owner != sh) return "stale_owner";
+    const std::int64_t ship_h = sh != -1 ? sh : owner;
+    if (ship_h >= 0 && part_slots::pose_table_unencodable(ship_h)) return "stale_unencodable";
+    return "stale_slot";
+}
+}  // namespace
+
+void count_mount(const char* reason) { mount_tally()[reason] += 1; }
+
+PyObject* mount_fallbacks() {
+    std::vector<std::pair<std::string, std::uint64_t>> copy(mount_tally().begin(),
+                                                            mount_tally().end());
+    Ref d(PyDict_New());
+    if (!d) return nullptr;
+    for (const auto& [k, v] : copy) {
+        Ref n(PyLong_FromUnsignedLongLong(v));
+        if (!n || PyDict_SetItemString(d.get(), k.c_str(), n.get()) < 0) return nullptr;
+    }
+    return d.release();
+}
+
+int mount_twin_counted(PyObject* sub, PyObject* ship, double out[3], const char* prefix,
+                       bool allow_memo) {
+    const std::string pre(prefix);
     const std::int64_t bh = handle(sub);
     const std::int64_t sh =
         ship == Py_None ? -1 : native_base::handle_of(ship, cb::Kind::Object);
-    if (bh < 0 || (ship != Py_None && sh < 0) || cb::published_poses().is_open()) return 0;
-    const int memo = geom::step_memo_active();
+    if (bh < 0) return count_mount((pre + "rowless_sub").c_str()), 0;
+    if (ship != Py_None && sh < 0) return count_mount((pre + "rowless_ship").c_str()), 0;
+    if (cb::published_poses().is_open()) return count_mount((pre + "window").c_str()), 0;
+    const int memo = allow_memo ? geom::step_memo_active() : 0;
     if (memo < 0) return -1;
     try {
         const cb::Vec3 p = cb::subsystem_world_position(cb::mirror(), bh, sh, memo == 1);
         out[0] = p[0];
         out[1] = p[1];
         out[2] = p[2];
+        count_mount((pre + "native").c_str());
         return 1;
+    } catch (const cb::PartStale&) {
+        count_mount((pre + stale_reason(bh, sh)).c_str());
+        return 0;  // the twin cannot answer: Python does
     } catch (const std::invalid_argument&) {
+        count_mount((pre + "invalid").c_str());
         return 0;  // the twin cannot answer: Python does
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
         return -1;
     }
+}
+
+int mount_twin(PyObject* sub, PyObject* ship, double out[3]) {
+    return mount_twin_counted(sub, ship, out, "", true);
+}
+
+namespace {
+// `obj.<name>()` as native code calls it, an AttributeError (the deleted
+// body's `hasattr` guard) answered as *missing. NEW, or nullptr (an error,
+// or missing with none set).
+PyObject* call_or_missing(PyObject* obj, const char* name, bool* missing) {
+    *missing = false;
+    PyObject* r = ncall0(obj, name);
+    if (r == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+        PyErr_Clear();
+        *missing = true;
+    }
+    return r;
+}
+}  // namespace
+
+int mount_at(PyObject* sub, PyObject* ship, PyObject* ship_pos, PyObject* rot_in,
+             double out[3]) {
+    cb::Vec3 pos;
+    if (geom::xyz(ship_pos, &pos) < 0) return -1;
+    // local = sub.GetPosition() if hasattr(sub, "GetPosition") else None
+    bool missing;
+    Ref local(call_or_missing(sub, "GetPosition", &missing));
+    if (!local && !missing) return -1;
+    PyObject* point_type = mattr("engine.appc.math", "TGPoint3");
+    if (point_type == nullptr) return -1;
+    Ref pt(point_type);
+    int is_point = 0;
+    if (local) {
+        is_point = PyObject_IsInstance(local.get(), pt.get());
+        if (is_point < 0) return -1;
+    }
+    if (!is_point) {  // no 3D mount: the ship's location
+        out[0] = pos[0];
+        out[1] = pos[1];
+        out[2] = pos[2];
+        return 0;
+    }
+    cb::Vec3 l;
+    if (geom::xyz(local.get(), &l) < 0) return -1;
+    // part_transform_point(ship, (x, y, z), prop=physical_parents.property_of(sub)):
+    // the articulation's C answer, the property rule by name.
+    Ref point(Py_BuildValue("(ddd)", l[0], l[1], l[2]));
+    if (!point) return -1;
+    Ref prop(mcall("engine.appc.physical_parents", "property_of", {sub}));
+    if (!prop) return -1;
+    Ref moved(art::transform_point_of(ship, point.get(), prop.get()));
+    if (!moved) return -1;
+    double off[3];
+    for (Py_ssize_t i = 0; i < 3; ++i) {
+        Ref c(PySequence_GetItem(moved.get(), i));
+        if (!c || to_double(c.get(), &off[i]) < 0) return -1;
+    }
+    // rot = rotation(): the given pose's, else the ship's GetWorldRotation.
+    double rot[9];
+    bool has = false;
+    if (rot_in != nullptr) {
+        PyTypeObject* mt = registered_matrix_type();
+        const int is = mt != nullptr
+                           ? PyObject_IsInstance(rot_in, reinterpret_cast<PyObject*>(mt))
+                           : 0;
+        if (is < 0) return -1;
+        if (is) {
+            static const char* const kNames[9] = {"m00", "m01", "m02", "m10", "m11",
+                                                  "m12", "m20", "m21", "m22"};
+            for (int i = 0; i < 9; ++i) {
+                Ref v(PyObject_GetAttrString(rot_in, kNames[i]));
+                if (!v || to_double(v.get(), &rot[i]) < 0) return -1;
+            }
+            has = true;
+        }
+    } else if (geom::world_rotation(ship, rot, &has) < 0) {
+        return -1;
+    }
+    if (has) {  // offset.MultMatrixLeft(rot): R . offset
+        const double x = rot[0] * off[0] + rot[1] * off[1] + rot[2] * off[2];
+        const double y = rot[3] * off[0] + rot[4] * off[1] + rot[5] * off[2];
+        const double z = rot[6] * off[0] + rot[7] * off[1] + rot[8] * off[2];
+        off[0] = x;
+        off[1] = y;
+        off[2] = z;
+    }
+    out[0] = pos[0] + off[0];
+    out[1] = pos[1] + off[1];
+    out[2] = pos[2] + off[2];
+    return 0;
+}
+
+int mount_world(PyObject* sub, PyObject* ship_in, bool allow_memo, double out[3]) {
+    const int twin = mount_twin_counted(sub, ship_in, out, "", allow_memo);
+    if (twin != 0) return twin < 0 ? -1 : 0;
+    // THE PORT: the deleted _subsystem_world_position, statement for
+    // statement, where the twin cannot answer.
+    Ref ship(Py_NewRef(ship_in));
+    if (ship.get() == Py_None) {
+        bool missing;
+        Ref climbed(call_or_missing(sub, "_climb_to_ship", &missing));
+        if (!climbed && !missing) return -1;
+        ship.reset(climbed ? climbed.release() : Py_NewRef(Py_None));
+    }
+    if (ship.get() == Py_None) {
+        out[0] = out[1] = out[2] = 0.0;
+        return 0;
+    }
+    bool missing;
+    Ref loc(call_or_missing(ship.get(), "GetWorldLocation", &missing));
+    if (!loc && !missing) return -1;
+    if (missing) {
+        out[0] = out[1] = out[2] = 0.0;
+        return 0;
+    }
+    return mount_at(sub, ship.get(), loc.get(), nullptr, out);
 }
 
 // CalculateRoughDirection(): the mount direction in WORLD space (geom).
@@ -1310,9 +1460,7 @@ PyObject* pb_can_hit(PyObject* self, PyObject* point) {
     Ref ship(sub::get_parent_ship(self, nullptr));
     if (!ship) return nullptr;
     cb::Vec3 o, t;
-    const int got = geom::mount(self, ship.get(), &o);
-    if (got < 0) return nullptr;
-    if (got == 1) return PyLong_FromLong(0);
+    if (geom::mount(self, ship.get(), &o) < 0) return nullptr;
     if (geom::xyz(point, &t) < 0) return nullptr;
     const double dx = t[0] - o[0], dy = t[1] - o[1], dz = t[2] - o[2];
     const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -3059,7 +3207,47 @@ PyObject* py_bank_aim_world(PyObject*, PyObject* args, PyObject* kw) {
     return make_point_nothrow(aim[0], aim[1], aim[2]);
 }
 
+PyObject* py_mount_fallbacks(PyObject*, PyObject*) { return mount_fallbacks(); }
+
+// subsystem_world_position(sub, ship=None) / subsystem_world_position_at(sub,
+// ship, loc, rot): THE MOUNT, a fresh TGPoint3 (the deleted
+// subsystems.subsystem_world_position / subsystem_position_at_pose).
+PyObject* py_subsystem_world_position(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"sub", "ship", nullptr};
+    PyObject* sub;
+    PyObject* ship = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O:subsystem_world_position",
+                                     const_cast<char**>(kwlist), &sub, &ship))
+        return nullptr;
+    double v[3];
+    if (mount_world(sub, ship, true, v) < 0) return nullptr;
+    return make_point_nothrow(v[0], v[1], v[2]);
+}
+
+PyObject* py_subsystem_world_position_at(PyObject*, PyObject* args, PyObject* kw) {
+    static const char* kwlist[] = {"sub", "ship", "loc", "rot", nullptr};
+    PyObject *sub, *ship, *loc, *rot;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "OOOO:subsystem_world_position_at",
+                                     const_cast<char**>(kwlist), &sub, &ship, &loc, &rot))
+        return nullptr;
+    double v[3];
+    if (mount_at(sub, ship, loc, rot, v) < 0) return nullptr;
+    return make_point_nothrow(v[0], v[1], v[2]);
+}
+
 PyMethodDef kDefs[] = {
+    {"subsystem_world_position", cxx_errors::meth<&py_subsystem_world_position>(),
+     METH_VARARGS | METH_KEYWORDS,
+     "subsystem_world_position(sub, ship=None): the world mount of `sub` on `ship` (None:\n"
+     "its climbed ship): ship_pos + R . (the mount carried by its part), no scale\n"
+     "(weapons_native.h THE MOUNT; the deleted subsystems.subsystem_world_position)."},
+    {"subsystem_world_position_at", cxx_errors::meth<&py_subsystem_world_position_at>(),
+     METH_VARARGS | METH_KEYWORDS,
+     "subsystem_world_position_at(sub, ship, loc, rot): `sub`'s mount on the real `ship`\n"
+     "placed with the pose (loc, rot) (the deleted subsystems.subsystem_position_at_pose)."},
+    {"test_mount_fallbacks", cxx_errors::meth<&py_mount_fallbacks>(), METH_NOARGS,
+     "TEST-ONLY: THE MOUNT FALLBACKS {path: count} (weapons_native.h THE MOUNT): the\n"
+     "twin's answers (\"native\") and each reason it could not answer. Never reset."},
     {"weapon_emitter_world_direction",
      cxx_errors::meth<&py_world_direction>(),
      METH_VARARGS | METH_KEYWORDS,

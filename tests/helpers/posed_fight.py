@@ -76,6 +76,7 @@ from engine.appc import physical_parents
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
 from engine.appc import subsystems as ss
+from tests.helpers import oracle_subsystem_mount as osm
 from engine.appc import weapon_subsystems as ws
 from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
 from engine.appc.math import TGMatrix3, TGPoint3
@@ -203,21 +204,21 @@ def SeverHandler(_dest, evt):
     on_wing = [s for s, p in part_severance._mounted_subsystems(bop)
                if physical_parents.part_for_property(
                    leaf, physical_parents.property_of(s), p) == wing]
-    before = {id(s): _hexes(ss._subsystem_world_position(s, None))
+    before = {id(s): _hexes(osm._subsystem_world_position(s, None))
               for s in on_wing}
     _SEVER.update(tick=scene.tick, wing=wing, on_wing=len(on_wing),
                   step_open=step_memo.active())
     part_severance.sever(bop, scene.iid(bop), wing)
     rest = moved = checked = 0
     for s in on_wing:
-        want = ss._subsystem_world_position(s, None)
+        want = osm._subsystem_world_position(s, None)
         unposed = scene.unposed_mount(s)
         assert _hexes(want) == _hexes(unposed), s.GetName()
         rest += 1
         moved += _hexes(want) != before[id(s)]
     if scene.native:
         for sub, ship_arg in scene.mount_subs(bop):
-            want = ss._subsystem_world_position(sub, ship_arg)
+            want = osm._subsystem_world_position(sub, ship_arg)
             got = _h.combat_test_mount_position(
                 state_probe.read(sub, "handle"),
                 -1 if ship_arg is None else state_probe.read(ship_arg,
@@ -631,9 +632,9 @@ class PosedFight:
                 now = physical_parents.part_for_property(
                     LEAF, prop, (p.x, p.y, p.z))
                 assert now in WINGS, now
-                before = _hexes(ss._subsystem_world_position(w, None))
+                before = _hexes(osm._subsystem_world_position(w, None))
                 prop.SetPhysicalParent(WINGS[1 - WINGS.index(now)])
-                after = _hexes(ss._subsystem_world_position(w, None))
+                after = _hexes(osm._subsystem_world_position(w, None))
                 self.stats["parent_moved"] += before != after
             else:
                 prop.SetPhysicalParent(None)
@@ -648,10 +649,10 @@ class PosedFight:
             now = physical_parents.part_for_property(
                 LEAF, prop, (p.x, p.y, p.z))
             assert now in WINGS, now
-            before = _hexes(ss._subsystem_world_position(w, None))
+            before = _hexes(osm._subsystem_world_position(w, None))
             physical_parents.set_preview(
                 LEAF, {prop.GetName(): WINGS[1 - WINGS.index(now)]})
-            after = _hexes(ss._subsystem_world_position(w, None))
+            after = _hexes(osm._subsystem_world_position(w, None))
             self.stats["preview_moved"] += before != after
             self.check_stale()
         elif t == PREVIEW_TO:
@@ -754,7 +755,7 @@ class PosedFight:
         kernel's own answer must be the same bits."""
         out = []
         for sub, ship_arg in self.mount_subs(bop):
-            want = ss._subsystem_world_position(sub, ship_arg)
+            want = osm._subsystem_world_position(sub, ship_arg)
             out.append(_hexes(want))
             self.stats["mounts_posed"] += _hexes(want) != _hexes(
                 self.unposed_mount(sub, ship_arg))
@@ -794,7 +795,7 @@ class PosedFight:
                 h = state_probe.read(w, "handle")
                 fwd = tuple(v.hex() for v in
                             _h.combat_test_emitter_forward_world(h, sh))
-                c = xyz(ss._subsystem_world_position(w, None))
+                c = xyz(osm._subsystem_world_position(w, None))
                 aims = []
                 for f in foes:
                     d = [f[i] - c[i] for i in range(3)]

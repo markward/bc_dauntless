@@ -16,7 +16,8 @@ import pytest
 
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
-from engine.appc.subsystems import PhaserBank, subsystem_world_position
+from engine.appc.subsystems import PhaserBank
+from _dauntless_host import subsystem_world_position
 from engine.appc.weapon_subsystems import _emitter_in_arc
 from _dauntless_host import weapon_bank_aim_world as _resolve_bank_aim_world
 from tests.helpers.art_ship import ArtShip

@@ -45,6 +45,7 @@
 #include "scenegraph/instance.h"
 #include "vfx_bindings.h"
 #include "walk_support.h"
+#include "weapons_native.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -54,6 +55,7 @@ namespace mg = dauntless::host::method_getters::detail;
 namespace mq = dauntless::host::mesh_queries;
 namespace objects = dauntless::host::objects;
 namespace ws = dauntless::host::walk_support;
+namespace weapons = dauntless::host::weapons;
 
 namespace dauntless::host::damage_queues {
 
@@ -215,35 +217,14 @@ Pose pose_of(py::handle ship) {
     });
 }
 
-// step_memo.active(): `_depth > 0`.
-bool step_memo_active() {
-    Obj depth = attr_of("engine.core.step_memo", "_depth");
-    const int r = PyObject_RichCompareBool(depth.ptr(), py::int_(0).ptr(), Py_GT);
-    if (r < 0) throw py::error_already_set();
-    return r == 1;
-}
-
-// subsystems.subsystem_world_position(sub, ship): the mirror's twin (its
-// memo while step_memo is active, as the Python's). A posed ship whose
-// mount's part slot is not current is the twin's PartStale ("answer in
-// Python", weapon_geometry.h FALLBACK): Python answers, the function by
-// name -- the one the deleted bodies called, which always answered (a
-// class whose pose table cannot be encoded keeps its slots stale for good:
-// native_combat._push_pose_table). Any other refusal stays a ValueError.
+// subsystems.subsystem_world_position(sub, ship): THE MOUNT
+// (weapons_native.h: the mirror's twin, its memo while step_memo is active,
+// as the Python's; else its C port of the deleted Python, which always
+// answered: a posed ship's stale part slot included; T20 slice 20-Xb X-1b).
 V3 mount(py::handle sub, py::handle ship) {
-    const std::int64_t sh = row_of(sub, cb::Kind::Subsystem, "subsystem");
-    const std::int64_t oh = row_of(ship, cb::Kind::Object, "ship");
-    const bool memo = step_memo_active();
-    const std::optional<V3> got = cxx([&]() -> std::optional<V3> {
-        try {
-            return cb::subsystem_world_position(cb::mirror(), sh, oh, memo);
-        } catch (const cb::PartStale&) {
-            return std::nullopt;
-        }
-    });
-    if (got) return *got;
-    const Obj p = attr_of("engine.appc.subsystems", "subsystem_world_position")(sub, ship);
-    return {as_float(p.attr("x")), as_float(p.attr("y")), as_float(p.attr("z"))};
+    double v[3];
+    if (weapons::mount_world(sub.ptr(), ship.ptr(), true, v) < 0) throw py::error_already_set();
+    return {v[0], v[1], v[2]};
 }
 
 // frames.containing_set(ship) (a row's ObjectClass implements

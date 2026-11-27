@@ -8,8 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from engine.appc.subsystems import (
-    subsystem_position_at_pose, subsystem_world_position)
+from _dauntless_host import (
+    subsystem_world_position, subsystem_world_position_at)
 
 
 @dataclass
@@ -71,7 +71,7 @@ def target_aim_point(player, pose_of=None):
             # The mount comes from the REAL target (its part's articulation
             # is read through C, which takes only an ObjectClass); only the
             # pose it is placed with is the supplied one.
-            return subsystem_position_at_pose(sub, target, t_loc, t_rot)
+            return subsystem_world_position_at(sub, target, t_loc, t_rot)
         return t_loc
     if sub is not None:
         return subsystem_world_position(sub, target)

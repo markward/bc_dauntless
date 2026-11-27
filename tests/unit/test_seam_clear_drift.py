@@ -43,6 +43,8 @@ ALLOWLIST = {
     "radiation_chunk_outage_timing": "readback of radiation_chunk_set_outage_timing",
     "_test_prox_memo_hits": "a counter readback (TEST ONLY), no setter",
     "_test_radius_row_reads": "a counter readback (TEST ONLY), no setter",
+    "test_mount_fallbacks": "a counter readback (TEST ONLY), no setter: THE "
+                            "MOUNT's paths, never reset (tests read deltas)",
     # The GIL probe's other entries: combat_gil_probe_arm(False) (listed)
     # clears the holds and the throw site too.
     "combat_gil_probe_hold": "cleared by combat_gil_probe_arm(False)",

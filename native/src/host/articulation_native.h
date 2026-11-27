@@ -149,6 +149,11 @@ PyObject* posed_part_names_of(PyObject* ship);
 int pose_is_identity(PyObject* pose);
 PyObject* mount_part(PyObject* leaf, PyObject* point);
 
+// articulation.part_transform_point(ship, point, prop=prop) (the
+// `art_part_transform_point` binding's answer: NEW, or nullptr), for THE
+// MOUNT's port (weapons_native.h; T20 slice 20-Xb X-1b).
+PyObject* transform_point_of(PyObject* ship, PyObject* point, PyObject* prop);
+
 // The dev override as the mirror's global holds it (-1: none): the
 // `art_dev_override_code` binding's answer, for the globals push
 // (mirror_globals.cc; T20 slice 20-I3b).

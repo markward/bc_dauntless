@@ -35,6 +35,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers import oracle_weapon_geometry as _owg  # the frozen geometry (Task 11 fix round 1)
+from tests.helpers import oracle_subsystem_mount as osm  # the frozen mount (T20 slice 20-Xb)
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import k1_reference as ref  # noqa: E402
@@ -162,7 +163,7 @@ def test_mount_position_matches(world):
         sub = rng.choice(leaves)
         _mount_random(rng, sub)
         arg = rng.choice((None, w.galaxy, w.warbird))
-        want = ss.subsystem_world_position(sub, arg)
+        want = osm.subsystem_world_position(sub, arg)
         got = _h.combat_test_subsystem_world_position(
             _slot(sub), _slot(arg), False)
         assert _hx(got) == _hx(want)
@@ -175,7 +176,7 @@ def test_mount_position_climbs_the_parent_chain(world):
         saved = _sm.get(bank, '_parent_ship')
         _sm.put(bank, _parent_ship=None)             # reached through the system
         try:
-            want = ss.subsystem_world_position(bank)
+            want = osm.subsystem_world_position(bank)
             got = _h.combat_test_subsystem_world_position(
                 _slot(bank), -1, False)
             assert _hx(got) == _hx(want)
@@ -187,7 +188,7 @@ def test_mount_position_climbs_the_parent_chain(world):
     _sm.put(bank, _parent_ship=None)
     _sm.put(bank, _parent_subsystem=None)
     try:
-        assert _hx(ss.subsystem_world_position(bank)) == _hx((0.0, 0.0, 0.0))
+        assert _hx(osm.subsystem_world_position(bank)) == _hx((0.0, 0.0, 0.0))
         assert _hx(_h.combat_test_subsystem_world_position(
             _slot(bank), -1, False)) == _hx((0.0, 0.0, 0.0))
     finally:
@@ -205,7 +206,7 @@ def test_mount_memo_matches_python_staleness(world):
         for _ in range(200):
             _place(rng, w.galaxy)
             arg = rng.choice((None, w.galaxy))
-            want = ss.subsystem_world_position(bank, arg)
+            want = osm.subsystem_world_position(bank, arg)
             got = _h.combat_test_subsystem_world_position(
                 _slot(bank), _slot(arg), True)
             assert _hx(got) == _hx(want)
@@ -243,19 +244,19 @@ def test_bank_aim_world_matches(world):
         _place(rng, target)
         mode = i % 8
         if mode == 1:            # coincident: the length <= 1e-6 fallback
-            o = ss.subsystem_world_position(bank)
+            o = osm.subsystem_world_position(bank)
             target.SetTranslateXYZ(o.x, o.y, o.z)
         elif mode == 2:          # a hair away, still under 1e-6
-            o = ss.subsystem_world_position(bank)
+            o = osm.subsystem_world_position(bank)
             target.SetTranslateXYZ(o.x + 5e-7, o.y, o.z)
         elif mode == 3:          # degenerate fallback AND zero rotation
-            o = ss.subsystem_world_position(bank)
+            o = osm.subsystem_world_position(bank)
             target.SetTranslateXYZ(o.x, o.y, o.z)
             z = TGMatrix3()
             z.set_from_tuple([0.0] * 9)
             w.galaxy.SetMatrixRotation(z)
             # (the mount moved with the rotation: re-coincide)
-            o = ss.subsystem_world_position(bank)
+            o = osm.subsystem_world_position(bank)
             target.SetTranslateXYZ(o.x, o.y, o.z)
         elif mode == 4:
             target.SetTranslateXYZ(NAN, 1.0, 2.0)
@@ -377,7 +378,7 @@ def test_torpedo_cone_matches(world):
         tube = rng.choice(w.tubes)
         _mount_random(rng, tube)
         ship = w.galaxy if i % 9 else None
-        mount = ss.subsystem_world_position(tube)
+        mount = osm.subsystem_world_position(tube)
         if i % 5 == 0:                       # aim inside or near the cone
             d = _sm.get(tube, '_direction')
             r = _sm.get(tube, '_right')
@@ -516,7 +517,7 @@ def test_pulse_launch_matches(world):
         _launch(cannon, 1, speed, lifetime)
         mod = _fake_mod(speed, lifetime)
         if i % 41 == 0:                      # target on the muzzle: dist < 1e-6
-            m = ss.subsystem_world_position(cannon)
+            m = osm.subsystem_world_position(cannon)
             w.warbird.SetTranslateXYZ(m.x, m.y, m.z)
             _sm.put(cannon, _target_offset=None)
         want = ref._solve_pulse_launch_direction(cannon, w.vorcha, w.warbird, mod)
@@ -771,8 +772,7 @@ def test_phaser_bank_can_hit_matches_the_oracle(world):
     for i in range(300):
         _place(rng, w.galaxy)
         bank = rng.choice(w.phasers)
-        from engine.appc.subsystems import subsystem_world_position
-        o = subsystem_world_position(bank, w.galaxy)
+        o = osm.subsystem_world_position(bank, w.galaxy)
         reach = 1.2 * (bank.GetProperty().GetMaxDamageDistance() or 100.0)
         if i % 2:
             # Along the bank's world direction, jittered: in its arc often.
@@ -829,15 +829,26 @@ def test_a_patched_range_helper_reaches_python_callers_only(world,
     assert len(calls) == 1
 
 
-# ── CanHit's mount: the C++ twin (C runtime phase 2 Task 11 fix round 2) ──
-# PhaserBank.CanHit takes its mount from weapon_geometry.h's
-# subsystem_world_position (the kernels' mount) for a bank with a row. It
-# asks the Python subsystems.subsystem_world_position, by name, only for a
-# row-less bank or ship, a refusal of the twin (a posed ship whose part slot
-# is not current), or while the published-pose READ WINDOW is open (the
-# twin reads the published pose there, Python the live store; ruling
-# T11-R4). Stock code never calls CanHit inside the window: its one SDK
-# caller, ConditionInPhaserFiringArc.PeriodicCheck, is a timer process.
+# ── THE MOUNT (C runtime phase 2 Task 11 fix round 2; T20 slice 20-Xb X-1b) ─
+# PhaserBank.CanHit and ShipSubsystem.GetWorldLocation take their mount from
+# THE MOUNT (weapons_native.h): weapon_geometry.h's subsystem_world_position
+# (the kernels' twin) for a bank with a row, else THE PORT, the deleted
+# subsystems.subsystem_world_position statement for statement in C (a
+# row-less bank or ship, a posed ship whose part slot is not current, the
+# published-pose READ WINDOW open: ruling T11-R4, the live store). No Python
+# function answers it; test_mount_fallbacks() counts the path each answer
+# took. The deleted Python is the frozen oracle (oracle_subsystem_mount).
+# Stock code never calls CanHit inside the window: its one SDK caller,
+# ConditionInPhaserFiringArc.PeriodicCheck, is a timer process.
+
+def _paths():
+    return dict(_h.test_mount_fallbacks())
+
+
+def _grew(before, after):
+    return {k: after.get(k, 0) - before.get(k, 0) for k in after
+            if after.get(k, 0) != before.get(k, 0)}
+
 
 def _can_hit_want(bank, ship, o, p):
     """The deleted Python CanHit over the mount `o`."""
@@ -860,27 +871,22 @@ def _ahead(rng, bank, ship, o, frac):
                     o.z + f.z * k + jit())
 
 
-def test_can_hit_takes_its_mount_from_the_c_twin(world, monkeypatch):
-    """Option A: a patch of subsystems.subsystem_world_position reaches
-    Python callers of the name only; CanHit on a rowed bank asks the twin."""
+def test_can_hit_takes_its_mount_from_the_c_twin(world):
+    """CanHit on a rowed bank asks the twin: every mount it took is the
+    twin's ("native"), bit for bit the oracle's."""
     w, rng = world, random.Random(SEED + 53)
-    real = ss.subsystem_world_position
-    calls = []
-    monkeypatch.setattr(ss, "subsystem_world_position",
-                        lambda *a: calls.append(a) or TGPoint3(1e6, 1e6, 1e6))
     seen = {0: 0, 1: 0}
+    before = _paths()
     for i in range(200):
         _place(rng, w.galaxy)
         bank = rng.choice(w.phasers)
-        o = real(bank, w.galaxy)
+        o = osm.subsystem_world_position(bank, w.galaxy)
         p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
         want = _can_hit_want(bank, w.galaxy, o, p)
         assert bank.CanHit(p) == want, i
         seen[want] += 1
-    assert calls == []
+    assert _grew(before, _paths()) == {"native": 200}
     assert seen[0] > 20 and seen[1] > 20
-    ss.subsystem_world_position(w.phasers[0], w.galaxy)
-    assert len(calls) == 1
 
 
 def test_can_hit_inside_a_step_uses_the_native_memo(world):
@@ -893,7 +899,7 @@ def test_can_hit_inside_a_step_uses_the_native_memo(world):
     with step_memo.combat_step():
         for i in range(100):
             _place(rng, w.galaxy)
-            o = ss.subsystem_world_position(bank, w.galaxy)   # Python's memo
+            o = osm.subsystem_world_position(bank, w.galaxy)   # its own memo
             p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
             assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
             assert _h.combat_test_mount_memo_size() == 1
@@ -905,15 +911,11 @@ def test_can_hit_inside_a_step_uses_the_native_memo(world):
     assert _h.combat_test_mount_memo_size() == 0
 
 
-def test_can_hit_on_a_posed_ship_asks_python(world, monkeypatch):
+def test_can_hit_on_a_posed_ship_takes_the_port(world):
     """A posed ship whose part slot is not current: the twin refuses
-    (PartStale) and CanHit asks the Python helper, by name."""
+    (PartStale) and THE PORT answers, the oracle's mount."""
     w, rng = world, random.Random(SEED + 61)
     from engine.appc import articulation, part_pose
-    real = ss.subsystem_world_position
-    calls = []
-    monkeypatch.setattr(ss, "subsystem_world_position",
-                        lambda *a: calls.append(a) or real(*a))
     hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
     articulation.force_part_pose(w.galaxy, "TestPart", hinge)
     try:
@@ -921,12 +923,12 @@ def test_can_hit_on_a_posed_ship_asks_python(world, monkeypatch):
         with pytest.raises(ValueError):
             _h.combat_test_subsystem_world_position(
                 _slot(bank), _slot(w.galaxy), False)
+        before = _paths()
         for i in range(20):
-            o = real(bank, w.galaxy)
+            o = osm.subsystem_world_position(bank, w.galaxy)
             p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
             assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
-        assert len(calls) == 20
-        assert all(a[0] is bank and a[1] is w.galaxy for a in calls)
+        assert _grew(before, _paths()) == {"stale_slot": 20}
     finally:
         articulation.force_pose(w.galaxy, None)
 
@@ -934,7 +936,8 @@ def test_can_hit_on_a_posed_ship_asks_python(world, monkeypatch):
 def test_can_hit_inside_the_read_window_reads_the_live_pose(world):
     """Ruling T11-R4: inside the published-pose read window the twin would
     read the PUBLISHED pose; the SDK's CanHit read the live store. A ship
-    moved after the publish: CanHit answers from where it is now."""
+    moved after the publish: CanHit answers from where it is now (THE
+    PORT, the live getters)."""
     w = world
     bank = w.phasers[0]
     w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -944,43 +947,40 @@ def test_can_hit_inside_the_read_window_reads_the_live_pose(world):
     try:
         assert _h.combat_motion_published_open()
         w.galaxy.SetTranslateXYZ(0.0, 5000.0, 0.0)   # live != published
-        o = ss.subsystem_world_position(bank, w.galaxy)
+        o = osm.subsystem_world_position(bank, w.galaxy)
         p = _ahead(None, bank, w.galaxy, o, 0.5)
         assert _can_hit_want(bank, w.galaxy, o, p) == 1
         # The twin, asked alone, reads the published pose: out of range.
         t = _h.combat_test_subsystem_world_position(
             _slot(bank), _slot(w.galaxy), False)
         assert _can_hit_want(bank, w.galaxy, TGPoint3(*t), p) == 0
+        before = _paths()
         assert bank.CanHit(p) == 1
+        assert _grew(before, _paths()) == {"window": 1}
     finally:
         _h.combat_motion_published_close()
     assert bank.CanHit(p) == 1        # closed: the twin reads the live store
 
 
-def test_can_hit_on_a_rowless_bank_asks_python(world, monkeypatch):
-    """A bank with no row (row-less via forget_rows, 3e Task 6): CanHit asks
-    the Python helper, by name; the answer is the oracle's."""
+def test_can_hit_on_a_rowless_bank_takes_the_port(world):
+    """A bank with no row (row-less via forget_rows, 3e Task 6): THE PORT
+    answers; the answer is the oracle's."""
     from tests.helpers.rowless import forget_row
     w, rng = world, random.Random(SEED + 67)
     bank = w.phasers[0]
     forget_row(bank)
     assert _h.handle_of(bank) is None
-    real = ss.subsystem_world_position
-    calls = []
-    monkeypatch.setattr(ss, "subsystem_world_position",
-                        lambda *a: calls.append(a) or real(*a))
+    before = _paths()
     for i in range(20):
         _place(rng, w.galaxy)
-        o = real(bank, w.galaxy)
+        o = osm.subsystem_world_position(bank, w.galaxy)
         p = _ahead(rng, bank, w.galaxy, o, rng.uniform(0.05, 1.3))
         assert bank.CanHit(p) == _can_hit_want(bank, w.galaxy, o, p), i
-    assert len(calls) == 20
+    assert _grew(before, _paths()) == {"rowless_sub": 20}
 
 
-# ShipSubsystem.GetWorldLocation takes its mount from the same twin as CanHit
-# (checkpoint A sweep A5a, m11): a rowed subsystem on a rowed ship, outside
-# the published-pose read window, never asks subsystems.subsystem_world_
-# position; a row-less one, a twin refusal or the open window does, by name.
+# ShipSubsystem.GetWorldLocation takes its mount from THE MOUNT too
+# (checkpoint A sweep A5a, m11; T20 slice 20-Xb X-1b).
 
 def _hexes(p):
     return (p.x.hex(), p.y.hex(), p.z.hex())
@@ -991,25 +991,19 @@ def _galaxy_subsystems(w):
     return subs + w.phasers + w.tubes + w.tractors
 
 
-def test_get_world_location_takes_its_mount_from_the_c_twin(world,
-                                                              monkeypatch):
-    """A patch of subsystems.subsystem_world_position reaches Python callers
-    of the name only; GetWorldLocation on a rowed subsystem answers the
-    twin, bit for bit the deleted Python's answer."""
+def test_get_world_location_takes_its_mount_from_the_c_twin(world):
+    """GetWorldLocation on a rowed subsystem answers the twin, bit for bit
+    the deleted Python's answer."""
     w, rng = world, random.Random(SEED + 71)
-    real = ss.subsystem_world_position
-    calls = []
-    monkeypatch.setattr(ss, "subsystem_world_position",
-                        lambda *a: calls.append(a) or TGPoint3(1e6, 1e6, 1e6))
     subs = _galaxy_subsystems(w)
     assert len(subs) > 10
+    before = _paths()
     for i in range(200):
         _place(rng, w.galaxy)
         sub = rng.choice(subs)
-        assert _hexes(sub.GetWorldLocation()) == _hexes(real(sub, w.galaxy)), i
-    assert calls == []
-    ss.subsystem_world_position(subs[0], w.galaxy)
-    assert len(calls) == 1
+        assert _hexes(sub.GetWorldLocation()) == _hexes(
+            osm.subsystem_world_position(sub, w.galaxy)), i
+    assert _grew(before, _paths()) == {"native": 200}
 
 
 def test_get_world_location_inside_a_step_uses_the_native_memo(world):
@@ -1019,37 +1013,31 @@ def test_get_world_location_inside_a_step_uses_the_native_memo(world):
     with step_memo.combat_step():
         for i in range(20):
             _place(rng, w.galaxy)
-            want = ss.subsystem_world_position(sub, w.galaxy)  # Python's memo
+            want = osm.subsystem_world_position(sub, w.galaxy)  # its own memo
             assert _hexes(sub.GetWorldLocation()) == _hexes(want), i
             assert _h.combat_test_mount_memo_size() == 1
             step_memo.forget()
     assert _h.combat_test_mount_memo_size() == 0
 
 
-def test_get_world_location_on_a_rowless_subsystem_asks_python(world,
-                                                                 monkeypatch):
+def test_get_world_location_on_a_rowless_subsystem_takes_the_port(world):
     from tests.helpers.rowless import forget_row
-    w = world
+    w, rng = world, random.Random(SEED + 79)
     sub = w.phasers[0]
+    _place(rng, w.galaxy)
     forget_row(sub)
     assert _h.handle_of(sub) is None
-    sentinel = TGPoint3(7.0, 8.0, 9.0)
-    calls = []
-    monkeypatch.setattr(ss, "subsystem_world_position",
-                        lambda *a: calls.append(a) or sentinel)
-    assert sub.GetWorldLocation() is sentinel
-    assert len(calls) == 1 and calls[0][0] is sub and calls[0][1] is w.galaxy
+    before = _paths()
+    assert _hexes(sub.GetWorldLocation()) == _hexes(
+        osm.subsystem_world_position(sub, w.galaxy))
+    assert _grew(before, _paths()) == {"rowless_sub": 1}
 
 
-def test_get_world_location_on_a_posed_ship_asks_python(world, monkeypatch):
+def test_get_world_location_on_a_posed_ship_takes_the_port(world):
     """A posed ship whose part slot is not current: the twin refuses
-    (PartStale) and GetWorldLocation asks the Python helper, by name."""
+    (PartStale) and THE PORT answers, the oracle's mount."""
     from engine.appc import articulation, part_pose
     w = world
-    real = ss.subsystem_world_position
-    calls = []
-    monkeypatch.setattr(ss, "subsystem_world_position",
-                        lambda *a: calls.append(a) or real(*a))
     hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
     articulation.force_part_pose(w.galaxy, "TestPart", hinge)
     try:
@@ -1057,8 +1045,10 @@ def test_get_world_location_on_a_posed_ship_asks_python(world, monkeypatch):
         with pytest.raises(ValueError):
             _h.combat_test_subsystem_world_position(
                 _slot(bank), _slot(w.galaxy), False)
-        assert _hexes(bank.GetWorldLocation()) == _hexes(real(bank, w.galaxy))
-        assert len(calls) == 1 and calls[0][0] is bank
+        before = _paths()
+        assert _hexes(bank.GetWorldLocation()) == _hexes(
+            osm.subsystem_world_position(bank, w.galaxy))
+        assert _grew(before, _paths()) == {"stale_slot": 1}
     finally:
         articulation.force_pose(w.galaxy, None)
 
@@ -1066,7 +1056,7 @@ def test_get_world_location_on_a_posed_ship_asks_python(world, monkeypatch):
 def test_get_world_location_inside_the_read_window_reads_the_live_pose(
         world):
     """Ruling T11-R4, as CanHit: inside the published-pose read window the
-    live store answers (Python), not the published pose."""
+    live store answers (THE PORT), not the published pose."""
     w = world
     bank = w.phasers[0]
     w.galaxy.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -1075,7 +1065,7 @@ def test_get_world_location_inside_the_read_window_reads_the_live_pose(
     try:
         assert _h.combat_motion_published_open()
         w.galaxy.SetTranslateXYZ(0.0, 5000.0, 0.0)   # live != published
-        live = ss.subsystem_world_position(bank, w.galaxy)
+        live = osm.subsystem_world_position(bank, w.galaxy)
         t = _h.combat_test_subsystem_world_position(
             _slot(bank), _slot(w.galaxy), False)
         assert _hexes(TGPoint3(*t)) != _hexes(live)

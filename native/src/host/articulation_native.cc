@@ -3170,6 +3170,15 @@ PyObject* property_part(PyObject* leaf, PyObject* prop, PyObject* point, PyObjec
     PyObject* const a[4] = {leaf, prop, point, iid};
     return py_part_for_property(nullptr, a, 4, nullptr);
 }
+PyObject* transform_point_of(PyObject* ship, PyObject* point, PyObject* prop) {
+    PyObject* kw = Py_BuildValue("(s)", "prop");
+    if (kw == nullptr) return nullptr;
+    PyObject* args[3] = {ship, point, prop};
+    PyObject* r = py_part_transform_point(nullptr, args, 2, kw);
+    Py_DECREF(kw);
+    return r;
+}
+
 PyObject* leaf_as_written(PyObject* ship) { return py_leaf(nullptr, ship); }
 PyObject* poses_of(PyObject* ship) { return py_poses(nullptr, ship); }
 PyObject* posed_part_names_of(PyObject* ship) { return py_posed_part_names(nullptr, ship); }

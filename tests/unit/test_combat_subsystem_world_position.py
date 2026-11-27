@@ -3,9 +3,9 @@ body->world via column R. (combat._subsystem_world_position, the forwarder
 these tests were written against, was deleted from engine/ by C runtime
 phase 2 Task 12 fix round 1; its frozen copy is the damage oracle's.)"""
 
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 from engine.appc.math import TGMatrix3, TGPoint3
-from tests.helpers.art_ship import ArtShip
+from tests.helpers.art_ship import ArtShip, place
 
 
 class _FakeSub:
@@ -17,16 +17,11 @@ class _FakeSub:
 
 
 class _FakeShip(ArtShip):
+    """A real ship posed through its record: THE MOUNT reads the record
+    (T20 slice 20-Xb X-1b; Option A: never an overridden getter)."""
     def __init__(self, location, rotation=None):
         super().__init__()
-        self._loc = location
-        self._rot = rotation
-
-    def GetWorldLocation(self):
-        return self._loc
-
-    def GetWorldRotation(self):
-        return self._rot
+        place(self, (location.x, location.y, location.z), rotation)
 
 
 def test_identity_rotation_passes_position_through_plus_ship_origin():

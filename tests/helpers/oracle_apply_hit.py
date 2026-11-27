@@ -101,7 +101,7 @@ def _subsystem_world_position(ship, subsystem):
     mount formula, articulation included)."""
     from engine.appc.objects import ObjectClass
     if isinstance(ship, ObjectClass):
-        from engine.appc.subsystems import subsystem_world_position
+        from tests.helpers.oracle_subsystem_mount import subsystem_world_position
         return subsystem_world_position(subsystem, ship)
     return _fake_ship_mount(ship, subsystem)
 

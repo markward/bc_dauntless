@@ -103,6 +103,28 @@ int install(PyObject* module);
 // any std::invalid_argument, PartStale included); -1 with an error.
 int mount_twin(PyObject* sub, PyObject* ship, double out[3]);
 
+// THE MOUNT FALLBACKS (TEST ONLY: test_mount_fallbacks()): `reason` counted.
+void count_mount(const char* reason);
+
+// THE MOUNT (T20 slice 20-Xb X-1b): the world mount of `sub` on `ship`
+// (None: the ship `sub` climbs to) as the deleted
+// subsystems.subsystem_world_position answered it -- the twin above where
+// it answers (`allow_memo`: its step memo while step_memo is active), else
+// THE PORT, that body statement for statement in C: the sub's GetPosition,
+// its part's articulation (articulation.part_transform_point's C, the
+// property rule physical_parents.property_of by name), the ship's
+// GetWorldLocation / GetWorldRotation, all as native code calls them. The
+// port takes every case the twin cannot: a subsystem or ship with no row
+// (an object emitter's property, a test double), the published-pose read
+// window open (ruling T11-R4: the live store, what the getters read), a
+// posed ship's part slot not current (PartStale) and any other twin
+// refusal. No Python function answers it any more. 0 with out[0..2], or -1.
+int mount_world(PyObject* sub, PyObject* ship, bool allow_memo, double out[3]);
+
+// The deleted subsystems._mount_at_pose(sub, ship, loc, rot): THE PORT with
+// an explicit pose (`rot` nullptr: the ship's GetWorldRotation). 0, or -1.
+int mount_at(PyObject* sub, PyObject* ship, PyObject* ship_pos, PyObject* rot, double out[3]);
+
 // ── The method table's C functions (methods/weapon.def) ─────────────────────
 // Calling conventions as subsystems_native.h's.
 

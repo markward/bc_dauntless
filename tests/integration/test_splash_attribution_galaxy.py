@@ -28,7 +28,7 @@ import App
 import _dauntless_host as _h
 from engine.appc import articulation, combat, native_combat
 from engine.appc.combat import apply_hit
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 from engine.appc.math import TGPoint3
 
 

@@ -986,7 +986,6 @@ STOOD_IN = [
     ("engine.systems.frames", "view_offset"),
     ("engine.systems.frames", "shifted"),
     ("engine.systems.frames", "containing_set"),
-    ("engine.appc.subsystems", "subsystem_world_position"),
     ("engine.appc.subsystems", "target_offset_world"),
     ("engine.appc.subsystems", "_is_offline"),
     ("engine.appc.weapon_subsystems", "_emitter_in_arc"),

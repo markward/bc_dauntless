@@ -59,6 +59,7 @@ from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_severance  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import oracle_subsystem_mount as osm
 from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, both,  # noqa: E402
                                        check_posed, report)
 from tests.helpers import art_members
@@ -132,11 +133,11 @@ def learn_model(scene):
         1 for e in scene.rec.events if e[0] == _App.ET_WEAPON_HIT)
     assert not articulation.leaf_model(LEAF)
     bop = scene.by_name[CRUISE_BOP]
-    before = [_hexes(ss._subsystem_world_position(s, a))
+    before = [_hexes(osm._subsystem_world_position(s, a))
               for s, a in scene.mount_subs(bop)]
     articulation.part_boxes_for(LEAF, scene.iid(bop))
     assert articulation.leaf_model(LEAF)
-    after = [_hexes(ss._subsystem_world_position(s, a))
+    after = [_hexes(osm._subsystem_world_position(s, a))
              for s, a in scene.mount_subs(bop)]
     scene.stats["model_moved"] = sum(1 for x, y in zip(before, after)
                                      if x != y)

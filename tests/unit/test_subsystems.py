@@ -14,7 +14,8 @@ def test_subsystem_world_location_rotates_offset():
     world rotation (R · local), not add the raw body-frame offset."""
     import math
     from engine.appc.math import TGPoint3, TGMatrix3
-    from engine.appc.subsystems import ShipSubsystem, subsystem_world_position
+    from engine.appc.subsystems import ShipSubsystem
+    from _dauntless_host import subsystem_world_position
 
     # 90° yaw about Z: ship-+X local maps to world +Y (column-vector R).
     R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)

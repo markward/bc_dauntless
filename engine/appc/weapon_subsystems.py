@@ -6,7 +6,7 @@ of engine.appc.subsystems' public surface and are re-exported from there, so
 callers continue to ``from engine.appc.subsystems import PhaserSystem`` etc.
 
 The base classes (ShipSubsystem, PoweredSubsystem) and the shared
-subsystem-state/position predicates (_is_offline, subsystem_world_position)
+subsystem-state predicate (_is_offline)
 stay in engine.appc.subsystems; we import them UP from there. Because of that
 import direction, this module must never be imported before
 engine.appc.subsystems has finished loading (the façade re-export at the
@@ -24,7 +24,6 @@ from engine.appc.subsystems import (
     ShipSubsystem,
     PoweredSubsystem,
     _is_offline,
-    subsystem_world_position,
 )
 
 

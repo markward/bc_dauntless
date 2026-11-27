@@ -80,6 +80,10 @@ struct State {
     // The handles test_part_state's setters wrote (its seam clear forgets
     // them: tests/helpers/in_flight.py TEST_SEAMS).
     std::unordered_set<std::int64_t> test_written;
+    // The ship rows whose last pose-table push could not be encoded (their
+    // part slots stay stale for good until a push succeeds: THE MOUNT's
+    // case (2), weapons_native.h). No Python object held.
+    std::unordered_set<std::int64_t> unencodable;
 };
 
 State& st() {
@@ -498,6 +502,7 @@ bool push_pose_table(PyObject* ship, std::int64_t h, int flag, PyObject* names_i
                 "stay stale",
                 cls.p, e.value().ptr()));
             own(co::call_mod(kNC, "_log_once", {key.p, msg.p}));
+            st().unencodable.insert(h);
             // The slots resolved against the table last pushed must not read
             // fresh: the generation moves on.
             bump();
@@ -516,6 +521,7 @@ bool push_pose_table(PyObject* ship, std::int64_t h, int flag, PyObject* names_i
         }
     }
     mirror_write([&] { cb::mirror().set_part_poses(h, std::move(entries)); });
+    st().unencodable.erase(h);
     if (dauntless::host::native_base::handle_of(ship) >= 0) {
         // Hull pieces: re-pushed only if their slots would now differ (by
         // name, CC-4 / I3-1).
@@ -892,6 +898,7 @@ void forget(std::int64_t h) {
     s.resolved.erase(h);
     // A freed row: its handle names no object any more.
     s.pending.erase(h);
+    s.unencodable.erase(h);
     if (PyObject* old = take(s.leafed, h)) drop.push_back(old);
     release_all(drop);
 }
@@ -901,6 +908,7 @@ void forget_rows() {
     forget_all_body();
     State& s = st();
     s.pending.clear();
+    s.unencodable.clear();
     std::vector<PyObject*> drop;
     drop.reserve(s.leafed.size());
     for (auto& [h, wr] : s.leafed) drop.push_back(wr);
@@ -947,6 +955,10 @@ int push_pose_table_c(PyObject* ship, std::int64_t h, int flag) {
 int push_art_detached_c(PyObject* ship) { return as_c([&] { push_art_detached(ship); }); }
 
 void resolve_stale_parts(PyObject* ships) { resolve_stale(ships); }
+
+bool pose_table_unencodable(std::int64_t h) { return st().unencodable.count(h) != 0; }
+
+int resolve_c(PyObject* ship) { return as_c([&] { resolve(ship); }); }
 
 void install(py::module_& m) {
     m.def("part_gen", [] { return gen(); },

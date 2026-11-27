@@ -483,7 +483,7 @@ def _sqrt_edge(w):
     with the catchment's edge r_sub + r_hit exactly at the larger: under one
     the sensors overlap, under the other they do not."""
     import math
-    from engine.appc.subsystems import subsystem_world_position
+    from tests.helpers.oracle_subsystem_mount import subsystem_world_position
     ship = w.ships["Delta"]
     sensor = _sub(w, "Delta", "Sensors")
     hw = subsystem_world_position(sensor, ship)
