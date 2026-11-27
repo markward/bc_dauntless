@@ -387,6 +387,10 @@ def _check_native_ran(ref, nat, ticks=TICKS):
     # Banks were stopped (depleted, or by the op stream) with their loops
     # playing, and those stops compared.
     assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
+    # The owned watchers fired under the observer in both arms (it was not
+    # lost to a clear: effect_split.Queued owned_fires; T20 slice 20-Xb).
+    assert ref.queued.owned_fires > 0 and nat.queued.owned_fires > 0, (
+        ref.queued.owned_fires, nat.queued.owned_fires)
     assert c["k0_records"]["DONE"] == ticks, c["k0_records"]
     # K0 returns only DONE (Stage 3b; combat fire events Task 4): the
     # stops, reloads and watcher lines are logged with their entries, and

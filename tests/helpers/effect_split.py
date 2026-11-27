@@ -54,6 +54,11 @@ class Queued:
         self.tick = tick
         self.types = _queued_types()
         self._watching = [0]
+        # The owned watchers' fires the observer saw (20-W review Y M-1; T20
+        # slice 20-Xb): an observer lost to a clear (a Queued built before
+        # a scene build that runs clear_in_flight) would drop their events
+        # from both arms silently; a caller with owned fires asserts > 0.
+        self.owned_fires = 0
         from engine.appc import effect_queue as eq
         import _dauntless_host as _h
         FIRE_SOUND, LOOP_STOP = eq.FIRE_SOUND, eq.LOOP_STOP
@@ -84,6 +89,7 @@ class Queued:
         # the deleted `_fire` spy wrapped each fire.
         def fire_spy(watcher, old, new, body):
             owned = state_probe.read(watcher, "_owner") is not None
+            self.owned_fires += owned
             self._watching[0] += owned
             try:
                 return body()
