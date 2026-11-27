@@ -85,8 +85,10 @@ def test_the_observers_setter_hands_back_the_one_it_replaced():
 
 def test_the_keys_read_copies_the_table_first():
     """CPA-66: the read copies the keys before it builds the frozenset, so a
-    collection's callback that logs a new key meanwhile does not change
-    what the read walks (the read called bare)."""
+    collection's callback that logs keys meanwhile -- enough to resize the
+    table (4000; review Y I-1) -- does not change what the read walks (the
+    read called bare): every key of before is in the answer, and none the
+    callback logged."""
     once_log.forget()
     for i in range(64):
         _h.combat_log_once(("t-gc", i), lambda: "x")
@@ -95,7 +97,8 @@ def test_the_keys_read_copies_the_table_first():
     def log_meanwhile(phase, _info):
         if phase == "start" and not ran:
             ran.append(phase)
-            _h.combat_log_once(("t-gc", "meanwhile"), lambda: "y")
+            for j in range(4000):
+                _h.combat_log_once(("t-gc-meanwhile", j), lambda: "y")
 
     was_enabled, threshold = gc.isenabled(), gc.get_threshold()
     gc.disable()
@@ -114,4 +117,5 @@ def test_the_keys_read_copies_the_table_first():
     assert ran, "no collection ran inside the read"
     assert type(got) is frozenset
     assert {("t-gc", i) for i in range(64)} <= got
-    assert ("t-gc", "meanwhile") in _h.combat_logged_once()
+    assert not [k for k in got if k[0] == "t-gc-meanwhile"]
+    assert ("t-gc-meanwhile", 3999) in _h.combat_logged_once()
