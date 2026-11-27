@@ -436,4 +436,19 @@ STRIP, `weapons_native.h`), the collision walk counts, the keyless
 refusal and the rock ghosts' row-less frame count; slice 20-M and Task 21
 (docs only) followed. That code is not covered by the live check above.
 
-END results: recorded at the merge.
+**END results** (at `a081c6269`: `69270359e` plus the regenerated gate
+tiers). The final whole-branch review's fix wave put the main-thread check
+first in the internal writers and in every binding that runs a released
+compute, and added the off-main ratchet (`tests/unit/test_offmain_ratchet.py`;
+128 writers remain on its frozen, shrink-only UNCHECKED list for the
+hygiene phase).
+- Golden A/B, 8c0898fd5 vs 69270359e: 11 of 11 identical.
+- Full gate: pytest 27963 passed, 6 skipped, 17 xfailed, 0 failed (peak
+  RSS 3112 MB); ctest and the 14 gtest binaries in-process, 0 failures and
+  0 skips. The merge tier had outgrown its budget, so the tiers were
+  regenerated.
+- Release perf, 4 runs a side, interleaved, quiet machine (60 Hz pacing):
+  Python phase at 128 ships 4.58 ms [4.54..4.82] against the base's
+  5.31 [5.29..5.39] (−14%, `gl.ai` −35%); at 16 ships 2.62 [2.46..2.75]
+  against 2.79 [2.69..3.03] (−6%). No frame ≥ 100 ms after frame 1 in the
+  spike runs.
