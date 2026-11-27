@@ -16,8 +16,10 @@ Every callable `_dauntless_host` exports is in exactly one of three lists:
   roster reads; the runtime's counters and once tables) is never on it.
 * UNCHECKED: writers of runtime state no probe saw refuse off the main
   thread (no check, or no argument shape here reached one), outside the fix
-  wave's list (final-fix-wave-report.md). Not allowlisted: each is a debt a
-  later slice either checks (it moves to REFUSES) or rules on.
+  wave's list. Not allowlisted: a SHRINK-ONLY debt list (Ruling T20-46),
+  floored at its merge size. A new binding is proven (REFUSES) or
+  allowlisted, never added here; the hygiene phase checks each entry (it
+  moves to REFUSES) or classifies it (it moves to ALLOWLIST).
 
 A new binding in none of the three fails the first test; a REFUSES entry
 whose check is removed fails the second. The shapes and the lists were
@@ -1805,6 +1807,10 @@ def test_every_binding_is_proven_allowlisted_or_unchecked():
     every = _callables()
     refuses, allow, unchecked = set(REFUSES), set(ALLOWLIST), set(UNCHECKED)
     assert len(unchecked) == len(UNCHECKED)
+    assert len(UNCHECKED) <= 129, (
+        "UNCHECKED only shrinks (Ruling T20-46): a new binding is proven "
+        "(REFUSES) or allowlisted, never added to UNCHECKED; the hygiene "
+        "phase checks or classifies each entry")
     assert not refuses & allow and not refuses & unchecked and not allow & unchecked
     listed = refuses | allow | unchecked
     assert sorted(every - listed) == [], "a binding in no list: prove it or allowlist it"
