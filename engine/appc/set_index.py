@@ -21,10 +21,10 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   out of the class lists. So a handler reading `GetClassObjectList` during an
   ET_EXITED_SET broadcast still sees the leaving object (SDK
   ConditionIncomingTorps reads CT_TORPEDO there).
-- **Class test.** `isinstance`, when a bucket is created, when a member is
-  added, and again for every bucket holding an object whose `__class__`
-  changed (`on_reclassified`, from `native_combat.reclassify`: a test's
-  swap; the engine makes none since rock-ness became a flag). The same two
+- **Class test.** `isinstance`, when a bucket is created and when a member
+  is added (no class change exists in the engine since rock-ness became a
+  flag; T20 slice 20-Xb X-6 deleted `on_reclassified` and
+  `native_combat.reclassify`, the tests' class swap). The same
   points push each object's ship, ROCK and TORPEDO flags, which the
   native rosters (and the add door's `_non_torpedo` rebuild, Stage 7d) read
   (native App layer Stage 3c). The rock flag is the object record's
@@ -35,8 +35,8 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   rosters walk the sets in it.
 - **Planet, sun and delete-me flags** (native App layer Stage 4c, spec
   2026-11-15-native-app-stage4c-rosters section 2.1; our design).
-  isinstance Planet / Sun, decided at the door and re-pushed by
-  `on_reclassified` (a class fact, never per call), and the object's
+  isinstance Planet / Sun, decided at the door (a class fact, never per
+  call), and the object's
   SetDeleteMe flag (its native record's, objects_native.h), read at the door and
   pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
   the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them, and
@@ -185,17 +185,6 @@ def handles(pSet) -> list:
     """Each entry's handle as the index holds it, in `_objects` order
     (tests compare them with `_handle`)."""
     return _h.set_index_handles(pSet)
-
-
-def on_reclassified(obj) -> None:
-    """`obj.__class__` changed (native_combat.reclassify): its buckets, and
-    its ship, rock, planet, sun and torpedo flags (the native rosters and
-    the add door read them)."""
-    is_planet = isinstance(obj, _Planet)
-    _h.set_index_reclassified(obj, isinstance(obj, _ShipClass),
-                              bool(_h.object_is_rock(obj)), is_planet,
-                              is_planet and isinstance(obj, _Sun),
-                              isinstance(obj, _torpedo_class()))
 
 
 def _delete_me(obj) -> bool:

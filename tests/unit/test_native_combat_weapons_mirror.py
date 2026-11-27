@@ -472,12 +472,9 @@ def test_posed_parts_flag_follows_force_pose(arena):
         articulated_part.restore(saved)
 
 
-def test_reclassify_repushes_the_flags(arena):
-    from tests.helpers import class_fact_patch
-    galaxy, _, _ = arena
-    class_fact_patch.write_without(galaxy, "is_damageable")
-    nc.reclassify(galaxy)
-    assert _dump(galaxy)["is_damageable"] == 1
+# (T20 slice 20-Xb X-6: test_reclassify_repushes_the_flags is retired with
+# native_combat.reclassify; the class facts' write itself is
+# test_class_facts_native.py::test_the_write_follows_the_class_the_object_has_now.)
 
 
 def test_weapon_fields_and_is_on_push(arena):
@@ -558,7 +555,6 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     assert art_members.leaf(ship) is None
     assert _h.part_posed_flag(ship) == 0
     nc.push_posed_parts(ship)
-    nc.reclassify(ship)
     assert art_members.leaf(ship) is None
 
 

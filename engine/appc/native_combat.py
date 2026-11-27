@@ -68,7 +68,6 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
   (their frozen oracles are tests/helpers/oracle_k*.py).
 """
-import functools
 import math
 import os
 import random
@@ -1081,8 +1080,8 @@ def forget_rows() -> None:
 #   EVERY OTHER mirror push REFUSES off the main thread (the C doors --
 #   bump_part_gen, the part state's, the launch cache's, push_globals,
 #   push_player, push_art_detached, repush_set_frames -- check first
-#   themselves; _main_only here guards reclassify): RuntimeError, the check
-#   first, nothing written or counted. (T20 slice 20-F2: no Python push
+#   themselves; T20 slice 20-Xb X-6 deleted reclassify and its _main_only
+#   guard): RuntimeError, the check first, nothing written or counted. (T20 slice 20-F2: no Python push
 #   queue is left; the Python deque, _queue_push, _NoObject and the Python
 #   session check are gone.)
 #
@@ -1180,31 +1179,6 @@ defer_free = _h.combat_defer_free
 unregister_handle = _h.combat_unregister_handle
 pending_frees = _h.combat_pending_frees
 pending_pushes = _h.offmain_pending
-
-
-def _refuse_off_main(site: str) -> None:
-    """THE REFUSAL of a mirror push with no real off-main caller: the first
-    statement of each (before a handle is read or a counter moves)."""
-    if not _is_main_thread():
-        raise RuntimeError(
-            "%s: off the main thread (the main thread only); nothing was "
-            "written" % site)
-
-
-def _main_only(label):
-    """Decorator for a module-level mirror push with no real off-main
-    caller (T20 slice 20-F1, Ruling T20-3 F-5; our design): off the main
-    thread it raises RuntimeError before anything is read or written, where
-    a released compute may be reading the rows. Its C callers refuse first;
-    this guards a direct Python caller. (Its last user is `reclassify`,
-    which T20 slice 20-X deletes; every other push it guarded is C.)"""
-    def wrap(fn):
-        @functools.wraps(fn)
-        def push(*args):
-            _refuse_off_main(label)
-            return fn(*args)
-        return push
-    return wrap
 
 
 def _queued_push_raised(site_name, label, e) -> None:
@@ -1412,20 +1386,6 @@ def _push_all(obj, h) -> None:
             and (h >> _KIND_SHIFT) == _kind("Subsystem")
             and _h.weapon_kind_of_class(type(obj)) == 6):
         _h.launch_push_pulse(obj)
-
-
-@_main_only("reclassify")
-def reclassify(ship) -> None:
-    """`ship.__class__` changed: re-push its class flags, and re-file it in
-    the set index's class buckets. No engine caller since rock-ness became
-    a flag (C runtime phase 2 Task 12): a test's class swap; Task 20 deletes
-    it with the bridge."""
-    from engine.appc import set_index
-    set_index.on_reclassified(ship)
-    proximity_cache.bump()
-    h = _h.handle_of(ship)
-    if h is not None:
-        _push_extras(ship, h)
 
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────

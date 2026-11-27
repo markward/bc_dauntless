@@ -37,7 +37,11 @@ import importlib
 import math
 import sys
 
+import contextlib
+
 import pytest
+
+from tests.helpers import built_as
 
 import App
 from tests.helpers import ship_members
@@ -607,11 +611,14 @@ def _tracked(w):
 
 
 def _native_only(monkeypatch, ships, script, ticks, instances=None,
-                 setup=None):
+                 setup=None, build=None):
     """`script` under native on only (a patch the two arms would disagree
-    on: Part A, it is not obeyed natively). Returns (world, counts)."""
+    on: Part A, it is not obeyed natively). `build(mp)`: a context the
+    world is built inside (T20 slice 20-Xb X-6: an object of a subclass is
+    constructed as it, tests/helpers/built_as.py). Returns (world, counts)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, ships, "k2_native_only", instances=instances)
+        with (build(mp) if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, ships, "k2_native_only", instances=instances)
         try:
             if setup is not None:
                 setup(w, mp)
@@ -1040,13 +1047,15 @@ def _class(name):
             "ObjectClass": objects.ObjectClass}[name]
 
 
-def _one_native_step(monkeypatch, patch):
-    """One combat step native and unpatched (K2 must walk), then
-    `patch(mp, world)` and one more step: that step's counts. Both ships
-    fire, so an override on one ship leaves the other native."""
+def _one_native_step(monkeypatch, patch, build=None):
+    """One combat step native (K2 must walk), then `patch(mp, world)` and
+    one more step: that step's counts. Both ships fire, so an override on
+    one ship leaves the other native. `build(mp)`: a context the world is
+    built inside (T20 slice 20-Xb X-6, tests/helpers/built_as.py)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k2_watch",
-                  instances=lambda w: TrackedInstances())
+        with (build(mp) if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, GALAXY_VORCHA, "k2_watch",
+                      instances=lambda w: TrackedInstances())
         try:
             w.ships["Galaxy"].GetPhaserSystem().StartFiring(w.ships["Vorcha"])
             w.ships["Vorcha"].GetPhaserSystem().StartFiring(w.ships["Galaxy"])
@@ -1109,7 +1118,7 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
 # REFUSALS). (Stage 3b Task 4 deleted the scan's "unclean" list and the
 # k2_stock class flag, which nothing acted on.) The tests
 # drive state through the engine's own paths (registration, descriptor
-# pushes, reclassify, a test's forget_rows), never by editing the handle or
+# pushes, a test's forget_rows), never by editing the handle or
 # `__class__` behind the mirror.
 
 def _scan_world(mp, tag):
@@ -1158,12 +1167,16 @@ def test_a_subclassed_bank_is_walked_as_stock(monkeypatch):
         def take_dwell(self):
             return ws.PhaserBank.take_dwell(self)
 
+    def build(mp):
+        # Every bank constructed as the subclass (T20 slice 20-Xb X-6).
+        from engine.appc import subsystems
+        return built_as.constructing(subsystems, "PhaserBank", SlowDwell)
+
     def patch(mp, w):
         bank = w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0)
-        mp.setattr(bank, "__class__", SlowDwell)
-        nc.reclassify(bank)
+        assert type(bank) is SlowDwell
 
-    counts = _one_native_step(monkeypatch, patch)
+    counts = _one_native_step(monkeypatch, patch, build=build)
     assert counts["k2_records"] > 0, counts
     assert not _refusals(counts), counts
 
@@ -1288,12 +1301,16 @@ def test_a_k2_only_subclass_override_is_not_honoured(monkeypatch):
         def take_dwell(self):
             return ws.PhaserBank.take_dwell(self)
 
+    def build(mp):
+        # Every bank constructed as the subclass (T20 slice 20-Xb X-6).
+        from engine.appc import subsystems
+        return built_as.constructing(subsystems, "PhaserBank", SlowDwell)
+
     def patch(mp, w):
         bank = w.ships["Galaxy"].GetPhaserSystem().GetWeapon(0)
-        mp.setattr(bank, "__class__", SlowDwell)
-        nc.reclassify(bank)
+        assert type(bank) is SlowDwell
 
-    counts = _one_native_step(monkeypatch, patch)
+    counts = _one_native_step(monkeypatch, patch, build=build)
     assert counts["k2_records"] > 0, counts
     assert not _refusals(counts), counts
 
@@ -1311,10 +1328,14 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
             called.append(1)
             return self.PP_LOW
 
+    def build(mp):
+        # The phaser systems constructed as the subclass (T20 slice 20-Xb X-6).
+        from engine.appc import subsystems
+        return built_as.constructing(subsystems, "PhaserSystem", FixedLevel)
+
     def setup(w, mp):
         g = w.ships["Galaxy"].GetPhaserSystem()
-        mp.setattr(g, "__class__", FixedLevel)
-        nc.reclassify(g)
+        assert type(g) is FixedLevel
         assert _sm.get(g, '_power_level') == g.PP_HIGH  # owned (Stage 7b): the row
 
     def script(w, t):
@@ -1333,7 +1354,7 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
         return out
     monkeypatch.setattr(nc, "k2_phasers", k2_spy)
     nat, counts = _native_only(monkeypatch, GALAXY_VORCHA, script, 60,
-                               setup=setup)
+                               setup=setup, build=build)
     assert _calls(nat, "beam_contact")
     assert counts["k2_records"] == 60, counts
     assert not _refusals(counts), counts

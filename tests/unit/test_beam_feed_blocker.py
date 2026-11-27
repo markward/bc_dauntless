@@ -19,6 +19,8 @@ contact is rounded through float32 (native_render_feeds.f32) before the
 from tests.helpers import sub_members as _sm
 import pytest
 
+from tests.helpers import built_as
+
 import App  # noqa: F401
 from engine import host_loop
 from tests.helpers import beam_blockers_oracle as beam_blockers
@@ -92,8 +94,9 @@ def scene(viewed, monkeypatch):
 
     monkeypatch.setattr(oracle_k2, "_phaser_contact", spy)
 
-    def add(name, at, shielded=False, box=4.0):
-        ship = ShipClass_Create(name)
+    def add(name, at, shielded=False, box=4.0, cls=None):
+        ship = (ShipClass_Create(name) if cls is None
+                else built_as.ship_class_create(cls, name))
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
         ship_members.put(ship, _hull=HullSubsystem("Hull"))
@@ -108,6 +111,7 @@ def scene(viewed, monkeypatch):
         s.set.AddObjectToSet(ship, name)
         return ship
 
+    s.add = add
     s.shooter = add("Shooter", (0.0, 0.0, 0.0))
     s.blocker = add("Blocker", (0.0, 50.0, 0.0), shielded=True)
     s.target = add("Target", (0.0, 100.0, 0.0))
@@ -226,8 +230,13 @@ def test_an_overridden_is_hidden_is_not_obeyed(scene):
     """The blocker's class overrides IsHidden: not obeyed (the Appc
     contract, Stage 3b spec §4.2), the mirror's `_hidden` stands, so the
     drawn beam still stops short of the target, with no "blocker" skip."""
-    scene.blocker.__class__ = _HiddenByScript
-    nc.reclassify(scene.blocker)
+    # Built as the mod's class directly (T20 slice 20-Xb X-6: no class
+    # change exists in the engine; reclassify is deleted).
+    scene.set.DeleteObjectFromSet("Blocker")
+    scene.blocker = scene.add("Blocker", (0.0, 50.0, 0.0), shielded=True,
+                              cls=_HiddenByScript)
+    scene.ships[1] = scene.blocker
+    assert type(scene.blocker) is _HiddenByScript and scene.blocker.IsHidden()
     scene.fire()
     beams = scene.feed()
     target_end = tuple(f32(c) for c in

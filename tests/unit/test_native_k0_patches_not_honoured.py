@@ -17,7 +17,11 @@ the opposite (the guard's hand-backs, its class-verdict and object caches).
 """
 from tests.helpers import watcher_members
 from tests.helpers import sub_members as _sm
+import contextlib
+
 import pytest
+
+from tests.helpers import built_as
 
 import App
 
@@ -47,9 +51,14 @@ def _switch():
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
-def _swap_class(obj, cls):
-    obj.__class__ = cls
-    nc.reclassify(obj)          # the row's class flags (both arms)
+def _built_as(name, cls):
+    """A build context (run_both's `build`): every `name` the engine
+    constructs from engine.appc.<module> is `cls`, constructed directly (T20
+    slice 20-Xb X-6: no class change exists in the engine; reclassify, the
+    deleted swap's re-push, is gone)."""
+    from engine.appc import ships, subsystems
+    module = ships if name == "ShipClass" else subsystems
+    return lambda: built_as.constructing(module, name, cls)
 
 
 # Each spy records (tick, label) into the arm's own log and delegates, so
@@ -59,7 +68,10 @@ _LOG = []
 
 def _spied(real):
     def f(self, *args):
-        _LOG[-1].append(type(self).__name__)
+        # A call while the world is built (the object constructed as the
+        # spy class: T20 slice 20-Xb X-6) is the build's, before any log.
+        if _LOG:
+            _LOG[-1].append(type(self).__name__)
         return real(self, *args)
     return f
 
@@ -95,7 +107,7 @@ def _reloading_tubes(w):
 
 def _class_update_charge(w):
     _drain_banks(w)
-    _swap_class(w.weapons("Galaxy", PHASER)[1], _SpyBank)
+    assert type(w.weapons("Galaxy", PHASER)[1]) is _SpyBank
 
 
 def _instance_update_charge(w):
@@ -166,7 +178,7 @@ def _system_instance_is_on(w):
 
 def _ship_class_getter(w):
     _drain_banks(w)
-    _swap_class(w.ships["Galaxy"], _SpyShip)
+    assert type(w.ships["Galaxy"]) is _SpyShip
 
 
 def _magazine_get_available(w):
@@ -174,7 +186,12 @@ def _magazine_get_available(w):
     for tube in w.weapons("Vorcha", TORPEDO):
         _sm.put(tube, _reload_delay=0.4)
         tube.SetNumReady(0)
-    _swap_class(torps.GetCurrentAmmoType(), _SpyAmmo)
+    assert type(torps.GetCurrentAmmoType()) is _SpyAmmo
+
+
+_class_update_charge.build = _built_as("PhaserBank", _SpyBank)
+_ship_class_getter.build = _built_as("ShipClass", _SpyShip)
+_magazine_get_available.build = _built_as("TorpedoAmmoType", _SpyAmmo)
 
 
 PATCHES = {
@@ -219,7 +236,8 @@ def _run(monkeypatch, patch_setup, reference_calls=True):
 
     try:
         _ref, _nat, counts = run_both(monkeypatch.context,
-                                      lambda w, t: None, 60, setup=setup)
+                                      lambda w, t: None, 60, setup=setup,
+                                      build=getattr(patch_setup, "build", None))
     finally:
         _LOG.clear()
     if reference_calls:
@@ -261,9 +279,10 @@ class _AlwaysOnPhasers(ws.PhaserSystem):
         return 1
 
 
-def _native_log(mp_factory, setup, script, ticks):
+def _native_log(mp_factory, setup, script, ticks, build=None):
     with mp_factory() as mp:
-        w = World(mp, True, "k0_patched")
+        with (build() if build is not None else contextlib.nullcontext()):
+            w = World(mp, True, "k0_patched")
         try:
             setup(w)
             for t in range(ticks):
@@ -287,13 +306,14 @@ def test_a_patch_that_changes_an_answer_is_not_seen(monkeypatch):
                 bank.SetChargeLevel(0.0)
 
     def patched(w):
-        _swap_class(w.ships["Galaxy"].GetPhaserSystem(), _AlwaysOnPhasers)
+        assert type(w.ships["Galaxy"].GetPhaserSystem()) is _AlwaysOnPhasers
 
     plain, _c, _b = _native_log(monkeypatch.context, lambda w: None, script,
                                 30)
     nc.reset()
-    with_patch, counts, banks = _native_log(monkeypatch.context, patched,
-                                            script, 30)
+    with_patch, counts, banks = _native_log(
+        monkeypatch.context, patched, script, 30,
+        build=_built_as("PhaserSystem", _AlwaysOnPhasers))
     assert with_patch == plain
     assert not any(counts["k0_refusals"].values()), counts
     # The banks stayed empty natively (the system is off in the mirror).

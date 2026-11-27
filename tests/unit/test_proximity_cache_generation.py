@@ -144,11 +144,10 @@ def test_manager_add_update_remove_of_a_check_does_not_bump():
     assert c in m._objects                  # still registered for the evaluator
 
 
-def test_class_swap_bumps():
-    from engine.appc import native_combat
-    with _Probe() as p:
-        native_combat.reclassify(_ship())
-    assert p.bumped
+# (T20 slice 20-Xb X-6: test_class_swap_bumps is retired with
+# native_combat.reclassify, the bump's last caller: no class change exists
+# in the engine since rock-ness became a record flag (Task 12), so there is
+# no class swap left to bump the proximity cache for.)
 
 
 def test_torpedo_launch_into_fresh_key_does_not_bump():

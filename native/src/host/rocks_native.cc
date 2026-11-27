@@ -1497,7 +1497,7 @@ PyMethodDef kDefs[] = {
      cxx_errors::meth<&py_test_set_rock>(),
      METH_FASTCALL,
      "TEST-ONLY: _test_set_rock(obj, flag): THE FLAG written alone (no BECOME), as the deleted "
-     "`__class__` swap + native_combat.reclassify did for tests."},
+     "`__class__` swap did for tests."},
     {nullptr, nullptr, 0, nullptr},
 };
 

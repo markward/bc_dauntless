@@ -304,7 +304,7 @@ _PUSHES = [
     # re-pushed through): the fields it last named -- the subsystem
     # `_radius`, `_target_subsystem`, `_containing_set` -- are native record
     # members.
-    ("reclassify", lambda s: (s[0],)),
+    # (reclassify left with T20 slice 20-Xb X-6: deleted, no engine caller.)
     # (push_globals left with T20 slice 20-I3b: it is C, mirror_globals.h,
     # and refuses off the main thread first --
     # tests/unit/test_kernel_drivers_native.py

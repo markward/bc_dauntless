@@ -73,8 +73,7 @@
 // Bindings (install):
 //   class_facts_write(obj, h)   write(obj, h): native_combat._push_extras'
 //                               first statement (every registration, every
-//                               pending row's push, reclassify, the
-//                               subsystem stage's resync)
+//                               pending row's push)
 //   weapon_kind_of_class(cls)   weapon_kind(cls) (native_render_feed, the
 //                               SDK fire routes)
 //   class_facts_forget()        forget() (native_combat.reset())

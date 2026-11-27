@@ -251,8 +251,8 @@
 //     role (an instance attribute is not looked for either). No ENGINE
 //     class may override a stood-in name unless the kernel ports it: the
 //     static guard tests/unit/test_native_k2_override_guard.py lists the
-//     ported ones. Code that swaps a class under a row must call reclassify
-//     (the rocks do: engine/rocks/rock.py): a row keeps its class flags.
+//     ported ones. No class change exists in the engine (T20 slice 20-Xb
+//     X-6 deleted reclassify): a row keeps the class flags it registered.
 
 namespace dauntless::combat {
 

@@ -43,8 +43,8 @@ public:
     // `is_ship` / `target_id` must equal what was last pushed through
     // set_is_ship / set_target for an object some set already holds. The
     // facade (engine/appc/set_index.py) guarantees it: a target changes only
-    // through ShipClass.SetTarget, which calls set_target, and a class only
-    // through native_combat.reclassify, which calls set_is_ship. Should they
+    // through ShipClass.SetTarget, which calls set_target, and a class never
+    // (no class change exists in the engine: T20 slice 20-Xb X-6). Should they
     // ever differ, add applies them through set_target / set_is_ship first,
     // so every other set holding the object is re-counted, never drifted.
     //
@@ -56,8 +56,8 @@ public:
     // ships' targets are counted under, so a native reader holding only the
     // candidate's key can ask popularity_by_key.
     //
-    // `is_rock` is isinstance(obj, RockClass), kept like `is_ship`: pushed at
-    // add and by native_combat.reclassify (set_is_rock). It counts nothing;
+    // `is_rock` is the object record's rock flag, kept like `is_ship`: pushed
+    // at add and by the flag's writer (set_is_rock). It counts nothing;
     // the native rosters read it (flags) to leave rocks out (native App
     // layer Stage 3c, spec 2026-11-14 section 4.5).
     //

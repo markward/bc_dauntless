@@ -4508,8 +4508,8 @@ private:
 //       (part_slots.h), the launch cache's (launch_cache.h), the set
 //       frames' re-push (set_frames.h), the globals and the player
 //       (mirror_globals.h), push_arriving -- are C and check the main
-//       thread first; native_combat._main_only guards the one Python push
-//       left (reclassify): off the main thread each REFUSES, RuntimeError,
+//       thread first (T20 slice 20-Xb X-6 deleted the last Python push,
+//       reclassify): off the main thread each REFUSES, RuntimeError,
 //       the check first, nothing written (T20 slice 20-F1, Ruling T20-3
 //       F-5; ruling AB-2. Stage 3e queued them);
 //   [x] the writes with a REAL off-main caller are recorded in THE
@@ -22864,34 +22864,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
           [](py::handle set) { return si::host().ix.handles(si::key_of(set)); },
           py::arg("set"),
           "Each entry's object handle in `_objects` order (tests).");
-    m.def("set_index_reclassified",
-          [](py::handle obj, bool is_ship, bool is_rock, bool is_planet,
-             bool is_sun, bool is_torpedo) {
-              auto& h = si::host();
-              si::Key o = si::key_of(obj);
-              // A raising class test in one set still re-tests the others
-              // (each erases its own stale buckets); the first error is
-              // raised once every set and the class flag are done.
-              std::exception_ptr first;
-              for (si::Key s : h.ix.held_sets(o)) {
-                  try {
-                      si::reassess(h, s, obj.ptr());
-                  } catch (...) {
-                      if (!first) first = std::current_exception();
-                  }
-              }
-              h.ix.set_is_ship(o, is_ship);
-              h.ix.set_is_rock(o, is_rock);
-              h.ix.set_is_planet(o, is_planet);
-              h.ix.set_is_sun(o, is_sun);
-              h.ix.set_is_torpedo(o, is_torpedo);
-              if (first) std::rethrow_exception(first);
-          },
-          py::arg("obj"), py::arg("is_ship"), py::arg("is_rock") = false,
-          py::arg("is_planet") = false, py::arg("is_sun") = false,
-          py::arg("is_torpedo") = false,
-          "obj.__class__ changed: re-test it against every bucket holding it, "
-          "and keep its ship, rock, planet, sun and torpedo flags.");
     // THE SET ORDER (native App layer Stage 3c, spec 2026-11-14 section
     // 4.5): g_kSetManager._sets' values in its order, with multiplicity,
     // pushed whole by every write of that dict (engine/appc/sets.py

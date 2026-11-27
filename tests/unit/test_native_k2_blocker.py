@@ -22,6 +22,8 @@ import random
 
 import pytest
 
+from tests.helpers import built_as
+
 import App
 from tests.helpers import ship_members
 
@@ -146,12 +148,13 @@ class Scene:
             App.ET_WEAPON_HIT, self.set, __name__ + "._on_hit")
 
     def add(self, name, at, shielded=False, box=4.0, hull=HULL,
-            shield=SHIELD):
+            shield=SHIELD, cls=None):
         """A ship with a hull and full shields (so no pulse reaches a
         subsystem: a death's timing is not what these tests compare, unless
         a test sets `shield` to 0). `shielded`: a hull box too, so a beam
         meets its shield bubble."""
-        ship = ShipClass_Create(name)
+        ship = (ShipClass_Create(name) if cls is None
+                else built_as.ship_class_create(cls, name))
         ship.SetTranslateXYZ(*at)
         ship.SetRadius(5.0)
         ship_members.put(ship, _hull=HullSubsystem("Hull"))
@@ -252,9 +255,9 @@ def _native_ran(counts):
     assert counts.get("k2_records", 0) > 0, counts
 
 
-def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0)):
+def _shooter_blocker_target(s, blocker_at=(0.0, 50.0, 0.0), blocker_cls=None):
     shooter = s.add("Shooter", (0.0, 0.0, 0.0))
-    blocker = s.add("Blocker", blocker_at, shielded=True)
+    blocker = s.add("Blocker", blocker_at, shielded=True, cls=blocker_cls)
     target = s.add("Target", (0.0, 100.0, 0.0))
     s.arm(shooter, target)
     return shooter, blocker, target
@@ -355,10 +358,9 @@ def test_an_overridden_is_hidden_is_not_honoured():
     mirrored `_hidden` is False: the Python skips it; the kernel reads the
     mirror (the Appc contract) and the ship takes the hits. No refusal."""
     def build(s):
-        _shooter_blocker_target(s)
-        blocker = s.ships[1]
-        blocker.__class__ = _CloakedByScript
-        nc.reclassify(blocker)
+        # Built as the mod's class directly (T20 slice 20-Xb X-6).
+        _shooter_blocker_target(s, blocker_cls=_CloakedByScript)
+        assert type(s.ships[1]) is _CloakedByScript and s.ships[1].IsHidden()
 
     pe, _pt, ne, _nt, counts = _both(build)
     assert pe and {e[0] for e in pe} == {"Target"}, pe

@@ -243,12 +243,9 @@ def test_the_write_follows_the_class_the_object_has_now():
     assert _row_facts(sub)[0] == want
 
 
-def test_reclassify_still_writes_the_facts_again():
-    """reclassify (tests' class swaps; 20-X deletes it) re-pushes the class
-    facts through `_push_extras`, so through the C write (the F2 carry)."""
-    sub, _was, want = _swapped_subsystem()
-    nc.reclassify(sub)
-    assert _row_facts(sub)[0] == want
+# (T20 slice 20-Xb X-6: test_reclassify_still_writes_the_facts_again, 20-G5a's
+# pin that reclassify re-pushed the class facts, goes with reclassify; the
+# write itself is test_the_write_follows_the_class_the_object_has_now above.)
 
 
 def test_a_stale_handle_raises_the_write_s_value_error():

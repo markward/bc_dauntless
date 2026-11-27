@@ -20,6 +20,7 @@ and sounds (spec 2026-11-02-combat-fire-events §4.2) are delivered at the
 scope's end in both, so their handlers run at the same point and the one
 event log compares (ruling F4; host_loop opens it with native combat on).
 """
+import contextlib
 import importlib
 import math
 import sys
@@ -177,7 +178,8 @@ class World:
         self.record()
 
 
-def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
+def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None,
+             build=None):
     """`script(world, tick)` before each of `ticks` ticks, the oracle arm
     then the native arm; every tick's state and the event log must be
     equal. Returns (reference world, native world, native counts).
@@ -190,7 +192,11 @@ def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None):
     counts = None
     for native in (False, True):
         with mp_factory() as mp:
-            w = World(mp, True, "k0_%d" % native, ships)
+            # `build()`: a context each arm's world is built inside (T20
+            # slice 20-Xb X-6: an object of a subclass constructed as it,
+            # tests/helpers/built_as.py).
+            with (build() if build is not None else contextlib.nullcontext()):
+                w = World(mp, True, "k0_%d" % native, ships)
             w.native = native       # the arm: False is the oracle's
             if not native:
                 oracle_k0.install(mp)

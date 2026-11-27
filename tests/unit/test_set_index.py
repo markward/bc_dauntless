@@ -491,46 +491,10 @@ def test_a_raising_class_test_leaves_no_half_built_bucket():
         _Boom.bad = None
 
 
-class _Thing:
-    pass
-
-
-class _NotThing:
-    pass
-
-
-class _BoomThing(type):
-    armed = False
-
-    def __instancecheck__(cls, obj):
-        if _BoomThing.armed:
-            raise RuntimeError("class test raised")
-        return type(obj) is _Thing
-
-
-class _PickyThing(metaclass=_BoomThing):
-    pass
-
-
-def test_a_raising_reclassification_leaves_no_stale_bucket_in_any_set():
-    """A class test raising while one set re-tests a reclassified object
-    still re-tests (and so erases) the other sets' buckets: none keeps the
-    object under its old class."""
-    a = _Thing()
-    s1, s2 = SetClass(), SetClass()
-    s1.AddObjectToSet(a, "A")
-    s2.AddObjectToSet(a, "A")
-    assert set_index.class_objects(s1, _PickyThing) == [a]
-    assert set_index.class_objects(s2, _PickyThing) == [a]
-    a.__class__ = _NotThing
-    _BoomThing.armed = True
-    try:
-        with pytest.raises(RuntimeError):
-            _h.set_index_reclassified(a, False)
-    finally:
-        _BoomThing.armed = False
-    assert set_index.class_objects(s1, _PickyThing) == []
-    assert set_index.class_objects(s2, _PickyThing) == []
+# (T20 slice 20-Xb X-6: test_a_raising_reclassification_leaves_no_stale_bucket_
+# in_any_set is retired with the set_index_reclassified binding, deleted with
+# set_index.on_reclassified, its only caller: no class change exists in the
+# engine, so nothing re-tests an object's class once a set holds it.)
 
 
 def test_a_removed_object_is_released():
