@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 """The native kernel drivers' own seams (native/src/host/kernel_drivers.h;
 T20 slice 20-I1a): THE DRIVER HOOKS' setter, THE IIDS CACHE's state read,
 and the driver name native_combat keeps bound (CC-1). The drivers'
@@ -622,6 +623,33 @@ def test_k0_reads_the_weapons_clock_once_by_name(monkeypatch):
     assert not _h.combat_k0_open()
 
 
+def test_k0_reloads_by_the_patched_clock_it_read(monkeypatch):
+    """The K0 clock's USE (20-I1a review Y M2; T20 slice 20-Xb): a reloading
+    tube on a real ship, the Utopia game time pinned, and
+    weapon_subsystems._game_time patched far ahead -- one K0 step reloads
+    by the PATCHED clock (the step's `now`), where the K1 clocks' replica
+    (the Utopia time, the tube's own cooling stamp) would leave it empty."""
+    from engine.appc import weapon_subsystems as ws
+    from tests.helpers import k0_fight
+    TORPEDO = 3
+    with monkeypatch.context() as mp:
+        w = k0_fight.World(mp, True, "k0_clock_use")
+        try:
+            tube = w.weapons("Galaxy", TORPEDO)[0]
+            _sm.put(tube, _reload_delay=0.4)
+            tube.SetNumReady(0)              # stamped cooling at Utopia 100.0
+            ready = tube.GetNumReady()
+            assert ready == 0
+            nc.k0_weapons(list(w.order), 1.0 / 60.0)
+            assert tube.GetNumReady() == 0   # the patch not yet in: no reload
+            mp.setattr(ws, "_game_time", lambda: 1000.0)
+            nc.k0_weapons(list(w.order), 1.0 / 60.0)
+            assert tube.GetNumReady() > 0    # by the clock the step read
+            assert not _h.combat_k0_open()
+        finally:
+            w.close()
+
+
 @pytest.mark.skipif(sys.version_info >= (3, 12),
                     reason="3.12+ runs a collection at the eval breaker, "
                            "never inside an allocation")
@@ -792,3 +820,35 @@ def test_the_debug_readers_take_this_frames_view_and_count_nothing(
     for read in (_h.vfx_feeds_debug, _h.particles_feed_debug):
         with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
             read()
+
+
+def test_the_iids_cache_reread_sees_a_forget_the_version_compare_ran():
+    """CPA-66 (20-I1a review Y M5; T20 slice 20-Xb): THE IIDS CACHE's hit
+    test compares the map's `version` with RichCompare, which may run
+    Python; a `version` whose __eq__ forgets the cache meanwhile makes the
+    read re-check the state (cached_table's re-read) and rebuild, never
+    hand back the table the forget released. The answer is the map's.
+    (A regression pin: iids() is one static record, so the re-read and a
+    reference taken before the compare name the same state; not
+    mutation-provable.)"""
+    from engine.core.tracked_instances import TrackedInstances
+    _h.combat_iids_forget()
+    si = TrackedInstances()
+    first = dict(_h.combat_iids_table(si))
+    ran = []
+
+    class _ForgetsOnCompare(int):
+        def __eq__(self, other):
+            ran.append(1)
+            _h.combat_iids_forget()
+            return int.__eq__(self, other)
+        __hash__ = int.__hash__
+
+    si.version = _ForgetsOnCompare(si.version)
+    try:
+        got = dict(_h.combat_iids_table(si))
+        assert ran, "the compare ran no Python"
+        assert got == first
+        assert _h.test_iids_state()["cache_version"] == int(si.version)
+    finally:
+        _h.combat_iids_forget()
