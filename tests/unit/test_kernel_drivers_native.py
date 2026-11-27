@@ -228,6 +228,14 @@ OFF_MAIN = [
     ("coll_refuse_keyless",
      lambda: _h.coll_refuse_keyless(object(), "door")),
     ("coll_reset_keyless", lambda: _h.coll_reset_keyless()),
+    # (T20 slice 20-Z2 fix round 1, Ruling T20-41) THE SDK ROUTES
+    # (k1_sdk_routes.h): each refuses before the kernel counts anything.
+    ("combat_k1_sdk_fire",
+     lambda: _h.combat_k1_sdk_fire(_armed_facts.bank, None, None)),
+    ("combat_k1_sdk_can_fire",
+     lambda: _h.combat_k1_sdk_can_fire(_armed_facts.bank)),
+    ("combat_k1_sdk_dumb_fire",
+     lambda: _h.combat_k1_sdk_dumb_fire(_armed_facts.bank)),
 ]
 
 
@@ -553,6 +561,11 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.register_set_push_observer(_armed_push_observer)
     _h.combat_k1_no_fire("no_row", "armed")
     no_row = nc.counts()["k1_no_fire"]["no_row"]
+    # The kernel's logged counts armed: an SDK CanFire counted (a route
+    # door would count another, 20-Z2 fix round 1).
+    _h.combat_k1_sdk_can_fire(_armed_facts.bank)
+    k1_logged = dict(nc.counts()["k1_logged"])
+    assert k1_logged.get("sdk_can_fire", 0) >= 1
     assert no_row >= 1
     assert ("armed once",) in _h.combat_logged_once()
     assert _h.combat_live() is True
@@ -578,6 +591,7 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.log_once_set_observer(None) is _armed_once_observer
     assert _h.register_set_push_observer(None) is _armed_push_observer
     assert nc.counts()["k1_no_fire"]["no_row"] == no_row
+    assert dict(nc.counts()["k1_logged"]) == k1_logged
     _h.combat_compute_forget()
     assert _h.test_iids_state() == armed
     assert _h.test_set_driver_hook("k2.next", None) is _noop

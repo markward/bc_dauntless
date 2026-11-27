@@ -199,23 +199,33 @@ def test_the_routes_are_the_frozen_python(monkeypatch, routes):
     assert len(spawned) >= 2, spawned
 
 
-def test_a_route_no_fire_refuses_off_the_main_thread_first():
-    """The routes' no-fire is combat_k1_no_fire's body, its main-thread
-    check first (THE DRIVER'S NO-FIRES, CPA-53): off the main thread a
-    route that would count one raises naming that door, and nothing is
-    counted."""
+def test_a_route_refuses_off_the_main_thread_first():
+    """The routes refuse off the main thread FIRST (CPA-53; Ruling T20-41,
+    over CC-5 parity: the frozen Python had no check), each naming its
+    binding, before anything is read or written: no no-fire counted, no
+    kernel count moved -- also where the route would count a no-fire."""
     import threading
     nc.configure({})
     system = ws.PhaserSystem("Phasers")
-    before = dict(nc.counts()["k1_no_fire"])
+    bank = ws.PhaserBank("Bank")
+    before = nc.counts()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
-        with pytest.raises(RuntimeError,
-                           match="^combat_k1_no_fire: off the main thread"):
-            _h.combat_k1_sdk_fire(system, None, None)
+        for door, call in (
+                ("combat_k1_sdk_fire",
+                 lambda: _h.combat_k1_sdk_fire(system, None, None)),
+                ("combat_k1_sdk_can_fire",
+                 lambda: _h.combat_k1_sdk_can_fire(bank)),
+                ("combat_k1_sdk_dumb_fire",
+                 lambda: _h.combat_k1_sdk_dumb_fire(bank))):
+            with pytest.raises(RuntimeError,
+                               match="^%s: off the main thread" % door):
+                call()
     finally:
         _h.test_set_main_ident(None)
-    assert nc.counts()["k1_no_fire"] == before
+    after = nc.counts()
+    assert after["k1_no_fire"] == before["k1_no_fire"]
+    assert after["k1_logged"] == before["k1_logged"]
 
 
 def test_the_routes_never_call_a_python_override(monkeypatch):
@@ -300,3 +310,45 @@ def test_a_stale_target_is_resolved_by_the_entry_as_the_frozen_python(
     assert got[0] == ["bool", True], got
     assert got[1] == [["Galaxy", "BoP"]], got   # the target in the list
     assert dict(got[3]).get("part_stale", 0) == 0, got
+
+
+def test_the_routes_hold_no_reference_per_call(monkeypatch):
+    """The routes' attribute names are released after each call (review X
+    m-1: an interned name taken per call and never released leaked one
+    reference a call): many routed calls leave each name's refcount where
+    it was."""
+    import sys
+    names = ("_climb_to_ship", "GetTarget", "no_row", "_target_keep")
+    with monkeypatch.context() as mp:
+        w = k1.World(mp, True, _SHIPS, "k1_sdk_routes_refs", player="Galaxy")
+        try:
+            galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
+            vorcha.SetTarget(galaxy)
+            bank = k1._weapons(galaxy.GetPhaserSystem())[1]
+            cannon = k1._weapons(vorcha.GetPulseWeaponSystem())[0]
+            system = galaxy.GetPhaserSystem()
+
+            class _DuckShip:            # no App class: the attribute arm
+                def GetTarget(self):
+                    return None
+            stray = k1._weapons(vorcha.GetPulseWeaponSystem())[1]
+            _sm.put(stray, _parent_ship=_DuckShip())
+            _sm.put(stray, _parent_subsystem=None)
+            assert _sm.get(stray, '_parent_ship').__class__ is _DuckShip
+
+            def calls():
+                _h.combat_k1_sdk_fire(bank, vorcha, None)
+                _h.combat_k1_sdk_fire(cannon, None, None)
+                _h.combat_k1_sdk_fire(system, None, None)
+                try:
+                    _h.combat_k1_sdk_fire(stray, None, None)
+                except Exception:       # noqa: BLE001 (the kernel's answer
+                    pass                # for a duck ship is not the point)
+            calls()
+            before = [sys.getrefcount(sys.intern(n)) for n in names]
+            for _ in range(50):
+                calls()
+            after = [sys.getrefcount(sys.intern(n)) for n in names]
+            assert after == before
+        finally:
+            w.close()

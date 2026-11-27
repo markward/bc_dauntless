@@ -8982,22 +8982,29 @@ Ref fixed_call(PyObject* obj, const char* name, std::initializer_list<PyObject*>
     if (const dauntless::host::method_table::Entry* e = dauntless::host::method_table::resolve_native(obj, name))
         return own(dauntless::host::method_table::call_fixed(*e, obj, args.begin(),
                                             static_cast<Py_ssize_t>(args.size())));
-    PyObject* const n = pyhelp::intern(name);
+    // A new reference released after the call (pyhelp::intern's is held for
+    // good: per call it would leak one; 20-Z2 review X m-1).
     std::vector<PyObject*> v;
     v.reserve(args.size() + 1);
     v.push_back(obj);
     v.insert(v.end(), args.begin(), args.end());
-    return own(PyObject_VectorcallMethod(n, v.data(),
-                                         v.size() | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr));
+    PyObject* const n = PyUnicode_InternFromString(name);
+    if (n == nullptr) throw py::error_already_set();
+    PyObject* r = PyObject_VectorcallMethod(n, v.data(),
+                                            v.size() | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr);
+    Py_DECREF(n);
+    return own(r);
 }
 
 // hasattr(obj, name), under Option A: an App class declaring `name` on
 // obj's MRO, else the attribute lookup.
 bool has_attr(PyObject* obj, const char* name) {
     if (dauntless::host::method_table::resolve_native(obj, name) != nullptr) return true;
-    PyObject* const n = pyhelp::intern(name);
+    PyObject* const n = PyUnicode_InternFromString(name);   // released (X m-1)
+    if (n == nullptr) throw py::error_already_set();
     PyObject* v = nullptr;
     const int found = lookup_attr(obj, n, &v);
+    Py_DECREF(n);
     if (found < 0) throw py::error_already_set();
     Py_XDECREF(v);
     return found == 1;
@@ -9006,7 +9013,10 @@ bool has_attr(PyObject* obj, const char* name) {
 // _k1_no_fire(why, message): combat_k1_no_fire's body.
 void sdk_no_fire(const char* why, const char* message) {
     kernel([] { dauntless::host::store_offmain::require_main("combat_k1_no_fire"); });
-    dauntless::host::kernel_session::k1_no_fire(pyhelp::intern(why), pyhelp::intern(message));
+    Ref w(PyUnicode_InternFromString(why));     // released (review X m-1)
+    Ref m(PyUnicode_FromString(message));
+    if (w.p == nullptr || m.p == nullptr) throw py::error_already_set();
+    dauntless::host::kernel_session::k1_no_fire(w.p, m.p);
 }
 
 // _h.weapon_kind_of_class(type(obj)).
@@ -9076,8 +9086,17 @@ void clear_depleted(std::int64_t weapon) {
     cb::mirror().set_i(weapon, cb::Field::_depleted, 0);
 }
 
+// THE MAIN-THREAD RULE (CPA-53; Ruling T20-41, over CC-5 parity with the
+// frozen Python, which had none): a route writes C state (the kernel's
+// session and counts, the no-fires, the latch), so off the main thread it
+// refuses first, naming its binding, before anything is read or written.
+void sdk_main_only(const char* door) {
+    kernel([door] { dauntless::host::store_offmain::require_main(door); });
+}
+
 // k1_dumb_fire(tube): None.
 void sdk_dumb_fire(PyObject* tube) {
+    sdk_main_only("combat_k1_sdk_dumb_fire");
     Host& h = host();
     if (weapon_kind_of_class(tube) != 8) {
         Ref blocks = own(dauntless::host::callout::call_mod(
@@ -9096,6 +9115,7 @@ void sdk_dumb_fire(PyObject* tube) {
 
 // k1_fire(weapon, target, offset): Fire's bool.
 bool sdk_fire(PyObject* weapon, PyObject* target, PyObject* offset) {
+    sdk_main_only("combat_k1_sdk_fire");
     Host& h = host();
     const std::optional<std::int64_t> w = sdk_leaf(h, weapon, {5, 6, 7, 8});
     if (!w) return false;
@@ -9137,8 +9157,11 @@ bool sdk_fire(PyObject* weapon, PyObject* target, PyObject* offset) {
         // §3.3, the Task 7 ruling). Liveness only, never read.
         try {
             if (weapon_target(*w) == th) {
-                Ref d = own(PyObject_GetAttr(weapon, pyhelp::intern("__dict__")));
-                if (PyObject_SetItem(d.p, pyhelp::intern("_target_keep"), target) < 0)
+                // Held names (review X m-1): Host's "__dict__", a static
+                // for the keep's key.
+                static PyObject* const s_keep = pyhelp::intern("_target_keep");
+                Ref d = own(PyObject_GetAttr(weapon, h.s_dict));
+                if (s_keep == nullptr || PyObject_SetItem(d.p, s_keep, target) < 0)
                     throw py::error_already_set();
             }
         } catch (py::error_already_set& e) {
@@ -9150,6 +9173,7 @@ bool sdk_fire(PyObject* weapon, PyObject* target, PyObject* offset) {
 
 // k1_can_fire(weapon): CanFire's int.
 long sdk_can_fire(PyObject* weapon) {
+    sdk_main_only("combat_k1_sdk_can_fire");
     Host& h = host();
     const std::optional<std::int64_t> w = sdk_leaf(h, weapon, {5, 6, 7, 8});
     if (!w) return 0;

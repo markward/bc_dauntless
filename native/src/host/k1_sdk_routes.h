@@ -32,8 +32,10 @@
 //                        or a counted "sdk_can_fire" no-fire when the
 //                        mirror cannot answer. An int.
 //
-// Each: a NEW reference, or nullptr with the Python error set; raises
-// before configure() (THE LIVE FLAG) as the routes did. The GIL held.
+// Each: a NEW reference, or nullptr with the Python error set. Off the main
+// thread each refuses FIRST (RuntimeError "<binding>: off the main thread",
+// nothing read or written; CPA-53, Ruling T20-41), then raises before
+// configure() (THE LIVE FLAG) as the routes did. The GIL held.
 // Python bindings for tests: combat_k1_sdk_dumb_fire / combat_k1_sdk_fire /
 // combat_k1_sdk_can_fire.
 #pragma once
