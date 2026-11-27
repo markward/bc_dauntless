@@ -110,20 +110,6 @@ void set_ref(PyObject** slot, PyObject* v) {
 
 PyObject* none_or(PyObject* o) { return Py_NewRef(o != nullptr ? o : Py_None); }
 
-// `obj.<name>(arg)` as native code calls it, the App-call observer not
-// involved (Rulings CPA-55, CPA-66: the deleted Python's plain attribute
-// call was never observed): the C function the method table installed on
-// the first App class of obj's MRO that declares `name`, else -- an object
-// no App class declares it on, a test double -- the attribute. NEW, or
-// nullptr.
-PyObject* fixed_call1(PyObject* obj, const char* name, PyObject* arg) {
-    if (const method_table::Entry* e = method_table::resolve_fixed(obj, name))
-        return method_table::call_fixed(*e, obj, &arg, 1);
-    PyObject* nm = callout::name(name);
-    if (nm == nullptr) return nullptr;
-    return PyObject_CallMethodOneArg(obj, nm, arg);
-}
-
 int not_main(const char* what) {
     PyErr_Format(PyExc_RuntimeError,
                  "FloatRangeWatcher.%s: a watcher is written on the main thread only "
@@ -201,7 +187,18 @@ int fire(PyObject* w, PyObject* event, double value) {
         mgr.reset(g);
     }
     if (!mgr || mgr.get() == Py_None) return 0;
-    Ref r(fixed_call1(mgr.get(), "AddEvent", event));
+    // mgr.AddEvent(pEvent) as native code posts: the C AddEvent of the App
+    // class declaring it. CPA-80 (T20 slice 20-Z2): no stand-in arm, a
+    // manager no App class declares it on is refused, never asked.
+    const method_table::Entry* e = method_table::resolve_fixed(mgr.get(), "AddEvent");
+    if (e == nullptr) {
+        PyErr_Format(PyExc_TypeError,
+                     "FloatRangeWatcher: %.100s is no App event manager (no App class on its "
+                     "MRO declares AddEvent); nothing was posted",
+                     Py_TYPE(mgr.get())->tp_name);
+        return -1;
+    }
+    Ref r(method_table::call_fixed(*e, mgr.get(), &event, 1));
     return r ? 0 : -1;
 }
 

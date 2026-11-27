@@ -49,7 +49,7 @@ def test_a_run_restores_the_managers_gc_and_registry(mode):
     assert gc.get_freeze_count() == 0
     assert sys.stderr is err
     assert diff._HANDLER_MODULE not in sys.modules
-    assert obj_ids.strong_count() == strong     # real_bus's managers released
+    assert obj_ids.strong_count() == strong     # the run's managers released
 
 
 # -- the fuzz -------------------------------------------------------------
@@ -209,17 +209,20 @@ def _release_order(impl, n, raise_at=None):
     finaliser; one tick (whose ``raise_at``-th delivery raises). The order
     their finalisers run in, once the tick (and any traceback) is gone."""
     import weakref
+    from engine.appc.events import TGEventManager
+    from engine.core import ids
+    from tests.helpers import event_posts
     create, manager_cls, _reset = diff._impl(impl)
-    mgr = manager_cls(diff._EventManager("G"))
+    em = TGEventManager()
+    mgr = manager_cls(em)
     order = []
     fired = []
 
-    def add_event(ev):
+    def add_event(ev, _orig):
         fired.append(ev)
         if len(fired) - 1 == raise_at:
             raise diff.HandlerError("delivery %d" % raise_at)
 
-    mgr._event_manager.AddEvent = add_event
     for i in range(n):
         t = create()
         t.SetTimerStart(0.0)
@@ -231,15 +234,17 @@ def _release_order(impl, n, raise_at=None):
     was = gc.isenabled()
     gc.disable()
     try:
-        try:
-            mgr.tick(1.0)
-        except diff.HandlerError:
-            pass
+        with event_posts.observing(add_event, em):
+            try:
+                mgr.tick(1.0)
+            except diff.HandlerError:
+                pass
         after = list(order)
     finally:
         if was:
             gc.enable()
     mgr._timers.clear()
+    ids.unregister(em.GetObjID())
     return after, order
 
 
@@ -270,8 +275,12 @@ def test_a_dying_table_releases_its_timers_in_insertion_order():
     `_timers.clear()` releases them (no container built: checkpoint A sweep
     A9a item 11)."""
     import weakref
+    from engine.appc.events import TGEventManager
+    from engine.core import ids
     create, manager_cls, _reset = diff._impl("live")
-    mgr = manager_cls(diff._EventManager("G"))
+    em = TGEventManager()
+    ids.unregister(em.GetObjID())
+    mgr = manager_cls(em)
     order = []
     for i in range(6):
         t = create()

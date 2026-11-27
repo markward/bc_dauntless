@@ -2592,6 +2592,15 @@ PyObject* add_event(PyObject* self, PyObject* event) {
 PyObject* post(PyObject* em, PyObject* evt) {
     static PyObject* const name = PyUnicode_InternFromString("AddEvent");
     if (name == nullptr) return nullptr;
+    // CPA-80 (T20 slice 20-Z2): no stand-in arm. A manager no App class
+    // declares AddEvent on is refused, its attribute never asked.
+    if (method_table::resolve_native(em, "AddEvent") == nullptr) {
+        PyErr_Format(PyExc_TypeError,
+                     "TGEventManager.AddEvent as native code posts: %.100s is no App event "
+                     "manager (no App class on its MRO declares AddEvent); nothing was posted",
+                     Py_TYPE(em)->tp_name);
+        return nullptr;
+    }
     return method_table::call_native(em, "AddEvent", name, &evt, 1);
 }
 

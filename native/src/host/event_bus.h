@@ -165,10 +165,11 @@ PyObject* wrapper_process_event(PyObject* self, PyObject* event);
 PyObject* add_event(PyObject* self, PyObject* event);
 
 // `em.AddEvent(evt)` AS NATIVE CODE POSTS (Ruling OVR-1, slice 2b): on a
-// TGEventManager the C AddEvent above, directly (a patch of the class or an
-// instance attribute is not consulted); a manager no App class declares
-// AddEvent on (a test's stand-in) by attribute (method_table::call_native).
-// NEW, or nullptr.
+// TGEventManager the C AddEvent above, through method_table::call_native (a
+// patch of the class or an instance attribute is not consulted); a manager
+// no App class declares AddEvent on is a TypeError and nothing is posted
+// (CPA-80, T20 slice 20-Z2: the stand-in arm, which asked such a manager by
+// attribute, is gone). NEW, or nullptr.
 PyObject* post(PyObject* em, PyObject* evt);
 
 // event_set_post_observer(fn_or_None), METH_FASTCALL: TEST-ONLY (Ruling

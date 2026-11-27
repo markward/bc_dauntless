@@ -15,11 +15,11 @@ A run installs two FRESH managers of the impl's class as
 ``App.g_kTimerManager`` / ``App.g_kRealtimeTimerManager`` (so
 ``_reset_timers`` and ``UtopiaModule.GetGameTime``, which look them up at
 use, see them) and puts the originals back after. Each manager gets its own
-stand-in event manager whose ``AddEvent`` is an INSTANCE attribute (T10: the
-walk looks it up per fire, so a mid-walk swap must be seen); the walk calls
-nothing else on it. That ``AddEvent`` is the timer's whole SDK-visible
-effect, so it is the trace's delivery row and the place the handler actions
-run.
+real ``TGEventManager`` (CPA-80, T20 slice 20-Z2: native code posts to an
+App event manager only); its current ``AddEvent`` variant is read per fire
+(T10: a mid-walk swap must be seen) by the TEST-ONLY post observer
+(:func:`_observers`), the walk's whole SDK-visible effect, so it is the
+trace's delivery row and the place the handler actions run.
 
 The trace, as plain values (objects by label, never ``id()``):
 
@@ -157,14 +157,6 @@ class HandlerAbort(BaseException):
     """A handler's non-Exception raise."""
 
 
-class _EventManager:
-    """The walk's event manager: it only ever calls ``AddEvent``, which is
-    set per instance (T10) by the world."""
-
-    def __init__(self, label):
-        self.label = label
-
-
 class _Dest:
     """An event destination; ``_reset_timers(keep)`` keys on its ``id``."""
     __slots__ = ("label", "__weakref__")
@@ -286,14 +278,12 @@ class World:
         self.auto = mode == "gc_auto"
         self.rng = random.Random(seed)
         self.create, manager_cls, self.reset_timers = _impl(impl)
+        self.ems = {k: _events().TGEventManager() for k in ("G", "R")}
         if mode == "real_bus":
-            self.ems = {k: _events().TGEventManager() for k in ("G", "R")}
             for k, em in self.ems.items():
                 for et in _EVENT_TYPES:
                     em.AddBroadcastPythonFuncHandler(
                         et, None, "%s.on_%s" % (_HANDLER_MODULE, k))
-        else:
-            self.ems = {"G": _EventManager("G"), "R": _EventManager("R")}
         self.mgrs = {k: manager_cls(em) for k, em in self.ems.items()}
         for k in self.ems:
             self._patch(k, "bus" if mode == "real_bus" else "a")
@@ -898,10 +888,9 @@ class World:
         self.deleters.clear()
         for k in self.mgrs:
             clear_timers(self.mgrs[k])
-        if self.mode == "real_bus":
-            from engine.core import ids
-            for em in self.ems.values():
-                ids.unregister(em.GetObjID())
+        from engine.core import ids
+        for em in self.ems.values():
+            ids.unregister(em.GetObjID())
         gc.collect()
 
 
@@ -936,23 +925,22 @@ def _handler_module():
 
 
 def _observers(w):
-    """Under ``real_bus``, each manager's instance ``AddEvent`` variant
-    (:meth:`World._patch`) as seen by the timer walk once it posts to a
-    real TGEventManager through the C AddEvent directly (Ruling OVR-1: an
-    instance patch is then not consulted). The TEST-ONLY post observer
-    (tests/helpers/event_posts.py, Ruling OVR-5) stands in: a post to a
-    manager whose variant is not ``"bus"`` is that variant's fire, not
-    delivered, as the instance patch made it (while the walk still posts by
-    attribute the patch fires first and the observer never sees it)."""
+    """Each manager's instance ``AddEvent`` variant (:meth:`World._patch`)
+    as seen by the timer walk, which posts to a real TGEventManager through
+    the C AddEvent directly (Ruling OVR-1: an instance patch is then not
+    consulted; CPA-80: a manager no App class declares AddEvent on is
+    refused). The TEST-ONLY post observer (tests/helpers/event_posts.py,
+    Ruling OVR-5) stands in: a post to a manager whose variant is not
+    ``"bus"`` is that variant's fire, not delivered, as the instance patch
+    made it; only ``real_bus`` ever has the ``"bus"`` variant."""
     stack = contextlib.ExitStack()
-    if w.mode == "real_bus":
-        for key, em in w.ems.items():
-            def spy(ev, _orig, key=key, em=em):
-                variant = em.__dict__["variant"]
-                if variant == "bus":
-                    return _orig(ev)
-                return _W.fire(key, variant, ev)
-            stack.enter_context(event_posts.observing(spy, em))
+    for key, em in w.ems.items():
+        def spy(ev, _orig, key=key, em=em):
+            variant = em.__dict__["variant"]
+            if variant == "bus":
+                return _orig(ev)
+            return _W.fire(key, variant, ev)
+        stack.enter_context(event_posts.observing(spy, em))
     return stack
 
 

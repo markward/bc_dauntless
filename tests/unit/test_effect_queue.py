@@ -765,18 +765,19 @@ def test_tube_producers_act_at_once_outside(events):
 
 # ── The charge watcher ───────────────────────────────────────────────────────
 
-def _watched(owner=True):
+def _watched(mp, owner=True):
+    """A watcher whose posts go to a real TGEventManager recorded in place
+    (CPA-80, T20 slice 20-Z2: a crossing posts to an App event manager
+    only)."""
     fired = []
 
     class Evt:
         def SetFloat(self, v):
             self.v = v
 
-    class Mgr:
-        def AddEvent(self, evt):
-            fired.append((evt.name, evt.v))
-
-    w = FloatRangeWatcher(1.0, event_manager=Mgr(),
+    em = event_posts.recording_manager(
+        mp, lambda evt: fired.append((evt.name, evt.v)))
+    w = FloatRangeWatcher(1.0, event_manager=em,
                           owner=ws.PulseWeapon("P") if owner else None)
     return w, fired, Evt
 
@@ -787,8 +788,8 @@ def _check(w, Evt, name, threshold, direction):
     return w.AddRangeCheck(threshold, direction, e)
 
 
-def test_watcher_commits_at_once_and_fires_at_delivery():
-    w, fired, Evt = _watched()
+def test_watcher_commits_at_once_and_fires_at_delivery(monkeypatch):
+    w, fired, Evt = _watched(monkeypatch)
     _check(w, Evt, "below", 0.5, FloatRangeWatcher.FRW_BELOW)
     with eq.scope():
         w._update(0.25)
@@ -801,8 +802,8 @@ def test_watcher_commits_at_once_and_fires_at_delivery():
     assert fired == [("below", 0.25)]
 
 
-def test_watcher_delivery_uses_the_checks_registered_at_delivery():
-    w, fired, Evt = _watched()
+def test_watcher_delivery_uses_the_checks_registered_at_delivery(monkeypatch):
+    w, fired, Evt = _watched(monkeypatch)
     gone = _check(w, Evt, "gone", 0.5, FloatRangeWatcher.FRW_BELOW)
     with eq.scope():
         w._update(0.25)
@@ -811,18 +812,18 @@ def test_watcher_delivery_uses_the_checks_registered_at_delivery():
     assert fired == [("added", 0.25)]
 
 
-def test_watcher_without_checks_queues_nothing():
-    w, fired, Evt = _watched()
+def test_watcher_without_checks_queues_nothing(monkeypatch):
+    w, fired, Evt = _watched(monkeypatch)
     with eq.scope():
         w._update(0.25)
         assert _h.combat_effect_take() == []
     assert w.GetWatchedVariable() == 0.25
 
 
-def test_unowned_watcher_acts_at_once():
+def test_unowned_watcher_acts_at_once(monkeypatch):
     """Only a weapon's charge watcher is queued (§4.2 WATCH); a shield,
     condition or battery watcher fires where it is pushed, as today."""
-    w, fired, Evt = _watched(owner=False)
+    w, fired, Evt = _watched(monkeypatch, owner=False)
     _check(w, Evt, "below", 0.5, FloatRangeWatcher.FRW_BELOW)
     with eq.scope():
         w._update(0.25)
@@ -830,9 +831,9 @@ def test_unowned_watcher_acts_at_once():
         assert _h.combat_effect_take() == []
 
 
-def test_two_crossings_in_one_tick_fire_in_order():
+def test_two_crossings_in_one_tick_fire_in_order(monkeypatch):
     """1.0 -> 0.25 -> 0.9 inside one scope: below@0.25, then above@0.9."""
-    w, fired, Evt = _watched()
+    w, fired, Evt = _watched(monkeypatch)
     _check(w, Evt, "below", 0.5, FloatRangeWatcher.FRW_BELOW)
     _check(w, Evt, "above", 0.5, FloatRangeWatcher.FRW_ABOVE)
     with eq.scope():
@@ -853,10 +854,9 @@ def test_native_watch_names_the_weapon(monkeypatch):
     cannon = ws.PulseWeapon("P")
     watcher = cannon.GetChargeWatcher()
 
-    class Mgr:
-        def AddEvent(self, evt):
-            fired.append(evt.v)
-    watcher_members.put(watcher, event_manager=Mgr())
+    em = event_posts.recording_manager(
+        monkeypatch, lambda evt: fired.append(evt.v))
+    watcher_members.put(watcher, event_manager=em)
     watcher.AddRangeCheck(0.5, FloatRangeWatcher.FRW_ABOVE, Evt())
     with eq.scope():
         _post_native(eq.WATCH, handle_of(cannon), 0.25, 0.75)

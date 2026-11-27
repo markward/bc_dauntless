@@ -966,11 +966,11 @@ HELPERS = {
     (_HB + "weapons_native.cc", "weapons::mattr"): H(mod=0, name=1),
     (_HB + "weapons_native.cc", "weapons::mcall"): H(mod=0, name=1),
     # Review m5: method_table::call_native since A8c-4 (every calling convention).
-    # T20 slice 20-W: the watcher's AddEvent call (resolve_fixed first, the
-    # attribute only for an object no App class declares it on: a test
-    # double) and its FRW_* class constant read.
+    # T20 slice 20-W: the watcher's FRW_* class constant read. (Its AddEvent
+    # helper fixed_call1 went with CPA-80's stand-in arm, T20 slice 20-Z2:
+    # the post is resolve_fixed's C function, a manager no App class
+    # declares AddEvent on refused.)
     (_HB + "watcher_native.cc", "watcher::class_constant"): H(name=0),
-    (_HB + "watcher_native.cc", "watcher::fixed_call1"): H(obj=0, name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall"): H(name=1, gated=True),
     (_HB + "weapons_native.cc", "weapons::ncall0"): H(obj=0, name=1, gated=True),
     # THE MOUNT's port (T20 slice 20-Xb X-1b): ncall0, an AttributeError

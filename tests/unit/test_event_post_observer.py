@@ -163,3 +163,26 @@ def test_intercept_runs_in_place_of_the_post_for_its_monkeypatch(monkeypatch):
     finally:
         App.g_kEventManager.RemoveBroadcastHandler(
             App.ET_AI_DONE, None, "_ovr5_intercept_handler.on")
+
+
+# ── CPA-80: native code posts to an App event manager only ─────────────────
+
+def test_a_native_post_to_a_manager_no_app_class_declares_is_refused(
+        monkeypatch):
+    """CPA-80 (T20 slice 20-Z2 A2): event_bus::post's stand-in arm is gone.
+    A native post (here the in-system warp's ET_IN_SYSTEM_WARP) to a manager
+    no App class declares AddEvent on is a TypeError naming the manager's
+    type, and the stand-in's own AddEvent is never called; a real
+    TGEventManager's post still runs the C AddEvent (the observer sees it)."""
+    from engine.appc.ships import ShipClass
+    asked = []
+
+    class StandIn:
+        def AddEvent(self, evt):
+            asked.append(evt)
+
+    monkeypatch.setattr(App, "g_kEventManager", StandIn())
+    with pytest.raises(TypeError, match="StandIn"):
+        _h.warp_start_flight(
+            ShipClass(), _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
+    assert asked == []

@@ -29,7 +29,7 @@ from engine.appc import float_range_watcher as frw_mod
 from engine.appc.events import TGEventManager, TGPythonInstanceWrapper
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import ShieldSubsystem
-from tests.helpers import watcher_members
+from tests.helpers import event_posts, watcher_members
 
 
 class _Evt:
@@ -47,6 +47,28 @@ class _Mgr:
 
     def AddEvent(self, evt):
         self.fired.append((evt.name, evt.v))
+
+
+class _Rec:
+    """A real TGEventManager (`.em`) whose posts are recorded in `.fired`
+    IN PLACE of delivery, as `_Mgr`'s AddEvent recorded them (CPA-80, T20
+    slice 20-Z2: a crossing posts to an App event manager only; `_Mgr`
+    stays where a manager is only stored and read back). `on_post(evt)`
+    runs after the record."""
+
+    def __init__(self, mp, on_post=None):
+        self.fired = []
+        self._on_post = on_post
+        self.em = TGEventManager()
+        self.arm(mp)
+
+    def arm(self, mp):
+        event_posts.intercept(mp, self._post, self.em)
+
+    def _post(self, evt):
+        self.fired.append((evt.name, evt.v))
+        if self._on_post is not None:
+            self._on_post(evt)
 
 
 def _off_main(fn):
@@ -160,9 +182,10 @@ def test_the_methods_take_no_keywords():
 
 # ── The crossing ────────────────────────────────────────────────────────────
 
-def test_a_crossing_stamps_the_new_value_and_posts_through_the_manager():
-    mgr = _Mgr()
-    w = FloatRangeWatcher(1.0, event_manager=mgr)
+def test_a_crossing_stamps_the_new_value_and_posts_through_the_manager(
+        monkeypatch):
+    mgr = _Rec(monkeypatch)
+    w = FloatRangeWatcher(1.0, event_manager=mgr.em)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("below"))
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_ABOVE, _Evt("above"))
     w.AddRangeCheck(0.5, 7, _Evt("other"))          # unknown: either way
@@ -174,8 +197,8 @@ def test_a_crossing_stamps_the_new_value_and_posts_through_the_manager():
 
 
 def test_no_manager_posts_through_the_global_one(monkeypatch):
-    mgr = _Mgr()
-    monkeypatch.setattr(App, "g_kEventManager", mgr)
+    mgr = _Rec(monkeypatch)
+    monkeypatch.setattr(App, "g_kEventManager", mgr.em)
     w = FloatRangeWatcher(1.0)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, _Evt("e"))
     w._update(0.0)
@@ -206,58 +229,52 @@ def test_a_real_event_reaches_its_handler():
     assert captured == [0.4]
 
 
-def test_the_fire_walks_a_snapshot_of_the_checks():
+def test_the_fire_walks_a_snapshot_of_the_checks(monkeypatch):
     """A handler that removes a later check (or adds one) mid-fire does not
     change the walk: every check registered when the fire began is tested,
     a new one is not (the deleted `list(self._checks.values())`)."""
     w = FloatRangeWatcher(1.0)
-    fired = []
 
-    class Mgr:
-        def AddEvent(self, evt):
-            fired.append(evt.name)
-            if evt.name == "first":
-                w.RemoveRangeCheck(second)
-                w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
-                                _Evt("late"))
-    watcher_members.put(w, event_manager=Mgr())
+    def on_post(evt):
+        if evt.name == "first":
+            w.RemoveRangeCheck(second)
+            w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, _Evt("late"))
+    mgr = _Rec(monkeypatch, on_post)
+    watcher_members.put(w, event_manager=mgr.em)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, _Evt("first"))
     second = w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH, _Evt("second"))
     w._update(0.0)
-    assert fired == ["first", "second"]
+    assert [name for name, _v in mgr.fired] == ["first", "second"]
 
 
-def test_a_handler_reads_the_old_value_during_the_fire():
+def test_a_handler_reads_the_old_value_during_the_fire(monkeypatch):
     """The non-deferred path fires THEN writes the value: a handler asking
     GetWatchedVariable() mid-fire reads the old value."""
     w = FloatRangeWatcher(1.0)
     seen = []
-
-    class Mgr:
-        def AddEvent(self, evt):
-            seen.append(w.GetWatchedVariable())
-    watcher_members.put(w, event_manager=Mgr())
+    mgr = _Rec(monkeypatch, lambda evt: seen.append(w.GetWatchedVariable()))
+    watcher_members.put(w, event_manager=mgr.em)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
     w._update(0.25)
     assert seen == [1.0] and w.GetWatchedVariable() == 0.25
 
 
-def test_a_handler_error_propagates_and_the_value_is_not_written():
+def test_a_handler_error_propagates_and_the_value_is_not_written(
+        monkeypatch):
     w = FloatRangeWatcher(1.0)
 
-    class Mgr:
-        def AddEvent(self, evt):
-            raise RuntimeError("handler boom")
-    watcher_members.put(w, event_manager=Mgr())
+    def boom(evt):
+        raise RuntimeError("handler boom")
+    watcher_members.put(w, event_manager=_Rec(monkeypatch, boom).em)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
     with pytest.raises(RuntimeError, match="handler boom"):
         w._update(0.25)
     assert w.GetWatchedVariable() == 1.0
 
 
-def test_an_owned_watcher_defers_inside_the_scope():
-    mgr = _Mgr()
-    w = FloatRangeWatcher(1.0, event_manager=mgr, owner=object())
+def test_an_owned_watcher_defers_inside_the_scope(monkeypatch):
+    mgr = _Rec(monkeypatch)
+    w = FloatRangeWatcher(1.0, event_manager=mgr.em, owner=object())
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("below"))
     with eq.scope():
         w._update(0.25)
@@ -348,9 +365,9 @@ def test_a_watch_delivery_of_no_watcher_raises():
 
 # ── The fire observer seam (TEST ONLY) ─────────────────────────────────────
 
-def test_the_fire_observer_stands_in_for_the_walk():
-    mgr = _Mgr()
-    w = FloatRangeWatcher(1.0, event_manager=mgr)
+def test_the_fire_observer_stands_in_for_the_walk(monkeypatch):
+    mgr = _Rec(monkeypatch)
+    w = FloatRangeWatcher(1.0, event_manager=mgr.em)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
     seen = []
     _h.watcher_set_fire_observer(
@@ -381,18 +398,19 @@ def test_the_fire_observer_can_raise():
         _h.watcher_set_fire_observer(None)
 
 
-def test_the_fire_observer_is_a_cleared_test_seam():
+def test_the_fire_observer_is_a_cleared_test_seam(monkeypatch):
     """The seam clear between tests disarms it: armed, cleared, a crossing
     then delivers with no observer (T20 slice 20-Xa; 20-W review Y M-4:
     the list-membership check alone never saw a clear)."""
     from tests.helpers import in_flight
-    mgr = _Mgr()
-    w = FloatRangeWatcher(1.0, event_manager=mgr)
+    mgr = _Rec(monkeypatch)
+    w = FloatRangeWatcher(1.0, event_manager=mgr.em)
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
     seen = []
     _h.watcher_set_fire_observer(lambda ww, o, n, body: seen.append(n))
     try:
         in_flight.clear_test_seams()
+        mgr.arm(monkeypatch)        # the clear took the post observer too
         w._update(0.25)
     finally:
         _h.watcher_set_fire_observer(None)
@@ -571,3 +589,19 @@ def test_re_calling_init_on_a_live_watcher_is_refused_off_main_first():
     assert _off_main(lambda: fresh.append(FloatRangeWatcher(2.0))) == []
     w.__init__(0.25)                        # the main thread still can
     assert w.GetWatchedVariable() == 0.25
+
+
+# ── CPA-80: a crossing posts to an App event manager only ──────────────────
+
+def test_a_crossing_refuses_a_manager_no_app_class_declares():
+    """CPA-80 (T20 slice 20-Z2 A2): the FloatRangeWatcher post's stand-in
+    arm is gone. A crossing whose manager no App class declares AddEvent on
+    is a TypeError naming the manager's type; its AddEvent is never called
+    and (the non-deferred path fires, then writes) the value is not
+    written."""
+    mgr = _Mgr()
+    w = FloatRangeWatcher(1.0, event_manager=mgr)
+    w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _Evt("e"))
+    with pytest.raises(TypeError, match="_Mgr"):
+        w._update(0.25)
+    assert mgr.fired == [] and w.GetWatchedVariable() == 1.0

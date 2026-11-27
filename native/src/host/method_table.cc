@@ -621,6 +621,10 @@ const Entry* resolve_remembered(PyObject* obj, const char* name) {
 }
 }  // namespace
 
+const Entry* resolve_native(PyObject* obj, const char* name) {
+    return resolve_remembered(obj, name);
+}
+
 namespace {
 
 // The TEST-ONLY App-call observer (OVR-1 slice 3e, Ruling OVR-8; the

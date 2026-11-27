@@ -71,10 +71,9 @@ def test_the_drains_push_no_native_context(monkeypatch):
         def SetAlertLevel(self, level):
             seen.append(("alert", _h.native_context()))
 
-    class _Mgr:
-        def AddEvent(self, evt):
-            seen.append(("cond", _h.native_context()))
-            raise RuntimeError("logged")
+    def cond_post(evt):
+        seen.append(("cond", _h.native_context()))
+        raise RuntimeError("logged")
 
     def spy(evt, orig):
         if evt.GetEventType() == App.ET_OBJECT_GROUP_CHANGED:
@@ -92,7 +91,10 @@ def test_the_drains_push_no_native_context(monkeypatch):
         _h.tickq_post_alert(_Ship(), 2)
         _h.tickq_post_group(group)
         _h.tickq_drain()
-        App.g_kEventManager = _Mgr()
+        # a real manager, its posts recorded in place (CPA-80, T20 slice
+        # 20-Z2: native code posts to an App event manager only)
+        App.g_kEventManager = event_posts.recording_manager(
+            monkeypatch, cond_post)
         _h.tickq_post_condition(App.TGEvent_Create())
         _h.tickq_drain()
         _h.tickq_post_condition(App.TGEvent_Create())

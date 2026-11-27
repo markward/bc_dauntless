@@ -1034,9 +1034,11 @@ def test_a_name_installed_on_tgobject_later_is_masked_too(monkeypatch):
 def test_a_remembered_miss_is_dropped_when_the_class_moves_onto_an_app_class(
         monkeypatch):
     """call_native remembers resolve_fixed's answer per (type, name) under
-    the type's version tag (method_table.cc resolve_remembered). A class
-    with no App class declaring AddEvent on its MRO is remembered as "ask
-    the attribute"; moved onto TGEventManager (`__bases__`), its tag is
+    the type's version tag (method_table.cc resolve_remembered, read by a
+    native post through resolve_native). A class with no App class
+    declaring AddEvent on its MRO is remembered as a miss, which a native
+    post refuses (CPA-80, T20 slice 20-Z2: no stand-in arm; its override is
+    never asked); moved onto TGEventManager (`__bases__`), its tag is
     renewed and the next native post calls the C AddEvent, never the
     subclass's Python override (18-2)."""
     import App
@@ -1056,9 +1058,10 @@ def test_a_remembered_miss_is_dropped_when_the_class_moves_onto_an_app_class(
         _h.warp_start_flight(
             ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {}))
 
-    native_post(Sub())                      # the miss, remembered
-    native_post(Sub())                      # ... and answered from memory
-    assert asked == [App.ET_IN_SYSTEM_WARP] * 2
+    for _ in range(2):                      # the miss, remembered, and
+        with pytest.raises(TypeError, match="Sub"):  # answered from memory
+            native_post(Sub())
+    assert asked == []
 
     Sub.__bases__ = (TGEventManager,)
     manager = Sub()
@@ -1069,4 +1072,4 @@ def test_a_remembered_miss_is_dropped_when_the_class_moves_onto_an_app_class(
         manager=manager)
     native_post(manager)
     assert seen == [App.ET_IN_SYSTEM_WARP]  # the C AddEvent ran the post
-    assert len(asked) == 2                  # the override was not asked
+    assert asked == []                      # the override was not asked

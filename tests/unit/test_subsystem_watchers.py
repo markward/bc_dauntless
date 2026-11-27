@@ -17,7 +17,7 @@ actually pushes the right quantity into its watcher each tick / on value
 change, so the registered crossing event fires.
 """
 from tests.helpers import sub_members as _sm
-from tests.helpers import watcher_members
+from tests.helpers import event_posts, watcher_members
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import SHIELD_CHARGE_PERIOD_S
 from engine.appc.subsystems import HullSubsystem, PowerSubsystem, ShieldSubsystem
@@ -41,11 +41,13 @@ class _RecordingEvent:
 
 
 class _FiringManager:
-    def __init__(self):
-        self.fired = []
+    """A real TGEventManager (`.em`) whose posts are recorded in `.fired`
+    in place of delivery (CPA-80, T20 slice 20-Z2: a crossing posts to an
+    App event manager only)."""
 
-    def AddEvent(self, pEvent):
-        self.fired.append(pEvent)
+    def __init__(self, mp):
+        self.fired = []
+        self.em = event_posts.recording_manager(mp, self.fired.append)
 
 
 def _bind_power_property(ps, *, output, main_cap, backup_cap=0.0):
@@ -88,7 +90,7 @@ def test_charge_watcher_getter_returns_stable_watcher():
 
 # ── Power: Update pushes the battery FRACTION ────────────────────────────────
 
-def test_power_update_drives_main_battery_fraction_into_watcher():
+def test_power_update_drives_main_battery_fraction_into_watcher(monkeypatch):
     """Draining the main battery below a registered fraction fires the
     crossing event with the fraction (matches ConditionPowerBelow).
 
@@ -104,9 +106,9 @@ def test_power_update_drives_main_battery_fraction_into_watcher():
     tick_subsystem(ps, 1.0)
     assert ps.GetMainBatteryWatcher().GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
+    mgr = _FiringManager(monkeypatch)
     w = ps.GetMainBatteryWatcher()
-    watcher_members.put(w, event_manager=mgr)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -140,7 +142,7 @@ def test_power_update_drives_backup_battery_fraction_into_watcher():
 
 # ── Shield: drive single-face fraction ───────────────────────────────────────
 
-def test_shield_update_drives_face_fraction_into_watcher():
+def test_shield_update_drives_face_fraction_into_watcher(monkeypatch):
     sh = ShieldSubsystem("Shields")
     sh.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     sh.SetCurrentShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
@@ -150,8 +152,8 @@ def test_shield_update_drives_face_fraction_into_watcher():
     w = sh.GetShieldWatcher(ShieldSubsystem.FRONT_SHIELDS)
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    watcher_members.put(w, event_manager=mgr)
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -182,7 +184,7 @@ def test_shield_combined_percentage_watcher_is_watcher_6():
         ShieldSubsystem.NUM_SHIELDS)
 
 
-def test_combined_shield_watcher_fires_on_downward_crossing():
+def test_combined_shield_watcher_fires_on_downward_crossing(monkeypatch):
     """SetCurrentShields drives the combined FRACTION (total cur / total max)
     into watcher 6, firing a registered FRW_BELOW check when it crosses —
     the Brex.ConfigureForShip pattern (TGFloatEvent at fRange thresholds)."""
@@ -194,8 +196,8 @@ def test_combined_shield_watcher_fires_on_downward_crossing():
     w = sh.GetShieldWatcher(ShieldSubsystem.NUM_SHIELDS)
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    watcher_members.put(w, event_manager=mgr)
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -273,14 +275,14 @@ def test_combined_percentage_watcher_seeded_with_condition_percentage():
     assert w.GetWatchedVariable() == 0.4
 
 
-def test_set_condition_drives_combined_percentage_watcher():
+def test_set_condition_drives_combined_percentage_watcher(monkeypatch):
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100.0)
     w = hull.GetCombinedPercentageWatcher()
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    watcher_members.put(w, event_manager=mgr)
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -303,7 +305,7 @@ def test_set_max_condition_drives_combined_percentage_watcher():
 
 # ── Pulse: drive charge fraction ─────────────────────────────────────────────
 
-def test_pulse_update_drives_charge_fraction_into_watcher():
+def test_pulse_update_drives_charge_fraction_into_watcher(monkeypatch):
     pw = PulseWeapon("Pulse")
     _sm.put(pw, _max_charge=10.0)
     _sm.put(pw, _recharge_rate=0.0)
@@ -312,8 +314,8 @@ def test_pulse_update_drives_charge_fraction_into_watcher():
     w = pw.GetChargeWatcher()
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    watcher_members.put(w, event_manager=mgr)
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 

@@ -18,7 +18,9 @@ saw).
 :func:`observe` registers a spy for a ``MonkeyPatch``'s lifetime (its undo
 removes it); :func:`observing` is the same as a context manager;
 :func:`intercept` registers a one-argument stand-in that SUPPRESSES the post
-(what ``AddEvent = events.append`` did; Ruling OVR-6).
+(what ``AddEvent = events.append`` did; Ruling OVR-6);
+:func:`recording_manager` is a fresh real manager intercepted so (CPA-80: a
+test's stand-in manager is refused by native posts).
 """
 import contextlib
 import sys
@@ -88,6 +90,19 @@ def intercept(mp, fn, manager=None):
     `fn(evt)` runs IN PLACE of every post to `manager` (native or Python),
     the event is not dispatched, and fn's result is the post's."""
     observe(mp, lambda evt, _orig: fn(evt), manager)
+
+
+def recording_manager(mp, fn):
+    """A fresh real ``TGEventManager`` whose every post (native or Python)
+    runs `fn(evt)` IN PLACE of delivery (:func:`intercept`) until `mp` is
+    undone: what a test's stand-in manager with ``AddEvent = fn`` was before
+    CPA-80 (T20 slice 20-Z2), when native code still asked a manager no App
+    class declares AddEvent on by attribute. Native code now posts to an
+    App event manager only."""
+    from engine.appc.events import TGEventManager
+    em = TGEventManager()
+    intercept(mp, fn, em)
+    return em
 
 
 @contextlib.contextmanager

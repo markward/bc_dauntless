@@ -247,6 +247,10 @@ const Entry* resolve_fixed(PyObject* obj, const char* name);
 // entry: resolve_fixed and call_native never find one (their callers' SLOT
 // names keep their own readers: object_ids.h obj_id, event_bus.cc).
 PyCFunction resolve_slot(PyTypeObject* t, const char* name);
+// resolve_fixed's answer as call_native remembers it: per (type, name)
+// under the type's version tag, so a class moved onto (or off) an App class
+// renews it. The same entry resolve_fixed finds, or nullptr.
+const Entry* resolve_native(PyObject* obj, const char* name);
 // `e`'s C function called with no arguments on `obj` (NEW, or nullptr).
 PyObject* call_fixed0(const Entry& e, PyObject* obj);
 // `e`'s C function called on `obj` with the `nargs` positional `args`, as
