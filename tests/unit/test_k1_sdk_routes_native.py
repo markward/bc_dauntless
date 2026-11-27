@@ -60,6 +60,10 @@ def _methods():
             "FireDumb": via("FireDumb", _h.combat_k1_sdk_dumb_fire)}
 
 
+class ShipSubsystemHolder:
+    """A weakly referenceable owner for an armed off-main queue record."""
+
+
 def _t(v):
     if isinstance(v, float):
         return ("float", v.hex())
@@ -105,7 +109,31 @@ def _drive(w, launches, routes, mp):
          TGPoint3(0.25, -0.5, 0.125))
     call("cannon0 at galaxy", fire, cannons[0], galaxy, None)
     call("cannon1, the ship's target", fire, cannons[1], None, None)
+    # The refusal comes BEFORE the entry (review Y m-1): an off-main queue
+    # record armed (THE DRAIN at the entry would apply it) is still queued,
+    # unrun, after a refused Fire; the drain then runs it.
+    nc.drain()
+    ran = []
+    holder = ShipSubsystemHolder()
+    _h.offmain_defer_call(holder, lambda o, a: ran.append(a), "armed",
+                          "routes")
     call("bank5, an unnamed target", fire, banks[5], object(), None)
+    out.append(("queued after the refusal",
+                (list(ran), _h.offmain_queue_size())))
+    nc.drain()
+    out.append(("ran at the drain", ran))
+    # The ship-target fallback with a ship that has NO target (review Y
+    # I-2): the cannon fires at no target (its ship's GetTarget() None).
+    vorcha.SetTarget(None)
+    _sm.put(cannons[1], _target=None)
+    _sm.put(cannons[1], _cooldown_remaining=0.0)
+    _sm.put(cannons[1], _charge_level=_sm.get(cannons[1], '_max_charge'))
+    call("cannon1, a ship with no target", fire, cannons[1], None, None)
+    vorcha.SetTarget(galaxy)
+    # A CanFire the mirror cannot answer (review X I-2 / Y m-3): a bank
+    # whose parent names a ship row makes the gate's parent read refuse.
+    _sm.put(banks[6], _parent_subsystem=vorcha)
+    call("bank6 can fire, an unanswerable parent", can_fire, banks[6])
     call("phaser system", fire, galaxy.GetPhaserSystem(), vorcha, None)
     # A tube's CanFire at the weapon clock (weapon_subsystems._game_time):
     # inside the ship-wide stagger tube0's launch began, then past it.
@@ -163,6 +191,10 @@ def test_the_routes_are_the_frozen_python(monkeypatch, routes):
         != answers["tube1 can fire, past the stagger"], answers
     no_fire = dict(answers["no_fire"])
     assert no_fire["no_row"] == 2 and no_fire["unnamed_target"] == 1, no_fire
+    assert no_fire["sdk_can_fire"] == 1, no_fire
+    assert answers["queued after the refusal"] == [[], 1], answers
+    assert answers["ran at the drain"] == ["armed"], answers
+    assert answers["cannon1, a ship with no target"] == ["bool", True], answers
     spawned = [r for r in got if r[0] == "spawned"][0][1]
     assert len(spawned) >= 2, spawned
 
@@ -184,3 +216,87 @@ def test_a_route_no_fire_refuses_off_the_main_thread_first():
     finally:
         _h.test_set_main_ident(None)
     assert nc.counts()["k1_no_fire"] == before
+
+
+def test_the_routes_never_call_a_python_override(monkeypatch):
+    """Option A (review Y I-3): the routes reach the App methods their
+    glue called -- a subsystem's `_climb_to_ship`, a ship's GetTarget, a
+    non-tube's Fire -- as the method table's C functions; an instance's
+    Python override of any of them is never called."""
+    with monkeypatch.context() as mp:
+        w = k1.World(mp, True, _SHIPS, "k1_sdk_routes_option_a",
+                     player="Galaxy")
+        try:
+            galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
+            vorcha.SetTarget(None)
+            cannon = k1._weapons(vorcha.GetPulseWeaponSystem())[0]
+            bank = k1._weapons(galaxy.GetPhaserSystem())[0]
+            calls = []
+
+            def spy(name, value):
+                return lambda *a, **k: (calls.append(name), value)[1]
+            mp.setattr(vorcha, "GetTarget", spy("GetTarget", galaxy),
+                       raising=False)
+            mp.setattr(cannon, "_climb_to_ship", spy("climb", vorcha),
+                       raising=False)
+            mp.setattr(bank, "Fire", spy("Fire", True), raising=False)
+            _h.combat_k1_sdk_fire(cannon, None, None)
+            _h.combat_k1_sdk_can_fire(cannon)
+            _h.combat_k1_sdk_dumb_fire(bank)
+            assert calls == []
+            # ... and the overrides are real attributes Python reaches.
+            assert vorcha.GetTarget() is galaxy and calls == ["GetTarget"]
+        finally:
+            w.close()
+
+
+_POSED = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
+          ("BoP", "birdofprey", (15.0, 200.0, 5.0), math.pi,
+           "ships.BirdOfPrey"))
+
+
+def _posed_fire(monkeypatch, fire, tag):
+    """A tube fired at a posed Bird of Prey's wing mount right after the
+    part generation is bumped (its part slots stale): the entry's ship list
+    must hold the TARGET for its part sweep (review Y m-5)."""
+    from engine.appc import articulation
+    with monkeypatch.context() as mp:
+        w = k1.World(mp, True, _POSED, tag, player="Galaxy")
+        launches = k1._Launches(w)
+        try:
+            galaxy, bop = w.ships["Galaxy"], w.ships["BoP"]
+            articulation.force_pose(bop, "cruise")
+            port = k1._weapons(bop.GetPulseWeaponSystem())[0]
+            off = port.GetPosition()
+            tube = k1._weapons(galaxy.GetTorpedoSystem())[0]
+            _h.combat_k1_reset_counts()
+            nc.bump_part_gen()
+            sites = _h.test_part_resolve_sites()["k1_entry"]
+            swept = []
+
+            def sweep(ships):           # the entry's sweep, its list seen
+                swept.append([w.label(x) for x in ships])
+                nc.resolve_stale_part_slots(ships)
+            _h.test_set_driver_hook("parts.resolve_stale", sweep)
+            try:
+                got = fire(tube, bop, TGPoint3(off.x, off.y, off.z))
+            finally:
+                _h.test_set_driver_hook("parts.resolve_stale", None)
+            counts = nc.counts()
+            return k1._norm([
+                _t(got), swept,
+                _h.test_part_resolve_sites()["k1_entry"] - sites,
+                sorted(counts["k1_no_fire"].items()),
+                sorted(counts["k1_logged"].items()), launches.spawned])
+        finally:
+            w.close()
+
+
+def test_a_stale_target_is_resolved_by_the_entry_as_the_frozen_python(
+        monkeypatch):
+    got = _posed_fire(monkeypatch, _h.combat_k1_sdk_fire, "k1_routes_posed")
+    want = _posed_fire(monkeypatch, oracle.k1_fire, "k1_routes_posed_o")
+    assert got == want
+    assert got[0] == ["bool", True], got
+    assert got[1] == [["Galaxy", "BoP"]], got   # the target in the list
+    assert dict(got[3]).get("part_stale", 0) == 0, got
