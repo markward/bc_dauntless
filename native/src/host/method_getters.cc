@@ -608,25 +608,20 @@ const char* const kFastSiteNames[] = {
 };
 static_assert(sizeof(kFastSiteNames) / sizeof(kFastSiteNames[0]) == kFastSiteCount);
 
-// Whether `obj` may receive the fixed getter `fn`: some class in its MRO
-// holds a method descriptor installed with `fn` (install_fixed_getter) whose
-// type `obj` is an instance of -- the check that descriptor's own call makes.
-// Test-only (the hook below): a scan of the MRO's dicts.
-bool installed_on_receiver(PyObject* obj, PyCFunction fn) {
+// Whether `obj` may receive the fixed getter `id` (its C function `fn`):
+// some class in its MRO is one install_method put that entry on, under its
+// own method name (method_table::installed_fixed, per class: T9-3, T20
+// slice 20-Xb X-4; no walk of a class's dict) -- the check the installed
+// descriptor's own call makes. Test-only (the hook below).
+bool installed_on_receiver(PyObject* obj, const char* id, PyCFunction fn) {
+    const auto* want = dauntless::host::method_table::find_fixed(id);
+    if (want == nullptr) return false;
     PyObject* mro = Py_TYPE(obj)->tp_mro;
     if (mro == nullptr || !PyTuple_Check(mro)) return false;
     for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(mro); ++i) {
-        PyObject* dict = reinterpret_cast<PyTypeObject*>(PyTuple_GET_ITEM(mro, i))->tp_dict;
-        if (dict == nullptr) continue;
-        Py_ssize_t pos = 0;
-        PyObject* value;
-        while (PyDict_Next(dict, &pos, nullptr, &value)) {
-            if (Py_TYPE(value) != &PyMethodDescr_Type) continue;
-            auto* d = reinterpret_cast<PyMethodDescrObject*>(value);
-            if (d->d_method != nullptr && d->d_method->ml_meth == fn &&
-                PyObject_TypeCheck(obj, d->d_common.d_type))
-                return true;
-        }
+        const auto* e = dauntless::host::method_table::installed_fixed(
+            reinterpret_cast<PyTypeObject*>(PyTuple_GET_ITEM(mro, i)), want->name);
+        if (e != nullptr && e->impl.fn == fn) return true;
     }
     return false;
 }
@@ -640,7 +635,7 @@ PyObject* call_for_fast_path(PyObject* obj, const char* id, PyObject* id_obj,
                              PyObject* const* rest, Py_ssize_t nrest) {
     Fixed e{};
     if (find_fixed_id(id, &e)) {
-        if (!installed_on_receiver(obj, e.fn)) {
+        if (!installed_on_receiver(obj, id, e.fn)) {
             PyErr_Format(PyExc_TypeError,
                          "_test_getter_fast_path: %s is not installed on a class of a "
                          "'%.100s' receiver",
