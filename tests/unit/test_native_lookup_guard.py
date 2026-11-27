@@ -1287,8 +1287,10 @@ ALLOW = {
     (_HB + "ships_native.cc", "ships::set_tractor"): (("TurnOn",), _PROBE),
     (_HB + "ships_native.cc", "ships::stop_firing_weapons"): (("StopFiring",), _PROBE),
     (_HB + "ships_native.cc", "ships::pass1"): (("SetSingleFire",), _PROBE),
+    # (T20 slice 20-Xb: the emitters' GetName left this row: pass6 asks it
+    # as native code calls it, ccall.)
     (_HB + "ships_native.cc", "ships::pass6"): (
-        ("GetName", "SetParentShip"),
+        ("SetParentShip",),
         "python callee: ObjectEmitter is engine Python (object_emitter.py, plan P)"),
     # shuttle_native.cc
     (_HB + "shuttle_native.cc", "shuttle_native::anchor_pose"): (("GetName",), _SETNAME),

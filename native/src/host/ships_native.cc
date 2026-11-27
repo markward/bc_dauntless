@@ -2822,7 +2822,11 @@ int pass6(PyObject* self, Setup& k) {
     if (!it) return -1;
     while (PyObject* e = PyIter_Next(it.get())) {
         Ref em(e);
-        Ref name(call_attr(e, "GetName", {}));
+        // As native code calls it (T20 slice 20-Xb; the 20-L carry): the
+        // emitter's installed C GetName, else (CC-7 census: ObjectEmitter,
+        // engine/appc/object_emitter.py, is a plain class, no App class on
+        // its MRO) its attribute.
+        Ref name(ccall(e, "GetName", {}));
         if (!name || PySet_Add(existing.get(), name.get()) < 0) return -1;
     }
     if (PyErr_Occurred()) return -1;
