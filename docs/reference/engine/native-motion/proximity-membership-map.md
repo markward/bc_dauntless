@@ -1,3 +1,5 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** rows are pushed by C (THE PUSH, `native/src/host/row_register.h`; the deleted `native_combat._push_all`). §4's `location_is_stored` rule is deleted with the Python build (Stage 11+12 B3): the C build's `location_is_stored` (`native/src/host/proximity_pass.cc`) is a TYPE question -- an ObjectClass with a record (its row or its parked one) has its location in the store whatever its class or instance says `GetWorldLocation` is (option A); anything else (a DebrisChunk, a subsystem, a bridge object, a stale handle) is asked.
+
 > **Superseded in part (2026-11-23, C runtime phase 2 Task 11 fix round 1):** the torpedo REGISTRY is C (`native/src/host/torpedoes_native.h` THE REGISTRY). `projectiles._active` is a `_dauntless_host.TorpedoActiveList` (`projectiles._ActiveList`), whose C mutators keep the incoming-torpedo scan and the K3 torpedo table in step; the scan bookkeeping (`_scan_gen`, `_scan_dirty`, `_groups`, `_scan_add` / `_drop` / `_follow` / `_regroup` / `_put` / `_rebuild`), `_sized` / `_radius_set`, `forget`, `reset`, `get_by_id`, `incoming_ids` and native_combat's table sync (`_k3_rows`, `_k3_refused`, `_k3_dirty`, `_torp_put`, `_torp_hand_back`, `torpedo_row_add` / `_drop`, `torpedo_table_*`, `_k3_table_current`) are deleted from Python, which keeps name bindings; an off-main mutation of `_active` is refused (RuntimeError) instead of queued. `torpedo_registry_probe` reads the state. Names below describe the code before it; the behaviour is unchanged.
 
 > **Superseded in part by C runtime phase 2 Task 8 (2026-11-21):** the ObjectClass family's fields (`_radius`, `_scale`, `_hidden`, `_containing_set`, the velocity, spin, mass and death state) are members of the object's native record (`native/src/host/objects_native.h`), read and written by C methods (`methods/object.def`), with no descriptor; ObjectGroup membership is delivered by THE GROUP REGISTRY in creation order (no `_live` WeakSet, no `_by_name`). The descriptor and WeakSet references below are history.
@@ -141,6 +143,8 @@ Callers:
 ---
 
 ## 4. `location_is_stored` false cases (PT:48-58)
+
+> **Deleted rule (see the banner at the top):** the Python `location_is_stored` below is gone; the C build asks a type question, not the per-instance checks this section lists.
 
 It is true iff the object has a `__dict__` holding `_xform`, has no instance-level `GetWorldLocation`, and `type(obj).GetWorldLocation is ObjectClass.GetWorldLocation`.
 

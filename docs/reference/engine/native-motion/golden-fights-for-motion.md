@@ -1,3 +1,5 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `engine/appc/ship_motion.py` is deleted: the law is C (`native/src/combat/src/motion_step.cc`), frozen in `tests/helpers/ship_motion_oracle.py` (its `FALLBACK_MAX_ACCEL` and the branches cited below live there now).
+
 # Golden fights for the motion and whole-tick phases
 
 > **2026-11-10:** the committed golden-fight recordings are retired (`tests/fixtures/golden_fights/`, `golden_fight.record/check` and the `UPDATE_COMBAT_GOLDEN` re-record switch are gone). The scenes remain as invariant tests plus a live Python-vs-native motion check, and are compared across commits by `tools/golden_ab.py` (spec `docs/superpowers/specs/2026-11-10-golden-ab-and-github-ci-design.md`, Part B). References below to recordings and `UPDATE_COMBAT_GOLDEN` are historical.

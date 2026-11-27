@@ -1,3 +1,5 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** no input is fed by a descriptor (T20 slice 20-G1 deleted every Owned* / FrozenField / NativeField class): each is a member of its object's native record, read in C. The `_py_*` Python copies are deleted (slice 20k); `SensorSubsystem.GetSensorRange` is C (`methods/subsystem.def`, `subsystems::sn_get_sensor_range`: the sensor queries' `effective_sensor_range` of the owner), so the `subs:` line cited for it below names deleted code.
+
 > Snapshot map written 2026-10-31 at commit 7c6ece598 for the native combat step (spec docs/superpowers/specs/2026-10-30-native-combat-step-design.md). Line numbers drift; re-check them against the code before relying on one.
 
 # `can_detect` port map: native combat step K1 / §7.6 items 2-4
@@ -146,7 +148,7 @@ No caller uses the `sensor_detection.can_detect` attribute form. `ai_sensor_gate
 
 Direct callers of the **pieces** (Python-side, will read native-adjacent state):
 - `concealment_at`: perception.py:198 and `sensor_media.medium_unknown` (sensor_media.py:45; exception → 0.0).
-- `effective_sensor_range`: perception.py:181, sensor_contacts.py:363 and :404, subs:1608 (`GetSensorRange`, which feeds `IsObjectNear`/`IsObjectFar` bands).
+- `effective_sensor_range`: perception.py:181, sensor_contacts.py:363 and :404, and `GetSensorRange` (then subs:1608; C since T19: `subsystems::sn_get_sensor_range`, which feeds `IsObjectNear`/`IsObjectFar` bands).
 - `in_reach`: sensor_contacts.py:198.
 - `is_hidden_by_cloak`: sensor_contacts.py:200, sensor_media.py:61, science_scan_labels.py:89.
 - `occ.blocked`: **`sensor_contacts._scan_blocked` (sensor_contacts.py:375)**, which shares the occlusion pair cache.

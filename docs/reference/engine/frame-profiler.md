@@ -514,7 +514,11 @@ ships at lower frequency; (c) move hot paths to C++.
   `cb.eligibility`. Each is ONLY the kernel's compute call, timed by a
   `steady_clock` span in the binding (`ComputeSpan`, `host_bindings.cc`) and
   reported once a session through `frame_profiler.record()`, the one way to
-  add a span the Python half did not time itself. Its `calls` is the number
+  add a span the Python half did not time itself. The report is made in C
+  (`native/src/host/kernel_session.{h,cc}`: `compute_record`, the K1
+  sessions' THE K1 COMPUTE STACK, `site_compute_taken`; C runtime phase 2
+  T20 slice 20-Z), not by `native_combat`; the rows are pinned to
+  `frame_profiler.COMPUTE_ROWS` (`tests/unit/test_native_compute_timers.py`). Its `calls` is the number
   of compute calls (records), not sessions. A session run under any other
   scope reports apart as `k<n>.compute@<scope>` -- chiefly
   `k1.compute@gl.ai`, the AI's StartFiring sessions -- so no row has two
@@ -526,7 +530,8 @@ ships at lower frequency; (c) move hot paths to C++.
   reports apart as `subsystems.kernel@<scope>` under any other scope.
   Stage 11+12 compute rows (native App layer; each is ONLY the released
   compute call of one stage, taken by its driver in a `finally` via
-  `native_combat.site_compute_taken`, homes in `native_combat._SITE_HOME`):
+  `native_combat.site_compute_taken`, an alias of the C function; the homes
+  are `kernel_session.cc`'s `kSiteHome`):
   `cloak.compute` under `gl.cloak`, `warp_states.compute` under
   `gl.warp_states`, `nebula.compute` and `radiation.compute` under `sim`,
   `tractors.compute` under `motion.tractors`, `collisions.compute` under

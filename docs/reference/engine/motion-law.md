@@ -26,7 +26,10 @@ steps one ship by kernel M through `tests/helpers/motion_stage.py`. Since Stage 
 the fields the kernel writes (`_current_speed`, `_velocity`,
 `_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
 `_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);
-Python reads and writes them only through their descriptors. A ship with no
+since C runtime phase 2 they are members of the ship's native record
+(`native/src/host/ship_motion_native.h`, THE MOTION STATE), read and written
+only by C methods; a Python attribute of those names is a dead instance-dict
+entry nothing reads (tests use `tests/helpers/ship_members.py`). A ship with no
 mirror row, or whose impulse engine, a pod, or a ref the impulse fractions
 read (a `_parent_subsystem`, `_parent_ship` or `_property`) has no row, is
 refused: it is not moved this tick and is counted in
@@ -63,8 +66,8 @@ match, and the vector is re-seeded along the nose. A writer that must keep
 the vector has to write both. None does today.
 
 Code that moves a ship without the law and without writing `_current_speed`
-must drop the vector instead (`ship._motion_vel = None`, through the
-descriptor so kernel M's mirror drops it too), or the law resumes the
+must drop the vector instead (in C, on the record: a Python
+`ship._motion_vel = None` writes a dead dict entry and drops nothing), or the law resumes the
 course flown before it. Every in-system warp end does
 (the flight's end, C since C runtime phase 2 Task 15: `travel_native.h`
 `end_in_system_warp`, AI flights and dashes alike), so does a set-to-set
@@ -133,8 +136,8 @@ with every pod out (open).
 
 **Every impulse pod out (SDK-forced).** A ship with every pod out flies
 its frozen drift snapshot (`_drift_velocity`), not the law. `SetVelocity`
-replaces a standing snapshot with the written vector, through its owned
-descriptor, so kernel M and the oracle both drift on it. E2M1's tractor
+replaces a standing snapshot with the written vector, in the record (its C
+method), so kernel M and the oracle both drift on it. E2M1's tractor
 push on the disabled-engines Karoon is one case. A snapshot is never
 CREATED by `SetVelocity`: a powered ship's next step would read it as
 "engines back" and re-seed its speed from it. Gap: a push in the same
@@ -216,8 +219,10 @@ included). Per tick:
   tick refuses again, and the ship stays held where the last step put it.
 - **Before `native_combat.configure`** there are no rows, so no slide
   advances (the mirror has no switch). In play warps only run after configure.
-- `_placement`'s `_placement_keep` copy (OwnedRef liveness) outlives the
-  native end's clear until the next Python write of `_placement`.
+- A slide's native end writes the warp engine's `_placement` -1 with no
+  Python; back under the GIL the step drops its `_placement_keep` (the
+  referent the record cannot name) for each such ship, in roster order
+  (`host_bindings.cc`, the warp-states driver; T20 slice 20-Xa fix round 1).
 
 ## Acceleration is the controller's output (designed — Mark, 2026-11-06)
 
