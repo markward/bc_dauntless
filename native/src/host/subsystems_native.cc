@@ -5467,6 +5467,11 @@ PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
         PyErr_SetString(PyExc_TypeError, "subsystem_set_members(sub, **members)");
         return nullptr;
     }
+    // THE MAIN-THREAD RULE before the loop: off it no member's value is
+    // converted (a float(), an iteration can run Python) and nothing is
+    // written (CPA-53; 20-M M2). member_store's own per-type checks stay:
+    // each keeps its function's rule whole, should it gain another caller.
+    if (main_only(args[0], "subsystem_set_members") < 0) return nullptr;
     const Py_ssize_t nk = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
     for (Py_ssize_t k = 0; k < nk; ++k) {
         PyObject* key = PyTuple_GET_ITEM(kwnames, k);

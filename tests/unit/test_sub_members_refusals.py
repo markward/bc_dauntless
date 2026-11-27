@@ -271,3 +271,70 @@ def test_off_the_main_thread_a_bad_value_is_the_thread_s_refusal(make, name,
     finally:
         _h.test_set_main_ident(None)
     assert nc.setter_refusals() == before
+
+
+# ── THE MAIN-THREAD RULE: checked before any value is converted ─────────────
+
+def _engage_armed(ran):
+    """A tractor system's engage state: a hold point whose x coordinate's
+    float() records that it ran."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.weapon_subsystems import TractorBeamSystem
+
+    class Coordinate:
+        def __float__(self):
+            ran.append("float")
+            return 7.0
+    system = TractorBeamSystem("Refusals tractors")
+    _sm.put(system, _engage_state={"hold_point": TGPoint3(1.0, 2.0, 3.0)})
+    point = TGPoint3()
+    point.x = Coordinate()
+    return system, "_engage_state", {"hold_point": point}
+
+
+def _queue_armed(ran):
+    """A repair bay's queue: an iterable whose iteration records that it
+    ran."""
+    from engine.appc.subsystems import RepairSubsystem, ShipSubsystem
+    bay = RepairSubsystem("Refusals bay")
+    _sm.put(bay, _queue=(ShipSubsystem("Queued"),))
+    other = ShipSubsystem("Other")
+
+    class Members:
+        def __iter__(self):
+            ran.append("iter")
+            return iter((other,))
+    return bay, "_queue", Members()
+
+
+def _read(sub, name):
+    got = _sm.get(sub, name)
+    if name == "_engage_state":
+        return {k: (p.x, p.y, p.z) for k, p in got.items()}
+    return tuple(got)
+
+
+@pytest.mark.parametrize("arm", [_engage_armed, _queue_armed],
+                         ids=["engage_state", "queue"])
+def test_off_the_main_thread_no_value_is_converted(arm):
+    """Ruling T20-40 (20-M M2, FN-4): subsystem_set_members checks the
+    thread before its member loop, so off the main thread a value's
+    conversion (a coordinate's float(), a queue's iteration) never runs and
+    the armed pre-value is intact."""
+    ran = []
+    sub, name, value = arm(ran)
+    before = _read(sub, name)
+    assert before and ran == []
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:
+        with pytest.raises(RuntimeError,
+                           match=re.escape("subsystem_set_members: a "
+                                           "subsystem's record is written "
+                                           "on the main thread only")):
+            _sm.put(sub, **{name: value})
+    finally:
+        _h.test_set_main_ident(None)
+    assert ran == []
+    assert _read(sub, name) == before
+    _sm.put(sub, **{name: value})           # on the main thread: written
+    assert ran and _read(sub, name) != before
