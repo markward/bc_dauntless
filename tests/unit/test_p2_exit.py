@@ -887,15 +887,52 @@ def test_the_engine_ship_name_scan_sees_a_planted_read():
 _KERNEL_CONTEXT_CLASS = re.compile(r"^_K\w*Context$")
 
 
+def _bound_names(target):
+    """The plain names an assignment target binds (tuples and lists
+    unpacked; an attribute or a subscript binds no module name)."""
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            yield from _bound_names(elt)
+    elif isinstance(target, ast.Starred):
+        yield from _bound_names(target.value)
+
+
+def _context_names(node):
+    """The `_K...Context`-shaped names `node` makes a class under: a class
+    statement, a `type(name, bases, dict)` call's name, an assignment's
+    (plain, annotated or augmented) targets, an import's bound name
+    (20-I1b X M-8: a context class need not be a ClassDef)."""
+    if isinstance(node, ast.ClassDef):
+        yield node.name
+    elif isinstance(node, ast.Call):
+        if (isinstance(node.func, ast.Name) and node.func.id == "type"
+                and len(node.args) == 3
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)):
+            yield node.args[0].value
+    elif isinstance(node, ast.Assign):
+        for target in node.targets:
+            yield from _bound_names(target)
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+        yield from _bound_names(node.target)
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in node.names:
+            yield alias.asname or alias.name.split(".")[0]
+
+
 def _kernel_context_classes(source):
-    """Every class whose name is `_K...Context`, at any depth, by name."""
-    return sorted(node.name for node in ast.walk(ast.parse(source))
-                  if isinstance(node, ast.ClassDef)
-                  and _KERNEL_CONTEXT_CLASS.match(node.name))
+    """Every `_K...Context` class name `source` makes, at any depth: by a
+    class statement, a `type(...)` call, an assignment or an import."""
+    return sorted({name for node in ast.walk(ast.parse(source))
+                   for name in _context_names(node)
+                   if _KERNEL_CONTEXT_CLASS.match(name)})
 
 
 def test_no_kernel_context_class_in_native_combat():
-    """Clause 8: native_combat defines no `_K*Context` class."""
+    """Clause 8: native_combat defines, assigns, builds or imports no
+    `_K*Context` class."""
     source = (ENGINE_DIR / "appc" / "native_combat.py").read_text(
         encoding="utf-8")
     found = _kernel_context_classes(source)
@@ -914,3 +951,24 @@ def test_the_context_scan_sees_each_planted_shape():
            "def _K4Context():\n    pass\n")
     assert _kernel_context_classes(src) == [
         "_K2Context", "_K3Context", "_K9PhaserContext"]
+
+
+def test_the_context_scan_sees_a_class_made_without_a_class_statement():
+    """20-I1b X M-8: a context class need not be a ClassDef. A `type(...)`
+    call naming one, a module-level or nested assignment to one (an alias,
+    a tuple target, an annotated one) and an import bound to one are found;
+    a `type(x)` read, a string that is not a call's name argument and a
+    plain value assigned to a public name are not."""
+    src = ("_K3Context = type('_K3Context', (object,), {})\n"
+           "_K2BeamContext = SomeClass\n"
+           "a, _K5Context = 1, Base\n"
+           "_K6Context: type = Base\n"
+           "from somewhere import Base as _K7Context\n"
+           "def f():\n    _K8Context = type('Anon', (), {})\n"
+           "X = type('_K9Context', (), {})\n"
+           "y = type(obj)\n"
+           "z = '_K10Context'\n"
+           "K11Context = Base\n")
+    assert _kernel_context_classes(src) == [
+        "_K2BeamContext", "_K3Context", "_K5Context", "_K6Context",
+        "_K7Context", "_K8Context", "_K9Context"]
