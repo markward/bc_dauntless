@@ -296,6 +296,47 @@ def test_every_write_refuses_off_the_main_thread(off_main):
     assert articulated_part.parts_for_leaf(LEAF) == (p,)
 
 
+def test_the_rig_push_and_the_leaf_seams_refuse_off_the_main_thread_first(
+        off_main):
+    """CPA-53 (final review I1): art_rig_push_all and the TEST seams
+    art_set_leaf_boxes / art_set_leaf_model check the thread FIRST, so off
+    it each refuses with its door's articulation message and nothing is
+    written. Each write is armed to show: the mirror's rigs and globals
+    dropped while the store keeps the rig and the dev override (the push
+    would put both back, as configure's does below), and a leaf's boxes
+    and model handle set (each seam would replace them)."""
+    leaf = "nativeartseams"
+    art_members.set_rig(LEAF, (_part(),))
+    articulation.set_dev_override("warp")
+    _h.art_set_leaf_boxes(leaf, {"armed": ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))})
+    _h.art_set_leaf_model(leaf, 41)
+    boxes = _h.art_part_boxes_for(leaf)
+    assert boxes
+    native_combat.forget_rows()
+    _h.combat_clear()                 # the mirror's rigs and globals
+    assert _h.art_rig_pushed(LEAF) is None
+    assert _h.combat_dump_globals()["art_dev_override"] == -1
+    off_main()
+    for door, call in (
+            ("art_rig_push_all", lambda: _h.art_rig_push_all()),
+            ("art_set_leaf_boxes", lambda: _h.art_set_leaf_boxes(leaf, None)),
+            ("art_set_leaf_model", lambda: _h.art_set_leaf_model(leaf, 7))):
+        with pytest.raises(RuntimeError) as e:
+            call()
+        assert str(e.value).startswith(
+            door + ": articulation's state is written on the main thread "
+            "only"), e.value
+    assert _h.art_rig_pushed(LEAF) is None
+    assert _h.combat_dump_globals()["art_dev_override"] == -1
+    assert _h.art_leaf_model(leaf) == 41
+    assert _h.art_part_boxes_for(leaf) == boxes
+    _h.test_set_main_ident(None)
+    native_combat.configure()         # its push: the armed state was real
+    assert _h.art_rig_pushed(LEAF) is not None
+    assert _h.combat_dump_globals()["art_dev_override"] == 3
+    _h.art_attribution_forget(boxes=True, leaf=leaf)
+
+
 class _NoShip:
     """A bad argument: no ObjectClass, no GetScript."""
 

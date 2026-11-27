@@ -1873,6 +1873,9 @@ PyObject* py_rig_generation(PyObject*, PyObject*) {
 // art_rig_push_all(): every rig and the dev override into the mirror (it
 // just went live: native_combat.configure).
 PyObject* py_rig_push_all(PyObject*, PyObject*) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the mirror's
+    // rigs and dev override are what the articulation step reads.
+    if (main_only_door("art_rig_push_all") < 0) return nullptr;
     std::vector<std::string> leaves;
     for (const StoreEntry& e : *g_store) leaves.push_back(e.leaf);
     for (const std::string& leaf : leaves)
@@ -2606,6 +2609,8 @@ PyObject* py_parents_reset(PyObject*, PyObject*) {
 // art_set_leaf_boxes(leaf, boxes): a leaf's derived boxes as a dict
 // {name: (lo, hi)} (None: forgotten); no generation bump.
 PyObject* py_set_leaf_boxes(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1).
+    if (main_only_door("art_set_leaf_boxes") < 0) return nullptr;
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "art_set_leaf_boxes(leaf, boxes)");
         return nullptr;
@@ -2710,6 +2715,8 @@ PyObject* py_learn_leaf(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyOb
 // art_set_leaf_model(leaf, handle): the leaf's model handle (None:
 // forgotten); no generation bump.
 PyObject* py_set_leaf_model(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1).
+    if (main_only_door("art_set_leaf_model") < 0) return nullptr;
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "art_set_leaf_model(leaf, handle)");
         return nullptr;
