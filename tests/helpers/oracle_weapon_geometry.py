@@ -223,7 +223,7 @@ def _resolve_bank_aim_world(bank, target):
     if not hasattr(bank, "_emitter_world_position"):
         ship = bank._climb_to_ship() if hasattr(bank, "_climb_to_ship") else None
         return _resolve_aim_world(ship, target)
-    origin = bank._emitter_world_position()
+    origin = _emitter_world_position(bank)
     target_pos = target.GetWorldLocation()
     dx = target_pos.x - origin.x
     dy = target_pos.y - origin.y
@@ -235,3 +235,15 @@ def _resolve_bank_aim_world(bank, target):
     # ship-forward so the arc gate has a sensible direction to test.
     ship = bank._climb_to_ship() if hasattr(bank, "_climb_to_ship") else None
     return _resolve_aim_world(ship, None)
+
+
+# The copy's ONE non-verbatim binding (CC-2; T20 slice 20-Xb fix round 1,
+# Ruling T20-36 item 2, review X I-2): the verbatim body called
+# `bank._emitter_world_position()`, the engine method whose body was
+# `subsystem_world_position(self)`. That engine method now reaches THE MOUNT
+# in C (the code under test), so the oracle takes its mount from the frozen
+# Python mount instead: what the method's body called when this was copied.
+def _emitter_world_position(bank):
+    from tests.helpers import oracle_subsystem_mount as osm
+    return osm.subsystem_world_position(bank)
+

@@ -659,9 +659,8 @@ int ship_forward(PyObject* ship, cb::Vec3* out) {
 // X-1a): the unit vector from the bank's world mount (geom::mount with no
 // ship: the climbed one) to target.GetWorldLocation(); ship-forward when
 // the two coincide; +Y for a None side or a target with no
-// GetWorldLocation. A bank that is no ShipSubsystem with a native row is a
-// RuntimeError naming it (the deleted Python's legacy-fixture branch: a
-// test double, T13-2 / T14-1). 0, or -1.
+// GetWorldLocation. A bank with no native row (or no row at all: a
+// double) takes THE MOUNT's port, as every mount caller does. 0, or -1.
 int bank_aim_world(PyObject* bank, PyObject* target, cb::Vec3* out) {
     if (bank == Py_None || target == Py_None) {
         *out = {0.0, 1.0, 0.0};
@@ -677,13 +676,9 @@ int bank_aim_world(PyObject* bank, PyObject* target, cb::Vec3* out) {
         *out = {0.0, 1.0, 0.0};
         return 0;
     }
-    if (handle(bank) < 0) {
-        PyErr_Format(PyExc_RuntimeError,
-                     "weapon_bank_aim_world: a %.200s has no native subsystem row (a test "
-                     "double)",
-                     Py_TYPE(bank)->tp_name);
-        return -1;
-    }
+    // A bank with no native row is answered as the deleted Python answered
+    // it (its `_emitter_world_position`, THE MOUNT's port; T20 slice 20-Xb
+    // fix round 1, Ruling T20-36 item 7), never refused.
     cb::Vec3 origin;
     if (mount(bank, Py_None, &origin) < 0) return -1;
     if (unit(tp[0] - origin[0], tp[1] - origin[1], tp[2] - origin[2], out)) return 0;

@@ -222,6 +222,12 @@ Pose pose_of(py::handle ship) {
 // as the Python's; else its C port of the deleted Python, which always
 // answered: a posed ship's stale part slot included; T20 slice 20-Xb X-1b).
 V3 mount(py::handle sub, py::handle ship) {
+    // THE DAMAGE PATH's row-less rule first (Track C's one rule, spec
+    // §6.2; kept by Ruling T20-36: THE MOUNT's port answers a row-less
+    // object for the UI / SPV callers, never here): a subsystem or ship
+    // with no combat row is the TypeError refusal, before the mount.
+    row_of(sub, cb::Kind::Subsystem, "subsystem");
+    row_of(ship, cb::Kind::Object, "ship");
     double v[3];
     if (weapons::mount_world(sub.ptr(), ship.ptr(), true, v) < 0) throw py::error_already_set();
     return {v[0], v[1], v[2]};

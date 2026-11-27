@@ -166,13 +166,31 @@ def test_the_production_aim_is_the_deleted_pythons_bit_for_bit():
         owg._resolve_bank_aim_world(None, _StubTarget(1, 2, 3)))
 
 
-def test_a_bank_with_no_native_row_is_refused_by_name():
-    import pytest
-
-    class _Double:
-        pass
-    with pytest.raises(RuntimeError, match="_Double has no native subsystem row"):
-        _resolve_bank_aim_world(_Double(), _StubTarget(1.0, 0.0, 0.0))
+def test_a_bank_with_no_native_row_is_answered_as_the_python_answered():
+    """A real bank whose row was taken back (a test's forget_rows) is
+    answered as the deleted Python answered it -- through its
+    `_emitter_world_position`, THE MOUNT's port -- never refused (T20 slice
+    20-Xb fix round 1, Ruling T20-36 item 7: the weapons panel does not
+    catch a raise). Distinct poses and targets, bit for bit the oracle's."""
+    import random
+    import _dauntless_host as _hh
+    from tests.helpers import oracle_weapon_geometry as owg
+    from tests.helpers.rowless import forget_row
+    rng = random.Random(7031)
+    before = dict(_hh.test_mount_fallbacks())
+    for i in range(20):
+        rot = TGMatrix3()
+        rot.MakeRotation(rng.uniform(-3, 3),
+                         TGPoint3(rng.uniform(-1, 1), 1.0, rng.uniform(-1, 1)))
+        bank, _ship = _placed_bank(tuple(rng.uniform(-40, 40) for _ in range(3)),
+                                   rot)
+        forget_row(bank)
+        assert _hh.handle_of(bank) is None
+        target = _StubTarget(*(rng.uniform(-80, 80) for _ in range(3)))
+        assert _hx(_resolve_bank_aim_world(bank, target)) == _hx(
+            owg._resolve_bank_aim_world(bank, target)), i
+    after = dict(_hh.test_mount_fallbacks())
+    assert after.get("rowless_sub", 0) - before.get("rowless_sub", 0) == 20
 
 
 def test_the_aim_read_holds_nothing_a_collection_can_change():
