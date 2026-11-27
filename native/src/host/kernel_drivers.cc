@@ -971,7 +971,13 @@ void install(py::module_& m) {
     m.attr("TIMER_TRACTORS") = kTimerTractors;
     m.attr("TIMER_COLLISIONS") = 12;
     m.attr("TIMER_PROX_REPORT") = 13;
-    m.def("combat_site_compute_taken", [](int k) { ks::site_compute_taken(ks::host(), k); },
+    m.def("combat_site_compute_taken",
+          [](int k) {
+              // THE MAIN-THREAD RULE first (CPA-53; final review I1): the
+              // compute timer is taken and the profiler rows written.
+              dauntless::host::store_offmain::require_main("combat_site_compute_taken");
+              ks::site_compute_taken(ks::host(), k);
+          },
           py::arg("k"),
           "An environment stage's binding call is over (or raised): its released compute, "
           "timer k (7-13), to the frame profiler under the stage's home scope, else "

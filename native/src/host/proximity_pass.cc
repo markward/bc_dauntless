@@ -726,6 +726,9 @@ PyObject* call_finish(PyObject* fn, const Body& b, std::uint32_t k) {
 
 PyObject* pass_fn(PyObject*, PyObject*) {
     DAUNTLESS_REQUIRE_GIL("proximity_pass");
+    // THE MAIN-THREAD RULE first (CPA-53; final review m2): the pass builds
+    // and holds the table and runs a released report.
+    dauntless::host::store_offmain::require_main("proximity_pass");
     if (g_run == nullptr) {
         PyErr_SetString(PyExc_RuntimeError,
                         "proximity_pass: proximity_install has not run "
@@ -880,6 +883,9 @@ PyObject* table_levels_fn(PyObject*, PyObject*) {
 }
 
 PyObject* table_clear_fn(PyObject*, PyObject*) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the held table
+    // is what a released report walks.
+    dauntless::host::store_offmain::require_main("proximity_table_clear");
     release_held();
     Py_RETURN_NONE;
 }

@@ -538,6 +538,9 @@ py::object v3(const cb::Vec3& v) { return py::make_tuple(v[0], v[1], v[2]); }
 
 py::list run(const py::object& dt, const py::object& si,
              const py::object& objects) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review m2): the walk is a
+    // released compute and its stops write the mirror.
+    store_offmain::require_main("collisions_run");
     // `dt`: the binding's signature, kept (the deleted ASK's argument; the
     // walk was given its dt at combat_coll_begin).
     static_cast<void>(dt);

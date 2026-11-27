@@ -4340,6 +4340,9 @@ PyObject* py_has_parked(PyObject*, PyObject* sub) {
 // subsystem_refresh_refs(sub): the references re-derived from their keeps
 // (THE PUSH, row_register.h, once every pending row exists).
 PyObject* py_refresh_refs(PyObject*, PyObject* sub) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the row is
+    // re-derived and the epoch bumped, so off the main thread nothing is.
+    store_offmain::require_main("subsystem_refresh_refs");
     if (!is_subsystem(sub) || !has_row(sub)) Py_RETURN_NONE;
     Row* r = mirror().subsystem_mut(base(sub)->h);
     if (r != nullptr) {

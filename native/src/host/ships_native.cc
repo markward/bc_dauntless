@@ -1294,6 +1294,9 @@ PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 // as object_refresh_containing_set / subsystem_refresh_refs): a row bound
 // before its referents' read -2. A non-ship or row-less object: nothing.
 PyObject* py_refresh_refs(PyObject*, PyObject* o) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): a ship's row is
+    // re-derived, so off the main thread nothing is read or written.
+    store_offmain::require_main("ship_refresh_refs");
     if (!native_base::check(o)) Py_RETURN_NONE;
     // Only a ship's: every other Object row's fields are not this record's
     // to re-derive (a ShipClass instance, by type; engine.appc.ships not

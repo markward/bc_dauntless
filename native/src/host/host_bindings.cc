@@ -8549,6 +8549,9 @@ PyObject* native_counts_fn(PyObject*, PyObject*) {
 }
 
 PyObject* reset_fn(PyObject*, PyObject*) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the counts are
+    // the fire bodies', so off the main thread nothing is zeroed.
+    dauntless::host::store_offmain::require_main("fire_fallback_reset");
     for (std::size_t i = 0; i < static_cast<std::size_t>(Key::kCount); ++i) counts()[i] = 0;
     for (std::size_t i = 0; i < static_cast<std::size_t>(Native::kCount); ++i)
         native_counts()[i] = 0;
@@ -8883,6 +8886,10 @@ Ref run_session(PyObject* sys) {
 
 // k1_system(system, dt).
 void system(PyObject* sys, double dt) {
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the system
+    // session count, a row-less system's no-fire count and once line, and
+    // the session are C state, so off the main thread nothing is counted.
+    kernel([] { dauntless::host::store_offmain::require_main("combat_k1_session_system"); });
     const nativectx::Scope scope(nativectx::kEngine);
     Host& h = host();
     firefb::count(firefb::Native::system_session);
@@ -23133,8 +23140,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // THE ROSTERS' HANDLES (native App layer Stage 3e Task 7, spec
     // 2026-11-14-native-app-stage3e-close section 5; our design): one per
     // object in the index, read by the native rosters instead of the dict.
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the rosters read
+    // the handles, so off the main thread both refuse before anything is
+    // read or written.
     m.def("set_index_set_handle",
           [](py::handle obj, std::int64_t handle) {
+              dauntless::host::store_offmain::require_main("set_index_set_handle");
               si::host().ix.set_handle(si::key_of(obj), handle);
           },
           py::arg("obj"), py::arg("handle"),
@@ -23142,7 +23153,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "set_index.h set_handle): its handle, for the rosters (a no-op "
           "when no set holds obj).");
     m.def("set_index_clear_handles",
-          [] { si::host().ix.clear_handles(); },
+          [] {
+              dauntless::host::store_offmain::require_main("set_index_clear_handles");
+              si::host().ix.clear_handles();
+          },
           "native_combat.forget_rows: every object's handle back to -1.");
     m.def("set_index_handles",
           [](py::handle set) { return si::host().ix.handles(si::key_of(set)); },
@@ -23623,13 +23637,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               "[(handle, object)] for every row whose object is alive, in "
               "registration order.");
+        // THE MAIN-THREAD RULE first (CPA-53; final review I1): each of
+        // these writes the row object table or the mirror a released
+        // compute reads, so off the main thread it refuses before anything
+        // is read or written.
         m.def("combat_row_forget",
-              [](std::int64_t h) { dauntless::host::rowobj::forget(h, /*drop=*/true); },
+              [](std::int64_t h) {
+                  dauntless::host::store_offmain::require_main("combat_row_forget");
+                  dauntless::host::rowobj::forget(h, /*drop=*/true);
+              },
               py::arg("handle"),
               "Empty row `handle`'s entry in the row object table and set its "
               "live object's handle back to -1 (a row taken back before its "
               "free: native_combat._take_back_rows).");
-        m.def("combat_rows_clear", [] { dauntless::host::rowobj::clear(); },
+        m.def("combat_rows_clear",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_rows_clear");
+                  dauntless::host::rowobj::clear();
+              },
               "Empty the row object table and set every live object's handle "
               "back to -1, row-less from here (native_combat.forget_rows).");
         m.def("combat_unregister", &dauntless::host::combat_drain::unregister_row,
@@ -23638,7 +23663,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "render-feed and row object entries (the drain's free calls the "
               "same C body: combat_drain.h).");
         m.def("combat_push_part_gen",
-              [](std::uint64_t gen) { cb::mirror().set_part_gen(gen); },
+              [](std::uint64_t gen) {
+                  dauntless::host::store_offmain::require_main("combat_push_part_gen");
+                  cb::mirror().set_part_gen(gen);
+              },
               py::arg("gen"));
         m.def("combat_part_gen", [] { return cb::mirror().part_gen(); });
         // ── Articulation inputs (native App layer Stage 3c, Task 11; spec
@@ -23783,6 +23811,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         m.def("combat_clear",
               [] {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review I1).
+                  dauntless::host::store_offmain::require_main("combat_clear");
                   cb::k1_kernel().clear();
                   cb::k2_kernel().clear();
                   cb::k3_kernel().clear();
@@ -24116,6 +24146,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "segment ends and warp stops (combat_motion_step), or None.");
         m.def("combat_motion_step",
               [](py::object player_of, double dt) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_motion_step");
                   roster::Cursor& w = roster::motion_walk();
                   std::vector<std::pair<std::int64_t, int>> refusals;
                   std::int64_t calls = 0, warp_rows = 0, collected = 0;
@@ -24239,6 +24271,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // refused, kernel calls made) (Stage 3e Task 7: handles).
         m.def("combat_rock_drift_step",
               [](double dt, int mode) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_rock_drift_step");
                   roster::Cursor& w = roster::drift_walk();
                   std::vector<std::pair<std::int64_t, int>> refusals;
                   std::int64_t calls = 0;
@@ -24295,6 +24329,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_motion_step_rows",
               [](const std::vector<std::int64_t>& rows, std::int64_t player,
                  double dt, std::int64_t begin, bool resume) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_motion_step_rows");
                   cb::MotionResult r =
                       released_compute(ComputeSite::Motion, [&] {
                           return cb::motion_step(
@@ -24573,6 +24609,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // 11+12 Task B1): the roster gathered before, the appends after.
         m.def("combat_defensive_cloak_step",
               [](double dt, bool dev) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_defensive_cloak_step");
                   namespace dc = cb::defensive_cloak;
                   namespace hq = dauntless::host;
                   const roster::Handles ships =
@@ -24671,6 +24709,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // later member an earlier step cleared reads nothing to do.
         m.def("combat_warp_states_step",
               [](double dt) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_warp_states_step");
                   namespace wi = cb::warp_in;
                   const roster::Handles ships =
                       roster::handles_of(roster::Kind::WarpActive, false);
@@ -24884,12 +24924,26 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("obs"), py::arg("tgt"), py::arg("now"),
               "sensor_occlusion.blocked, with its per-set caches.");
+        // THE MAIN-THREAD RULE first (CPA-53; final review I1): the
+        // occlusion caches, the tick time and the latch are the sensor
+        // kernel's, so off the main thread each refuses before it writes.
         m.def("sensor_kernel_occ_begin_tick",
-              [](double t) { cb::occ_begin_tick(cb::mirror(), t); },
+              [](double t) {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_occ_begin_tick");
+                  cb::occ_begin_tick(cb::mirror(), t);
+              },
               py::arg("t"), "sensor_occlusion.begin_tick.");
-        m.def("sensor_kernel_occ_reset", [] { cb::occ_reset(cb::mirror()); },
+        m.def("sensor_kernel_occ_reset",
+              [] {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_occ_reset");
+                  cb::occ_reset(cb::mirror());
+              },
               "sensor_occlusion.reset (the caches and the tick time).");
-        m.def("sensor_kernel_latch_reset", [] { cb::latch_reset(cb::mirror()); },
+        m.def("sensor_kernel_latch_reset",
+              [] {
+                  dauntless::host::store_offmain::require_main("sensor_kernel_latch_reset");
+                  cb::latch_reset(cb::mirror());
+              },
               "sensor_detection.reset_concealment_state.");
         m.def("sensor_kernel_latched",
               [](std::int64_t obs, std::int64_t tgt) {
@@ -25469,6 +25523,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "The weapon row's stamped `_target` handle (-1 none, -2 "
               "unnamed).");
         m.def("combat_k1_next", [] {
+            // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+            dauntless::host::store_offmain::require_main("combat_k1_next");
             // k1_step: the released compute and the entry appends (THE GIL
             // RELEASE; shared with the C K1 session, Stage 5b).
             const K1Step r = k1_step();
@@ -25612,7 +25668,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "native base), `now` weapon_subsystems._game_time(). Every ship and "
               "weapon is native; what the mirror cannot represent is a "
               "counted refusal (no override guard, no hand-back).");
-        m.def("combat_k0_next", &dauntless::host::kbind::k0_next,
+        // THE MAIN-THREAD RULE first (CPA-53; final review m2): each
+        // binding below that runs a released compute (or opens the session
+        // one runs) refuses off the main thread before anything is read or
+        // written. The C drivers call the bodies, after their own check.
+        m.def("combat_k0_next",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k0_next");
+                  return dauntless::host::kbind::k0_next();
+              },
               "The session's record, the whole walk: (DONE, refused_new) (see "
            "combat_k0_kinds).");
         m.def("combat_k0_end", &dauntless::host::kbind::k0_end,
@@ -25718,6 +25782,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_subsys_run",
               [](const std::optional<std::vector<std::int64_t>>& given,
                  double dt, py::object dmg_ctx, bool articulate) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_subsys_run");
                   // None: the set the stage's roster reached
                   // (combat_subsys_roster), copied: the walk runs with the
                   // GIL released, and the cursor is Python-reachable.
@@ -25824,6 +25890,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // released (Stage 11+12 Task B1).
         m.def("combat_nebula_step",
               [](py::handle pset, double dt) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_nebula_step");
                   namespace nb = cb::nebula;
                   namespace hq = dauntless::host;
                   auto& ix = si::host().ix;
@@ -25904,6 +25972,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // Task B1).
         m.def("combat_radiation_step",
               [](py::handle pset, double dt, double mult) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_radiation_step");
                   namespace rd = cb::radiation;
                   namespace hq = dauntless::host;
                   auto& ix = si::host().ix;
@@ -25986,8 +26056,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // could not name, and the roster's ships with no Object row (left
         // out; 0 for explicit handles). The step runs with the GIL released
         // (Stage 11+12 Task B1): the roster before, the result after.
+        // THE MAIN-THREAD RULE first (CPA-53; final review m2).
         m.def("combat_tractor_force_step",
-              &dauntless::host::kbind::tractor_force_step,
+              [](const std::optional<std::vector<std::int64_t>>& handles, double dt) {
+                  dauntless::host::store_offmain::require_main("combat_tractor_force_step");
+                  return dauntless::host::kbind::tractor_force_step(handles, dt);
+              },
               py::arg("ship_handles"), py::arg("dt"),
               "One tractor force step (motion.tractors) over these Object "
               "handles, or with None the native roster's (every ship of "
@@ -26354,6 +26428,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_coll_begin",
               [](double dt, bool resolve_pairs, bool npc_shields_off,
                  std::int64_t player) {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_coll_begin");
                   if (!g_coll_consts_pushed)
                       throw std::runtime_error(
                           "combat_coll_begin: no collision constants pushed "
@@ -26431,6 +26507,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "[(roster index, why)] for bodies the snapshot could not take.");
         m.def("combat_coll_next",
               []() -> py::object {
+                  // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+                  dauntless::host::store_offmain::require_main("combat_coll_next");
                   // One segment of the pair walk, up to the next stop (or the
                   // end), released (Stage 11+12 Task C1, ruling 5) through
                   // the shared step the C stop loop uses (Task C4,
@@ -27632,7 +27710,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
               "[handle, ...]: each ship's Object handle, -1 none (see "
               "k2_scan_rows).");
-        m.def("combat_k2_next", &dauntless::host::kbind::k2_next,
+        // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+        m.def("combat_k2_next",
+              [] {
+                  dauntless::host::store_offmain::require_main("combat_k2_next");
+                  return dauntless::host::kbind::k2_next();
+              },
               "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",
               &dauntless::host::kbind::k2_drain,
@@ -28008,7 +28091,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 d[cb::k3_kind_name(static_cast<cb::K3Kind>(i))] = i;
             return d;
         });
-        m.def("combat_k3_begin", &dauntless::host::kbind::k3_begin,
+        // THE MAIN-THREAD RULE first (CPA-53; final review m2): the
+        // session, its walk and its hits.
+        m.def("combat_k3_begin",
+              [](double dt, const std::array<double, 2>& clocks, bool use_memo,
+                 const py::dict& ctx) {
+                  dauntless::host::store_offmain::require_main("combat_k3_begin");
+                  dauntless::host::kbind::k3_begin(dt, clocks, use_memo, ctx);
+              },
               py::arg("dt"), py::arg("clocks"), py::arg("use_memo"),
               py::arg("ctx"),
               "Open update_all's walk. clocks = (now, drift_now): the "
@@ -28016,13 +28106,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "native_combat.now() (the nebula drift clock), as K1/K2 pass "
               "them; use_memo step_memo.active(); ctx as above. Raises "
               "RuntimeError on a protocol error (k3_projectiles.h begin).");
-        m.def("combat_k3_next", &dauntless::host::kbind::k3_next,
+        m.def("combat_k3_next",
+              [](bool trace) {
+                  dauntless::host::store_offmain::require_main("combat_k3_next");
+                  return dauntless::host::kbind::k3_next(trace);
+              },
               py::arg("trace") = false,
               "The session's walk: (DONE, writes, expired, hits, refused_new); "
               "writes is None unless `trace` (the tests' seam).");
         m.def("combat_k3_end", &dauntless::host::kbind::k3_end,
               "End the session (it must have returned DONE).");
-        m.def("combat_k3_apply_hits", &dauntless::host::kbind::k3_apply_hits,
+        m.def("combat_k3_apply_hits",
+              [](const py::dict& pulse) {
+                  dauntless::host::store_offmain::require_main("combat_k3_apply_hits");
+                  return dauntless::host::kbind::k3_apply_hits(pulse);
+              },
               py::arg("pulse"),
               "Apply the last DONE's hits (THE HITS): (hits applied, "
               "[refusal name counted for the first time, ...]).");
@@ -28096,7 +28194,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // the GIL released (native App layer Stage 11+12 Task B2, spec
         // 2026-11-20 §5.2 B2); its counts and the result list are made
         // after, under the GIL.
-        m.def("combat_k4_eligible", &dauntless::host::kbind::k4_eligible,
+        // THE MAIN-THREAD RULE first (CPA-53; final review m2).
+        m.def("combat_k4_eligible",
+              [](std::int64_t player, std::int64_t max_count, double prox_w,
+                 double size_w) {
+                  dauntless::host::store_offmain::require_main("combat_k4_eligible");
+                  return dauntless::host::kbind::k4_eligible(player, max_count, prox_w, size_w);
+              },
               py::arg("player_handle"), py::arg("max_count"),
               py::arg("prox_w"), py::arg("size_w"),
               "select_eligible over the step scan: (indices into ships_list "

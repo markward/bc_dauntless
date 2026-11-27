@@ -24,6 +24,7 @@
 #include "objects_native.h"  // group_post_changed (the group drain body)
 #include "walk_support.h"  // while_handling
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
+#include "store_offmain.h"  // the main-thread test (CPA-53)
 
 #include <deque>
 #include <utility>
@@ -263,6 +264,17 @@ PyObject* post_condition(PyObject*, PyObject* evt) {
 
 PyObject* drain(PyObject*, PyObject*) {
     DAUNTLESS_REQUIRE_GIL("tick_queues drain");
+    // THE MAIN-THREAD RULE first (CPA-53; final review I1): the drain takes
+    // the queues and runs their deliveries (SDK Python) on the calling
+    // thread, so off the main thread it REFUSES (not combat_drain's quiet
+    // return: GameLoop.tick, its one caller, is the main thread's).
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "tickq_drain: off the main thread (the main thread)");
+        return nullptr;
+    }
     if (drain_alerts() < 0 || drain_groups() < 0 || drain_conditions() < 0)
         return nullptr;
     Py_RETURN_NONE;

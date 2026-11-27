@@ -335,6 +335,9 @@ void install(py::module_& m) {
           "point in b's set to express it in a's; None for another frame.");
     m.def("frame_view_set",
           [](py::handle view) {
+              // THE MAIN-THREAD RULE first (CPA-53; final review I1): the
+              // viewed set is what the render feeds read.
+              store_offmain::require_main("frame_view_set");
               std::int64_t h = handle_of(view);
               if (h < 0 || cb::mirror().set(h) == nullptr) h = -1;
               set_view(h);

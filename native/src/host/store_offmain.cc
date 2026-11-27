@@ -192,7 +192,12 @@ std::size_t apply(const char* door, bool writes) {
 
 std::size_t drain() { return apply("transform_offmain_drain", true); }
 
-void clear() { apply("transform_offmain_clear", false); }
+// THE MAIN-THREAD RULE first (CPA-53; final review I1): the clear applies
+// the queued frees, which are transform store writes.
+void clear() {
+    require_main("transform_offmain_clear");
+    apply("transform_offmain_clear", false);
+}
 
 void install(py::module_& m) {
     // THE MAIN THREAD'S IDENT: threading.main_thread().ident, read ONCE here

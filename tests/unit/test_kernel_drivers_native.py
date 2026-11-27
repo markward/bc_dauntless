@@ -6,6 +6,7 @@ behaviour is pinned by the K2 dispatch, refusal and differential tests and
 the vectors; this file holds what is the seam's own."""
 import gc
 import sys
+import threading
 import types
 
 import pytest
@@ -236,7 +237,122 @@ OFF_MAIN = [
      lambda: _h.combat_k1_sdk_can_fire(_armed_facts.bank)),
     ("combat_k1_sdk_dumb_fire",
      lambda: _h.combat_k1_sdk_dumb_fire(_armed_facts.bank)),
+    # (Final review I1, CPA-53) the internal writers the whole-branch review
+    # found running off the main thread: each refuses before it writes, its
+    # write armed below (_armed_writers) so one would show.
+    ("combat_clear", lambda: _h.combat_clear()),
+    ("combat_rows_clear", lambda: _h.combat_rows_clear()),
+    ("combat_row_forget",
+     lambda: _h.combat_row_forget(_h.handle_of(_armed_facts.ship))),
+    ("combat_push_part_gen",
+     lambda: _h.combat_push_part_gen(_h.combat_part_gen() + 1000)),
+    ("set_index_set_handle",
+     lambda: _h.set_index_set_handle(_unscanned_player.player, -1)),
+    ("set_index_clear_handles", lambda: _h.set_index_clear_handles()),
+    ("proximity_table_clear", lambda: _h.proximity_table_clear()),
+    ("transform_offmain_clear", lambda: _h.transform_offmain_clear()),
+    ("frame_view_set", lambda: _h.frame_view_set(_armed_profiles.set)),
+    ("ship_refresh_refs", lambda: _h.ship_refresh_refs(_armed_facts.ship)),
+    ("subsystem_refresh_refs",
+     lambda: _h.subsystem_refresh_refs(_armed_facts.sub)),
+    ("sensor_kernel_occ_begin_tick",
+     lambda: _h.sensor_kernel_occ_begin_tick(99.0)),
+    ("sensor_kernel_occ_reset", lambda: _h.sensor_kernel_occ_reset()),
+    ("sensor_kernel_latch_reset", lambda: _h.sensor_kernel_latch_reset()),
+    ("combat_k1_session_system",
+     lambda: _h.combat_k1_session_system(object(), _DT)),
+    ("combat_site_compute_taken",
+     lambda: _h.combat_site_compute_taken(_h.TIMER_TRACTORS)),
+    ("fire_fallback_reset", lambda: _h.fire_fallback_reset()),
+    ("tickq_drain", lambda: _h.tickq_drain()),
+    # (Final review m2) the bindings that run a released compute, or open
+    # the session one runs: tests' seams and the environment stages.
+    ("combat_k0_next", lambda: _h.combat_k0_next()),
+    ("combat_k1_next", lambda: _h.combat_k1_next()),
+    ("combat_k2_next", lambda: _h.combat_k2_next()),
+    ("combat_k3_begin",
+     lambda: _h.combat_k3_begin(_DT, (0.0, 0.0), False, {"n_active": 0})),
+    ("combat_k3_next", lambda: _h.combat_k3_next()),
+    ("combat_k3_apply_hits", lambda: _h.combat_k3_apply_hits({})),
+    ("combat_k4_eligible", lambda: _h.combat_k4_eligible(-1, 0, 0.0, 0.0)),
+    ("combat_tractor_force_step",
+     lambda: _h.combat_tractor_force_step([], _DT)),
+    ("combat_coll_begin",
+     lambda: _h.combat_coll_begin(_DT, False, False, -1)),
+    ("combat_coll_next", lambda: _h.combat_coll_next()),
+    ("collisions_run", lambda: _h.collisions_run(_DT, {}, [])),
+    ("combat_motion_step", lambda: _h.combat_motion_step(lambda: -1, _DT)),
+    ("combat_motion_step_rows",
+     lambda: _h.combat_motion_step_rows([], -1, _DT, 0, False)),
+    ("combat_rock_drift_step", lambda: _h.combat_rock_drift_step(_DT, 0)),
+    ("combat_defensive_cloak_step",
+     lambda: _h.combat_defensive_cloak_step(_DT, False)),
+    ("combat_warp_states_step", lambda: _h.combat_warp_states_step(_DT)),
+    ("combat_subsys_run", lambda: _h.combat_subsys_run([], _DT, None, False)),
+    ("combat_nebula_step",
+     lambda: _h.combat_nebula_step(_armed_profiles.set, _DT)),
+    ("combat_radiation_step",
+     lambda: _h.combat_radiation_step(_armed_profiles.set, _DT, 1.0)),
+    ("proximity_pass", lambda: _h.proximity_pass()),
 ]
+
+
+def _armed_writers():
+    """The final review I1 writers' state armed so each door's write would
+    show (CPA-53; the brief's armed, distinct pre-values): a row-less
+    system's session counted (fire_native_counts' system_session: the
+    session door's first write, fire_fallback_reset's zero), a held
+    proximity table (the clear drops it: None), one queued off-main
+    transform write (the clear applies or drops it), a queued group (the
+    drain delivers it), the occlusion tick time (the begin and the reset
+    move it), a sensor latch (the reset drops it), the viewed set -1 (its
+    door would push a Set row's handle), the tractor compute timer at one
+    call (the site take zeroes it; a tractor step would count another),
+    an open K1 session (the mirror clear's first write empties the
+    sessions; combat_k1_next would step it). Returns the readback."""
+    from engine.appc.objects import ObjectGroup
+    _armed_writers.group = ObjectGroup()      # released at the test's end
+    _h.tickq_post_group(_armed_writers.group)
+    _h.proximity_pass()
+    assert _h.proximity_table_rows() is not None
+    xf = _h.native_xform_of(_armed_parts.ship)
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:                                       # queued, not written
+        _h.transform_set_position(xf[0], xf[1], 1.0, 2.0, 3.0)
+    finally:
+        _h.test_set_main_ident(None)
+    _h.sensor_kernel_occ_begin_tick(12.5)
+    a, b = _h.handle_of(_armed_facts.ship), _h.handle_of(_armed_marks.ship)
+    _armed_writers.latch = (a, b)
+    _h.sensor_kernel_set_latched(a, b, True)
+    _h.frame_view_set(None)
+    _h.combat_compute_take(_h.TIMER_TRACTORS)  # drained: one call below
+    _h.combat_tractor_force_step([], _DT)
+    _h.combat_k1_begin_pump([], 0.0, 0.0, False, 0.0)
+    got = _writers_read()
+    assert got["pending_xform"] == 1 and got["k1_depth"] == 1
+    assert got["groups"] == [_armed_writers.group]
+    assert got["occ"]["tick_time"] == 12.5 and got["latch"] == [a]
+    assert got["view"] == -1 and got["fire"]["system_session"] >= 1
+    return got
+
+
+def _writers_read():
+    """The I1 writers' readback (no compute timer: a take zeroes it)."""
+    return {"pending_xform": _h.transform_offmain_pending(),
+            "groups": _h.tickq_snapshot("groups"),
+            "prox": _h.proximity_table_rows(),
+            "occ": _h.sensor_occ_state(),
+            "latch": _h.sensor_kernel_latch_snapshot(_armed_writers.latch[1]),
+            "view": _h.frame_view_handle(),
+            "fire": _h.fire_native_counts(),
+            "fallbacks": _h.fire_fallback_counts(),
+            "k1_depth": _h.combat_k1_depth(),
+            "k1_counts": _h.combat_k1_counts(),
+            "k3_open": _h.combat_k3_open(),
+            "epoch": _h.combat_epoch(),
+            "part_gen": _h.combat_part_gen(),
+            "handles": _h.set_index_handles(_unscanned_player.set)}
 
 
 def _armed_once_observer(key, message):
@@ -560,6 +676,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.log_once_set_observer(_armed_once_observer)
     _h.register_set_push_observer(_armed_push_observer)
     _h.combat_k1_no_fire("no_row", "armed")
+    # A row-less system's session counted (final review I1: its door's
+    # first write is that count, then the no-fire).
+    _h.combat_k1_session_system(object(), _DT)
     no_row = nc.counts()["k1_no_fire"]["no_row"]
     # The kernel's logged counts armed: an SDK CanFire counted (a route
     # door would count another, 20-Z2 fix round 1).
@@ -569,6 +688,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert no_row >= 1
     assert ("armed once",) in _h.combat_logged_once()
     assert _h.combat_live() is True
+    # The final review I1 writers armed last (the K1 session open, the
+    # tractor timer at one call).
+    writers = _armed_writers()
     _h.test_set_main_ident(threading.get_ident() + 1)
     try:
         with pytest.raises(RuntimeError,
@@ -576,6 +698,12 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
             call()
     finally:
         _h.test_set_main_ident(None)
+    after_writers = _writers_read()
+    tractor_calls = _h.combat_compute_take(_h.TIMER_TRACTORS)[1]
+    if _h.combat_k1_depth():
+        _h.combat_k1_abandon()
+    assert after_writers == writers
+    assert tractor_calls == 1
     # The torpedo feed's lights still held (combat_torpedo_feed's and
     # set_dynamic_lights_budgeted's first write is the held flag): the
     # budget takes them, and then holds none.
@@ -638,6 +766,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     _h.test_set_pending_frees_warn(None)
     _h.offmain_queue_clear()
     _armed_drain.owner = None
+    _h.tickq_clear("groups")
+    _h.transform_offmain_clear()
+    _h.sensor_kernel_set_latched(*_armed_writers.latch, False)
+    _armed_writers.group = _armed_writers.latch = None
     _armed_facts.sub = _armed_facts.ship = _armed_facts.bank = None
 
 
