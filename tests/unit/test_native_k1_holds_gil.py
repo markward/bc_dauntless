@@ -157,13 +157,19 @@ def _bindings(source):
     sensor kernel's ("sensor_kernel_...", renamed off the prefix in T20
     slice 20k-c): its whole m.def(...) call, stripped and raw. A binding
     that IS a kernel binding's body (`&dauntless::host::kbind::<fn>`, T20
-    slice 20-I1a: the native drivers call the body, kernel_drivers.h) reads
-    as that body, so the binding's code is still the code it runs."""
+    slice 20-I1a: the native drivers call the body, kernel_drivers.h), or
+    a lambda that checks the main thread and then calls that body alone
+    (the final review's m2: the check is the binding's, the drivers check
+    first themselves), reads as that body, so the binding's code is still
+    the code it runs after the check."""
     text, code = source
     out = {}
     for m in re.finditer(r'm\.def\("((?:combat|sensor_kernel)_\w+)"', text):
         s, e = _call_span(code, m.start())
-        k = re.search(r"&dauntless::host::kbind::(\w+)\b", code[s:e])
+        k = (re.search(r"&dauntless::host::kbind::(\w+)\b", code[s:e]) or
+             re.search(r"\{\s*dauntless::host::store_offmain::require_main\("
+                       r'"[^"]*"\);\s*(?:return\s+)?dauntless::host::kbind::'
+                       r"(\w+)\(", code[s:e]))
         out[m.group(1)] = (_kbind_body(source, k.group(1)) if k
                            else (code[s:e], text[s:e]))
     return out
