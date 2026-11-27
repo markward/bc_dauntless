@@ -8,6 +8,7 @@
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
 #include "launch_cache.h"
+#include "k1_sdk_routes.h"
 #include "cxx_errors.h"  // THE GUARD: every raw entry registered through it
 #include "event_bus.h"
 #include "torpedoes_native.h"
@@ -111,7 +112,6 @@ PyObject* nm(const char* s) {
     }())
 
 const char* WS = "engine.appc.weapon_subsystems";
-const char* NC = "engine.appc.native_combat";
 
 PyObject* call(PyObject* fn, std::initializer_list<PyObject*> args) {
     std::vector<PyObject*> v(args);
@@ -478,8 +478,9 @@ PyObject* w_fire_dumb(PyObject* self, PyObject* const*, Py_ssize_t nargs, PyObje
         PyErr_SetString(PyExc_TypeError, "FireDumb() takes at most 2 arguments");
         return nullptr;
     }
-    Ref r(mcall(NC, "k1_dumb_fire", {self}));
-    return r ? none() : nullptr;
+    // THE SDK ROUTES (k1_sdk_routes.h; T20 slice 20-Z2 A4): C, no longer
+    // native_combat.k1_dumb_fire by name.
+    return k1_sdk_routes::dumb_fire(self);
 }
 
 // ── The weapon geometry's C front-ends (C runtime phase 2 Task 11 fix
@@ -1161,7 +1162,7 @@ PyObject* ws_get_weapon(PyObject* self, PyObject* i) {
 
 // ═══ The energy weapons ════════════════════════════════════════════════════
 
-PyObject* ew_can_fire(PyObject* self, PyObject*) { return mcall(NC, "k1_can_fire", {self}); }
+PyObject* ew_can_fire(PyObject* self, PyObject*) { return k1_sdk_routes::can_fire(self); }
 
 namespace {
 // Fire(target=None, offset=None)'s arguments.
@@ -1192,7 +1193,7 @@ int fire_args(const char* what, PyObject* const* args, Py_ssize_t nargs, PyObjec
 PyObject* ew_fire(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
     PyObject *target, *offset;
     if (fire_args("Fire", args, nargs, kwnames, &target, &offset) < 0) return nullptr;
-    return mcall(NC, "k1_fire", {self, target, offset});
+    return k1_sdk_routes::fire(self, target, offset);
 }
 
 // The mixin's StopFiring (a phaser bank's, a tractor beam's): its writes,

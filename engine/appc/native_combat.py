@@ -77,7 +77,6 @@ import sys
 # `_h.is_main_thread()` (T20 slice 20-F1).
 
 from engine.appc import effect_queue as _effect_queue
-from engine.appc.math import TGPoint3
 
 # A plain import: engine.core.ids (imported above) requires the host
 # extension through c_getters, so an ImportError fallback here could never
@@ -810,15 +809,6 @@ REF_UNREPRESENTABLE = -2
 setter_refusals = _h.setter_refusals
 
 
-def _handle_of(value, target: str) -> int:
-    """`value`'s row handle if it is a registered row of kind `target`, else
-    REF_UNREPRESENTABLE (ruling R6): the entry keeps its place."""
-    t = _h.handle_of(value)
-    if t is None or (t >> _KIND_SHIFT) != _kind(target):
-        return REF_UNREPRESENTABLE
-    return t
-
-
 # (The pulse cannon's charge watcher machinery -- ChargeWatcherField, the
 # `_watch_value` pushes and the row-owned value's hand-back -- is gone with
 # ruling T10-2: the C weapon_init makes and adopts the watcher and its state
@@ -1000,12 +990,6 @@ def forget_rows() -> None:
 #: The engine's Python callers (nebula_runtime, native_subsystems,
 #: native_collisions, collision_state, the damage glue) call this name.
 _log_once = _h.combat_log_once
-
-
-#: Fire control's driver-side no-fire (fire control native only, R2, R3):
-#: counted under `why` and logged once per why, in C (kernel_session.h THE
-#: DRIVER'S NO-FIRES; T20 slice 20-Z). The SDK routes below call it.
-_k1_no_fire = _h.combat_k1_no_fire
 
 
 # THE DRAIN and the deferred frees are C (native/src/host/combat_drain.h;
@@ -1402,7 +1386,7 @@ def _applier_context(walk) -> tuple:
 
 def run_k1(dt, system=None) -> int:
     """Run the kernel's top session (begun by k1_pump, k1_system,
-    k1_tractor_start or THE SDK ROUTES) whole: its writes are made in the
+    k1_tractor_start or THE SDK ROUTES, k1_sdk_routes.h) whole: its writes are made in the
     row only (Stage 3b: the row owns every field it writes) and its queue
     entries appended, their operands resolved through the session's applier
     context ((pins, None): the row object table; the previous context --
@@ -1489,114 +1473,11 @@ def k1_tractor_start(system, target, offset) -> None:
     return _h.combat_k1_session_tractor(system, target, offset)
 
 
-# ── THE SDK ROUTES (k1_fire_control.h; fire control native only, M8.1,
-# M8.6): the SDK's own Weapon.FireDumb, Fire and CanFire as the native rule.
-
-def _sdk_leaf(weapon, kinds):
-    """`weapon`'s Subsystem handle for its SDK call: a live row of a leaf
-    kind in `kinds`. Else None, a no-fire (k1_no_fire no_row, logged once):
-    fire control has no other copy (M3). Raises before configure()
-    (_require_live)."""
-    _require_live()
-    h = _h.handle_of(weapon)
-    if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem") \
-            or _h.weapon_kind_of_class(type(weapon)) not in kinds:
-        _k1_no_fire("no_row", "a weapon with no mirror row")
-        return None
-    return h
-
-
-def _weapon_ship(weapon):
-    ship = weapon._climb_to_ship() if hasattr(weapon, "_climb_to_ship") \
-        else None
-    return [] if ship is None else [ship]
-
-
-def k1_dumb_fire(tube) -> None:
-    """Weapon.FireDumb(0, 1) as a one-tube native session (M8.1): the
-    kernel's dumb fire -- the warp-in hold, the tube's Fire decision with
-    no target, the launch logged with its SPAWN. A weapon that is not a
-    torpedo tube (the SDK dumb-fires tubes only) is, past the same warp-in
-    hold, its own Fire(None, None): native for every fire-control kind, and
-    a Weapon subclass that never implemented Fire still raises
-    NotImplementedError (loud)."""
-    if _h.weapon_kind_of_class(type(tube)) != 8:
-        from engine.appc import weapon_subsystems as ws
-        if not ws._dewarp_blocks_fire(tube):    # the warp-in hold, as a tube's
-            tube.Fire(target=None, offset=None)
-        return
-    h = _sdk_leaf(tube, (8,))
-    if h is None:
-        return
-    t, use_memo, drift = _k1_entry(_weapon_ship(tube))
-    _h.combat_k1_begin_dumb(h, t, use_memo, drift)
-    run_k1(0.0)
-
-
-def k1_fire(weapon, target, offset) -> bool:
-    """weapon.Fire(target, offset) as a one-weapon native session (M8.6):
-    the decision and its effect. Returns Fire's bool: False for a weapon
-    with no row, a target the mirror cannot name, or a decision or launch
-    the mirror cannot make (each a counted no-fire, its writes rolled
-    back): never Python's Fire, so a shot is never made twice."""
-    h = _sdk_leaf(weapon, (5, 6, 7, 8))
-    if h is None:
-        return False
-    th = REF_NONE if target is None else _handle_of(target, "Object")
-    if th == REF_UNREPRESENTABLE:
-        _k1_no_fire("unnamed_target", "a Fire whose target the mirror "
-                    "cannot name")
-        return False
-    ships = _weapon_ship(weapon)
-    if target is not None:
-        ships.append(target)
-    # The cannon decision's `ship.GetTarget()` fallback (target None, no
-    # stamped _target): SDK state the mirror does not hold, read here.
-    ship_target = None
-    if (target is None and _h.combat_k1_weapon_target(h) == REF_NONE
-            and ships and hasattr(ships[0], "GetTarget")):
-        st = ships[0].GetTarget()
-        ship_target = REF_NONE if st is None else _handle_of(st, "Object")
-    t, use_memo, drift = _k1_entry(ships)
-    _h.combat_k1_begin_fire(
-        h, th, (offset.x, offset.y, offset.z)
-        if isinstance(offset, TGPoint3) else None, ship_target,
-        t, use_memo, drift)
-    fired = bool(run_k1(0.0))
-    if target is not None and th >= 0:
-        # The kernel wrote `_target = target` in the row only: keep the
-        # referent alive as a Python write would (OwnedRef's `_keep`; spec
-        # §3.3, the Task 7 ruling). Liveness only, never read.
-        try:
-            if _h.combat_k1_weapon_target(h) == th:
-                weapon.__dict__["_target_keep"] = target
-        except ValueError:
-            pass
-    return fired
-
-
-def k1_can_fire(weapon) -> int:
-    """weapon.CanFire() from the mirror (M8.6): the native rule's answer as
-    an int, its `_depleted = False` made in the weapon's row
-    (combat_k1_clear_depleted: the main thread only), so the mirror, already
-    answering as if it were made, agrees. 0 for a
-    weapon with no row or one the mirror cannot answer for (a counted
-    no-fire)."""
-    h = _sdk_leaf(weapon, (5, 6, 7, 8))
-    if h is None:
-        return 0
-    from engine.appc import weapon_subsystems as ws
-    now = ws._game_time() if _h.weapon_kind_of_class(type(weapon)) == 8 \
-        else 0.0
-    try:
-        ok, clear = _h.combat_k1_can_fire(h, now)
-    except ValueError:
-        _k1_no_fire("sdk_can_fire", "a CanFire the mirror cannot answer")
-        return 0
-    if clear:
-        # The latch clear, in the record (the weapon's C methods' member).
-        _h.combat_k1_clear_depleted(h)
-    return 1 if ok else 0
+# THE SDK ROUTES (Weapon.FireDumb, Fire, CanFire; fire control native only,
+# M8.1, M8.6) are C since T20 slice 20-Z2 A4 (native/src/host/
+# k1_sdk_routes.h): weapons_native.cc's methods call them directly. Their
+# deleted Python (_sdk_leaf, _handle_of, _weapon_ship, k1_dumb_fire,
+# k1_fire, k1_can_fire) is frozen in tests/helpers/oracle_sdk_routes.py.
 
 
 #: engine.appc.tractor.advance_tractors(ships, dt): one native step of the

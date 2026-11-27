@@ -38,9 +38,26 @@ def _clean():
 
 
 def _production():
-    """The routes as the engine reaches them."""
-    return {"Fire": nc.k1_fire, "CanFire": nc.k1_can_fire,
-            "FireDumb": nc.k1_dumb_fire}
+    """The routes as the engine reaches them: the C bodies the Weapon
+    methods call (k1_sdk_routes.h), through their bindings (a weapon system
+    has no SDK Fire / CanFire to call them through)."""
+    return {"Fire": _h.combat_k1_sdk_fire, "CanFire": _h.combat_k1_sdk_can_fire,
+            "FireDumb": _h.combat_k1_sdk_dumb_fire}
+
+
+def _methods():
+    """The routes as the SDK reaches them: each weapon's own FireDumb,
+    Fire and CanFire (methods/weapon.def), the bindings for an object with
+    no such method (a weapon system)."""
+    def via(name, binding):
+        def route(obj, *args):
+            if isinstance(obj, ws.Weapon):
+                return getattr(obj, name)(*args)
+            return binding(obj, *args)
+        return route
+    return {"Fire": via("Fire", _h.combat_k1_sdk_fire),
+            "CanFire": via("CanFire", _h.combat_k1_sdk_can_fire),
+            "FireDumb": via("FireDumb", _h.combat_k1_sdk_dumb_fire)}
 
 
 def _t(v):
@@ -90,6 +107,11 @@ def _drive(w, launches, routes, mp):
     call("cannon1, the ship's target", fire, cannons[1], None, None)
     call("bank5, an unnamed target", fire, banks[5], object(), None)
     call("phaser system", fire, galaxy.GetPhaserSystem(), vorcha, None)
+    # A tube's CanFire at the weapon clock (weapon_subsystems._game_time):
+    # inside the ship-wide stagger tube0's launch began, then past it.
+    call("tube1 can fire, in the stagger", can_fire, tubes[1])
+    w.clock[0] += 1.0
+    call("tube1 can fire, past the stagger", can_fire, tubes[1])
     # FireDumb: a tube (the dumb launch), a non-tube (its own Fire, at its
     # ship's target), a non-tube in the warp-in hold (nothing).
     call("tube2 dumb", dumb, tubes[2])
@@ -120,8 +142,10 @@ def _run(monkeypatch, routes, tag):
             w.close()
 
 
-def test_the_routes_are_the_frozen_python(monkeypatch):
-    got = _run(monkeypatch, _production(), "k1_sdk_routes_prod")
+@pytest.mark.parametrize("routes", [_production, _methods],
+                         ids=["bindings", "sdk_methods"])
+def test_the_routes_are_the_frozen_python(monkeypatch, routes):
+    got = _run(monkeypatch, routes(), "k1_sdk_routes_prod")
     want = _run(monkeypatch, oracle.ROUTES, "k1_sdk_routes_oracle")
     assert len(got) == len(want)
     for a, b in zip(want, got):
@@ -135,7 +159,28 @@ def test_the_routes_are_the_frozen_python(monkeypatch):
     assert answers["phaser system"] == ["bool", False], answers
     assert answers["bank2 latch"] == ["bool", False], answers
     assert answers["tube1 can fire, empty"] != answers["tube1 can fire, ready"]
+    assert answers["tube1 can fire, in the stagger"] \
+        != answers["tube1 can fire, past the stagger"], answers
     no_fire = dict(answers["no_fire"])
     assert no_fire["no_row"] == 2 and no_fire["unnamed_target"] == 1, no_fire
     spawned = [r for r in got if r[0] == "spawned"][0][1]
     assert len(spawned) >= 2, spawned
+
+
+def test_a_route_no_fire_refuses_off_the_main_thread_first():
+    """The routes' no-fire is combat_k1_no_fire's body, its main-thread
+    check first (THE DRIVER'S NO-FIRES, CPA-53): off the main thread a
+    route that would count one raises naming that door, and nothing is
+    counted."""
+    import threading
+    nc.configure({})
+    system = ws.PhaserSystem("Phasers")
+    before = dict(nc.counts()["k1_no_fire"])
+    _h.test_set_main_ident(threading.get_ident() + 1)
+    try:
+        with pytest.raises(RuntimeError,
+                           match="^combat_k1_no_fire: off the main thread"):
+            _h.combat_k1_sdk_fire(system, None, None)
+    finally:
+        _h.test_set_main_ident(None)
+    assert nc.counts()["k1_no_fire"] == before

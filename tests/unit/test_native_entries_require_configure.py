@@ -76,10 +76,11 @@ ENTRIES = {
     "set_max_condition": lambda: nc.set_max_condition(None, 1.0),
     "subsystem_stage": _subsystem_stage,
     "motion_publish": _motion_publish,
-    # The SDK weapon routes (Weapon.Fire, CanFire, FireDumb; _sdk_leaf).
-    "k1_fire": lambda: nc.k1_fire(_a("PhaserBank"), None, None),
-    "k1_can_fire": lambda: nc.k1_can_fire(_a("PhaserBank")),
-    "k1_dumb_fire": lambda: nc.k1_dumb_fire(_a("TorpedoTube")),
+    # The SDK weapon routes (Weapon.Fire, CanFire, FireDumb), C since T20
+    # slice 20-Z2 A4 (k1_sdk_routes.h): through the SDK methods.
+    "k1_fire": lambda: _a("PhaserBank").Fire(None, None),
+    "k1_can_fire": lambda: _a("PhaserBank").CanFire(),
+    "k1_dumb_fire": lambda: _a("TorpedoTube").FireDumb(0, 1),
     "nebula_step": _nebula,
     "radiation_step": _radiation,
 }

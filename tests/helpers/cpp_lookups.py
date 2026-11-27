@@ -517,11 +517,11 @@ _PRIM_RX = re.compile(
     + r"|\b(?:py|pybind11)\s*::\s*module_?\s*::\s*(import)\s*\("
     + r"|(?:\.|->)\s*(attr)\s*\(")
 
-GATE = re.compile(r"\b(resolve_fixed|resolve_remembered|call_native|is_object_class|record_of|reaches_fixed|"
+GATE = re.compile(r"\b(resolve_fixed|resolve_remembered|resolve_native|call_native|is_object_class|record_of|reaches_fixed|"
                   r"condition_handle|native_call0|\w*_record|rec_of)\s*\(")
 # A helper with one of these names IS a gate: its class-attribute lookup only
 # finds the C entry (or reports an override); it never calls the attribute.
-GATE_NAMES = re.compile(r"(?:resolve_fixed|resolve_remembered|reaches_fixed|calls_own_fixed|"
+GATE_NAMES = re.compile(r"(?:resolve_fixed|resolve_remembered|resolve_native|reaches_fixed|calls_own_fixed|"
                         r"is_stock_method|is_c_get|descr_is_c|\w*_is_fixed)$")
 
 

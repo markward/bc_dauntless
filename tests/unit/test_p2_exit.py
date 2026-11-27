@@ -486,21 +486,15 @@ NATIVE_COMBAT_SURVIVORS = {
     "_fresh_context_in_use": "the fast entries' internal-error raise",
     "_K1Walk": "the damage glue's applier context (its pins)",
     "_applier_context": "the damage glue's applier context",
-    # ── THE SDK FIRE ROUTES (Z-4's condition is not met: weapons_native.cc
-    # calls these by name; their port is a carry) ──
-    "k1_fire": "weapons_native.cc Weapon.Fire, by name",
-    "k1_can_fire": "weapons_native.cc Weapon.CanFire, by name",
-    "k1_dumb_fire": "weapons_native.cc Weapon.FireDumb, by name",
-    "_sdk_leaf": "the SDK routes' weapon row",
-    "_weapon_ship": "the SDK routes' ship list",
-    "_handle_of": "the SDK routes' target handle",
-    "_k1_no_fire": "the SDK routes' no-fire (THE DRIVER'S NO-FIRES' binding)",
-    "_k1_entry": "the SDK routes' session entry; the frozen K1 oracle "
-                 "installs over it",
-    "run_k1": "the SDK routes and k1_pump; the frozen K1 oracle installs "
-              "over it",
+    # ── K1 (the SDK fire routes are C since T20 slice 20-Z2 A4, Z-4:
+    # k1_sdk_routes.h; k1_pump stays while host_loop calls it) ──
+    "_k1_entry": "k1_pump's session entry; the frozen K1 oracle installs "
+                 "over it",
+    "run_k1": "k1_pump's session run; the frozen K1 oracle installs over "
+              "it",
     "_run_k1": "TEST-FACING: the frozen K1 oracle installs over it",
-    "k1_pump": "host_loop._pump_held_weapons",
+    "k1_pump": "host_loop._pump_held_weapons calls it (it stays while "
+               "host_loop does)",
     "k1_system": "TEST-FACING: the K1 differentials call it on both arms; "
                  "the frozen oracle installs over it",
     "k1_tractor_start": "TEST-FACING: as k1_system",
@@ -585,7 +579,7 @@ NATIVE_COMBAT_SURVIVORS = {
                           "native_collisions, nebula_runtime)",
     # ── The module's own imports ──
     "_h": "the host module", "_effect_queue": "apply_hit's codes and "
-    "reset()", "TGPoint3": "k1_fire's offset", "math": "the self-check",
+    "reset()", "math": "the self-check",
     "random": "the self-check", "sys": "reset()'s module lookups",
 }
 #: No name family: every survivor is listed (fix round 1, review Y I-2: a

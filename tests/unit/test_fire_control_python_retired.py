@@ -93,6 +93,9 @@ _NC_GONE = (
     "learn_tube_launch", "_k1_decision", "_k1_pulse_module", "_k1_answer",
     "_K1Walk.walk_start", "use_python_fire_control_for_tests",
     "_python_fire_control", "_sdk_entry",
+    # T20 slice 20-Z2 A4: THE SDK ROUTES are C (k1_sdk_routes.h).
+    "_sdk_leaf", "_weapon_ship", "_handle_of", "_k1_no_fire", "k1_fire",
+    "k1_can_fire", "k1_dumb_fire",
 )
 
 #: host_loop: the pump's Python loop body (KRM §1.3).
@@ -111,11 +114,12 @@ def test_fire_control_python_retired(path, gone):
 
 def test_sdk_weapon_methods_are_thin_native_calls():
     """The SDK-facing methods KRM §1 keeps -- each kind's CanFire and Fire,
-    Weapon.FireDumb -- are one call into native_combat, nothing else (no
+    Weapon.FireDumb -- are one call into THE SDK ROUTES, nothing else (no
     second copy of a rule behind them). Since C runtime phase 2 Task 11
     they are C methods (methods/weapon.def): each class's entry is the one
     C function whose body is that call, and weapon_subsystems.py defines
-    no Python body for any of them."""
+    no Python body for any of them. Since T20 slice 20-Z2 A4 the routes
+    are C (k1_sdk_routes.h), no longer native_combat's by name."""
     import re
     want = {("PhaserBank", "CanFire"): "ew_can_fire",
             ("PhaserBank", "Fire"): "ew_fire",
@@ -126,8 +130,8 @@ def test_sdk_weapon_methods_are_thin_native_calls():
             ("TorpedoTube", "CanFire"): "ew_can_fire",
             ("TorpedoTube", "Fire"): "ew_fire",
             ("Weapon", "FireDumb"): "w_fire_dumb"}
-    calls = {"ew_can_fire": "k1_can_fire", "ew_fire": "k1_fire",
-             "w_fire_dumb": "k1_dumb_fire"}
+    calls = {"ew_can_fire": "can_fire", "ew_fire": "fire",
+             "w_fire_dumb": "dumb_fire"}
     host = ROOT / "native" / "src" / "host"
     table = (host / "methods" / "weapon.def").read_text()
     for (cls, name), fn in want.items():
@@ -137,8 +141,9 @@ def test_sdk_weapon_methods_are_thin_native_calls():
     for fn, k1 in calls.items():
         m = re.search(r"^PyObject\* %s\(.*?\n}" % fn, src, re.M | re.S)
         assert m, fn
-        assert m.group(0).count('mcall(NC, "') == 1, fn
-        assert 'mcall(NC, "%s"' % k1 in m.group(0), (fn, k1)
+        assert m.group(0).count("k1_sdk_routes::") == 1, fn
+        assert "k1_sdk_routes::%s(" % k1 in m.group(0), (fn, k1)
+        assert "mcall(" not in m.group(0), fn
     tree = ast.parse(WS.read_text())
     py = {(c.name, f.name) for c in tree.body if isinstance(c, ast.ClassDef)
           for f in c.body if isinstance(f, ast.FunctionDef)}

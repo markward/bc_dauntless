@@ -172,7 +172,7 @@ def test_fire_wrapper_native(monkeypatch):
                 fired = bank.Fire(ahead)
                 w.fired.append(_t(fired))
                 # A fire's stamped `_target` keeps its referent alive
-                # (native_combat.k1_fire's keep, read off the row by
+                # (THE SDK ROUTES' keep, k1_sdk_routes.h, read off the row by
                 # combat_k1_weapon_target since T20 slice 20-G5b).
                 w.kept.append((bool(fired), bank.__dict__.get(
                     "_target_keep") is ahead))
@@ -334,10 +334,12 @@ def test_a_rowed_weapon_of_a_non_leaf_kind_is_a_counted_no_row_no_fire(route):
     system = ws.PhaserSystem("Phasers")
     assert handle_of(system) is not None             # rowed: only the kind gates
     before = dict(nc.counts()["k1_no_fire"])
+    # (The routes' C bodies through their bindings, k1_sdk_routes.h: a
+    # weapon system has no SDK Fire / CanFire to reach them through.)
     if route == "can_fire":
-        assert nc.k1_can_fire(system) == 0
+        assert _h.combat_k1_sdk_can_fire(system) == 0
     else:
-        assert nc.k1_fire(system, None, None) is False
+        assert _h.combat_k1_sdk_fire(system, None, None) is False
     after = nc.counts()["k1_no_fire"]
     grew = {k: after.get(k, 0) - before.get(k, 0) for k in after
             if after.get(k, 0) != before.get(k, 0)}

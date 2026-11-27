@@ -785,6 +785,11 @@ HELPERS = {
     (_HB + "host_bindings.cc", "fieldstr::host::h::globals_of"): H(mod=0),
     (_HB + "host_bindings.cc", "fieldstr::host::h::module"): H(mod=0),
     (_HB + "host_bindings.cc", "fire::app_call"): H(obj=0, name=1),
+    # THE SDK ROUTES (T20 slice 20-Z2 A4, k1_sdk_routes.h): the glue's
+    # attribute call and hasattr under Option A (resolve_native first, the
+    # attribute only for an object no App class declares the name on).
+    (_HB + "host_bindings.cc", "k1session::fixed_call"): H(name=1, gated=True),
+    (_HB + "host_bindings.cc", "k1session::has_attr"): H(obj=0, name=1, gated=True),
     (_HB + "host_bindings.cc", "fire::attr"): H(obj=0, name=1),
     (_HB + "host_bindings.cc", "fire::call0"): H(name=1, gated=True),
     (_HB + "host_bindings.cc", "fire::call1"): H(name=1, gated=True),

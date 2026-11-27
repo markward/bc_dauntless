@@ -29,6 +29,8 @@
 #include "native_context.h"
 #include "pyhelp.h"
 #include "kernel_session.h"
+#include "k1_sdk_routes.h"
+#include "callout.h"
 #include "kernel_drivers.h"
 #include "render_feeds.h"
 #include "launch_cache.h"
@@ -8963,6 +8965,243 @@ PyObject* entry(PyObject* ships) {
     return own(Py_BuildValue("(dOd)", c.now, c.use_memo ? Py_True : Py_False, c.drift)).release();
 }
 
+// ── THE SDK ROUTES (k1_sdk_routes.h; T20 slice 20-Z2 A4, decision Z-4) ────
+// The deleted native_combat.k1_dumb_fire / k1_fire / k1_can_fire and their
+// glue (_sdk_leaf, _handle_of, _weapon_ship), statement for statement
+// (CC-5), frozen in tests/helpers/oracle_sdk_routes.py. The Python called
+// its bindings; each step here is that binding's body: combat_require_live
+// (require_configured), combat_k1_no_fire (its main-thread check, then THE
+// DRIVER'S NO-FIRES), combat_k1_session_entry (the entry under its native
+// context), combat_k1_begin_* / combat_k1_weapon_target /
+// combat_k1_can_fire (the kernel, its C++ errors as the binding raised
+// them), combat_k1_session_run (run_session) and combat_k1_clear_depleted
+// (clear_depleted). Option A: the App methods the glue reached by attribute
+// (a subsystem's `_climb_to_ship`, a ship's GetTarget, a non-tube's Fire)
+// are the method table's C functions (resolve_native; the attribute only
+// for an object no App class declares the name on); the engine Python it
+// called (weapon_subsystems._dewarp_blocks_fire, _game_time) is called by
+// name at the call (CC-4).
+
+// `obj.<name>(*args)` as the glue's attribute call, under Option A: the C
+// function resolve_native finds (unobserved, as the attribute call was),
+// else the attribute. Owned.
+Ref fixed_call(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    if (const dauntless::host::method_table::Entry* e = dauntless::host::method_table::resolve_native(obj, name))
+        return own(dauntless::host::method_table::call_fixed(*e, obj, args.begin(),
+                                            static_cast<Py_ssize_t>(args.size())));
+    PyObject* const n = pyhelp::intern(name);
+    std::vector<PyObject*> v;
+    v.reserve(args.size() + 1);
+    v.push_back(obj);
+    v.insert(v.end(), args.begin(), args.end());
+    return own(PyObject_VectorcallMethod(n, v.data(),
+                                         v.size() | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr));
+}
+
+// hasattr(obj, name), under Option A: an App class declaring `name` on
+// obj's MRO, else the attribute lookup.
+bool has_attr(PyObject* obj, const char* name) {
+    if (dauntless::host::method_table::resolve_native(obj, name) != nullptr) return true;
+    PyObject* const n = pyhelp::intern(name);
+    PyObject* v = nullptr;
+    const int found = lookup_attr(obj, n, &v);
+    if (found < 0) throw py::error_already_set();
+    Py_XDECREF(v);
+    return found == 1;
+}
+
+// _k1_no_fire(why, message): combat_k1_no_fire's body.
+void sdk_no_fire(const char* why, const char* message) {
+    kernel([] { dauntless::host::store_offmain::require_main("combat_k1_no_fire"); });
+    dauntless::host::kernel_session::k1_no_fire(pyhelp::intern(why), pyhelp::intern(message));
+}
+
+// _h.weapon_kind_of_class(type(obj)).
+int weapon_kind_of_class(PyObject* obj) {
+    const int k = dauntless::host::class_facts::weapon_kind(
+        reinterpret_cast<PyObject*>(Py_TYPE(obj)));
+    if (k < 0) throw py::error_already_set();
+    return k;
+}
+
+// _handle_of(value, target): value's row handle when it is a row of
+// `kind`, else REF_UNREPRESENTABLE.
+std::int64_t handle_of_kind(Host& h, PyObject* value, cb::Kind kind) {
+    Ref s = slot_of(h, value);
+    if (s.p == nullptr || other_kind(h, s.p, kind)) return cb::kRefUnrepresentable;
+    return as_handle(s.p);
+}
+
+// _sdk_leaf(weapon, kinds): the Subsystem handle of a leaf kind in
+// `kinds`, else nullopt after the counted no-fire "no_row".
+std::optional<std::int64_t> sdk_leaf(Host& h, PyObject* weapon,
+                                     std::initializer_list<int> kinds) {
+    require_configured(h);    // _require_live()
+    Ref s = slot_of(h, weapon);
+    bool refused = s.p == nullptr || other_kind(h, s.p, cb::Kind::Subsystem);
+    if (!refused) {
+        const int k = weapon_kind_of_class(weapon);
+        refused = std::find(kinds.begin(), kinds.end(), k) == kinds.end();
+    }
+    if (refused) {
+        sdk_no_fire("no_row", "a weapon with no mirror row");
+        return std::nullopt;
+    }
+    return as_handle(s.p);
+}
+
+// _weapon_ship(weapon): [ship], or [] when it climbs to none.
+Ref weapon_ship(PyObject* weapon) {
+    Ref ship = has_attr(weapon, "_climb_to_ship") ? fixed_call(weapon, "_climb_to_ship", {})
+                                                  : borrow(Py_None);
+    Ref ships = own(PyList_New(0));
+    if (ship.p != Py_None && PyList_Append(ships.p, ship.p) < 0) throw py::error_already_set();
+    return ships;
+}
+
+// combat_k1_session_entry(ships)'s clocks (the binding's native context).
+Clocks sdk_entry(Host& h, PyObject* ships) {
+    const nativectx::Scope scope(nativectx::kEngine);
+    return entry(h, [&] { return borrow(ships); });
+}
+
+// combat_k1_weapon_target(h): the weapon row's stamped `_target`.
+std::int64_t weapon_target(std::int64_t weapon) {
+    return kernel([&] { return cb::mirror().get_ref(weapon, cb::Field::_target); });
+}
+
+// combat_k1_clear_depleted(h): THE MAIN-THREAD RULE first, then a released
+// compute's refusal, then the weapon row's `_depleted` := 0.
+void clear_depleted(std::int64_t weapon) {
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) throw py::error_already_set();
+    if (main == 0)
+        throw std::runtime_error(
+            "combat_k1_clear_depleted: off the main thread (the main "
+            "thread only); nothing was written");
+    cb::refuse_during_compute("combat_k1_clear_depleted");
+    cb::mirror().set_i(weapon, cb::Field::_depleted, 0);
+}
+
+// k1_dumb_fire(tube): None.
+void sdk_dumb_fire(PyObject* tube) {
+    Host& h = host();
+    if (weapon_kind_of_class(tube) != 8) {
+        Ref blocks = own(dauntless::host::callout::call_mod(
+            "engine.appc.weapon_subsystems", "_dewarp_blocks_fire", {tube}));
+        if (!truth(blocks.p))       // the warp-in hold, as a tube's
+            fixed_call(tube, "Fire", {Py_None, Py_None});   // Fire(target=None, offset=None)
+        return;
+    }
+    const std::optional<std::int64_t> w = sdk_leaf(h, tube, {8});
+    if (!w) return;
+    Ref ships = weapon_ship(tube);
+    const Clocks c = sdk_entry(h, ships.p);
+    kernel([&] { cb::k1_kernel().begin_dumb(*w, c.now, c.use_memo, c.drift); });
+    run_session(nullptr);
+}
+
+// k1_fire(weapon, target, offset): Fire's bool.
+bool sdk_fire(PyObject* weapon, PyObject* target, PyObject* offset) {
+    Host& h = host();
+    const std::optional<std::int64_t> w = sdk_leaf(h, weapon, {5, 6, 7, 8});
+    if (!w) return false;
+    const std::int64_t th =
+        target == Py_None ? -1 : handle_of_kind(h, target, cb::Kind::Object);
+    if (th == cb::kRefUnrepresentable) {
+        sdk_no_fire("unnamed_target", "a Fire whose target the mirror cannot name");
+        return false;
+    }
+    Ref ships = weapon_ship(weapon);
+    if (target != Py_None && PyList_Append(ships.p, target) < 0) throw py::error_already_set();
+    // The cannon decision's `ship.GetTarget()` fallback (target None, no
+    // stamped _target): SDK state the mirror does not hold, read here.
+    std::optional<std::int64_t> ship_target;
+    if (target == Py_None && weapon_target(*w) == -1 && PyList_GET_SIZE(ships.p) > 0 &&
+        has_attr(PyList_GET_ITEM(ships.p, 0), "GetTarget")) {
+        Ref first = borrow(PyList_GET_ITEM(ships.p, 0));
+        Ref st = fixed_call(first.p, "GetTarget", {});
+        ship_target = st.p == Py_None ? -1 : handle_of_kind(h, st.p, cb::Kind::Object);
+    }
+    const Clocks c = sdk_entry(h, ships.p);
+    std::optional<std::array<double, 3>> xyz;
+    Ref point_cls = own(dauntless::host::callout::mod_attr("engine.appc.math", "TGPoint3"));
+    const int is_point = PyObject_IsInstance(offset, point_cls.p);
+    if (is_point < 0) throw py::error_already_set();
+    if (is_point == 1) {
+        Ref x = own(PyObject_GetAttr(offset, h.s_x));
+        Ref y = own(PyObject_GetAttr(offset, h.s_y));
+        Ref z = own(PyObject_GetAttr(offset, h.s_z));
+        xyz = std::array<double, 3>{as_double(x.p), as_double(y.p), as_double(z.p)};
+    }
+    kernel([&] {
+        cb::k1_kernel().begin_fire(*w, th, xyz, ship_target, c.now, c.use_memo, c.drift);
+    });
+    const bool fired = truth(run_session(nullptr).p);
+    if (target != Py_None && th >= 0) {
+        // The kernel wrote `_target = target` in the row only: keep the
+        // referent alive as a Python write would (OwnedRef's `_keep`; spec
+        // §3.3, the Task 7 ruling). Liveness only, never read.
+        try {
+            if (weapon_target(*w) == th) {
+                Ref d = own(PyObject_GetAttr(weapon, pyhelp::intern("__dict__")));
+                if (PyObject_SetItem(d.p, pyhelp::intern("_target_keep"), target) < 0)
+                    throw py::error_already_set();
+            }
+        } catch (py::error_already_set& e) {
+            if (!e.matches(PyExc_ValueError)) throw;   // except ValueError: pass
+        }
+    }
+    return fired;
+}
+
+// k1_can_fire(weapon): CanFire's int.
+long sdk_can_fire(PyObject* weapon) {
+    Host& h = host();
+    const std::optional<std::int64_t> w = sdk_leaf(h, weapon, {5, 6, 7, 8});
+    if (!w) return 0;
+    double now = 0.0;
+    if (weapon_kind_of_class(weapon) == 8) {
+        Ref t = own(dauntless::host::callout::call_mod("engine.appc.weapon_subsystems",
+                                                       "_game_time", {}));
+        now = as_double(t.p);
+    }
+    cb::CanFireResult r;
+    try {
+        r = kernel([&] { return cb::k1_kernel().sdk_can_fire(*w, now); });
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_ValueError)) throw;
+        PyErr_Clear();
+        sdk_no_fire("sdk_can_fire", "a CanFire the mirror cannot answer");
+        return 0;
+    }
+    if (r.clear_depleted)
+        kernel([&] { clear_depleted(*w); });   // the latch clear, in the record
+    return r.ok ? 1 : 0;
+}
+
+// The routes' bindings (tests: a non-leaf object reaches no SDK method).
+PyObject* sdk_dumb_fire_fn(PyObject*, PyObject* tube) {
+    return boundary([&]() -> PyObject* {
+        sdk_dumb_fire(tube);
+        Py_RETURN_NONE;
+    });
+}
+
+PyObject* sdk_fire_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3) {
+        PyErr_SetString(PyExc_TypeError, "combat_k1_sdk_fire(weapon, target, offset)");
+        return nullptr;
+    }
+    return boundary([&]() -> PyObject* {
+        return Py_NewRef(sdk_fire(args[0], args[1], args[2]) ? Py_True : Py_False);
+    });
+}
+
+PyObject* sdk_can_fire_fn(PyObject*, PyObject* weapon) {
+    return boundary([&]() -> PyObject* { return PyLong_FromLong(sdk_can_fire(weapon)); });
+}
+
 // ── The bindings ──────────────────────────────────────────────────────────
 
 bool arity(const char* name, Py_ssize_t nargs, Py_ssize_t want) {
@@ -9032,9 +9271,32 @@ PyMethodDef entry_def = {
     "combat_k1_session_entry", cxx_errors::meth<&entry_fn>(), METH_O,
     "combat_k1_session_entry(ships) -> (now, use_memo, drift): native_combat._k1_entry's "
     "body: the drain point, stale launches and part slots, then the clocks."};
+PyMethodDef sdk_dumb_fire_def = {
+    "combat_k1_sdk_dumb_fire", cxx_errors::meth<&sdk_dumb_fire_fn>(), METH_O,
+    "combat_k1_sdk_dumb_fire(tube): Weapon.FireDumb's route (k1_sdk_routes.h): a tube's "
+    "one-tube dumb-fire session, a non-tube's own Fire past the warp-in hold."};
+PyMethodDef sdk_fire_def = {
+    "combat_k1_sdk_fire", cxx_errors::meth<&sdk_fire_fn>(), METH_FASTCALL,
+    "combat_k1_sdk_fire(weapon, target, offset) -> bool: Fire's route (k1_sdk_routes.h): a "
+    "one-weapon native session."};
+PyMethodDef sdk_can_fire_def = {
+    "combat_k1_sdk_can_fire", cxx_errors::meth<&sdk_can_fire_fn>(), METH_O,
+    "combat_k1_sdk_can_fire(weapon) -> int: CanFire's route (k1_sdk_routes.h): the native "
+    "rule, its depleted latch cleared in the row."};
 
 }  // namespace k1session
 }  // namespace
+
+// THE SDK ROUTES' C API (k1_sdk_routes.h): weapons_native.cc's Weapon
+// methods call these directly.
+namespace dauntless::host::k1_sdk_routes {
+PyObject* dumb_fire(PyObject* tube) { return k1session::sdk_dumb_fire_fn(nullptr, tube); }
+PyObject* fire(PyObject* weapon, PyObject* target, PyObject* offset) {
+    PyObject* a[3] = {weapon, target, offset};
+    return k1session::sdk_fire_fn(nullptr, a, 3);
+}
+PyObject* can_fire(PyObject* weapon) { return k1session::sdk_can_fire_fn(nullptr, weapon); }
+}  // namespace dauntless::host::k1_sdk_routes
 
 // ── StartFiring, natively: one body, four kinds (Stage 5b B1, B2, B5, B10) ──
 // install_start_firing(cls, kind) sets `cls.StartFiring` to a C method
@@ -22440,6 +22702,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // B13).
     for (PyMethodDef* def : {&k1session::system_def, &k1session::tractor_def,
                              &k1session::run_def, &k1session::entry_def,
+                             &k1session::sdk_dumb_fire_def, &k1session::sdk_fire_def,
+                             &k1session::sdk_can_fire_def,
                              &nativectx::native_context_def, &startfire::install_def,
                              &startfire::test_kind_of_def, &firefb::counts_def,
                              &firefb::reset_def, &firefb::native_counts_def, &fireupd::make_def, &fireupd::rng_draws_def,
@@ -25118,9 +25382,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "handle (-1 None, -2 unnamed), `offset` the StartFiring "
               "offset's xyz when it is a TGPoint3, else None (the session's "
               "walk 1).");
-        // THE SDK ROUTES (k1_fire_control.h): the SDK's own weapon calls
-        // as one-weapon sessions (driven by native_combat.run_k1 like the
-        // others) and CanFire's native answer.
+        // THE SDK ROUTES' kernel steps (k1_fire_control.h): the SDK's own
+        // weapon calls as one-weapon sessions and CanFire's native answer.
+        // The routes themselves (k1_sdk_routes.h, k1session) call the
+        // kernel directly since T20 slice 20-Z2 A4; these bindings serve
+        // tests and the frozen oracle (tests/helpers/oracle_sdk_routes.py).
         m.def("combat_k1_begin_dumb",
               [](std::int64_t tube, double now, bool use_memo,
                  double drift_now) {
@@ -25158,28 +25424,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("weapon"), py::arg("now"),
               "weapon.CanFire() from the mirror: (ok, clear_depleted). "
               "ValueError when the mirror cannot answer.");
-        // CanFire's latch clear (native_combat.k1_can_fire): the weapon
-        // row's `_depleted` := 0, the deleted generic combat_set_i(h,
+        // CanFire's latch clear (THE SDK ROUTES' CanFire, k1_sdk_routes.h,
+        // calls k1session::clear_depleted itself): the weapon row's
+        // `_depleted` := 0, the deleted generic combat_set_i(h,
         // _fid("_depleted"), 0)'s write (T20 slice 20-G5b). THE MAIN-THREAD
         // RULE first (RuntimeError, nothing written), then a released
         // compute's refusal; a stale or non-Subsystem handle, or a row of
         // no energy weapon, is the mirror's ValueError.
         m.def("combat_k1_clear_depleted",
-              [](std::int64_t weapon) {
-                  const int main = dauntless::host::store_offmain::on_main_thread();
-                  if (main < 0) throw py::error_already_set();
-                  if (main == 0)
-                      throw std::runtime_error(
-                          "combat_k1_clear_depleted: off the main thread (the main "
-                          "thread only); nothing was written");
-                  cb::refuse_during_compute("combat_k1_clear_depleted");
-                  cb::mirror().set_i(weapon, cb::Field::_depleted, 0);
-              },
+              [](std::int64_t weapon) { k1session::clear_depleted(weapon); },
               py::arg("weapon"),
               "CanFire's latch clear: the weapon row's `_depleted` 0. The main "
               "thread only.");
-        // weapon.Fire's reads of the weapon row's stamped target
-        // (native_combat.k1_fire): its `_target` as an int, the deleted
+        // weapon.Fire's read of the weapon row's stamped target (THE SDK
+        // ROUTES' Fire, k1_sdk_routes.h, reads it in C; this binding serves
+        // tests): its `_target` as an int, the deleted
         // generic combat_get_ref(h, _fid("_target"))'s read (T20 slice
         // 20-G5b): a handle, -1 none (or a referent whose row is gone), -2
         // a referent the mirror cannot name. A stale or non-Subsystem
