@@ -47,6 +47,14 @@ struct Counts {
 };
 Counts g_counts;
 
+// THE WALK COUNTS (collision_stops.h).
+struct WalkCounts {
+    std::int64_t native_frames = 0;
+    std::int64_t impacts = 0;
+    std::int64_t grinds = 0;
+};
+WalkCounts g_walk;
+
 // sys.modules[name] (imported only when absent; sys_module.h): the module
 // a callout is looked up on at its call.
 py::object module(const char* name) { return sys_module(name); }
@@ -57,8 +65,8 @@ PyObject* item(PyObject* d, const char* key) {
     return v;
 }
 
-// `d[key] += 1` (native_collisions._counts, native_combat._dmg_counts): any
-// mapping, as the Python statement takes it (C-m3).
+// `d[key] += 1` (native_combat._dmg_counts): any mapping, as the Python
+// statement takes it (C-m3).
 void bump(PyObject* d, const char* key) {
     const py::object m = py::reinterpret_borrow<py::object>(d);
     const py::object v = m[key];
@@ -536,13 +544,6 @@ py::list run(const py::object& dt, const py::object& si,
     Env e{si.ptr(), module("engine.appc.native_collisions"),
           module("engine.appc.collisions"),
           module("engine.appc.debris_chunk").attr("DebrisChunk")};
-    PyObject* counts =
-        PyDict_GetItemString(PyModule_GetDict(e.nc_mod.ptr()), "_counts");
-    if (counts == nullptr) {
-        PyErr_SetString(PyExc_NameError, "native_collisions._counts");
-        throw py::error_already_set();
-    }
-    const py::object keep_counts = py::reinterpret_borrow<py::object>(counts);
     py::list hits;
     for (;;) {
         const std::optional<cb::CollRecord> r = coll_next_step();
@@ -550,10 +551,10 @@ py::list run(const py::object& dt, const py::object& si,
         const py::object a = objects[py::int_(r->i)];
         const py::object b = objects[py::int_(r->k)];
         if (r->kind == cb::kCollImpact) {
-            bump(counts, "impacts");
+            ++g_walk.impacts;
             hits.append(impact(*r, a.ptr(), b.ptr(), e));
         } else {   // kCollGrind: the walk has no other stop
-            bump(counts, "grinds");
+            ++g_walk.grinds;
             grind(*r, a.ptr(), b.ptr(), e);
         }
     }
@@ -561,6 +562,8 @@ py::list run(const py::object& dt, const py::object& si,
 }
 
 }  // namespace
+
+void count_native_frame() { ++g_walk.native_frames; }
 
 py::dict record_dict(const cb::CollRecord& r) {
     py::dict d;
@@ -609,6 +612,36 @@ void install(py::module_& m) {
           "native_combat.apply_hit's Python, view offsets read through "
           "frames.py, since the last collisions_reset_stop_counts.");
     m.def("collisions_reset_stop_counts", [] { g_counts = Counts{}; });
+    m.def("collisions_counts",
+          [] {
+              // Every counter copied before anything is built (CPA-66): a
+              // collection the build makes may run a reset.
+              const WalkCounts walk = g_walk;
+              const cb::CollRefusals got = cb::collision_step().refusals();
+              std::int64_t asks = 0;
+              for (const auto& [why, n] : got.pairs) asks += n;
+              py::dict reasons;
+              for (const auto& [why, n] : got.pairs) reasons[py::str(why)] = n;
+              py::dict d;
+              d["native_frames"] = walk.native_frames;
+              d["python_frames"] = got.snapshot_frames;
+              d["impacts"] = walk.impacts;
+              d["grinds"] = walk.grinds;
+              d["asks"] = asks;
+              d["ask_reasons"] = reasons;
+              return d;
+          },
+          "native_collisions.counts(): {'native_frames', 'python_frames', "
+          "'impacts', 'grinds', 'asks', 'ask_reasons'} since the last resets "
+          "(THE WALK COUNTS and the step's refusals; collision_stops.h).");
+    m.def("collisions_reset_counts",
+          [] {
+              store_offmain::require_main("collisions_reset_counts");
+              cb::refuse_during_compute("collisions_reset_counts");
+              g_walk = WalkCounts{};
+          },
+          "Zero THE WALK COUNTS (native_collisions.reset_counts); main "
+          "thread first, never inside a released compute.");
 }
 
 }  // namespace dauntless::host::collision_stops

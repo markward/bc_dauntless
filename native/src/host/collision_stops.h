@@ -21,7 +21,7 @@
 // they changed (SDK-forced; ruling 4: posts stay callouts, never effect-
 // queue kinds). `objects` is the roster combat_coll_roster returned (a
 // record's i / k index it). Per stop, by kind:
-//   IMPACT  native_collisions._counts["impacts"] += 1; the points (below);
+//   IMPACT  THE WALK COUNTS' impacts += 1 (below); the points (below);
 //           then the CALLOUTS, each looked up BY NAME on engine.appc.
 //           collisions at its call (a patched one is called):
 //             _emit_planet_collision(a, b);
@@ -30,7 +30,7 @@
 //               _emit_object_collision(a, b, contact, abs(j), b_offset);
 //           then, A before B, each movable side's HULL TRACE and DAMAGE
 //           ENTRY (below); the hit (a, b, contact, v_rel) joins the result.
-//   GRIND   native_collisions._counts["grinds"] += 1; the trace and damage
+//   GRIND   THE WALK COUNTS' grinds += 1; the trace and damage
 //           per movable side (grind arguments), no event, no hit.
 // (`dt` is the binding's signature only: the deleted ASK stop's argument.)
 // A raise out of a callout (or the damage) propagates, as it did from the
@@ -111,8 +111,24 @@
 //      anything else raises;
 //   5. step_memo.forget() again, also when the entry raised.
 //
+// THE WALK COUNTS (T20 slice 20-Z2 A3, decision J-4 (a); what was
+// native_collisions._counts, bumped by name): native_frames (a frame whose
+// snapshot took every body: counted by combat_coll_begin through
+// count_native_frame), impacts and grinds (counted at each stop). C ints,
+// written on the stage's thread with the GIL held; read whole, with the
+// step's refusals, by collisions_counts.
+//
 // Bindings (install):
 //   collisions_run(dt, ship_instances, objects) -> [(a, b, contact, v_rel)]
+//   collisions_counts() -> {"native_frames", "python_frames", "impacts",
+//                           "grinds", "asks", "ask_reasons"}: native_
+//                           collisions.counts()'s recorded key set, in its
+//                           order (CC-6): THE WALK COUNTS and the step's
+//                           refusals (combat_coll_refusals: python_frames,
+//                           asks = the sum of ask_reasons), every counter
+//                           copied before anything is built (CPA-66)
+//   collisions_reset_counts()  THE WALK COUNTS zeroed; main thread first,
+//                              never inside a released compute
 //   collisions_stop_counts() -> {"python_entry": n, "python_view": n}
 //                               since the last collisions_reset_stop_counts
 //   collisions_reset_stop_counts()
@@ -148,6 +164,10 @@ std::optional<dauntless::combat::CollRecord> coll_next_step();
 PyObject* apply_hit_native(const dauntless::combat::HitInput& in,
                            const dauntless::combat::DamageContext& dc,
                            PyObject* target, PyObject* source, PyObject* ctx);
+
+// THE WALK COUNTS: a frame whose snapshot took every body (combat_coll_
+// begin, host_bindings.cc).
+void count_native_frame();
 
 // A stop as the combat_coll_next binding returns it (tests).
 pybind11::dict record_dict(const dauntless::combat::CollRecord& r);

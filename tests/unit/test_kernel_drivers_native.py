@@ -221,6 +221,8 @@ OFF_MAIN = [
     ("register_set_push_observer",
      lambda: _h.register_set_push_observer(None)),
     ("combat_k1_no_fire", lambda: _h.combat_k1_no_fire("no_row", "door")),
+    # (T20 slice 20-Z2 A3) THE WALK COUNTS' reset (collision_stops.h).
+    ("collisions_reset_counts", lambda: _h.collisions_reset_counts()),
 ]
 
 
@@ -452,6 +454,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     nc.drain()
     refusals = _h.combat_coll_refusals()
     assert refusals == (1, {collision_refusal_scene.DUCK_WHY: 1})
+    # THE WALK COUNTS armed by the same scene (its pair-refused frame took
+    # every body: a native frame; the reset door would zero it; 20-Z2 A3).
+    walk = _h.collisions_counts()
+    assert walk["native_frames"] >= 1
     # THE APPLY OBSERVER armed (its door would replace it).
     _h.offmain_set_apply_observer(_armed_observer)
     armed = {"cache_version": 3, "k2_sent": 1, "k3_sent": None,
@@ -590,7 +596,9 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert _h.combat_dump(_armed_parts.h)["art_detached"] == ["stale"]
     assert _facts_read() == facts
     assert _h.combat_coll_refusals() == refusals
+    assert _h.collisions_counts() == walk
     _h.combat_coll_reset_refusals()
+    _h.collisions_reset_counts()
     assert _h.offmain_set_apply_observer(None) is _armed_observer
     _h.test_k4_mark([])
     _h.test_part_state(forget_test_writes=True)

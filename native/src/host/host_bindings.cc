@@ -26136,6 +26136,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                               std::move(roster), std::move(frames), k, dt,
                               resolve_pairs, npc_shields_off, player);
                       });
+                  // THE WALK COUNTS (collision_stops.h): a frame whose
+                  // snapshot took every body (the deleted Python's `if not
+                  // failed: _counts["native_frames"] += 1`).
+                  if (failed.empty())
+                      dauntless::host::collision_stops::count_native_frame();
                   py::list out;
                   for (const cb::SnapshotFailure& f : failed)
                       out.append(py::make_tuple(f.index, f.why));

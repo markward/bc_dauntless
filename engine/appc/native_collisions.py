@@ -94,10 +94,11 @@ collision fallback and no ASK path; collision_step.h):
 The counts keep their recorded key set (Ruling T20-23, decision J-4 (a):
 the collision vectors dump ``counts()`` whole in every case's tail), so the
 names are the old ones: ``python_frames`` and ``asks`` / ``ask_reasons``
-now count refusals. The two refusal counters are C
-(``_dauntless_host.combat_coll_refusals``); ``native_frames``, ``impacts``
-and ``grinds`` are this module's (the C stop loop bumps the last two by
-name).
+now count refusals. Every counter is C (T20 slice 20-Z2 A3): the refusals
+(``_dauntless_host.combat_coll_refusals``) and THE WALK COUNTS
+(native_frames, counted by ``combat_coll_begin``; impacts and grinds, by
+the C stop loop: native/src/host/collision_stops.h), read whole by
+``_dauntless_host.collisions_counts``.
 """
 from __future__ import annotations
 
@@ -105,10 +106,6 @@ import sys
 
 IMPACT, GRIND = 1, 2
 
-#: The Python half of counts(): the frames with no refused snapshot body,
-#: the impacts and the grinds (the C stop loop bumps the last two by name).
-_COUNT_KEYS = ("native_frames", "impacts", "grinds")
-_counts: dict = {k: 0 for k in _COUNT_KEYS}
 #: Roster entries refused, by reason (module docstring): "no_row".
 _refusals: dict = {"no_row": 0}
 _logged: set = set()
@@ -117,15 +114,9 @@ _logged: set = set()
 def counts() -> dict:
     """{"native_frames", "python_frames", "impacts", "grinds", "asks",
     "ask_reasons"} since the last reset_counts (module docstring: the
-    refusal counters keep the old names)."""
+    refusal counters keep the old names): one C read."""
     from engine.appc import native_combat as nc
-    snapshot_frames, reasons = nc._h.combat_coll_refusals()
-    return {"native_frames": _counts["native_frames"],
-            "python_frames": snapshot_frames,
-            "impacts": _counts["impacts"],
-            "grinds": _counts["grinds"],
-            "asks": sum(reasons.values()),
-            "ask_reasons": reasons}
+    return nc._h.collisions_counts()
 
 
 def refusals() -> dict:
@@ -157,11 +148,10 @@ def stop_counts() -> dict:
 
 
 def reset_counts() -> None:
-    for k in _COUNT_KEYS:
-        _counts[k] = 0
     for k in _refusals:
         _refusals[k] = 0
     from engine.appc import native_combat as nc
+    nc._h.collisions_reset_counts()
     nc._h.combat_coll_reset_refusals()
     nc._h.combat_coll_reset_frame_skips()
     nc._h.collisions_reset_stop_counts()
@@ -252,13 +242,12 @@ def tick(dt: float, ship_instances=None) -> list:
         failed = h.combat_coll_begin(
             float(dt), not disable_collisions_active(), npc_off, player)
         # A body the native snapshot cannot take is left out of this frame
-        # (counted in C, python_frames); the rest of the frame runs.
+        # (counted in C, python_frames; a frame with none counted in C,
+        # native_frames); the rest of the frame runs.
         for _i, why in failed:
             _log_once(("snapshot", why),
                       "a body the native snapshot cannot take (%s): left "
                       "out of this frame" % why)
-        if not failed:
-            _counts["native_frames"] += 1
         # The stops, natively (Stage 11+12 Task C4): each segment released,
         # each stop's callouts, traces and damage entries in C. A pair the
         # walk cannot decide is refused inside it (counted in C, asks).

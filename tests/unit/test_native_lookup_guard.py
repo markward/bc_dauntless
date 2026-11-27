@@ -1762,14 +1762,14 @@ _KERNEL_SITE_FLOORS = {
     # THE COLLISION WALK'S STOPS (collision_stops.h): the presentation and
     # step-memo reads, the developer flag's module, the damage entry's
     # module reads (native_combat._require_live / _dmg_no_row, the current
-    # game, combat, effect_queue, the cheats), the three SDK event callouts
-    # and native_collisions._counts by name (the stop loop's impacts /
-    # grinds). (T20 slice 20-J: the ASK stop's native_collisions._ask by
+    # game, combat, effect_queue, the cheats) and the three SDK event
+    # callouts. (T20 slice 20-J: the ASK stop's native_collisions._ask by
     # name left with the ASK path; a refused pair never stops here.)
     # (T20 slice 20-Z: native_combat._enabled / available / _log_once /
     # _queued_push_raised by name left: THE LIVE FLAG, row_register.h, and
-    # THE ONCE TABLE, dev_log.h, are read in C.)
-    "native/src/host/collision_stops.cc": (37, 0),
+    # THE ONCE TABLE, dev_log.h, are read in C.) (T20 slice 20-Z2 A3:
+    # native_collisions._counts by name left: THE WALK COUNTS are C.)
+    "native/src/host/collision_stops.cc": (36, 0),
     # THE SDK COLLISION DOORS (T20 slice 20-J, collision_doors.h): the
     # keyless refusal, engine.appc.collision_state._refuse by name
     # (callout.h). (objects_native.cc's two collision_state.set_collisions_on
