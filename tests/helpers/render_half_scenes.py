@@ -484,7 +484,7 @@ def _note_handles(w):
     from engine.appc import native_combat
     w.handles = {}
     for obj in list(w.labels._held):
-        h = native_combat._slot_of(obj)
+        h = native_combat._h.handle_of(obj)
         if type(h) is int:
             w.handles[h] = w.labels.get(obj)
         xf = obj.__dict__.get("_xform")
@@ -493,7 +493,7 @@ def _note_handles(w):
     from engine.systems import frames
     view = frames.viewing_set()
     if view is not None:
-        h = native_combat._slot_of(view)
+        h = native_combat._h.handle_of(view)
         if type(h) is int:
             w.handles[h] = "view"
     w.handles[-1] = None

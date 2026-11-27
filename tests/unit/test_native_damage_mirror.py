@@ -211,12 +211,12 @@ def test_hurtable_and_the_class_flags_are_mirrored():
     ship.SetHurtable(0)
     assert _row(ship)["_hurtable"] == 0
     assert _row(ship)["is_ship_class"] == 1
-    assert _row(ship.GetSensorSubsystem())["dmg_class"] == nc.DMG_LEAF
-    assert _row(ship.GetShields())["dmg_class"] == nc.DMG_LEAF
+    assert _row(ship.GetSensorSubsystem())["dmg_class"] == 0
+    assert _row(ship.GetShields())["dmg_class"] == 0
     system = ws.PhaserSystem("Phasers")
-    assert _row(system)["dmg_class"] == nc.DMG_AGGREGATE
+    assert _row(system)["dmg_class"] == 1
     tube = ws.TorpedoTube("Tube")
-    assert _row(tube)["dmg_class"] == nc.DMG_LEAF
+    assert _row(tube)["dmg_class"] == 0
 
 
 def test_a_class_overriding_the_chain_is_not_flagged():
@@ -226,7 +226,7 @@ def test_a_class_overriding_the_chain_is_not_flagged():
     class Patched(ShipSubsystem):
         def GetConditionPercentage(self):
             return 0.5
-    assert _row(Patched("odd"))["dmg_class"] == nc.DMG_LEAF
+    assert _row(Patched("odd"))["dmg_class"] == 0
 
 
 # ── What K2 and K3 read to apply a hit in the kernel (native damage Task 4) ──

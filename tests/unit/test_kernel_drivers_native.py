@@ -287,7 +287,7 @@ def _armed_marks():
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     _armed_marks.ship = ship          # released at the test's end
-    _h.test_k4_mark([nc.slot(ship)])
+    _h.test_k4_mark([nc._h.handle_of(ship)])
     return _h.test_k4_marked()
 
 
@@ -300,7 +300,7 @@ def _armed_parts():
     from tests.helpers import art_members
     ship = ShipClass()
     art_members.set_leaf(ship, "birdofprey")
-    h = nc.slot(ship)
+    h = nc._h.handle_of(ship)
     _armed_parts.ship, _armed_parts.h = ship, h   # released at the test's end
     nc.resolve_stale_part_slots([ship])            # stamped, swept
     _h.test_part_state(set_slot_names={h: ("armed",)}, add_pending=h)
@@ -347,7 +347,7 @@ def _unscanned_player():
     pset.AddObjectToSet(ship, "OffMainPlayer")
     _unscanned_player.player = ship   # released at the test's end
     _unscanned_player.set = pset
-    assert nc._slot_of(pset) not in _h.test_step_state()["step"].sets
+    assert nc._h.handle_of(pset) not in _h.test_step_state()["step"].sets
 
 
 def _armed_explosion_skip(monkeypatch):
@@ -372,7 +372,7 @@ def _armed_explosion_skip(monkeypatch):
     explosion_lights.advance(1.0 / 60.0)
     _h.vfx_take_explosion_skips()
     got = _h.combat_torpedo_feed({
-        "view": nc._slot_of(view), "origin": (0.0, 0.0, 0.0),
+        "view": nc._h.handle_of(view), "origin": (0.0, 0.0, 0.0),
         "brightness": 1.0, "light_radius_scale": 1.0, "light_intensity": 1.0,
         "fade_start": 1.0, "cull": 2.0, "eye": None, "expected_rows": 0})
     assert got[:2] == (0, 0), got

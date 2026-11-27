@@ -34,7 +34,7 @@ def _hx(t):
 
 
 def _handle(s):
-    h = nc._slot_of(s)
+    h = nc._h.handle_of(s)
     assert type(h) is int and h >= 0, "premise: the set has a row"
     return h
 

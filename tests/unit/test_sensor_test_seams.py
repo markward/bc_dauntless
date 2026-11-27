@@ -65,7 +65,7 @@ def _pair(distance=100.0):
 
 
 def _latched(a, b):
-    return _h.sensor_kernel_latched(nc.slot(a), nc.slot(b))
+    return _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b))
 
 
 @contextlib.contextmanager
@@ -139,7 +139,7 @@ def test_the_override_does_not_follow_an_object_to_a_new_row():
     _h.sensor_test_set_local_concealment(b, 0.5)
     assert sd.concealment_at(b) == 0.5              # the twin: it was set
     forget_row(c)
-    assert nc.slot(b) is not None
+    assert nc._h.handle_of(b) is not None
     assert sd.concealment_at(b) == 0.0
     _h.sensor_test_set_local_concealment(b, 0.25)
     assert sd.concealment_at(b) == 0.25
@@ -229,13 +229,13 @@ def test_a_handed_in_sample_is_not_taken_again():
 
 def test_a_query_the_kernel_cannot_answer_is_not_counted():
     _s, a, b = _pair()
-    stale = nc.slot(b)
+    stale = nc._h.handle_of(b)
     forget_row(b)
     before = _h.sensor_query_counts()
     with pytest.raises(ValueError):
         _h.sensor_kernel_concealment_at(stale, 0.0)
     with pytest.raises(ValueError):
-        _h.sensor_kernel_can_detect(nc.slot(a), stale, 0.0, False)
+        _h.sensor_kernel_can_detect(nc._h.handle_of(a), stale, 0.0, False)
     # can_detect asked the observer's range before it met the stale target.
     assert _delta(before) in ({}, {"effective_sensor_range": 1})
     assert "can_detect" not in _delta(before)
@@ -289,5 +289,5 @@ def test_the_value_is_converted_before_the_row_is_read():
     with pytest.raises(ValueError) as e:
         _h.sensor_test_set_local_concealment(b, _Wipes())
     assert "no Object row" in str(e.value)
-    assert nc.slot(b) is None
+    assert nc._h.handle_of(b) is None
     assert sd.concealment_at(a) == 0.0

@@ -282,7 +282,7 @@ def test_the_ship_handles_are_read_before_the_part_resolve(scene, nexts,
     def resolve(ships, *a, **kw):
         if not given and _h.test_part_resolve_sites()["k2"] > k2_start:
             _h.native_register(late, "Object")      # K2's resolve: the row
-            given.append(nc.slot(late))
+            given.append(nc._h.handle_of(late))
         return real(ships, *a, **kw)
     driver_hooks.hook(monkeypatch, "parts.resolve_stale", resolve)
     scene.tick()

@@ -31,6 +31,7 @@ import _dauntless_host as _h
 from _dauntless_host import handle_of
 
 from engine.appc import native_combat as nc
+from tests.helpers.oracle_k1_glue import _k1_clocks as _glue_clocks
 from tests.helpers import driver_hooks, main_thread, once_log
 from tests.helpers.live_flag import LIVE
 
@@ -278,7 +279,7 @@ def test_a_boundary_drain_an_open_session_stops_logs_the_four_values(
     applied = []
     driver_hooks.hook(monkeypatch, "drain.applied", lambda: applied.append(1))
     h = _dead_object()
-    t, use_memo, drift = nc._k1_clocks()
+    t, use_memo, drift = _glue_clocks()
     # K0 1, K1 depth 2, K2 0, K3 1, then K3 0: every value in the wrong
     # place is seen in one of the two lines.
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
@@ -329,12 +330,17 @@ def test_the_session_check_reads_the_live_flag(monkeypatch):
 
 
 def test_nothing_pending_returns_before_the_session_check(monkeypatch):
-    asked = []
-    monkeypatch.setattr(nc, "available", lambda: (asked.append(1), True)[1])
-    applied = []
+    """Nothing pending: the drain returns before its session check (an open
+    K0 session would otherwise be seen and, at a boundary, logged)."""
+    applied, logged = [], []
     driver_hooks.hook(monkeypatch, "drain.applied", lambda: applied.append(1))
-    nc.drain()
-    assert asked == [] and applied == []
+    once_log.observe(monkeypatch, lambda key, msg: logged.append(key))
+    _h.combat_k0_begin([], 0.0, 0.0)
+    try:
+        nc.drain(boundary=True)
+    finally:
+        _h.combat_k0_abandon()
+    assert logged == [] and applied == []
 
 
 def test_the_applied_hook_runs_past_the_session_check_before_the_frees(

@@ -70,7 +70,7 @@ def _want(m):
     each key's live Object row (-1 for none)."""
     out = []
     for k, v in dict.items(m):
-        h = nc.slot(k)
+        h = nc._h.handle_of(k)
         out.append((-1 if h is None or not row_read.live(h) else h, v))
     return out
 

@@ -312,7 +312,6 @@ def host_calls(monkeypatch):
     monkeypatch.setattr(ai, "_h", rec)
     yield rec
     monkeypatch.undo()
-    nc._forget_available()
 
 
 def _probe_module(monkeypatch, cls_name="_B5Probe"):

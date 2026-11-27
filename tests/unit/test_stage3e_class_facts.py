@@ -347,7 +347,7 @@ def test_torpedo_still_registers_row_less():
     from engine.appc.projectiles import Torpedo
     torp = Torpedo()
     assert handle_of(torp) is None
-    assert nc.slot(torp) is None
+    assert nc._h.handle_of(torp) is None
 
 
 # ── Stage 4b Task 7: the guard that replaces the reader contracts ───────────

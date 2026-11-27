@@ -1134,7 +1134,7 @@ def _scan_world(mp, tag):
 
 def _verdict(w):
     """The driver's per-ship read: each ship's Object handle."""
-    return nc._k2_ship_handles(w.order)
+    return _h.combat_k2_scan_rows(w.order, nc._kind("Object"), nc._KIND_SHIFT)
 
 
 def test_a_bank_with_no_subsystem_row_is_refused_alone(monkeypatch):
@@ -1146,7 +1146,7 @@ def test_a_bank_with_no_subsystem_row_is_refused_alone(monkeypatch):
         try:
             g = w.ships["Galaxy"]
             forget_row(g.GetPhaserSystem().GetWeapon(1))
-            assert _verdict(w) == [nc.slot(s) for s in w.order]
+            assert _verdict(w) == [nc._h.handle_of(s) for s in w.order]
         finally:
             w.close()
 
@@ -1233,7 +1233,7 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             g.GetPhaserSystem().StartFiring(v)
             v.GetPhaserSystem().StartFiring(g)
             w.tick()
-            assert _scan_rows(w.order) == [nc.slot(s) for s in w.order]
+            assert _scan_rows(w.order) == [nc._h.handle_of(s) for s in w.order]
             w.ships["SubBank"].GetPhaserSystem().AddChildSubsystem(
                 SubBank("Extra"))
             w.ships["SubSystem"].SetPhaserSystem(SubSystem("Phasers"))
@@ -1256,16 +1256,16 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             bare = App.ShipClass_Create("Bare")
             w.set.AddObjectToSet(bare, "Bare")
             bare.SetPhaserSystem(None)
-            assert _h.combat_dump(nc.slot(bare))["_phaser_system"] == -1
+            assert _h.combat_dump(nc._h.handle_of(bare))["_phaser_system"] == -1
             # A bare ship never registered: ShipClass_Create's slot setters
             # refuse a ship with no native record (C runtime phase 2 Task 13).
             norow = _unregistered(mp, lambda: App.ShipClass())
             ships = w.order + [bare, norow]
 
             handles = _scan_rows(ships)
-            assert handles == [nc.slot(s) for s in w.order] + [
-                nc.slot(bare), nc.REF_NONE], handles
-            assert nc._k2_ship_handles(ships) == handles
+            assert handles == [nc._h.handle_of(s) for s in w.order] + [
+                nc._h.handle_of(bare), nc.REF_NONE], handles
+            assert _h.combat_k2_scan_rows(ships, nc._kind("Object"), nc._KIND_SHIFT) == handles
         finally:
             w.close()
 
@@ -1287,7 +1287,7 @@ def test_a_rowless_bank_keeps_its_place(monkeypatch):
             assert list(after[:1]) + list(after[2:]) == [
                 handle_of(system.GetWeapon(i))
                 for i in range(n) if i != 1]
-            assert _verdict(w) == [nc.slot(s) for s in w.order]
+            assert _verdict(w) == [nc._h.handle_of(s) for s in w.order]
         finally:
             w.close()
 

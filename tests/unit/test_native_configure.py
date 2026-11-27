@@ -52,7 +52,7 @@ class _Without:
 def test_missing_binding_raises_at_configure(monkeypatch):
     nc._unconfigure()
     monkeypatch.setattr(nc, "_h", _Without(_h, "combat_k1_begin_tractor"))
-    assert not nc.available()
+    assert not (not nc.missing_bindings())
     with pytest.raises(RuntimeError,
                        match="stale build.*combat_k1_begin_tractor"):
         nc.configure({})
@@ -165,8 +165,8 @@ def test_lock_latch_has_one_owner():
     s = ncd._set()
     a, b = ncd._ship(s, "A", 0.0), ncd._bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
-    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is True
-    _h.sensor_kernel_set_latched(nc.slot(a), nc.slot(b), False)
+    assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
+    _h.sensor_kernel_set_latched(nc._h.handle_of(a), nc._h.handle_of(b), False)
     assert sd._latched(a, b) is False
 
 

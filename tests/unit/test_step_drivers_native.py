@@ -266,8 +266,8 @@ def test_forget_rows_forgets_the_k4_marks():
     forgotten (combat_k4_forget_marks: no row written)."""
     from engine.appc.ships import ShipClass
     ship = ShipClass()
-    _h.test_k4_mark([nc.slot(ship)])
-    assert _h.test_k4_marked() == [nc.slot(ship)]
+    _h.test_k4_mark([nc._h.handle_of(ship)])
+    assert _h.test_k4_marked() == [nc._h.handle_of(ship)]
     nc.forget_rows()
     assert _h.test_k4_marked() == []
     nc.configure({})
@@ -282,7 +282,7 @@ def test_a_k4_marks_read_is_the_record_before_any_python_runs():
     answer."""
     from engine.appc.ships import ShipClass
     ships = [ShipClass() for _ in range(3)]
-    _h.test_k4_mark([nc.slot(s) for s in ships])
+    _h.test_k4_mark([nc._h.handle_of(s) for s in ships])
     was = _h.test_k4_marked()
     assert len(was) == 3
     ran = []

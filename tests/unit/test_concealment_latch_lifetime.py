@@ -47,7 +47,7 @@ def _latched_pairs(*ships) -> int:
     `ships` is in."""
     pairs = set()
     for ship in ships:
-        pairs.update(map(tuple, _h.sensor_kernel_latch_pairs(nc.slot(ship))))
+        pairs.update(map(tuple, _h.sensor_kernel_latch_pairs(nc._h.handle_of(ship))))
     return len(pairs)
 
 

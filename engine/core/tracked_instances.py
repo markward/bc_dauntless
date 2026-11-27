@@ -21,7 +21,7 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.2 A1,
 every mutating door (``__setitem__``, ``__delitem__``, ``pop``, ``popitem``,
 ``clear``, ``update``, ``setdefault``, ``|=``) writes ``obj_iid`` on the
 Object row of each key it touches that has one (``_h.object_set_iid``, the
-object family's setter: T20 slice 20-G5a; ``native_combat.slot``; a
+object family's setter: T20 slice 20-G5a; ``_object_handle``; a
 row-less key is kept in the map and written nowhere). At most one owner is
 live: constructing a new one clears every iid the previous owner wrote
 (whether or not that map is still alive), then writes its own items. So the
@@ -92,12 +92,21 @@ def _code(value) -> int:
     return -2
 
 
+def _object_handle(nc, key):
+    """`key`'s Object row handle, or None (no row, or a row of another
+    kind): the deleted native_combat.slot's rule (T20 slice 20-Z)."""
+    h = nc._h.handle_of(key)
+    if h is None or (h >> nc._KIND_SHIFT) != nc._kind("Object"):
+        return None
+    return h
+
+
 def _write(key, value=_MISSING) -> None:
     """`key`'s door: its row iid := the code of `value` (-1 when `key`
     left the map: `value` missing), when `key` has an Object row; and the
     render roster's set (or drop) of `key`."""
     nc = _nc()
-    h = nc.slot(key)
+    h = _object_handle(nc, key)
     code = -1 if value is _MISSING else _code(value)
     if h is not None:
         nc._h.object_set_iid(h, code)
@@ -257,7 +266,7 @@ class TrackedInstances(dict):
         items = list(dict.items(self))
         nc = _nc()
         for key, _value in items:
-            h = nc.slot(key)
+            h = _object_handle(nc, key)
             if h is not None:
                 nc._h.object_set_iid(h, -1)
                 _written.discard(h)

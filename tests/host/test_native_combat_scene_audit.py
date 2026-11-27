@@ -28,7 +28,7 @@ def _run(monkeypatch):
     if not galaxy.is_file():
         pytest.skip("BC assets not available")
     from engine.appc import native_combat
-    if not native_combat.available():
+    if not (not native_combat.missing_bindings()):
         pytest.skip("native combat bindings not built")
     monkeypatch.setenv("OPEN_STBC_HOST_HEADLESS", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "16")

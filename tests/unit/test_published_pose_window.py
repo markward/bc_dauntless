@@ -280,7 +280,7 @@ def synthetic():
 
 
 def _publish(nc, *ships):
-    _h.combat_motion_publish([nc.slot(s) for s in ships], 1)
+    _h.combat_motion_publish([nc._h.handle_of(s) for s in ships], 1)
     assert _h.combat_motion_published_open()
 
 
@@ -306,7 +306,7 @@ def test_mid_combat_teleport_k4_reads_published(synthetic):
         assert scan.ok
         assert [id(x) for x in scan.ships] == [id(x) for x in ships]
         # max_count 2: the player's slot and the nearest other ship's.
-        idx, refused = _h.combat_k4_eligible(nc.slot(player), 2,
+        idx, refused = _h.combat_k4_eligible(nc._h.handle_of(player), 2,
                                              de.PROX_WEIGHT, de.SIZE_WEIGHT)
         assert refused is None
         return idx
@@ -336,7 +336,7 @@ def test_mid_combat_teleport_can_detect_reads_published(synthetic):
     obs, tgt = ships
 
     def detects():
-        return _h.sensor_kernel_can_detect(nc.slot(obs), nc.slot(tgt), 0.0, False,
+        return _h.sensor_kernel_can_detect(nc._h.handle_of(obs), nc._h.handle_of(tgt), 0.0, False,
                                     apply_concealment=False)
     assert detects()                # the scene detects at 100 GU
     _publish(nc, *ships)

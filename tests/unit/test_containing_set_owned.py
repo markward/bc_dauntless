@@ -95,9 +95,9 @@ def test_the_door_writes_the_row():
     ship = ShipClass_Create("Door")
     assert _row(ship) == -1
     a.AddObjectToSet(ship, "Door")
-    assert _row(ship) == nc._slot_of(a)
+    assert _row(ship) == nc._h.handle_of(a)
     b.AddObjectToSet(ship, "Door")
-    assert _row(ship) == nc._slot_of(b)
+    assert _row(ship) == nc._h.handle_of(b)
     b.RemoveObjectFromSet("Door")
     assert _row(ship) == -1
     assert ship.GetContainingSet() is None
@@ -131,7 +131,7 @@ def test_a_re_add_from_an_exit_handler_wins():
             b.AddObjectToSet(ship, "Mover")
     a.subscribe(handler)
     a.RemoveObjectFromSet("Mover")
-    assert _row(ship) == nc._slot_of(b)
+    assert _row(ship) == nc._h.handle_of(b)
     assert ship.GetContainingSet() is b
 
 
@@ -150,11 +150,11 @@ def test_an_off_main_write_is_refused_every_time():
             out = _on_thread(write)
             assert isinstance(out.get("error"), RuntimeError), out
             assert "main thread" in str(out["error"]), out
-            assert _row(ship) == nc._slot_of(a)
+            assert _row(ship) == nc._h.handle_of(a)
             assert ship.GetContainingSet() is a
             assert ship.__dict__[_KEEP] is a
     obj_members.set_containing_set(ship, b)
-    assert _row(ship) == nc._slot_of(b)
+    assert _row(ship) == nc._h.handle_of(b)
     assert ship.GetContainingSet() is b
 
 
@@ -165,7 +165,7 @@ def test_torpedos_set_door_writes_the_record():
     from engine.appc.projectiles import Torpedo
     assert "_containing_set" not in Torpedo.__dict__  # owned-guard: class
     t = Torpedo()
-    assert nc._slot_of(t) is None           # row-less by design
+    assert nc._h.handle_of(t) is None           # row-less by design
     s = _set("TorpSet")
     obj_members.set_containing_set(t, s)
     assert t.GetContainingSet() is s
@@ -177,7 +177,7 @@ def test_forget_rows_parks_it():
     s.AddObjectToSet(ship, "Handed")
     forget_row(ship)
     d = ship.__dict__
-    assert nc.slot(ship) is None
+    assert nc._h.handle_of(ship) is None
     assert "_containing_set" not in d   # owned-guard: no hand-back
     assert d[_KEEP] is s                # the keep stays
     assert _h.object_members(ship)["row"] is False
@@ -200,13 +200,13 @@ def test_k4_player_frame_reads_the_row(monkeypatch):
     try:
         st = nc.step_scan()
         assert all(o is not player for o in st.ships)
-        assert nc._slot_of(s) not in st.sets
+        assert nc._h.handle_of(s) not in st.sets
         assert _h.test_k4_player_frame(player)
-        assert nc._slot_of(s) in st.sets
+        assert nc._h.handle_of(s) in st.sets
         unresolve_frame(monkeypatch, s)
         st = nc.step_scan()
         assert not _h.test_k4_player_frame(player)
-        assert nc._slot_of(s) not in st.sets
+        assert nc._h.handle_of(s) not in st.sets
     finally:
         nc.clear_step()
 
@@ -222,8 +222,8 @@ def test_k2_step_sets_follow_the_row_and_the_keep():
     p.SetRadius(4.0)
     s.AddObjectToSet(p, "Rock")
     sets, rows = _h.combat_k2_planets([ship], {})
-    assert sets == [(nc._slot_of(s), s)]
-    assert [r[1] for r in rows] == [nc.slot(p)]
+    assert sets == [(nc._h.handle_of(s), s)]
+    assert [r[1] for r in rows] == [nc._h.handle_of(p)]
     # -2 whose keep has since been given a Set row.
     t = _set("K2Keep")
     forget_row(t)
@@ -232,7 +232,7 @@ def test_k2_step_sets_follow_the_row_and_the_keep():
     nc.register(t, "Set")
     assert ship.GetContainingSet() is t
     sets, _rows = _h.combat_k2_planets([ship], {})
-    assert sets == [(nc._slot_of(t), t)]
+    assert sets == [(nc._h.handle_of(t), t)]
 
 
 def _k2_scene(tag):
@@ -254,8 +254,8 @@ def test_k2_reads_the_record_where_the_row_read_cannot_answer():
     s, ship, p = _k2_scene("General")
     ship.__dict__[1] = "a non-str key"     # the dict is general-kind for life
     sets, rows = _h.combat_k2_planets([ship], {})
-    assert sets == [(nc._slot_of(s), s)]
-    assert [r[1] for r in rows] == [nc.slot(p)]
+    assert sets == [(nc._h.handle_of(s), s)]
+    assert [r[1] for r in rows] == [nc._h.handle_of(p)]
 
 
 def test_k2_reads_a_rowless_ships_set():
@@ -263,10 +263,10 @@ def test_k2_reads_a_rowless_ships_set():
     GetContainingSet's read finds it, as the retired walk's dict read did."""
     s, ship, p = _k2_scene("Rowless")
     forget_row(ship)
-    assert nc.slot(ship) is None
+    assert nc._h.handle_of(ship) is None
     sets, rows = _h.combat_k2_planets([ship], {})
-    assert sets == [(nc._slot_of(s), s)]
-    assert [r[1] for r in rows] == [nc.slot(p)]
+    assert sets == [(nc._h.handle_of(s), s)]
+    assert [r[1] for r in rows] == [nc._h.handle_of(p)]
 
 
 def test_k2_an_attribute_error_reads_none():
@@ -276,4 +276,4 @@ def test_k2_an_attribute_error_reads_none():
         pass
     s, ship, _p = _k2_scene("Bare")
     sets, _rows = _h.combat_k2_planets([Bare(), ship], {})
-    assert sets == [(nc._slot_of(s), s)]
+    assert sets == [(nc._h.handle_of(s), s)]

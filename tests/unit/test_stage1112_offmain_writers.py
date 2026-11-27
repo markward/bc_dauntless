@@ -46,7 +46,7 @@ _KEEP = []
 
 
 def _member(s):
-    return _h.combat_dump(nc._slot_of(s))["set_in_manager"]
+    return _h.combat_dump(nc._h.handle_of(s))["set_in_manager"]
 
 
 def _held(compute, during, timer):

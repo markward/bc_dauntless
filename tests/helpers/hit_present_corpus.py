@@ -128,7 +128,7 @@ def set_eligible(w, labels) -> None:
     from engine.appc import native_combat as nc
     ships = [w.ships[lb] for lb in labels]
     damage_eligibility.set_current(id(s) for s in ships)
-    _h.test_k4_mark([nc.slot(s) for s in ships])
+    _h.test_k4_mark([nc._h.handle_of(s) for s in ships])
 
 
 @contextlib.contextmanager

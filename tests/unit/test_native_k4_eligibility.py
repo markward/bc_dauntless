@@ -682,7 +682,7 @@ def test_k4_stores_the_verdict_before_it_marks_the_rows(pool, monkeypatch):
     _stage(ships[:2])
     nc.k4_update(ships[0], ships[:2])
     assert seen == [(first, frozenset(id(s) for s in ships[:2]))], seen
-    assert _h.test_k4_marked() == [nc.slot(s) for s in ships[:2]]
+    assert _h.test_k4_marked() == [nc._h.handle_of(s) for s in ships[:2]]
 
 
 def test_k4_refusal_stores_the_empty_set_before_it_clears_the_marks(

@@ -421,7 +421,7 @@ def test_an_emitter_from_an_object_node_follows_its_owner():
     (d,) = _h.particles_feed_debug()
     assert d["emit_pos"] == (7.0, 8.0, 9.0)        # follows, read each frame
     c.AttachEffect(pSet.GetEffectRoot())           # a set once the owner goes
-    h = native_combat.slot(owner)
+    h = native_combat._h.handle_of(owner)
     native_combat._take_back_rows([h])
     assert _h.combat_row_object(h) is None
     (d,) = _h.particles_feed_debug()

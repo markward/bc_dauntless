@@ -379,7 +379,7 @@ def test_the_worlds_reach_every_case():
         hidden += sum(1 for r in rows if r[7])
         visible += sum(1 for r in rows if not r[7])
         for p in planets:
-            if any(nc._slot_of(p) == r[1] for r in rows):
+            if any(nc._h.handle_of(p) == r[1] for r in rows):
                 seen_kinds.add(type(p))
             elif frames.containing_set(p) is not None:
                 skipped += 1
@@ -424,7 +424,7 @@ def test_rowless_planets_and_pre_configure():
     t.AddObjectToSet(other, "Other")
     t.AddObjectToSet(Planet(), "Unseen")
     forget_row(t)
-    assert nc._slot_of(t) is None
+    assert nc._h.handle_of(t) is None
     got = _check("rowless/set", [other, ship], {})
     assert len(got["sets"]) == 1
     # Pre-configure: no rows at all, so no set is a step set.
@@ -447,7 +447,7 @@ def test_a_raising_override_is_never_called():
     boom = _Boom()
     s.AddObjectToSet(boom, "Boom")
     rows = _h.combat_k2_planets([ship], {})[1]
-    assert [(r[1], r[7]) for r in rows] == [(nc._slot_of(boom), False)]
+    assert [(r[1], r[7]) for r in rows] == [(nc._h.handle_of(boom), False)]
     with pytest.raises(ZeroDivisionError):
         boom.IsHidden()
 
@@ -481,11 +481,11 @@ def test_an_override_changes_python_callers_only():
     rows = _h.combat_k2_planets([ship], {})[1]
     assert _calls() == (0, 0, 0, 0)
     by = {r[1]: r for r in rows}
-    assert set(by) == {nc._slot_of(p) for p in planets}
-    assert by[nc._slot_of(loc)][2:5] == (7.0, 8.0, 9.0)
-    assert by[nc._slot_of(hid)][7] is False
-    assert by[nc._slot_of(rad)][5] == 10.0
-    assert by[nc._slot_of(inst)][7] is True
+    assert set(by) == {nc._h.handle_of(p) for p in planets}
+    assert by[nc._h.handle_of(loc)][2:5] == (7.0, 8.0, 9.0)
+    assert by[nc._h.handle_of(hid)][7] is False
+    assert by[nc._h.handle_of(rad)][5] == 10.0
+    assert by[nc._h.handle_of(inst)][7] is True
     # Python callers still see every override.
     assert loc.GetWorldLocation().z == 4.0
     assert hid.IsHidden() == 1
@@ -523,7 +523,7 @@ def test_the_engine_has_no_python_planet_walk(monkeypatch):
     d = _h.test_k2_context([ship], None, {})
     got = _labelled([], d["planets"], (), {})["rows"]
     assert json.loads(json.dumps(got)) == want
-    assert set(d["view_offsets"]) == {nc.REF_NONE, nc._slot_of(s)}
+    assert set(d["view_offsets"]) == {nc.REF_NONE, nc._h.handle_of(s)}
 
 
 def test_the_writer_reproduces_the_committed_bytes():

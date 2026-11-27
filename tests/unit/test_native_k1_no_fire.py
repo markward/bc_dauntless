@@ -398,9 +398,16 @@ def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
         seen = []
         real = nc._h.combat_k1_begin_pump
 
+        def slot(s):
+            # The deleted native_combat.slot's rule: an Object row's handle,
+            # else None (T20 slice 20-Z).
+            h = nc._h.handle_of(s)
+            return h if h is not None and \
+                (h >> nc._KIND_SHIFT) == nc._kind("Object") else None
+
         def spy(handles, *a):
             seen.append((list(handles),
-                         [nc.REF_NONE if nc.slot(s) is None else nc.slot(s)
+                         [nc.REF_NONE if slot(s) is None else slot(s)
                           for s in ships]))
             return real(handles, *a)
         monkeypatch.setattr(nc._h, "combat_k1_begin_pump", spy)

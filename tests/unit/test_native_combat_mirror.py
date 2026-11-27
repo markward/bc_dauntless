@@ -484,7 +484,7 @@ def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():
     nc.configure({})
     torp = Torpedo()
     assert handle_of(torp) is None
-    assert nc.slot(torp) is None
+    assert nc._h.handle_of(torp) is None
 
 
 def test_forget_rows_drops_every_stale_handle_at_once():

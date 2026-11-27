@@ -534,7 +534,7 @@ def test_a_failing_clock_falls_back_to_the_python_clock():
         mp.setattr(App.g_kTimerManager, "GetGameTime", lambda: "not a time",
                    raising=False)
         w.firer.GetPhaserSystem().StartFiring(w.target)
-        return nc.now()
+        return _glue.now()
     run = _pair(_world(), act)
     assert _result(run)[0] == ("float", (0.0).hex())
 
@@ -614,7 +614,7 @@ def test_the_session_reads_the_game_clock_not_a_patch(monkeypatch):
     assert App.g_kUtopiaModule.GetGameTime() == 100.5
     monkeypatch.setattr(ws, "_game_time", lambda: 7.0)
     t, use_memo, drift = _h.combat_k1_session_entry([])
-    assert (t, use_memo, drift) == (100.5, False, nc.now())
+    assert (t, use_memo, drift) == (100.5, False, _glue.now())
 
 
 def test_the_k1_session_body_runs_under_engine(monkeypatch):

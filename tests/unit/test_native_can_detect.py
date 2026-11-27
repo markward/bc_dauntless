@@ -104,7 +104,7 @@ def _latch(observer, target) -> bool:
     """The pair's latch from its owner: the oracle's in the PY arm, else
     the native one."""
     if _ARM[0] is not PY:
-        return _h.sensor_kernel_latched(nc.slot(observer), nc.slot(target))
+        return _h.sensor_kernel_latched(nc._h.handle_of(observer), nc._h.handle_of(target))
     return oracle._latched(observer, target)
 
 
@@ -416,7 +416,7 @@ def test_an_unregistered_pair_is_refused(answered):
     s = _set()
     real = _ship(s, "real", 0.0)
     fake = _Fake(s, 500.0)
-    assert nc.slot(fake) is None
+    assert nc._h.handle_of(fake) is None
     assert oracle.can_detect(real, fake) is True        # what Python said
     assert sd.can_detect(real, _ship(s, "twin", 500.0)) is True
     got = [sd.can_detect(real, fake), sd.can_detect(fake, real),
@@ -548,9 +548,9 @@ def test_reset_concealment_state_clears_native_latch():
     obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
     tgt = _bare(s, "tgt", 0.0)
     assert sd.can_detect(obs, tgt) is False
-    assert _h.sensor_kernel_latched(nc.slot(obs), nc.slot(tgt)) is True
+    assert _h.sensor_kernel_latched(nc._h.handle_of(obs), nc._h.handle_of(tgt)) is True
     sd.reset_concealment_state()
-    assert _h.sensor_kernel_latched(nc.slot(obs), nc.slot(tgt)) is False
+    assert _h.sensor_kernel_latched(nc._h.handle_of(obs), nc._h.handle_of(tgt)) is False
 
 
 def test_python_latch_writes_reach_the_native_latch():
@@ -560,10 +560,10 @@ def test_python_latch_writes_reach_the_native_latch():
     s = _set()
     a, b = _ship(s, "A", 0.0), _bare(s, "B", 10.0)
     sd._set_latched(a, b, True)
-    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is True
+    assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
     assert sd._latched(a, b) is True
     sd._set_latched(a, b, False)
-    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is False
+    assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is False
     fake = _Fake(s, 0.0)
     sd._set_latched(a, fake, True)
     assert sd._latched(a, fake) is False

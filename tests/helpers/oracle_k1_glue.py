@@ -191,8 +191,28 @@ def _applier_context(walk) -> tuple:
 _UNSET = object()
 
 
-def now():
-    return _nc.now()
+_App = None
+
+
+def now() -> float:
+    """The nebula drift clock (the sensor entries read the same value in C,
+    native/src/host/sensor_queries.h drift_now):
+    App.g_kTimerManager.GetGameTime(), or 0.0 when that fails. The shim's
+    TGTimerManager has no GetGameTime, so this is 0.0 today -- NOT the
+    occlusion cache's clock (the Utopia game time).
+    The getattr default spares the native path a raised AttributeError per
+    call; the value is the same."""
+    global _App
+    try:
+        if _App is None:
+            import App
+            _App = App
+        get = getattr(_App.g_kTimerManager, "GetGameTime", None)
+        if get is None:
+            return 0.0
+        return float(get())
+    except Exception:
+        return 0.0
 
 
 #: The names the K1 oracle overlay binds from here.
@@ -201,4 +221,4 @@ FROZEN = ("REF_NONE", "REF_UNREPRESENTABLE", "_KIND_SHIFT", "_kind",
           "_compute_record", "_k1_compute_enter", "_k1_compute_exit",
           "_K1_NO_FIRE_TEXT", "_k1_log_kernel_no_fires", "_k1_clocks",
           "_K1Walk", "_applier_context", "_UNSET", "TGPoint3", "_prof",
-          "_log_once")
+          "_log_once", "now")

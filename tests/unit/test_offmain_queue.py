@@ -240,8 +240,8 @@ def test_bump_part_gen_is_refused_off_main_and_counts_nothing():
 
 class _Recorder:
     """Stands in for nc._h: records every binding call's name and forwards
-    it. (The main-thread test is bound once, native_combat._is_main_thread,
-    so it is not one of them.)"""
+    it. (The main-thread test is `_h.is_main_thread`, read through it like
+    any binding.)"""
 
     def __init__(self, real):
         self._real = real

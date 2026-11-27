@@ -89,7 +89,7 @@ def _premise(view, outside):
 # ── the membership on the row, at the manager's doors ───────────────────────
 
 def _member(s):
-    return _h.combat_dump(native_combat._slot_of(s))["set_in_manager"]
+    return _h.combat_dump(native_combat._h.handle_of(s))["set_in_manager"]
 
 
 def test_the_row_follows_the_manager_doors():
@@ -130,8 +130,8 @@ def test_a_replaced_manager_is_synced_before_a_read(monkeypatch, view):
     fresh._sets["Ona1"] = view
     monkeypatch.setattr(App, "g_kSetManager", fresh)
     with pytest.raises(ValueError):
-        _h.frame_offset(native_combat._slot_of(view),
-                        native_combat._slot_of(s))
+        _h.frame_offset(native_combat._h.handle_of(view),
+                        native_combat._h.handle_of(s))
     assert _member(s) == 0
 
 
@@ -141,7 +141,7 @@ def test_a_replaced_manager_is_synced_before_a_read(monkeypatch, view):
 def test_frame_offset_refuses_a_set_outside_the_manager(view, how):
     outside = OUTSIDE[how]()
     _premise(view, outside)
-    hv, ho = native_combat._slot_of(view), native_combat._slot_of(outside)
+    hv, ho = native_combat._h.handle_of(view), native_combat._h.handle_of(outside)
     with pytest.raises(ValueError, match="set manager"):
         _h.frame_offset(hv, ho)
     with pytest.raises(ValueError, match="set manager"):
@@ -254,7 +254,7 @@ def test_the_particle_feed_refuses_a_set_outside_the_manager(
 def test_collisions_never_pair_a_set_outside_the_manager(view, how):
     outside = OUTSIDE[how]()
     _premise(view, outside)
-    hv, ho = native_combat._slot_of(view), native_combat._slot_of(outside)
+    hv, ho = native_combat._h.handle_of(view), native_combat._h.handle_of(outside)
     assert _h.combat_test_coll_offset(hv, ho) is None
     assert _h.combat_test_coll_offset(ho, hv) is None
     assert _h.combat_test_coll_offset(ho, ho) == (0.0, 0.0, 0.0)

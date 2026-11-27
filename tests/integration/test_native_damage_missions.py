@@ -55,7 +55,7 @@ def arm(request, monkeypatch):
     not counted either. Native, the native chain must have done some of the
     work; the reference, none."""
     native = request.param == "native"
-    if not nc.available():
+    if not (not nc.missing_bindings()):
         pytest.skip("native combat bindings not built")
     nc.reset()
     if not native:

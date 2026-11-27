@@ -1132,8 +1132,8 @@ def test_available_needs_the_k3_and_step_bindings(monkeypatch):
                  "combat_step_serial"):
         with monkeypatch.context() as mp:
             mp.delattr(_h, name)
-            assert not nc.available(), name
-    assert nc.available()
+            assert not (not nc.missing_bindings()), name
+    assert (not nc.missing_bindings())
 
 
 # ── Posed parts (native-combat posed parts, Task 4) ─────────────────────────

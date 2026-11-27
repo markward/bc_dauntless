@@ -251,3 +251,25 @@ def test_the_swallowed_exception_is_being_handled_while_it_is_logged(
     visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
     assert seen == [("visible damage advance", True, True)]
     assert sys.exc_info() == (None, None, None)
+
+
+def test_a_row_less_ship_with_a_rowed_core_is_refused_by_the_mount(
+        rig, monkeypatch):
+    """THE DAMAGE PATH's row-less rule checks the SHIP too (damage_queues.cc
+    mount(); Ruling T20-36): a row-less ship whose warp core has a row is
+    refused there, naming the ship, before THE MOUNT's port (which would
+    answer a row-less object for the UI) is reached (T20 slice 20-Z; 20-Xb
+    re-review mutant M1b)."""
+    logged = []
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc=None, *a, **k: logged.append(
+                                   (ctx, type(exc).__name__, str(exc))))
+    real = rig.ship()
+    fake = _RowLessShip()
+    fake._power_subsystem = real.GetPowerSubsystem()
+    assert _h.handle_of(fake._power_subsystem) is not None
+    warp_core_breach.arm(fake)
+    warp_core_breach.advance(0.0, rig.instances)
+    assert logged[0] == ("spawn warp core shockwave", "TypeError",
+                         "damage queues: the ship has no combat row")
+    assert rig.named("shockwave") == []

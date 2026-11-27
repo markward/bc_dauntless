@@ -91,7 +91,7 @@ def _bank_in_arc(sys_, ship, target):
 
 
 def _set_handle(ship):
-    return _h.combat_dump(nc.slot(ship))["_containing_set"]
+    return _h.combat_dump(nc._h.handle_of(ship))["_containing_set"]
 
 
 def test_done_record_layout(scene):
@@ -107,7 +107,7 @@ def test_done_record_layout(scene):
     # which owns `_dwell`).
     _sm.put(bank, _dwell=0.6)
     ctx = {"view_offsets": {_set_handle(a): None}, "trace": False}
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
     assert rec == (k["DONE"], ["pulse_context"])
     assert _sm.get(bank, '_dwell') == 0.0
@@ -120,7 +120,7 @@ def test_done_record_layout(scene):
     # presentation: ruling 13, Mark 2026-11-20).
     _sm.put(bank, _dwell=0.125)
     sys_.SetPowerLevel(sys_.PP_LOW)
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and len(rec) == 2
     assert rec[1] == []                         # reported once already
@@ -132,10 +132,10 @@ def test_done_record_layout(scene):
     assert level == sys_.PP_LOW and type(level) is int
     assert iid is None                          # no instance
     assert (rbank, rtarget, rship, rsys) == (
-        _sub(bank), nc.slot(b), nc.slot(a), _sub(sys_))
+        _sub(bank), nc._h.handle_of(b), nc._h.handle_of(a), _sub(sys_))
     assert _sm.get(bank, '_dwell') == 0.125 + DT            # the row's (owned)
     # The geometry is the Task 2 ports' (no lock: the hull centre).
-    pos, sub = _h.combat_test_phaser_aim_point(nc.slot(a), nc.slot(b), True)
+    pos, sub = _h.combat_test_phaser_aim_point(nc._h.handle_of(a), nc._h.handle_of(b), True)
     assert sub == -1 and target_pos == tuple(pos)
     assert emitter == tuple(_h.combat_test_strip_emit_position(
         _sub(bank), pos, True))
@@ -208,12 +208,12 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked(scene):
         _h.combat_k2_end()
         return rec, entries
 
-    rec, (entry,) = walk([nc.slot(a), -1, nc.slot(b)])
-    assert entry[1] == nc.slot(b)
+    rec, (entry,) = walk([nc._h.handle_of(a), -1, nc._h.handle_of(b)])
+    assert entry[1] == nc._h.handle_of(b)
     assert sorted(rec[1]) == ["blocker", "unslotted_ship"]
-    rec, entries = walk([nc.slot(a), nc.slot(c), nc.slot(b)])
+    rec, entries = walk([nc._h.handle_of(a), nc._h.handle_of(c), nc._h.handle_of(b)])
     assert rec[1] == []
-    assert [e[1] for e in entries] == [nc.slot(c)], entries
+    assert [e[1] for e in entries] == [nc._h.handle_of(c)], entries
     counts = _h.combat_k2_counts()
     assert counts["k2_refusals"]["blocker"] == 1, counts
     assert counts["k2_blocked"]["ship"] == 1, counts
@@ -229,9 +229,9 @@ def test_context_and_view_offsets(scene):
     # An instance but no view offset for the set: the hit point cannot be
     # traced, the pulse misses (refusal resolve_hit): nothing to drain. A
     # value that is not an InstanceId is accepted.
-    ctx = {"iids": {nc.slot(b): "not an id", nc.slot(a): None},
+    ctx = {"iids": {nc._h.handle_of(b): "not an id", nc._h.handle_of(a): None},
            "trace": False}
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and rec[1] == ["resolve_hit"]
     assert _h.combat_k2_rests() == []
@@ -239,7 +239,7 @@ def test_context_and_view_offsets(scene):
 
     # With the set's view offset in the context, the bad iid takes the
     # sphere tier natively.
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0,
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0,
                        dict(ctx, view_offsets={_set_handle(a): None}))
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"]
@@ -249,8 +249,8 @@ def test_context_and_view_offsets(scene):
     # An InstanceId rides the entry; a shifted set shifts the TRACE only (the
     # drain shifts by the instance's own sim_view_offset: ruling 13).
     iid = _h.InstanceId()
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0,
-                       {"iids": {nc.slot(b): iid},
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0,
+                       {"iids": {nc._h.handle_of(b): iid},
                         "view_offsets": {_set_handle(a): (1.0, 2.0, 3.0)},
                         "trace": False})
     assert _h.combat_k2_next()[0] == k["DONE"]
@@ -268,9 +268,9 @@ def test_protocol_errors_raise(scene):
     with pytest.raises(RuntimeError):
         _h.combat_k2_next()             # no session
     _, a, _b, _sys = scene
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, {})
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0, {})
     with pytest.raises(RuntimeError):
-        _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, {})
+        _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0, {})
     with pytest.raises(RuntimeError):
         _h.combat_k2_drain()            # before DONE
     _h.combat_k2_next()
@@ -291,7 +291,7 @@ def test_offline_stop_and_a_refused_ship(scene):
     # delivered. The rowless ship is refused (unslotted_ship).
     _sm.put(sys_.GetWeapon(0), _firing=True)
     _h.combat_effect_clear()
-    _h.combat_k2_begin([nc.slot(a), -1], DT, 100.0, True, 0.0, {})
+    _h.combat_k2_begin([nc._h.handle_of(a), -1], DT, 100.0, True, 0.0, {})
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and rec[1] == ["unslotted_ship"]
     assert _sm.get(sys_.GetWeapon(0), '_firing') is False       # the rows own them
@@ -306,7 +306,7 @@ def test_offline_stop_and_a_refused_ship(scene):
     _sm.put(sys_.GetWeapon(0), _firing=False)
     _sm.put(sys_, _fire_held=True)
     _sm.put(sys_, _last_group_fired=2)
-    _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, {})
+    _h.combat_k2_begin([nc._h.handle_of(a)], DT, 100.0, True, 0.0, {})
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and len(rec) == 2
     assert _sm.get(sys_, '_fire_held') is False and _sm.get(sys_, '_held_target') is None

@@ -800,7 +800,7 @@ class Recorder:
         if not self.native:
             return hx(combat.bubble_bound_radius(ship))
         try:
-            return hx(_h.combat_test_bubble_bound_radius(nc.slot(ship)))
+            return hx(_h.combat_test_bubble_bound_radius(nc._h.handle_of(ship)))
         except ValueError:
             return "ask"
 

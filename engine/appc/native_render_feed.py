@@ -184,7 +184,7 @@ def _view_handle():
     view = frames.viewing_set()
     if view is None:
         return True, -1
-    h = native_combat._slot_of(view)
+    h = native_combat._h.handle_of(view)
     if type(h) is not int or (h >> native_combat._KIND_SHIFT) != \
             native_combat._kind("Set"):
         return False, -1
@@ -219,8 +219,9 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
     SHIPS ARE REFUSED, counted there)."""
     if iid in force_python:
         return False
-    h = native_combat.slot(player)
-    if h is None:
+    h = native_combat._h.handle_of(player)
+    if h is None or (h >> native_combat._KIND_SHIFT) != \
+            native_combat._kind("Object"):
         return True
     if not isinstance(iid, native_combat._h.InstanceId):
         return False
@@ -286,7 +287,7 @@ def _glow_predicates_native(sub, depth=0) -> bool:
     if depth == 0:
         parent = _h.subsystem_parent_subsystem(sub)
         if parent is not None:
-            ph = native_combat._slot_of(parent)
+            ph = native_combat._h.handle_of(parent)
             if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
                     != native_combat._kind("Subsystem"):
                 return False
@@ -310,7 +311,7 @@ def _sub_rowless(sub) -> bool:
     for obj in (sub, _h.subsystem_parent_subsystem(sub)):
         if obj is None:
             continue
-        h = native_combat._slot_of(obj)
+        h = native_combat._h.handle_of(obj)
         if type(h) is not int or (h >> native_combat._KIND_SHIFT) != sub_kind:
             return True
     return False
@@ -327,7 +328,7 @@ def _glow_regions(ctrl):
         sub = reg["sub"]
         if _sub_rowless(sub):
             return ROWLESS
-        h = native_combat._slot_of(sub)
+        h = native_combat._h.handle_of(sub)
         if not _glow_predicates_native(sub):
             return None
         regs.append((int(reg["idx"]), h, bool(reg["boost"]),
@@ -486,7 +487,7 @@ def _emit_specs(ship, iid, entries):
     for (sub, is_impulse, is_warp, phase, spec, struct) in entries:
         if _sub_rowless(sub):
             return ROWLESS
-        sh = native_combat._slot_of(sub)
+        sh = native_combat._h.handle_of(sub)
         if not _glow_predicates_native(sub):
             return None
         row = _struct_row(struct)

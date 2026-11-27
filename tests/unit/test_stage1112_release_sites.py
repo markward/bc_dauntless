@@ -557,8 +557,8 @@ def test_step_scan_order_is_iter_ships():
         st = nc.step_scan()
         d = _h.combat_step_dump()
         assert [id(s) for s in st.ships] == [id(s) for s in roster]
-        want = [(nc.slot(s), i) for i, s in enumerate(roster)
-                if nc.slot(s) is not None]
+        want = [(nc._h.handle_of(s), i) for i, s in enumerate(roster)
+                if nc._h.handle_of(s) is not None]
         assert list(zip(d["ships"], d["index"])) == want
         assert len(want) == 3
         assert _h.combat_step_counts()["scan_excluded"]["no_row"] == 1
@@ -582,7 +582,7 @@ def _k4_scene():
     _KEEP.extend(ships)
     nc.clear_step()
     nc.step_scan()
-    player = nc.slot(ships[0])
+    player = nc._h.handle_of(ships[0])
 
     def call():
         return _h.combat_k4_eligible(player, 3, 1.0, 1.0)

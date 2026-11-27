@@ -69,20 +69,15 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
   (their frozen oracles are tests/helpers/oracle_k*.py).
 """
 import math
-import os
 import random
 import sys
-from types import MappingProxyType as _MappingProxy
-from typing import Mapping
 
 # The main thread's ident is C state (native/src/host/store_offmain.h THE
 # MAIN THREAD'S IDENT, captured at _dauntless_host's init): the test is
 # `_h.is_main_thread()` (T20 slice 20-F1).
 
-from engine.appc import proximity_cache
 from engine.appc import effect_queue as _effect_queue
 from engine.appc.math import TGPoint3
-from engine.core import ids as _ids
 
 # A plain import: engine.core.ids (imported above) requires the host
 # extension through c_getters, so an ImportError fallback here could never
@@ -90,8 +85,6 @@ from engine.core import ids as _ids
 # to reach configure()'s "did not import" message.
 import _dauntless_host as _h
 
-# THE main-thread test (see the note above): the C function, bound once.
-_is_main_thread = _h.is_main_thread
 
 # The mirror is live -- configure() found every binding and the self-check
 # passed, and every kernel is native exactly then -- is THE LIVE FLAG, C
@@ -111,7 +104,6 @@ _is_main_thread = _h.is_main_thread
 # k2_present.h; the binding's "k2_present_native", "k2_present_gone",
 # "k2_present_unpresentable"): "k2_present_python", the rests a Python batch
 # presented, is pinned at 0 (no Python batch is left).
-_k2_steps = {"k2_present_python": 0}
 # THE ROW OBJECT TABLE (Stage 7e Task 3, spec 2026-11-18-native-app-stage7e-
 # row-tokens-design.md §2.2; C runtime phase 2 Task 5; our design): handle ->
 # object for every row kind is ONE native table (native/src/host/
@@ -226,17 +218,9 @@ _REQUIRED_BINDINGS = (
     "combat_subsys_skips", "combat_subsys_skip_counts",
     "combat_subsys_skip_counts_reset",
     # Collision-owned state in C++ (native App layer, Stage 1).
-    "combat_test_coll_is_warping", "combat_test_coll_offset",
     "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",
     "combat_coll_set_on", "combat_coll_set_disabled",
     "combat_coll_forget", "combat_coll_clear", "combat_coll_set_pieces",
-    "combat_test_coll_pieces",
-    # The contact geometry twins and the debris chunk pose row (Task 4).
-    "combat_test_coll_chunk",
-    "combat_test_coll_snapshot", "combat_test_coll_world_radius",
-    "combat_test_coll_closest_on_ellipsoid", "combat_test_coll_piece_overlap",
-    "combat_test_coll_bubble_contact", "combat_test_coll_hull_contact",
-    "combat_test_coll_shield_contact", "combat_test_coll_scuff_radius",
     # The collision step (Task 5); its roster read natively and its
     # constants pushed (Stage 11+12 Task C1).
     "combat_coll_begin", "combat_coll_next", "combat_coll_end",
@@ -280,8 +264,6 @@ _REQUIRED_BINDINGS = (
     # The C counters (T20 slice 20-G1): the setter refusals and the
     # children generation.
     "setter_refusals", "setter_refusals_clear", "children_gen",
-    # Articulation's pushed rig, read back (Stage 3c Task 11; TEST ONLY).
-    "art_rig_pushed",
     # The Stage 4c rosters: the planet / sun / delete-me kinds, read whole
     # or lazily, and SetDeleteMe's flag push.
     "combat_roster_objects", "combat_roster_iter", "set_index_set_delete_me",
@@ -384,58 +366,13 @@ def missing_bindings() -> list:
     return [name for name in _REQUIRED_BINDINGS if not hasattr(_h, name)]
 
 
-# available()'s last TRUE verdict (Stage 6a Task 2; our design): [the _h
-# object judged, its __dict__, that dict's length then]. The answer is a
-# function of _h's attributes alone, which an imported extension module never
-# changes, so a True is reused while the SAME object has the SAME __dict__ of
-# the SAME length; anything else re-probes all _REQUIRED_BINDINGS:
-# - a test swapping nc._h for a new object (a wrapper, None);
-# - a test deleting a binding from the real module IN PLACE
-#   (tests/unit/test_native_k3_dispatch.py via monkeypatch.delattr, and
-#   tests/unit/test_ai_tree_construction_calls.py's
-#   test_available_sees_a_binding_deleted_from_the_same_host): the dict
-#   shrinks.
-# A False is never stored: deleting binding B after A was deleted and restored
-# leaves the length a stored False had, so it would be reused unprobed (review
-# I-1), and False is never the hot path (native is unusable, configure raises).
-# Residual (a stale True, in no code or test): the same object losing a
-# required binding AND gaining another attribute between two calls, or a
-# deletion on the module behind a delegating wrapper installed as nc._h. An
-# object with no plain __dict__ is never memoised. Holding the object keeps
-# its id from being recycled (as _self_check_key does).
-_available_true: list = [None, None, -1]
-
-
-def available() -> bool:
-    """The bindings are built and current (missing_bindings is empty).
-    A True is reused while `_h` and its attributes stay as they were."""
-    h = _h
-    if h is None:
-        return False
-    memo = _available_true
-    d = getattr(h, "__dict__", None)
-    if memo[0] is h and memo[1] is d and d is not None \
-            and len(d) == memo[2]:
-        return True
-    verdict = all(hasattr(h, n) for n in _REQUIRED_BINDINGS)
-    if verdict and type(d) is dict:
-        memo[:] = [h, d, len(d)]
-    else:
-        memo[:] = [None, None, -1]
-    return verdict
-
-
-def _forget_available() -> None:
-    """Drop available()'s stored verdict and the object it holds."""
-    _available_true[:] = [None, None, -1]
-
-
-def configure(environ: Mapping[str, str] = os.environ) -> None:
+def configure(environ=None) -> None:
     """Make the mirror live (_go_live). Raises RuntimeError when the
     bindings are missing or stale (naming every missing one) or the
     self-check fails (naming what differed): no kernel has another copy to
     fall back to (M2, M10). `environ` reads nothing since the mirror audit
-    went (T20 slice 20-A); 20-Z removes the parameter with its callers.
+    went (T20 slice 20-A); it is kept because ~180 test files call
+    configure({}) (T20 slice 20-Z).
 
     Every call pushes the mirror's own state again (the globals, which carry
     the player and the articulation override, every rig and the part
@@ -558,8 +495,7 @@ def _unconfigure() -> None:
     (Stage 7a §2.3). Every row is forgotten first (forget_rows, then the
     mirror cleared): an object has a row only while the mirror is live."""
     forget_rows()
-    if available():
-        _h.combat_clear()
+    _h.combat_clear()
     _h.combat_live_write(False)
 
 
@@ -594,8 +530,6 @@ def reset() -> None:
     # Unconditional, as counts() reads them: the sensor counts are C's own
     # and need no other binding.
     _h.sensor_reset_counts()
-    for k in _k2_steps:
-        _k2_steps[k] = 0
     # THE IIDS CACHE and the drain's presentation constants as last sent
     # are C (native/src/host/kernel_drivers.h; T20 slice 20-I1a).
     _h.combat_iids_forget()
@@ -624,34 +558,35 @@ def reset() -> None:
     _dc = sys.modules.get("engine.appc.defensive_cloak")
     if _dc is not None:
         _dc.reset_module()
-    if available():
-        _h.combat_k1_reset_counts()
-        # A leaked K2 session and its record's pending writes (the binding
-        # drops them with the session), and a leaked applier context.
-        if _h.combat_k2_open():
-            _h.combat_k2_abandon()
-        _h.combat_k2_reset_counts()
-        _h.combat_applier_install(None)
-        _h.combat_k4_reset_counts()
-        _h.combat_step_reset_counts()
-        _h.combat_sensor_reset_skip_counts()
-        _h.fire_fallback_reset()
-        _h.combat_field_reset_counts()
-        if _h.combat_k3_open():
-            _h.combat_k3_abandon()
-        _h.combat_k3_reset_counts()
-        if _h.combat_k0_open():
-            _h.combat_k0_abandon()
-        _h.combat_k0_reset_counts()
-        _h.combat_step_reset()
-        # The kernels' timers (0-4) and the Stage 11+12 sites' (7 on): the
-        # environment stages' drivers take theirs each call
-        # (site_compute_taken), but a test calling a binding directly
-        # leaves its count, drained here so a test never inherits another's;
-        # THE K1 COMPUTE STACK emptied too (kernel_session.h; T20 slice
-        # 20-Z). Kernel M's (5) and the subsystem walk's (6) are their
-        # drivers' resets'.
-        _h.combat_compute_forget()
+    # (No available() gate: the bindings are the module itself, a plain
+    # import; a stale build fails configure(). T20 slice 20-Z.)
+    _h.combat_k1_reset_counts()
+    # A leaked K2 session and its record's pending writes (the binding
+    # drops them with the session), and a leaked applier context.
+    if _h.combat_k2_open():
+        _h.combat_k2_abandon()
+    _h.combat_k2_reset_counts()
+    _h.combat_applier_install(None)
+    _h.combat_k4_reset_counts()
+    _h.combat_step_reset_counts()
+    _h.combat_sensor_reset_skip_counts()
+    _h.fire_fallback_reset()
+    _h.combat_field_reset_counts()
+    if _h.combat_k3_open():
+        _h.combat_k3_abandon()
+    _h.combat_k3_reset_counts()
+    if _h.combat_k0_open():
+        _h.combat_k0_abandon()
+    _h.combat_k0_reset_counts()
+    _h.combat_step_reset()
+    # The kernels' timers (0-4) and the Stage 11+12 sites' (7 on): the
+    # environment stages' drivers take theirs each call
+    # (site_compute_taken), but a test calling a binding directly
+    # leaves its count, drained here so a test never inherits another's;
+    # THE K1 COMPUTE STACK emptied too (kernel_session.h; T20 slice
+    # 20-Z). Kernel M's (5) and the subsystem walk's (6) are their
+    # drivers' resets'.
+    _h.combat_compute_forget()
     # Pending frees apply to the mirror they were recorded against, before
     # a test's combat_clear rebuilds it; queued pushes apply too.
     drain()
@@ -764,22 +699,25 @@ def counts() -> dict:
     each should stay 0: one taken is a bug to fix, not a path to keep."""
     sensor = _h.sensor_counts()
     c = {"native_calls": sensor["native"], "fallbacks": sensor["refused"]}
-    c.update(_k2_steps)
-    if available():
-        c.update(_h.combat_k0_counts())
-        c.update(_h.combat_k1_counts())
-        c.update(_h.combat_k2_counts())
-        drivers = _h.combat_step_driver_counts()
-        k4 = _h.combat_k4_counts()
-        why = k4["k4_refusals"]
-        for k, n in drivers["k4_refusals"].items():
-            why[k] = why.get(k, 0) + n
-        c.update(k4)
-        c.update(_h.combat_k3_counts())
-        c["k3_view_offset_skips"] = drivers["k3_view_offset_skips"]
-        c.update(_h.combat_step_counts())
-        c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
-        c["fire_fallbacks"] = _h.fire_fallback_counts()
+    # "k2_present_python": pinned at 0 (no Python batch is left; the key is
+    # kept, CC-6).
+    c["k2_present_python"] = 0
+    # (No available() gate: the bindings are the module itself, a plain
+    # import; a stale build fails configure(). T20 slice 20-Z.)
+    c.update(_h.combat_k0_counts())
+    c.update(_h.combat_k1_counts())
+    c.update(_h.combat_k2_counts())
+    drivers = _h.combat_step_driver_counts()
+    k4 = _h.combat_k4_counts()
+    why = k4["k4_refusals"]
+    for k, n in drivers["k4_refusals"].items():
+        why[k] = why.get(k, 0) + n
+    c.update(k4)
+    c.update(_h.combat_k3_counts())
+    c["k3_view_offset_skips"] = drivers["k3_view_offset_skips"]
+    c.update(_h.combat_step_counts())
+    c["sensor_skipped_members"] = _h.combat_sensor_skip_counts()
+    c["fire_fallbacks"] = _h.fire_fallback_counts()
     return c
 
 
@@ -790,7 +728,7 @@ def _self_check():
     raises with this reason). Returns the reason, or None; the mirror is
     left as it was. Inputs stay finite: a non-finite drift/freq/seed makes
     the Python density raise where native returns NaN."""
-    if not available():
+    if missing_bindings():
         return ("native combat bindings missing: %s"
                         % ", ".join(missing_bindings()))
     # The kernel's record shape: one record per session, DONE (fire control
@@ -864,12 +802,6 @@ REF_NONE = -1
 REF_UNREPRESENTABLE = -2
 
 
-def _slot_of(value):
-    """The row handle `value` carries (its native base:
-    native/src/host/native_base.h), or None (no row, or no NativeBase)."""
-    return _h.handle_of(value)
-
-
 # Every value a setter refused (Stage 7b, spec 2026-11-18 §5.2, the Q4
 # ruling): {member name: count} since the last reset(), a fresh dict; stock
 # reads empty. The counter is C state since T20 slice 20-G1 (native/src/host/
@@ -880,7 +812,7 @@ setter_refusals = _h.setter_refusals
 def _handle_of(value, target: str) -> int:
     """`value`'s row handle if it is a registered row of kind `target`, else
     REF_UNREPRESENTABLE (ruling R6): the entry keeps its place."""
-    t = _slot_of(value)
+    t = _h.handle_of(value)
     if t is None or (t >> _KIND_SHIFT) != _kind(target):
         return REF_UNREPRESENTABLE
     return t
@@ -904,10 +836,6 @@ def _handle_of(value, target: str) -> int:
 # (damage-map-refresh §6, W1-W7) pushes after mutating, before anything it
 # then posts.
 
-#: dmg_class: a subsystem class following ShipSubsystem's leaf predicates or
-#: WeaponSystem's aggregate ones (every Subsystem row is a ShipSubsystem's:
-#: register raises for any other class, Stage 3e).
-DMG_LEAF, DMG_AGGREGATE = 0, 1
 # (A subsystem's condition watchers -- their check counts and values, the
 # deleted CondWatcherField and push_cond_watch -- are its native record's
 # since C runtime phase 2 Task 10 fix round 1: native/src/host/
@@ -922,8 +850,6 @@ DMG_LEAF, DMG_AGGREGATE = 0, 1
 # poses (articulation.force_*) write them whole, and these are every Python
 # reader's path -- a fresh dict, or None when absent. An object that is no
 # ObjectClass (a test double) answers from its own attributes.
-art_poses = _h.art_poses
-art_transitions = _h.art_transitions
 
 
 # ── Owned watchers: the generator's seven, the plant's two ─────────────────
@@ -1357,47 +1283,6 @@ torpedo_table_rebuild = _h.torpedo_table_rebuild
 _k3_table_current = _h.torpedo_table_current
 
 
-# ── Dispatch (engine/appc/sensor_detection.py, sensor_occlusion.py) ──────────
-
-_object_kind = None
-_App = None
-
-
-def slot(obj):
-    """`obj`'s Object row handle, or None: not registered (a test fake, a
-    plain object, None) or a row of another kind. The caller then takes the
-    Python path. A stale handle is returned; the kernel's ValueError on it
-    sends the call to the Python too."""
-    global _object_kind
-    h = _h.handle_of(obj)
-    if h is None:
-        return None
-    if _object_kind is None:
-        _object_kind = _kind("Object")
-    return h if (h >> _KIND_SHIFT) == _object_kind else None
-
-
-def now() -> float:
-    """The nebula drift clock (the sensor entries read the same value in C,
-    native/src/host/sensor_queries.h drift_now):
-    App.g_kTimerManager.GetGameTime(), or 0.0 when that fails. The shim's
-    TGTimerManager has no GetGameTime, so this is 0.0 today -- NOT the
-    occlusion cache's clock (the Utopia game time).
-    The getattr default spares the native path a raised AttributeError per
-    call; the value is the same."""
-    global _App
-    try:
-        if _App is None:
-            import App
-            _App = App
-        get = getattr(_App.g_kTimerManager, "GetGameTime", None)
-        if get is None:
-            return 0.0
-        return float(get())
-    except Exception:
-        return 0.0
-
-
 # ── The compute timers (kernels off the lock, Task 1) ──────────────────────
 #
 # The binding times exactly each kernel's compute call (ComputeSpan in
@@ -1453,30 +1338,6 @@ site_compute_taken = _h.combat_site_compute_taken
 # session. Whatever the
 # mirror cannot answer does not fire that tick (k1_fire_control.h, NO FIRE),
 # counted in k1_no_fire and logged once per why.
-
-_k1_kind_ids = None
-_ws = None
-_step_memo = None
-
-
-def _k1_kinds() -> tuple:
-    global _k1_kind_ids
-    if _k1_kind_ids is None:
-        _k1_kind_ids = (_h.combat_k1_kinds()["DONE"],)
-    return _k1_kind_ids
-
-
-def _k1_clocks() -> tuple:
-    """(now, use_memo, drift_now) for begin_*: the weapons' Utopia game time
-    (also can_detect's occlusion clock), step_memo.active() and the nebula
-    drift clock (native_combat.now(); a 1a finding: not the same clock)."""
-    global _ws, _step_memo
-    if _ws is None:
-        from engine.appc import weapon_subsystems
-        from engine.core import step_memo
-        _ws, _step_memo = weapon_subsystems, step_memo
-    return _ws._game_time(), _step_memo.active(), now()
-
 
 class _K1Walk:
     """A kernel session's pin set: handle -> object, holding every object a
@@ -1584,7 +1445,7 @@ def _k1_entry(ships) -> tuple:
     before configure() fails loudly. C since Stage 5b Task 2: each step is
     called only when it has work (drain, the launch cache's refresh --
     launch_cache.h, T20 slice 20-I2a -- resolve_stale_part_slots), the
-    clocks are _k1_clocks' replicas."""
+    clocks are the deleted _k1_clocks' replicas."""
     return _h.combat_k1_session_entry(ships)
 
 
@@ -1593,10 +1454,12 @@ def k1_pump(ships, dt) -> None:
     control native only, M3). `ships` is a list; a ship with no Object row
     is passed as -1 and does not fire (k1_no_fire unslotted_ship)."""
     t, use_memo, drift = _k1_entry(ships)   # live before reading slots
-    # Each ship's slot(ship), REF_NONE for None, read in C (the K2 read:
+    # Each ship's Object handle, REF_NONE for None, read in C (the K2 read:
     # combat_k2_scan_rows, the same dict entry, kind test and refusals, at
     # the same moment; Stage 4d Task 8).
-    _h.combat_k1_begin_pump(_k2_ship_handles(ships), dt, t, use_memo, drift)
+    _h.combat_k1_begin_pump(
+        _h.combat_k2_scan_rows(ships, _kind("Object"), _KIND_SHIFT),
+        dt, t, use_memo, drift)
     run_k1(dt)
 
 
@@ -1841,20 +1704,6 @@ k0_weapons = _h.combat_k0_weapons
 # guard reads THE STOOD-IN NAMES from k2_beams.h itself
 # (tests/unit/test_native_k2_override_guard.py).
 
-#: THE IIDS CACHE's holders (kernel_drivers.h): each kernel keeps its own
-#: table, so each has its own sent key, in C (Ruling T20-6 I1-5).
-_IIDS_K2, _IIDS_K3, _IIDS_BEAM = 0, 1, 2
-
-
-def _k2_ship_handles(ships) -> list:
-    """Each ship's Object handle for begin (-1: no row; the kernel refuses
-    it, `unslotted_ship`), read through combat_k2_scan_rows. What the mirror
-    cannot represent is the kernel's refusal (k2_beams.h REFUSALS), and a
-    class override is not honoured (the Appc contract)."""
-    return _h.combat_k2_scan_rows(ships, _kind("Object"), _KIND_SHIFT)
-
-
-_UNSET = object()
 
 
 # THE BLOCKER's planets (k2_beams.h; beam_block.h BeamPlanet) are read by
@@ -2255,7 +2104,7 @@ def _dmg_handle(obj, kind: str):
     else None (the native chain cannot name it)."""
     if obj is None:
         return REF_NONE
-    h = _slot_of(obj)
+    h = _h.handle_of(obj)
     if h is None or (h >> _KIND_SHIFT) != _kind(kind):
         return None
     return h
@@ -2267,7 +2116,7 @@ def _dmg_held(obj) -> int:
     the one the entry holds)."""
     if obj is None:
         return REF_NONE
-    h = _slot_of(obj)
+    h = _h.handle_of(obj)
     return REF_UNREPRESENTABLE if h is None else h
 
 
@@ -2336,7 +2185,7 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     before the first load, Stage 7a); off the main thread the call is
     deferred (OFF THE MAIN THREAD)."""
     _require_live()
-    if not _is_main_thread():
+    if not _h.is_main_thread():
         return _dmg_defer(ship, _replay_apply_hit, (
             (ship, damage, hit_point, source),
             dict(normal=normal, ship_instances=ship_instances,
@@ -2436,7 +2285,7 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     context is installed takes a fresh one. Raises before configure()
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
-    if not _is_main_thread():
+    if not _h.is_main_thread():
         return _dmg_defer(sub, _replay_set_condition, (value, killer, ship))
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
                                        _dmg_context())
@@ -2457,7 +2306,7 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     path, else (None: the reused context in use) a fresh context. Raises before configure()
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
-    if not _is_main_thread():
+    if not _h.is_main_thread():
         return _dmg_defer(sub, _replay_damage_system, (ship, amount, source))
     cls = _ship_subsystem_class()
     done = _h.combat_dmg_damage_system(ship, sub, amount, source,
@@ -2490,7 +2339,7 @@ def set_max_condition(sub, value) -> bool:
     counted in damage_counts(). Raises before configure() (apply_hit);
     deferred off the main thread (OFF THE MAIN THREAD)."""
     _require_live()
-    if not _is_main_thread():
+    if not _h.is_main_thread():
         return _dmg_defer(sub, _replay_set_max_condition, value)
     done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
     if done is None:
@@ -2541,8 +2390,9 @@ def set_max_condition(sub, value) -> bool:
 # (kernel_drivers.h, step_drivers.h).
 
 
-if available():
+if not missing_bindings():
     # step_memo.forget() (every hit, the step's forget points, the outermost
     # block's exit) empties the native memo with the Python tables.
-    from engine.core import step_memo as _step_memo
-    _step_memo.on_forget(_h.combat_memo_clear)
+    from engine.core import step_memo as _sm
+    _sm.on_forget(_h.combat_memo_clear)
+    del _sm

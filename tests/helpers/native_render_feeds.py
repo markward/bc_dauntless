@@ -135,7 +135,7 @@ def drop_from_frames(monkeypatch, pset):
     door; Stage 11+12 Task A3 moved the frames onto the Set rows), so the
     native feeds skip its items as "frames"."""
     from tests.helpers.unresolved_frame import unresolve_frame
-    assert nc._slot_of(pset) is not None, "premise: the set has a row"
+    assert nc._h.handle_of(pset) is not None, "premise: the set has a row"
     unresolve_frame(monkeypatch, pset)
 
 

@@ -243,7 +243,7 @@ def test_shielded_rest_presents_natively_bit_exact(monkeypatch, instance,
         ref, nat, instance, None if view is None else INST_SHIFT)
     assert all(h[2] is not None for h in nat.as_hits())  # a live instance
     assert [(b, t) for b, t, *_ in nat.captured] == [
-        (handle_of(bank), nc.slot(nat.w.ships["Vorcha"]))
+        (handle_of(bank), nc._h.handle_of(nat.w.ships["Vorcha"]))
         for bank in nat.w.lit]
     assert ref.hits == nat.hits == []           # no Python shield_hit
     c = nat.counts

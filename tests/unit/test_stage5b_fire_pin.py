@@ -224,6 +224,10 @@ _GONE = frozenset({
     # (kernel_session.h); the Python enter / exit are deleted.
     (_NC, "_k1_compute_enter"),
     (_NC, "_k1_compute_exit"),
+    # (20-Z) the SDK routes' clocks are the C entry's replicas; the Python
+    # copy is frozen in tests/helpers/oracle_k1_glue.py.
+    (_NC, "_k1_clocks"),
+    (_NC, "now"),
 })
 #: Judged wherever entered (see the module docstring); _CLOSURE too, when
 #: its self is a FireScript.

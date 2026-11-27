@@ -5,20 +5,19 @@ the native records: the descriptor machinery, the generic mirror bindings,
 the ENGINE method-table entries and most of engine/appc/native_combat.py.
 Each clause below is what "deleted" means for one of them.
 
-A clause a later slice finishes is a STRICT xfail naming that slice: the
-slice removes the marker in the commit that makes the clause true, and a
-clause that passes early fails the file (so a clause that checks nothing is
-caught). Every scanner a clause uses has a plain passing test beside it that
-plants what the clause must find, so no clause is vacuous while it waits.
+Every clause is green since T20 slice 20-Z (each was a strict expected
+failure naming its slice until that slice made it true). Every scanner a
+clause uses has a plain passing test beside it that plants what the clause
+must find, so no clause is vacuous.
 
     1  no descriptor class in engine/                       green (20-G1)
-    2  no generic combat_get_* / combat_set_* binding        20-G5
+    2  no generic combat_get_* / combat_set_* binding        green (20-G5)
     3  no row-less sensor query in a stock fight             green (20k-c)
-    4  no ENGINE method-table entry                          20-L
-    5  native_combat holds only the survivor set             20-Z
-    6  begin_death / spawn_components call nothing by name   20-R2 / 20-R1
+    4  no ENGINE method-table entry                          green (20-L)
+    5  native_combat holds only the survivor set             green (20-Z)
+    6  begin_death / spawn_components call nothing by name   green (20-R2 / R1)
     7  no bridge for a retired ship attribute                green (20-S)
-    8  no `_K*Context` class in native_combat                20-I2b
+    8  no `_K*Context` class in native_combat                green (20-I2b)
 """
 import ast
 import collections
@@ -34,13 +33,6 @@ import _dauntless_host as _h
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE_DIR = ROOT / "engine"
-
-
-def _slice(name):
-    """A clause slice `name` finishes: it must FAIL ON ITS ASSERTION until
-    then (an import or setup error is an error, never an expected failure)."""
-    return pytest.mark.xfail(strict=True, raises=AssertionError,
-                             reason="T20 slice %s" % name)
 
 
 # ── Clause 1: no descriptor class in engine/ ────────────────────────────────
@@ -431,43 +423,129 @@ def test_the_def_scan_sees_a_row_and_not_a_comment():
 # ── Clause 5: native_combat is the survivor set ─────────────────────────────
 
 #: What may remain in engine/appc/native_combat.py (Ruling T20-1 D5: the
-#: module name stays, gutted). The PROPOSED list of the 20-Z brief; slice
-#: 20-Z confirms each name against its production callers, deletes the ones
-#: with none, ADDS what the gutted module must still hold that is not listed
-#: here (its own import bindings, such as `_h`, are in `vars()` too and are
-#: no entry below), and removes the marker.
-NATIVE_COMBAT_SURVIVORS = frozenset({
-    # lifecycle
-    "configure", "reset", "forget_rows", "counts", "now", "available",
-    "_unconfigure", "_go_live", "_take_back_rows", "row_object",
-    "row_objects", "site_compute_taken", "REF_NONE", "REF_UNREPRESENTABLE",
-    "_KIND_SHIFT", "_kind",
-    # the off-main queue and deferred frees
-    "drain", "defer_free", "pending_frees", "unregister_handle",
-    # registration
-    "register",
-    # the damage glue C calls by name until damage is C
-    "apply_hit", "set_condition", "damage_system", "set_max_condition",
-    "damage_counts", "damage_python_calls", "damage_refusals",
-    "damage_snapshot_stock",
-    # driver aliases
-    "k0_weapons", "tractor_force_step", "k2_phasers", "run_k3", "step_scan",
-    "tick_ships", "clear_step", "k4_update", "k4_clear_marks", "beam_feed",
-    "torpedo_feed", "vfx_feed", "beam_feed_counts", "torpedo_feed_counts",
-    "vfx_feed_counts", "reset_beam_feed_counts", "reset_torpedo_feed_counts",
-    "reset_vfx_feed_counts", "_BEAM_SKIPS", "_TORP_SKIPS",
-    # launch / part / set aliases
-    "push_ammo_launch", "mark_pulse_stale", "refresh_stale_pulse_params",
-    "part_gen", "bump_part_gen", "push_set_frame", "repush_set_frames",
-    "push_globals", "art_poses", "art_transitions", "_StaleReferent",
-    # fire control forwarders
-    "k1_fire", "k1_can_fire", "k1_dumb_fire", "k1_pump",
-    # counters tests read
-    "setter_refusals", "_log_once",
-})
-#: Name families of the survivor set (the damage glue's privates, the
-#: profiler's timer ids, the torpedo table aliases).
-NATIVE_COMBAT_SURVIVOR_PREFIXES = ("_dmg_", "TIMER_", "torpedo_table_")
+#: module name stays, gutted; Ruling T20-27 Z-1: each entry with its reason,
+#: confirmed against its callers at T20 slice 20-Z). A name with no
+#: production caller is deleted unless it is marked TEST-FACING with its
+#: reason. Dunders are not entries.
+NATIVE_COMBAT_SURVIVORS = {
+    # ── Lifecycle (D5; Z-5) ──
+    "configure": "setup_sdk (tools/mission_harness.py) and GameLoop.__init__",
+    "_go_live": "configure()'s body; tests/helpers/rowless.py re-lives the mirror",
+    "_push_mirror_state": "_go_live's push of the globals, rigs and part gen",
+    "_take_back_rows": "a failed go-live's rows taken back (D E-4)",
+    "_unconfigure": "TEST-FACING (Z-5): conftest and ~50 files reach the "
+                    "pre-configure state through it",
+    "reset": "TEST-FACING (Z-5): conftest's per-test reset; orchestrates C "
+             "resets only",
+    "forget_rows": "reset_mission_state and tests; orchestrates C clears",
+    "counts": "the frame profiler's and the tests' one read of the kernels' "
+              "counters (key set kept, CC-6)",
+    "missing_bindings": "configure()'s stale-build check (M2, M10)",
+    "_REQUIRED_BINDINGS": "the stale-build marker list missing_bindings reads",
+    "_self_check": "configure()'s check of the native maths against THIS "
+                   "interpreter's math.dist / nebula density",
+    "_self_check_key": "the self-check verdict's key",
+    "_self_check_passed": "the self-check verdict",
+    "_self_check_passed_for": "the self-check verdict's reuse test",
+    "row_object": "native_subsystems, nebula_runtime (THE ROW OBJECT TABLE)",
+    "row_objects": "_go_live / _take_back_rows / forget_rows; tests",
+    # ── Kinds and ref values ──
+    "_kind": "forget_rows, the damage glue, native_render_feed, "
+             "tracked_instances (the kind ids)",
+    "_kind_ids": "_kind's table",
+    "_KIND_SHIFT": "native_render_feed, tracked_instances, the damage glue",
+    "REF_NONE": "native_collisions; the damage glue and SDK fire routes",
+    "REF_UNREPRESENTABLE": "the damage glue and SDK fire routes",
+    # ── C-backed checks the engine's Python calls by name (Z-2, Z-3) ──
+    "_log_once": "THE ONCE TABLE's binding: nebula_runtime, native_subsystems, "
+                 "native_collisions, collision_state, the damage glue",
+    "_require_live": "THE LIVE FLAG's check: nebula_runtime, "
+                     "native_subsystems, the damage glue",
+    # ── The off-main queue and deferred frees (F2) ──
+    "drain": "host_loop, loop.py, mission_change (THE DRAIN's binding)",
+    "defer_free": "_take_back_rows (THE DRAIN's defer)",
+    "pending_frees": "TEST-FACING: THE DRAIN's list read (12 files)",
+    "pending_pushes": "TEST-FACING: THE OFF-MAIN QUEUE's read (14 files)",
+    "unregister_handle": "TEST-FACING: THE DRAIN's free alias (6 files)",
+    # ── Registration (E) ──
+    "register": "the four App constructors call native_combat.register",
+    # ── The damage glue (D5; called by name from C and combat.py) ──
+    "apply_hit": "combat.apply_hit; collision_stops.cc; the off-main replay",
+    "set_condition": "subsystems_native.cc by name",
+    "damage_system": "death_native.cc by name",
+    "set_max_condition": "subsystems_native.cc by name",
+    "damage_counts": "the damage glue's counters' read",
+    "damage_python_calls": "the damage glue's refusal counters' read",
+    "damage_refusals": "the damage glue's row-less refusals' read",
+    "damage_snapshot_stock": "host_loop (the class facts' stock import)",
+    "_PLAYER_NO_ROW": "apply_hit (damage.h kPlayerNoRow)",
+    "_ship_subsystem_class": "damage_system's class",
+    "_fresh_context_in_use": "the fast entries' internal-error raise",
+    "_K1Walk": "the damage glue's applier context (its pins)",
+    "_applier_context": "the damage glue's applier context",
+    # ── THE SDK FIRE ROUTES (Z-4's condition is not met: weapons_native.cc
+    # calls these by name; their port is a carry) ──
+    "k1_fire": "weapons_native.cc Weapon.Fire, by name",
+    "k1_can_fire": "weapons_native.cc Weapon.CanFire, by name",
+    "k1_dumb_fire": "weapons_native.cc Weapon.FireDumb, by name",
+    "_sdk_leaf": "the SDK routes' weapon row",
+    "_weapon_ship": "the SDK routes' ship list",
+    "_handle_of": "the SDK routes' target handle",
+    "_k1_no_fire": "the SDK routes' no-fire (THE DRIVER'S NO-FIRES' binding)",
+    "_k1_entry": "the SDK routes' session entry; the frozen K1 oracle "
+                 "installs over it",
+    "run_k1": "the SDK routes and k1_pump; the frozen K1 oracle installs "
+              "over it",
+    "_run_k1": "TEST-FACING: the frozen K1 oracle installs over it",
+    "k1_pump": "host_loop._pump_held_weapons",
+    "k1_system": "TEST-FACING: the K1 differentials call it on both arms; "
+                 "the frozen oracle installs over it",
+    "k1_tractor_start": "TEST-FACING: as k1_system",
+    # ── Driver aliases (CC-1) ──
+    "k0_weapons": "host_loop", "tractor_force_step": "tractor.py",
+    "k2_phasers": "host_loop", "run_k3": "projectiles.update_all",
+    "step_scan": "host_loop", "tick_ships": "host_loop",
+    "clear_step": "host_loop", "k4_update": "damage_eligibility",
+    "k4_clear_marks": "damage_eligibility", "beam_feed": "host_loop",
+    "torpedo_feed": "host_loop", "vfx_feed": "host_loop",
+    "beam_feed_counts": "frame_profiler", "torpedo_feed_counts":
+    "frame_profiler", "vfx_feed_counts": "TEST-FACING: the VFX feed's "
+    "tally read", "reset_beam_feed_counts": "reset()",
+    "reset_torpedo_feed_counts": "reset()", "reset_vfx_feed_counts": "reset()",
+    "_BEAM_SKIPS": "TEST-FACING: the beam feed's skip names",
+    "_TORP_SKIPS": "TEST-FACING: the torpedo feed's skip names",
+    # ── Launch, part and set aliases (I2 / I3) ──
+    "push_ammo_launch": "weapon_subsystems", "mark_pulse_stale":
+    "weapon_subsystems", "refresh_stale_pulse_params": "loop.py",
+    "part_gen": "native_render_feed", "bump_part_gen": "TEST-FACING: the "
+    "part generation's bump (12 files)", "push_set_frame": "region_hooks, "
+    "sets", "repush_set_frames": "resolve.reset_cache", "push_globals":
+    "sensor_dials, dev_nebula_dials, sensor_occlusion", "push_player":
+    "engine/core/game.py", "push_arriving": "TEST-FACING: the warp-in "
+    "flag's door (7 files)", "push_posed_parts": "TEST-FACING: the pose "
+    "table's push (6 files)", "push_mount_order": "TEST-FACING: the mount "
+    "order's push (8 files)", "resolve_part_slots": "TEST-FACING: the part "
+    "resolution (4 files)", "resolve_stale_part_slots": "TEST-FACING: the "
+    "part sweep (16 files); the frozen K1 oracle binds it",
+    "_k3_table_current": "TEST-FACING: the torpedo table read (4 files)",
+    "_StaleReferent": "TEST-FACING: the torpedo table's refusal type",
+    "FRAME_OWN": "TEST-FACING: the Set row frame constant",
+    "FRAME_UNRESOLVED": "TEST-FACING: the Set row frame constant (5 files)",
+    # ── Counters and timers ──
+    "setter_refusals": "THE COUNTER's read (refusals.h)",
+    "site_compute_taken": "the environment stages' drivers (loop.py, "
+                          "radiation, native_motion, defensive_cloak, "
+                          "native_collisions, nebula_runtime)",
+    # ── The module's own imports ──
+    "_h": "the host module", "_effect_queue": "apply_hit's codes and "
+    "reset()", "TGPoint3": "k1_fire's offset", "math": "the self-check",
+    "random": "the self-check", "sys": "reset()'s module lookups",
+}
+#: Name families of the survivor set: the damage glue's privates and its
+#: off-main replays, the profiler's timer ids (the C constants), the torpedo
+#: table aliases.
+NATIVE_COMBAT_SURVIVOR_PREFIXES = ("_dmg_", "_replay_", "TIMER_",
+                                   "torpedo_table_")
 
 
 def _beyond_the_survivors(names):
@@ -478,13 +556,23 @@ def _beyond_the_survivors(names):
         and not n.startswith(NATIVE_COMBAT_SURVIVOR_PREFIXES))
 
 
-@_slice("20-Z")
 def test_native_combat_is_the_d5_survivor_set():
     """Clause 5: nothing but the survivor set is left in native_combat."""
     from engine.appc import native_combat
     extra = _beyond_the_survivors(vars(native_combat))
     assert not extra, "%d names beyond the survivor set, e.g. %s" % (
         len(extra), extra[:12])
+
+
+def test_every_survivor_is_still_there_with_a_reason():
+    """The list names nothing deleted (a stale entry would let a name come
+    back unseen), and every entry says why it stays."""
+    from engine.appc import native_combat
+    gone = sorted(n for n in NATIVE_COMBAT_SURVIVORS
+                  if n not in vars(native_combat))
+    assert not gone, gone
+    assert all(isinstance(r, str) and r for r in
+               NATIVE_COMBAT_SURVIVORS.values())
 
 
 def test_the_survivor_filter_keeps_dunders_and_families_only():

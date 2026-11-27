@@ -351,7 +351,7 @@ def test_latch_names_are_the_kernels_latch():
     assert sd._latched(a, b) is False
     sd._set_latched(a, b, True)
     assert sd._latched(a, b) is True
-    assert _h.sensor_kernel_latched(nc.slot(a), nc.slot(b)) is True
+    assert _h.sensor_kernel_latched(nc._h.handle_of(a), nc._h.handle_of(b)) is True
     assert sd._latched(b, a) is False
     sd.reset_concealment_state()
     assert sd._latched(a, b) is False
@@ -567,16 +567,13 @@ def test_reset_mission_state_resets_counts():
     assert sd.counts()["native"] == 0
 
 
-def test_native_combat_reset_zeroes_the_counts_whatever_is_available(
-        monkeypatch):
-    """The counts are C and need no other binding: reset() zeroes them even
-    where native_combat.available() says no (counts() reads them so)."""
+def test_native_combat_reset_zeroes_the_counts():
+    """The counts are C: reset() zeroes them (counts() reads them so). (The
+    available() gate this pinned past is gone, T20 slice 20-Z.)"""
     _s, a, b = _pair()
     sd.can_detect(a, b)
     assert nc.counts()["native_calls"] == 1
-    with monkeypatch.context() as mp:
-        mp.setattr(nc, "available", lambda: False)
-        nc.reset()
+    nc.reset()
     assert sd.counts() == _only("native", 0)
 
 

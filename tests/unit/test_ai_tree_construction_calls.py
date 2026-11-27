@@ -463,7 +463,6 @@ def _build_fed_attack(monkeypatch):
     monkeypatch.setattr(nc, "_h", rec._real)
     monkeypatch.setattr(ai, "_h", rec._real)
     monkeypatch.setattr(nc, "register", real_register)
-    nc._forget_available()
     return builder, seq
 
 
@@ -552,113 +551,10 @@ def test_the_pin_lets_go_of_its_tree(monkeypatch):
 
 # ── what the cheaper registration may cache (spec §3.2 items 1-2) ────────────
 
-class _FakeHost:
-    """A host module: every required binding but `missing`, each attribute
-    read counted."""
-
-    def __init__(self, missing=()):
-        self._missing = frozenset(missing)
-        self.reads = 0
-
-    def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
-        self.reads += 1
-        if name in self._missing or name not in nc._REQUIRED_BINDINGS:
-            raise AttributeError(name)
-        return lambda *args: None
-
-
-def test_available_is_decided_once_per_host_object(monkeypatch):
-    fake = _FakeHost()
-    monkeypatch.setattr(nc, "_h", fake)
-    assert nc.available() is True
-    assert fake.reads == len(nc._REQUIRED_BINDINGS)
-    fake.reads = 0
-    for _ in range(3):
-        assert nc.available() is True
-    assert fake.reads == 0          # the verdict, without probing again
-
-
-def test_available_decides_again_for_another_host_object(monkeypatch):
-    monkeypatch.setattr(nc, "_h", _FakeHost())
-    assert nc.available() is True
-    lacking = _FakeHost(missing=(nc._REQUIRED_BINDINGS[7],))
-    monkeypatch.setattr(nc, "_h", lacking)
-    assert nc.available() is False
-    assert lacking.reads > 0
-    monkeypatch.setattr(nc, "_h", None)
-    assert nc.available() is False
-    monkeypatch.setattr(nc, "_h", lacking)
-    assert nc.available() is False
-    monkeypatch.setattr(nc, "_h", _FakeHost())
-    assert nc.available() is True
-
-
-def test_available_sees_a_binding_deleted_from_the_same_host(monkeypatch):
-    """A binding deleted from the host IN PLACE (a stale .so, as
-    tests/unit/test_native_k3_dispatch.py does to the real module with
-    monkeypatch.delattr): the same object, judged again (the memo's length
-    check)."""
-    import types
-    host = types.SimpleNamespace(
-        **{name: (lambda *args: None) for name in nc._REQUIRED_BINDINGS})
-    monkeypatch.setattr(nc, "_h", host)
-    assert nc.available() is True
-    gone = nc._REQUIRED_BINDINGS[11]
-    kept = getattr(host, gone)
-    delattr(host, gone)
-    assert nc.available() is False
-    setattr(host, gone, kept)
-    assert nc.available() is True
-
-
-class _CountingHost:
-    """A host whose bindings live in its own __dict__ (deletable in place, as
-    monkeypatch.delattr does on the real module), each required-binding read
-    counted."""
-
-    def __init__(self):
-        for name in nc._REQUIRED_BINDINGS:
-            setattr(self, name, lambda *args: None)
-
-    def __getattribute__(self, name):
-        if name in nc._REQUIRED_BINDINGS:
-            d = object.__getattribute__(self, "__dict__")
-            d["_reads"] = d.get("_reads", 0) + 1
-        return object.__getattribute__(self, name)
-
-
-def test_a_false_verdict_is_never_reused(monkeypatch):
-    """Review I-1: tests/unit/test_native_k3_dispatch.py deletes one binding
-    after another from the same module, restoring each in between, with the
-    same dict length each time: every False must be probed afresh."""
-    host = _CountingHost()
-    monkeypatch.setattr(nc, "_h", host)
-    a, b = nc._REQUIRED_BINDINGS[0], nc._REQUIRED_BINDINGS[1]
-    assert nc.available() is True
-    kept_a = host.__dict__.pop(a)
-    assert nc.available() is False
-    host.__dict__[a] = kept_a           # restored, not asked
-    kept_b = host.__dict__.pop(b)
-    host.__dict__["_reads"] = 0
-    assert nc.available() is False
-    assert host.__dict__["_reads"] > 0  # probed, not the last verdict
-    host.__dict__[b] = kept_b
-    assert nc.available() is True
-
-
-def test_a_false_verdict_never_hides_a_complete_host(monkeypatch):
-    """Same object, same dict length, every binding present again: True."""
-    host = _CountingHost()
-    host.extra = 1
-    monkeypatch.setattr(nc, "_h", host)
-    a = nc._REQUIRED_BINDINGS[3]
-    kept = host.__dict__.pop(a)
-    assert nc.available() is False
-    host.__dict__[a] = kept             # restored, not asked
-    del host.extra
-    assert nc.available() is True
+# (T20 slice 20-Z deleted native_combat.available() and its memo -- the
+# bindings are the module itself, a plain import, and a stale build fails
+# configure() through missing_bindings() -- so the five memo tests that
+# were here went with it.)
 
 
 # ── AI rows skip the other kinds' extras (spec §3.2 item 3) ────────────────

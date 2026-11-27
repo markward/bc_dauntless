@@ -240,7 +240,7 @@ def test_a_gone_rest_is_skipped_and_counted(monkeypatch):
 
     def before_drain(run):
         if run.w.n == gone_at:
-            h = nc.slot(run.w.target)
+            h = nc._h.handle_of(run.w.target)
             nc._take_back_rows([h])
             assert _h.combat_row_object(h) is None
 
@@ -274,7 +274,7 @@ def test_a_pinned_rest_object_whose_row_is_gone_is_skipped_and_counted(
     def before_drain(run):
         if run.w.n == gone_at:
             target = run.w.target
-            h = nc.slot(target)
+            h = nc._h.handle_of(target)
             # Pinned in the open K2 run's pin set (the C driver's; T20
             # slice 20-I1a): the applier context's resolver answers it.
             _h.test_k2_session_pin(target)
@@ -358,10 +358,10 @@ def test_the_drain_needs_the_applier_context(monkeypatch):
         try:
             w.target.GetShields().TurnOff()
             w.light()
-            ctx = {"view_offsets": {_h.combat_dump(nc.slot(w.target))[
+            ctx = {"view_offsets": {_h.combat_dump(nc._h.handle_of(w.target))[
                 "_containing_set"]: None}, "trace": False}
             _h.combat_k2_present_constants(*_h.test_k2_present_constants())
-            _h.combat_k2_begin([nc.slot(w.ships["Galaxy"])], DT, 100.0,
+            _h.combat_k2_begin([nc._h.handle_of(w.ships["Galaxy"])], DT, 100.0,
                                True, 0.0, ctx)
             _h.combat_k2_next()
             assert _h.combat_k2_rests(), "no rest queued"
