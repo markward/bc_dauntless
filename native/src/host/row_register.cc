@@ -501,6 +501,14 @@ PyObject* py_set_live(PyObject*, PyObject* flag) {
 PyObject* py_live(PyObject*, PyObject*) { return PyBool_FromLong(g_live ? 1 : 0); }
 
 PyObject* py_set_push_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    {
+        const int main = store_offmain::on_main_thread();
+        if (main < 0) return nullptr;
+        if (main == 0) {
+            PyErr_SetString(PyExc_RuntimeError, "register_set_push_observer: off the main thread (the main thread)");
+            return nullptr;
+        }
+    }
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "register_set_push_observer(fn_or_None=None)");
         return nullptr;

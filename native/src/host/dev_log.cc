@@ -296,6 +296,14 @@ PyObject* py_once_clear(PyObject*, PyObject*) {
 }
 
 PyObject* py_set_once_observer(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    {
+        const int main = store_offmain::on_main_thread();
+        if (main < 0) return nullptr;
+        if (main == 0) {
+            PyErr_SetString(PyExc_RuntimeError, "log_once_set_observer: off the main thread (the main thread)");
+            return nullptr;
+        }
+    }
     if (nargs > 1) {
         PyErr_SetString(PyExc_TypeError, "log_once_set_observer(fn_or_None=None)");
         return nullptr;

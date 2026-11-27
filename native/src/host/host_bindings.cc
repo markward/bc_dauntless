@@ -25304,6 +25304,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         m.def("combat_k1_no_fire",
               [](py::handle why, py::handle message) {
+                  dauntless::host::store_offmain::require_main("combat_k1_no_fire");
                   dauntless::host::kernel_session::k1_no_fire(why.ptr(), message.ptr());
               },
               py::arg("why"), py::arg("message"),

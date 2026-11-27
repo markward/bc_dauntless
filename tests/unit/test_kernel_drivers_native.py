@@ -213,7 +213,23 @@ OFF_MAIN = [
     ("combat_log_once_clear", lambda: _h.combat_log_once_clear()),
     # (T20 slice 20-Z) THE K1 COMPUTE STACK's reset (kernel_session.h).
     ("combat_compute_forget", lambda: _h.combat_compute_forget()),
+    # (T20 slice 20-Z fix round 1, review X I-1) the K1 compute stack's
+    # TEST-ONLY driver, the two TEST-ONLY observers and the driver-side
+    # no-fire counter.
+    ("test_k1_compute", lambda: _h.test_k1_compute(True, (5.0, 3))),
+    ("log_once_set_observer", lambda: _h.log_once_set_observer(None)),
+    ("register_set_push_observer",
+     lambda: _h.register_set_push_observer(None)),
+    ("combat_k1_no_fire", lambda: _h.combat_k1_no_fire("no_row", "door")),
 ]
+
+
+def _armed_once_observer(key, message):
+    """THE ONCE TABLE's observer as the multi-door test arms it."""
+
+
+def _armed_push_observer(obj, h):
+    """THE PUSH's observer as the multi-door test arms it."""
 
 
 def _armed_observer(label, owner, landed):
@@ -515,6 +531,13 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     # THE K1 COMPUTE STACK armed: one open entry (the forget would empty it).
     _h.test_k1_compute(True)
     assert len(_h.test_k1_compute_stack()) == 1
+    # The two observers armed (each door would replace one), and the
+    # driver-side no-fire counted once (its door would count again).
+    _h.log_once_set_observer(_armed_once_observer)
+    _h.register_set_push_observer(_armed_push_observer)
+    _h.combat_k1_no_fire("no_row", "armed")
+    no_row = nc.counts()["k1_no_fire"]["no_row"]
+    assert no_row >= 1
     assert ("armed once",) in _h.combat_logged_once()
     assert _h.combat_live() is True
     _h.test_set_main_ident(threading.get_ident() + 1)
@@ -535,6 +558,10 @@ def test_every_writer_and_driver_refuses_off_the_main_thread_first(
     assert ("armed once",) in _h.combat_logged_once()
     assert _h.combat_live() is True
     assert len(_h.test_k1_compute_stack()) == 1
+    assert _h.test_k1_compute_stack()[0][1:] == (0.0, 0)
+    assert _h.log_once_set_observer(None) is _armed_once_observer
+    assert _h.register_set_push_observer(None) is _armed_push_observer
+    assert nc.counts()["k1_no_fire"]["no_row"] == no_row
     _h.combat_compute_forget()
     assert _h.test_iids_state() == armed
     assert _h.test_set_driver_hook("k2.next", None) is _noop

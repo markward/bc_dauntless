@@ -981,6 +981,7 @@ void install(py::module_& m) {
           "(kernel_session.h). Main thread only.");
     m.def("test_k1_compute",
           [](bool enter, std::optional<std::pair<double, std::int64_t>> take) {
+              dauntless::host::store_offmain::require_main("test_k1_compute");
               std::optional<ks::ComputeTaken> t;
               if (take) t = ks::ComputeTaken{take->first, take->second};
               ks::test_k1_compute(enter, t);
