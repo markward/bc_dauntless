@@ -250,3 +250,24 @@ def test_a_class_faking_object_is_never_read_as_a_record(getter, want):
             "k2_planet_hidden": "IsHidden"}[getter]
     assert getattr(m, name).call_count == 1
 
+
+
+def test_an_aggregate_deeper_than_the_port_reads_keeps_its_glow_on_python():
+    """20-G5a review Y m-6 (T20 slice 20-Xb): the glow predicate's WEAPON
+    branch. An aggregate (weapon kinds 1-7: a system) whose tree of child
+    systems is deeper than 32 cannot be stepped by the port: False, the
+    region's glow stays on Python; a shallow tree, and a leaf, can (True)."""
+    from engine.appc import weapon_subsystems as ws
+    nc.configure({})
+
+    def chain(depth):
+        root = node = ws.PhaserSystem("Phasers 0")
+        for i in range(1, depth + 1):
+            child = ws.PhaserSystem("Phasers %d" % i)
+            node.AddChildSubsystem(child)
+            node = child
+        return root
+    assert _h.weapon_kind_of_class(ws.PhaserSystem) in range(1, 8)
+    assert nrf._glow_predicates_native(chain(3)) is True
+    assert nrf._glow_predicates_native(chain(40)) is False
+    assert nrf._glow_predicates_native(ws.PhaserBank("Bank")) is True

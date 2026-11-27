@@ -322,3 +322,23 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             assert not any(c["k1_no_fire"].values()), c["k1_no_fire"]
         finally:
             w.close()
+
+
+@pytest.mark.parametrize("route", ["can_fire", "fire"])
+def test_a_rowed_weapon_of_a_non_leaf_kind_is_a_counted_no_row_no_fire(route):
+    """20-G5a review Y m-6 (T20 slice 20-Xb): `_sdk_leaf`'s KIND gate. A
+    weapon SYSTEM has a live Subsystem row but is no leaf fire-control kind:
+    CanFire / Fire on it is the counted no-fire "no_row", answering 0 /
+    False, and the kernel is never asked (its no-fire counts do not move)."""
+    nc.configure({})
+    system = ws.PhaserSystem("Phasers")
+    assert handle_of(system) is not None             # rowed: only the kind gates
+    before = dict(nc.counts()["k1_no_fire"])
+    if route == "can_fire":
+        assert nc.k1_can_fire(system) == 0
+    else:
+        assert nc.k1_fire(system, None, None) is False
+    after = nc.counts()["k1_no_fire"]
+    grew = {k: after.get(k, 0) - before.get(k, 0) for k in after
+            if after.get(k, 0) != before.get(k, 0)}
+    assert grew == {"no_row": 1}, grew

@@ -368,10 +368,19 @@ def test_the_warp_fields_are_the_record_s():
     assert row["_dewarp_drive"][3:6] == [100.0, 0.0, 0.0]
     assert row["_dewarp_drive"][15] == 0.0
     assert row["_placement"] == handle_of(p)
-    assert _sm.get(sub, "_warp_state") == row["_warp_state"]
-    assert [_sm.get(sub, "_transition_remaining")] \
-        == row["_transition_remaining"]
-    assert list(_sm.get(sub, "_dewarp_drive")) == row["_dewarp_drive"]
+    # The slide's START and rotation, against an independent truth (T20
+    # slice 20-Xb; 20-WE review Y M-3: the reads compared before were two
+    # readers of one record): the exit point is the placement pulled back
+    # along its forward (identity: +Y) by slide_radii x the ship's warp-in
+    # radius, the deleted `loc.x - fwd.x * d` per component; the rotation
+    # is the placement's (identity, row-major).
+    from engine.appc import warp_in_dials, warp_state as _ws
+    d = warp_in_dials.get("slide_radii") * _ws.warp_in_radius(s)
+    assert d > 0.0
+    assert row["_dewarp_drive"][0:3] == [100.0 - 0.0 * d, 0.0 - 1.0 * d,
+                                         0.0 - 0.0 * d]
+    assert row["_dewarp_drive"][6:15] == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+                                          0.0, 0.0, 1.0]
     assert _sm.get(sub, "_placement") is p
 
 
