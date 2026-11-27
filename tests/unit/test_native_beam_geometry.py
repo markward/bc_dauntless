@@ -710,9 +710,11 @@ def test_bubble_without_a_box_is_none(world):
 
 
 def test_deleting_the_hull_box_unsets_the_row(world):
-    """`del ship._shield_hull_box` (test_shield_bubble_entry does it) writes
-    None (owned since Stage 7b Task 3, spec 2026-11-18 §8.4: the attribute
-    always exists and reads None when unset), so the kernel reads no box."""
+    """Writing None to the hull box (the TEST-ONLY member write, as
+    test_shield_bubble_entry does) unsets the record's box: the member reads
+    None when unset (Stage 7b Task 3, spec 2026-11-18 §8.4; a record member
+    since T20 slice 20-M2), so the kernel reads no box; a second None write
+    is still None, no raise."""
     w = world
     o, d = TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
     ship_members.put(w.galaxy, _shield_hull_box=((0.0, 0.0, 0.0), (10.0, 10.0, 10.0)))

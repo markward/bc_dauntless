@@ -293,8 +293,8 @@ def test_a_replaced_profile_row_is_re_pushed_to_every_set_of_the_system():
 
 def test_a_profile_row_freed_under_the_system_is_replaced_for_every_set():
     """push_set_frame's other replace: the system's Profile row was freed
-    under it (its sets then read -1), so the set's combat_set_frame refuses
-    the dead handle; the row registered in its place is pushed to every set
+    under it (its sets then read -1), so the set's frame write (set_frames.cc's
+    mirror write: a stale handle's ValueError) refuses the dead handle; the row registered in its place is pushed to every set
     of the system, not only the one being pushed (Task 8 review, minor 4)."""
     from engine.systems import region_hooks
     nc.configure({})
