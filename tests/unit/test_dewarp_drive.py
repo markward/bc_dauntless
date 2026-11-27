@@ -223,6 +223,14 @@ def test_fire_held_during_drive_then_released():
 
 
 def test_fire_dumb_is_a_noop_during_drive():
+    """FireDumb on a non-tube is held during the dewarp drive (nothing
+    fires, nothing is counted), and past the hold it is the weapon's OWN C
+    Fire (THE SDK ROUTES, k1_sdk_routes.h; Option A: a Python override of
+    Fire is never called): a real bank's FireDumb then runs its native
+    Fire, and a Weapon subclass whose Python Fire overrides nothing native
+    reaches Weapon's C Fire, which raises NotImplementedError (loud), its
+    override never called (T20 slice 20-Z2 fix round 1, Ruling T20-41)."""
+    from engine.appc import native_combat as nc
     from engine.appc.weapon_subsystems import Weapon
 
     calls = []
@@ -232,15 +240,42 @@ def test_fire_dumb_is_a_noop_during_drive():
             calls.append(1)
 
     _, s, sub, p = _arrival()
+    bank = s.GetPhaserSystem().GetWeapon(0)
     w = _Rec("Rec")
     s.GetPhaserSystem().AddChildSubsystem(w)
     _start(s, sub, p)
-    w.FireDumb(0, 1)
-    assert calls == []
+    # (The bank's dumb fire through the route's binding: PhaserBank derives
+    # no Weapon here, so it has no FireDumb method of its own.)
+    route = nc._h.combat_k1_sdk_dumb_fire
+    before = nc.counts()
+    route(bank)
+    w.FireDumb(0, 1)                    # held: no raise, nothing called
+    after = nc.counts()
+    assert calls == [] and bank.IsFiring() == 0
+    assert after["k1_logged"] == before["k1_logged"]
+    assert after["k1_no_fire"] == before["k1_no_fire"]
     for _ in range(120):
         warp_state.tick_warp_states(DT)
-    w.FireDumb(0, 1)
-    assert calls == [1]
+    # Past the hold the bank's dumb fire is its native Fire: what it fires
+    # and counts are what the frozen Python route gives (each from the same
+    # state: the C first, then the bank stopped and the frozen copy).
+    from tests.helpers import oracle_sdk_routes
+
+    def delta(fire):
+        c0 = nc.counts()
+        fire()
+        c1 = nc.counts()
+        return ({k: c1["k1_logged"][k] - c0["k1_logged"].get(k, 0)
+                 for k in c1["k1_logged"]},
+                {k: c1["k1_no_fire"][k] - c0["k1_no_fire"].get(k, 0)
+                 for k in c1["k1_no_fire"]}, bank.IsFiring())
+    got = delta(lambda: route(bank))
+    assert got[2] == 1 and got[0]["beam_edge"] == 1, got
+    bank.StopFiring()
+    assert delta(lambda: oracle_sdk_routes.k1_dumb_fire(bank)) == got
+    with pytest.raises(NotImplementedError):
+        w.FireDumb(0, 1)                # Weapon's C Fire, never the override
+    assert calls == []
 
 
 def test_drive_start_silences_weapons():
