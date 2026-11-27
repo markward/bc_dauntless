@@ -241,7 +241,8 @@ PyObject* member_get(PyObject* sub, const char* name);
 int member_set(PyObject* sub, const char* name, PyObject* value);
 
 // The projectile script PulseWeapon.Fire would import for a pulse cannon
-// (weapon_subsystems.pulse_module_script as native code reads it; the launch cache's
+// (the deleted weapon_subsystems.pulse_module_script as native code reads it;
+// test_pulse_module_script, TEST ONLY; the launch cache's
 // read, launch_cache.h): its property's GetModuleName(), or "" -- both App
 // methods as native code calls them (a patch is not honoured; a test
 // double is asked by attribute). NEW, or nullptr with the error.

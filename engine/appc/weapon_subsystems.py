@@ -262,19 +262,6 @@ def _reset_projectile_module_cache() -> None:
 LAUNCH_UNCACHED, LAUNCH_CACHED, LAUNCH_UNRESOLVED = range(3)
 
 
-def pulse_module_script(bank) -> str:
-    """The projectile script PulseWeapon.Fire would import for `bank`: its
-    property's GetModuleName(), or "" (Fire then refuses). `_property` is
-    row-owned (Stage 7b): read by attribute, None when never set, so it is
-    safe while the bank is still being constructed. (The launch cache's own
-    read is C, weapons_native.h module_script, which asks both App methods
-    as native code does; no engine code calls this one.)"""
-    prop = bank.GetProperty() if hasattr(bank, "GetProperty") else None
-    script = prop.GetModuleName() if (
-        prop is not None and hasattr(prop, "GetModuleName")) else ""
-    return script or ""
-
-
 def resolve_pulse_module_params(script) -> tuple:
     """A pulse script's (module_ok, launch_speed, lifetime), freshly
     resolved (the launch cache's params, uncached)."""

@@ -602,7 +602,7 @@ def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
 
 def _fresh_pulse(cannon):
     from engine.appc import weapon_subsystems as ws
-    return ws.resolve_pulse_module_params(ws.pulse_module_script(cannon))
+    return ws.resolve_pulse_module_params(_h.test_pulse_module_script(cannon))
 
 
 def _pulse_record(cannon):

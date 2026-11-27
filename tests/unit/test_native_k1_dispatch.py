@@ -569,7 +569,7 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
         for _ in range(3):
             w.tick()
         vorcha = w.ships["Vorcha"]
-        script = ws.pulse_module_script(
+        script = _h.test_pulse_module_script(
             vorcha.GetPulseWeaponSystem().GetWeapon(0))
         # None in sys.modules: import_module raises ModuleNotFoundError.
         monkeypatch.setitem(sys.modules, script, None)
@@ -647,7 +647,7 @@ def test_unloaded_pulse_module_reimports_like_python(monkeypatch):
         if t == 0:
             cannons.StartFiring(w.ships["Galaxy"])
         if t % 30 == 15:
-            name = ws.pulse_module_script(cannons.GetWeapon(0))
+            name = _h.test_pulse_module_script(cannons.GetWeapon(0))
             monkeypatch.delitem(sys.modules, name, raising=False)
             seen.setdefault(w.native, []).append(t)
 
@@ -698,7 +698,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
             cannons.StartFiring(galaxy)
         elif t == swap_at:
             mod = importlib.import_module(
-                ws.pulse_module_script(cannons.GetWeapon(0)))
+                _h.test_pulse_module_script(cannons.GetWeapon(0)))
             slow = float(mod.GetLaunchSpeed()) * 0.5
             monkeypatch.setattr(mod, "GetLaunchSpeed", lambda: slow)
             ws._reset_projectile_module_cache()     # the mission swap's
@@ -1764,7 +1764,7 @@ def test_pulse_launch_with_an_unloaded_module_is_repushed(monkeypatch):
         if t == 0:                  # before StartFiring's own walk
             cannon = w.ships["Vorcha"].GetPulseWeaponSystem().GetWeapon(0)
             # (Not yet imported in the reference arm: nothing pushed it.)
-            w.mp.delitem(sys.modules, ws.pulse_module_script(cannon),
+            w.mp.delitem(sys.modules, _h.test_pulse_module_script(cannon),
                          raising=False)
         _pulse_volley(w, t)
 
@@ -1792,7 +1792,7 @@ def test_launch_modules_are_released_when_their_rows_go(monkeypatch):
     script = ammo.GetTorpedoScript()
     nc.push_ammo_launch(ammo)
     for row, mod in ((ammo, ws._projectile_modules[script]),
-                     (cannon, sys.modules[ws.pulse_module_script(cannon)])):
+                     (cannon, sys.modules[_h.test_pulse_module_script(cannon)])):
         held = sys.getrefcount(mod)
         h = handle_of(row)
         forget_row(row)

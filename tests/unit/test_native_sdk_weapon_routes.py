@@ -254,7 +254,7 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
         try:
             vorcha, galaxy = w.ships["Vorcha"], w.ships["Galaxy"]
             cannons = vorcha.GetPulseWeaponSystem()
-            script = ws.pulse_module_script(cannons.GetWeapon(0))
+            script = _h.test_pulse_module_script(cannons.GetWeapon(0))
             old = sys.modules[script]
             created = []
             cannons.StartFiring(galaxy, TGPoint3(0.5, 1.0, -0.25))

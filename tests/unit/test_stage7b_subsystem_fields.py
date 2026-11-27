@@ -269,17 +269,29 @@ def test_the_c_child_getters_equal_the_python_body(rowless):
 # ── readers rewritten ─────────────────────────────────────────────────────
 
 def test_pulse_module_script_reads_the_property_attribute():
+    """The projectile script a pulse cannon's Fire imports: its property's
+    GetModuleName(), else "" -- the C read (weapons_native.h module_script,
+    the launch cache's; T20 slice 20-Xb deleted the Python
+    weapon_subsystems.pulse_module_script it pinned)."""
+    import _dauntless_host as _h
+
     class Prop:
         def GetModuleName(self):
             return "Tactical.Projectiles.Disruptor"
 
+    class Blank:
+        def GetModuleName(self):
+            return None                         # `script or ""`
+
     pulse = PulseWeapon("Cannon")
-    assert weapon_subsystems.pulse_module_script(pulse) == ""
+    assert _h.test_pulse_module_script(pulse) == ""
     pulse.SetProperty(Prop())
-    assert weapon_subsystems.pulse_module_script(pulse) == \
+    assert _h.test_pulse_module_script(pulse) == \
         "Tactical.Projectiles.Disruptor"
+    pulse.SetProperty(Blank())
+    assert _h.test_pulse_module_script(pulse) == ""
     bare = PulseWeapon.__new__(PulseWeapon)     # nothing set yet
-    assert weapon_subsystems.pulse_module_script(bare) == ""
+    assert _h.test_pulse_module_script(bare) == ""
 
 
 def test_release_ids_takes_a_replaced_subsystem_that_names_the_ship():

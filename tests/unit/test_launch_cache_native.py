@@ -494,7 +494,7 @@ def test_a_patched_get_module_name_is_not_honoured(monkeypatch):
 
 def test_a_test_double_property_is_asked_by_attribute():
     """A property no App class declares GetModuleName for (a test double)
-    is asked by attribute, as the Python's pulse_module_script did."""
+    is asked by attribute, as the deleted Python pulse_module_script did."""
     from engine.appc.weapon_subsystems import PulseWeapon
 
     class Prop:

@@ -1501,8 +1501,8 @@ PyObject* pu_set_property(PyObject* self, PyObject* prop) {
 }
 
 // The projectile script PulseWeapon.Fire would import for `bank`
-// (weapons_native.h module_script; weapon_subsystems.pulse_module_script
-// read as native code reads it): `bank.GetProperty() if hasattr(bank, "GetProperty")
+// (weapons_native.h module_script; the deleted
+// weapon_subsystems.pulse_module_script read as native code reads it): `bank.GetProperty() if hasattr(bank, "GetProperty")
 // else None`, then `prop.GetModuleName()` when the property is not None and
 // has one, else "", then `script or ""`. Both are App methods asked as
 // native code asks them (THE RULE: ncall0 / has, method_table::
@@ -3209,6 +3209,11 @@ PyObject* py_bank_aim_world(PyObject*, PyObject* args, PyObject* kw) {
 
 PyObject* py_mount_fallbacks(PyObject*, PyObject*) { return mount_fallbacks(); }
 
+// test_pulse_module_script(bank): module_script (the launch cache's read of
+// the projectile script PulseWeapon.Fire would import), for the tests of
+// the deleted weapon_subsystems.pulse_module_script (T20 slice 20-Xb).
+PyObject* py_test_module_script(PyObject*, PyObject* bank) { return module_script(bank); }
+
 // subsystem_world_position(sub, ship=None) / subsystem_world_position_at(sub,
 // ship, loc, rot): THE MOUNT, a fresh TGPoint3 (the deleted
 // subsystems.subsystem_world_position / subsystem_position_at_pose).
@@ -3245,6 +3250,9 @@ PyMethodDef kDefs[] = {
      METH_VARARGS | METH_KEYWORDS,
      "subsystem_world_position_at(sub, ship, loc, rot): `sub`'s mount on the real `ship`\n"
      "placed with the pose (loc, rot) (the deleted subsystems.subsystem_position_at_pose)."},
+    {"test_pulse_module_script", cxx_errors::meth<&py_test_module_script>(), METH_O,
+     "TEST-ONLY: test_pulse_module_script(bank): the projectile script PulseWeapon.Fire\n"
+     "would import for `bank` (weapons_native.h module_script, the launch cache's read)."},
     {"test_mount_fallbacks", cxx_errors::meth<&py_mount_fallbacks>(), METH_NOARGS,
      "TEST-ONLY: THE MOUNT FALLBACKS {path: count} (weapons_native.h THE MOUNT): the\n"
      "twin's answers (\"native\") and each reason it could not answer. Never reset."},
