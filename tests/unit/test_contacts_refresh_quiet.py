@@ -16,7 +16,6 @@ position is ``subsystems._get_xyz``'s, which the profile sees, and counted
 """
 from __future__ import annotations
 
-import math
 import sys
 from dataclasses import dataclass
 from typing import ClassVar
@@ -88,7 +87,7 @@ def test_stock_ships_enter_no_python_frame_and_an_override_is_counted():
         obs.GetTranslate = lambda: TGPoint3(500.0, 0.0, 0.0)
         entered, out = _entered(contacts, obs)
         assert entered == []
-        assert out[0].surface_gu.hex() == (math.sqrt(109.0) - 1.0).hex()
+        assert out[0].surface_gu.hex() == ((109.0) ** 0.5 - 1.0).hex()
         assert obs.GetTranslate().x == 500.0
         assert _h.contacts_refresh_counts() == {"python_positions": 0}
 
@@ -98,7 +97,7 @@ def test_stock_ships_enter_no_python_frame_and_an_override_is_counted():
         entered, out = _entered(contacts, double)
         assert "_get_xyz" in entered and "GetTranslate" in entered
         assert _h.contacts_refresh_counts() == {"python_positions": 1}
-        assert out[0].surface_gu.hex() == (math.sqrt(9.0 * 9.0 + 9.0) - 1.0).hex()
+        assert out[0].surface_gu.hex() == ((9.0 * 9.0 + 9.0) ** 0.5 - 1.0).hex()
 
         # A ship with its own GetRadius: native reads the record's radius
         # (1.0, not the patch's 99.0); a Python caller sees the patch.
@@ -107,7 +106,7 @@ def test_stock_ships_enter_no_python_frame_and_an_override_is_counted():
         entered, out = _entered(contacts, obs)
         assert "<lambda>" not in entered
         assert entered == []
-        assert out[0].surface_gu.hex() == (math.sqrt(109.0) - 1.0).hex()
+        assert out[0].surface_gu.hex() == ((109.0) ** 0.5 - 1.0).hex()
         assert ships[0].GetRadius() == 99.0
     finally:
         App.g_kSetManager.ClearRenderedSet()
@@ -136,7 +135,7 @@ def test_a_record_type_never_seen_enters_no_python_frame():
         assert all(o is not c for o, c in zip(out, contacts))
         assert [o.targetable for o in out] == [c.targetable for c in contacts]
         assert [o.identified for o in out] == [c.identified for c in contacts]
-        assert out[0].surface_gu.hex() == (math.sqrt(109.0) - 1.0).hex()
+        assert out[0].surface_gu.hex() == ((109.0) ** 0.5 - 1.0).hex()
         assert all("tag" not in vars(o) for o in out)
     finally:
         App.g_kSetManager.ClearRenderedSet()
@@ -152,7 +151,7 @@ def test_an_observer_with_its_own_get_containing_set_is_read_by_record():
         entered, out = _entered(contacts, obs)
         assert "<lambda>" not in entered
         assert out[0] is not contacts[0]
-        assert out[0].surface_gu.hex() == (math.sqrt(109.0) - 1.0).hex()
+        assert out[0].surface_gu.hex() == ((109.0) ** 0.5 - 1.0).hex()
         assert obs.GetContainingSet() is None
     finally:
         App.g_kSetManager.ClearRenderedSet()
