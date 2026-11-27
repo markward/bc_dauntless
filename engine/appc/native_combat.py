@@ -615,7 +615,8 @@ def counts() -> dict:
     kernel could not make) and "k1_no_fire" ({why: n}: what did not fire
     that tick because the mirror could not answer -- fire control native
     only, R2, R3; the kernel's K1NoFire names, k1_fire_control.h NO FIRE,
-    summed with the driver's own, _K1_PY_NO_FIRE; every why is logged once
+    summed with the driver's own -- kernel_session.h THE DRIVER'S
+    NO-FIRES, in C; every why is logged once
     per session on stderr). A launch the kernel could not make is counted
     in both k1_launch_reasons and k1_no_fire["launch"].
 

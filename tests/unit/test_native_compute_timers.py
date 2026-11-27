@@ -245,3 +245,13 @@ def test_only_k1_compute_rows_in_the_oracle_arm(monkeypatch, _assets):
         sorted(seen)
     assert [_h.combat_compute_take(k) for k in range(KERNELS)] == \
         [(0.0, 0)] * KERNELS
+
+
+def test_the_c_compute_rows_are_the_profilers_rows():
+    """THE K1 COMPUTE STACK's C tables (kernel_session.cc: 14 timers, the
+    environment sites 7-13) agree with frame_profiler.COMPUTE_ROWS: timer
+    13 is taken, 14 is refused (T20 slice 20-Z fix round 1, review X)."""
+    assert len(fp.COMPUTE_ROWS) == 14
+    _h.combat_site_compute_taken(13)
+    with pytest.raises(ValueError, match="timer 0-13"):
+        _h.combat_site_compute_taken(14)

@@ -474,9 +474,12 @@ NATIVE_COMBAT_SURVIVORS = {
     "set_condition": "subsystems_native.cc by name",
     "damage_system": "death_native.cc by name",
     "set_max_condition": "subsystems_native.cc by name",
-    "damage_counts": "the damage glue's counters' read",
-    "damage_python_calls": "the damage glue's refusal counters' read",
-    "damage_refusals": "the damage glue's row-less refusals' read",
+    "damage_counts": "TEST-FACING: the damage glue's counters' read (19 "
+                     "files)",
+    "damage_python_calls": "TEST-FACING: the damage glue's refusal "
+                           "counters' read (10 files)",
+    "damage_refusals": "TEST-FACING: the damage glue's row-less refusals' "
+                       "read (6 files)",
     "damage_snapshot_stock": "host_loop (the class facts' stock import)",
     "_PLAYER_NO_ROW": "apply_hit (damage.h kPlayerNoRow)",
     "_ship_subsystem_class": "damage_system's class",
@@ -532,7 +535,51 @@ NATIVE_COMBAT_SURVIVORS = {
     "FRAME_OWN": "TEST-FACING: the Set row frame constant",
     "FRAME_UNRESOLVED": "TEST-FACING: the Set row frame constant (5 files)",
     # ── Counters and timers ──
-    "setter_refusals": "THE COUNTER's read (refusals.h)",
+    "setter_refusals": "TEST-FACING: THE COUNTER's read (refusals.h; 18 "
+                       "files)",
+    # ── The damage glue's privates (fix round 1, review Y I-2: no prefix
+    # family, each name explicit) ──
+    "_dmg_call": "the damage glue: a binding under the reused context",
+    "_dmg_context": "the damage glue's reused applier context; "
+                    "native_subsystems passes it to the subsystem stage",
+    "_dmg_counts": "damage_counts' table; collision_stops.cc counts a hit "
+                   "in it by name",
+    "_dmg_ctx": "the reused context's holder",
+    "_dmg_defer": "OFF THE MAIN THREAD's queue; death_native.cc calls it "
+                  "by name",
+    "_dmg_fresh_context": "a fresh context for a nested damage call",
+    "_dmg_handle": "an operand's row handle of a kind",
+    "_dmg_held": "an H operand's handle",
+    "_dmg_no_row": "A ROW-LESS TARGET's refusal; collision_stops.cc calls "
+                   "it by name",
+    "_dmg_point": "a TGPoint3 as three floats",
+    "_dmg_python": "damage_python_calls' table",
+    "_dmg_refusals": "damage_refusals' table",
+    "_dmg_refused": "a refused call counted by reason",
+    "_dmg_ship_subsystem": "damage_system's class, imported once",
+    # ── The damage glue's off-main replays (the drain runs them) ──
+    "_replay_apply_hit": "apply_hit's off-main replay",
+    "_replay_set_condition": "set_condition's off-main replay",
+    "_replay_damage_system": "damage_system's off-main replay",
+    "_replay_set_max_condition": "set_max_condition's off-main replay",
+    "_replay_destroy_system": "DestroySystem's off-main replay; "
+                              "death_native.cc names it",
+    "_replay_add_damage": "AddDamage's off-main replay; death_native.cc "
+                          "names it",
+    # ── The compute timers' indices (the C constants) ──
+    "TIMER_CLOAK": "defensive_cloak's site_compute_taken",
+    "TIMER_WARP_STATES": "native_motion's site_compute_taken",
+    "TIMER_NEBULA": "nebula_runtime's site_compute_taken",
+    "TIMER_RADIATION": "radiation's site_compute_taken",
+    "TIMER_TRACTORS": "TEST-FACING: the tractor stage's timer (C reads its "
+                      "own constant)",
+    "TIMER_COLLISIONS": "native_collisions' site_compute_taken",
+    "TIMER_PROX_REPORT": "loop.py's site_compute_taken",
+    # ── The torpedo table's aliases ──
+    "torpedo_table_clear": "reset() and forget_rows",
+    "torpedo_table_mark_dirty": "TEST-FACING: the table's dirty mark",
+    "torpedo_table_rebuild": "TEST-FACING: the table's reorder "
+                             "(tests/helpers/rowless.py, 14 files)",
     "site_compute_taken": "the environment stages' drivers (loop.py, "
                           "radiation, native_motion, defensive_cloak, "
                           "native_collisions, nebula_runtime)",
@@ -541,19 +588,15 @@ NATIVE_COMBAT_SURVIVORS = {
     "reset()", "TGPoint3": "k1_fire's offset", "math": "the self-check",
     "random": "the self-check", "sys": "reset()'s module lookups",
 }
-#: Name families of the survivor set: the damage glue's privates and its
-#: off-main replays, the profiler's timer ids (the C constants), the torpedo
-#: table aliases.
-NATIVE_COMBAT_SURVIVOR_PREFIXES = ("_dmg_", "_replay_", "TIMER_",
-                                   "torpedo_table_")
+#: No name family: every survivor is listed (fix round 1, review Y I-2: a
+#: prefix family let any new `_dmg_*` / `TIMER_*` name in unseen).
 
 
 def _beyond_the_survivors(names):
     return sorted(
         n for n in names
         if not (n.startswith("__") and n.endswith("__"))
-        and n not in NATIVE_COMBAT_SURVIVORS
-        and not n.startswith(NATIVE_COMBAT_SURVIVOR_PREFIXES))
+        and n not in NATIVE_COMBAT_SURVIVORS)
 
 
 def test_native_combat_is_the_d5_survivor_set():
@@ -575,12 +618,16 @@ def test_every_survivor_is_still_there_with_a_reason():
                NATIVE_COMBAT_SURVIVORS.values())
 
 
-def test_the_survivor_filter_keeps_dunders_and_families_only():
+def test_the_survivor_filter_keeps_dunders_and_listed_names_only():
+    """No family: a new name that only looks like a listed one is beyond
+    the set (fix round 1, review Y I-2)."""
     assert _beyond_the_survivors(
-        ["__name__", "__doc__", "configure", "_dmg_defer", "TIMER_K2",
-         "torpedo_table_len", "OwnedScalar", "_fid", "__private",
-         "audit_mirror"]) == ["OwnedScalar", "__private", "_fid",
-                              "audit_mirror"]
+        ["__name__", "__doc__", "configure", "_dmg_defer", "TIMER_CLOAK",
+         "torpedo_table_clear", "_dmg_shadow_copy", "TIMER_SHADOW",
+         "_replay_shadow", "torpedo_table_len", "OwnedScalar", "_fid",
+         "__private", "audit_mirror"]) == [
+        "OwnedScalar", "TIMER_SHADOW", "__private", "_dmg_shadow_copy",
+        "_fid", "_replay_shadow", "audit_mirror", "torpedo_table_len"]
 
 
 # ── Clause 6: the death entry and the chunk spawn call nothing by name ──────
