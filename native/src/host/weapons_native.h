@@ -47,14 +47,13 @@
 // THE RULE (method_table.h): an App method a body asks of an App object is
 // the C function the method table installed (resolve_fixed); a patch or
 // subclass override changes Python callers only. SDK-forced and not-yet-
-// native Python is called out to, by name at each call: native_combat's K1
-// SDK routes (k1_can_fire, k1_fire, k1_dumb_fire; the bridge, Task 20; the
-// launch pushes are C, launch_cache.h), weapon_subsystems' module helpers
-// (_game_time, the projectile module resolution), the sound manager,
-// projectiles.register (a charge watcher's crossings are its C walk,
-// watcher_native.h fire_crossed), dev_mode, subsystems.subsystem_world_position
-// (CanHit's mount, only where the twin cannot answer: below) and
-// frames.containing_set (the range gate's same-set test). Every event post
+// native Python is called out to, by name at each call: weapon_subsystems'
+// module helpers (_game_time, the projectile module resolution), the sound
+// manager, projectiles.register (a charge watcher's crossings are its C
+// walk, watcher_native.h fire_crossed), dev_mode and frames.containing_set
+// (the range gate's same-set test). (The K1 SDK routes are C since T20
+// slice 20-Z2, k1_sdk_routes.h; the launch pushes, launch_cache.h; the
+// mount, THE MOUNT below.) Every event post
 // is the C AddEvent, event_bus.h `post` (Ruling OVR-1 slice 2b: a patch is
 // seen by Python callers only).
 //

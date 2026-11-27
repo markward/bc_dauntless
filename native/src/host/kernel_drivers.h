@@ -74,7 +74,7 @@
 // a record that is not DONE RuntimeError, combat_k0_end(), its
 // refused_new logged; on any exception abandoned if open, every counted
 // reason logged (the log's own Exception swallowed), re-raised. One line
-// per refusal through native_combat._log_once(("k0_refusal", name), text).
+// per refusal through THE ONCE TABLE (dev_log.h) under ("k0_refusal", name).
 //
 // THE TRACTOR STEP, combat_tractor_force(ships, dt) (native_combat.
 // tractor_force_step, its alias; D-IF-1): off the main thread
@@ -84,9 +84,10 @@
 // None) is not None` -- an attribute read on a non-row object, kept);
 // combat_tractor_force_step(handles, dt), the compute taken after it raised
 // or not (site_compute_taken(TIMER_TRACTORS)'s body, TIMER_TRACTORS read
-// by name); then native_combat._k1_no_fire("tractor_row", ...) by name once
-// per row-less ship (the driver's and the roster's), and
-// _log_once("tractor_force_skipped", ...) when a tractor was skipped.
+// by name); then THE DRIVER'S NO-FIRES' C (kernel_session.h k1_no_fire;
+// the deleted native_combat._k1_no_fire) under "tractor_row" once per
+// row-less ship (the driver's and the roster's), and THE ONCE TABLE's line
+// "tractor_force_skipped" when a tractor was skipped.
 //
 // THE IIDS CACHE (Stage 4c fixes §2, moved from native_combat): {Object
 // handle: iid} for a TrackedInstances, cached on (a weak reference to the

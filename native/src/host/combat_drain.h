@@ -24,10 +24,10 @@
 //      kernel session is open);
 //   3. nothing pending (THE OFF-MAIN QUEUE empty, no recorded free):
 //      return;
-//   4. a kernel session open (native_combat.available(), by name, and K0
-//      open, K1's depth, K2 open or K3 open): at a tick boundary
-//      native_combat._log_once("boundary_session", ...) by name with the
-//      four values, then return;
+//   4. a kernel session open (THE LIVE FLAG, row_register.h, and K0 open,
+//      K1's depth, K2 open or K3 open): at a tick boundary THE ONCE
+//      TABLE's line "boundary_session" (dev_log.h) with the four values,
+//      then return;
 //      the TEST-ONLY driver hook "drain.applied" (kernel_drivers.h), fn();
 //   5. THE FREES: the list taken whole, batch after batch until empty; a
 //      batch longer than THE BOUND logged once ("pending_frees", the
@@ -52,8 +52,8 @@
 // PENDING_FREES_WARN; TEST-ONLY test_set_pending_frees_warn(n | None) moves
 // it (None restores; main thread first). Logged by defer_free (the list
 // longer than it after a record) and by the drain (a batch longer than it):
-// native_combat._log_once("pending_frees", "<n> mirror frees pending, more
-// than <bound>: nothing has drained them (no tick ran?)"), by name, an
+// THE ONCE TABLE's line "pending_frees" ("<n> mirror frees pending, more
+// than <bound>: nothing has drained them (no tick ran?)"; dev_log.h), an
 // Exception swallowed.
 //
 // Bindings (install):

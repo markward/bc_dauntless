@@ -370,8 +370,9 @@ PyObject* object_of(std::int64_t t) {
     return Py_NewRef(o != nullptr ? o : Py_None);
 }
 
-// native_combat._handle_of(value, kind): -1 None, the handle `value` carries
-// when it names a record of `kind`, else -2.
+// The deleted native_combat._handle_of(value, kind)'s rule (its last copy is
+// THE SDK ROUTES' handle_of_kind, k1session): -1 None, the handle `value`
+// carries when it names a record of `kind`, else -2.
 std::int64_t handle_for(PyObject* value, cb::Kind kind) {
     if (value == Py_None) return -1;
     const std::int64_t t = native_base::handle_of(value, kind);

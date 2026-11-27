@@ -1284,7 +1284,7 @@ PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 }
 
 // ship_refresh_refs(obj): the ship's references re-derived from their keeps
-// on its live row, once every pending row exists (native_combat._push_all,
+// on its live row, once every pending row exists (THE PUSH, row_register.h,
 // as object_refresh_containing_set / subsystem_refresh_refs): a row bound
 // before its referents' read -2. A non-ship or row-less object: nothing.
 PyObject* py_refresh_refs(PyObject*, PyObject* o) {

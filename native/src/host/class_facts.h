@@ -71,8 +71,8 @@
 // facts are read back into locals right before the pose table's push.
 //
 // Bindings (install):
-//   class_facts_write(obj, h)   write(obj, h): native_combat._push_extras'
-//                               first statement (every registration, every
+//   class_facts_write(obj, h)   write(obj, h): THE PUSH's first statement
+//                               (row_register.h; every registration, every
 //                               pending row's push)
 //   weapon_kind_of_class(cls)   weapon_kind(cls) (native_render_feed, the
 //                               SDK fire routes)
