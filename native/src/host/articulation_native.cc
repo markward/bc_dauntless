@@ -1249,7 +1249,18 @@ std::optional<std::string> part_for_mount(const std::string& leaf, const V3& poi
                             static_cast<float>(point[2])};
         std::string name = mesh_queries::nearest_part(g->model, p);
         if (!name.empty()) {
-            g->mounts[key] = name;
+            // THE MAIN-THREAD RULE before the cache write (20-F1 review X
+            // M-6; T20 slice 20-Xb fix round 1, Ruling T20-36: THE MOUNT's
+            // port reaches this read on every stale-slot mount). Off the
+            // main thread the answer is given and NOT cached: a read stays
+            // a read anywhere, and the attribution table is written on the
+            // main thread only.
+            const int main = store_offmain::on_main_thread();
+            if (main < 0) {
+                *err = -1;
+                return std::nullopt;
+            }
+            if (main == 1) g->mounts[key] = name;
             return name;
         }
     }

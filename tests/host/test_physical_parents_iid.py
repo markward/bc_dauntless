@@ -97,3 +97,29 @@ def test_a_missing_parent_falls_to_the_rule_with_the_instance_id(iid, leaf):
     got = pp.part_for_property(leaf, _prop("no such part"), _PT, iid)
     assert articulation.leaf_model(leaf) == host_io.instance_model(iid)
     assert got in boxes
+
+
+def test_the_model_answer_is_cached_on_the_main_thread_only(iid, leaf,
+                                                             monkeypatch):
+    """20-F1 review X M-6 (T20 slice 20-Xb fix round 1, Ruling T20-36):
+    part_for_mount caches the model's nearest part per rounded point. On the
+    main thread the answer is written to the attribution table; off it the
+    same answer is given and the table is NOT written (THE MAIN-THREAD
+    RULE, checked before the write). The leaf's model is learned on the
+    main thread first, so the off-main call needs no instance."""
+    from tests.helpers import main_thread
+    articulation.part_boxes_for(leaf, iid)           # the model, on main
+    assert articulation.leaf_model(leaf) == host_io.instance_model(iid)
+    point = (0.25, -1.5, 0.75)
+    key = (leaf, point)
+    _h.art_attribution_forget(models=False, mounts=True, boxes=False,
+                              leaf=leaf)
+    assert key not in _h.art_mount_parts()
+    with monkeypatch.context() as m:
+        main_thread.off_main(m)
+        off = _h.art_part_for_mount(leaf, point)
+        assert off is not None
+        assert key not in _h.art_mount_parts()         # nothing written
+    on = _h.art_part_for_mount(leaf, point)
+    assert on == off
+    assert _h.art_mount_parts()[key] == on             # the write, seen
