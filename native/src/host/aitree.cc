@@ -536,9 +536,10 @@ int owned_lookup(PyObject* node, PyObject* name, PyObject** r) {
     return lookup_attr(node, name, r);
 }
 
-// Draw stores of `_current_child`: test-only (aitree_list_counts; [1]
-// stays 0 since Task 17: the store is always the record's).
-unsigned long long g_child_stores[2] = {0, 0};
+// Draw stores of `_current_child`, made on the node's record (test-only:
+// aitree_list_counts). (Its by-attribute twin, which nothing incremented
+// since Task 17, went in T20 slice 20-Z2 B4.)
+unsigned long long g_child_store_c = 0;
 
 // The native memos (Stage 5c Task 4, spec R8, R14; our design). The
 // EvalFunc memo and the arity cache are OWNED by the node's row: the
@@ -3566,7 +3567,7 @@ int HostBridge::random_draw(std::int64_t node, std::int64_t* child) {
     // ONE game stream (game_rng.h; Task 4), the first equal entry removed,
     // the child US_ACTIVE, `_current_child` the child.
     if (ai_objects::random_draw(ai.get(), child) < 0) return -1;
-    ++g_child_stores[0];
+    ++g_child_store_c;
     return 0;
 }
 
@@ -4811,18 +4812,18 @@ PyObject* set_children(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
-// aitree_list_counts() -> {"stashed", "child_store_c", "child_store_attr"}:
-// rebinds that stashed a pinned version's content (Stage 7c §5.4), and the
-// RandomAI draws whose `_current_child` store was made in C (the node
-// record's, ai_native_objects.h random_draw) and by attribute (none since
-// the record holds it). Process lifetime; test-only reads.
+// aitree_list_counts() -> {"stashed", "child_store_c"}: rebinds that
+// stashed a pinned version's content (Stage 7c §5.4), and the RandomAI
+// draws whose `_current_child` store was made in C (the node record's,
+// ai_native_objects.h random_draw; the only store since Task 17).
+// Process lifetime; test-only reads.
 PyObject* list_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_list_counts()");
         return nullptr;
     }
-    return Py_BuildValue("{s:K,s:K,s:K}", "stashed", g_stashed, "child_store_c",
-                         g_child_stores[0], "child_store_attr", g_child_stores[1]);
+    return Py_BuildValue("{s:K,s:K}", "stashed", g_stashed, "child_store_c",
+                         g_child_store_c);
 }
 
 // aitree_bridge_counts() -> dict: the core's walks, the walks during
@@ -4917,7 +4918,7 @@ PyMethodDef kDefs[] = {
      "Task B4): per node of GetAllAIsInTree on the rows, LostFocus where it has "
      "focus, then the SetInactive edge; then the root's two lists emptied."},
     {"aitree_list_counts", cxx_errors::meth<&list_counts>(), METH_FASTCALL,
-     "aitree_list_counts() -> {stashed, child_store_c, child_store_attr} (test-only)."},
+     "aitree_list_counts() -> {stashed, child_store_c} (test-only)."},
     {"aitree_bridge_counts", cxx_errors::meth<&bridge_counts>(), METH_FASTCALL,
      "aitree_bridge_counts() -> {walks, bridge_free_walks, <op>: count, "
      "held_ships, python_calls, ops_last_tick, ops_max_tick}: the AI walk "

@@ -528,7 +528,7 @@ def test_the_draw_store_is_the_records():
     ai_driver.tick_ai(r, 0.0)
     after = _h.aitree_list_counts()
     assert after["child_store_c"] == before["child_store_c"] + 1
-    assert after["child_store_attr"] == before["child_store_attr"]
+    assert set(after) == {"stashed", "child_store_c"}
     assert ai_fields.attr(r, "_current_child") is a
     assert _dump(r)["ain_current_child"] == _row(a)
     assert r.__dict__["_current_child_keep"] is a
